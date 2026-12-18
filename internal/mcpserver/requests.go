@@ -1,0 +1,364 @@
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// Pages of list_requests.
+const (
+	defaultRequests = 20
+	maxListed       = 50
+)
+
+type listArgs struct {
+	Limit  int    `json:"limit,omitempty" jsonschema:"how many requests, 1 to 50; 20 if left out"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of the page before"`
+}
+
+type listView struct {
+	Requests   []requestRow `json:"requests"`
+	NextCursor string       `json:"next_cursor,omitempty"`
+}
+
+type requestRow struct {
+	ID        string      `json:"id"`
+	Title     *words      `json:"title,omitempty"`
+	State     store.State `json:"state"`
+	Round     int         `json:"round"`
+	Unit      string      `json:"unit,omitempty"`
+	By        string      `json:"by"`
+	Via       string      `json:"via_agent,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
+	Flags     int         `json:"flags"`
+	Waiting   string      `json:"waiting,omitempty"`
+}
+
+type requestArgs struct {
+	ID string `json:"id" jsonschema:"the request's id"`
+}
+
+// requestView is get_request's answer: the card in words. Left out of
+// api.Detail, on purpose: attachments and their URLs (a URL is itself the
+// right to read the file), twins, the lease, refs, costs, and who the
+// runner says it is. What is new in a Detail is left out until it is added
+// here.
+type requestView struct {
+	ID          string      `json:"id"`
+	State       store.State `json:"state"`
+	Round       int         `json:"round"`
+	Unit        string      `json:"unit,omitempty"`
+	Page        string      `json:"page,omitempty"`
+	By          string      `json:"by"`
+	Via         string      `json:"via_agent,omitempty"`
+	PickedBy    string      `json:"picked_by,omitempty"`
+	Personal    bool        `json:"personal,omitempty"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	Commit      string      `json:"commit,omitempty"`
+	Merge       string      `json:"merge_commit,omitempty"`
+	RevertOf    string      `json:"revert_of,omitempty"`
+	Attachments int         `json:"attachments"`
+	Waiting     *words      `json:"waiting,omitempty"`
+	RemotePhase string      `json:"remote_phase,omitempty"`
+	Applied     *bool       `json:"applied,omitempty"`
+
+	Title        *words       `json:"title,omitempty"`
+	Text         *words       `json:"text,omitempty"`
+	PickupText   *words       `json:"pickup_text,omitempty"`
+	FailedReason *words       `json:"failed_reason,omitempty"`
+	Questions    []question   `json:"questions"`
+	Summary      *words       `json:"summary,omitempty"`
+	Assumptions  []words      `json:"assumptions"`
+	Overrides    []words      `json:"overrides"`
+	Flags        []flagView   `json:"flags"`
+	Gate         []gateView   `json:"gate"`
+	Files        []fileView   `json:"files"`
+	Decision     *decision    `json:"decision,omitempty"`
+	Remote       *words       `json:"remote,omitempty"`
+	Answers      []answerView `json:"answers"`
+	Comments     []comment    `json:"comments"`
+	Truncated    bool         `json:"truncated,omitempty"`
+}
+
+type flagView struct {
+	Kind     store.FlagKind `json:"kind"`
+	Severity store.Severity `json:"severity"`
+	Detail   *words         `json:"detail,omitempty"`
+	Paths    []string       `json:"paths,omitempty"`
+}
+
+type gateView struct {
+	Unit        string             `json:"unit,omitempty"`
+	Step        store.GateStepName `json:"step"`
+	OK          bool               `json:"ok"`
+	Diagnostics []diagnostic       `json:"diagnostics,omitempty"`
+}
+
+type diagnostic struct {
+	Severity store.DiagSeverity `json:"severity"`
+	File     string             `json:"file,omitempty"`
+	Line     int                `json:"line,omitempty"`
+	Message  *words             `json:"message,omitempty"`
+}
+
+type fileView struct {
+	Path   string     `json:"path"`
+	Kind   string     `json:"kind"` // screens, logic, tests, config or system
+	Change api.Change `json:"change"`
+	Binary bool       `json:"binary,omitempty"`
+}
+
+type decision struct {
+	Kind   store.DecisionKind `json:"kind"`
+	By     string             `json:"by"`
+	At     time.Time          `json:"at"`
+	Round  int                `json:"round"`
+	Reason *words             `json:"reason,omitempty"`
+}
+
+// question is one of the latest round's, by the number answer_questions
+// takes: its place in the round, whether or not the ones before it show.
+type question struct {
+	Number int    `json:"number"`
+	Text   *words `json:"text,omitempty"`
+}
+
+type answerView struct {
+	Round    int    `json:"round"`
+	Via      string `json:"via_agent,omitempty"`
+	Question *words `json:"question,omitempty"`
+	Answer   *words `json:"answer,omitempty"`
+}
+
+type comment struct {
+	Round int       `json:"round"`
+	Via   string    `json:"via_agent,omitempty"`
+	At    time.Time `json:"at"`
+	Text  *words    `json:"text,omitempty"`
+}
+
+// Who wrote a text no person did.
+const (
+	byAgent  = "the round's agent"
+	byCuttle = "cuttle"
+	byRunner = "the runner"
+	byRemote = "the remote's CI"
+)
+
+// Caps on one flag's paths and one check's findings.
+const (
+	maxPaths       = 20
+	maxDiagnostics = 10
+)
+
+// maxQuestion shows a question whole: the builder keeps at most 2000 bytes of
+// one, and an answer should be to all of it.
+const maxQuestion = 2000
+
+func (a requestArgs) subject() string { return a.ID }
+func (a diffArgs) subject() string    { return a.ID }
+
+func (s *Server) addRequests(m *mcp.Server) {
+	add(s, m, &mcp.Tool{
+		Name: "list_requests",
+		Description: "The requests to change this system, newest first, every unit's. " +
+			"When next_cursor is there, more follow: call again with it as cursor. waiting says why a queued request has no runner. via_agent names the token of the person's agent that filed it.",
+		Annotations: readOnly("List requests"),
+	}, authz.List, func(ctx context.Context, c api.Caller, in listArgs) (listView, error) {
+		limit := in.Limit
+		if limit == 0 {
+			limit = defaultRequests
+		}
+		if limit < 1 || limit > maxListed {
+			return listView{}, &api.Error{Code: api.CodeValidation, Message: fmt.Sprintf("limit must be 1 to %d", maxListed)}
+		}
+		l, err := s.cuttle.List(ctx, c, api.ListQuery{Cursor: in.Cursor, Limit: limit})
+		if err != nil {
+			return listView{}, err
+		}
+		v := listView{NextCursor: l.NextCursor}
+		rm := roomIn(v)
+		var rows []requestRow
+		for _, r := range l.Requests {
+			rows = append(rows, requestRow{ID: r.ID, Title: rm.quote("", r.Title, 200), State: r.State, Round: r.Round, Unit: name(r.Unit),
+				By: name(r.By), Via: name(r.Via), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Flags: r.FlagsCount, Waiting: r.Waiting})
+		}
+		v.Requests = keep(rm, rows)
+		if n := len(v.Requests); n < len(rows) && n > 0 {
+			v.NextCursor = v.Requests[n-1].ID
+		}
+		return v, nil
+	})
+	add(s, m, &mcp.Tool{
+		Name: "get_request",
+		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
+			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
+			"truncated means something was cut or left out: the whole card is on Cuttle's front page.",
+		Annotations: readOnly("Read a request"),
+	}, authz.Get, func(ctx context.Context, c api.Caller, in requestArgs) (requestView, error) {
+		d, err := s.cuttle.Get(ctx, c, in.ID)
+		if err != nil {
+			return requestView{}, err
+		}
+		return viewRequest(d), nil
+	})
+	add(s, m, &mcp.Tool{
+		Name: "get_diff",
+		Description: "The change to one file of a request, as a unified diff since the request's base: give a path from get_request's files. " +
+			"A long diff comes in parts: when truncated is true, call again with from_line one more than to_line. " +
+			"round and commit say which change it is: if they differ between parts, start again. A string shaped like a key or token is hidden.",
+		Annotations: readOnly("Read a file's change"),
+	}, authz.Get, func(ctx context.Context, c api.Caller, in diffArgs) (diffView, error) {
+		d, err := s.cuttle.Get(ctx, c, in.ID)
+		if err != nil {
+			return diffView{}, err
+		}
+		for _, f := range files(d.Diff) {
+			if f.Path != in.Path {
+				continue
+			}
+			v := diffView{ID: d.ID, Round: d.Round, Commit: d.Commit, Path: name(f.Path), Change: f.Change, Binary: f.Binary}
+			// The whole diff is redacted here, before lines cuts it.
+			p, err := roomIn(v).lines(builder.Words(f.Unified, true), in.FromLine)
+			if err != nil {
+				return diffView{}, err
+			}
+			v.page = p
+			return v, nil
+		}
+		return diffView{}, &api.Error{Code: api.CodeNotFound, Message: "no such file in this request's change"}
+	})
+}
+
+type diffArgs struct {
+	ID       string `json:"id" jsonschema:"the request's id"`
+	Path     string `json:"path" jsonschema:"the file, as get_request's files name it"`
+	FromLine int    `json:"from_line,omitempty" jsonschema:"the diff's line to start at; 1 if left out"`
+}
+
+type diffView struct {
+	ID     string     `json:"id"`
+	Round  int        `json:"round"`
+	Commit string     `json:"commit"`
+	Path   string     `json:"path"`
+	Change api.Change `json:"change"`
+	Binary bool       `json:"binary,omitempty"`
+	page
+}
+
+func files(d api.Diff) []api.FileDiff {
+	return slices.Concat(d.Logic, d.Screens, d.Tests, d.Config, d.System)
+}
+
+// viewRequest fills the card's view, the most telling part first: what
+// doesn't fit is the oldest comments and answers.
+func viewRequest(d api.Detail) requestView {
+	v := requestView{ID: d.ID, State: d.State, Round: d.Round, Unit: name(d.Where.Unit), Page: name(d.Where.Page), By: name(d.By), Via: name(d.Via),
+		PickedBy: name(d.PickedBy), Personal: d.Personal, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Commit: d.Commit, Merge: d.Merge,
+		RevertOf: d.RevertOf, Attachments: len(d.Attachments),
+		Questions: []question{}, Assumptions: []words{}, Overrides: []words{}, Flags: []flagView{}, Gate: []gateView{}, Files: []fileView{},
+		Answers: []answerView{}, Comments: []comment{}}
+	if d.Apply != nil {
+		v.Applied = &d.Apply.OK
+	}
+	if d.Remote != nil {
+		v.RemotePhase = string(d.Remote.Phase)
+	}
+	rm := roomIn(v)
+	v.Title = rm.fit(rm.quote(d.By, builder.AgentTitle(d.Request), 200))
+	v.Text = rm.fit(rm.quote(d.By, d.Text, 6000))
+	v.PickupText = rm.fit(rm.quote(d.PickedBy, d.PickupText, 3000))
+	if d.Waiting != nil {
+		// Cuttle's sentence, but it can quote the labels file on main.
+		v.Waiting = rm.fit(rm.quote(byCuttle, d.Waiting.Text, 300))
+	}
+	v.FailedReason = rm.fit(rm.quote(byCuttle, d.FailedReason, 1000))
+	if x := d.Decision; x != nil {
+		w := rm.quote(x.By, x.Reason, 1000)
+		if k := keep(rm, []decision{{Kind: x.Kind, By: name(x.By), At: x.At, Round: x.Round, Reason: w}}); len(k) > 0 {
+			v.Decision = &k[0]
+		}
+	}
+	quotes := func(by string, in []string, max int) []words {
+		var out []words
+		for _, s := range in {
+			if w := rm.quote(by, s, max); w != nil {
+				out = append(out, *w)
+			}
+		}
+		return keep(rm, out)
+	}
+	l := d.Latest()
+	if l != nil {
+		var qs []question
+		for i, q := range l.Questions {
+			qs = append(qs, question{Number: i + 1, Text: rm.quote(byAgent, q, maxQuestion)})
+		}
+		v.Questions = keep(rm, qs)
+	}
+	var flags []flagView
+	for _, f := range d.Flags {
+		by := byCuttle
+		if f.Source == store.SourceRunner {
+			by = byRunner
+		}
+		flags = append(flags, flagView{Kind: f.Kind, Severity: f.Severity, Detail: rm.quote(by, f.Detail, 500), Paths: names(first(rm, f.Paths, maxPaths))})
+	}
+	v.Flags = keep(rm, flags)
+	if l != nil {
+		if f := l.Final; f != nil {
+			v.Summary = rm.fit(rm.quote(byAgent, f.Summary, 3000))
+			v.Assumptions = quotes(byAgent, f.Assumptions, 500)
+			v.Overrides = quotes(byAgent, f.Overrides, 500)
+		}
+		var gate []gateView
+		for _, g := range l.Gate {
+			x := gateView{Unit: name(g.Unit), Step: g.Step, OK: g.OK}
+			for _, e := range first(rm, g.Diagnostics, maxDiagnostics) {
+				x.Diagnostics = append(x.Diagnostics, diagnostic{Severity: e.Severity, File: name(e.File), Line: e.Line, Message: rm.quote("naut", e.Message, 500)})
+			}
+			gate = append(gate, x)
+		}
+		v.Gate = keep(rm, gate)
+	}
+	var fs []fileView
+	for _, f := range files(d.Diff) {
+		fs = append(fs, fileView{Path: name(f.Path), Kind: builder.DiffKind(f.Path), Change: f.Change, Binary: f.Binary})
+	}
+	v.Files = keep(rm, fs)
+	if d.Remote != nil {
+		v.Remote = rm.fit(rm.quote(byRemote, d.Remote.Detail, 500))
+	}
+	var answers []answerView
+	for _, a := range slices.Backward(d.Answers) {
+		answers = append(answers, answerView{Round: a.Round, Via: name(a.Via), Question: rm.quote(byAgent, a.Q, 500), Answer: rm.quote(a.By, a.A, 1000)})
+	}
+	v.Answers = keep(rm, answers)
+	var comments []comment
+	for _, c := range slices.Backward(d.Comments) {
+		comments = append(comments, comment{Round: c.Round, Via: name(c.Via), At: c.At, Text: rm.quote(c.By, c.Text, 2000)})
+	}
+	v.Comments = keep(rm, comments)
+	v.Truncated = rm.cut
+	return v
+}
+
+// first is at most n of in.
+func first[T any](m *room, in []T, n int) []T {
+	if len(in) > n {
+		m.cut = true
+		return in[:n]
+	}
+	return in
+}

@@ -1,0 +1,581 @@
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/builder"
+)
+
+var ctx = context.Background()
+
+const secret = "ghp_Sup3rSecretTokenValue0123456789abcdef"
+const id1 = "r-20261214-0001"
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-c", "protocol.file.allow=always"}, args...)...)
+	c.Dir = dir
+	c.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+type fixture struct {
+	r      *Remote
+	sys    string // the system repo (bare)
+	remote string // the customer's remote (bare)
+	token  string
+	calls  [][]string
+	envs   [][]string
+}
+
+// commit makes a commit in the system repo on top of parent ("" = none)
+// and returns it; it touches no ref.
+func (f *fixture) commit(t *testing.T, parent, file, content string) string {
+	t.Helper()
+	wt := t.TempDir()
+	git(t, wt, "init", "-q", "-b", "x")
+	if parent != "" {
+		git(t, wt, "fetch", "-q", f.sys, parent)
+		git(t, wt, "checkout", "-q", "--detach", parent)
+	}
+	if err := os.WriteFile(filepath.Join(wt, file), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, wt, "add", "-A")
+	git(t, wt, "commit", "-q", "-m", content)
+	sha := git(t, wt, "rev-parse", "HEAD")
+	git(t, wt, "push", "-q", f.sys, "HEAD:refs/heads/tmp-"+sha[:8])
+	return sha
+}
+
+func newFixture(t *testing.T, mod func(*Config)) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	f := &fixture{sys: filepath.Join(dir, "sys.git"), remote: filepath.Join(dir, "remote.git"), token: filepath.Join(dir, "token")}
+	git(t, dir, "init", "-q", "--bare", "-b", "main", f.sys)
+	git(t, dir, "init", "-q", "--bare", "-b", "main", f.remote)
+	if err := os.WriteFile(f.token, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{URL: "file://" + f.remote, TokenFile: f.token, APIBase: "http://127.0.0.1:1", Repo: "acme/plant",
+		Checks: []string{"cuttle-gate"}, GitDir: f.sys, Scratch: filepath.Join(dir, "scratch"), Exe: "/bin/true"}
+	if mod != nil {
+		mod(&cfg)
+	}
+	r, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.trace = func(argv, env []string) {
+		f.calls = append(f.calls, argv)
+		f.envs = append(f.envs, env)
+	}
+	f.r = r
+	return f
+}
+
+func (f *fixture) noSecretAnywhere(t *testing.T) {
+	t.Helper()
+	for i, a := range f.calls {
+		for _, s := range append(append([]string{}, a...), f.envs[i]...) {
+			if strings.Contains(s, secret) || strings.Contains(s, "ghp_") {
+				t.Errorf("the token is in a git call: %q", s)
+			}
+		}
+	}
+}
+
+func TestNewRefuses(t *testing.T) {
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "t")
+	os.WriteFile(tok, []byte(secret), 0o600)
+	loose := filepath.Join(dir, "loose")
+	os.WriteFile(loose, []byte(secret), 0o640)
+	two := filepath.Join(dir, "two")
+	os.WriteFile(two, []byte("a b"), 0o600)
+	good := Config{URL: "https://github.com/acme/plant.git", TokenFile: tok, Checks: []string{"gate"}, GitDir: dir, Scratch: filepath.Join(dir, "s"), Exe: "/bin/true"}
+	if _, err := New(good); err != nil {
+		t.Fatalf("good config: %v", err)
+	}
+	for name, mod := range map[string]func(*Config){
+		"no required check":    func(c *Config) { c.Checks = nil },
+		"blank check":          func(c *Config) { c.Checks = []string{" "} },
+		"userinfo":             func(c *Config) { c.URL = "https://user:" + secret + "@github.com/acme/plant" },
+		"ssh":                  func(c *Config) { c.URL = "ssh://git@github.com/acme/plant" },
+		"plain http":           func(c *Config) { c.URL = "http://github.com/acme/plant" },
+		"ext":                  func(c *Config) { c.URL = "ext::sh -c id" },
+		"git protocol":         func(c *Config) { c.URL = "git://github.com/acme/plant" },
+		"file with a host":     func(c *Config) { c.URL = "file://host/x.git" },
+		"query":                func(c *Config) { c.URL = "https://github.com/acme/plant?x=1" },
+		"loose token file":     func(c *Config) { c.TokenFile = loose },
+		"two-word token":       func(c *Config) { c.TokenFile = two },
+		"no token file":        func(c *Config) { c.TokenFile = "" },
+		"missing token file":   func(c *Config) { c.TokenFile = filepath.Join(dir, "none") },
+		"http CI off box":      func(c *Config) { c.APIBase = "http://ci.example.com" },
+		"file remote, no repo": func(c *Config) { c.URL = "file:///srv/x.git"; c.Repo = "" },
+		"bad repo":             func(c *Config) { c.Repo = "../x" },
+	} {
+		c := good
+		mod(&c)
+		if _, err := New(c); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestPushBranchMainAndDelete(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	if err := f.r.CheckMain(ctx, c1); err != nil {
+		t.Fatalf("empty remote: %v", err)
+	}
+	if err := f.r.PushBranch(ctx, id1, c1); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, f.remote, "rev-parse", "refs/heads/cuttle/"+id1); got != c1 {
+		t.Fatalf("branch at %s", got)
+	}
+	if _, err := exec.Command("git", "-C", f.remote, "rev-parse", "--verify", "-q", "refs/heads/main").Output(); err == nil {
+		t.Fatal("pushing the branch moved the remote's main")
+	}
+	if err := f.r.PushMain(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, f.remote, "rev-parse", "refs/heads/main"); got != c1 {
+		t.Fatalf("main at %s", got)
+	}
+	// A descendant is a fast-forward; the remote's main is an ancestor of it.
+	c2 := f.commit(t, c1, "b", "two")
+	if err := f.r.CheckMain(ctx, c2); err != nil {
+		t.Fatalf("ancestor: %v", err)
+	}
+	if err := f.r.PushMain(ctx, c2); err != nil {
+		t.Fatal(err)
+	}
+	// Pushing the same commit again is a no-op.
+	if err := f.r.PushMain(ctx, c2); err != nil {
+		t.Fatalf("repeat: %v", err)
+	}
+	if err := f.r.DeleteBranch(ctx, id1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.DeleteBranch(ctx, id1); err != nil {
+		t.Fatalf("delete of a missing branch: %v", err)
+	}
+	f.noSecretAnywhere(t)
+	// Never forced, never another ref.
+	for _, a := range f.calls {
+		j := strings.Join(a, " ")
+		if strings.Contains(j, "--force") || strings.Contains(j, " +") && !strings.Contains(j, ":refs/heads/cuttle/") {
+			t.Errorf("a forced push: %s", j)
+		}
+	}
+}
+
+// A branch of Cuttle's own that a failed delete left behind is replaced by
+// the re-stage; main still isn't forced.
+func TestPushBranchReplacesItsOwnStaleBranch(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	c2 := f.commit(t, "", "b", "sibling")
+	if err := f.r.PushBranch(ctx, id1, c1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.PushBranch(ctx, id1, c2); err != nil {
+		t.Fatalf("a sibling commit on its own branch: %v", err)
+	}
+	if got := git(t, f.remote, "rev-parse", "refs/heads/cuttle/"+id1); got != c2 {
+		t.Fatalf("branch at %s", got)
+	}
+	if err := f.r.PushMain(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.PushMain(ctx, c2); err == nil {
+		t.Fatal("main was forced to a sibling")
+	}
+}
+
+func TestDivergedAndNonFastForwardAreRefusals(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	if err := f.r.PushMain(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	// Someone commits on the remote by hand.
+	foreign := f.commit(t, c1, "h", "by hand")
+	git(t, f.sys, "push", "-q", f.remote, foreign+":refs/heads/main")
+	// Cuttle's own line goes another way.
+	c2 := f.commit(t, c1, "b", "two")
+	err := f.r.CheckMain(ctx, c2)
+	var ref *builder.RefusedError
+	if !errors.As(err, &ref) || !ref.Diverged {
+		t.Fatalf("CheckMain: %v", err)
+	}
+	// Even if CheckMain were skipped, a non-fast-forward push is refused
+	// and main is untouched.
+	err = f.r.PushMain(ctx, c2)
+	if !errors.As(err, &ref) {
+		t.Fatalf("PushMain: %v", err)
+	}
+	if got := git(t, f.remote, "rev-parse", "refs/heads/main"); got != foreign {
+		t.Fatal("a refused push moved the remote's main")
+	}
+	// A remote holding objects Cuttle has never seen is diverged too.
+	other := newFixture(t, nil)
+	x := other.commit(t, "", "z", "alien")
+	git(t, other.sys, "push", "-q", f.remote, "-f", x+":refs/heads/main")
+	if err := f.r.CheckMain(ctx, c2); !errors.As(err, &ref) || !ref.Diverged {
+		t.Fatalf("alien main: %v", err)
+	}
+}
+
+func TestBadInputsNeverReachGit(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	f.calls = nil
+	for _, id := range []string{"", "../x", "r-1", id1 + "x", "main", "r-20261214-0001 --force"} {
+		if f.r.PushBranch(ctx, id, c1) == nil || f.r.DeleteBranch(ctx, id) == nil {
+			t.Errorf("accepted id %q", id)
+		}
+	}
+	for _, c := range []string{"", "HEAD", "main", c1 + "x", "--force", c1[:10]} {
+		if f.r.PushMain(ctx, c) == nil || f.r.PushBranch(ctx, id1, c) == nil || f.r.CheckMain(ctx, c) == nil {
+			t.Errorf("accepted commit %q", c)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("git ran: %v", f.calls)
+	}
+}
+
+// The token is read by git's askpass only; the environment holds the
+// file's path, and nothing git prints back reaches an error unscrubbed.
+func TestTokenIsNeverInArgvEnvOrErrors(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	if err := f.r.PushBranch(ctx, id1, c1); err != nil {
+		t.Fatal(err)
+	}
+	// A remote whose path holds the token: git's own error text echoes it.
+	bad := newFixture(t, func(c *Config) { c.URL = "file:///nonexistent/" + secret + "/x.git" })
+	err := bad.r.PushBranch(ctx, id1, c1)
+	if err == nil {
+		t.Fatal("pushed to nowhere")
+	}
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "[token]") {
+		t.Errorf("error text: %q", err)
+	}
+	var ref *builder.RefusedError
+	if errors.As(err, &ref) && strings.Contains(ref.Why, secret) {
+		t.Errorf("refusal text: %q", ref.Why)
+	}
+	f.noSecretAnywhere(t)
+	// The environment names the file and the host, and the script that
+	// askpass runs holds paths only.
+	env := strings.Join(f.envs[0], "\n")
+	if !strings.Contains(env, "CUTTLE_ASKPASS_FILE="+f.token) || !strings.Contains(env, "GIT_ASKPASS=") || !strings.Contains(env, "HOME="+filepath.Join(f.r.cfg.Scratch, "home")+"\n") {
+		t.Errorf("env %s", env)
+	}
+	b, _ := os.ReadFile(f.r.ask)
+	if strings.Contains(string(b), secret) {
+		t.Error("the askpass script holds the token")
+	}
+	// Every git call has its transports pinned.
+	for _, a := range f.calls {
+		j := strings.Join(a, " ")
+		if !strings.Contains(j, "protocol.allow=never") || !strings.Contains(j, "protocol.file.allow=always") || !strings.Contains(j, "credential.helper=") {
+			t.Errorf("call without its protocol pins: %s", j)
+		}
+	}
+}
+
+func TestScrub(t *testing.T) {
+	for _, s := range []string{
+		"x " + secret + " y",
+		"Authorization: Basic eC1hY2Nlc3MtdG9rZW46" + "",
+	} {
+		if strings.Contains(scrub(s, secret), secret) {
+			t.Errorf("not scrubbed: %q", s)
+		}
+	}
+	b := scrub("header: Basic "+b64("x-access-token:"+secret), secret)
+	if strings.Contains(b, b64("x-access-token:"+secret)) {
+		t.Errorf("base64 form left: %q", b)
+	}
+}
+
+func TestRefusalSorting(t *testing.T) {
+	for _, s := range []string{
+		"remote: Permission to acme/plant.git denied to x.\nfatal: unable to access: The requested URL returned error: 403",
+		"fatal: Authentication failed for 'https://github.com/acme/plant.git/'",
+		" ! [remote rejected] sha -> main (protected branch hook declined)",
+		"! [rejected] sha -> main (non-fast-forward)",
+		"fatal: repository 'https://github.com/x/y/' not found\nThe requested URL returned error: 404",
+	} {
+		if _, ok := refusal(&gitErr{text: s}).(*builder.RefusedError); !ok {
+			t.Errorf("not a refusal: %q", s)
+		}
+	}
+	for _, s := range []string{
+		"fatal: unable to access 'https://github.com/': Could not resolve host: github.com",
+		"fatal: unable to access: Connection timed out",
+		"fatal: the remote end hung up unexpectedly",
+	} {
+		if _, ok := refusal(&gitErr{text: s}).(*builder.RefusedError); ok {
+			t.Errorf("a refusal, but retryable: %q", s)
+		}
+	}
+}
+
+// The token is a bearer for the CI API: no default API for a host that
+// isn't github.com.
+func TestNewNeedsTheCIAPIOffGitHub(t *testing.T) {
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "t")
+	os.WriteFile(tok, []byte(secret), 0o600)
+	cfg := func(url, api string) Config {
+		return Config{URL: url, TokenFile: tok, APIBase: api, Repo: "a/b", Checks: []string{"g"},
+			GitDir: filepath.Join(dir, "g"), Scratch: filepath.Join(dir, "s"), Exe: "/bin/true"}
+	}
+	for _, u := range []string{"https://git.example.com/a/b", "file:///srv/x.git"} {
+		if _, err := New(cfg(u, "")); err == nil || !strings.Contains(err.Error(), "--remote-ci-api") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	if _, err := New(cfg("https://git.example.com/a/b", "https://api.example.com")); err != nil {
+		t.Error(err)
+	}
+	if _, err := New(cfg("https://GitHub.com/a/b", "")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAskpass(t *testing.T) {
+	f := newFixture(t, nil)
+	env := func(k string) string {
+		return map[string]string{"CUTTLE_ASKPASS_FILE": f.token, "CUTTLE_ASKPASS_HOST": "github.com"}[k]
+	}
+	ask := func(prompt string, env func(string) string) (string, error) {
+		var b bytes.Buffer
+		err := Askpass(prompt, env, &b)
+		return strings.TrimSpace(b.String()), err
+	}
+	if out, err := ask("Username for 'https://github.com': ", env); err != nil || out != "x-access-token" {
+		t.Errorf("user: %q %v", out, err)
+	}
+	if out, err := ask("Password for 'https://x-access-token@github.com': ", env); err != nil || out != secret {
+		t.Errorf("password: %q %v", out, err)
+	}
+	if out, err := ask("Password for 'https://x-access-token@GitHub.COM': ", env); err != nil || out != secret {
+		t.Errorf("a host in another case: %q %v", out, err)
+	}
+	for _, p := range []string{
+		"Password for 'https://x-access-token@evil.example': ",
+		"Password for 'https://x-access-token@github.com.evil.example': ",
+		"Password for 'https://evil.example/github.com': ",
+		"Password for 'https://github.com@evil.example': ",
+		"Password for 'http://github.com': ",
+		"Password for 'https://evil.example/@github.com': ",
+		"Password for 'https://evil.example/x@github.com': ",
+		"Passphrase for key '/home/x/.ssh/id_rsa': ",
+		"",
+	} {
+		if out, err := ask(p, env); err == nil || out != "" {
+			t.Errorf("answered %q: %q", p, out)
+		}
+	}
+	if _, err := ask("Password for 'https://github.com': ", func(string) string { return "" }); err == nil {
+		t.Error("answered outside cuttle")
+	}
+}
+
+func b64(s string) string {
+	return strings.TrimRight(encodeB64(s), "=")
+}
+
+// ---- the CI client
+
+type ghFake struct {
+	mu     sync.Mutex
+	status int
+	runs   []map[string]any
+	seen   []*http.Request
+	hdr    http.Header
+}
+
+func (g *ghFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	g.seen = append(g.seen, r)
+	status, runs, hdr := g.status, g.runs, g.hdr
+	g.mu.Unlock()
+	for k, v := range hdr {
+		w.Header()[k] = v
+	}
+	if status != 0 && status != 200 {
+		w.WriteHeader(status)
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+}
+
+func run(id int, name, status, conclusion, sha string) map[string]any {
+	return map[string]any{"output": map[string]any{"title": "why " + name}, "id": id, "name": name, "status": status, "conclusion": conclusion, "head_sha": sha,
+		"html_url": "https://github.com/acme/plant/runs/" + name}
+}
+
+const sha = "0123456789abcdef0123456789abcdef01234567"
+
+func ciFixture(t *testing.T, checks ...string) (*Remote, *ghFake) {
+	g := &ghFake{}
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	f := newFixture(t, func(c *Config) { c.APIBase = srv.URL; c.Checks = checks })
+	return f.r, g
+}
+
+func TestCI(t *testing.T) {
+	r, g := ciFixture(t, "cuttle-gate", "lint")
+	other := "ffffffffffffffffffffffffffffffffffffffff"
+	for _, c := range []struct {
+		name  string
+		runs  []map[string]any
+		state builder.CIState
+		seen  bool
+	}{
+		{"nothing yet", nil, builder.CIPending, false},
+		{"one of two", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha)}, builder.CIPending, false},
+		{"queued", []map[string]any{run(1, "cuttle-gate", "queued", "", sha), run(2, "lint", "queued", "", sha)}, builder.CIPending, true},
+		{"running then done", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha), run(2, "lint", "in_progress", "", sha)}, builder.CIPending, true},
+		{"both pass", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha), run(2, "lint", "completed", "success", sha)}, builder.CIPass, true},
+		{"a failure beats a pending", []map[string]any{run(1, "cuttle-gate", "completed", "failure", sha), run(2, "lint", "queued", "", sha)}, builder.CIFail, true},
+		{"cancelled is a fail", []map[string]any{run(1, "cuttle-gate", "completed", "cancelled", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+		{"skipped is not a pass", []map[string]any{run(1, "cuttle-gate", "completed", "skipped", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+		{"neutral is not a pass", []map[string]any{run(1, "cuttle-gate", "completed", "neutral", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+		{"another commit's pass is nothing", []map[string]any{run(1, "cuttle-gate", "completed", "success", other), run(2, "lint", "completed", "success", other)}, builder.CIPending, false},
+		{"an unrelated check passing is nothing", []map[string]any{run(1, "other", "completed", "success", sha)}, builder.CIPending, false},
+		{"the latest run of a check counts", []map[string]any{run(1, "cuttle-gate", "completed", "failure", sha), run(3, "cuttle-gate", "completed", "success", sha), run(2, "lint", "completed", "success", sha)}, builder.CIPass, true},
+		{"a rerun that fails after a pass", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha), run(3, "cuttle-gate", "completed", "failure", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+	} {
+		g.mu.Lock()
+		g.runs, g.status = c.runs, 0
+		g.mu.Unlock()
+		res, err := r.CI(ctx, sha)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if res.State != c.state || res.Seen != c.seen {
+			t.Errorf("%s: %+v, want %s seen=%v", c.name, res, c.state, c.seen)
+		}
+		if res.State == builder.CIFail && (!strings.Contains(res.URL, "https://github.com/") || !strings.Contains(res.Detail, " - why ")) {
+			t.Errorf("%s: no link: %+v", c.name, res)
+		}
+	}
+	// The request: right path, bearer token, nothing else.
+	rq := g.seen[0]
+	if rq.URL.Path != "/repos/acme/plant/commits/"+sha+"/check-runs" || rq.Header.Get("Authorization") != "Bearer "+secret {
+		t.Errorf("request %s %q", rq.URL.Path, rq.Header.Get("Authorization"))
+	}
+}
+
+func TestCIErrors(t *testing.T) {
+	r, g := ciFixture(t, "cuttle-gate")
+	for status, refused := range map[int]bool{401: true, 404: true, 403: true, 500: false, 502: false, 429: false, 302: false} {
+		g.mu.Lock()
+		g.status, g.hdr = status, nil
+		g.mu.Unlock()
+		_, err := r.CI(ctx, sha)
+		var ref *builder.RefusedError
+		if err == nil || errors.As(err, &ref) != refused {
+			t.Errorf("%d: %v (refused %v)", status, err, errors.As(err, &ref))
+		}
+		if err != nil && strings.Contains(err.Error(), secret) {
+			t.Errorf("%d: the token is in the error: %v", status, err)
+		}
+	}
+	// A 403 with the rate limit spent is a wait, not a refusal.
+	g.mu.Lock()
+	g.status, g.hdr = 403, http.Header{"X-Ratelimit-Remaining": {"0"}}
+	g.mu.Unlock()
+	if _, err := r.CI(ctx, sha); err == nil || errors.As(err, new(*builder.RefusedError)) {
+		t.Errorf("rate limit: %v", err)
+	}
+	// Not JSON.
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>")) }))
+	defer bad.Close()
+	f := newFixture(t, func(c *Config) { c.APIBase = bad.URL })
+	if _, err := f.r.CI(ctx, sha); err == nil {
+		t.Error("html accepted as check runs")
+	}
+}
+
+// The token goes to the configured host only: a redirect is never followed.
+func TestCINeverFollowsARedirectWithTheToken(t *testing.T) {
+	var hits int
+	var auth string
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		auth = r.Header.Get("Authorization")
+		json.NewEncoder(w).Encode(map[string]any{"check_runs": []any{run(1, "cuttle-gate", "completed", "success", sha)}})
+	}))
+	defer evil.Close()
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evil.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer front.Close()
+	f := newFixture(t, func(c *Config) { c.APIBase = front.URL })
+	res, err := f.r.CI(ctx, sha)
+	if err == nil || res.State == builder.CIPass {
+		t.Fatalf("followed a redirect: %+v %v", res, err)
+	}
+	if hits != 0 || auth != "" {
+		t.Errorf("the redirect target was reached (%d hits, auth %q)", hits, auth)
+	}
+}
+
+func encodeB64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// serve starts the plant on a commit the remote holds: the head when
+// the remote has it, the remote's own main when Cuttle's is ahead, the head
+// for an empty remote, and nothing at all for a diverged one.
+func TestHeldHead(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	if got, err := f.r.HeldHead(ctx, c1); err != nil || got != c1 {
+		t.Fatalf("empty remote: %q %v", got, err)
+	}
+	if err := f.r.PushMain(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.r.HeldHead(ctx, c1); err != nil || got != c1 {
+		t.Fatalf("equal: %q %v", got, err)
+	}
+	c2 := f.commit(t, c1, "b", "two") // landed here, never pushed
+	c3 := f.commit(t, c2, "c", "three")
+	if got, err := f.r.HeldHead(ctx, c3); err != nil || got != c1 {
+		t.Fatalf("ahead: %q %v, want the remote's main %s", got, err, c1)
+	}
+	foreign := f.commit(t, c1, "h", "by hand")
+	git(t, f.sys, "push", "-q", f.remote, foreign+":refs/heads/main")
+	var ref *builder.RefusedError
+	if got, err := f.r.HeldHead(ctx, c3); !errors.As(err, &ref) || !ref.Diverged || got != "" {
+		t.Fatalf("diverged: %q %v", got, err)
+	}
+}

@@ -1,0 +1,13 @@
+{
+  "id": "r-20261215-0003", "title": "Label the bypass valve", "text": "Label the bypass valve on the overview.", "by": "bob",
+  "created_at": "2026-12-15T14:00:00Z", "updated_at": "2026-12-15T14:05:00Z", "state": "queued", "refs": [],
+  "where": {"instance": "dev-1", "unit": "overview", "page": "/"},
+  "attachments": [], "base": "", "branch": "", "rounds": [], "answers": [], "comments": [], "flags": [],
+  "picked_by": "admin", "picked_at": "2026-12-15T14:05:00Z", "pickup_text": "Put the valve's tag next to it.",
+  "round": 0, "timed_out": false, "cost_usd": 0,
+  "diff": {"screens": [], "logic": [], "tests": [], "config": [], "system": []},
+  "twins": [],
+  "waiting": {"why": "labels", "text": "no runner that may take it has the label strong-model",
+              "needs": ["in-plant", "strong-model"], "missing": ["strong-model"], "owner": "admin"},
+  "can": ["drop"]
+}

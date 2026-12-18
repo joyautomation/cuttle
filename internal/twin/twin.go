@@ -1,0 +1,367 @@
+// Package twin runs a request's twin: each touched unit's sim
+// manifest, from the export of the ingested commit, in the twin sandbox,
+// behind a proxied listener whose overlay is in twin mode.
+package twin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/proxy"
+	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/serve"
+)
+
+// DefaultIdle is how long a twin lives with no requests.
+const DefaultIdle = 30 * time.Minute
+
+// innerPort is naut's port inside the sandbox's own network namespace.
+const innerPort = 18080
+
+// NautPath is where naut is inside the twin's sandbox: the gate's place.
+const NautPath = "/cuttle-bin/naut"
+
+// Manager implements contract.Twins.
+type Manager struct {
+	Runner      sandbox.Runner
+	Naut        string // the naut binary on the host (absolute, or a name on PATH); bound read-only at NautPath
+	StateDir    string // twins' scratch lives under it
+	Pool        *serve.Pool
+	Host        string // where listeners bind and links point, default 127.0.0.1
+	FrontOrigin string
+	Idle        time.Duration // default DefaultIdle
+	Grace       time.Duration // default sandbox.DefaultGrace
+	// Guard is who may do what on the twins' ports:
+	// All, SignedIn, Origins and Logf. Each listener adds what it is itself.
+	Guard proxy.Guard
+
+	mu    sync.Mutex
+	twins map[string]*twin
+}
+
+var _ contract.Twins = (*Manager)(nil)
+
+type twin struct {
+	req      string
+	units    []*unit
+	last     atomic.Int64 // unix nanos of the last request start or end through a listener
+	inflight atomic.Int64 // requests being served (a held-open SSE counts as use)
+	stop     chan struct{}
+	stopped  sync.Once
+}
+
+type unit struct {
+	name    string
+	h       sandbox.Handle
+	ln      net.Listener
+	srv     *http.Server
+	lease   *serve.Lease
+	scr     string
+	sockDir string
+	exited  chan struct{}
+}
+
+// Start replaces any twin the request has and starts one per unit. It is
+// not safe against a concurrent Stop or Start for the same request id; the
+// builder runs one request at a time in phase 1.
+func (m *Manager) Start(ctx context.Context, spec contract.TwinSpec) ([]contract.TwinLink, error) {
+	if err := validName(spec.RequestID); err != nil {
+		return nil, err
+	}
+	m.Stop(spec.RequestID)
+	t := &twin{req: spec.RequestID, stop: make(chan struct{})}
+	t.last.Store(time.Now().UnixNano())
+	var links []contract.TwinLink
+	for _, name := range spec.Units {
+		if err := validName(name); err != nil {
+			m.teardown(t)
+			return nil, err
+		}
+		u, link, err := m.startUnit(ctx, t, spec, name)
+		if err != nil {
+			m.teardown(t)
+			return nil, fmt.Errorf("twin %s/%s: %w", spec.RequestID, name, err)
+		}
+		t.units = append(t.units, u)
+		links = append(links, link)
+	}
+	m.mu.Lock()
+	if m.twins == nil {
+		m.twins = map[string]*twin{}
+	}
+	m.twins[spec.RequestID] = t
+	m.mu.Unlock()
+	go m.watchIdle(t)
+	return links, nil
+}
+
+func validName(s string) error {
+	if s == "" || len(s) > 63 || s == "." || s == ".." {
+		return fmt.Errorf("invalid name %q", s)
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return fmt.Errorf("invalid name %q", s)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec, name string) (*unit, contract.TwinLink, error) {
+	u := &unit{name: name, exited: make(chan struct{})}
+	scr := filepath.Join(m.StateDir, "twin", spec.RequestID, name)
+	u.scr = scr
+	fail := func(err error) (*unit, contract.TwinLink, error) {
+		m.closeUnit(u)
+		return nil, contract.TwinLink{}, err
+	}
+	if err := os.RemoveAll(scr); err != nil {
+		return fail(err)
+	}
+	if err := os.MkdirAll(scr, 0o700); err != nil {
+		return fail(err)
+	}
+	// naut writes into its project dir (the HMI build, audit, retain), so
+	// the twin runs from a private copy of the export, in its scratch dir.
+	// Only this unit and system.yaml are copied, so a twin of one unit
+	// can't read the others.
+	proj := filepath.Join(scr, "project")
+	if err := copyTree(filepath.Join(spec.ExportDir, "units", name), filepath.Join(proj, "units", name)); err != nil {
+		return fail(fmt.Errorf("copying the unit: %w", err))
+	}
+	if err := copyTree(filepath.Join(spec.ExportDir, "system.yaml"), filepath.Join(proj, "system.yaml")); err != nil {
+		return fail(fmt.Errorf("copying system.yaml: %w", err))
+	}
+	if _, err := os.Stat(filepath.Join(proj, "units", name, "nautilus.yaml")); err != nil {
+		return fail(fmt.Errorf("unit has no nautilus.yaml in the export"))
+	}
+	// The forward's socket lives in a host-only 0700 directory that is never
+	// bound into the sandbox. The twin runs unapproved code: a socket inside
+	// its scratch dir could be replaced by a symlink to any socket the cuttle
+	// user can reach (the model proxy's, the ssh agent's), and the proxy
+	// would dial it. (The short temp path also keeps it under the unix
+	// socket path limit.)
+	sd, err := os.MkdirTemp("", "cuttle-twin-")
+	if err != nil {
+		return fail(err)
+	}
+	u.sockDir = sd
+	sock := filepath.Join(sd, "t.sock")
+	// The Bwrap runner binds a tool only by its real path, no symlink in it.
+	naut := m.Naut
+	if !filepath.IsAbs(naut) {
+		if naut, err = exec.LookPath(naut); err != nil {
+			return fail(err)
+		}
+	}
+	if real, err := filepath.EvalSymlinks(naut); err == nil {
+		naut = real
+	}
+	lease, err := m.Pool.Acquire("twin:" + spec.RequestID + ":" + name)
+	if err != nil {
+		return fail(err)
+	}
+	u.lease = lease
+	h, err := m.Runner.Start(ctx, sandbox.Spec{
+		Profile:   sandbox.Twin,
+		Argv:      []string{NautPath, "run", "-m", "nautilus.yaml"},
+		ReadOnly:  []sandbox.Bind{{Src: naut, Dst: NautPath}},
+		Env:       map[string]string{"NAUTILUS_ADDR": fmt.Sprintf("127.0.0.1:%d", innerPort)},
+		ReadWrite: []sandbox.Bind{{Src: scr, Dst: "/scratch"}},
+		Dir:       "/scratch/project/units/" + name,
+		Forwards:  []sandbox.Forward{{Dir: sandbox.In, Port: innerPort, Socket: sock}},
+	})
+	if err != nil {
+		return fail(err)
+	}
+	u.h = h
+	go func() { h.Wait(); close(u.exited) }()
+	host := m.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(lease.Port)))
+	if err != nil {
+		return fail(err)
+	}
+	u.ln = ln
+	target, _ := url.Parse("http://twin.invalid")
+	own := serve.Origin(host, lease.Port)
+	g := m.Guard
+	g.Kind, g.ID, g.Name, g.Own = authz.Twin, spec.RequestID, name, own
+	px := proxy.New(proxy.Config{Guard: g, Target: target, FrontOrigin: m.FrontOrigin, Twin: true, Socket: sock})
+	u.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.inflight.Add(1)
+		t.last.Store(time.Now().UnixNano())
+		defer func() {
+			t.last.Store(time.Now().UnixNano())
+			t.inflight.Add(-1)
+		}()
+		px.ServeHTTP(w, r)
+	}), ReadHeaderTimeout: 10 * time.Second}
+	go u.srv.Serve(ln)
+	return u, contract.TwinLink{Unit: name, URL: own + "/"}, nil
+}
+
+func (m *Manager) closeUnit(u *unit) {
+	if u.srv != nil {
+		u.srv.Close()
+	} else if u.ln != nil {
+		u.ln.Close()
+	}
+	if u.h != nil {
+		grace := sandboxGrace()
+		if err := u.h.Stop(grace); err != nil {
+			log.Printf("cuttle: twin %s: stop: %v", u.name, err)
+		}
+	}
+	u.lease.Release()
+	if u.scr != "" {
+		os.RemoveAll(u.scr)
+	}
+	if u.sockDir != "" {
+		os.RemoveAll(u.sockDir)
+	}
+}
+
+func sandboxGrace() time.Duration { return sandbox.DefaultGrace }
+
+func (m *Manager) teardown(t *twin) {
+	t.stopped.Do(func() {
+		close(t.stop)
+		for _, u := range t.units {
+			m.closeUnit(u)
+		}
+	})
+}
+
+// Stop stops the request's twin, if it has one.
+func (m *Manager) Stop(requestID string) error {
+	m.mu.Lock()
+	t := m.twins[requestID]
+	delete(m.twins, requestID)
+	m.mu.Unlock()
+	if t != nil {
+		m.teardown(t)
+	}
+	return nil
+}
+
+// Origins lists the origin of every running twin listener, with its
+// request id, for authz.Check.
+func (m *Manager) Origins() map[string]string {
+	host := m.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]string{}
+	for req, t := range m.twins {
+		for _, u := range t.units {
+			if u.lease != nil {
+				out[serve.Origin(host, u.lease.Port)] = req
+			}
+		}
+	}
+	return out
+}
+
+// StopAll stops every twin (cuttle stopping).
+func (m *Manager) StopAll() {
+	m.mu.Lock()
+	all := m.twins
+	m.twins = nil
+	m.mu.Unlock()
+	for _, t := range all {
+		m.teardown(t)
+	}
+}
+
+func (m *Manager) watchIdle(t *twin) {
+	idle := m.Idle
+	if idle <= 0 {
+		idle = DefaultIdle
+	}
+	tick := idle / 4
+	if tick > time.Minute {
+		tick = time.Minute
+	}
+	if tick < time.Millisecond {
+		tick = time.Millisecond
+	}
+	tk := time.NewTicker(tick)
+	defer tk.Stop()
+	for {
+		select {
+		case <-t.stop:
+			return
+		case <-tk.C:
+			if t.inflight.Load() == 0 && time.Since(time.Unix(0, t.last.Load())) >= idle {
+				log.Printf("cuttle: twin %s idle for %s, stopping", t.req, idle)
+				m.mu.Lock()
+				if m.twins[t.req] == t {
+					delete(m.twins, t.req)
+				}
+				m.mu.Unlock()
+				m.teardown(t)
+				return
+			}
+		}
+	}
+}
+
+// copyTree copies regular files and directories from src to dst. Anything
+// else (symlinks, devices) is an error: an export has none.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		out := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(out, 0o755)
+		case d.Type().IsRegular():
+			in, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(f, in); err != nil {
+				f.Close()
+				return err
+			}
+			return f.Close()
+		default:
+			return errors.New("not a regular file: " + rel)
+		}
+	})
+}

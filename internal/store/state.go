@@ -1,0 +1,110 @@
+// Package store holds a request's working state and its lifecycle.
+//
+// This package imports nothing else from cuttle, so every track can use its
+// types. The State strings are wire format: the API, the SSE stream and the
+// committed .cuttle/requests/<id>.md all carry them verbatim.
+package store
+
+import "fmt"
+
+// State is where a request is in its lifecycle.
+type State string
+
+const (
+	Queued      State = "queued"       // waiting for the builder; one request runs at a time. A re-entry (it has rounds) goes ahead of new ones
+	Working     State = "working"      // the agent is running, or its tree is being ingested
+	Questions   State = "questions"    // the agent left QUESTIONS.md; waiting for the person
+	Gating      State = "gating"       // the gate is running on the ingested commit
+	Review      State = "review"       // waiting for approve, comment or reject
+	Approved    State = "approved"     // rebasing onto main and re-gating if main moved
+	Applying    State = "applying"     // merged; the reconciler is applying it
+	Applied     State = "applied"      // terminal: applied and healthy
+	Rejected    State = "rejected"     // terminal
+	ApplyFailed State = "apply-failed" // terminal: main keeps the commit; the unit was rolled back
+	Failed      State = "failed"       // terminal: a builder error left nothing to review
+)
+
+// States lists every state, in lifecycle order.
+var States = []State{Queued, Working, Questions, Gating, Review, Approved, Applying, Applied, Rejected, ApplyFailed, Failed}
+
+// transitions is the whole state machine. Anything not listed is refused.
+var transitions = map[State][]State{
+	Queued: {
+		Working,  // the builder picks it up
+		Rejected, // withdrawn before it ran
+		Failed,   // export failed
+	},
+	// A round that timed out or hit its budget still goes through ingest
+	// and the gate, flagged, so review always has a commit, a tree and a
+	// gate result.
+	Working: {
+		Queued,    // the round was cut off (its lease lost, or a restart): it runs again (failed after 3 counted cuts)
+		Questions, // QUESTIONS.md and no change that matters
+		Gating,    // ingested and committed on req/<id>
+		Failed,    // the adapter or ingest failed with nothing to review
+	},
+	// Questions and review don't hold the builder: an answer or a comment
+	// queues the request again.
+	Questions: {
+		Queued,   // the person answered
+		Rejected, // the person gave up instead
+	},
+	Gating: {
+		Working, // the gate failed and round < 3, and the round's lease is live: the same runner goes on
+		Queued,  // the gate failed and round < 3, and the lease is gone: the gate-fix round waits for any runner
+		Review,  // the gate passed, or failed on the last round
+		Failed,  // the gate itself could not run
+	},
+	Review: {
+		Queued,   // a comment: the next round on the same branch
+		Approved, // with the round, commit and tree the reviewer saw
+		Rejected,
+	},
+	Approved: {
+		Applying, // rebased if needed, re-gated, merged
+		Queued,   // the rebase conflicted: the conflict is the next brief (review held no slot)
+		Review,   // the re-gate after the rebase failed
+		Failed,
+	},
+	Applying: {
+		Applied,
+		ApplyFailed,
+	},
+}
+
+// Valid reports whether s is a known state.
+func (s State) Valid() bool {
+	for _, k := range States {
+		if s == k {
+			return true
+		}
+	}
+	return false
+}
+
+// Terminal reports whether no transition leaves s.
+func (s State) Terminal() bool { return s.Valid() && len(transitions[s]) == 0 }
+
+// CanTransition reports whether from → to is allowed.
+func CanTransition(from, to State) bool {
+	for _, t := range transitions[from] {
+		if t == to {
+			return true
+		}
+	}
+	return false
+}
+
+// Transition returns an error if from → to is not allowed.
+func Transition(from, to State) error {
+	if !from.Valid() {
+		return fmt.Errorf("store: unknown state %q", from)
+	}
+	if !to.Valid() {
+		return fmt.Errorf("store: unknown state %q", to)
+	}
+	if !CanTransition(from, to) {
+		return fmt.Errorf("store: %s → %s is not allowed", from, to)
+	}
+	return nil
+}

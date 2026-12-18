@@ -1,0 +1,8206 @@
+{
+ "ld same": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "ld rung edited": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "neg": true,
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "ld rung order": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 14,
+     "key": "b",
+     "line": 13,
+     "name": "b"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 16,
+     "key": "a",
+     "line": 15,
+     "name": "a"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "ld var init": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "500",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "ld var type": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "REAL"
+    }
+   ]
+  }
+ },
+ "ld var removed": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 13,
+     "key": "a",
+     "line": 12,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 15,
+     "key": "b",
+     "line": 14,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    }
+   ]
+  }
+ },
+ "ld var added": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 15,
+     "key": "a",
+     "line": 14,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 17,
+     "key": "b",
+     "line": 16,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    },
+    {
+     "line": 11,
+     "name": "Extra",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "ld file comment": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "comments": [
+    {
+     "endLine": 15,
+     "line": 15,
+     "text": "new note"
+    }
+   ],
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 17,
+     "key": "b",
+     "line": 16,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "ld fb pin type": {
+  "lang": "ld",
+  "base": {
+   "blocks": [
+    {
+     "endLine": 12,
+     "line": 1,
+     "name": "Fb",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "I1",
+       "type": "BOOL"
+      },
+      {
+       "dir": "out",
+       "name": "Q",
+       "type": "BOOL"
+      }
+     ]
+    }
+   ],
+   "name": "",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "Q"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "I1"
+      }
+     ],
+     "endLine": 10,
+     "key": "Fb/r",
+     "line": 9,
+     "name": "r",
+     "pou": "Fb"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "I1",
+     "pou": "Fb",
+     "section": "VAR_INPUT",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Q",
+     "pou": "Fb",
+     "section": "VAR_OUTPUT",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "blocks": [
+    {
+     "endLine": 12,
+     "line": 1,
+     "name": "Fb",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "I1",
+       "type": "INT"
+      },
+      {
+       "dir": "out",
+       "name": "Q",
+       "type": "BOOL"
+      }
+     ]
+    }
+   ],
+   "name": "",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "Q"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "I1"
+      }
+     ],
+     "endLine": 10,
+     "key": "Fb/r",
+     "line": 9,
+     "name": "r",
+     "pou": "Fb"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "I1",
+     "pou": "Fb",
+     "section": "VAR_INPUT",
+     "type": "INT"
+    },
+    {
+     "line": 6,
+     "name": "Q",
+     "pou": "Fb",
+     "section": "VAR_OUTPUT",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "ld undrawn body": {
+  "lang": "ld",
+  "base": {
+   "blocks": [
+    {
+     "endLine": 15,
+     "line": 11,
+     "name": "Helper",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "x",
+       "type": "BOOL"
+      },
+      {
+       "dir": "out",
+       "name": "y",
+       "type": "BOOL"
+      }
+     ]
+    }
+   ],
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 8,
+     "key": "a",
+     "line": 7,
+     "name": "a"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "x",
+     "pou": "Helper",
+     "section": "VAR_INPUT",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "y",
+     "pou": "Helper",
+     "section": "VAR_OUTPUT",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "blocks": [
+    {
+     "endLine": 15,
+     "line": 11,
+     "name": "Helper",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "x",
+       "type": "BOOL"
+      },
+      {
+       "dir": "out",
+       "name": "y",
+       "type": "BOOL"
+      }
+     ]
+    }
+   ],
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 8,
+     "key": "a",
+     "line": 7,
+     "name": "a"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "x",
+     "pou": "Helper",
+     "section": "VAR_INPUT",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "y",
+     "pou": "Helper",
+     "section": "VAR_OUTPUT",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "ld line shift only": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 16,
+     "key": "a",
+     "line": 15,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 18,
+     "key": "b",
+     "line": 17,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 5,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 12,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "sfc cond": {
+  "lang": "sfc",
+  "base": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 18,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 17,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "NOT Go",
+     "endLine": 20,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "normal",
+     "line": 19,
+     "name": "b",
+     "to": [
+      "Idle"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go AND Y",
+     "endLine": 18,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 17,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "NOT Go",
+     "endLine": 20,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "normal",
+     "line": 19,
+     "name": "b",
+     "to": [
+      "Idle"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "sfc var init": {
+  "lang": "sfc",
+  "base": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 18,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 17,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "NOT Go",
+     "endLine": 20,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "normal",
+     "line": 19,
+     "name": "b",
+     "to": [
+      "Idle"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 18,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 17,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "NOT Go",
+     "endLine": 20,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "normal",
+     "line": 19,
+     "name": "b",
+     "to": [
+      "Idle"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "500",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "sfc trans order": {
+  "lang": "sfc",
+  "base": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 18,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 17,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "NOT Go",
+     "endLine": 20,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "normal",
+     "line": 19,
+     "name": "b",
+     "to": [
+      "Idle"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "NOT Go",
+     "endLine": 18,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "normal",
+     "line": 17,
+     "name": "b",
+     "to": [
+      "Idle"
+     ]
+    },
+    {
+     "cond": "Go",
+     "endLine": 20,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 19,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "sfc unnamed insert": {
+  "lang": "sfc",
+  "base": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 18,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:17",
+     "key": "Idle>Run",
+     "kind": "normal",
+     "line": 17,
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "NOT Go",
+     "endLine": 20,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:19",
+     "key": "Run>Idle",
+     "kind": "normal",
+     "line": 19,
+     "to": [
+      "Idle"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "name": "Q",
+   "steps": [
+    {
+     "actions": [
+      {
+       "line": 12,
+       "qualifier": "R",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 13,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 11,
+     "name": "Idle"
+    },
+    {
+     "actions": [
+      {
+       "line": 15,
+       "qualifier": "S",
+       "target": "Lamp"
+      }
+     ],
+     "endLine": 16,
+     "id": "st:Run",
+     "initial": false,
+     "line": 14,
+     "name": "Run"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Y",
+     "endLine": 18,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:17",
+     "key": "Idle>Run",
+     "kind": "alt",
+     "line": 17,
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "Go",
+     "endLine": 20,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:19",
+     "key": "Idle>Run~2",
+     "kind": "alt",
+     "line": 19,
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "NOT Go",
+     "endLine": 22,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:21",
+     "key": "Run>Idle",
+     "kind": "normal",
+     "line": 21,
+     "to": [
+      "Idle"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Lamp",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "X",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "fbd threshold": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "90.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 90.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "90.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "90.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "fbd var init": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "50",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "fbd order swap": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 11,
+      "line": 11,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    },
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 12,
+      "line": 12,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 12,
+      "line": 12,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 12,
+      "line": 12,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 12,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 12
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 12,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 12,
+      "line": 12,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "ld add TON use": {
+  "lang": "ld",
+  "base": {
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      }
+     ],
+     "endLine": 14,
+     "key": "a",
+     "line": 13,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 16,
+     "key": "b",
+     "line": 15,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "fbTypes": [
+    {
+     "args": "PT := T#1S",
+     "detail": "on-delay timer",
+     "name": "TON",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "IN",
+       "type": "BOOL"
+      },
+      {
+       "dir": "in",
+       "name": "PT",
+       "type": "TIME"
+      },
+      {
+       "dir": "out",
+       "name": "Q",
+       "type": "BOOL"
+      },
+      {
+       "dir": "out",
+       "name": "ET",
+       "type": "TIME"
+      }
+     ],
+     "powerIn": "IN",
+     "powerOut": "Q",
+     "prefix": "t"
+    }
+   ],
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      },
+      {
+       "args": "PT := T#2S",
+       "inst": "t1",
+       "kind": "fb",
+       "powerIn": "IN",
+       "powerOut": "Q",
+       "type": "TON"
+      }
+     ],
+     "endLine": 15,
+     "key": "a",
+     "line": 14,
+     "name": "a"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "N"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "B"
+      }
+     ],
+     "endLine": 17,
+     "key": "b",
+     "line": 16,
+     "name": "b"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "B",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "N",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    },
+    {
+     "init": "5",
+     "line": 10,
+     "name": "Cnt",
+     "section": "VAR",
+     "type": "INT"
+    },
+    {
+     "line": 11,
+     "name": "t1",
+     "section": "VAR",
+     "type": "TON"
+    }
+   ]
+  }
+ },
+ "ld used fb pin type": {
+  "lang": "ld",
+  "base": {
+   "blocks": [
+    {
+     "endLine": 12,
+     "line": 1,
+     "name": "Fb",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "I1",
+       "type": "BOOL"
+      },
+      {
+       "dir": "out",
+       "name": "Q",
+       "type": "BOOL"
+      }
+     ]
+    }
+   ],
+   "fbTypes": [
+    {
+     "detail": "I1 → Q",
+     "name": "Fb",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "I1",
+       "type": "BOOL"
+      },
+      {
+       "dir": "out",
+       "name": "Q",
+       "type": "BOOL"
+      }
+     ],
+     "powerIn": "I1",
+     "powerOut": "Q",
+     "prefix": "f",
+     "user": true
+    }
+   ],
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "Q"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "I1"
+      }
+     ],
+     "endLine": 10,
+     "key": "Fb/r",
+     "line": 9,
+     "name": "r",
+     "pou": "Fb"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      },
+      {
+       "inst": "f1",
+       "kind": "fb",
+       "powerIn": "I1",
+       "powerOut": "Q",
+       "type": "Fb"
+      }
+     ],
+     "endLine": 23,
+     "key": "x",
+     "line": 22,
+     "name": "x"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "I1",
+     "pou": "Fb",
+     "section": "VAR_INPUT",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Q",
+     "pou": "Fb",
+     "section": "VAR_OUTPUT",
+     "type": "BOOL"
+    },
+    {
+     "line": 15,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 16,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 19,
+     "name": "f1",
+     "section": "VAR",
+     "type": "Fb"
+    }
+   ]
+  },
+  "head": {
+   "blocks": [
+    {
+     "endLine": 12,
+     "line": 1,
+     "name": "Fb",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "I1",
+       "type": "INT"
+      },
+      {
+       "dir": "out",
+       "name": "Q",
+       "type": "BOOL"
+      }
+     ]
+    }
+   ],
+   "fbTypes": [
+    {
+     "args": "I1 := _",
+     "detail": "no power → Q",
+     "name": "Fb",
+     "pins": [
+      {
+       "dir": "in",
+       "name": "I1",
+       "type": "INT"
+      },
+      {
+       "dir": "out",
+       "name": "Q",
+       "type": "BOOL"
+      }
+     ],
+     "powerOut": "Q",
+     "prefix": "f",
+     "user": true
+    }
+   ],
+   "name": "P",
+   "rungs": [
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "Q"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "I1"
+      }
+     ],
+     "endLine": 10,
+     "key": "Fb/r",
+     "line": 9,
+     "name": "r",
+     "pou": "Fb"
+    },
+    {
+     "coils": [
+      {
+       "kind": "coil",
+       "ref": "M"
+      }
+     ],
+     "elements": [
+      {
+       "kind": "contact",
+       "ref": "A"
+      },
+      {
+       "inst": "f1",
+       "kind": "fb",
+       "powerOut": "Q",
+       "type": "Fb"
+      }
+     ],
+     "endLine": 23,
+     "key": "x",
+     "line": 22,
+     "name": "x"
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "I1",
+     "pou": "Fb",
+     "section": "VAR_INPUT",
+     "type": "INT"
+    },
+    {
+     "line": 6,
+     "name": "Q",
+     "pou": "Fb",
+     "section": "VAR_OUTPUT",
+     "type": "BOOL"
+    },
+    {
+     "line": 15,
+     "name": "A",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 16,
+     "name": "M",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 19,
+     "name": "f1",
+     "section": "VAR",
+     "type": "Fb"
+    }
+   ]
+  }
+ },
+ "fbd insert top": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 13,
+      "endCol": 20,
+      "endLine": 12,
+      "line": 12,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.Low",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 22,
+      "endCol": 26,
+      "endLine": 12,
+      "line": 12,
+      "text": "10.0"
+     },
+     "from": "k:c.Low.1",
+     "to": "b:c.Low",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 10,
+      "endCol": 27,
+      "endLine": 12,
+      "line": 12,
+      "text": "LT(LevelIn, 10.0)"
+     },
+     "from": "b:c.Low",
+     "fromPin": "OUT",
+     "to": "c:Low"
+    },
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 13,
+      "line": 13,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#2",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 13,
+      "line": 13,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 13,
+      "line": 13,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 14,
+      "line": 14,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:Low",
+     "kind": "coil",
+     "label": "Low",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "exec": 2,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 13
+    },
+    {
+     "exec": 3,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 14
+    },
+    {
+     "id": "b:c.Low",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 12,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 12
+    },
+    {
+     "id": "k:c.Low.1",
+     "kind": "input",
+     "label": "10.0",
+     "layer": 0,
+     "line": 12,
+     "src": {
+      "col": 22,
+      "endCol": 26,
+      "endLine": 12,
+      "line": 12,
+      "text": "10.0"
+     }
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 13,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 13,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 13,
+      "line": 13,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:LevelIn#2",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 12
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Low",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 9,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "fbd insert bottom": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 12,
+      "line": 12,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 12,
+      "line": 12,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 12,
+      "line": 12,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 13,
+      "line": 13,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    },
+    {
+     "arg": {
+      "col": 13,
+      "endCol": 20,
+      "endLine": 14,
+      "line": 14,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#2",
+     "to": "b:c.Low",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 22,
+      "endCol": 26,
+      "endLine": 14,
+      "line": 14,
+      "text": "10.0"
+     },
+     "from": "k:c.Low.1",
+     "to": "b:c.Low",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 10,
+      "endCol": 27,
+      "endLine": 14,
+      "line": 14,
+      "text": "LT(LevelIn, 10.0)"
+     },
+     "from": "b:c.Low",
+     "fromPin": "OUT",
+     "to": "c:Low"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 13
+    },
+    {
+     "exec": 3,
+     "id": "c:Low",
+     "kind": "coil",
+     "label": "Low",
+     "layer": 2,
+     "line": 14
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 12,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 12
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 12,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 12,
+      "line": 12,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "b:c.Low",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 14,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.Low.1",
+     "kind": "input",
+     "label": "10.0",
+     "layer": 0,
+     "line": 14,
+     "src": {
+      "col": 22,
+      "endCol": 26,
+      "endLine": 14,
+      "line": 14,
+      "text": "10.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    },
+    {
+     "id": "v:LevelIn#2",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 12
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Low",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 9,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "fbd add function": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 18,
+      "endCol": 25,
+      "endLine": 11,
+      "line": 11,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High.0",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 27,
+      "endCol": 30,
+      "endLine": 11,
+      "line": 11,
+      "text": "1.0"
+     },
+     "from": "k:c.High.0.1",
+     "to": "b:c.High.0",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 31,
+      "endLine": 11,
+      "line": 11,
+      "text": "MAX(LevelIn, 1.0)"
+     },
+     "from": "b:c.High.0",
+     "fromPin": "OUT",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 33,
+      "endCol": 37,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 38,
+      "endLine": 11,
+      "line": 11,
+      "text": "GT(MAX(LevelIn, 1.0), 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 12,
+      "line": 12,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 3,
+     "line": 11
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 3,
+     "line": 12
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 2,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "b:c.High.0",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "MAX",
+     "layer": 1,
+     "line": 11,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 11
+    },
+    {
+     "id": "k:c.High.0.1",
+     "kind": "input",
+     "label": "1.0",
+     "layer": 0,
+     "line": 11,
+     "src": {
+      "col": 27,
+      "endCol": 30,
+      "endLine": 11,
+      "line": 11,
+      "text": "1.0"
+     }
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 1,
+     "line": 11,
+     "src": {
+      "col": 33,
+      "endCol": 37,
+      "endLine": 11,
+      "line": 11,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 2
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "init": "5",
+     "line": 8,
+     "name": "k",
+     "section": "VAR",
+     "type": "INT"
+    }
+   ]
+  }
+ },
+ "fbd pos before": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 15,
+      "endCol": 22,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.Alert",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "5.0"
+     },
+     "from": "k:c.Alert.1",
+     "to": "b:c.Alert",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "LT(LevelIn, 5.0)"
+     },
+     "from": "b:c.Alert",
+     "fromPin": "OUT",
+     "to": "c:Alert"
+    },
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 17,
+      "line": 17,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#2",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 17,
+      "line": 17,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 17,
+      "line": 17,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 18,
+      "line": 18,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:Alert",
+     "kind": "coil",
+     "label": "Alert",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "exec": 3,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 18
+    },
+    {
+     "id": "b:c.Alert",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.Alert.1",
+     "kind": "input",
+     "label": "5.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "5.0"
+     }
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 17,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 17,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 17,
+      "line": 17,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:LevelIn#2",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "fbd pos middle": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 15,
+      "endCol": 22,
+      "endLine": 17,
+      "line": 17,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#2",
+     "to": "b:c.Alert",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 17,
+      "line": 17,
+      "text": "5.0"
+     },
+     "from": "k:c.Alert.1",
+     "to": "b:c.Alert",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 28,
+      "endLine": 17,
+      "line": 17,
+      "text": "LT(LevelIn, 5.0)"
+     },
+     "from": "b:c.Alert",
+     "fromPin": "OUT",
+     "to": "c:Alert"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 18,
+      "line": 18,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alert",
+     "kind": "coil",
+     "label": "Alert",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "exec": 3,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 18
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "b:c.Alert",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 17,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.Alert.1",
+     "kind": "input",
+     "label": "5.0",
+     "layer": 0,
+     "line": 17,
+     "src": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 17,
+      "line": 17,
+      "text": "5.0"
+     }
+    },
+    {
+     "id": "v:LevelIn#2",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "fbd pos end": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    },
+    {
+     "arg": {
+      "col": 15,
+      "endCol": 22,
+      "endLine": 18,
+      "line": 18,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#2",
+     "to": "b:c.Alert",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 18,
+      "line": 18,
+      "text": "5.0"
+     },
+     "from": "k:c.Alert.1",
+     "to": "b:c.Alert",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 28,
+      "endLine": 18,
+      "line": 18,
+      "text": "LT(LevelIn, 5.0)"
+     },
+     "from": "b:c.Alert",
+     "fromPin": "OUT",
+     "to": "c:Alert"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "exec": 3,
+     "id": "c:Alert",
+     "kind": "coil",
+     "label": "Alert",
+     "layer": 2,
+     "line": 18
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "b:c.Alert",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 18,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.Alert.1",
+     "kind": "input",
+     "label": "5.0",
+     "layer": 0,
+     "line": 18,
+     "src": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 18,
+      "line": 18,
+      "text": "5.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    },
+    {
+     "id": "v:LevelIn#2",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "fbd pos rename": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 13,
+      "endCol": 17,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm2"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm2",
+     "kind": "coil",
+     "label": "Alarm2",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "fbd pos six": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 19,
+      "endLine": 18,
+      "line": 18,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#2",
+     "to": "b:c.X1",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 18,
+      "line": 18,
+      "text": "1.0"
+     },
+     "from": "k:c.X1.1",
+     "to": "b:c.X1",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 9,
+      "endCol": 25,
+      "endLine": 18,
+      "line": 18,
+      "text": "LT(LevelIn, 1.0)"
+     },
+     "from": "b:c.X1",
+     "fromPin": "OUT",
+     "to": "c:X1"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 19,
+      "endLine": 19,
+      "line": 19,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#3",
+     "to": "b:c.X2",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 19,
+      "line": 19,
+      "text": "2.0"
+     },
+     "from": "k:c.X2.1",
+     "to": "b:c.X2",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 9,
+      "endCol": 25,
+      "endLine": 19,
+      "line": 19,
+      "text": "LT(LevelIn, 2.0)"
+     },
+     "from": "b:c.X2",
+     "fromPin": "OUT",
+     "to": "c:X2"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 19,
+      "endLine": 20,
+      "line": 20,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#4",
+     "to": "b:c.X3",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 20,
+      "line": 20,
+      "text": "3.0"
+     },
+     "from": "k:c.X3.1",
+     "to": "b:c.X3",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 9,
+      "endCol": 25,
+      "endLine": 20,
+      "line": 20,
+      "text": "LT(LevelIn, 3.0)"
+     },
+     "from": "b:c.X3",
+     "fromPin": "OUT",
+     "to": "c:X3"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 19,
+      "endLine": 21,
+      "line": 21,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#5",
+     "to": "b:c.X4",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 21,
+      "line": 21,
+      "text": "4.0"
+     },
+     "from": "k:c.X4.1",
+     "to": "b:c.X4",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 9,
+      "endCol": 25,
+      "endLine": 21,
+      "line": 21,
+      "text": "LT(LevelIn, 4.0)"
+     },
+     "from": "b:c.X4",
+     "fromPin": "OUT",
+     "to": "c:X4"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 19,
+      "endLine": 22,
+      "line": 22,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#6",
+     "to": "b:c.X5",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 22,
+      "line": 22,
+      "text": "5.0"
+     },
+     "from": "k:c.X5.1",
+     "to": "b:c.X5",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 9,
+      "endCol": 25,
+      "endLine": 22,
+      "line": 22,
+      "text": "LT(LevelIn, 5.0)"
+     },
+     "from": "b:c.X5",
+     "fromPin": "OUT",
+     "to": "c:X5"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 19,
+      "endLine": 23,
+      "line": 23,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#7",
+     "to": "b:c.X6",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 23,
+      "line": 23,
+      "text": "6.0"
+     },
+     "from": "k:c.X6.1",
+     "to": "b:c.X6",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 9,
+      "endCol": 25,
+      "endLine": 23,
+      "line": 23,
+      "text": "LT(LevelIn, 6.0)"
+     },
+     "from": "b:c.X6",
+     "fromPin": "OUT",
+     "to": "c:X6"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "exec": 3,
+     "id": "c:X1",
+     "kind": "coil",
+     "label": "X1",
+     "layer": 2,
+     "line": 18
+    },
+    {
+     "exec": 4,
+     "id": "c:X2",
+     "kind": "coil",
+     "label": "X2",
+     "layer": 2,
+     "line": 19
+    },
+    {
+     "exec": 5,
+     "id": "c:X3",
+     "kind": "coil",
+     "label": "X3",
+     "layer": 2,
+     "line": 20
+    },
+    {
+     "exec": 6,
+     "id": "c:X4",
+     "kind": "coil",
+     "label": "X4",
+     "layer": 2,
+     "line": 21
+    },
+    {
+     "exec": 7,
+     "id": "c:X5",
+     "kind": "coil",
+     "label": "X5",
+     "layer": 2,
+     "line": 22
+    },
+    {
+     "exec": 8,
+     "id": "c:X6",
+     "kind": "coil",
+     "label": "X6",
+     "layer": 2,
+     "line": 23
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "b:c.X1",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 18,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.X1.1",
+     "kind": "input",
+     "label": "1.0",
+     "layer": 0,
+     "line": 18,
+     "src": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 18,
+      "line": 18,
+      "text": "1.0"
+     }
+    },
+    {
+     "id": "b:c.X2",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 19,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.X2.1",
+     "kind": "input",
+     "label": "2.0",
+     "layer": 0,
+     "line": 19,
+     "src": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 19,
+      "line": 19,
+      "text": "2.0"
+     }
+    },
+    {
+     "id": "b:c.X3",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 20,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.X3.1",
+     "kind": "input",
+     "label": "3.0",
+     "layer": 0,
+     "line": 20,
+     "src": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 20,
+      "line": 20,
+      "text": "3.0"
+     }
+    },
+    {
+     "id": "b:c.X4",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 21,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.X4.1",
+     "kind": "input",
+     "label": "4.0",
+     "layer": 0,
+     "line": 21,
+     "src": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 21,
+      "line": 21,
+      "text": "4.0"
+     }
+    },
+    {
+     "id": "b:c.X5",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 22,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.X5.1",
+     "kind": "input",
+     "label": "5.0",
+     "layer": 0,
+     "line": 22,
+     "src": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 22,
+      "line": 22,
+      "text": "5.0"
+     }
+    },
+    {
+     "id": "b:c.X6",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 23,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.X6.1",
+     "kind": "input",
+     "label": "6.0",
+     "layer": 0,
+     "line": 23,
+     "src": {
+      "col": 21,
+      "endCol": 24,
+      "endLine": 23,
+      "line": 23,
+      "text": "6.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    },
+    {
+     "id": "v:LevelIn#2",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:LevelIn#3",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:LevelIn#4",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:LevelIn#5",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:LevelIn#6",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:LevelIn#7",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "fbd pos removed": {
+  "lang": "fbd",
+  "base": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 15,
+      "endCol": 22,
+      "endLine": 17,
+      "line": 17,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn#2",
+     "to": "b:c.Alert",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 17,
+      "line": 17,
+      "text": "5.0"
+     },
+     "from": "k:c.Alert.1",
+     "to": "b:c.Alert",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 28,
+      "endLine": 17,
+      "line": 17,
+      "text": "LT(LevelIn, 5.0)"
+     },
+     "from": "b:c.Alert",
+     "fromPin": "OUT",
+     "to": "c:Alert"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 18,
+      "line": 18,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alert",
+     "kind": "coil",
+     "label": "Alert",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "exec": 3,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 18
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "b:c.Alert",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "LT",
+     "layer": 1,
+     "line": 17,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "k:c.Alert.1",
+     "kind": "input",
+     "label": "5.0",
+     "layer": 0,
+     "line": 17,
+     "src": {
+      "col": 24,
+      "endCol": 27,
+      "endLine": 17,
+      "line": 17,
+      "text": "5.0"
+     }
+    },
+    {
+     "id": "v:LevelIn#2",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "edges": [
+    {
+     "arg": {
+      "col": 14,
+      "endCol": 21,
+      "endLine": 16,
+      "line": 16,
+      "text": "LevelIn"
+     },
+     "from": "v:LevelIn",
+     "to": "b:c.High",
+     "toPin": "IN1"
+    },
+    {
+     "arg": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     },
+     "from": "k:c.High.1",
+     "to": "b:c.High",
+     "toPin": "IN2"
+    },
+    {
+     "arg": {
+      "col": 11,
+      "endCol": 28,
+      "endLine": 16,
+      "line": 16,
+      "text": "GT(LevelIn, 80.0)"
+     },
+     "from": "b:c.High",
+     "fromPin": "OUT",
+     "to": "c:High"
+    },
+    {
+     "arg": {
+      "col": 12,
+      "endCol": 16,
+      "endLine": 17,
+      "line": 17,
+      "text": "High"
+     },
+     "from": "v:High",
+     "to": "c:Alarm"
+    }
+   ],
+   "name": "L",
+   "nodes": [
+    {
+     "exec": 1,
+     "id": "c:High",
+     "kind": "coil",
+     "label": "High",
+     "layer": 2,
+     "line": 16
+    },
+    {
+     "exec": 2,
+     "id": "c:Alarm",
+     "kind": "coil",
+     "label": "Alarm",
+     "layer": 2,
+     "line": 17
+    },
+    {
+     "id": "b:c.High",
+     "inputs": [
+      "IN1",
+      "IN2"
+     ],
+     "kind": "block",
+     "label": "GT",
+     "layer": 1,
+     "line": 16,
+     "outputs": [
+      "OUT"
+     ]
+    },
+    {
+     "id": "v:LevelIn",
+     "kind": "input",
+     "label": "LevelIn",
+     "layer": 0,
+     "line": 16
+    },
+    {
+     "id": "k:c.High.1",
+     "kind": "input",
+     "label": "80.0",
+     "layer": 0,
+     "line": 16,
+     "src": {
+      "col": 23,
+      "endCol": 27,
+      "endLine": 16,
+      "line": 16,
+      "text": "80.0"
+     }
+    },
+    {
+     "id": "v:High",
+     "kind": "input",
+     "label": "High",
+     "layer": 1
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "LevelIn",
+     "section": "VAR_EXTERNAL",
+     "type": "REAL"
+    },
+    {
+     "line": 4,
+     "name": "High",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 5,
+     "name": "Alarm",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 6,
+     "name": "Alert",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 7,
+     "name": "Alarm2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 8,
+     "name": "X1",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 9,
+     "name": "X2",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 10,
+     "name": "X3",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 11,
+     "name": "X4",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 12,
+     "name": "X5",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 13,
+     "name": "X6",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "sfc pos before": {
+  "lang": "sfc",
+  "base": {
+   "name": "Q",
+   "steps": [
+    {
+     "endLine": 8,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 7,
+     "name": "Idle"
+    },
+    {
+     "endLine": 10,
+     "id": "st:Run",
+     "initial": false,
+     "line": 9,
+     "name": "Run"
+    },
+    {
+     "endLine": 12,
+     "id": "st:Fault",
+     "initial": false,
+     "line": 11,
+     "name": "Fault"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 14,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 13,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "name": "Q",
+   "steps": [
+    {
+     "endLine": 8,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 7,
+     "name": "Idle"
+    },
+    {
+     "endLine": 10,
+     "id": "st:Run",
+     "initial": false,
+     "line": 9,
+     "name": "Run"
+    },
+    {
+     "endLine": 12,
+     "id": "st:Fault",
+     "initial": false,
+     "line": 11,
+     "name": "Fault"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Y",
+     "endLine": 14,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "alt",
+     "line": 13,
+     "name": "b",
+     "to": [
+      "Fault"
+     ]
+    },
+    {
+     "cond": "Go",
+     "endLine": 16,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "alt",
+     "line": 15,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "sfc pos after": {
+  "lang": "sfc",
+  "base": {
+   "name": "Q",
+   "steps": [
+    {
+     "endLine": 8,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 7,
+     "name": "Idle"
+    },
+    {
+     "endLine": 10,
+     "id": "st:Run",
+     "initial": false,
+     "line": 9,
+     "name": "Run"
+    },
+    {
+     "endLine": 12,
+     "id": "st:Fault",
+     "initial": false,
+     "line": 11,
+     "name": "Fault"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 14,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 13,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "name": "Q",
+   "steps": [
+    {
+     "endLine": 8,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 7,
+     "name": "Idle"
+    },
+    {
+     "endLine": 10,
+     "id": "st:Run",
+     "initial": false,
+     "line": 9,
+     "name": "Run"
+    },
+    {
+     "endLine": 12,
+     "id": "st:Fault",
+     "initial": false,
+     "line": 11,
+     "name": "Fault"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 14,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "alt",
+     "line": 13,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "Y",
+     "endLine": 16,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:b",
+     "key": "b",
+     "kind": "alt",
+     "line": 15,
+     "name": "b",
+     "to": [
+      "Fault"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ },
+ "sfc pos other step": {
+  "lang": "sfc",
+  "base": {
+   "name": "Q",
+   "steps": [
+    {
+     "endLine": 8,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 7,
+     "name": "Idle"
+    },
+    {
+     "endLine": 10,
+     "id": "st:Run",
+     "initial": false,
+     "line": 9,
+     "name": "Run"
+    },
+    {
+     "endLine": 12,
+     "id": "st:Fault",
+     "initial": false,
+     "line": 11,
+     "name": "Fault"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 14,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 13,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  },
+  "head": {
+   "name": "Q",
+   "steps": [
+    {
+     "endLine": 8,
+     "id": "st:Idle",
+     "initial": true,
+     "line": 7,
+     "name": "Idle"
+    },
+    {
+     "endLine": 10,
+     "id": "st:Run",
+     "initial": false,
+     "line": 9,
+     "name": "Run"
+    },
+    {
+     "endLine": 12,
+     "id": "st:Fault",
+     "initial": false,
+     "line": 11,
+     "name": "Fault"
+    }
+   ],
+   "trans": [
+    {
+     "cond": "Go",
+     "endLine": 14,
+     "from": [
+      "Idle"
+     ],
+     "id": "tr:a",
+     "key": "a",
+     "kind": "normal",
+     "line": 13,
+     "name": "a",
+     "to": [
+      "Run"
+     ]
+    },
+    {
+     "cond": "Y",
+     "endLine": 16,
+     "from": [
+      "Run"
+     ],
+     "id": "tr:c",
+     "key": "c",
+     "kind": "normal",
+     "line": 15,
+     "name": "c",
+     "to": [
+      "Fault"
+     ]
+    }
+   ],
+   "vars": [
+    {
+     "line": 3,
+     "name": "Go",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    },
+    {
+     "line": 4,
+     "name": "Y",
+     "section": "VAR_EXTERNAL",
+     "type": "BOOL"
+    }
+   ]
+  }
+ }
+}

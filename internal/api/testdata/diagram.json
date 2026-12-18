@@ -1,0 +1,52 @@
+{
+  "path": "units/lift-station/programs/trip.ld",
+  "round": 2,
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "lang": "ld",
+  "base": {
+    "model": {
+      "name": "Trip",
+      "rungs": [
+        {
+          "key": "trip",
+          "name": "trip",
+          "line": 3,
+          "endLine": 4,
+          "elements": [
+            {
+              "kind": "contact",
+              "ref": "p2_hi"
+            }
+          ],
+          "coils": [
+            {
+              "kind": "coil",
+              "ref": "p2_hi_trip"
+            }
+          ]
+        }
+      ]
+    },
+    "notDrawn": [
+      {
+        "name": "Helper",
+        "kind": "FUNCTION_BLOCK",
+        "line": 12
+      }
+    ]
+  },
+  "head": {
+    "missing": true,
+    "model": {
+      "name": "Trip",
+      "blank": true
+    },
+    "notDrawn": [
+      {
+        "name": "Helper",
+        "kind": "FUNCTION_BLOCK",
+        "line": 12
+      }
+    ]
+  }
+}

@@ -1,0 +1,182 @@
+package builder
+
+import (
+	"context"
+	"errors"
+	"path"
+	"strings"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// Workspace is the builder's git: the system repo, written only by the
+// builder. The hardened implementation is gitws;
+// the tests here use an in-memory one. Every
+// commit message and trailer is the builder's own text, never an agent's.
+type Workspace interface {
+	// Head returns main's HEAD.
+	Head(ctx context.Context) (string, error)
+	// Export writes commit's tree to dst (missing or empty) as plain
+	// files: no .git, no symlinks, and no .cuttle/.
+	Export(ctx context.Context, commit, dst string) error
+	// Ingest copies the agent's tree dir into a commit on req/<id> whose
+	// parent is parent, under the rules QUESTIONS.md is read
+	// out and never committed. If nothing changed, Commit is parent.
+	// refused are paths refused before the walk (a runner's unsent paths,
+	// the files its upload refused): each keeps the parent's version, at
+	// or under it, and is listed in Refused.
+	Ingest(ctx context.Context, id, parent, dir string, refused []Refusal) (Ingested, error)
+	// Diff lists the files changed from one commit to another, with their
+	// unified diffs.
+	Diff(ctx context.Context, from, to string) ([]api.FileDiff, error)
+	// Rebase replays the request's change onto onto: everything from where
+	// its rounds left main (the merge base of commit and onto) to commit.
+	Rebase(ctx context.Context, id, commit, onto string) (Replayed, error)
+	// Revert makes the inverse of commit's change, on top of onto. It
+	// keeps onto's .cuttle/, so the reverted request's record stays.
+	Revert(ctx context.Context, id, commit, onto string) (Replayed, error)
+	// Merged returns the commit on main that carries the trailer
+	// Cuttle-Request: <id>, if there is one.
+	Merged(ctx context.Context, id string) (string, bool, error)
+	// Merge puts one commit on main whose parent is onto (refused if main
+	// isn't at onto) and whose tree is commit's tree plus the request's
+	// record file at .cuttle/requests/<id>.md.
+	Merge(ctx context.Context, m MergeSpec) (string, error)
+	// Stage builds the commit Merge would put on main and keeps it, with
+	// main untouched. It makes every check Merge makes.
+	Stage(ctx context.Context, m MergeSpec) (string, error)
+	// DropStage forgets the commit Stage kept for id (none is fine).
+	DropStage(ctx context.Context, id string) error
+	// Land moves main to staged, a commit Stage built for m, and to
+	// nothing else: it refuses unless main is still at m.Onto and staged
+	// is exactly the commit Stage builds for m now. A fast-forward.
+	Land(ctx context.Context, m MergeSpec, staged string) (string, error)
+	// Record puts the record file alone in a commit on main (a rejection).
+	Record(ctx context.Context, m MergeSpec) (string, error)
+	// File reads one file at a commit, by its path from the root, for the
+	// files Cuttle itself obeys (runner-labels.yaml). fs.ErrNotExist when
+	// there is none; ErrNotFile for anything but a regular file of at most
+	// max bytes. Any other error is git's, and says nothing of the file.
+	File(ctx context.Context, commit, path string, max int64) ([]byte, error)
+	// ManifestKeys lists the unit manifests changed from one commit to
+	// another whose protected keys (password-file, tls,
+	// state-dir, audit, retain) changed, or that don't parse.
+	ManifestKeys(ctx context.Context, from, to string) ([]KeyChange, error)
+	// CaseCollisions lists the names that one commit or the other holds
+	// side by side, that a Mac or Windows disk takes for one, and that the
+	// change from one commit to the other touches.
+	CaseCollisions(ctx context.Context, from, to string) ([]CaseCollision, error)
+}
+
+// ErrNotFile is Workspace.File's error for a path that is there but isn't
+// a regular file within the size limit.
+var ErrNotFile = errors.New("not a regular file within the size limit")
+
+// KeyChange is one manifest whose protected keys changed, and how.
+type KeyChange struct {
+	Path string
+	Why  string
+}
+
+// CaseCollision is two or more names in one tree that differ only in case, in
+// how an accented letter is written (NFC or NFD), or in dots and spaces at the
+// end of a name, which Windows drops.
+type CaseCollision struct {
+	Names   []string // the paths that clash, sorted; a directory ends in /
+	Deleted []string // files at or under them that the change deletes, sorted
+}
+
+// Ingested is the result of Ingest.
+type Ingested struct {
+	Commit     string
+	Tree       string
+	Changed    []string  // paths changed against the parent
+	Refused    []Refusal // paths ingest would not take
+	Skipped    []string  // tool output and built binaries left out (gitws.Skip, ELF files), for the record
+	Unexpected []string  // the skipped that aren't known tool output (ELF files): shown amber
+	Questions  string    // QUESTIONS.md, as plain text; "" if none
+}
+
+// Refusal is one path ingest would not take, and why.
+type Refusal struct {
+	Path string
+	Why  string
+}
+
+// Replayed is the result of Rebase or Revert.
+type Replayed struct {
+	Commit   string
+	Tree     string
+	Conflict string // the conflict, if the replay didn't apply; then Commit is ""
+}
+
+// MergeSpec is one commit on main.
+type MergeSpec struct {
+	ID       string
+	Onto     string // main's HEAD the commit goes on; Merge refuses if main moved
+	Commit   string // Merge: the commit whose tree goes on main; Record: ""
+	Tree     string // Merge: Commit's tree as gated; Merge refuses a commit with another tree
+	Record   []byte // .cuttle/requests/<id>.md
+	Message  string // the subject line, written by Cuttle
+	Trailers [][2]string
+}
+
+// GateSpec is one gate run on an export of an ingested commit.
+type GateSpec struct {
+	RequestID string
+	Round     int
+	Dir       string   // the export, read-only
+	Units     []string // the units the change touches
+	Changed   []string // every path the change touches; empty for an empty change
+}
+
+// Gate runs the gate in its sandbox.
+type Gate interface {
+	Run(ctx context.Context, spec GateSpec) ([]store.GateStep, error)
+}
+
+// ContextBuilder writes context.md for a round into dir (bound at
+// /cuttle), from tree, a fresh export the agent hasn't touched yet.
+type ContextBuilder interface {
+	Build(ctx context.Context, r store.Request, tree, dir string) error
+}
+
+// EventSink takes the agent's events, for the request panel's stream.
+type EventSink interface {
+	Event(id string, round int, e Event)
+}
+
+// Diagrams reads the drawable models of one changed diagram file at two
+// commits (naut diagram model, in a sandbox). It never returns an error: a
+// naut that can't answer gives a side with a Fallback reason. It is slow, so
+// the card never calls it; GET /requests/{id}/diagram does.
+type Diagrams interface {
+	Diagram(ctx context.Context, base, commit, path string) api.DiagramResponse
+}
+
+// LogicModels reads the drawable model of the program a unit's task runs, at
+// a commit (naut diagram model and naut compose, in a sandbox). A task that
+// does not exist is a not_found error; every other failure is a Diagram
+// fallback with its reason.
+type LogicModels interface {
+	Logic(ctx context.Context, commit, unit, task string) (api.LogicDiagramResponse, error)
+}
+
+// DiagramFile reports whether a path is a file the diagram endpoint draws:
+// a .ld, .fbd or .sfc file in a unit, where naut reads program and library
+// files: the unit's root, lib/ at any depth (naut's stproject.LibDir), or
+// programs/ (the convention). Never hmi/, tests/, tags/ or anything
+// else, which naut ignores when it composes a project.
+func DiagramFile(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".ld", ".fbd", ".sfc":
+	default:
+		return false
+	}
+	parts := strings.Split(path.Clean(p), "/")
+	if len(parts) < 3 || parts[0] != "units" || path.Clean(p) != p {
+		return false
+	}
+	return len(parts) == 3 || parts[2] == "lib" || parts[2] == "programs"
+}

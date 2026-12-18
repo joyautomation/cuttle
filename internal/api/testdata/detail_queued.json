@@ -1,0 +1,29 @@
+{
+  "id": "r-20261209-0011", "title": "Add a run-hours counter", "text": "Count pump run hours.", "by": "admin",
+  "created_at": "2026-12-09T20:00:00Z", "updated_at": "2026-12-09T20:09:00Z", "state": "queued", "refs": [],
+  "where": {"instance": "dev-1", "unit": "lift-station", "page": "/pumps"},
+  "attachments": [], "base": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "branch": "req/r-20261209-0011",
+  "rounds": [
+    {
+      "n": 1, "kind": "first", "agent": "claude-code", "model": "claude-sonnet-5-5",
+      "started_at": "2026-12-09T20:00:05Z", "ended_at": "2026-12-09T20:02:00Z",
+      "cost_usd": 0.4, "turns": 20, "minutes": 1.9, "exit_code": 0, "timed_out": true, "timed_out_by": "runner", "over_budget": true,
+      "questions": [], "final": {"summary": "Added a counter.", "assumptions": [], "overrides": [], "units_changed": ["lift-station"]},
+      "commit": "aa11bb22cc33dd44ee55ff6677889900aabbccdd", "tree": "1100ff22ee33dd44cc55bb66aa778899ffeeddcc",
+      "gate": [{"unit": "lift-station", "step": "test", "ok": true, "req_ids": [], "diagnostics": []}]
+    }
+  ],
+  "answers": [], "comments": [],
+  "flags": [{"kind": "over-budget", "severity": "red", "detail": "the round reached its budget; its tree was gated as it was", "source": "runner"},
+            {"kind": "timed-out", "severity": "red", "detail": "the agent timed out; its tree was gated as it was", "source": "runner"}],
+  "decision": {"kind": "approve", "by": "admin", "at": "2026-12-09T20:08:00Z", "round": 1, "commit": "aa11bb22cc33dd44ee55ff6677889900aabbccdd", "tree": "1100ff22ee33dd44cc55bb66aa778899ffeeddcc"},
+  "next_round": "rebase",
+  "last_cut": {"runner": "dana-laptop", "round": 2, "cut": "released", "counted": false, "started": false, "at": "2026-12-09T20:11:00Z"},
+  "conflict": "CONFLICT (content): Merge conflict in units/lift-station/programs/main.st",
+  "conflict_base": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+  "interrupted": 1,
+  "round": 1, "commit": "aa11bb22cc33dd44ee55ff6677889900aabbccdd", "tree": "1100ff22ee33dd44cc55bb66aa778899ffeeddcc",
+  "timed_out": true, "cost_usd": 0.4,
+  "diff": {"screens": [], "logic": [], "tests": [], "config": [], "system": []},
+  "twins": []
+}

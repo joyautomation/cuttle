@@ -1,0 +1,11 @@
+PROGRAM PFbd
+(* Your control logic as an FBD netlist. Wires (name = expr) feed blocks;
+   coils (name := expr) write tags. Open the diagram: VS Code → right-click
+   program.fbd → "Open With → FBD Diagram". The tags in nautilus.yaml are
+   in scope as they are — no declaration needed; a VAR_EXTERNAL naming
+   one stays legal and must agree with its type:. *)
+FBD
+  w_err = SUB(Setpoint, Sensor)
+  Actuator := LIMIT(0.0, w_err, 100.0)
+END_FBD
+END_PROGRAM

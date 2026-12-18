@@ -1,0 +1,1 @@
+{"error": {"code": "bad_upload", "message": "round 3's upload was refused", "detail": "a symlink at tree/units/x/link.st", "round_ended": true}}

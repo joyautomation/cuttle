@@ -1,0 +1,448 @@
+package main
+
+// cuttle serve --repo <path> --state <dir>.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/front"
+	"github.com/joyautomation/cuttle/internal/gate"
+	"github.com/joyautomation/cuttle/internal/instance"
+	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/cuttle/internal/runnertoken"
+	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/cuttle/internal/twin"
+	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/cuttle/overlay"
+)
+
+func init() { register("serve", "run the front, the unit listeners and the builder", runServe) }
+
+func runServe(args []string) int {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	repo := fs.String("repo", "", "the system repo: a bare repo made by gitws.Init")
+	state := fs.String("state", "", "state directory")
+	addr := fs.String("addr", "127.0.0.1:8080", "the front's listen address (loopback or the tailnet address)")
+	frontOriginFlag := fs.String("front-origin", "", "the origin browsers use for the front (default http://<addr>); an https origin marks the cookie Secure")
+	agentScript := fs.String("fake-agent", "", "development only: run a runner in-process with this script playing the agent (no model); needs CUTTLE_DEV_UNSAFE=1")
+	naut := fs.String("naut", "naut", "the naut binary; runners must run the same version")
+	roundTimeout := fs.Duration("round-timeout", builder.DefaultTimeout, "a round's timeout; its lease's deadline is this plus 5 min")
+	lo := fs.Int("port-lo", 18100, "first pool port")
+	hi := fs.Int("port-hi", 18199, "last pool port")
+	runnerAddrFlag := fs.String("runner-addr", "", "the runners' own listen address when --addr is not loopback: a loopback IP, default 127.0.0.1 and the front's port; it serves the runner API only")
+	unitSignIn := fs.String("unit-sign-in", "changes", "what needs a Cuttle sign-in on a unit's port: changes (the program and the configuration) or all (reading too)")
+	rf := addRemoteFlags(fs)
+	// The agent runs on a runner now: its flags moved to cuttle
+	// runner, and a stale script fails loudly.
+	for _, f := range movedFlags {
+		fs.Func(f, "moved to cuttle runner", func(string) error {
+			return fmt.Errorf("--%s moved to cuttle runner", f)
+		})
+	}
+	fs.Parse(args)
+	if *roundTimeout < time.Minute || *roundTimeout > 4*time.Hour {
+		fmt.Fprintln(os.Stderr, "cuttle serve: --round-timeout must be 1m to 4h")
+		return 2
+	}
+	if *repo == "" || *state == "" {
+		fmt.Fprintln(os.Stderr, "cuttle serve: --repo and --state are required")
+		return 2
+	}
+	name, token := os.Getenv("CUTTLE_INSTANCE"), os.Getenv("CUTTLE_TOKEN")
+	if name == "" || token == "" {
+		fmt.Fprintln(os.Stderr, "cuttle serve: CUTTLE_INSTANCE and CUTTLE_TOKEN must be set")
+		return 2
+	}
+	if err := front.CheckToken(token); err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
+	host, _, err := net.SplitHostPort(*addr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: --addr:", err)
+		return 2
+	}
+	if ip := net.ParseIP(host); ip == nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: --addr must name an IP (loopback or the tailnet address)")
+		return 2
+	}
+	if !localAddr(net.ParseIP(host)) {
+		fmt.Fprintln(os.Stderr, "cuttle serve: --addr must be a loopback or a local interface address, not 0.0.0.0 or ::")
+		return 2
+	}
+	// A runner's server must be loopback: when the front is not, runners get a listener of their own.
+	runnerAddr, err := runnerListenAddr(*addr, *runnerAddrFlag)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
+	origin := *frontOriginFlag
+	if origin == "" {
+		origin = "http://" + *addr
+	}
+	if u, err := url.Parse(origin); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		fmt.Fprintln(os.Stderr, "cuttle serve: --front-origin must be scheme://host[:port]")
+		return 2
+	}
+	origin = strings.TrimSuffix(origin, "/")
+	signInAll, warn, err := unitSignInMode(*unitSignIn, host, origin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
+	if warn != "" {
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", warn)
+	}
+	// No agent runs in serve: runners take the rounds. --fake-agent
+	// runs one in-process, a development setup with an explicit opt-in.
+	fake := *agentScript != ""
+	if fake {
+		if os.Getenv("CUTTLE_DEV_UNSAFE") != "1" {
+			fmt.Fprintln(os.Stderr, "cuttle serve: --fake-agent is a development setup (no model): set CUTTLE_DEV_UNSAFE=1")
+			return 2
+		}
+		if startDevRunner == nil {
+			fmt.Fprintln(os.Stderr, "cuttle serve: --fake-agent needs the dev runner, which this build doesn't have")
+			return 2
+		}
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING development setup: an in-process runner with --fake-agent plays the agent (no model); the real gate runs (it takes 1 to 2 minutes)")
+	}
+	times, err := leaseTimes(os.Getenv("CUTTLE_TEST_LEASE_TIMES"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: CUTTLE_TEST_LEASE_TIMES:", err)
+		return 2
+	}
+	if times != (builder.Times{}) {
+		fmt.Fprintf(os.Stderr, "cuttle serve: WARNING TEST ONLY: lease times from CUTTLE_TEST_LEASE_TIMES: %+v\n", times)
+	}
+	if err := os.MkdirAll(*state, 0o700); err != nil || os.Chmod(*state, 0o700) != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: state directory:", err)
+		return 1
+	}
+	// The sandbox accepts only symlink-free paths, so work with the real one.
+	stateReal, err := filepath.Abs(*state)
+	if err == nil {
+		stateReal, err = filepath.EvalSymlinks(stateReal)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: state directory:", err)
+		return 1
+	}
+	*state = stateReal
+	// Before anything else touches the state: a second serve here would clear
+	// the first one's scratch and stop its units.
+	stateLock, err := serve.LockState(*state)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cuttle serve: %s: %v\n", *state, err)
+		return 1
+	}
+	defer stateLock.Close()
+	// CI/CD mode: fail closed on any half-set flag.
+	rem, remTimes, err := rf.build(fs, *repo, *state)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	sb, err := newSandbox(ctx, *state, *naut)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 1
+	}
+	if w := sandbox.CopyWarning(); w != "" {
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", w)
+	}
+	nautVer, err := nautVersion(ctx, sb.Naut)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 1
+	}
+	tokens := runnertoken.OpenRegistry(*state)
+	tokens.Logf = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "cuttle serve: "+format+"\n", a...) }
+	if err := tokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Fails closed: every runner call gets 401 until it is fixed.
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: runner tokens:", err)
+	}
+	svcTokens := runnertoken.OpenServiceRegistry(*state)
+	svcTokens.Logf = tokens.Logf
+	if err := svcTokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Fails closed: every service call gets 401 until it is fixed.
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: service tokens:", err)
+	}
+	patTokens := runnertoken.OpenPATRegistry(*state)
+	patTokens.Logf = tokens.Logf
+	if err := patTokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Fails closed: every MCP call gets 401 until it is fixed.
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: personal access tokens:", err)
+	}
+	deps, err := newDeps(ctx, *repo, *state, sb.Runner)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 1
+	}
+	defer deps.Store.Close()
+	pool, err := serve.NewPool(*lo, *hi)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
+	sup := serve.NewSupervisor(pool)
+	frontOrigin := origin
+	nauts := &serve.NautHost{Naut: *naut, StateDir: *state, Export: deps.Export, Sup: sup, Ctx: ctx}
+	inst := &instance.Instance{
+		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
+		Pool: pool, Sup: sup, Nauts: nauts,
+		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name},
+		UnitTree: deps.Repo.UnitTree,
+		Twins: &twin.Manager{Runner: deps.Runner, Naut: sb.Naut, StateDir: *state, Pool: pool,
+			Host: host, FrontOrigin: frontOrigin},
+	}
+	var signIn atomic.Pointer[front.Front]
+	guardPorts(inst, signInAll, &signIn, tokens.Logf)
+	defer inst.Close()
+
+	svc, err := newService(deps, inst, name, *state, serviceOpts{Naut: sb.Naut, NautVersion: nautVer, Tokens: tokens, Times: times, Timeout: *roundTimeout, Remote: rem, RemoteTimes: remTimes})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 1
+	}
+	var dev devRunner
+	if fake {
+		// Its token lives in memory only, apart from runners.json.
+		tok, err := runnertoken.New()
+		if err == nil {
+			_, err = tokens.AddMemory("dev-runner", tok, runnerapi.AuthAPIKey, time.Now())
+		}
+		script, aerr := filepath.Abs(*agentScript)
+		devState := filepath.Join(*state, "dev-runner")
+		if err == nil {
+			err = aerr
+		}
+		if err == nil {
+			err = os.MkdirAll(devState, 0o700)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "cuttle serve: the dev runner:", err)
+			return 1
+		}
+		devAddr := *addr
+		if runnerAddr != "" {
+			devAddr = runnerAddr
+		}
+		dev = devRunner{BaseURL: "http://" + devAddr, Token: tok, NautPath: sb.Naut, NautVersion: nautVer, Script: script, State: devState}
+	}
+	head, err := deps.Head(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: reading main:", err)
+		return 1
+	}
+	// With a remote the plant never runs a commit the remote lacks: a merge
+	// whose push of main is pending (or failed) waits for it.
+	res, err := startPlant(ctx, plantStart{inst, nauts}, rem, head, deps.Store, func(c string) bool { return deps.Repo.HasCommit(ctx, c) }, func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: starting the units:", err)
+		return 1
+	}
+	for _, u := range res.Units {
+		if !u.OK {
+			fmt.Fprintf(os.Stderr, "cuttle serve: unit %s: %s\n", u.Unit, u.Error)
+		}
+	}
+
+	// The builder loop starts after the start apply, so a pending push that
+	// goes through can't be applied and then overwritten by an older start.
+	// It ends with ctx; wait for it before inst.Close so no
+	// round is cut off mid-merge by the units stopping under it.
+	var loop sync.WaitGroup
+	defer loop.Wait()
+	defer stop()
+	loop.Add(1)
+	go func() {
+		defer loop.Done()
+		if err := svc.Builder.Run(ctx); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "cuttle serve: builder:", err)
+		}
+	}()
+	// Beside the start, not before it: the units run whatever naut says here.
+	if g, ok := svc.Builder.Gate.(*gate.Gate); ok {
+		loop.Add(1)
+		go func() {
+			defer loop.Done()
+			if w := g.NautWarning(ctx); w != "" && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", w)
+			}
+		}()
+	}
+
+	f := &front.Front{
+		Service: svc, Token: token, User: "admin",
+		Origins: inst.Origins, Instance: func(ctx context.Context) api.InstanceStatus {
+			st := inst.Status(ctx)
+			st.Stub = fake // the fake agent is a stand-in
+			return svc.WithRunners(st)
+		}, Assets: front.AssetHandler(overlay.Dist()),
+		SpoolDir: filepath.Join(*state, "spool"), Secure: strings.HasPrefix(frontOrigin, "https://"),
+		Runner: (&front.Runner{Server: svc.Builder, Lookup: lookup(tokens)}).Handler(),
+		ServiceAPI: (&front.ServiceAPI{Intake: svc, Lookup: serviceLookup(svcTokens),
+			SpoolDir: filepath.Join(*state, "spool")}).Handler(),
+	}
+	f.Agent = agentHandler(net.ParseIP(host), patTokens, svc, &unitread.Reader{Port: inst.Nauts.Port}, tokens.Logf)
+	signIn.Store(f)
+	// No WriteTimeout: /stream is long-lived. Reads are bounded, uploads included.
+	srv := &http.Server{Addr: *addr, Handler: f.Handler(), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 1
+	}
+	// The runners' own listener, when the front is not on loopback: the runner API and nothing else.
+	var rsrv *http.Server
+	var rln net.Listener
+	var runnerFailed atomic.Bool // the runners' listener failed after it came up: serve ends, as for the front's
+	if runnerAddr != "" {
+		rln, err = net.Listen("tcp", runnerAddr)
+		if err != nil {
+			ln.Close()
+			fmt.Fprintf(os.Stderr, "cuttle serve: the runners' address %s: %v (give another with --runner-addr)\n", runnerAddr, err)
+			return 1
+		}
+		rsrv = &http.Server{Handler: front.RunnerOnly(f.Runner, runnerAddr), ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
+		go func() { <-ctx.Done(); rsrv.Close() }()
+		go func() {
+			if err := rsrv.Serve(rln); err != nil && ctx.Err() == nil && !errors.Is(err, http.ErrServerClosed) {
+				fmt.Fprintln(os.Stderr, "cuttle serve: the runners' listener:", err)
+				runnerFailed.Store(true)
+				stop()
+			}
+		}()
+		fmt.Fprintf(os.Stderr, "cuttle serve: runners: --server http://%s (the runner API only)\n", runnerAddr)
+	}
+	var refresh sync.WaitGroup
+	refresh.Add(1)
+	go func() {
+		defer refresh.Done()
+		var lastStatus []byte
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				inst.Refresh()
+				// Tell the stream when a unit's status moved.
+				// The status holds only what changes with a unit (commit,
+				// health, port, last apply), nothing that ticks.
+				// A runner's seen_at ticks with every heartbeat, so it
+				// is left out of the comparison; the rest of runners[]
+				// (polling, blocked, lease, budget) goes out when it moves.
+				st := svc.WithRunners(inst.Status(ctx))
+				if b, err := json.Marshal(unticked(st)); err == nil && !bytes.Equal(b, lastStatus) {
+					lastStatus = b
+					svc.PublishInstance(st)
+				}
+			}
+		}
+	}()
+	// Cancel first: Serve can fail with no signal, and the goroutine only
+	// ends on ctx. Runs before inst.Close (deferred earlier), which then
+	// stops every child.
+	defer func() { stop(); refresh.Wait() }()
+	go func() { <-ctx.Done(); srv.Close() }()
+	if fake {
+		loop.Add(1)
+		go func() {
+			defer loop.Done()
+			if err := startDevRunner(ctx, dev); err != nil && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "cuttle serve: the dev runner:", err)
+			}
+		}()
+	}
+	fmt.Fprintf(os.Stderr, "cuttle serve: instance %s on %s, state %s\n", name, frontOrigin, filepath.Clean(*state))
+	if err := srv.Serve(ln); err != nil && ctx.Err() == nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 1
+	}
+	if runnerFailed.Load() {
+		return 1
+	}
+	return 0
+}
+
+// localAddr reports whether ip is a loopback or an address of a local
+// interface. The unspecified addresses (0.0.0.0, ::) are not.
+func localAddr(ip net.IP) bool {
+	if ip == nil || ip.IsUnspecified() {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// runnerListenAddr is the address of the runners' own listener: empty when the front is on loopback
+// (runners use it), else flag, or 127.0.0.1 and the front's port. It must be a loopback IP and not the front's.
+func runnerListenAddr(addr, flagVal string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if flagVal != "" {
+			return "", errors.New("--runner-addr is for a --addr that is not loopback: runners use the front")
+		}
+		return "", nil
+	}
+	if flagVal == "" {
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			return "", err
+		}
+		return net.JoinHostPort("127.0.0.1", strconv.Itoa(n)), nil // the port in its plain form: Host is compared as text
+	}
+	h, p, err := net.SplitHostPort(flagVal)
+	if err != nil {
+		return "", fmt.Errorf("--runner-addr: %w", err)
+	}
+	if ip := net.ParseIP(h); ip == nil || !ip.IsLoopback() {
+		return "", errors.New("--runner-addr must be a loopback IP and a port (127.0.0.1:8081)")
+	}
+	portN, err := strconv.Atoi(p)
+	if err != nil || portN < 1 || portN > 65535 {
+		return "", errors.New("--runner-addr: the port must be 1 to 65535")
+	}
+	// The plain form (127.0.0.1:08081 is port 8081, and a client's Host says 8081): Host is compared as text.
+	return net.JoinHostPort(net.ParseIP(h).String(), strconv.Itoa(portN)), nil
+}

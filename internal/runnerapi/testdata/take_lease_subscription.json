@@ -1,0 +1,8 @@
+{"lease": "l-abcdefghijklmnopqrstuvwxyz", "request": "r-20261212-0001",
+ "round": 1, "kind": "first", "timeout_s": 900,
+ "expires_at": "2026-12-12T10:01:00Z", "deadline": "2026-12-12T10:20:00Z", "heartbeat_s": 15,
+ "budget_left_usd": 10, "naut_version": "0.23.1-dev+6387492fc",
+ "limits": {"file_bytes": 8388608, "entries": 20000, "tree_bytes": 268435456,
+            "stream_bytes": 335544320, "depth": 32, "path_bytes": 1024,
+            "component_bytes": 255, "result_bytes": 262144, "unsent": 1000},
+ "by": "admin", "owner": "admin"}

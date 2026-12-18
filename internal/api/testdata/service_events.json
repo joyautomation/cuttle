@@ -1,0 +1,15 @@
+{
+  "id": "r-20261209-0007",
+  "state": "applied",
+  "events": [
+    {"kind": "created", "at": "2026-12-09T18:02:11Z"},
+    {"kind": "round", "at": "2026-12-09T18:02:15Z", "round": 1, "round_kind": "first"},
+    {"kind": "gate", "round": 1, "unit": "lift-station", "step": "check", "ok": true},
+    {"kind": "gate", "round": 1, "unit": "lift-station", "step": "test", "ok": false},
+    {"kind": "round", "at": "2026-12-09T18:05:40Z", "round": 2, "round_kind": "gate"},
+    {"kind": "gate", "round": 2, "unit": "lift-station", "step": "test", "ok": true},
+    {"kind": "approved", "at": "2026-12-09T18:11:02Z", "round": 2, "by": "admin"},
+    {"kind": "merged", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d"},
+    {"kind": "applied", "ok": true, "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d"}
+  ]
+}

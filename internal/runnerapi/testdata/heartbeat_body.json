@@ -1,0 +1,3 @@
+{"round": 3, "phase": "running",
+ "budget": {"day": "2026-12-12", "cap_usd": 50, "spent_usd": 13.75, "remaining_usd": 36.25,
+            "resets_at": "2026-12-13T00:00:00Z", "exhausted": false}}

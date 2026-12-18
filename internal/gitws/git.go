@@ -1,0 +1,379 @@
+// Package gitws is the builder's git: the system repo, a bare repository
+// that only the builder writes. It implements
+// builder.Workspace.
+//
+// The rules it keeps:
+//
+//   - git never looks at the agent's tree. Ingest reads the tree itself,
+//     with no-follow opens (walk.go), and hands git only bytes on stdin.
+//   - Commits are built with plumbing (hash-object --no-filters, a
+//     temporary index, write-tree, commit-tree), never add, commit or
+//     archive. So no .gitignore, attribute, filter or hook of the repo's
+//     own can drop, rewrite or run anything, and the export of a commit is
+//     exactly its tree.
+//   - Every git call gets explicit GIT_DIR and GIT_WORK_TREE (an empty dir
+//     of the builder's own), an environment built from an allowlist, and
+//     the -c flags
+//   - Every commit message and trailer is Cuttle's own text.
+package gitws
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Limits on what ingest takes from an agent's tree.
+const (
+	DefaultMaxFile      = 8 << 20   // a file over this is refused
+	DefaultMaxTotal     = 256 << 20 // a tree over this fails the ingest
+	DefaultMaxFiles     = 20000     // a tree with more entries fails the ingest
+	DefaultMaxDepth     = 32        // a directory deeper than this is refused
+	DefaultMaxQuestions = 64 << 10  // QUESTIONS.md over this is refused
+	maxUnified          = 512 << 10 // one file's diff text is cut here
+)
+
+// MinGit is the oldest git with merge-tree --write-tree --merge-base.
+var MinGit = [2]int{2, 40}
+
+// hardening is passed as -c to every git call (and the rest of
+// git's ways to run a program or read a file we didn't name).
+var hardening = []string{
+	"core.fsmonitor=false",
+	"core.hooksPath=/dev/null",
+	"core.symlinks=false",
+	"safe.bareRepository=explicit",
+	"core.attributesFile=/dev/null",
+	"core.excludesFile=/dev/null",
+	"core.protectNTFS=true",
+	"core.protectHFS=true",
+	"merge.renames=false",
+	"merge.directoryRenames=false",
+	"diff.renames=false",
+	"core.untrackedCache=false",
+	"core.pager=cat",
+	"gc.auto=0",
+	"maintenance.auto=false",
+	"protocol.allow=never",
+	"commit.gpgSign=false",
+	"log.showSignature=false",
+	"i18n.commitEncoding=UTF-8",
+}
+
+// Repo is the system repo.
+type Repo struct {
+	git     string // absolute path of the git binary
+	dir     string // GIT_DIR: the bare repo
+	scratch string // the builder's own: an empty work tree, a HOME, temp indexes
+	hash    func() hasher
+
+	MaxFile      int64
+	MaxTotal     int64
+	MaxFiles     int
+	MaxDepth     int
+	MaxQuestions int64
+	Now          func() time.Time
+
+	noWork bool // init only: git refuses a work tree with --bare
+	// emptyTree is the empty tree's id, the only source of attributes:
+	// git reads a bare repo's from HEAD otherwise, and main's
+	// .gitattributes could then mark a file -diff or merge=union.
+	emptyTree string
+
+	mu    sync.Mutex // serializes ref updates
+	trace func(argv, env []string, dir string)
+}
+
+// Init creates an empty bare repo at dir with main as its default branch.
+// It refuses a dir that exists and isn't empty.
+func Init(ctx context.Context, dir string) error {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if ents, err := os.ReadDir(dir); err == nil && len(ents) > 0 {
+		return fmt.Errorf("gitws: %s exists and isn't empty", dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "cuttle-git-init-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	r := &Repo{git: git, dir: dir, scratch: tmp, noWork: true}
+	if err := r.prepScratch(); err != nil {
+		return err
+	}
+	_, err = r.run(ctx, nil, nil, "init", "--bare", "--quiet", "--initial-branch=main")
+	return err
+}
+
+// Open opens the bare repo at dir. scratch is a directory of the
+// builder's own (created if missing); the work tree git is pointed at is
+// an empty dir inside it, so nothing in any checkout is ever read.
+func Open(ctx context.Context, dir, scratch string) (*Repo, error) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(git) {
+		if git, err = filepath.Abs(git); err != nil {
+			return nil, err
+		}
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil, err
+	}
+	if err := ownDir(dir); err != nil {
+		return nil, err
+	}
+	if scratch, err = filepath.Abs(scratch); err != nil {
+		return nil, err
+	}
+	r := &Repo{git: git, dir: dir, scratch: scratch,
+		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxFiles: DefaultMaxFiles,
+		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now}
+	if err := r.prepScratch(); err != nil {
+		return nil, err
+	}
+	out, err := r.run(ctx, nil, nil, "version")
+	if err != nil {
+		return nil, err
+	}
+	if !versionOK(string(out)) {
+		return nil, fmt.Errorf("gitws: need git %d.%d or later, have %q", MinGit[0], MinGit[1], strings.TrimSpace(string(out)))
+	}
+	out, err = r.run(ctx, nil, nil, "rev-parse", "--is-bare-repository")
+	if err != nil {
+		return nil, fmt.Errorf("gitws: %s is not a git repo: %w", dir, err)
+	}
+	// With GIT_WORK_TREE set, git calls it non-bare; check the layout.
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		return nil, fmt.Errorf("gitws: %s has a .git: the system repo must be bare", dir)
+	}
+	_ = out
+	if bare, err := r.line(ctx, "config", "--local", "--get", "core.bare"); err != nil || bare != "true" {
+		return nil, fmt.Errorf("gitws: %s: core.bare must be true", dir)
+	}
+	// Attributes come from nowhere: refuse the one file git still reads.
+	if st, err := os.Lstat(filepath.Join(dir, "info", "attributes")); err == nil && (st.Size() > 0 || !st.Mode().IsRegular()) {
+		return nil, fmt.Errorf("gitws: %s has info/attributes: remove it", dir)
+	}
+	out, err = r.run(ctx, nil, nil, "rev-parse", "--show-object-format")
+	if err != nil {
+		return nil, err
+	}
+	switch f := strings.TrimSpace(string(out)); f {
+	case "sha1":
+		r.hash = newSHA1
+	case "sha256":
+		r.hash = newSHA256
+	default:
+		return nil, fmt.Errorf("gitws: object format %q", f)
+	}
+	empty, err := r.line(ctx, "hash-object", "-t", "tree", "/dev/null")
+	if err != nil {
+		return nil, err
+	}
+	if err := checkOID("empty tree", empty); err != nil {
+		return nil, err
+	}
+	r.emptyTree = empty
+	return r, nil
+}
+
+// ownDir checks the system repo is a real directory of ours that no one
+// else can write or read: owned by this uid, mode 0700.
+func ownDir(dir string) error {
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("gitws: %s is not a directory", dir)
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || int(sys.Uid) != os.Getuid() {
+		return fmt.Errorf("gitws: %s is not owned by this user", dir)
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("gitws: %s must be mode 0700, is %v", dir, st.Mode().Perm())
+	}
+	return nil
+}
+
+func (r *Repo) work() string { return filepath.Join(r.scratch, "work") }
+func (r *Repo) home() string { return filepath.Join(r.scratch, "home") }
+func (r *Repo) tmp() string  { return filepath.Join(r.scratch, "tmp") }
+
+// prepScratch makes the scratch dirs, and empties the work tree: it must
+// hold nothing for git to read.
+func (r *Repo) prepScratch() error {
+	for _, d := range []string{r.scratch, r.home(), r.tmp()} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(r.work()); err != nil {
+		return err
+	}
+	return os.Mkdir(r.work(), 0o700)
+}
+
+var gitVersion = regexp.MustCompile(`git version (\d+)\.(\d+)`)
+
+func versionOK(s string) bool {
+	m := gitVersion.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	maj, _ := strconv.Atoi(m[1])
+	min, _ := strconv.Atoi(m[2])
+	return maj > MinGit[0] || maj == MinGit[0] && min >= MinGit[1]
+}
+
+// env is the whole environment of a git call: nothing is inherited.
+func (r *Repo) env(extra []string) []string {
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	date := strconv.FormatInt(now().Unix(), 10) + " +0000"
+	env := []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=" + r.home(),
+		"XDG_CONFIG_HOME=" + r.home(),
+		"LC_ALL=C",
+		"LANG=C",
+		"TZ=UTC",
+		"GIT_DIR=" + r.dir,
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_ATTR_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_NO_REPLACE_OBJECTS=1",
+		"GIT_LITERAL_PATHSPECS=1",
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_AUTHOR_NAME=Cuttle",
+		"GIT_AUTHOR_EMAIL=cuttle@localhost",
+		"GIT_COMMITTER_NAME=Cuttle",
+		"GIT_COMMITTER_EMAIL=cuttle@localhost",
+		"GIT_AUTHOR_DATE=" + date,
+		"GIT_COMMITTER_DATE=" + date,
+	}
+	if !r.noWork {
+		env = append(env, "GIT_WORK_TREE="+r.work())
+	}
+	if r.emptyTree != "" {
+		env = append(env, "GIT_ATTR_SOURCE="+r.emptyTree)
+	}
+	return append(env, extra...)
+}
+
+// gitError is a git call that exited non-zero.
+type gitError struct {
+	args   []string
+	code   int
+	stderr string
+}
+
+func (e *gitError) Error() string {
+	return fmt.Sprintf("git %s: exit %d: %s", strings.Join(e.args, " "), e.code, strings.TrimSpace(e.stderr))
+}
+
+func exitCode(err error) int {
+	var ge *gitError
+	if errors.As(err, &ge) {
+		return ge.code
+	}
+	return -1
+}
+
+// run runs one git command. extra adds to the environment (only
+// GIT_INDEX_FILE is ever added).
+func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
+	argv := r.argv(args...)
+	cmd := exec.CommandContext(ctx, r.git, argv...)
+	cmd.Env = r.env(extra)
+	cmd.Dir = r.work()
+	if r.trace != nil {
+		r.trace(append([]string{r.git}, argv...), cmd.Env, cmd.Dir)
+	}
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return out.Bytes(), &gitError{args: args, code: ee.ExitCode(), stderr: errb.String()}
+		}
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// argv is a git command line with the hardening flags.
+func (r *Repo) argv(args ...string) []string {
+	argv := []string{"--no-pager"}
+	for _, h := range hardening {
+		argv = append(argv, "-c", h)
+	}
+	if r.emptyTree != "" {
+		argv = append(argv, "-c", "attr.tree="+r.emptyTree)
+	}
+	return append(argv, args...)
+}
+
+// line runs git and returns its output's first line.
+func (r *Repo) line(ctx context.Context, args ...string) (string, error) {
+	out, err := r.run(ctx, nil, nil, args...)
+	if err != nil {
+		return "", err
+	}
+	s, _, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSpace(s), nil
+}
+
+var oidPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// checkOID refuses anything but a full object id before it reaches argv.
+func checkOID(what, s string) error {
+	if !oidPattern.MatchString(s) {
+		return fmt.Errorf("gitws: %s %q is not an object id", what, s)
+	}
+	return nil
+}
+
+// tempIndex makes a temp index file path; the caller removes it.
+func (r *Repo) tempIndex() (string, func(), error) {
+	f, err := os.CreateTemp(r.tmp(), "index-")
+	if err != nil {
+		return "", nil, err
+	}
+	name := f.Name()
+	f.Close()
+	os.Remove(name) // git wants to create it
+	return name, func() { os.Remove(name); os.Remove(name + ".lock") }, nil
+}

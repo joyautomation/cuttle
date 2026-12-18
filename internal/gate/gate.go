@@ -1,0 +1,470 @@
+package gate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+// Limits on what one naut check may hand back. The output comes from a
+// process that rendered the agent's files, so it is bounded and cleaned.
+const (
+	DefaultTimeout = 5 * time.Minute
+	maxOutput      = 4 << 20
+	maxDiags       = 200
+	maxMessage     = 2000
+	// SchemaVersion is the naut check --json schema this gate understands.
+	SchemaVersion = 1
+)
+
+// Gate is the gate It implements
+// builder.Gate.
+//
+// Per touched unit: naut check, then (if it passed) naut test, then (if the
+// test passed and the unit has an operator screen) naut hmi build. A change
+// to system.yaml runs all of these on every assigned unit. Then cuttle check
+// on the whole system, in this process. An empty change gets one passing step
+// with an info line saying nothing was checked.
+type Gate struct {
+	// Naut is the host path of the naut binary. It is bound read-only into
+	// the sandbox.
+	Naut string
+	// Runner starts the sandboxed process (profile Gate).
+	Runner sandbox.Runner
+	// Scratch is a host directory of the builder's own where each run gets
+	// a scratch dir (the sandbox's only writable path).
+	Scratch string
+	// Timeout is per unit, default DefaultTimeout.
+	Timeout time.Duration
+}
+
+var _ builder.Gate = (*Gate)(nil)
+
+// checkOut is the part of naut check --json that the gate reads (schema 1:
+// machine-output.md). Unknown fields are ignored. ok and complete are read
+// when present: a future naut that reports either as false fails the gate.
+type checkOut struct {
+	Schema      *int    `json:"schema"`
+	OK          *bool   `json:"ok"`
+	Complete    *bool   `json:"complete"`
+	Files       *int    `json:"files"`
+	Errors      *int    `json:"errors"`
+	Diagnostics *[]diag `json:"diagnostics"`
+	// Whether naut looked at the screens (render.go). A naut older than
+	// ea0e27f35 doesn't say.
+	Render        *string   `json:"render"`
+	RenderSkipped []skipped `json:"render_skipped"`
+}
+
+// checkArgs is the whole command line of a check. Nothing of the unit goes
+// into it: the render stays on.
+var checkArgs = []string{"check", "--json", "."}
+
+type diag struct {
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Severity string `json:"severity"`
+	ID       string `json:"id"`
+	Message  string `json:"message"`
+}
+
+// Run implements builder.Gate. An error means the gate could not run (a
+// fault: the builder retries); a failing check is a step with OK false.
+func (g *Gate) Run(ctx context.Context, spec builder.GateSpec) (steps []store.GateStep, err error) {
+	// The gate reads files the agent shaped (system.yaml, manifests) in this
+	// process. A panic on one is a failing verdict, not a crash of the builder.
+	defer func() {
+		if r := recover(); r != nil {
+			steps, err = []store.GateStep{{Step: store.StepCuttleCheck, OK: false, ReqIDs: []string{},
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/check-panic", Message: clip(fmt.Sprint("the gate panicked: ", r), 300)}}}}, nil
+		}
+	}()
+	return g.run(ctx, spec)
+}
+
+func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep, error) {
+	if g.Naut == "" || g.Runner == nil || g.Scratch == "" {
+		return nil, errors.New("gate: Naut, Runner and Scratch are required")
+	}
+	if !filepath.IsAbs(g.Naut) || !filepath.IsAbs(spec.Dir) {
+		return nil, errors.New("gate: the naut binary and the export must be absolute paths")
+	}
+	var steps []store.GateStep
+	checked := map[string]bool{} // units naut check actually ran on
+	browser := &probe{}
+	var assigned map[string]bool
+	if len(spec.Changed) > 0 || len(spec.Units) > 0 {
+		assigned, _ = assignedUnits(spec.Dir) // an error leaves nil: every removed unit stays unchecked
+	}
+	// A change to system.yaml can move, add or reassign units without
+	// touching their files, so every assigned unit that exists is checked too.
+	units := append([]string(nil), spec.Units...)
+	if assigned != nil && slices.Contains(spec.Changed, "system.yaml") {
+		have := map[string]bool{}
+		for _, u := range units {
+			have[u] = true
+		}
+		var extra []string
+		for u := range assigned {
+			if !have[u] && validUnit(u) && unitPresent(spec.Dir, u) {
+				extra = append(extra, u)
+			}
+		}
+		sort.Strings(extra)
+		units = append(units, extra...)
+	}
+	for _, u := range units {
+		if !validUnit(u) {
+			// The agent's tree holds a unit directory that breaks the name
+			// rule: a verdict the agent can read and fix, not a fault.
+			steps = append(steps, store.GateStep{Unit: clip(u, 100), Step: store.StepCheck, ReqIDs: []string{},
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/bad-unit-name", Message: fmt.Sprintf("the unit name %q breaks the unit name rule", clip(u, 100))}}})
+			continue
+		}
+		udir := filepath.Join(spec.Dir, "units", u)
+		fi, err := os.Lstat(udir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // the change removed the unit: nothing of it to check
+		}
+		if err != nil {
+			return nil, fmt.Errorf("gate: unit %s: %w", u, err)
+		}
+		if !fi.IsDir() { // a file or a link where the unit directory should be
+			steps = append(steps, store.GateStep{Unit: u, Step: store.StepCheck, ReqIDs: []string{},
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/unit-not-a-directory", Message: "units/" + u + " is not a plain directory"}}})
+			continue
+		}
+		step, prebuilt, err := g.check(ctx, u, udir, browser)
+		if err != nil {
+			return nil, err
+		}
+		checked[u] = true
+		steps = append(steps, step)
+		if !step.OK {
+			continue // test and hmi build on a unit that does not check say nothing new
+		}
+		ts, err := g.testStep(ctx, u, udir, spec.Dir, spec.Changed)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, ts)
+		if hasHMI(udir) && !prebuilt { // naut hmi build refuses a screen built elsewhere
+			if !ts.OK {
+				steps = append(steps, store.GateStep{Unit: u, Step: store.StepHMIBuild, OK: false, ReqIDs: []string{},
+					Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/skipped", Message: "naut hmi build was skipped because naut test failed"}}})
+				continue
+			}
+			hs, err := g.hmiStep(ctx, u, udir)
+			if err != nil {
+				return nil, err
+			}
+			steps = append(steps, hs)
+		}
+	}
+	// A suite file the change deletes or renames away fails, whatever else
+	// the change touches: a removed unit's suites included. Removing a unit
+	// that has tests is a phase-1 limit (a person commits it directly).
+	{
+		gone := map[string][]string{}
+		var order []string
+		for _, p := range spec.Changed {
+			u := builder.UnitOf(p)
+			if u == "" || !validUnit(u) || unitPresent(spec.Dir, u) || !isSuitePath(u, p) {
+				continue
+			}
+			if _, ok := gone[u]; !ok {
+				order = append(order, u)
+			}
+			gone[u] = append(gone[u], p)
+		}
+		sort.Strings(order)
+		for _, u := range order {
+			steps = append(steps, store.GateStep{Unit: u, Step: store.StepTest, OK: false, ReqIDs: []string{},
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/tests-removed",
+					Message: "the change removes the unit " + u + " together with its test suite " + clip(gone[u][0], 200) + " while other units change (a rename must carry its tests)"}}})
+		}
+	}
+	// Every changed path must lie in a unit that was checked. A path outside
+	// units/, or in a unit that was removed, is not covered by naut check, and
+	// one checked unit must not make the whole change green.
+	// system.yaml and runner-labels.yaml are covered by cuttle check, which runs below on any
+	// non-empty change. A unit the change removed is covered only when
+	// system.yaml no longer assigns it.
+	if len(spec.Changed) > 0 || len(spec.Units) > 0 {
+		cs, err := systemStep(spec.Dir)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, cs)
+	}
+	var unchecked []string
+	for _, p := range spec.Changed {
+		if c := path.Clean(p); c == "system.yaml" || c == system.LabelsFile {
+			continue
+		}
+		u := builder.UnitOf(p)
+		if u != "" && checked[u] {
+			continue
+		}
+		if u != "" && validUnit(u) && assigned != nil && !assigned[u] && !unitPresent(spec.Dir, u) {
+			continue
+		}
+		unchecked = append(unchecked, p)
+	}
+	if len(unchecked) > 0 {
+		shown := unchecked
+		if len(shown) > 20 {
+			shown = shown[:20]
+		}
+		for i := range shown {
+			shown[i] = clip(shown[i], 200)
+		}
+		msg := "changes that neither naut check nor cuttle check covers (outside units/ and the system file, or in a unit that is gone but still assigned): " + strings.Join(shown, ", ")
+		if len(unchecked) > len(shown) {
+			msg += fmt.Sprintf(" and %d more", len(unchecked)-len(shown))
+		}
+		steps = append(steps, store.GateStep{Step: store.StepCheck, OK: false, ReqIDs: []string{},
+			Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/unchecked", Message: msg}}})
+	}
+	if len(steps) == 0 {
+		if len(spec.Changed) == 0 {
+			return []store.GateStep{{Step: store.StepCheck, OK: true, ReqIDs: []string{},
+				Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/nothing-to-check", Message: "the change is empty, so naut check had nothing to run"}}}}, nil
+		}
+		return nil, errors.New("gate: nothing to report") // unreachable: a non-empty change with no checked unit is unchecked above
+	}
+	return steps, nil
+}
+
+func unitPresent(export, u string) bool {
+	_, err := os.Lstat(filepath.Join(export, "units", u))
+	return err == nil
+}
+
+// assignedUnits is system.AssignedUnits, a variable so a test can force a panic.
+var assignedUnits = system.AssignedUnits
+
+// unitRe is the unit name rule
+var unitRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+func validUnit(u string) bool { return unitRe.MatchString(u) }
+
+// outcome is one sandboxed naut run, before anyone reads its output.
+type outcome struct {
+	code   int
+	out    string
+	stderr string
+	detail string // "; stderr: ..." or ""
+}
+
+// exec runs `naut <args>` on one unit in the gate sandbox. A returned step
+// (non-nil) is a failing verdict already (timeout, output too large); a
+// non-nil error is a fault.
+func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepName, args ...string) (*outcome, *store.GateStep, error) {
+	step := store.GateStep{Unit: unit, Step: name, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+	fail := func(id, msg string) (*outcome, *store.GateStep, error) {
+		step.OK = false
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: id, Message: msg})
+		return nil, &step, nil
+	}
+	if err := os.MkdirAll(g.Scratch, 0o700); err != nil {
+		return nil, nil, err
+	}
+	scratch, err := os.MkdirTemp(g.Scratch, "gate-")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(scratch)
+
+	var out, errb limited
+	out.max, errb.max = maxOutput, 64<<10
+	timeout := g.Timeout
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	h, err := g.Runner.Start(cctx, sandbox.Spec{
+		Profile:   sandbox.Gate,
+		Argv:      append([]string{"/cuttle-bin/naut"}, args...),
+		Dir:       "/work",
+		Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch"},
+		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/cuttle-bin/naut"}, {Src: udir, Dst: "/work"}},
+		ReadWrite: []sandbox.Bind{{Src: scratch, Dst: "/scratch"}},
+		Stdout:    &out, Stderr: &errb,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("gate: start naut %s: %w", args[0], err)
+	}
+	type waited struct {
+		code int
+		err  error
+	}
+	ch := make(chan waited, 1)
+	go func() { c, e := h.Wait(); ch <- waited{c, e} }()
+	var w waited
+	select {
+	case w = <-ch:
+	case <-cctx.Done():
+		h.Stop(sandbox.DefaultGrace)
+		w = <-ch
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err() // the builder is shutting down: not a verdict
+		}
+		return fail("cuttle/timeout", fmt.Sprintf("naut %s ran longer than %s and was stopped", args[0], timeout))
+	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err() // shutting down: a killed run is not a verdict
+	}
+	if w.err != nil {
+		return nil, nil, fmt.Errorf("gate: wait for naut %s: %w", args[0], w.err)
+	}
+	if out.over {
+		return fail("cuttle/output-too-large", fmt.Sprintf("naut %s printed more than 4 MiB", args[0]))
+	}
+	o := &outcome{code: w.code, out: out.buf.String(), stderr: errb.buf.String()}
+	if e := strings.TrimSpace(clip(o.stderr, 500)); e != "" {
+		o.detail = "; stderr: " + e
+	}
+	return o, nil, nil
+}
+
+// check runs naut check on one unit. prebuilt says that the unit's screen was
+// built elsewhere, so there is nothing of it for naut to build.
+func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (step store.GateStep, prebuilt bool, err error) {
+	step = store.GateStep{Unit: unit, Step: store.StepCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+	fail := func(id, msg string) (store.GateStep, bool, error) {
+		step.OK = false
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: id, Message: msg})
+		return step, false, nil
+	}
+	o, bad, err := g.exec(ctx, unit, udir, store.StepCheck, checkArgs...)
+	if err != nil {
+		return step, false, err
+	}
+	if bad != nil {
+		return *bad, false, nil
+	}
+	detail := o.detail
+	var res checkOut
+	dec := json.NewDecoder(strings.NewReader(o.out))
+	err = dec.Decode(&res)
+	if err == nil {
+		var extra json.RawMessage
+		if e := dec.Decode(&extra); e != io.EOF {
+			err = errors.New("trailing data")
+		}
+	}
+	if err != nil || res.Schema == nil || *res.Schema != SchemaVersion || res.Files == nil || res.Errors == nil || res.Diagnostics == nil {
+		return fail("cuttle/no-json", fmt.Sprintf("naut check --json gave no complete schema-%d JSON (exit %d)%s", SchemaVersion, o.code, detail))
+	}
+	if *res.Files == 0 {
+		return fail("cuttle/nothing-checked", "naut check compiled no files in this unit"+detail)
+	}
+	hasErr := *res.Errors != 0
+	diags := make([]store.Diagnostic, 0, len(*res.Diagnostics))
+	for _, d := range *res.Diagnostics {
+		sev := store.DiagSeverity(d.Severity)
+		switch sev {
+		case store.SevError, store.SevWarning, store.SevInfo:
+		default:
+			sev = store.SevError // an unknown severity is never read as harmless
+		}
+		hasErr = hasErr || sev == store.SevError
+		diags = append(diags, store.Diagnostic{
+			Severity: sev, ID: clip(d.ID, 200), File: clip(d.File, 500), Line: d.Line, Message: clip(d.Message, maxMessage),
+		})
+	}
+	if !hasErr { // with errors the step fails as it is, and naut may have stopped before the screens
+		notice, problem, err := g.screens(ctx, udir, &res, browser)
+		if err != nil {
+			return step, false, err
+		}
+		if problem != "" {
+			hasErr = true
+			diags = append(diags, store.Diagnostic{Severity: store.SevError, ID: screensFailed, Message: clip(problem, maxMessage)})
+		}
+		if notice != "" { // the first of the warnings, where no cap hides it
+			diags = append([]store.Diagnostic{{Severity: store.SevWarning, ID: ScreensNotChecked, Message: clip(notice, maxMessage)}}, diags...)
+		}
+	}
+	// Errors first, so the cap never hides one.
+	rank := map[store.DiagSeverity]int{store.SevError: 0, store.SevWarning: 1, store.SevInfo: 2}
+	sort.SliceStable(diags, func(i, j int) bool { return rank[diags[i].Severity] < rank[diags[j].Severity] })
+	if len(diags) > maxDiags {
+		more := len(diags) - maxDiags
+		diags = append(diags[:maxDiags], store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more diagnostics not shown", more)})
+	}
+	step.Diagnostics = append(step.Diagnostics, diags...)
+	// Pass only if every signal agrees: exit 0, no errors, and ok and
+	// complete not false (an incomplete check proves nothing).
+	step.OK = o.code == 0 && !hasErr && (res.OK == nil || *res.OK) && (res.Complete == nil || *res.Complete)
+	if !step.OK && !hasErrorDiag(step.Diagnostics) {
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
+			Message: fmt.Sprintf("naut check did not pass cleanly (exit %d, ok and complete as reported)%s", o.code, detail)})
+	}
+	prebuilt = slices.ContainsFunc(res.RenderSkipped, func(x skipped) bool { return x.Reason == "prebuilt" })
+	return step, prebuilt, nil
+}
+
+// clip drops control characters and caps the length.
+func clip(s string, n int) string {
+	var b strings.Builder
+	k := 0
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			continue
+		}
+		if k++; k > n {
+			b.WriteString("…")
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// limited is a writer that keeps at most max bytes and notes an overflow.
+type limited struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+}
+
+func (l *limited) Write(p []byte) (int, error) {
+	if room := l.max - l.buf.Len(); len(p) > room {
+		if room > 0 {
+			l.buf.Write(p[:room])
+		}
+		l.over = true
+		return len(p), nil
+	}
+	return l.buf.Write(p)
+}
+
+func hasErrorDiag(ds []store.Diagnostic) bool {
+	for _, d := range ds {
+		if d.Severity == store.SevError {
+			return true
+		}
+	}
+	return false
+}

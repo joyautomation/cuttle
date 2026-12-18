@@ -1,0 +1,608 @@
+package builder
+
+import (
+	"encoding/json"
+	"fmt"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// Paths the agent sees.
+const (
+	ContextMount     = "/cuttle"
+	ContextFile      = "/cuttle/context.md"
+	AttachmentsMount = "/cuttle/attachments"
+)
+
+// Brief is the fixed template Everything in it is for the agent;
+// none of it goes into a commit.
+func Brief(r store.Request, round store.Round, conflict, prevDiff string) string {
+	r = forRound(r)
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Request %s, round %d (%s)\n\n", r.ID, round.N, round.Kind)
+	b.WriteString(r.Text)
+	b.WriteString("\n\n")
+	w := r.Where
+	fmt.Fprintf(&b, "Where: instance %s, unit %s, page %s", orNone(w.Instance), orNone(w.Unit), orNone(w.Page))
+	if w.Element != "" {
+		fmt.Fprintf(&b, ", element %s", w.Element)
+	}
+	if w.File != "" {
+		fmt.Fprintf(&b, " in %s", w.File)
+	}
+	b.WriteString("\n")
+	if len(r.Attachments) > 0 {
+		fmt.Fprintf(&b, "Attachments (read-only): %s/\n", AttachmentsMount)
+		for _, a := range r.Attachments {
+			fmt.Fprintf(&b, "- %s (%s)\n", AttachmentName(a), a.Kind)
+		}
+	}
+	fmt.Fprintf(&b, "Context: see %s (read-only).\n", ContextFile)
+
+	var prev []store.Round
+	for _, x := range r.Rounds {
+		if x.N < round.N {
+			prev = append(prev, x)
+		}
+	}
+	if len(prev) > 0 {
+		b.WriteString("\n## Previous rounds\n")
+		for _, x := range prev {
+			fmt.Fprintf(&b, "\nRound %d (%s):", x.N, x.Kind)
+			failed := 0
+			for _, g := range x.Gate {
+				if g.OK {
+					continue
+				}
+				failed++
+				fmt.Fprintf(&b, "\n- gate %s %s failed", orNone(g.Unit), g.Step)
+				for _, d := range g.Diagnostics {
+					fmt.Fprintf(&b, "\n  - %s %s:%d %s %s", d.Severity, d.File, d.Line, d.ID, d.Message)
+				}
+			}
+			if failed == 0 && len(x.Gate) > 0 {
+				b.WriteString(" the gate passed.")
+			}
+			if len(x.Gate) == 0 {
+				b.WriteString(" no gate result.")
+			}
+			b.WriteString("\n")
+		}
+	}
+	if len(r.Answers) > 0 {
+		b.WriteString("\n## Your questions and the answers\n")
+		for _, a := range r.Answers {
+			fmt.Fprintf(&b, "\nQ (round %d): %s\nA: %s\n", a.Round, a.Q, a.A)
+		}
+	}
+	if len(r.Comments) > 0 {
+		b.WriteString("\n## Review comments\n")
+		for _, c := range r.Comments {
+			fmt.Fprintf(&b, "\n(on round %d) %s\n", c.Round, c.Text)
+		}
+	}
+	if conflict != "" {
+		b.WriteString("\n## Rebase\n\nThe tree is main as it is now. Your earlier change no longer applies to it:\n\n")
+		b.WriteString(conflict)
+		b.WriteString("\n\nMake the change again on this tree. Your earlier change was:\n\n")
+		b.WriteString(prevDiff)
+		b.WriteString("\n")
+	}
+	b.WriteString(`
+## Rules
+
+Follow AGENTS.md at the root of the tree. In short:
+- When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop.
+- Before changing a unit the request didn't name, say so.
+- List the existing behaviours a change overrides.
+- For a screen from a drawing, follow the drawing and list each deviation.
+- End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed.
+`)
+	return b.String()
+}
+
+// forRound is the request as a round sees it: the brief, the attachments
+// and context.md are all built from it. A picked-up request is worked
+// from its picker's own words: the pickup
+// text, no attachments (not even their names), and of where only
+// Cuttle's own instance and unit. The requester's page, element, file
+// and query came from their browser, and element and file are free text.
+func forRound(r store.Request) store.Request {
+	if r.PickedBy == "" {
+		return r
+	}
+	r.Text, r.Attachments = r.PickupText, nil
+	r.Where = store.Where{Instance: r.Where.Instance, Unit: r.Where.Unit}
+	return r
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
+}
+
+// AttachmentName is an attachment's file name under /cuttle/attachments:
+// its id, then its name with anything but [A-Za-z0-9._-] replaced.
+func AttachmentName(a store.Attachment) string {
+	name := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			return r
+		}
+		return '_'
+	}, a.Name)
+	name = strings.TrimLeft(name, ".")
+	if len(name) > 80 {
+		name = name[len(name)-80:]
+	}
+	return a.ID + "-" + name
+}
+
+// Caps on what is kept of an agent's text.
+const (
+	maxFinal     = 16 << 10
+	maxQuestions = 50
+	maxItem      = 2000
+)
+
+// ParseFinal reads the agent's final message in the shape It is
+// the agent's word, kept as plain text. A message not in the shape becomes
+// the summary.
+func ParseFinal(text string) *store.FinalMessage {
+	if len(text) > maxFinal {
+		text = text[:maxFinal]
+	}
+	f := &store.FinalMessage{Assumptions: []string{}, Overrides: []string{}, UnitsChanged: []string{}}
+	var section string
+	var summary []string
+	found := false
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "## ") {
+			switch strings.ToLower(strings.TrimSpace(t[3:])) {
+			case "summary":
+				section, found = "summary", true
+				continue
+			case "assumptions":
+				section, found = "assumptions", true
+				continue
+			case "overrides":
+				section, found = "overrides", true
+				continue
+			case "units changed":
+				section, found = "units", true
+				continue
+			}
+		}
+		item := strings.TrimSpace(strings.TrimLeft(t, "-*"))
+		switch section {
+		case "summary", "":
+			summary = append(summary, line)
+		case "assumptions":
+			f.Assumptions = appendItem(f.Assumptions, item)
+		case "overrides":
+			f.Overrides = appendItem(f.Overrides, item)
+		case "units":
+			f.UnitsChanged = appendItem(f.UnitsChanged, item)
+		}
+	}
+	if !found {
+		summary = strings.Split(text, "\n")
+	}
+	f.Summary = cap(strings.TrimSpace(strings.Join(summary, "\n")), maxItem*4)
+	return f
+}
+
+func appendItem(l []string, item string) []string {
+	if item == "" || strings.EqualFold(item, "none") || len(l) >= maxQuestions {
+		return l
+	}
+	return append(l, cap(item, maxItem))
+}
+
+func cap(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// SplitQuestions turns QUESTIONS.md into one entry per question: a list
+// item or a numbered line starts a question; other lines continue it. A
+// file with no list is one question.
+func SplitQuestions(text string) []string {
+	var out []string
+	var cur []string
+	flush := func() {
+		if q := strings.TrimSpace(strings.Join(cur, "\n")); q != "" && len(out) < maxQuestions {
+			out = append(out, cap(q, maxItem))
+		}
+		cur = nil
+	}
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "#") {
+			continue
+		}
+		if start := listItem(t); start != "" {
+			flush()
+			cur = []string{start}
+			continue
+		}
+		if t == "" {
+			continue
+		}
+		cur = append(cur, t)
+	}
+	flush()
+	if len(out) == 0 {
+		return []string{}
+	}
+	return out
+}
+
+func listItem(t string) string {
+	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
+		return strings.TrimSpace(t[2:])
+	}
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	if i > 0 && i < len(t) && (t[i] == '.' || t[i] == ')') {
+		return strings.TrimSpace(t[i+1:])
+	}
+	return ""
+}
+
+// UnitOf returns the unit a repo path belongs to: units/<u>/... → u.
+// Anything else (system.yaml, AGENTS.md) is the system, "".
+func UnitOf(p string) string {
+	parts := strings.SplitN(path.Clean(p), "/", 3)
+	if len(parts) >= 3 && parts[0] == "units" {
+		return parts[1]
+	}
+	return ""
+}
+
+// Units returns the sorted units the paths touch (not the system).
+func Units(paths []string) []string {
+	set := map[string]bool{}
+	for _, p := range paths {
+		if u := UnitOf(p); u != "" {
+			set[u] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for u := range set {
+		out = append(out, u)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Protected reports the paths that ingest refuses. Should one
+// reach a commit anyway, the card shows it in red. Names match at any
+// depth and in any case: the agent's tools read CLAUDE.md
+// and claude.md alike on a case-insensitive disk.
+func Protected(p string) bool {
+	low := strings.ToLower(path.Clean(p))
+	switch base := path.Base(low); {
+	case base == "agents.md", base == "claude.md", base == "claude.local.md", base == ".mcp.json",
+		base == ".gitattributes", base == ".gitignore", base == ".gitmodules", base == ".npmrc",
+		base == ".gitlab-ci.yml",
+		strings.HasPrefix(base, ".env"):
+		return true
+	}
+	for _, d := range []string{".claude", ".cuttle", ".git", ".github", ".gitea", ".forgejo"} {
+		if strings.HasPrefix(low+"/", d+"/") || strings.Contains("/"+low+"/", "/"+d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// DiffCut ends a file's diff text that was cut at the size limit. The
+// workspace appends it; Unshown looks for it.
+const DiffCut = "\n… (diff cut)\n"
+
+// binaryExts are the files a diff may show as binary without a flag.
+var binaryExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".ico": true, ".bmp": true,
+	".pdf": true, ".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
+	".glb": true, ".wasm": true,
+}
+
+// Unshown is the red flag for changes the card can't show in full: a diff
+// cut at the size limit, or a binary file of a kind that should be text
+// (a NUL byte or a pad hid a payload). nil if none.
+func Unshown(diffs []api.FileDiff) *store.Flag {
+	var ps []string
+	for _, d := range diffs {
+		if d.Binary && !binaryExts[strings.ToLower(path.Ext(d.Path))] || strings.HasSuffix(d.Unified, DiffCut) {
+			ps = append(ps, d.Path)
+		}
+	}
+	if len(ps) == 0 {
+		return nil
+	}
+	return &store.Flag{Kind: store.FlagUnshown, Severity: store.Red,
+		Detail: "a change the card can't show in full (cut, or binary where text belongs): read the files themselves", Paths: ps}
+}
+
+// What Collided lists: some names of each clash, so that one with thousands
+// doesn't hide the next, and some in all.
+const (
+	clashNames   = 4
+	clashesNames = 20
+	clashDeleted = 10
+)
+
+// Collided is the red flag for a change that touches paths a Mac or Windows
+// disk takes for one. Such a runner unpacks both onto one
+// file and sends one back, and ingest reads the other as deleted. nil if none.
+func Collided(cs []CaseCollision) *store.Flag {
+	if len(cs) == 0 {
+		return nil
+	}
+	var names, deleted []string
+	total := 0
+	for _, c := range cs {
+		total += len(c.Names)
+		names = append(names, c.Names[:min(len(c.Names), clashNames, clashesNames-len(names))]...)
+		deleted = append(deleted, c.Deleted...)
+	}
+	detail := "paths whose names differ only in upper and lower case, in how an accented letter is stored, or in dots and spaces at the end: on a Mac or Windows disk one can replace the other"
+	if len(deleted) > 0 {
+		few := deleted[:min(len(deleted), clashDeleted)]
+		detail += ". This change DELETES " + strings.Join(few, ", ")
+		if len(deleted) > len(few) {
+			detail += fmt.Sprintf(" and %d more", len(deleted)-len(few))
+		}
+		detail += ": check that this is meant, and not such a disk's doing"
+	}
+	if total > len(names) {
+		detail += fmt.Sprintf(". Listed here: %d names, and %d more clash", len(names), total-len(names))
+	}
+	return &store.Flag{Kind: store.FlagCaseCollision, Severity: store.Red, Detail: detail, Paths: names}
+}
+
+// Flags computes the card's flags from the change since the request's base
+// and from the round. Nothing here comes from the agent's word.
+func Flags(r store.Request, changed []string, ing Ingested, round store.Round, keys []KeyChange) []store.Flag {
+	flags := []store.Flag{}
+	add := func(k store.FlagKind, s store.Severity, detail string, paths []string) {
+		flags = append(flags, store.Flag{Kind: k, Severity: s, Detail: detail, Paths: paths})
+	}
+	if len(ing.Refused) > 0 {
+		// The runner's unsent paths and the files its upload refused are
+		// here too; each keeps the parent's version. The card lists at
+		// most 50, then a count.
+		var ps []string
+		for _, x := range ing.Refused {
+			ps = append(ps, x.Path)
+		}
+		detail := "paths the agent wrote were refused; each keeps main's version"
+		var keyShaped []string
+		for _, x := range ing.Refused {
+			if strings.HasSuffix(x.Why, "(runner says: "+string(runnerapi.WhyKeyShaped)+")") {
+				keyShaped = append(keyShaped, x.Path)
+			}
+		}
+		if len(keyShaped) > 0 {
+			// The runner left these out because they held a setup-token's
+			// prefix: the token may have been in the tree.
+			shown := keyShaped[:min(len(keyShaped), 10)]
+			detail += fmt.Sprintf(". KEY-SHAPED: the runner left out %d file(s) holding a setup-token's prefix (sk-ant-oat01-), so the owner's token may have been in the tree: %s",
+				len(keyShaped), strings.Join(shown, ", "))
+			if len(keyShaped) > len(shown) {
+				detail += fmt.Sprintf(" (%d more)", len(keyShaped)-len(shown))
+			}
+		}
+		if len(ps) > runnerapi.RefusedShown {
+			detail += fmt.Sprintf(" (%d more not listed)", len(ps)-runnerapi.RefusedShown)
+			ps = ps[:runnerapi.RefusedShown]
+		}
+		add(store.FlagRefusedChange, store.Red, detail, ps)
+		// A refused protected path (the CI config) is also the red
+		// protected-path flag: the card says what it is, and the change
+		// never reached main.
+		var protRefused []string
+		for _, x := range ing.Refused {
+			if Protected(x.Path) && !slices.Contains(protRefused, x.Path) {
+				protRefused = append(protRefused, x.Path)
+			}
+		}
+		if len(protRefused) > 0 {
+			add(store.FlagProtected, store.Red, "a protected path was refused: the change keeps main's version", protRefused[:min(len(protRefused), runnerapi.RefusedShown)])
+		}
+	}
+	// Known tool output (node_modules, retain.json, ...) is skipped
+	// silently; anything else skipped, a built binary, is shown.
+	if len(ing.Unexpected) > 0 {
+		add(store.FlagSkipped, store.Amber, "ingest skipped built binaries the agent left", ing.Unexpected)
+	}
+	var unnamed, tests, interlock, prot, system []string
+	for _, p := range changed {
+		u := UnitOf(p)
+		if u != "" && r.Where.Unit != "" && u != r.Where.Unit {
+			unnamed = append(unnamed, p)
+		}
+		parts := strings.Split(p, "/")
+		if u != "" && len(parts) > 2 && parts[2] == "tests" {
+			tests = append(tests, p)
+		}
+		low := strings.ToLower(p)
+		if strings.Contains(low, "interlock") || strings.Contains(low, "alarm") {
+			interlock = append(interlock, p)
+		}
+		if Protected(p) {
+			prot = append(prot, p)
+		}
+		if p == "system.yaml" {
+			system = append(system, p)
+		}
+	}
+	if len(unnamed) > 0 {
+		add(store.FlagUnnamedUnit, store.Amber, "a unit changed that the request didn't name", unnamed)
+	}
+	if len(tests) > 0 {
+		add(store.FlagTestsChanged, store.Amber, "tests changed", tests)
+	}
+	if len(interlock) > 0 {
+		add(store.FlagInterlock, store.Amber, "an interlock or alarm file changed", interlock)
+	}
+	if len(keys) > 0 {
+		paths := len(prot)
+		var why []string
+		for _, k := range keys {
+			if !slices.Contains(prot, k.Path) {
+				prot = append(prot, k.Path)
+			}
+			why = append(why, k.Path+": "+k.Why)
+		}
+		detail := "a manifest's protected keys changed (" + strings.Join(why, "; ") + ")"
+		if paths > 0 {
+			detail = "a protected path changed, and " + detail
+		}
+		add(store.FlagProtected, store.Red, detail, prot)
+	} else if len(prot) > 0 {
+		add(store.FlagProtected, store.Red, "a protected path changed", prot)
+	}
+	if len(system) > 0 {
+		add(store.FlagSystem, store.Red, "system.yaml changed: a topology change", system)
+	}
+	if round.TimedOut {
+		// Cuttle's own clock, or the runner's word.
+		f := store.Flag{Kind: store.FlagTimedOut, Severity: store.Red, Detail: "the agent timed out; its tree was gated as it was"}
+		if round.TimedOutBy == "runner" {
+			f.Source = store.SourceRunner
+		}
+		flags = append(flags, f)
+	}
+	if round.Kind != store.RoundRevert && round.Kind != store.RoundRebase && len(changed) == 0 {
+		add(store.FlagNoChange, store.Red, "the request changes nothing on main", nil)
+	}
+	return flags
+}
+
+// Record is .cuttle/requests/<id>.md: front matter (JSON, which
+// is YAML), then the request text, the questions and answers, and the
+// comments. The agent's text in it is data in a file, never a commit
+// message.
+func Record(r store.Request) []byte {
+	type roundMeta struct {
+		N       int                 `json:"n"`
+		Kind    store.RoundKind     `json:"kind"`
+		Runner  string              `json:"runner,omitempty"` // Cuttle's, from the token
+		Agent   string              `json:"agent"`            // runner says
+		Model   string              `json:"model"`            // runner says
+		CostUSD float64             `json:"cost_usd"`
+		Minutes float64             `json:"minutes"`
+		Commit  string              `json:"commit"`
+		Gate    []store.GateStep    `json:"gate"`
+		Final   *store.FinalMessage `json:"final,omitempty"`
+	}
+	meta := struct {
+		ID          string             `json:"id"`
+		Title       string             `json:"title"`
+		By          string             `json:"by"`
+		Via         string             `json:"via,omitempty"`
+		At          string             `json:"at"`
+		Where       store.Where        `json:"where"`
+		Attachments []recordAttachment `json:"attachments"`
+		Base        string             `json:"base"`
+		RevertOf    string             `json:"revert_of,omitempty"`
+		Refs        []store.Ref        `json:"refs,omitempty"`
+		PickedBy    string             `json:"picked_by,omitempty"`
+		Rounds      []roundMeta        `json:"rounds"`
+		Decision    *store.Decision    `json:"decision"`
+	}{ID: r.ID, Title: r.Title, By: r.By, Via: r.Via, At: r.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), Where: r.Where,
+		Attachments: forRecord(r.Attachments), Base: r.Base, RevertOf: r.RevertOf, Refs: r.Refs, PickedBy: r.PickedBy, Decision: r.Decision}
+	for _, x := range r.Rounds {
+		meta.Rounds = append(meta.Rounds, roundMeta{x.N, x.Kind, x.Runner, x.Agent, x.Model, x.CostUSD, x.Minutes, x.Commit, x.Gate, x.Final})
+	}
+	fm, _ := json.MarshalIndent(meta, "", "  ")
+	var b strings.Builder
+	b.WriteString("---\n")
+	b.Write(fm)
+	b.WriteString("\n---\n\n# ")
+	b.WriteString(oneLine(r.Title))
+	b.WriteString("\n\n")
+	if r.Via != "" {
+		b.WriteString("> ")
+	}
+	b.WriteString(quoteVia(r.Text, r.Via, "> "))
+	b.WriteString("\n")
+	if r.PickedBy != "" {
+		fmt.Fprintf(&b, "\n## Picked up by %s\n\n%s\n", r.PickedBy, r.PickupText)
+	}
+	for _, x := range r.Rounds {
+		if len(x.Questions) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\n## Questions, round %d\n\n", x.N)
+		for _, q := range x.Questions {
+			fmt.Fprintf(&b, "- %s\n", q)
+		}
+	}
+	if len(r.Answers) > 0 {
+		b.WriteString("\n## Answers\n\n")
+		for _, a := range r.Answers {
+			// Only an agent's answer says who gave it: Land builds this
+			// file again and wants the same bytes, so one staged before
+			// Via existed must not change.
+			by := ""
+			if a.Via != "" {
+				by = " (" + byVia(a.By, a.Via) + ")"
+			}
+			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", a.Q, by, quoteVia(a.A, a.Via, "  > "))
+		}
+	}
+	if len(r.Comments) > 0 {
+		b.WriteString("\n## Comments\n\n")
+		for _, c := range r.Comments {
+			fmt.Fprintf(&b, "- %s (round %d): %s\n", byVia(c.By, c.Via), c.Round, quoteVia(c.Text, c.Via, "  > "))
+		}
+	}
+	return []byte(b.String())
+}
+
+// quoteVia starts each line of text after the first with mark, if an agent
+// wrote it (via). Without it a line of an agent's could read as Cuttle's own
+// "- admin (round 1): ...", words by hand that no hand wrote. A person's text
+// stays as it is: Land wants the same bytes of a record staged before Via.
+func quoteVia(text, via, mark string) string {
+	if via == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, "\n", "\n"+mark)
+}
+
+// oneLine makes person-written text safe for a commit subject: one line,
+// printable, at most 72 bytes.
+func oneLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 72 {
+		s = s[:72]
+		for len(s) > 0 && !utf8.ValidString(s) { // don't cut a rune in half
+			s = s[:len(s)-1]
+		}
+	}
+	return s
+}

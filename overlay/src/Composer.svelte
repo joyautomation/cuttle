@@ -1,0 +1,91 @@
+<script lang="ts">
+	import Icon from './Icon.svelte';
+	import { accept } from './attach';
+	import { ApiError, FRONT, isUnauth, loginUrl, type Client } from './api';
+	import { viewInfo, whereFor } from './point';
+	import type { Where } from './types';
+
+	let { client, onsent, onclose }: { client: Client; onsent: (id: string) => void; onclose: () => void } = $props();
+
+	let text = $state('');
+	let files = $state<File[]>([]);
+	let errors = $state<string[]>([]);
+	let where = $state<Where>(viewInfo());
+	let pointing = $state(false);
+	let busy = $state(false);
+	let needSignIn = $state(false);
+
+	function pick(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const r = accept(files, [...(input.files ?? [])]);
+		files = r.files;
+		errors = r.errors;
+		input.value = '';
+	}
+
+	function startPoint() { pointing = true; }
+	function onPointClick(e: MouseEvent) {
+		e.preventDefault();
+		e.stopPropagation();
+		pointing = false;
+		// The capture layer is in our shadow root, so elementsFromPoint on the
+		// document sees only the plant page's elements.
+		const path = document.elementsFromPoint(e.clientX, e.clientY);
+		where = whereFor(path, viewInfo(), e.pageX, e.pageY);
+	}
+
+	async function send() {
+		if (!text.trim() || busy) return;
+		busy = true;
+		errors = []; needSignIn = false;
+		try {
+			const { id } = await client.create({ text, where, files });
+			onsent(id);
+		} catch (e) {
+			if (isUnauth(e)) needSignIn = true;
+			else errors = [e instanceof ApiError ? `${e.body.code}: ${e.message}` : 'could not reach Cuttle'];
+		} finally {
+			busy = false;
+		}
+	}
+	const whereText = $derived(
+		[where.page, where.element && `element ${where.element}`, where.x != null && `at ${where.x},${where.y}`].filter(Boolean).join(' · '),
+	);
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (pointing = false)} />
+{#if pointing}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="capture" onclick={onPointClick}><span>Click the thing you mean (Esc to cancel)</span></div>
+{/if}
+
+<form class="composer" onsubmit={(e) => { e.preventDefault(); send(); }}>
+	<header><b>New request</b><button type="button" class="x" aria-label="Close" onclick={onclose}><Icon name="x-mark" /></button></header>
+	<textarea bind:value={text} rows="5" placeholder="What should change?" aria-label="Request text"></textarea>
+	<div class="row">
+		<span class="where" data-testid="where">{whereText}</span>
+		<button type="button" onclick={startPoint}>Point at something</button>
+	</div>
+	<div class="row">
+		<label class="file">Attach<input type="file" multiple accept=".png,.jpg,.jpeg,.pdf,.svg,.txt,.csv" onchange={pick} /></label>
+		<span>{files.map((f) => f.name).join(', ')}</span>
+	</div>
+	{#if needSignIn}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>, then send again.</p>{/if}
+	{#each errors as er}<p class="err" role="alert">{er}</p>{/each}
+	<footer><button type="submit" disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send request'}</button></footer>
+</form>
+
+<style>
+	.composer { position: fixed; right: 16px; bottom: 76px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box;
+		background: #1d1d1b; color: #e8e6e0; border: 1px solid #444; border-radius: 8px; padding: 12px; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; z-index: 2147483647; }
+	header, .row, footer { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0; }
+	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 10px; font: inherit; }
+	.where { font-size: 12px; opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.err { color: #ff8a80; margin: 4px 0; font-size: 13px; } .err a { color: #9ecbff; }
+	.x { background: none; border: 0; color: inherit; min-width: 44px; min-height: 44px; display: grid; place-items: center; margin: -8px -8px -8px 0; }
+	.file input { display: none; }
+	.file, button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; font: inherit; }
+	button[disabled] { opacity: 0.5; cursor: default; }
+	.capture { position: fixed; inset: 0; cursor: crosshair; background: rgba(0, 120, 255, 0.08); z-index: 2147483646; display: grid; place-items: start center; }
+	.capture span { margin-top: 12px; background: #000c; color: #fff; padding: 4px 10px; border-radius: 4px; font: 13px system-ui; }
+</style>

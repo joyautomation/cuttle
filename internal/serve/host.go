@@ -1,0 +1,491 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+// ExportFunc writes a plain copy of a commit's tree (no .git, no .cuttle,
+// regular files only) into a missing or empty directory. It is
+// builder.Workspace.Export.
+type ExportFunc func(ctx context.Context, commit, dst string) error
+
+// retainFile is the retain file name every unit manifest uses today; the
+// host carries it from one export to the next so operator setpoints survive
+// a restart. (The manifest's retain key is a protected path.)
+//
+// STOPGAP: copying a file out of the export is a workaround for Nautilus
+// keeping state inside the project dir. A state dir outside
+// the project in Nautilus would replace it.
+const retainFile = "retain.json"
+
+// NautHost runs each unit as a supervised `naut run` from a plain export of
+// the commit. It implements reconcile.Host.
+type NautHost struct {
+	Naut     string // path to the naut binary
+	StateDir string // exports/, retain/, units/ live under it
+	Export   ExportFunc
+	Sup      *Supervisor
+	Ctx      context.Context // the children's lifetime
+	Client   *http.Client
+	// Grace is what a controller gets between SIGTERM and SIGKILL, default 10 s.
+	Grace time.Duration
+
+	mu      sync.Mutex
+	units   map[string]string // unit -> commit it runs
+	roots   map[string]string // unit -> the unit dir inside its export
+	exports map[string]string // unit -> the export dir this host made for the run
+	warned  map[string]string // unit -> the last reason logged for not starting it
+}
+
+var _ reconcile.Host = (*NautHost)(nil)
+
+func (h *NautHost) init() {
+	if h.units == nil {
+		h.units = map[string]string{}
+		h.roots = map[string]string{}
+		h.exports = map[string]string{}
+	}
+	if h.Client == nil {
+		h.Client = &http.Client{Timeout: 5 * time.Second}
+	}
+}
+
+// export makes a fresh plain export of commit in a new directory under
+// exports/. A run writes into its export (retain, audit, HMI build), so
+// every Start gets its own, and a rollback never runs from a dirtied one.
+func (h *NautHost) export(ctx context.Context, commit string) (string, error) {
+	root := filepath.Join(h.StateDir, "exports")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	// The directory must be missing or empty for Export: take a unique name
+	// and let Export create it.
+	tmp, err := os.MkdirTemp(root, short(commit)+"-")
+	if err != nil {
+		return "", err
+	}
+	if err := h.Export(ctx, commit, tmp); err != nil {
+		os.RemoveAll(tmp)
+		return "", fmt.Errorf("export %s: %w", commit, err)
+	}
+	return tmp, nil
+}
+
+func short(c string) string {
+	if len(c) > 12 {
+		return c[:12]
+	}
+	return c
+}
+
+// System reads system.yaml from a throwaway export of commit.
+func (h *NautHost) System(commit string) (*system.System, error) {
+	dir, err := h.export(h.Ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	return system.Load(filepath.Join(dir, "system.yaml"))
+}
+
+// Running lists the units this host runs and their commits.
+func (h *NautHost) Running() map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]string, len(h.units))
+	for k, v := range h.units {
+		out[k] = v
+	}
+	return out
+}
+
+// Relabel records a running unit as running commit, with no restart: the
+// caller found nothing the controller reads changed between its commit and
+// this one.
+func (h *NautHost) Relabel(unit, commit string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.units[unit]; ok {
+		h.units[unit] = commit
+	}
+}
+
+// runArgs are naut's arguments for a unit's controller.
+var runArgs = []string{"run", "-m", "nautilus.yaml"}
+
+func (h *NautHost) lock(unit string) RunLock {
+	return RunLock{Path: filepath.Join(h.StateDir, "units", unit+".lock"),
+		Exports: filepath.Join(h.StateDir, "exports"), Unit: unit}
+}
+
+func (h *NautHost) recordPath(unit string) string {
+	return filepath.Join(h.StateDir, "units", unit+".run.json")
+}
+
+func (h *NautHost) grace() time.Duration {
+	if h.Grace == 0 {
+		return 10 * time.Second
+	}
+	return h.Grace
+}
+
+// runRecord says where a unit's last run keeps its files. It is written
+// before the run starts and only points at them: it proves nothing about a
+// process (the lock does), so a missing or damaged one costs at most what the
+// controller retained since the last SaveRetain.
+type runRecord struct {
+	Export string `json:"export"` // a directory name under exports/
+}
+
+func (h *NautHost) writeRecord(unit, export string) error {
+	b, err := json.Marshal(runRecord{Export: filepath.Base(export)})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(h.recordPath(unit)), 0o700); err != nil {
+		return err
+	}
+	tmp := h.recordPath(unit) + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, h.recordPath(unit))
+}
+
+// recordedExport is the export the unit's record names, "" without a sound
+// record or when that directory is gone.
+func (h *NautHost) recordedExport(unit string) string {
+	b, err := readRegular(h.recordPath(unit))
+	if err != nil {
+		return ""
+	}
+	var r runRecord
+	if json.Unmarshal(b, &r) != nil || r.Export == "" || r.Export == "." || r.Export == ".." || filepath.Base(r.Export) != r.Export {
+		log.Printf("cuttle: %s: the record of its last run is damaged; its retained state is the last copy", unit)
+		return ""
+	}
+	dir := filepath.Join(h.StateDir, "exports", r.Export)
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// clear makes sure that no controller of unit is left from an earlier serve
+// on this state directory, then takes over what that run left: its retained
+// state, newer than our copy since it ran on while cuttle was down, and its
+// export, which goes away. An error means the unit must not start; it says
+// what a person has to do, and is logged here, once as long as it stays the
+// same.
+func (h *NautHost) clear(ctx context.Context, unit string) error {
+	err := h.clearRun(ctx, unit)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err == nil {
+		delete(h.warned, unit)
+	} else if h.warned[unit] != err.Error() {
+		if h.warned == nil {
+			h.warned = map[string]string{}
+		}
+		h.warned[unit] = err.Error()
+		log.Printf("cuttle: WARNING: unit %s: %v", unit, err)
+	}
+	return err
+}
+
+func (h *NautHost) clearRun(ctx context.Context, unit string) error {
+	lf, err := lockRun(ctx, h.lock(unit), h.grace())
+	if err != nil {
+		return err
+	}
+	defer lf.Close()
+	if s, found := strangers(h.lock(unit)); len(s) > 0 {
+		return errors.New("the unit is NOT started: a controller that this cuttle didn't start is already running for it. It may be left from an older cuttle, or started by hand. Cuttle doesn't stop it. If nothing assigns the unit to this instance any more, it shouldn't run here at all." +
+			listed(s, "What to do: run \"kill %[1]s\", check that it is gone (\"ps -p %[2]s\" lists no process), then restart cuttle serve."))
+	} else if found {
+		return errors.New("the unit is NOT started: a controller that this cuttle didn't start was running for it a moment ago, but none was there long enough to be named. It may have just ended, or something may be starting it again and again.\nWhat to do: restart cuttle serve. If this comes back, look for what starts the controller (an older cuttle, a service, a script) and stop that first.")
+	}
+	if dir := h.recordedExport(unit); dir != "" {
+		if err := h.dropExport(unit, filepath.Join(dir, "units", unit), dir); err != nil {
+			log.Printf("cuttle: %s: removing the last run's export: %v", unit, err)
+		}
+	}
+	os.Remove(h.recordPath(unit))
+	return nil
+}
+
+// EndLeftovers ends every controller an earlier serve on this state directory
+// left running: serve calls it before it starts any unit, once it knows that
+// it can (a leftover is better than no controller). It goes by the lock files
+// and by the controllers that run in this state's exports, not by the units
+// that will start: a unit may have been unassigned meanwhile, and an older
+// cuttle made no lock file. What can't or mustn't be ended is logged with its
+// pid, and Start refuses its unit.
+func (h *NautHost) EndLeftovers(ctx context.Context) {
+	units := controllers(h.lock("").Exports)
+	dir := filepath.Dir(h.lock("").Path)
+	ents, err := os.ReadDir(dir) // not a glob: the state's path may hold any character
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("cuttle: WARNING: looking for controllers an earlier serve left running: %v. One may be running unseen. What to do: let the user that runs cuttle serve read and write %s, then restart cuttle serve.", err, dir)
+	}
+	for _, e := range ents {
+		if unit, ok := strings.CutSuffix(e.Name(), ".lock"); ok && unit != "" {
+			units[unit] = nil
+		}
+	}
+	var wg sync.WaitGroup
+	for unit := range units {
+		wg.Go(func() { h.clear(ctx, unit) })
+	}
+	wg.Wait()
+}
+
+// Start runs unit from commit, carrying its retain file forward.
+func (h *NautHost) Start(ctx context.Context, unit, commit string) error {
+	h.mu.Lock()
+	h.init()
+	_, runs := h.units[unit]
+	h.mu.Unlock()
+	if runs {
+		return fmt.Errorf("unit %s already runs", unit)
+	}
+	if err := h.clear(ctx, unit); err != nil {
+		return err
+	}
+	dir, err := h.export(ctx, commit)
+	if err != nil {
+		return err
+	}
+	udir := filepath.Join(dir, "units", unit)
+	if _, err := os.Stat(filepath.Join(udir, "nautilus.yaml")); err != nil {
+		os.RemoveAll(dir)
+		return fmt.Errorf("unit %s at %s: no nautilus.yaml", unit, commit)
+	}
+	if b, err := readRegular(h.retainPath(unit)); err == nil {
+		if err := os.WriteFile(filepath.Join(udir, retainFile), b, 0o600); err != nil {
+			os.RemoveAll(dir)
+			return err
+		}
+	}
+	if err := h.writeRecord(unit, dir); err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
+	lock := h.lock(unit)
+	err = h.Sup.Start(h.Ctx, Spec{
+		Name:  "unit:" + unit,
+		Port:  true,
+		Lock:  &lock,
+		Grace: h.grace(),
+		Cmd: func(ctx context.Context, port int) *exec.Cmd {
+			c := exec.CommandContext(ctx, h.Naut, runArgs...)
+			c.Dir = udir
+			c.Env = Env([]string{"PATH", "HOME", "TMPDIR"}, map[string]string{
+				"NAUTILUS_ADDR": fmt.Sprintf("127.0.0.1:%d", port),
+			})
+			return c
+		},
+	})
+	if err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
+	h.mu.Lock()
+	h.units[unit], h.roots[unit], h.exports[unit] = commit, udir, dir
+	h.mu.Unlock()
+	return nil
+}
+
+// maxRetain caps the retain file we carry.
+const maxRetain = 4 << 20
+
+// readRegular reads a regular file (never through a symlink), capped.
+func readRegular(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if fi.Size() > maxRetain {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxRetain)
+	}
+	return os.ReadFile(path)
+}
+
+// SaveRetain copies each running unit's retain file out of its export. It
+// runs on a timer and at shutdown. Known limit: a kill -9
+// loses what the controller saved since the last copy.
+func (h *NautHost) SaveRetain() {
+	h.mu.Lock()
+	roots := make(map[string]string, len(h.roots))
+	for u, r := range h.roots {
+		roots[u] = r
+	}
+	h.mu.Unlock()
+	for u, r := range roots {
+		h.saveRetain(u, r)
+	}
+}
+
+// saveRetain copies the retain file of a run in root. An error means root
+// holds a retain file that we have no copy of.
+func (h *NautHost) saveRetain(unit, root string) error {
+	b, err := readRegular(filepath.Join(root, retainFile))
+	if err != nil {
+		if _, perr := os.Stat(h.retainPath(unit)); perr == nil && os.IsNotExist(err) {
+			log.Printf("cuttle: WARNING: %s: the run had no %s but the previous one did; its operator setpoints are not updated (the earlier copy is kept)", unit, retainFile)
+		}
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(h.retainPath(unit)), 0o700); err != nil {
+		return err
+	}
+	tmp := h.retainPath(unit) + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, h.retainPath(unit))
+}
+
+// dropExport saves what the ended run in export retained and removes the
+// export, or keeps it when the copy failed: it is then the only one.
+func (h *NautHost) dropExport(unit, root, export string) error {
+	if err := h.saveRetain(unit, root); err != nil {
+		log.Printf("cuttle: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
+		return nil
+	}
+	return os.RemoveAll(export)
+}
+
+// StopAll saves every running unit's retain file, then stops them all.
+func (h *NautHost) StopAll() {
+	for u := range h.Running() {
+		h.Stop(u)
+	}
+}
+
+func (h *NautHost) retainPath(unit string) string {
+	return filepath.Join(h.StateDir, "retain", unit+".json")
+}
+
+// Stop stops the unit's child, keeps its retain file for the next start and
+// removes the run's export.
+func (h *NautHost) Stop(unit string) error {
+	h.Sup.Stop("unit:" + unit)
+	h.mu.Lock()
+	root, export := h.roots[unit], h.exports[unit]
+	delete(h.units, unit)
+	delete(h.roots, unit)
+	delete(h.exports, unit)
+	h.mu.Unlock()
+	if root == "" {
+		return nil
+	}
+	// Only a directory this host made under exports/ is ever removed.
+	if export == "" || filepath.Dir(export) != filepath.Join(h.StateDir, "exports") {
+		h.saveRetain(unit, root)
+		return nil
+	}
+	if err := h.dropExport(unit, root, export); err != nil {
+		return err
+	}
+	os.Remove(h.recordPath(unit))
+	return nil
+}
+
+// Activate: not available. A live unit runs from a plain export with no git
+// around it, and naut's activate needs git history. The
+// reconciler restarts instead.
+func (h *NautHost) Activate(ctx context.Context, unit, commit string) error {
+	return fmt.Errorf("activate unavailable (no git around the export): %w", reconcile.ErrNotActivatable)
+}
+
+// Port returns the unit's current naut port, 0 if it isn't running.
+func (h *NautHost) Port(unit string) int {
+	for _, st := range h.Sup.Statuses() {
+		if st.Name == "unit:"+unit && st.Running {
+			return st.Port
+		}
+	}
+	return 0
+}
+
+// Health: /api/meta answers and every program has scanned without error.
+// Assumption: a program that never scans within HealthWait counts as sick.
+// Every program the manifests declare today runs on a task with a scan
+// period, so a scan within HealthWait is expected.
+func (h *NautHost) Health(ctx context.Context, unit string) error {
+	h.mu.Lock()
+	h.init()
+	client := h.Client
+	h.mu.Unlock()
+	port := h.Port(unit)
+	if port == 0 {
+		return errors.New("not running")
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if err := get(ctx, client, base+"/api/meta", nil); err != nil {
+		return err
+	}
+	var p struct {
+		Scans    uint64 `json:"scans"`
+		Error    string `json:"error"`
+		Programs []struct {
+			Task  string `json:"task"`
+			Scans uint64 `json:"scans"`
+			Error string `json:"error"`
+		} `json:"programs"`
+	}
+	if err := get(ctx, client, base+"/api/program", &p); err != nil {
+		return err
+	}
+	if p.Error != "" || p.Scans == 0 {
+		return fmt.Errorf("main program: scans=%d error=%q", p.Scans, p.Error)
+	}
+	for _, q := range p.Programs {
+		if q.Error != "" || q.Scans == 0 {
+			return fmt.Errorf("program %s: scans=%d error=%q", q.Task, q.Scans, q.Error)
+		}
+	}
+	return nil
+}
+
+func get(ctx context.Context, c *http.Client, url string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("%s: %s", url, resp.Status)
+	}
+	if into == nil {
+		io.Copy(io.Discard, resp.Body)
+		return nil
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(into)
+}

@@ -1,0 +1,17 @@
+{
+  "instance": "dev-1",
+  "stub": true,
+  "runners": [
+    {"name": "dana-laptop", "auth": "api-key", "agent": "claude-code", "model": "claude-sonnet-5-5", "version": "0.1.0", "seen_at": "2026-12-12T23:59:40Z", "polling": true,
+     "budget": {"day": "2026-12-12", "cap_usd": 50, "spent_usd": 49.8, "remaining_usd": 0.2, "resets_at": "2026-12-13T00:00:00Z", "exhausted": true, "error": "the spend ledger is corrupt: no new rounds until it is fixed or removed by a person"},
+     "blocked": "its day's budget is used up; resets 2026-12-13T00:00:00Z"},
+    {"name": "build-box", "auth": "api-key", "agent": "claude-code", "model": "claude-opus-5-5", "version": "0.1.0", "seen_at": "2026-12-12T23:59:55Z", "polling": false,
+     "lease": {"request": "r-20261209-0006", "round": 1}}
+  ],
+  "units": [
+    {"unit": "lift-station", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "tree": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "healthy": true, "port": 18100, "url": "http://127.0.0.1:18100/",
+     "last_apply": {"unit": "lift-station", "action": "restart", "ok": true, "error": "", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "rolled_back": false, "at": "2026-12-09T18:12:00Z"}},
+    {"unit": "overview", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "tree": "1f2e3d4c5b6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e", "healthy": false, "port": 18101, "url": "http://127.0.0.1:18101/",
+     "last_apply": {"unit": "overview", "action": "restart", "ok": false, "error": "health check: /api/meta did not answer in 30s", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "rolled_back": true, "at": "2026-12-09T18:12:04Z"}}
+  ]
+}

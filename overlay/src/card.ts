@@ -1,0 +1,184 @@
+import { clean } from './safe';
+import type { AgentEvent, Detail, Diagnostic, Flag, GateResult, Round } from './types';
+
+export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
+
+/** Does the latest gate pass? A gate with no results is not a pass. */
+export function gatePassed(r: Round | undefined): boolean {
+	return !!r && r.gate.length > 0 && r.gate.every((g) => g.ok);
+}
+
+/** The server decides (409 wrong_state). This only keeps the UI from offering what it will refuse,
+ * and says why. Comment and reject stay available whenever the request is in review. */
+export function canApprove(d: Detail): { ok: boolean; reason?: string } {
+	if (d.state !== 'review') return { ok: false, reason: 'Only a request in review can be approved.' };
+	const r = latestRound(d);
+	if (!d.commit || !d.tree || !r) return { ok: false, reason: 'This round has no commit to approve.' };
+	if (d.flags.some((f) => f.kind === 'no-change')) return { ok: false, reason: 'This request changes nothing on main.' };
+	if (r.gate.length === 0) return { ok: false, reason: 'No checks ran on this round.' };
+	if (!gatePassed(r)) return { ok: false, reason: 'The latest checks did not pass.' };
+	return { ok: true };
+}
+
+const RANK: Record<string, number> = { red: 0, amber: 1 };
+/** Red flags first, then amber, then the rest, each group in the given order. */
+export function sortFlags(flags: Flag[]): Flag[] {
+	return flags.map((f, i) => [f, i] as const)
+		.sort((a, b) => (RANK[a[0].severity] ?? 2) - (RANK[b[0].severity] ?? 2) || a[1] - b[1])
+		.map(([f]) => f);
+}
+
+/** The gate's notice on a check that passed although nobody looked at the screens (internal/gate/render.go). */
+const SCREENS_NOT_CHECKED = 'cuttle/screens-not-checked';
+const blind = (g: GateResult): Diagnostic | undefined => g.diagnostics.find((x) => x.id === SCREENS_NOT_CHECKED);
+/** What the person who approves must know was not looked at, per unit. */
+export const screensNotChecked = (r: Round | undefined): { unit: string; message: string }[] =>
+	(r?.gate ?? []).flatMap((g) => { const n = blind(g); return n ? [{ unit: g.unit, message: n.message }] : []; });
+
+/** blind: the step passed without a look at the unit's screens, so it gets no tick. */
+export interface ReqRow { req: string; results: { unit: string; step: string; ok: boolean; blind?: true }[]; diagnostics: Diagnostic[] }
+/** Gate results grouped by requirement ID. Steps that cite none go under "" (shown last). */
+export function gateByReq(gate: GateResult[]): ReqRow[] {
+	const rows = new Map<string, ReqRow>();
+	const row = (req: string) => { let r = rows.get(req); if (!r) rows.set(req, (r = { req, results: [], diagnostics: [] })); return r; };
+	for (const g of gate) {
+		const reqs = new Set([...g.req_ids, ...g.diagnostics.map((x) => x.req_id).filter((x): x is string => !!x)]);
+		if (reqs.size === 0) reqs.add('');
+		for (const q of reqs) {
+			const r = row(q);
+			r.results.push({ unit: g.unit, step: g.step, ok: g.ok, ...(g.ok && blind(g) ? { blind: true as const } : {}) });
+			r.diagnostics.push(...g.diagnostics.filter((x) => (x.req_id ?? '') === q));
+		}
+	}
+	return [...rows.values()].sort((a, b) => (a.req === '' ? 1 : 0) - (b.req === '' ? 1 : 0) || a.req.localeCompare(b.req));
+}
+
+export type DiffLine = { t: 'add' | 'del' | 'hunk' | 'ctx'; text: string };
+export function diffLines(unified: string): DiffLine[] {
+	if (!unified) return [];
+	return unified.replace(/\n$/, '').split('\n').map((l) => {
+		const text = l.replace(/[\u0000-\u0008\u000b-\u001f\u007f‪-‮⁦-⁩]/g, '');
+		if (text.startsWith('@@')) return { t: 'hunk', text };
+		if (text.startsWith('+')) return { t: 'add', text };
+		if (text.startsWith('-')) return { t: 'del', text };
+		return { t: 'ctx', text };
+	});
+}
+
+export const KINDS = ['screens', 'logic', 'tests', 'config', 'system'] as const;
+
+/** Only http(s) URLs become links. */
+export const safeHref = (u: string): string | undefined => { try { return /^https?:$/.test(new URL(u).protocol) ? u : undefined; } catch { return undefined; } };
+
+/** Merge fetched and live agent events: oldest first, no duplicates, the last `max` kept. */
+export function mergeEvents(have: AgentEvent[], more: AgentEvent[], max = 200): AgentEvent[] {
+	const seen = new Set<string>();
+	const out: AgentEvent[] = [];
+	for (const e of [...have, ...more]) {
+		const k = `${e.at}|${e.kind}|${e.text}`;
+		if (!seen.has(k)) { seen.add(k); out.push(e); }
+	}
+	out.sort((a, b) => a.at.localeCompare(b.at));
+	return out.slice(-max);
+}
+
+/** Can the reviewer file a revert? After a merge, whatever the apply result. */
+export const canRevert = (d: Detail): boolean => (d.state === 'applied' || d.state === 'apply-failed') && !!d.merge;
+
+export const NEXT_ROUND: Record<string, string> = {
+	answers: 'Waiting to run again with your answers.', comment: 'Waiting to run again with your comment.',
+	gate: 'Waiting to re-run the checks.', rebase: 'Main moved, so this must be rebased onto it.',
+	restart: 'The last round was cut off; it will run again.',
+};
+
+const CUT: Record<string, string> = {
+	'lease-lost': 'went silent on', released: 'gave back', revoked: 'had its token revoked on', restart: 'was cut off by a restart on',
+};
+
+/** Cuttle's one line, ended as a sentence. */
+const sentence = (s: string): string => { const t = clean(s).trim(); return /[.!?]$/.test(t) ? t : t + '.'; };
+
+/** The card's runner line: who is on the request, why a queued one isn't moving,
+ * or why its last runner lost it. undefined: nothing to add. Why it waits is the server's
+ * answer: it asks the rules that match a runner, so nothing is guessed here. */
+export function runnerText(d: Detail): string | undefined {
+	const r = latestRound(d);
+	if (d.state === 'working' && d.lease) {
+		if (r?.ended_at) return `${clean(d.lease.runner)} finished round ${d.lease.round}; ingesting.`;
+		return `${clean(d.lease.runner)} is working on round ${d.lease.round}.`;
+	}
+	if (d.state !== 'queued' || d.revert_of) return undefined;
+	let lost = '';
+	if (d.last_cut) {
+		const c = d.last_cut;
+		lost = !c.counted && c.cut === 'released'
+			? `${clean(c.runner)} took round ${c.round} but never started it; `
+			: `${clean(c.runner)} ${CUT[c.cut] ?? 'lost'} round ${c.round}; `;
+	}
+	if (d.waiting) return lost + sentence(d.waiting.text);
+	return lost ? lost + 'it will run again.' : undefined;
+}
+
+/** Where an approved request is on its way through the remote, while it is. How it
+ * ended is a flag, or the Result. */
+export function remoteText(d: Detail): string | undefined {
+	const g = d.remote;
+	if (!g) return undefined;
+	const detail = clean(g.detail ?? '').trim();
+	if (d.state === 'approved') {
+		if (g.phase === 'staged') return 'Approved. On its way to the remote, for CI.';
+		if (g.phase === 'waiting') return 'Approved, waiting for CI.' + (detail ? ' ' + sentence(detail) : '');
+		return detail ? `Approved; ${sentence(detail)}` : undefined; // behind the request that holds main
+	}
+	// The server's detail says "merged, push pending: <reason>" once a push has failed.
+	if (d.state === 'applying' && !g.main_pushed) return detail.startsWith('merged') ? 'M' + sentence(detail).slice(1) : 'Merged. Pushing main to the remote.';
+	return undefined;
+}
+
+/** What Stop does, per wait: said next to the button, because the second one ends the request. */
+export const STOPS = [
+	{ can: 'stop-ci', phase: 'ci', label: 'Stop waiting for CI', what: 'It goes back to review. Nothing has changed on main.' },
+	{ can: 'stop-push', phase: 'push', label: 'Stop the push', what: 'The request ends without being applied. The change stays on Cuttle\'s main and goes out with the next approval, unless you revert it.' },
+] as const;
+
+/** Who did something: "admin", or "admin, via agent (laptop)" for what their agent did. */
+export const byVia = (by: string, via?: string): string => (via ? `${clean(by)}, via agent (${clean(via)})` : clean(by));
+
+/** An attachment link must stay on the cookieless download path. */
+export const safeFileUrl = (u: string): string | undefined =>
+	/^\/_cuttle\/files\/[A-Za-z0-9._\-\/]+$/.test(u) && !u.includes('..') && !u.includes('//') ? u : undefined;
+
+export const clip = (s: string, n = 400): string => (s.length > n ? s.slice(0, n) + '…' : s);
+
+const FOLD_CHARS = 600, FOLD_LINES = 8;
+/** The start of a long text, for a fold, and how many characters it leaves out (0: the text is
+ * short, and head is all of it). Characters are counted as the server counts them, by code point. */
+export function foldText(text: string): { head: string; hidden: number; total: number } {
+	const all = [...text];
+	let end = Math.min(all.length, FOLD_CHARS);
+	for (let i = 0, lines = 0; i < end; i++) if (all[i] === '\n' && ++lines === FOLD_LINES) end = i;
+	return { head: all.slice(0, end).join(''), hidden: all.length - end, total: all.length };
+}
+
+const NOUN: Record<string, string> = { screens: 'screen', logic: 'logic program', tests: 'test', config: 'configuration file', system: 'system file' };
+const VERB: Record<string, string> = { added: 'New', modified: 'Changed', deleted: 'Removed' };
+/** One plain line for a changed file: what kind of file, what changed, and how much. A diff the server cut says so. */
+export function fileLine(kind: string, f: { path: string; change: string; unified: string; binary?: boolean }): string {
+	const cut = f.unified.includes('(diff cut)');
+	const n = diffLines(f.unified);
+	// Count the body of each hunk only: lines before the first "@@" are the file header ("--- a/x", "+++ b/x").
+	let inHunk = false, add = 0, del = 0;
+	for (const l of n) {
+		if (l.t === 'hunk') { inHunk = true; continue; }
+		if (!inHunk) continue;
+		if (l.t === 'add') add++; else if (l.t === 'del') del++;
+	}
+	const how = f.binary ? 'a binary file' : !f.unified.trim() ? 'no text change' : `${add} line${add === 1 ? '' : 's'} added, ${del} removed${cut ? ', diff cut: more is not shown' : ''}`;
+	return `${VERB[f.change] ?? 'Changed'} ${NOUN[kind] ?? 'file'} ${clean(f.path)} (${how})`;
+}
+
+/** Did the server cut the title (at 80 characters) short of the first line of what was asked? */
+export function titleCut(title: string, text: string): boolean {
+	const t = clean(title), first = clean(text).split('\n').map((l) => l.trim()).find((l) => l) ?? '';
+	return first.length > t.length && first.startsWith(t);
+}

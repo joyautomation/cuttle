@@ -1,0 +1,5 @@
+{
+  "extends": "@tsconfig/svelte/tsconfig.json",
+  "compilerOptions": { "strict": true, "module": "ESNext", "moduleResolution": "bundler", "types": ["svelte", "node"], "lib": ["ES2023", "DOM", "DOM.Iterable"] },
+  "include": ["src/**/*.ts", "src/**/*.svelte"]
+}

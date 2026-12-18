@@ -1,0 +1,135 @@
+package builder
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+func TestSplitQuestions(t *testing.T) {
+	got := SplitQuestions("# Questions\n\n1. Latch it?\n2) Which tag:\n   the header?\n- Hand mode too?\n\n## More\n")
+	want := []string{"Latch it?", "Which tag:\nthe header?", "Hand mode too?"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q", got)
+	}
+	if got := SplitQuestions("Should the trip latch?\nIt matters for restart."); len(got) != 1 {
+		t.Errorf("no list: %q", got)
+	}
+	if got := SplitQuestions("# only a heading\n"); got == nil || len(got) != 0 {
+		t.Errorf("empty: %#v", got)
+	}
+}
+
+func TestParseFinal(t *testing.T) {
+	f := ParseFinal("Some preamble\n## Summary\nDid X.\nAnd Y.\n## Assumptions\n- a1\n- a2\n## Overrides\nNone\n## Units changed\n- lift\n* overview\n")
+	if f.Summary != "Some preamble\nDid X.\nAnd Y." || !reflect.DeepEqual(f.Assumptions, []string{"a1", "a2"}) ||
+		len(f.Overrides) != 0 || !reflect.DeepEqual(f.UnitsChanged, []string{"lift", "overview"}) {
+		t.Errorf("%+v", f)
+	}
+	if f := ParseFinal("just text"); f.Summary != "just text" || f.Assumptions == nil {
+		t.Errorf("%+v", f)
+	}
+	if f := ParseFinal(strings.Repeat("x", 100<<10)); len(f.Summary) > maxFinal {
+		t.Errorf("not capped: %d", len(f.Summary))
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"trip\nthe pump\x1b[31m": "trip the pump [31m",
+		strings.Repeat("é", 50):  strings.Repeat("é", 36),
+		"  a   b ":               "a b",
+	} {
+		if got := oneLine(in); got != want {
+			t.Errorf("oneLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAttachmentName(t *testing.T) {
+	for in, want := range map[string]string{"p&id 1.pdf": "a1-p_id_1.pdf", "../../etc/passwd": "a1-_.._etc_passwd", ".hidden": "a1-hidden"} {
+		if got := AttachmentName(store.Attachment{ID: "a1", Name: in}); got != want {
+			t.Errorf("%q → %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestProtected(t *testing.T) {
+	for p, want := range map[string]bool{
+		"AGENTS.md": true, "units/x/AGENTS.md": true, "CLAUDE.md": true, ".claude/settings.json": true,
+		"units/x/.claude/x": true, ".mcp.json": true, ".gitattributes": true, "units/x/.gitignore": true,
+		".cuttle/requests/r.md": true, "units/x/.git/config": true, "system.yaml": false,
+		".github/workflows/cuttle-gate.yml": true, ".GitHub/workflows/a.yml": true, ".gitea/workflows/a.yml": true,
+		".forgejo/workflows/a.yml": true, ".gitlab-ci.yml": true, "units/x/.github/a": true, ".githubx/a": false,
+		"units/x/programs/main.st": false, "units/claude/x.st": false,
+	} {
+		if got := Protected(p); got != want {
+			t.Errorf("Protected(%q) = %v", p, got)
+		}
+	}
+}
+
+func TestFlags(t *testing.T) {
+	r := store.Request{Where: store.Where{Unit: "lift"}}
+	changed := []string{"units/lift/programs/main.st", "units/overview/hmi/a.svelte", "units/lift/tests/t.st",
+		"units/lift/programs/interlocks.st", "system.yaml", "AGENTS.md"}
+	got := map[store.FlagKind]store.Severity{}
+	for _, f := range Flags(r, changed, Ingested{Changed: changed, Refused: []Refusal{{Path: "x", Why: "symlink"}}}, store.Round{TimedOut: true}, nil) {
+		got[f.Kind] = f.Severity
+	}
+	want := map[store.FlagKind]store.Severity{store.FlagRefusedChange: store.Red, store.FlagUnnamedUnit: store.Amber,
+		store.FlagTestsChanged: store.Amber, store.FlagInterlock: store.Amber, store.FlagProtected: store.Red,
+		store.FlagSystem: store.Red, store.FlagTimedOut: store.Red}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+	if fl := Flags(r, nil, Ingested{}, store.Round{Kind: store.RoundFirst}, nil); len(fl) != 1 || fl[0].Kind != store.FlagNoChange {
+		t.Errorf("no change: %+v", fl)
+	}
+	if fl := Flags(r, nil, Ingested{}, store.Round{Kind: store.RoundRebase}, nil); len(fl) != 0 {
+		t.Errorf("rebase: %+v", fl)
+	}
+	// A manifest's protected key joins the protected-path flag: one flag,
+	// red, naming both.
+	keys := []KeyChange{{Path: "units/lift/nautilus.yaml", Why: "changed: auth.password-file"}}
+	fl := Flags(r, []string{"units/lift/nautilus.yaml", "AGENTS.md"}, Ingested{}, store.Round{}, keys)
+	var prot []store.Flag
+	for _, f := range fl {
+		if f.Kind == store.FlagProtected {
+			prot = append(prot, f)
+		}
+	}
+	if len(prot) != 1 || prot[0].Severity != store.Red || !reflect.DeepEqual(prot[0].Paths, []string{"AGENTS.md", "units/lift/nautilus.yaml"}) ||
+		!strings.Contains(prot[0].Detail, "a protected path changed, and") || !strings.Contains(prot[0].Detail, "auth.password-file") {
+		t.Errorf("keys: %+v", prot)
+	}
+	fl = Flags(r, []string{"units/lift/nautilus.yaml"}, Ingested{}, store.Round{}, keys)
+	if len(fl) != 1 || fl[0].Kind != store.FlagProtected || strings.HasPrefix(fl[0].Detail, "a protected path changed") {
+		t.Errorf("keys only: %+v", fl)
+	}
+}
+
+func TestUnits(t *testing.T) {
+	if got := Units([]string{"units/b/x", "units/a/y", "units/b/z", "system.yaml", "units/c"}); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestBriefCarriesHistory(t *testing.T) {
+	r := store.Request{ID: "r-20261209-0001", Text: "do it", Where: store.Where{Unit: "lift", Page: "/p", Element: "pump-1"},
+		Rounds: []store.Round{{N: 1, Kind: store.RoundFirst, Gate: []store.GateStep{{Unit: "lift", Step: store.StepTest,
+			Diagnostics: []store.Diagnostic{{Severity: store.SevError, File: "t.st", Line: 3, Message: "boom"}}}}}, {N: 2, Kind: store.RoundComment}},
+		Answers:  []store.Answer{{Round: 1, Q: "q?", A: "yes"}},
+		Comments: []store.Comment{{Round: 1, Text: "use 85"}}}
+	b := Brief(r, r.Rounds[1], "CONFLICT x", "--- diff")
+	for _, s := range []string{"round 2 (comment)", "do it", "element pump-1", "/cuttle/context.md", "boom", "A: yes", "use 85", "CONFLICT x", "--- diff", "QUESTIONS.md", "## Units changed"} {
+		if !strings.Contains(b, s) {
+			t.Errorf("brief lacks %q", s)
+		}
+	}
+	if strings.Contains(Brief(r, r.Rounds[0], "", ""), "boom") {
+		t.Error("round 1's brief shows its own gate")
+	}
+}

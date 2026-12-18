@@ -1,0 +1,335 @@
+package reconcile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+type fakeHost struct {
+	sys      *system.System
+	run      map[string]string
+	calls    []string
+	activate func(unit, commit string) error
+	healthy  func(unit string, commit string) error
+	startErr func(unit, commit string) error
+}
+
+func (f *fakeHost) System(string) (*system.System, error) { return f.sys, nil }
+func (f *fakeHost) Running() map[string]string {
+	out := map[string]string{}
+	for k, v := range f.run {
+		out[k] = v
+	}
+	return out
+}
+func (f *fakeHost) Start(ctx context.Context, u, c string) error {
+	f.calls = append(f.calls, "start "+u+" "+c)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.startErr != nil {
+		if err := f.startErr(u, c); err != nil {
+			return err
+		}
+	}
+	f.run[u] = c
+	return nil
+}
+func (f *fakeHost) Stop(u string) error {
+	f.calls = append(f.calls, "stop "+u)
+	delete(f.run, u)
+	return nil
+}
+func (f *fakeHost) Activate(_ context.Context, u, c string) error {
+	f.calls = append(f.calls, "activate "+u+" "+c)
+	if f.activate != nil {
+		if err := f.activate(u, c); err != nil {
+			return err
+		}
+	}
+	f.run[u] = c
+	return nil
+}
+func (f *fakeHost) Health(_ context.Context, u string) error {
+	if f.healthy != nil {
+		return f.healthy(u, f.run[u])
+	}
+	return nil
+}
+
+func (f *fakeHost) Relabel(u, c string) {
+	if _, ok := f.run[u]; ok {
+		f.run[u] = c
+	}
+}
+
+func newHost(units ...string) *fakeHost {
+	s := &system.System{Version: 1, Instances: []system.Instance{{Name: "dev-1"}}}
+	for _, u := range units {
+		s.Assign = append(s.Assign, system.Assign{Unit: u, On: "dev-1"})
+	}
+	return &fakeHost{sys: s, run: map[string]string{}}
+}
+
+func apply(t *testing.T, h *fakeHost, changed map[string][]string) contract.ApplyResult {
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond}
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "new", Prev: "old", Changed: changed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func action(res contract.ApplyResult, unit string) contract.UnitApply {
+	for _, u := range res.Units {
+		if u.Unit == unit {
+			return u
+		}
+	}
+	return contract.UnitApply{}
+}
+
+func TestProgramOnlyActivates(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "old"
+	res := apply(t, h, map[string][]string{"a": {"stats.st", "lib/pump.st", "a_test.yaml"}})
+	if ua := action(res, "a"); ua.Action != contract.ActionActivate || !ua.OK || ua.Commit != "new" {
+		t.Fatalf("%+v calls=%v", ua, h.calls)
+	}
+}
+
+func TestTagChangeRestartsEvenWithPrograms(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "old"
+	res := apply(t, h, map[string][]string{"a": {"stats.st", "tags/station.yaml"}})
+	if ua := action(res, "a"); ua.Action != contract.ActionRestart || !ua.OK {
+		t.Fatalf("%+v calls=%v", ua, h.calls)
+	}
+	for _, c := range h.calls {
+		if c == "activate a new" {
+			t.Fatal("activated a commit that changed tags")
+		}
+	}
+}
+
+func TestActivate404FallsBackToRestart(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "old"
+	h.activate = func(string, string) error { return fmt.Errorf("404: %w", ErrNotActivatable) }
+	res := apply(t, h, map[string][]string{"a": {"x.st"}})
+	if ua := action(res, "a"); ua.Action != contract.ActionRestart || !ua.OK {
+		t.Fatalf("%+v calls=%v", ua, h.calls)
+	}
+}
+
+func TestIdempotentAndNoChange(t *testing.T) {
+	h := newHost("a", "b")
+	h.run["a"], h.run["b"] = "new", "old"
+	res := apply(t, h, map[string][]string{"a": {"nautilus.yaml"}, "b": {"README.md"}})
+	if ua := action(res, "a"); ua.Action != contract.ActionNone {
+		t.Fatalf("a: %+v", ua)
+	}
+	if ua := action(res, "b"); ua.Action != contract.ActionNone || ua.Commit != "new" {
+		t.Fatalf("b: %+v", ua)
+	}
+	if len(h.calls) != 0 {
+		t.Fatalf("calls: %v", h.calls)
+	}
+}
+
+func TestStartAndStopByAssignment(t *testing.T) {
+	h := newHost("a")
+	h.run["gone"] = "old"
+	res := apply(t, h, nil)
+	if ua := action(res, "a"); ua.Action != contract.ActionStart || !ua.OK {
+		t.Fatalf("a: %+v", ua)
+	}
+	if ua := action(res, "gone"); ua.Action != contract.ActionStop || !ua.OK {
+		t.Fatalf("gone: %+v", ua)
+	}
+}
+
+func TestUnhealthyRestartRollsBack(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "old"
+	h.healthy = func(_, commit string) error {
+		if commit == "new" {
+			return errors.New("programs not running")
+		}
+		return nil
+	}
+	res := apply(t, h, map[string][]string{"a": {"nautilus.yaml"}})
+	ua := action(res, "a")
+	if res.OK || ua.OK || !ua.RolledBack || ua.Commit != "old" || h.run["a"] != "old" {
+		t.Fatalf("%+v run=%v", ua, h.run)
+	}
+}
+
+func TestUnhealthyActivateWarmSwapsBack(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "old"
+	h.healthy = func(_, commit string) error {
+		if commit == "new" {
+			return errors.New("bad")
+		}
+		return nil
+	}
+	res := apply(t, h, map[string][]string{"a": {"x.st"}})
+	ua := action(res, "a")
+	if ua.OK || !ua.RolledBack || ua.Commit != "old" || h.calls[len(h.calls)-1] != "activate a old" {
+		t.Fatalf("%+v calls=%v", ua, h.calls)
+	}
+}
+
+func TestOnlyPrograms(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want bool
+	}{
+		{[]string{"a.st", "b.FBD"}, true},
+		{[]string{"a.st", "hmi/x.svelte"}, false},
+		{[]string{"nautilus.yaml"}, false},
+		{[]string{"x_test.yaml", "README.md"}, true},
+		{[]string{"lift.mimic.json"}, false},
+	} {
+		if got := OnlyPrograms(c.in); got != c.want {
+			t.Errorf("%v: %v", c.in, got)
+		}
+	}
+}
+
+func TestRunningAnOlderCommitThanPrevRestarts(t *testing.T) {
+	// c1 failed and rolled back to c0; main kept c1. The next apply has
+	// Prev=c1 and only a program change, but the unit runs c0, so c1's tag
+	// change would be skipped by a warm swap.
+	h := newHost("a")
+	h.run["a"] = "c0"
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond}
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: map[string][]string{"a": {"x.st"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ua := action(res, "a"); ua.Action != contract.ActionRestart || !ua.OK || ua.Commit != "c2" {
+		t.Fatalf("%+v calls=%v", ua, h.calls)
+	}
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, "activate") {
+			t.Fatal("warm-swapped across an unknown change")
+		}
+	}
+}
+
+func TestCancelledContextStillRollsBack(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "old"
+	ctx, cancel := context.WithCancel(context.Background())
+	h.healthy = func(_, commit string) error {
+		if commit == "new" {
+			cancel()
+			return errors.New("bad")
+		}
+		return nil
+	}
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond}
+	res, _ := r.Apply(ctx, contract.ApplyRequest{Commit: "new", Prev: "old", Changed: map[string][]string{"a": {"nautilus.yaml"}}})
+	ua := action(res, "a")
+	if !ua.RolledBack || h.run["a"] != "old" {
+		t.Fatalf("%+v run=%v calls=%v", ua, h.run, h.calls)
+	}
+}
+
+func TestUnhealthyFirstStartIsStopped(t *testing.T) {
+	h := newHost("a")
+	h.healthy = func(string, string) error { return errors.New("bad") }
+	res := apply(t, h, nil)
+	if ua := action(res, "a"); ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	if _, still := h.run["a"]; still {
+		t.Fatal("the unhealthy unit was left running")
+	}
+}
+
+func TestLastApplyDoesNotWaitForAnApply(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "old"
+	release := make(chan struct{})
+	h.healthy = func(string, string) error { <-release; return nil }
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: time.Second}
+	done := make(chan struct{})
+	go func() {
+		r.Apply(context.Background(), contract.ApplyRequest{Commit: "new", Prev: "old", Changed: map[string][]string{"a": {"x.st"}}})
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	got := make(chan struct{})
+	go func() { r.LastApply("a"); close(got) }()
+	select {
+	case <-got:
+	case <-time.After(time.Second):
+		t.Fatal("LastApply blocked behind the apply")
+	}
+	close(release)
+	<-done
+}
+
+func TestUnchangedUnitIsNotRestartedByTheNextApply(t *testing.T) {
+	h := newHost("a", "b")
+	h.run["a"], h.run["b"] = "c0", "c0"
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond}
+	// Apply 1: only a changed. b is left alone and recorded on c1.
+	if _, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "c1", Prev: "c0", Changed: map[string][]string{"a": {"tags/x.yaml"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if h.run["b"] != "c1" {
+		t.Fatalf("b is recorded on %q, want c1", h.run["b"])
+	}
+	h.calls = nil
+	// Apply 2: only a changed again. b must not restart.
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: map[string][]string{"a": {"tags/x.yaml"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ua := action(res, "b"); ua.Action != contract.ActionNone {
+		t.Fatalf("b: %+v calls=%v", ua, h.calls)
+	}
+	for _, c := range h.calls {
+		if c == "stop b" || c == "start b c2" {
+			t.Fatalf("b was restarted: %v", h.calls)
+		}
+	}
+}
+
+func TestRootFilesDecideRelabelOrRestart(t *testing.T) {
+	for _, c := range []struct {
+		root    []string
+		restart bool
+	}{
+		{[]string{"system.yaml"}, false},
+		{[]string{"runner-labels.yaml"}, false},
+		{[]string{"units-labels.yaml"}, true},
+		{[]string{"system.yaml", "AGENTS.md", ".gitignore", "NOTES.md"}, false},
+		{[]string{"shared/limits.yaml"}, true},
+		{[]string{"system.yaml", "shared/limits.yaml"}, true},
+		{[]string{"docs/x.md"}, true},
+	} {
+		h := newHost("a")
+		h.run["a"] = "c0"
+		r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond}
+		res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "c1", Prev: "c0", Changed: map[string][]string{"": c.root}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ua := action(res, "a")
+		if c.restart && ua.Action != contract.ActionRestart || !c.restart && (ua.Action != contract.ActionNone || h.run["a"] != "c1") {
+			t.Errorf("root %v: %+v run=%q calls=%v", c.root, ua, h.run["a"], h.calls)
+		}
+	}
+}

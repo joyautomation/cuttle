@@ -1,0 +1,7 @@
+{"process": "9f86d081884c7d659a2feaa0c55ad015",
+ "runner": {"version": "0.4.0", "agent": "claude", "agent_version": "2.1.346",
+            "auth": "api-key", "model": "claude-opus-5-5",
+            "naut_version": "0.23.1-dev+6387492fc",
+            "budget": {"day": "2026-12-12", "cap_usd": 50, "spent_usd": 50, "remaining_usd": 0,
+                       "resets_at": "2026-12-13T00:00:00Z", "exhausted": true,
+                       "error": "daily budget of $50 used; resets at 00:00 UTC"}}}

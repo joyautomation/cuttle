@@ -1,0 +1,9 @@
+{
+  "unit": "lift-station",
+  "task": "stats",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "diagram": {
+    "missing": true,
+    "fallback": "this program is text (ST); there is no diagram of it"
+  }
+}

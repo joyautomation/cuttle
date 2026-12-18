@@ -1,0 +1,5 @@
+{"round": 2, "events": [
+  {"id": "r-20261209-0007", "at": "2026-12-09T18:06:10Z", "kind": "text", "text": "Reading the interlocks."},
+  {"id": "r-20261209-0007", "at": "2026-12-09T18:06:40Z", "kind": "tool", "text": "Edit units/lift-station/programs/interlocks.st"},
+  {"id": "r-20261209-0007", "at": "2026-12-09T18:09:12Z", "kind": "cost", "text": "0.53"}
+]}

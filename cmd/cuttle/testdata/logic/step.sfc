@@ -1,0 +1,25 @@
+PROGRAM PSfc
+(* Your control sequence as an SFC chart. Steps hold state; transitions
+   move the token when their condition becomes true; actions (qualifiers
+   N/S/R/P1/...) drive outputs while a step is active. Open the diagram:
+   VS Code → right-click program.sfc → "Open With → SFC Diagram".
+   This starter chart is a single always-active step (no transitions yet)
+   so it uses the same Sensor/Setpoint/Actuator tags every other starter
+   program does — replace Track with your real sequence (INITIAL_STEP +
+   STEPs + TRANSITIONs) once there is more than one continuously running
+   action.
+   The tags in nautilus.yaml are in scope as they are — no declaration
+   needed; a VAR_EXTERNAL naming one stays legal and must agree with
+   its type:. *)
+SFC
+
+  INITIAL_STEP Track:
+    N  UpdateActuator;
+  END_STEP
+
+  ACTION UpdateActuator:
+    Actuator := LIMIT(0.0, Setpoint - Sensor, 100.0);
+  END_ACTION
+
+END_SFC
+END_PROGRAM

@@ -1,0 +1,206 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { canApprove, diffLines, gateByReq, remoteText, runnerText, safeHref, sortFlags } from './card';
+import { screensNotChecked } from './card';
+import type { Detail, RemoteGate } from './types';
+
+const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
+
+describe('canApprove', () => {
+	it('is ok for the review fixture', () => expect(canApprove(fx('detail_review')).ok).toBe(true));
+	it('refuses outside review', () => {
+		for (const n of ['detail_working', 'detail_applied', 'detail_rejected', 'detail_queued']) expect(canApprove(fx(n)).ok).toBe(false);
+	});
+	it('refuses a no-change request, with a reason', () => {
+		const d = fx('detail_review');
+		d.flags.push({ kind: 'no-change', severity: 'red', detail: 'nothing changed' });
+		expect(canApprove(d)).toEqual({ ok: false, reason: 'This request changes nothing on main.' });
+	});
+	it('refuses when the latest gate failed or is empty', () => {
+		const d = fx('detail_review');
+		d.rounds[d.rounds.length - 1].gate[1].ok = false;
+		expect(canApprove(d).reason).toMatch(/did not pass/);
+		d.rounds[d.rounds.length - 1].gate = [];
+		expect(canApprove(d)).toEqual({ ok: false, reason: 'No checks ran on this round.' });
+	});
+});
+
+describe('sortFlags', () => {
+	it('puts red first and keeps order within a group', () => {
+		const f = (kind: string, severity: string) => ({ kind, severity, detail: '' });
+		expect(sortFlags([f('a', 'amber'), f('b', 'red'), f('c', 'amber'), f('d', 'info')]).map((x) => x.kind)).toEqual(['b', 'a', 'c', 'd']);
+	});
+});
+
+describe('gateByReq', () => {
+	it('groups by requirement id, unattributed last', () => {
+		const rows = gateByReq(fx('detail_review').rounds.at(-1)!.gate);
+		expect(rows.map((r) => r.req)).toEqual(['REQ-003', 'REQ-014', '']);
+		expect(rows[0].diagnostics[0].id).toBe('hmi/wide-on-phone');
+		expect(rows[1].results).toEqual([{ unit: 'lift-station', step: 'test', ok: true }]);
+	});
+});
+
+describe('screens nobody looked at', () => {
+	const message = "The unit's own screens were NOT checked: the gate has no browser that can open them.";
+	const seen = (ok: boolean) => {
+		const d = fx('detail_review');
+		const r = d.rounds.at(-1)!;
+		r.gate.push({ unit: 'booster', step: 'check', ok, req_ids: [], diagnostics: [{ severity: 'warning', id: 'cuttle/screens-not-checked', message }] });
+		return r;
+	};
+	it('are named for the person who approves', () => {
+		expect(screensNotChecked(seen(true))).toEqual([{ unit: 'booster', message }]);
+		expect(screensNotChecked(fx('detail_review').rounds.at(-1))).toEqual([]);
+		expect(screensNotChecked(undefined)).toEqual([]);
+	});
+	it('take the tick from their check, and only from that', () => {
+		const all = gateByReq(seen(true).gate).flatMap((r) => r.results);
+		expect(all.filter((x) => x.blind)).toEqual([{ unit: 'booster', step: 'check', ok: true, blind: true }]);
+		expect(gateByReq(seen(false).gate).flatMap((r) => r.results).filter((x) => x.blind)).toEqual([]);
+	});
+});
+
+describe('diffLines', () => {
+	it('classifies lines and strips controls', () => {
+		expect(diffLines('@@ -1 +1 @@\n-a\n+b‮\n c\n').map((l) => l.t)).toEqual(['hunk', 'del', 'add', 'ctx']);
+		expect(diffLines('+b‮')[0].text).toBe('+b');
+		expect(diffLines('')).toEqual([]);
+	});
+});
+
+describe('safeHref', () => {
+	it('allows http(s) only', () => {
+		expect(safeHref('http://127.0.0.1:18150/')).toBe('http://127.0.0.1:18150/');
+		expect(safeHref('javascript:alert(1)')).toBeUndefined();
+		expect(safeHref('data:text/html,x')).toBeUndefined();
+		expect(safeHref('nope')).toBeUndefined();
+	});
+});
+
+import { canRevert, clip, mergeEvents, safeFileUrl } from './card';
+describe('mergeEvents', () => {
+	const e = (at: string, text: string) => ({ id: 'r', at, kind: 'text', text });
+	it('dedupes, orders by time and keeps the last N', () => {
+		const m = mergeEvents([e('2', 'b'), e('1', 'a')], [e('2', 'b'), e('3', 'c')]);
+		expect(m.map((x) => x.text)).toEqual(['a', 'b', 'c']);
+		expect(mergeEvents([e('1', 'a'), e('2', 'b'), e('3', 'c')], [], 2).map((x) => x.text)).toEqual(['b', 'c']);
+	});
+});
+describe('canRevert', () => {
+	it('is for merged requests only', () => {
+		expect(canRevert(fx('detail_applied'))).toBe(true);
+		expect(canRevert(fx('detail_apply_failed'))).toBe(true);
+		expect(canRevert(fx('detail_review'))).toBe(false);
+		expect(canRevert(fx('detail_rejected'))).toBe(false);
+	});
+});
+
+describe('safeFileUrl', () => {
+	it('allows only the cookieless files path', () => {
+		expect(safeFileUrl('/_cuttle/files/r-1/a1/f3a9c1d27e604b1d9a58c3e2b7d40f61')).toBeDefined();
+		for (const u of ['javascript:alert(1)', 'http://evil/x', '//evil/x', '/_cuttle/files/../api/requests', '/other/x', '/_cuttle/files//x', ''])
+			expect(safeFileUrl(u)).toBeUndefined();
+	});
+});
+describe('clip', () => {
+	it('caps long lines', () => expect(clip('a'.repeat(500)).length).toBe(401));
+});
+
+describe('runnerText', () => {
+	const queued = () => { const d = fx('detail_queued'); delete d.last_cut; return d; };
+	it('names the runner on a working round', () => {
+		expect(runnerText(fx('detail_working'))).toBe('build-box is working on round 1.');
+	});
+	it('gives the server\'s reason, as one sentence and as text', () => {
+		expect(runnerText(fx('detail_waiting'))).toBe('no runner that may take it has the label strong-model.');
+		expect(runnerText(fx('detail_personal'))).toBe("waiting for bob's runner: bob has none.");
+		const d = queued();
+		d.waiting = { why: 'labels_file', text: 'runner-labels.yaml on main is broken: what is "\u202ex"?' };
+		expect(runnerText(d)).toBe('runner-labels.yaml on main is broken: what is "x"?');
+	});
+	it('is plainly queued when it waits for no runner', () => {
+		expect(runnerText(queued())).toBeUndefined();
+	});
+	it('a reason left over from before says nothing once it isn\'t queued', () => {
+		expect(runnerText({ ...fx('detail_waiting'), state: 'review' })).toBeUndefined();
+	});
+	it('says the lease was lost, and by whom, then why it waits', () => {
+		const d = queued();
+		const waiting = { why: 'runner', text: 'waiting for a runner' };
+		d.last_cut = { runner: 'dev-box', round: 2, cut: 'lease-lost', counted: true, started: true, at: 'x' };
+		expect(runnerText({ ...d, waiting })).toBe('dev-box went silent on round 2; waiting for a runner.');
+		expect(runnerText(d)).toBe('dev-box went silent on round 2; it will run again.');
+		d.last_cut = { runner: 'dev-box', round: 2, cut: 'released', counted: false, started: false, at: 'x' };
+		expect(runnerText({ ...d, waiting })).toBe('dev-box took round 2 but never started it; waiting for a runner.');
+		d.last_cut = { runner: 'dev-box', round: 2, cut: 'revoked', counted: true, started: true, at: 'x' };
+		expect(runnerText(d)).toBe('dev-box had its token revoked on round 2; it will run again.');
+	});
+	it('the fixture carries a last cut', () => {
+		expect(runnerText(fx('detail_queued'))).toBe('dana-laptop took round 2 but never started it; it will run again.');
+	});
+});
+
+describe('remoteText', () => {
+	const at = (state: Detail['state'], remote: Partial<RemoteGate>): Detail => ({ ...fx('detail_remote'), state, remote: { phase: 'waiting', branch: 'b', ...remote } });
+	it('says where an approved request is', () => {
+		expect(remoteText(fx('detail_remote'))).toBe('Approved, waiting for CI. plant-ci: in progress.');
+		expect(remoteText(at('approved', {}))).toBe('Approved, waiting for CI.');
+		expect(remoteText(at('approved', { phase: 'staged' }))).toBe('Approved. On its way to the remote, for CI.');
+		expect(remoteText(at('approved', { phase: 'failed', detail: 'waits for r-1 to reach the remote' }))).toBe('Approved; waits for r-1 to reach the remote.');
+	});
+	it('says that the push of main is pending, and why', () => {
+		expect(remoteText(at('applying', { detail: 'merged, push pending: dial tcp: i/o timeout' }))).toBe('Merged, push pending: dial tcp: i/o timeout.');
+		expect(remoteText(at('applying', { detail: 'plant-ci: passed' }))).toBe('Merged. Pushing main to the remote.'); // left from CI
+	});
+	it('is quiet without a remote, once main is pushed, and when it is over', () => {
+		expect(remoteText({ ...fx('detail_remote'), remote: undefined })).toBeUndefined();
+		expect(remoteText(at('applying', { main_pushed: true }))).toBeUndefined();
+		for (const s of ['review', 'applied', 'apply-failed', 'rejected'] as const) expect(remoteText(at(s, { phase: 'failed', detail: 'x' }))).toBeUndefined();
+	});
+	it('shows the remote\'s words as text', () => {
+		expect(remoteText(at('approved', { detail: 'a\u202eb\u001b[31m' }))).not.toMatch(/[\u202e\u001b]/);
+	});
+});
+
+import { foldText } from './card';
+describe('foldText', () => {
+	it('leaves a short text whole', () => {
+		expect(foldText('Trip pump 2.\nplease')).toEqual({ head: 'Trip pump 2.\nplease', hidden: 0, total: 19 });
+		expect(foldText('x'.repeat(600)).hidden).toBe(0);
+		expect(foldText('a\n'.repeat(7) + 'a').hidden).toBe(0); // 8 lines
+	});
+	it('folds at 600 characters or 8 lines, and counts all it leaves out', () => {
+		expect(foldText('x'.repeat(601))).toEqual({ head: 'x'.repeat(600), hidden: 1, total: 601 });
+		const nine = 'a\n'.repeat(8) + 'evil';
+		expect(foldText(nine)).toEqual({ head: 'a\n'.repeat(7) + 'a', hidden: 5, total: 20 });
+		// blank lines don't push a line out of sight without a word
+		expect(foldText('ok' + '\n'.repeat(500) + 'evil').hidden).toBe(497);
+	});
+	it('counts by code point and never splits one', () => {
+		const f = foldText('😀'.repeat(20000));
+		expect([f.hidden, f.total, [...f.head].length]).toEqual([19400, 20000, 600]);
+	});
+});
+
+import { fileLine } from './card';
+describe('fileLine', () => {
+	it('says what kind of file, what changed and how much, as plain words', () => {
+		const u = '--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-old\n+new\n+newer\n';
+		expect(fileLine('screens', { path: 'u/s.html', change: 'modified', unified: u })).toBe('Changed screen u/s.html (2 lines added, 1 removed)');
+		expect(fileLine('config', { path: 'u/c.yaml', change: 'added', unified: '--- /dev/null\n+++ b/u/c.yaml\n@@ -0,0 +1 @@\n+a\n' })).toBe('New configuration file u/c.yaml (1 line added, 0 removed)');
+		expect(fileLine('logic', { path: 'x.st', change: 'modified', unified: '@@ -1 +1 @@\n-+++x\n+---y\n… (diff cut)\n' })).toBe('Changed logic program x.st (1 line added, 1 removed, diff cut: more is not shown)');
+		expect(fileLine('tests', { path: 't', change: 'modified', unified: '' })).toBe('Changed test t (no text change)');
+		expect(fileLine('system', { path: 'p.bin', change: 'deleted', unified: '', binary: true })).toBe('Removed system file p.bin (a binary file)');
+	});
+});
+
+import { titleCut } from './card';
+describe('titleCut', () => {
+	it('is true only when the title is a strict start of the first line', () => {
+		expect(titleCut('Trip P-2 on high', '\n Trip P-2 on high discharge pressure\nmore')).toBe(true);
+		expect(titleCut('Trip P-2', 'Trip P-2')).toBe(false);
+		expect(titleCut('Other', 'Trip P-2 on high')).toBe(false);
+		expect(titleCut('', '')).toBe(false);
+	});
+});

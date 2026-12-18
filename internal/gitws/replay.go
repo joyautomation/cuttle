@@ -1,0 +1,557 @@
+package gitws
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/builder"
+)
+
+// Head implements builder.Workspace.
+func (r *Repo) Head(ctx context.Context) (string, error) {
+	return r.line(ctx, "rev-parse", "--verify", "--end-of-options", "refs/heads/main^{commit}")
+}
+
+// Diff implements builder.Workspace: the blobs changed from one commit to
+// another, each with its own patch. No external diff, textconv or rename
+// detection runs.
+func (r *Repo) Diff(ctx context.Context, from, to string) ([]api.FileDiff, error) {
+	if err := checkOID("from", from); err != nil {
+		return nil, err
+	}
+	if err := checkOID("to", to); err != nil {
+		return nil, err
+	}
+	names, err := r.changedPaths(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	out := []api.FileDiff{}
+	for _, c := range names {
+		patch, err := r.run(ctx, nil, nil, "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv",
+			"--no-color", "--full-index", from, to, "--", c.path)
+		if err != nil {
+			return nil, err
+		}
+		fd := api.FileDiff{Path: c.path, Change: c.change}
+		if bytes.Contains(patch, []byte("\nBinary files ")) || bytes.Contains(patch, []byte("\nGIT binary patch")) {
+			fd.Binary = true
+		} else {
+			if len(patch) > maxUnified {
+				patch = append(bytes.ToValidUTF8(patch[:maxUnified], nil), builder.DiffCut...)
+			}
+			fd.Unified = strings.ToValidUTF8(string(patch), "�")
+		}
+		out = append(out, fd)
+	}
+	return out, nil
+}
+
+type changedPath struct {
+	path   string
+	change api.Change
+}
+
+// changedPaths lists the paths changed between two commits, with no
+// rename detection.
+func (r *Repo) changedPaths(ctx context.Context, from, to string) ([]changedPath, error) {
+	raw, err := r.run(ctx, nil, nil, "diff-tree", "-r", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--raw", from, to)
+	if err != nil {
+		return nil, err
+	}
+	var out []changedPath
+	recs := bytes.Split(raw, []byte{0})
+	for i := 0; i+1 < len(recs); i += 2 {
+		meta := strings.Fields(string(recs[i]))
+		if len(meta) != 5 {
+			return nil, fmt.Errorf("gitws: diff-tree: %q", recs[i])
+		}
+		c := api.Modified
+		switch meta[4] {
+		case "A":
+			c = api.Added
+		case "D":
+			c = api.Deleted
+		}
+		out = append(out, changedPath{path: string(recs[i+1]), change: c})
+	}
+	return out, nil
+}
+
+// mergeTree merges ours and theirs over base in memory, writing no work
+// tree. It returns the tree, or the conflict text.
+func (r *Repo) mergeTree(ctx context.Context, base, ours, theirs string) (string, string, error) {
+	out, err := r.run(ctx, nil, nil, "merge-tree", "--write-tree", "--name-only", "--merge-base="+base, ours, theirs)
+	if err != nil && exitCode(err) != 1 {
+		return "", "", err
+	}
+	tree, rest, _ := strings.Cut(string(out), "\n")
+	tree = strings.TrimSpace(tree)
+	if err := checkOID("merged tree", tree); err != nil {
+		return "", "", err
+	}
+	if err == nil {
+		return tree, "", nil
+	}
+	files, msgs, _ := strings.Cut(rest, "\n\n")
+	var lines []string
+	for _, l := range strings.Split(msgs, "\n") {
+		if strings.HasPrefix(l, "CONFLICT") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "CONFLICT in: "+strings.Join(strings.Fields(files), ", "))
+	}
+	return "", strings.ToValidUTF8(strings.Join(lines, "\n"), "�"), nil
+}
+
+// pathwise checks a merge path by path, as if git had no rename
+// detection (merge-tree has no switch for it in git 2.43):
+// a path only one side changed is that side's, a path neither changed is
+// the base's, and a path one side deleted and the other changed is a
+// conflict. A merge that moved a change to another path, another unit
+// even, fails here and goes back as a conflict. Attributes can't sway it
+// either. .cuttle/ is left to keepCuttle.
+func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) (string, error) {
+	var t [4]map[string]entry
+	for i, c := range []string{base, ours, theirs, merged} {
+		m, err := r.lsTree(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		t[i] = m
+	}
+	b, o, th, m := t[0], t[1], t[2], t[3]
+	all := map[string]bool{}
+	for _, x := range t {
+		for p := range x {
+			if !inCuttle(p) {
+				all[p] = true
+			}
+		}
+	}
+	var bad []string
+	for p := range all {
+		be, bok := b[p]
+		oe, ook := o[p]
+		te, tok := th[p]
+		me, mok := m[p]
+		oc := ook != bok || oe != be
+		tc := tok != bok || te != be
+		want, wok := be, bok
+		switch {
+		case oc && tc:
+			if ook == tok && oe == te {
+				want, wok = oe, ook
+			} else if !ook || !tok {
+				bad = append(bad, p+" (changed on one side, deleted on the other)")
+				continue
+			} else {
+				if !mok {
+					bad = append(bad, p)
+				}
+				continue // a content merge of both
+			}
+		case oc:
+			want, wok = oe, ook
+		case tc:
+			want, wok = te, tok
+		}
+		if mok != wok || me != want {
+			bad = append(bad, p)
+		}
+	}
+	if len(bad) == 0 {
+		return "", nil
+	}
+	sort.Strings(bad)
+	for i, p := range bad {
+		bad[i] = shown(p)
+	}
+	return "CONFLICT (the merge moved changes between paths, or lost one): " + strings.Join(bad, ", "), nil
+}
+
+// keepCuttle gives tree the .cuttle/ of commit from: a replay never adds,
+// changes or deletes a record file.
+func (r *Repo) keepCuttle(ctx context.Context, tree, from string) (string, error) {
+	have, err := r.lsTree(ctx, tree)
+	if err != nil {
+		return "", err
+	}
+	want, err := r.lsTree(ctx, from)
+	if err != nil {
+		return "", err
+	}
+	changes := map[string]entry{}
+	for p, e := range have {
+		if inCuttle(p) {
+			if w, ok := want[p]; !ok {
+				changes[p] = entry{}
+			} else if w != e {
+				changes[p] = w
+			}
+		}
+	}
+	for p, e := range want {
+		if _, ok := have[p]; inCuttle(p) && !ok {
+			changes[p] = e
+		}
+	}
+	if len(changes) == 0 {
+		return tree, nil
+	}
+	return r.writeTree(ctx, tree, changes)
+}
+
+// Rebase implements builder.Workspace. The request's change is everything
+// from where its rounds left main (the merge base of commit and onto) to
+// commit, so every round is replayed, not just the last.
+func (r *Repo) Rebase(ctx context.Context, id, commit, onto string) (builder.Replayed, error) {
+	if err := checkID(id); err != nil {
+		return builder.Replayed{}, err
+	}
+	if err := checkOID("commit", commit); err != nil {
+		return builder.Replayed{}, err
+	}
+	if err := checkOID("onto", onto); err != nil {
+		return builder.Replayed{}, err
+	}
+	base, err := r.line(ctx, "merge-base", commit, onto)
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	return r.replay(ctx, id, base, onto, commit, "Rebase of request "+id+" onto "+onto[:12]+"\n")
+}
+
+// Revert implements builder.Workspace: commit's change undone, on onto.
+// The reverted request's record file stays.
+func (r *Repo) Revert(ctx context.Context, id, commit, onto string) (builder.Replayed, error) {
+	if err := checkID(id); err != nil {
+		return builder.Replayed{}, err
+	}
+	if err := checkOID("commit", commit); err != nil {
+		return builder.Replayed{}, err
+	}
+	if err := checkOID("onto", onto); err != nil {
+		return builder.Replayed{}, err
+	}
+	parent, err := r.line(ctx, "rev-parse", "--verify", "--end-of-options", commit+"^1")
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	return r.replay(ctx, id, commit, onto, parent, "Revert (request "+id+")\n")
+}
+
+// replay merges base→theirs onto onto, and commits it on req/<id>.
+func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (builder.Replayed, error) {
+	tree, conflict, err := r.mergeTree(ctx, base, onto, theirs)
+	if err != nil || conflict != "" {
+		return builder.Replayed{Conflict: conflict}, err
+	}
+	if conflict, err = r.pathwise(ctx, base, onto, theirs, tree); err != nil || conflict != "" {
+		return builder.Replayed{Conflict: conflict}, err
+	}
+	if tree, err = r.keepCuttle(ctx, tree, onto); err != nil {
+		return builder.Replayed{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, err := r.commitTree(ctx, tree, onto, msg)
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	if err := r.setRef(ctx, "req/"+id, c, ""); err != nil {
+		return builder.Replayed{}, err
+	}
+	return builder.Replayed{Commit: c, Tree: tree}, nil
+}
+
+// Merged implements builder.Workspace: the commit on main's first-parent
+// line whose trailers (Cuttle's own: no agent text is ever in a message)
+// name the request and its approver.
+func (r *Repo) Merged(ctx context.Context, id string) (string, bool, error) {
+	if err := checkID(id); err != nil {
+		return "", false, err
+	}
+	out, err := r.run(ctx, nil, nil, "log", "--first-parent", "--no-show-signature",
+		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e",
+		"refs/heads/main")
+	if err != nil {
+		return "", false, err
+	}
+	for _, rec := range strings.Split(string(out), "\x1e") {
+		f := strings.Split(strings.TrimSpace(rec), "\x00")
+		if len(f) != 3 || strings.TrimSpace(f[2]) == "" {
+			continue
+		}
+		for _, v := range strings.Split(f[1], "\x01") {
+			if strings.TrimSpace(v) == id {
+				return f[0], true, nil
+			}
+		}
+	}
+	return "", false, nil
+}
+
+var trailerKey = regexp.MustCompile(`^[A-Z][A-Za-z0-9-]{0,40}$`)
+
+// clean makes text safe for one line of a commit message: valid UTF-8, no
+// control characters, single spaces.
+func clean(s string) string {
+	s = strings.Map(func(c rune) rune {
+		if c < 0x20 || c == 0x7f || unicode.In(c, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return ' '
+		}
+		return c
+	}, strings.ToValidUTF8(s, ""))
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// message is Cuttle's commit message: one subject line and the trailers,
+// with Cuttle-Request: <id> first.
+func message(id, subject string, trailers [][2]string) (string, error) {
+	var b strings.Builder
+	subject = clean(subject)
+	if subject == "" {
+		subject = "Request " + id
+	}
+	b.WriteString(subject + "\n\nCuttle-Request: " + id + "\n")
+	for _, t := range trailers {
+		k, v := t[0], clean(t[1])
+		if !trailerKey.MatchString(k) {
+			return "", fmt.Errorf("gitws: trailer key %q", k)
+		}
+		if k == "Cuttle-Request" {
+			if v != id {
+				return "", fmt.Errorf("gitws: trailer Cuttle-Request %q for request %s", v, id)
+			}
+			continue
+		}
+		if v == "" {
+			continue
+		}
+		b.WriteString(k + ": " + v + "\n")
+	}
+	return b.String(), nil
+}
+
+// ErrMoved is Merge or Record finding main no longer at Onto.
+var ErrMoved = errors.New("gitws: main moved")
+
+// Merge implements builder.Workspace. It refuses unless main is at Onto,
+// Commit's tree is the gated Tree, and Commit descends from Onto (so the
+// change gated is the change merged). The new commit's tree is Commit's,
+// with main's .cuttle/ plus the record file.
+func (r *Repo) Merge(ctx context.Context, m builder.MergeSpec) (string, error) {
+	tree, err := r.mergeInputs(ctx, m)
+	if err != nil {
+		return "", err
+	}
+	return r.onMain(ctx, m, tree)
+}
+
+// mergeInputs is every check of Merge, and the tree before the record file:
+// shared by Merge, Stage and Land, so none of them is looser than another.
+func (r *Repo) mergeInputs(ctx context.Context, m builder.MergeSpec) (string, error) {
+	if err := checkID(m.ID); err != nil {
+		return "", err
+	}
+	for _, x := range [][2]string{{"onto", m.Onto}, {"commit", m.Commit}, {"tree", m.Tree}} {
+		if err := checkOID(x[0], x[1]); err != nil {
+			return "", err
+		}
+	}
+	approved := false
+	for _, t := range m.Trailers {
+		// The name as it will be written: one that cleans to nothing
+		// would leave the merge without the trailer.
+		approved = approved || t[0] == "Cuttle-Approved-By" && clean(t[1]) != ""
+	}
+	if !approved {
+		return "", errors.New("gitws: merge without Cuttle-Approved-By")
+	}
+	tree, err := r.treeOf(ctx, m.Commit)
+	if err != nil {
+		return "", err
+	}
+	if tree != m.Tree {
+		return "", fmt.Errorf("gitws: commit %s has tree %s, not the gated %s", m.Commit, tree, m.Tree)
+	}
+	if _, err := r.run(ctx, nil, nil, "merge-base", "--is-ancestor", m.Onto, m.Commit); err != nil {
+		if exitCode(err) == 1 {
+			return "", fmt.Errorf("gitws: commit %s isn't on top of %s", m.Commit, m.Onto)
+		}
+		return "", err
+	}
+	return r.keepCuttle(ctx, tree, m.Onto)
+}
+
+// Stage implements builder.Workspace: the commit Merge would put on main,
+// built and kept at refs/heads/cuttle-stage/<id>, with main left alone.
+func (r *Repo) Stage(ctx context.Context, m builder.MergeSpec) (string, error) {
+	tree, err := r.mergeInputs(ctx, m)
+	if err != nil {
+		return "", err
+	}
+	if tree, err = r.withRecord(ctx, m, tree); err != nil {
+		return "", err
+	}
+	msg, err := message(m.ID, m.Message, m.Trailers)
+	if err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	head, err := r.Head(ctx)
+	if err != nil {
+		return "", err
+	}
+	if head != m.Onto {
+		return "", ErrMoved
+	}
+	c, err := r.commitTree(ctx, tree, m.Onto, msg)
+	if err != nil {
+		return "", err
+	}
+	if err := r.setRef(ctx, "cuttle-stage/"+m.ID, c, ""); err != nil {
+		return "", err
+	}
+	return c, nil
+}
+
+// DropStage implements builder.Workspace: the staged ref of a request that
+// ended is deleted. A ref that isn't there is fine.
+// HasCommit reports whether the repo holds oid as a commit.
+func (r *Repo) HasCommit(ctx context.Context, oid string) bool {
+	if checkOID("commit", oid) != nil {
+		return false
+	}
+	_, err := r.run(ctx, nil, nil, "cat-file", "-e", oid+"^{commit}")
+	return err == nil
+}
+
+func (r *Repo) DropStage(ctx context.Context, id string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.run(ctx, nil, nil, "update-ref", "-d", "refs/heads/cuttle-stage/"+id)
+	return err
+}
+
+// Land implements builder.Workspace: main moves to the staged commit, and
+// to nothing else. Every check of Merge runs again, the staged commit must
+// be exactly the one Merge would build now (one parent, Onto; the same
+// tree; the same message), and main must still be at Onto. A fast-forward
+// by construction: no new commit is made, so the commit CI saw is the one
+// on main.
+func (r *Repo) Land(ctx context.Context, m builder.MergeSpec, staged string) (string, error) {
+	if err := checkOID("staged", staged); err != nil {
+		return "", err
+	}
+	tree, err := r.mergeInputs(ctx, m)
+	if err != nil {
+		return "", err
+	}
+	if tree, err = r.withRecord(ctx, m, tree); err != nil {
+		return "", err
+	}
+	msg, err := message(m.ID, m.Message, m.Trailers)
+	if err != nil {
+		return "", err
+	}
+	out, err := r.run(ctx, nil, nil, "cat-file", "commit", staged)
+	if err != nil {
+		return "", err
+	}
+	head, body, _ := strings.Cut(string(out), "\n\n")
+	var parents []string
+	gotTree := ""
+	for _, l := range strings.Split(head, "\n") {
+		switch k, v, _ := strings.Cut(l, " "); k {
+		case "tree":
+			gotTree = v
+		case "parent":
+			parents = append(parents, v)
+		}
+	}
+	if len(parents) != 1 || parents[0] != m.Onto || gotTree != tree ||
+		strings.TrimRight(body, "\n") != strings.TrimRight(msg, "\n") {
+		return "", fmt.Errorf("gitws: %s is not the commit to land for %s", staged, m.ID)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cur, err := r.Head(ctx)
+	if err != nil {
+		return "", err
+	}
+	if cur != m.Onto {
+		return "", ErrMoved
+	}
+	if err := r.setRef(ctx, "main", staged, m.Onto); err != nil {
+		return "", errors.Join(ErrMoved, err)
+	}
+	return staged, nil
+}
+
+// Record implements builder.Workspace: main's tree plus the record file.
+func (r *Repo) Record(ctx context.Context, m builder.MergeSpec) (string, error) {
+	if err := checkID(m.ID); err != nil {
+		return "", err
+	}
+	if err := checkOID("onto", m.Onto); err != nil {
+		return "", err
+	}
+	tree, err := r.treeOf(ctx, m.Onto)
+	if err != nil {
+		return "", err
+	}
+	return r.onMain(ctx, m, tree)
+}
+
+// withRecord is tree plus the request's record file.
+func (r *Repo) withRecord(ctx context.Context, m builder.MergeSpec, tree string) (string, error) {
+	oid := r.blobID(m.Record)
+	if err := r.writeBlob(ctx, m.Record, oid); err != nil {
+		return "", err
+	}
+	return r.writeTree(ctx, tree, map[string]entry{".cuttle/requests/" + m.ID + ".md": {mode: modeFile, oid: oid}})
+}
+
+// onMain commits tree plus the record file on Onto, and moves main there
+// only if it is still at Onto.
+func (r *Repo) onMain(ctx context.Context, m builder.MergeSpec, tree string) (string, error) {
+	msg, err := message(m.ID, m.Message, m.Trailers)
+	if err != nil {
+		return "", err
+	}
+	if tree, err = r.withRecord(ctx, m, tree); err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	head, err := r.Head(ctx)
+	if err != nil {
+		return "", err
+	}
+	if head != m.Onto {
+		return "", ErrMoved
+	}
+	c, err := r.commitTree(ctx, tree, m.Onto, msg)
+	if err != nil {
+		return "", err
+	}
+	if err := r.setRef(ctx, "main", c, m.Onto); err != nil {
+		return "", errors.Join(ErrMoved, err)
+	}
+	return c, nil
+}

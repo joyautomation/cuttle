@@ -1,0 +1,468 @@
+package builder
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// memWS is an in-memory git for the builder's tests: commits are path →
+// content snapshots with one parent. Its Ingest is a plain walk, with none
+// of the hardening of the real one (step 3).
+type memWS struct {
+	mu      sync.Mutex
+	commits map[string]*memCommit
+	main    string
+	merges  int
+	stages  int
+	drops   []string
+	// rebaseAdds is written into the next rebased tree: a merge that
+	// carried a change to a path the reviewer never saw.
+	rebaseAdds map[string]string
+	keys       []KeyChange // what ManifestKeys answers
+	// clashes is what CaseCollisions answers, by the commit changed to.
+	clashes func(to string) []CaseCollision
+}
+
+type memCommit struct {
+	parent   string
+	files    map[string]string
+	message  string
+	trailers [][2]string
+}
+
+func newMemWS(files map[string]string) *memWS {
+	w := &memWS{commits: map[string]*memCommit{}}
+	w.main = w.put("", files, "init", nil)
+	return w
+}
+
+func treeOf(files map[string]string) string {
+	keys := make([]string, 0, len(files))
+	for k := range files {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha1.New()
+	for _, k := range keys {
+		fmt.Fprintf(h, "%s\x00%s\x00", k, files[k])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (w *memWS) put(parent string, files map[string]string, msg string, tr [][2]string) string {
+	c := &memCommit{parent: parent, files: files, message: msg, trailers: tr}
+	id := treeOf(map[string]string{"\x00parent": parent, "\x00tree": treeOf(files), "\x00n": fmt.Sprint(len(w.commits))})
+	w.commits[id] = c
+	return id
+}
+
+func clone(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// commitOnMain is another writer's change landing on main (for rebases).
+func (w *memWS) commitOnMain(change map[string]string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	files := clone(w.commits[w.main].files)
+	for k, v := range change {
+		if v == "" {
+			delete(files, k)
+		} else {
+			files[k] = v
+		}
+	}
+	w.main = w.put(w.main, files, "other", nil)
+}
+
+func (w *memWS) file(commit, path string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.commits[commit].files[path]
+}
+
+func (w *memWS) Head(ctx context.Context) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.main, nil
+}
+
+func (w *memWS) Export(ctx context.Context, commit, dst string) error {
+	w.mu.Lock()
+	c, ok := w.commits[commit]
+	w.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("no commit %s", commit)
+	}
+	for p, v := range c.files {
+		full := filepath.Join(dst, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(full, []byte(v), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *memWS) Ingest(ctx context.Context, id, parent, dir string, refused []Refusal) (Ingested, error) {
+	files := map[string]string{}
+	questions := ""
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if rel == "QUESTIONS.md" {
+			questions = string(b)
+			return nil
+		}
+		files[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		return Ingested{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pc := w.commits[parent]
+	// A refused path keeps the parent's version, at or under it.
+	for _, x := range refused {
+		for k := range files {
+			if k == x.Path || strings.HasPrefix(k, x.Path+"/") {
+				delete(files, k)
+			}
+		}
+		for k, v := range pc.files {
+			if k == x.Path || strings.HasPrefix(k, x.Path+"/") {
+				files[k] = v
+			}
+		}
+	}
+	changed := diffPaths(pc.files, files)
+	if len(changed) == 0 {
+		return Ingested{Commit: parent, Tree: treeOf(pc.files), Changed: []string{}, Refused: refused, Questions: questions}, nil
+	}
+	c := w.put(parent, files, "round", nil)
+	return Ingested{Commit: c, Tree: treeOf(files), Changed: changed, Refused: refused, Questions: questions}, nil
+}
+
+func diffPaths(a, b map[string]string) []string {
+	var out []string
+	for k, v := range b {
+		if av, ok := a[k]; !ok || av != v {
+			out = append(out, k)
+		}
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (w *memWS) Diff(ctx context.Context, from, to string) ([]api.FileDiff, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	a, b := w.commits[from], w.commits[to]
+	if a == nil || b == nil {
+		return nil, fmt.Errorf("diff %s..%s: no such commit", from, to)
+	}
+	var out []api.FileDiff
+	for _, p := range diffPaths(a.files, b.files) {
+		ch := api.Modified
+		if _, ok := a.files[p]; !ok {
+			ch = api.Added
+		} else if _, ok := b.files[p]; !ok {
+			ch = api.Deleted
+		}
+		out = append(out, api.FileDiff{Path: p, Change: ch, Unified: "-" + a.files[p] + "\n+" + b.files[p]})
+	}
+	return out, nil
+}
+
+// replay applies the change base→change onto onto: a path changed both
+// ways, differently, conflicts.
+func (w *memWS) replay(base, change, onto map[string]string) (map[string]string, string) {
+	out := clone(onto)
+	var conflicts []string
+	for _, p := range diffPaths(base, change) {
+		ov, oin := onto[p]
+		bv, bin := base[p]
+		cv, cin := change[p]
+		if (ov != bv || oin != bin) && (ov != cv || oin != cin) {
+			conflicts = append(conflicts, p)
+			continue
+		}
+		if v, ok := change[p]; ok {
+			out[p] = v
+		} else {
+			delete(out, p)
+		}
+	}
+	if len(conflicts) > 0 {
+		return nil, "CONFLICT (content): " + strings.Join(conflicts, ", ")
+	}
+	return out, ""
+}
+
+func (w *memWS) Rebase(ctx context.Context, id, commit, onto string) (Replayed, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := w.commits[commit]
+	// The request's change is against its base: walk to the first commit
+	// that isn't a round of this request (the fake has one parent).
+	base := c.parent
+	for w.commits[base].message == "round" {
+		base = w.commits[base].parent
+	}
+	files, conflict := w.replay(w.commits[base].files, c.files, w.commits[onto].files)
+	if conflict != "" {
+		return Replayed{Conflict: conflict}, nil
+	}
+	for p, v := range w.rebaseAdds {
+		files[p] = v
+	}
+	w.rebaseAdds = nil
+	n := w.put(onto, files, "round", nil)
+	return Replayed{Commit: n, Tree: treeOf(files)}, nil
+}
+
+func (w *memWS) Revert(ctx context.Context, id, commit, onto string) (Replayed, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := w.commits[commit]
+	after := clone(c.files)
+	delete(after, ".cuttle/requests/"+trailer(c, "Cuttle-Request")+".md")
+	before := w.commits[c.parent].files
+	files, conflict := w.replay(after, before, w.commits[onto].files)
+	if conflict != "" {
+		return Replayed{Conflict: conflict}, nil
+	}
+	n := w.put(onto, files, "round", nil)
+	return Replayed{Commit: n, Tree: treeOf(files)}, nil
+}
+
+func trailer(c *memCommit, key string) string {
+	for _, t := range c.trailers {
+		if t[0] == key {
+			return t[1]
+		}
+	}
+	return ""
+}
+
+func (w *memWS) Merged(ctx context.Context, id string) (string, bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for c := w.main; c != ""; c = w.commits[c].parent {
+		if trailer(w.commits[c], "Cuttle-Request") == id && w.commits[c].message != "rejected" {
+			if trailer(w.commits[c], "Cuttle-Approved-By") != "" {
+				return c, true, nil
+			}
+		}
+	}
+	return "", false, nil
+}
+
+func (w *memWS) Merge(ctx context.Context, m MergeSpec) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.main != m.Onto {
+		return "", errors.New("main moved")
+	}
+	if treeOf(w.commits[m.Commit].files) != m.Tree {
+		return "", errors.New("tree mismatch")
+	}
+	files := clone(w.commits[m.Commit].files)
+	files[".cuttle/requests/"+m.ID+".md"] = string(m.Record)
+	w.main = w.put(m.Onto, files, m.Message, m.Trailers)
+	w.merges++
+	return w.main, nil
+}
+
+// Stage builds the commit Merge would, with main left alone.
+func (w *memWS) Stage(ctx context.Context, m MergeSpec) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.main != m.Onto {
+		return "", errors.New("main moved")
+	}
+	if treeOf(w.commits[m.Commit].files) != m.Tree {
+		return "", errors.New("tree mismatch")
+	}
+	files := clone(w.commits[m.Commit].files)
+	files[".cuttle/requests/"+m.ID+".md"] = string(m.Record)
+	w.stages++
+	return w.put(m.Onto, files, m.Message, m.Trailers), nil
+}
+
+// DropStage counts the drop.
+func (w *memWS) DropStage(ctx context.Context, id string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.drops = append(w.drops, id)
+	return nil
+}
+
+// Land moves main to the staged commit, and only to it.
+func (w *memWS) Land(ctx context.Context, m MergeSpec, staged string) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := w.commits[staged]
+	if c == nil || c.parent != m.Onto || w.main != m.Onto || c.message != m.Message {
+		return "", errors.New("not the staged commit, or main moved")
+	}
+	w.main = staged
+	w.merges++
+	return staged, nil
+}
+
+func (w *memWS) Record(ctx context.Context, m MergeSpec) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.main != m.Onto {
+		return "", errors.New("main moved")
+	}
+	files := clone(w.commits[w.main].files)
+	files[".cuttle/requests/"+m.ID+".md"] = string(m.Record)
+	w.main = w.put(m.Onto, files, "rejected", m.Trailers)
+	return w.main, nil
+}
+
+func (w *memWS) File(ctx context.Context, commit, p string, max int64) ([]byte, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	c := w.commits[commit]
+	if c == nil {
+		return nil, fmt.Errorf("no commit %s", commit)
+	}
+	s, ok := c.files[p]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	if int64(len(s)) > max {
+		return nil, ErrNotFile
+	}
+	return []byte(s), nil
+}
+
+func (w *memWS) ManifestKeys(ctx context.Context, from, to string) ([]KeyChange, error) {
+	return append([]KeyChange{}, w.keys...), nil
+}
+
+func (w *memWS) CaseCollisions(ctx context.Context, from, to string) ([]CaseCollision, error) {
+	if w.clashes == nil {
+		return nil, nil
+	}
+	return w.clashes(to), nil
+}
+
+// fakeGate fails any unit whose export holds a file named FAIL.
+type fakeGate struct {
+	mu   sync.Mutex
+	runs []GateSpec
+	err  error // returned once by the next run: the gate couldn't run
+}
+
+func (g *fakeGate) Run(ctx context.Context, s GateSpec) ([]store.GateStep, error) {
+	g.mu.Lock()
+	if err := g.err; err != nil {
+		g.err = nil
+		g.mu.Unlock()
+		return nil, err
+	}
+	g.runs = append(g.runs, s)
+	g.mu.Unlock()
+	ok := true
+	diags := []store.Diagnostic{}
+	filepath.WalkDir(s.Dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "FAIL" {
+			ok = false
+			rel, _ := filepath.Rel(s.Dir, p)
+			diags = append(diags, store.Diagnostic{Severity: store.SevError, File: rel, Message: "FAIL present"})
+		}
+		return nil
+	})
+	return []store.GateStep{{Unit: strings.Join(s.Units, ","), Step: store.StepTest, OK: ok, ReqIDs: []string{}, Diagnostics: diags}}, nil
+}
+
+type fakeTwins struct {
+	mu      sync.Mutex
+	started map[string]int
+	stopped map[string]int
+}
+
+func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.TwinLink, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.started[s.RequestID]++
+	return []contract.TwinLink{{Unit: s.Units[0], URL: "http://twin"}}, nil
+}
+
+func (t *fakeTwins) Stop(id string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stopped[id]++
+	return nil
+}
+
+type fakeApplier struct {
+	mu    sync.Mutex
+	calls []contract.ApplyRequest
+	fail  bool
+}
+
+func (a *fakeApplier) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls = append(a.calls, req)
+	var units []contract.UnitApply
+	for u := range req.Changed {
+		units = append(units, contract.UnitApply{Unit: u, Action: contract.ActionRestart, OK: !a.fail, Commit: req.Commit})
+	}
+	return contract.ApplyResult{Commit: req.Commit, OK: !a.fail, Units: units}, nil
+}
+
+type sink struct {
+	mu     sync.Mutex
+	events []Event
+}
+
+func (s *sink) Event(id string, round int, e Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, e)
+}
+
+// ctxWriter writes a context.md naming the request, so scripts can check
+// they see it.
+type ctxWriter struct{}
+
+func (ctxWriter) Build(ctx context.Context, r store.Request, tree, dir string) error {
+	return os.WriteFile(filepath.Join(dir, "context.md"), []byte("context for "+r.ID+"\n"), 0o600)
+}

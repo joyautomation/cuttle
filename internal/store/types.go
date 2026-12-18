@@ -1,0 +1,418 @@
+package store
+
+import (
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+)
+
+// Request is one request's working state, kept in <state>/requests/<id>.json
+// and not committed. At the decision, the parts named are
+// written to .cuttle/requests/<id>.md.
+//
+// Every string an agent wrote (questions, the final message, diagnostics
+// that quote files) is plain text. Whoever shows it escapes it.
+type Request struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	By    string `json:"by"`
+	// Via is the name of the personal access token whose agent filed the
+	// request for By; "" for one filed by hand. By stays
+	// the person, so Via is the only thing that says so.
+	Via string `json:"via,omitempty"`
+	// AgentRounds counts the rounds in a row an agent started, by filing,
+	// answering or commenting. An answer or a comment by hand sets it to 0;
+	// a gate, rebase or restart round leaves it.
+	AgentRounds int          `json:"agent_rounds,omitempty"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
+	State       State        `json:"state"`
+	Where       Where        `json:"where"`
+	Attachments []Attachment `json:"attachments"`
+	Base        string       `json:"base"`   // main's commit when the request started (or was last rebased)
+	Branch      string       `json:"branch"` // req/<id>
+	Rounds      []Round      `json:"rounds"`
+	Answers     []Answer     `json:"answers"`
+	Comments    []Comment    `json:"comments"`
+	Flags       []Flag       `json:"flags"`
+	Decision    *Decision    `json:"decision,omitempty"`
+	// Merge is main's HEAD after the approved round was rebased (if main
+	// had moved) and merged: the commit that was applied.
+	Merge string                `json:"merge,omitempty"`
+	Apply *contract.ApplyResult `json:"apply,omitempty"` // the reconciler's result, from applying on
+	// Record is the commit on main that holds .cuttle/requests/<id>.md:
+	// the merge for an approval, a commit of its own for a rejection.
+	Record   string `json:"record,omitempty"`
+	RevertOf string `json:"revert_of,omitempty"` // set on a request filed by /revert
+	// Refs are the outside records a service filed the request for, such
+	// as a reef gap. Only a service sets them, at create;
+	// the merge carries one Cuttle-Ref trailer for each.
+	Refs []Ref `json:"refs"`
+	// Service is the name of the service token that filed the request,
+	// "" for a person's. It alone may read the request on the service API.
+	Service string `json:"service,omitempty"`
+	// PickedBy is the person who picked up this shared request: from then on it is theirs, and
+	// only their personal runners work it, from PickupText, their own
+	// words. Text and the attachments stay for the card, and never reach
+	// such a round. "" when no one has.
+	PickedBy   string     `json:"picked_by,omitempty"`
+	PickedAt   *time.Time `json:"picked_at,omitempty"`
+	PickupText string     `json:"pickup_text,omitempty"`
+	// Personal is its requester's "only my runner": no pool runner takes it, no one else picks it up,
+	// answers it or comments on it, until they share it. Set at create
+	// only; share clears it for good.
+	Personal bool `json:"personal,omitempty"`
+	// NextRound is why the request's next round starts, set when it is
+	// queued again (answers, comment, gate, rebase, restart). Empty for a
+	// new request, and cleared when the round starts.
+	NextRound RoundKind `json:"next_round,omitempty"`
+	// Conflict is the rebase conflict a "rebase" next round must resolve.
+	// It is kept until a round's upload is accepted, so a round cut or
+	// dropped runs again with it.
+	Conflict string `json:"conflict,omitempty"`
+	// ConflictBase is the base the conflicting commit was built on, set
+	// with Conflict: the brief's earlier diff is against it, whatever the
+	// rebase round did to Base meanwhile.
+	ConflictBase string `json:"conflict_base,omitempty"`
+	// Interrupted counts counted cuts: rounds a runner may have run and
+	// lost (its lease lapsed, passed its deadline, was released after the
+	// agent started, superseded or revoked), and rounds with no lease that
+	// a restart cut off. At 3 the request fails.
+	Interrupted int `json:"interrupted,omitempty"`
+	// UncountedCuts counts rounds taken and lost before the agent could
+	// have run (the context never fetched, or released with started:
+	// false). At 5 the request fails. Both counts reset when an upload is
+	// accepted.
+	UncountedCuts int `json:"uncounted_cuts,omitempty"`
+	// Lease is the runner's hold on the request's round, from the take
+	// until the request leaves working and gating. Nil when no
+	// runner holds it.
+	Lease *Lease `json:"lease,omitempty"`
+	// LastCut is the latest lease a runner lost, for the card's "lease
+	// lost" text. It is cleared when an upload is accepted.
+	LastCut      *LastCut `json:"last_cut,omitempty"`
+	FailedReason string   `json:"failed_reason,omitempty"` // why it is failed, for State == Failed
+	// Remote is the request's trip through the BYO remote's CI,
+	// set only when serve runs with --remote.
+	Remote *RemoteGate `json:"remote,omitempty"`
+}
+
+// RemotePhase is where a request is on its way through the remote.
+type RemotePhase string
+
+const (
+	RemoteStaged  RemotePhase = "staged"  // the merge commit is built, not yet pushed
+	RemoteWaiting RemotePhase = "waiting" // the branch is pushed; CI has not finished
+	RemoteFailed  RemotePhase = "failed"  // CI failed, or the remote refused: back in review
+)
+
+// RemoteGate is the second gate. Detail and URL come from
+// the remote and are shown cleaned and capped.
+type RemoteGate struct {
+	Phase  RemotePhase `json:"phase"`
+	Branch string      `json:"branch"`           // cuttle/<id> on the remote
+	Onto   string      `json:"onto,omitempty"`   // main's commit the staged commit sits on
+	Staged string      `json:"staged,omitempty"` // the commit pushed, CI'd and landed: one SHA
+	URL    string      `json:"url,omitempty"`    // the check's page
+	Detail string      `json:"detail,omitempty"`
+	// PushedAt is when the branch went up; CheckedAt the last CI poll.
+	PushedAt  *time.Time `json:"pushed_at,omitempty"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	// MainPushed is true once the remote's main holds the merge.
+	MainPushed bool `json:"main_pushed,omitempty"`
+}
+
+// Lease is a runner's hold on one round. The browser API shows
+// the runner's name, the round and the times, never the id, the token id
+// or the process.
+type Lease struct {
+	ID     string `json:"id"`     // runnerapi.LeasePrefix + 26 base32 chars
+	Token  string `json:"token"`  // the runner token's id (runners.json), never the token
+	Runner string `json:"runner"` // the token's name
+	// Owner and Auth are the token's at the take: a subscription token's
+	// lease is only ever on its owner's own request.
+	Owner string `json:"owner,omitempty"`
+	Auth  string `json:"auth,omitempty"`
+	// Leases is the lease shape the take said its runner reads
+	// (runnerapi.LeaseVersion, or 0), so a gate-fix round's job.json
+	// has the shape the round before it had.
+	Leases int `json:"leases,omitempty"`
+	// Scope is the token's at the take: personal or pool.
+	Scope     string    `json:"scope,omitempty"`
+	Process   string    `json:"process"` // the runner process that took it
+	Round     int       `json:"round"`   // the round it holds now; next-round moves it on
+	TakenAt   time.Time `json:"taken_at"`
+	SeenAt    time.Time `json:"seen_at"` // the last take or heartbeat, saved at most every 15 s
+	ExpiresAt time.Time `json:"expires_at"`
+	Deadline  time.Time `json:"deadline"` // the round's; zero once its end is saved
+	// ContextFetched is when this round's context was first fetched; nil
+	// before. A cut before it isn't counted.
+	ContextFetched *time.Time `json:"context_fetched,omitempty"`
+	// PrevBase is the request's base before the take (a rebase round
+	// moves it): a take dropped uncounted puts it back.
+	PrevBase string `json:"prev_base,omitempty"`
+}
+
+// LastCut is a lease a runner lost: who, which round, why, and whether it
+// counted.
+type LastCut struct {
+	Runner  string    `json:"runner"`
+	Round   int       `json:"round"`
+	Cut     Cut       `json:"cut"`
+	Counted bool      `json:"counted"`
+	Started bool      `json:"started"` // false: taken but never started (uncounted)
+	At      time.Time `json:"at"`
+}
+
+// Cut is why a round ended early: runnerapi's cuts (lease-lost, released,
+// revoked), plus restart for a round with no lease that a Cuttle restart
+// cut off (saved before leases).
+type Cut string
+
+const (
+	CutLeaseLost Cut = "lease-lost"
+	CutReleased  Cut = "released"
+	CutRevoked   Cut = "revoked"
+	CutRestart   Cut = "restart"
+)
+
+// Where is the server-verified place a request was made from.
+// Instance and Unit come from the server (CUTTLE_INSTANCE and the listener
+// the request arrived on), never from the browser. Page, Element and File
+// came from the browser and are cleaned: control characters stripped,
+// length capped.
+type Where struct {
+	Instance string `json:"instance"`
+	Unit     string `json:"unit"`
+	Page     string `json:"page"`
+	Element  string `json:"element,omitempty"`
+	File     string `json:"file,omitempty"` // the screen file the element is in
+	X        *int   `json:"x,omitempty"`    // point mode: where the click landed, in page pixels
+	Y        *int   `json:"y,omitempty"`
+	// The view, for rendering the page on the server and cropping around
+	// the click: clamped (vw, vh 200..4000; sx, sy 0..100000; dpr 0.5..4),
+	// query capped at 500 characters. The render URL is the unit listener's
+	// own origin + Page + Query, never an origin the browser sent.
+	Query string  `json:"query,omitempty"`
+	VW    int     `json:"vw,omitempty"`
+	VH    int     `json:"vh,omitempty"`
+	SX    int     `json:"sx,omitempty"`
+	SY    int     `json:"sy,omitempty"`
+	DPR   float64 `json:"dpr,omitempty"`
+}
+
+// AttachmentKind says where an attachment came from.
+type AttachmentKind string
+
+const (
+	Upload AttachmentKind = "upload" // added in the composer
+	Crop   AttachmentKind = "crop"   // the point-mode screen crop
+)
+
+// Attachment is a file sent with a request. URL is on the cookieless path,
+// served with Content-Disposition: attachment and nosniff.
+type Attachment struct {
+	ID   string         `json:"id"`
+	Name string         `json:"name"`
+	Mime string         `json:"mime"`
+	Size int64          `json:"size"`
+	Kind AttachmentKind `json:"kind"`
+	URL  string         `json:"url"`
+}
+
+// RoundKind says what started a round.
+type RoundKind string
+
+const (
+	RoundFirst   RoundKind = "first"   // the request itself
+	RoundAnswers RoundKind = "answers" // after the person answered QUESTIONS.md
+	RoundGate    RoundKind = "gate"    // after a gate failure
+	RoundComment RoundKind = "comment" // after a comment from review
+	RoundRebase  RoundKind = "rebase"  // a rebase at approval: by cuttle if clean, else the agent resolves the conflict
+	RoundRevert  RoundKind = "revert"  // a revert request's only round, by cuttle: no agent runs
+	RoundRestart RoundKind = "restart" // the round a restart cut off, run again
+)
+
+// Round is one run of the agent, its ingest and its gate.
+type Round struct {
+	N     int       `json:"n"` // from 1
+	Kind  RoundKind `json:"kind"`
+	Agent string    `json:"agent"` // runner says, or "cuttle" for a round no agent ran (rebase, revert)
+	Model string    `json:"model"` // runner says
+	// Runner is the name of the runner token that took the round (Cuttle's
+	// own record, from the token); "" for a round no runner ran.
+	Runner    string     `json:"runner,omitempty"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	CostUSD   float64    `json:"cost_usd"`
+	Turns     int        `json:"turns"`
+	Minutes   float64    `json:"minutes"`
+	ExitCode  int        `json:"exit_code"`
+	TimedOut  bool       `json:"timed_out"`
+	// OverBudget: the round reached its budget. Saved with the round's end
+	// so a restart before ingest still flags it.
+	OverBudget bool `json:"over_budget,omitempty"`
+	// Cut is why the round ended early (a counted cut keeps the round on
+	// the record); "" for a round that ended.
+	Cut Cut `json:"cut,omitempty"`
+	// Lease is the id of the lease the round ran under, so a retried
+	// upload finds its round after the lease ended. Never shown.
+	Lease string `json:"lease,omitempty"`
+	// TimedOutBy says who said the round timed out: "cuttle" (by its own
+	// clock) or "runner" (runner says); "" when it didn't.
+	TimedOutBy string `json:"timed_out_by,omitempty"`
+	// UploadSHA256 is the hex SHA-256 of the accepted upload's body as it
+	// came over the wire, and UploadToken the id of the token that sent it:
+	// a retry from that token with the same body is answered accepted.
+	UploadSHA256 string `json:"upload_sha256,omitempty"`
+	UploadToken  string `json:"upload_token,omitempty"`
+	// RunnerFailed is set when the round ended without a tree: its upload
+	// was refused, or the runner reported that the agent failed.
+	// The loop then sends the request to review on the last gated commit,
+	// flagged runner-failed, or fails it.
+	RunnerFailed string        `json:"runner_failed,omitempty"`
+	Questions    []string      `json:"questions"` // from QUESTIONS.md, one entry per question
+	Final        *FinalMessage `json:"final,omitempty"`
+	Commit       string        `json:"commit"` // the ingested commit on req/<id>
+	Tree         string        `json:"tree"`   // its tree hash: approving merges only this tree
+	Gate         []GateStep    `json:"gate"`
+}
+
+// FinalMessage is the agent's last message in the fixed shape
+// It is the agent's word, shown as such; the card's flags are computed by
+// Cuttle from the diff.
+type FinalMessage struct {
+	Summary      string   `json:"summary"`
+	Assumptions  []string `json:"assumptions"`
+	Overrides    []string `json:"overrides"`
+	UnitsChanged []string `json:"units_changed"`
+}
+
+// GateStepName names a step of the gate.
+type GateStepName string
+
+const (
+	StepCheck       GateStepName = "check"        // naut check
+	StepTest        GateStepName = "test"         // naut test
+	StepHMIBuild    GateStepName = "hmi-build"    // naut hmi build
+	StepCuttleCheck GateStepName = "cuttle-check" // the system rules; Unit is ""
+)
+
+// GateStep is one step's result: {unit, step, ok, diagnostics[]}.
+type GateStep struct {
+	Unit        string       `json:"unit"`
+	Step        GateStepName `json:"step"`
+	OK          bool         `json:"ok"`
+	ReqIDs      []string     `json:"req_ids"` // the requirement IDs the step's tests cite
+	Diagnostics []Diagnostic `json:"diagnostics"`
+}
+
+// DiagSeverity is a diagnostic's severity.
+type DiagSeverity string
+
+const (
+	SevError   DiagSeverity = "error"
+	SevWarning DiagSeverity = "warning"
+	SevInfo    DiagSeverity = "info"
+)
+
+// Diagnostic is one finding of a gate step.
+type Diagnostic struct {
+	Severity DiagSeverity `json:"severity"`
+	ID       string       `json:"id,omitempty"`
+	File     string       `json:"file,omitempty"`
+	Line     int          `json:"line,omitempty"`
+	Message  string       `json:"message"`
+	ReqID    string       `json:"req_id,omitempty"`
+}
+
+// Answer is the person's answer to one of the agent's questions.
+type Answer struct {
+	Round int    `json:"round"` // the round that asked
+	Q     string `json:"q"`
+	A     string `json:"a"`
+	// By is who answered; "" on an answer from before it, which no
+	// personal runner carries.
+	By string `json:"by,omitempty"`
+	// Via is the personal access token whose agent answered for By.
+	Via string `json:"via,omitempty"`
+}
+
+// Comment is a review comment that started another round.
+type Comment struct {
+	Round int       `json:"round"` // the round it was made on
+	By    string    `json:"by"`
+	Via   string    `json:"via,omitempty"` // the personal access token whose agent commented for By
+	At    time.Time `json:"at"`
+	Text  string    `json:"text"`
+}
+
+// FlagKind names a card flag. Flags are computed by Cuttle from the
+// diff and the run; the few a runner reports carry Source "runner".
+type FlagKind string
+
+const (
+	FlagUnnamedUnit    FlagKind = "unnamed-unit"  // a unit changed that the request didn't name
+	FlagTestsChanged   FlagKind = "tests-changed" // a test was deleted or changed
+	FlagProtected      FlagKind = "protected-path"
+	FlagInterlock      FlagKind = "interlock"   // an interlock or alarm file changed
+	FlagSystem         FlagKind = "system-yaml" // system.yaml changed
+	FlagTimedOut       FlagKind = "timed-out"
+	FlagOverBudget     FlagKind = "over-budget"
+	FlagGateFailed     FlagKind = "gate-failed"     // still failing after the last round
+	FlagRefusedChange  FlagKind = "refused"         // ingest refused a path (symlink, .git, size)
+	FlagNoChange       FlagKind = "no-change"       // the request's commit changes nothing against its base: it can't be approved
+	FlagUnshown        FlagKind = "unshown"         // a diff cut at its size limit, or binary where text belongs: read the files
+	FlagKeyShaped      FlagKind = "key-shaped"      // a changed file holds a string shaped like a key or token
+	FlagCaseCollision  FlagKind = "case-collision"  // the change touches paths that a Mac or Windows disk takes for one
+	FlagSkipped        FlagKind = "skipped"         // ingest left out a built binary (known tool output is left out silently)
+	FlagRebaseMoved    FlagKind = "rebase-moved"    // the rebase onto main changed what the reviewer saw: look again
+	FlagCIFailed       FlagKind = "ci-failed"       // the remote's CI failed, or never answered
+	FlagRemoteRefused  FlagKind = "remote-refused"  // the remote refused the push or the credential
+	FlagRemoteDiverged FlagKind = "remote-diverged" // the remote's main holds commits Cuttle's doesn't
+	FlagRunnerFailed   FlagKind = "runner-failed"   // the latest round ended without a tree; the card shows the last gated commit
+)
+
+// Severity is how loudly the card shows a flag.
+type Severity string
+
+const (
+	Red   Severity = "red"
+	Amber Severity = "amber"
+	Info  Severity = "info"
+)
+
+// Flag is one card flag.
+type Flag struct {
+	Kind     FlagKind `json:"kind"`
+	Severity Severity `json:"severity"`
+	Detail   string   `json:"detail"`
+	Paths    []string `json:"paths,omitempty"`
+	// Source is who says so: "" for Cuttle, SourceRunner for a runner's
+	// report (timed out, over budget), shown as "runner says".
+	Source string `json:"source,omitempty"`
+}
+
+// SourceRunner marks a flag a runner reported.
+const SourceRunner = "runner"
+
+// DecisionKind is what the person decided.
+type DecisionKind string
+
+const (
+	Approve DecisionKind = "approve"
+	Reject  DecisionKind = "reject"
+)
+
+// Decision is the person's decision. An approval names the round, commit and
+// tree the reviewer saw; the builder merges only that tree.
+type Decision struct {
+	Kind   DecisionKind `json:"kind"`
+	By     string       `json:"by"`
+	At     time.Time    `json:"at"`
+	Round  int          `json:"round"`
+	Commit string       `json:"commit,omitempty"`
+	Tree   string       `json:"tree,omitempty"`
+	Reason string       `json:"reason,omitempty"` // a rejection's reason
+}

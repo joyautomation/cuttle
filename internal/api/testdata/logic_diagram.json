@@ -1,0 +1,24 @@
+{
+  "unit": "lift-station",
+  "task": "permissives",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "path": "units/lift-station/permissives.ld",
+  "lang": "ld",
+  "source_sha256": "2d741e56582661e89be60b91ec1edae955b19fb3591126dc0e45485eb99d96b3",
+  "source_bytes": 10479,
+  "diagram": {
+    "model": {
+      "name": "Permissives",
+      "rungs": [
+        {
+          "key": "trip",
+          "name": "trip",
+          "line": 3,
+          "elements": [{ "kind": "contact", "ref": "p2_hi" }],
+          "coils": [{ "kind": "coil", "ref": "p2_hi_trip" }]
+        }
+      ]
+    },
+    "notDrawn": [{ "name": "Helper", "kind": "FUNCTION_BLOCK", "line": 9 }]
+  }
+}

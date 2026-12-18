@@ -1,0 +1,11 @@
+{
+  "id": "r-20261209-0010", "title": "Add a flow screen", "text": "Add a flow screen.", "by": "admin",
+  "created_at": "2026-12-09T19:10:00Z", "updated_at": "2026-12-09T19:10:02Z", "state": "failed", "refs": [],
+  "where": {"instance": "dev-1", "unit": "overview", "page": "/"},
+  "attachments": [], "base": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "branch": "",
+  "rounds": [], "answers": [], "comments": [], "flags": [],
+  "failed_reason": "export: the state directory is full",
+  "round": 0, "timed_out": false, "cost_usd": 0,
+  "diff": {"screens": [], "logic": [], "tests": [], "config": [], "system": []},
+  "twins": []
+}

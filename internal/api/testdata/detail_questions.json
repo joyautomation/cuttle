@@ -1,0 +1,22 @@
+{
+  "id": "r-20261209-0008", "title": "Make the pumps safer", "text": "Make the pumps safer.", "by": "bob",
+  "picked_by": "admin", "picked_at": "2026-12-09T18:19:30Z", "pickup_text": "Add a dry-run trip to the lift pumps.",
+  "created_at": "2026-12-09T18:20:00Z", "updated_at": "2026-12-09T18:22:10Z", "state": "questions", "refs": [],
+  "where": {"instance": "dev-1", "unit": "lift-station", "page": "/"},
+  "attachments": [], "base": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "branch": "req/r-20261209-0008",
+  "rounds": [
+    {
+      "n": 1, "kind": "first", "agent": "claude-code", "model": "claude-sonnet-5-5",
+      "started_at": "2026-12-09T18:20:05Z", "ended_at": "2026-12-09T18:22:08Z",
+      "cost_usd": 0.22, "turns": 11, "minutes": 2.1, "exit_code": 0, "timed_out": false,
+      "questions": ["Which hazards: dry running, dead-heading or overpressure?", "Should a trip latch until an operator resets it?", "May the change stop a pump that is in hand mode?"],
+      "final": {"summary": "The request needs decisions before any change; questions are in QUESTIONS.md.", "assumptions": [], "overrides": [], "units_changed": []},
+      "commit": "", "tree": "",
+      "gate": []
+    }
+  ],
+  "answers": [], "comments": [], "flags": [],
+  "round": 1, "timed_out": false, "cost_usd": 0.22,
+  "diff": {"screens": [], "logic": [], "tests": [], "config": [], "system": []},
+  "twins": []
+}

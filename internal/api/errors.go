@@ -1,0 +1,84 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// Error codes: stable strings the overlay switches on.
+const (
+	CodeStaleRound      = "stale_round" // 409; Current holds the current round
+	CodeWrongOrigin     = authz.CodeWrongOrigin
+	CodeUnauthenticated = authz.CodeUnauthenticated
+	CodeForbidden       = authz.CodeForbidden
+	CodeValidation      = "validation"
+	CodeNotFound        = "not_found"
+	CodeTooLarge        = "too_large"
+	CodeBadType         = "bad_type"
+	CodeWrongState      = "wrong_state" // 409: e.g. approve when not in review
+	CodeInternal        = "internal"
+)
+
+var statuses = map[string]int{
+	CodeStaleRound:      http.StatusConflict,
+	CodeWrongOrigin:     http.StatusForbidden,
+	CodeUnauthenticated: http.StatusUnauthorized,
+	CodeForbidden:       http.StatusForbidden,
+	CodeValidation:      http.StatusBadRequest,
+	CodeNotFound:        http.StatusNotFound,
+	CodeTooLarge:        http.StatusRequestEntityTooLarge,
+	CodeBadType:         http.StatusUnsupportedMediaType,
+	CodeWrongState:      http.StatusConflict,
+	CodeInternal:        http.StatusInternalServerError,
+}
+
+// Error is a failure the client sees. Its body is ErrorBody.
+type Error struct {
+	Code    string    `json:"code"`
+	Message string    `json:"message"`
+	Current *RoundRef `json:"current,omitempty"` // for stale_round
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// Status is the HTTP status for the error's code.
+func (e *Error) Status() int {
+	if s, ok := statuses[e.Code]; ok {
+		return s
+	}
+	return http.StatusInternalServerError
+}
+
+// ErrorBody is the JSON body of every error answer: {"error":{...}}.
+type ErrorBody struct {
+	Error Error `json:"error"`
+}
+
+// AsError turns any error into the one the client sees. An authz refusal
+// keeps its code; anything that isn't an *Error is internal, and its text
+// is not shown.
+func AsError(err error) *Error {
+	var e *Error
+	if errors.As(err, &e) {
+		return e
+	}
+	var wrong *store.WrongStateError
+	if errors.As(err, &wrong) {
+		return &Error{Code: CodeWrongState, Message: wrong.Error()}
+	}
+	var stale *store.StaleError
+	if errors.As(err, &stale) {
+		return &Error{Code: CodeStaleRound, Message: stale.Error(),
+			Current: &RoundRef{Round: stale.Round, Commit: stale.Commit, Tree: stale.Tree}}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return &Error{Code: CodeNotFound, Message: "no such request"}
+	}
+	if r, ok := authz.IsRefusal(err); ok {
+		return &Error{Code: r.Code, Message: r.Msg}
+	}
+	return &Error{Code: CodeInternal, Message: "internal error"}
+}

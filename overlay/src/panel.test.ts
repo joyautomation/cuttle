@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest';
+import { applyState, needsYou, rowNotes, startFeed } from './panel';
+import type { Summary } from './types';
+
+const row = (id: string, state: Summary['state'] = 'working'): Summary => ({
+	id, title: id, state, round: 1, cost_usd: 0, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0,
+});
+
+describe('applyState', () => {
+	it('updates state and round of a known request', () => {
+		const out = applyState([row('a'), row('b')], { id: 'b', state: 'review', round: 2 })!;
+		expect(out[1]).toMatchObject({ state: 'review', round: 2 });
+		expect(out[0].state).toBe('working');
+	});
+	it('what a row waited for goes with its state, whose it is stays', () => {
+		const was: Summary = { ...row('a', 'queued'), waiting: 'labels', remote_wait: 'ci', picked_by: 'bob' };
+		expect(rowNotes(applyState([was], { id: 'a', state: 'working', round: 1 })![0])).toEqual(['picked up by bob']);
+		expect(applyState([was], { id: 'a', state: 'queued', round: 1 })![0].waiting).toBe('labels');
+	});
+	it('asks for a refetch on an unknown id', () => {
+		expect(applyState([row('a')], { id: 'zzz', state: 'queued', round: 0 })).toBeNull();
+	});
+});
+
+class FakeES {
+	static CLOSED = 2;
+	static all: FakeES[] = [];
+	readyState = 1;
+	h: Record<string, ((m?: unknown) => void)[]> = {};
+	closed = false;
+	constructor(public url: string, public opts: unknown) { FakeES.all.push(this); }
+	addEventListener(n: string, f: (m?: unknown) => void) { (this.h[n] ??= []).push(f); }
+	fire(n: string, m?: unknown) { (this.h[n] ?? []).forEach((f) => f(m)); }
+	close() { this.closed = true; }
+}
+
+function setup(rowsOf: () => Summary[] = () => [row('a')]) {
+	FakeES.all = [];
+	const lists: { resolve: () => void }[] = [];
+	const timers: { fn: () => void; ms: number }[] = [];
+	const seen: Summary[][] = [];
+	const down: boolean[] = [];
+	const told: string[] = [];
+	let fetches = 0;
+	const stop = startFeed({
+		base: 'http://front',
+		list: () => { fetches++; return new Promise((res) => lists.push({ resolve: () => res({ requests: rowsOf() }) })); },
+		onRows: (r) => seen.push(r),
+		onDown: (d) => down.push(d),
+		onState: (e) => told.push(`${seen.at(-1)![0].state}/${e.round}`),
+		ES: FakeES as never,
+		schedule: (fn, ms) => { timers.push({ fn, ms }); return () => {}; },
+	});
+	const flush = () => new Promise((r) => setTimeout(r, 0));
+	return { stop, lists, timers, seen, down, told, es: () => FakeES.all.at(-1)!, fetches: () => fetches, flush };
+}
+
+describe('startFeed', () => {
+	it('reloads the list on a reset event', async () => {
+		const f = setup();
+		f.lists[0].resolve(); await f.flush();
+		expect(f.fetches()).toBe(1);
+		f.es().fire('reset', { data: '{}' });
+		expect(f.fetches()).toBe(2);
+		f.stop();
+	});
+	it('opens the stream with credentials and applies request.state frames', async () => {
+		const f = setup();
+		expect(f.es().url).toBe('http://front/_cuttle/api/stream');
+		expect(f.es().opts).toEqual({ withCredentials: true });
+		f.lists[0].resolve(); await f.flush();
+		f.es().fire('request.state', { data: '{"id":"a","state":"gating","round":2}' });
+		f.es().fire('request.state', { data: 'not json' });
+		expect(f.seen.at(-1)![0]).toMatchObject({ state: 'gating', round: 2 });
+		f.stop();
+		expect(f.es().closed).toBe(true);
+	});
+	it('two unknown-id events cause one fetch plus one trailing reload, not two overlapping', async () => {
+		const f = setup();
+		f.lists[0].resolve(); await f.flush();
+		expect(f.fetches()).toBe(1);
+		f.es().fire('request.state', { data: '{"id":"zz","state":"queued","round":0}' });
+		f.es().fire('request.state', { data: '{"id":"yy","state":"queued","round":0}' });
+		expect(f.fetches()).toBe(2); // one in flight, the second ask is held
+		f.lists[1].resolve(); await f.flush();
+		expect(f.fetches()).toBe(3); // one trailing reload
+	});
+	it('reloads when an event landed while the list was in flight', async () => {
+		const f = setup();
+		f.lists[0].resolve(); await f.flush();
+		f.es().fire('request.state', { data: '{"id":"zz","state":"queued","round":0}' }); // load #2 in flight
+		f.es().fire('request.state', { data: '{"id":"a","state":"review","round":2}' }); // known id applied meanwhile
+		f.lists[1].resolve(); await f.flush();
+		expect(f.fetches()).toBe(3);
+	});
+	it('does not subscribe to request.event unless asked (unit pages never do)', () => {
+		const f = setup();
+		expect(Object.keys(f.es().h).sort()).toEqual(['error', 'open', 'request.state', 'reset']);
+	});
+	it('reloads after the stream comes back from an error', async () => {
+		const f = setup();
+		f.lists[0].resolve(); await f.flush();
+		f.es().fire('error');
+		expect(f.down).toEqual([true]);
+		f.es().fire('open');
+		expect(f.down).toEqual([true, false]);
+		expect(f.fetches()).toBe(2);
+	});
+	it('reopens a CLOSED stream with growing backoff', async () => {
+		const f = setup();
+		f.lists[0].resolve(); await f.flush();
+		const first = f.es();
+		first.readyState = 2;
+		first.fire('error');
+		expect(first.closed).toBe(true);
+		expect(f.timers.map((t) => t.ms)).toEqual([1000]);
+		f.timers[0].fn();
+		expect(FakeES.all.length).toBe(2);
+		f.es().readyState = 2;
+		f.es().fire('error');
+		expect(f.timers.map((t) => t.ms)).toEqual([1000, 2000]);
+	});
+});
+
+describe('the list is read again for what no event carries', () => {
+	const fire = (f: ReturnType<typeof setup>, state: string, round: number) => f.es().fire('request.state', { data: JSON.stringify({ id: 'a', state, round }) });
+	it('the same state and round again, or queued: yes. Any other: no', async () => {
+		const f = setup();
+		f.lists[0].resolve(); await f.flush();
+		fire(f, 'gating', 1);
+		expect(f.fetches()).toBe(1);
+		fire(f, 'gating', 1);
+		expect(f.fetches()).toBe(2);
+		f.lists[1].resolve(); await f.flush();
+		fire(f, 'queued', 1);
+		expect(f.fetches()).toBe(3);
+	});
+	it('every state event is passed on, after its row', async () => {
+		const f = setup();
+		f.lists[0].resolve(); await f.flush();
+		fire(f, 'review', 2); fire(f, 'review', 2);
+		expect(f.told).toEqual(['review/2', 'review/2']);
+	});
+	it('every 30 s while a row is queued, waiting for a runner or not, one timer at a time, and not after the stop', async () => {
+		let state: Summary['state'] = 'queued';
+		const f = setup(() => [row('a', state)]);
+		f.lists[0].resolve(); await f.flush();
+		expect(f.timers.map((t) => t.ms)).toEqual([30000]);
+		f.timers[0].fn();
+		expect(f.fetches()).toBe(2);
+		state = 'working';
+		f.lists[1].resolve(); await f.flush();
+		expect(f.timers).toHaveLength(1);
+		const g = setup(() => [{ ...row('a', 'queued'), waiting: 'runner' }]);
+		g.stop();
+		g.lists[0].resolve(); await g.flush();
+		expect(g.timers).toHaveLength(0);
+	});
+});
+
+it('a row says whose it is and what it waits for', () => {
+	expect(rowNotes(row('a'))).toEqual([]);
+	expect(rowNotes({ ...row('a', 'queued'), picked_by: 'bob\u202e', waiting: 'your_runner' })).toEqual(['picked up by bob', 'waiting for its own runner']);
+	expect(rowNotes({ ...row('a', 'queued'), waiting: 'a new one' })).toEqual(['waiting for a runner']);
+	expect(rowNotes({ ...row('a', 'working'), waiting: 'runner' })).toEqual([]);
+	expect(rowNotes({ ...row('a', 'approved'), remote_wait: 'ci' })).toEqual(['waiting for CI']);
+	expect(rowNotes({ ...row('a', 'applying'), remote_wait: 'push' })).toEqual(['waiting to push']);
+});
+
+it('flags what needs the person', () => {
+	expect(needsYou('review') && needsYou('questions') && !needsYou('working')).toBe(true);
+});

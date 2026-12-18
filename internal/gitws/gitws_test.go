@@ -1,0 +1,556 @@
+package gitws
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/builder"
+)
+
+var ctx = context.Background()
+
+const (
+	id1 = "r-20261210-0001"
+	id2 = "r-20261210-0002"
+	id3 = "r-20261210-0003"
+)
+
+// newRepo makes a repo whose main holds files (path → content; a path
+// ending in "*" is executable).
+func newRepo(t *testing.T, files map[string]string) (*Repo, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "system.git")
+	if err := Init(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(ctx, dir, filepath.Join(t.TempDir(), "scratch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, seed(t, r, "", files, nil)
+}
+
+// seed commits files (and raw entries) on main, on top of parent.
+func seed(t *testing.T, r *Repo, parent string, files map[string]string, raw map[string]entry) string {
+	t.Helper()
+	ch := map[string]entry{}
+	for p, v := range files {
+		mode := modeFile
+		if strings.HasSuffix(p, "*") {
+			p, mode = strings.TrimSuffix(p, "*"), modeExec
+		}
+		oid := r.blobID([]byte(v))
+		if err := r.writeBlob(ctx, []byte(v), oid); err != nil {
+			t.Fatal(err)
+		}
+		ch[p] = entry{mode: mode, oid: oid}
+	}
+	for p, e := range raw {
+		ch[p] = e
+	}
+	tree, err := r.writeTree(ctx, parent, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := r.commitTree(ctx, tree, parent, "seed\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.setRef(ctx, "main", c, ""); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// export exports commit into a new dir.
+func export(t *testing.T, r *Repo, commit string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "tree")
+	if err := r.Export(ctx, commit, dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// files reads a dir into path → content, failing on anything that isn't
+// a regular file or a dir.
+func files(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		switch {
+		case fi.IsDir():
+		case fi.Mode().IsRegular():
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if fi.Mode()&0o111 != 0 {
+				rel += "*"
+			}
+			out[rel] = string(b)
+		default:
+			t.Errorf("export has %s, a %v", rel, fi.Mode())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func write(t *testing.T, dir, p, v string) {
+	t.Helper()
+	full := filepath.Join(dir, p)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(v), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// treeFiles is commit's tree as path → content (all entries, .cuttle
+// included); symlinks and gitlinks show as "<mode>".
+func treeFiles(t *testing.T, r *Repo, commit string) map[string]string {
+	t.Helper()
+	ents, err := r.lsTree(ctx, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	var keys []string
+	for p, e := range ents {
+		if e.mode == modeFile || e.mode == modeExec {
+			keys = append(keys, p)
+		} else {
+			out[p] = "<" + e.mode + ">"
+		}
+	}
+	sort.Strings(keys)
+	if err := r.catBlobs(ctx, keys, ents, func(p string, e entry, data []byte) error {
+		out[p] = string(data)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func refusedPaths(ing builder.Ingested) map[string]string {
+	m := map[string]string{}
+	for _, x := range ing.Refused {
+		m[x.Path] = x.Why
+	}
+	return m
+}
+
+func sameMap(t *testing.T, what string, got, want map[string]string) {
+	t.Helper()
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s = %q, want %q", what, k, got[k], v)
+		}
+	}
+	for k := range got {
+		if _, ok := want[k]; !ok {
+			t.Errorf("%s: unexpected %s", what, k)
+		}
+	}
+}
+
+var plant = map[string]string{
+	"system.yaml":                 "version: 1\n",
+	"AGENTS.md":                   "rules\n",
+	".gitignore":                  "*.st\nunits/*/extra/\n",
+	".gitattributes":              "* text eol=crlf filter=evil diff=evil merge=evil export-ignore export-subst\n",
+	".cuttle/requests/old.md":     "old record\n",
+	"units/lift/nautilus.yaml":    "name: lift\nserver:\n  tls: false\n",
+	"units/lift/programs/main.st": "PROGRAM main\r\nEND_PROGRAM\n",
+	"units/lift/run.sh*":          "#!/bin/sh\necho $Format:%H$\n",
+}
+
+func TestExportIngestRoundTrip(t *testing.T) {
+	r, main := newRepo(t, plant)
+	dir := export(t, r, main)
+	want := map[string]string{}
+	for k, v := range plant {
+		if !strings.HasPrefix(k, ".cuttle/") {
+			want[k] = v
+		}
+	}
+	// Byte for byte, with no ignore, attribute, eol or export-subst applied,
+	// and no .cuttle/.
+	sameMap(t, "export", files(t, dir), want)
+
+	// An unchanged tree is no commit.
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ing.Commit != main || len(ing.Changed) != 0 || len(ing.Refused) != 0 || ing.Changed == nil {
+		t.Fatalf("no-op ingest %+v", ing)
+	}
+
+	// Ignored files, an LF/CRLF edit, a delete, a mode change and a new
+	// executable all go in exactly.
+	write(t, dir, "units/lift/new.st", "ignored by .gitignore\n")
+	write(t, dir, "units/lift/extra/x.st", "also ignored\n")
+	write(t, dir, "units/lift/programs/main.st", "PROGRAM main\nEND_PROGRAM\r\n")
+	os.Remove(filepath.Join(dir, "units/lift/run.sh"))
+	write(t, dir, "units/lift/tool.sh", "#!/bin/sh\n")
+	os.Chmod(filepath.Join(dir, "units/lift/tool.sh"), 0o755)
+	os.Chmod(filepath.Join(dir, "system.yaml"), 0o755)
+	write(t, dir, "QUESTIONS.md", "1. Which pump?\n")
+	ing, err = r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantChanged := []string{"system.yaml", "units/lift/extra/x.st", "units/lift/new.st", "units/lift/programs/main.st", "units/lift/run.sh", "units/lift/tool.sh"}
+	if strings.Join(ing.Changed, ",") != strings.Join(wantChanged, ",") || len(ing.Refused) != 0 {
+		t.Fatalf("changed %v refused %v", ing.Changed, ing.Refused)
+	}
+	if ing.Questions != "1. Which pump?\n" {
+		t.Errorf("questions %q", ing.Questions)
+	}
+	if tr, _ := r.treeOf(ctx, ing.Commit); tr != ing.Tree {
+		t.Errorf("tree %s vs %s", tr, ing.Tree)
+	}
+	if ref, _ := r.line(ctx, "rev-parse", "refs/heads/req/"+id1); ref != ing.Commit {
+		t.Errorf("req ref %s", ref)
+	}
+	// The gated export is the agent's tree, minus QUESTIONS.md.
+	got := files(t, export(t, r, ing.Commit))
+	os.Remove(filepath.Join(dir, "QUESTIONS.md"))
+	sameMap(t, "re-export", got, files(t, dir))
+	// .cuttle/ is kept though the agent never saw it, and QUESTIONS.md
+	// isn't committed.
+	all := treeFiles(t, r, ing.Commit)
+	if all[".cuttle/requests/old.md"] != "old record\n" || all["QUESTIONS.md"] != "" {
+		t.Errorf("tree %v", all)
+	}
+	msg, _ := r.run(ctx, nil, nil, "log", "-1", "--format=%B", ing.Commit)
+	if string(msg) != "Round of request "+id1+"\n\n" {
+		t.Errorf("message %q", msg)
+	}
+}
+
+func TestExportRefusesNonEmptyAndSkipsLinks(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"a.txt": "a\n"})
+	link := r.blobID([]byte("/etc/passwd"))
+	r.writeBlob(ctx, []byte("/etc/passwd"), link)
+	main = seed(t, r, main, nil, map[string]entry{
+		"units/x/leak.st": {mode: "120000", oid: link},
+		"vendor/sub":      {mode: "160000", oid: main},
+	})
+	dir := export(t, r, main)
+	sameMap(t, "export", files(t, dir), map[string]string{"a.txt": "a\n"})
+	if err := r.Export(ctx, main, dir); err == nil {
+		t.Error("export into a non-empty dir")
+	}
+	// What Export didn't write isn't a deletion, and the agent can't
+	// replace it.
+	write(t, dir, "units/x/leak.st", "mine\n")
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ing.Commit != main || refusedPaths(ing)["units/x/leak.st"] == "" {
+		t.Errorf("ingest %+v", ing)
+	}
+	if err := r.Export(ctx, "main", filepath.Join(t.TempDir(), "x")); err == nil {
+		t.Error("export of a ref name, not an id")
+	}
+}
+
+func TestRebaseRevertMerge(t *testing.T) {
+	r, main := newRepo(t, map[string]string{
+		"units/a/a.st": "a1\n", "units/b/b.st": "b1\n", ".cuttle/requests/old.md": "old\n",
+	})
+	// Two rounds of request 1.
+	dir := export(t, r, main)
+	write(t, dir, "units/a/a.st", "a2\n")
+	r1, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = export(t, r, r1.Commit)
+	write(t, dir, "units/a/new.st", "new\n")
+	r2, err := r.Ingest(ctx, id1, r1.Commit, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// main moves: another request merges.
+	dir = export(t, r, main)
+	write(t, dir, "units/b/b.st", "b2\n")
+	o, _ := r.Ingest(ctx, id2, main, dir, nil)
+	m2, err := r.Merge(ctx, builder.MergeSpec{ID: id2, Onto: main, Commit: o.Commit, Tree: o.Tree, Record: []byte("rec2\n"),
+		Message: "b2", Trailers: [][2]string{{"Cuttle-Request", id2}, {"Cuttle-Approved-By", "admin"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both rounds replay onto the new main.
+	rb, err := r.Rebase(ctx, id1, r2.Commit, m2)
+	if err != nil || rb.Conflict != "" {
+		t.Fatalf("rebase %+v %v", rb, err)
+	}
+	sameMap(t, "rebased", treeFiles(t, r, rb.Commit), map[string]string{
+		"units/a/a.st": "a2\n", "units/a/new.st": "new\n", "units/b/b.st": "b2\n",
+		".cuttle/requests/old.md": "old\n", ".cuttle/requests/" + id2 + ".md": "rec2\n",
+	})
+	// The stale merge is refused; the rebased one goes on.
+	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: main, Commit: r2.Commit, Tree: r2.Tree, Record: []byte("x"),
+		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}); !errors.Is(err, ErrMoved) {
+		t.Errorf("merge onto a moved main: %v", err)
+	}
+	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: r2.Commit, Tree: r2.Tree, Record: []byte("x"),
+		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}); err == nil || !strings.Contains(err.Error(), "isn't on top") {
+		t.Errorf("merge of a commit not on main: %v", err)
+	}
+	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: rb.Commit, Tree: r2.Tree, Record: []byte("x"),
+		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}); err == nil || !strings.Contains(err.Error(), "gated") {
+		t.Errorf("merge of another tree: %v", err)
+	}
+	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: rb.Commit, Tree: rb.Tree, Record: []byte("x")}); err == nil {
+		t.Error("merge with no approver")
+	}
+	if _, ok, _ := r.Merged(ctx, id1); ok {
+		t.Error("merged before the merge")
+	}
+	m1, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: rb.Commit, Tree: rb.Tree, Record: []byte("rec1\n"),
+		Message: "a2 and new\n\nCuttle-Request: " + id3, Trailers: [][2]string{{"Cuttle-Request", id1}, {"Cuttle-Approved-By", "admin\nCuttle-Request: " + id3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := r.Merged(ctx, id1); got != m1 || !ok || err != nil {
+		t.Errorf("merged %s %v %v", got, ok, err)
+	}
+	// Newlines in the subject or a trailer value make no trailer.
+	if _, ok, _ := r.Merged(ctx, id3); ok {
+		t.Error("a trailer smuggled through a subject or value")
+	}
+	msg, _ := r.run(ctx, nil, nil, "log", "-1", "--format=%B", m1)
+	if string(msg) != "a2 and new Cuttle-Request: "+id3+"\n\nCuttle-Request: "+id1+"\nCuttle-Approved-By: admin Cuttle-Request: "+id3+"\n\n" {
+		t.Errorf("message %q", msg)
+	}
+
+	// A conflicting rebase gives the conflict and no commit.
+	dir = export(t, r, m1)
+	write(t, dir, "units/b/b.st", "b3\n")
+	c3, _ := r.Ingest(ctx, id3, m1, dir, nil)
+	dir = export(t, r, m1)
+	write(t, dir, "units/b/b.st", "b4\n")
+	o4, _ := r.Ingest(ctx, "r-20261210-0004", m1, dir, nil)
+	m4, err := r.Merge(ctx, builder.MergeSpec{ID: "r-20261210-0004", Onto: m1, Commit: o4.Commit, Tree: o4.Tree, Record: []byte("r4"),
+		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf, err := r.Rebase(ctx, id3, c3.Commit, m4)
+	if err != nil || cf.Commit != "" || !strings.Contains(cf.Conflict, "CONFLICT") || !strings.Contains(cf.Conflict, "units/b/b.st") {
+		t.Errorf("conflict %+v %v", cf, err)
+	}
+
+	// Reverting request 1 undoes its change and keeps its record.
+	rv, err := r.Revert(ctx, "r-20261210-0005", m1, m4)
+	if err != nil || rv.Conflict != "" {
+		t.Fatalf("revert %+v %v", rv, err)
+	}
+	sameMap(t, "reverted", treeFiles(t, r, rv.Commit), map[string]string{
+		"units/a/a.st": "a1\n", "units/b/b.st": "b4\n",
+		".cuttle/requests/old.md": "old\n", ".cuttle/requests/" + id2 + ".md": "rec2\n",
+		".cuttle/requests/" + id1 + ".md": "rec1\n", ".cuttle/requests/r-20261210-0004.md": "r4",
+	})
+
+	// A rejection's record is on main, but it isn't a merge.
+	rec, err := r.Record(ctx, builder.MergeSpec{ID: id3, Onto: m4, Record: []byte("rejected\n"), Message: "Rejected: x",
+		Trailers: [][2]string{{"Cuttle-Request", id3}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := r.Head(ctx); h != rec {
+		t.Errorf("head %s", h)
+	}
+	if _, ok, _ := r.Merged(ctx, id3); ok {
+		t.Error("a rejection counted as a merge")
+	}
+	if _, err := r.Record(ctx, builder.MergeSpec{ID: id3, Onto: m4, Record: []byte("again")}); !errors.Is(err, ErrMoved) {
+		t.Errorf("record onto a moved main: %v", err)
+	}
+	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id3, Onto: rec, Commit: rec, Tree: rec, Record: nil,
+		Trailers: [][2]string{{"Cuttle-Request", id1}, {"Cuttle-Approved-By", "a"}}}); err == nil {
+		t.Error("a Cuttle-Request trailer for another request")
+	}
+}
+
+func TestDiff(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"a.txt": "one\n", "gone.txt": "x\n", "bin.dat": "a\x00b"})
+	dir := export(t, r, main)
+	write(t, dir, "a.txt", "two\n")
+	write(t, dir, "new.txt", "new\n")
+	write(t, dir, "bin.dat", "c\x00d")
+	os.Remove(filepath.Join(dir, "gone.txt"))
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := r.Diff(ctx, main, ing.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]api.FileDiff{}
+	for _, f := range d {
+		got[f.Path] = f
+	}
+	if len(d) != 4 || got["a.txt"].Change != api.Modified || got["new.txt"].Change != api.Added || got["gone.txt"].Change != api.Deleted {
+		t.Fatalf("diff %+v", d)
+	}
+	if !strings.Contains(got["a.txt"].Unified, "-one\n+two\n") || !got["bin.dat"].Binary || got["bin.dat"].Unified != "" {
+		t.Errorf("diff %+v", d)
+	}
+	if d, err := r.Diff(ctx, main, main); err != nil || d == nil || len(d) != 0 {
+		t.Errorf("empty diff %v %v", d, err)
+	}
+}
+
+func TestManifestKeys(t *testing.T) {
+	r, main := newRepo(t, map[string]string{
+		"units/a/nautilus.yaml": "name: a\nserver:\n  tls:\n    cert: /x/cert.pem\n",
+		"units/b/nautilus.yaml": "name: b\nauth:\n  password-file: pw.txt\n",
+		"units/c/nautilus.yaml": "name: c\n",
+		"units/d/nautilus.yaml": "name: d\n",
+		"units/e/nautilus.yaml": "base: &b\n  state-dir: s\nname: e\n<<: *b\n",
+		"units/f/other.yaml":    "password-file: x\n",
+	})
+	dir := export(t, r, main)
+	write(t, dir, "units/a/nautilus.yaml", "name: a2\nserver:\n  tls:\n    cert: /x/cert.pem\n") // no key changed
+	write(t, dir, "units/b/nautilus.yaml", "name: b\nauth:\n  password-file: /etc/shadow\n")
+	write(t, dir, "units/c/nautilus.yaml", "name: c\naudit: {dir: /tmp}\n")
+	write(t, dir, "units/d/nautilus.yaml", "name: [\n")
+	write(t, dir, "units/e/nautilus.yaml", "base: &b\n  state-dir: /var\nname: e\n<<: *b\n")
+	write(t, dir, "units/f/other.yaml", "password-file: y\n")
+	write(t, dir, "units/g/field.yaml", "retain: /etc\n")
+	bomb := "a: &a [x,x,x,x,x,x,x,x,x]\n"
+	for i, prev := 0, "a"; i < 8; i++ {
+		n := string(rune('b' + i))
+		bomb += n + ": &" + n + " [*" + prev + ",*" + prev + ",*" + prev + ",*" + prev + ",*" + prev + ",*" + prev + ",*" + prev + ",*" + prev + ",*" + prev + "]\n"
+		prev = n
+	}
+	write(t, dir, "units/h/nautilus.yaml", bomb+"tls: *i\n")
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One that doesn't parse (or is a bomb) is refused at ingest.
+	ref := refusedPaths(ing)
+	if ref["units/d/nautilus.yaml"] == "" || ref["units/h/nautilus.yaml"] == "" {
+		t.Errorf("refused %v", ref)
+	}
+	keys, err := r.ManifestKeys(ctx, main, ing.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, k := range keys {
+		got[k.Path] = k.Why
+	}
+	sameMap(t, "keys", got, map[string]string{
+		"units/b/nautilus.yaml": "changed: auth, password-file",
+		"units/c/nautilus.yaml": "changed: audit",
+		"units/f/other.yaml":    "changed: password-file", // any YAML under units/
+		"units/e/nautilus.yaml": "changed: state-dir",
+		"units/g/field.yaml":    "changed: retain",
+	})
+	// On main (seeded, or by a rebase) one that doesn't parse is flagged.
+	c := seed(t, r, main, map[string]string{"units/d/nautilus.yaml": "name: [\n", "units/h/nautilus.yaml": bomb + "tls: *i\n"}, nil)
+	keys, _ = r.ManifestKeys(ctx, main, c)
+	got = map[string]string{}
+	for _, k := range keys {
+		got[k.Path] = k.Why
+	}
+	sameMap(t, "seeded keys", got, map[string]string{
+		"units/d/nautilus.yaml": "the manifest doesn't parse",
+		"units/h/nautilus.yaml": "the manifest doesn't parse",
+	})
+	// A deleted manifest drops its keys: that's a change too.
+	dir = export(t, r, main)
+	os.Remove(filepath.Join(dir, "units/b/nautilus.yaml"))
+	ing, _ = r.Ingest(ctx, id2, main, dir, nil)
+	if keys, _ := r.ManifestKeys(ctx, main, ing.Commit); len(keys) != 1 || keys[0].Path != "units/b/nautilus.yaml" {
+		t.Errorf("deleted manifest: %+v", keys)
+	}
+}
+
+func TestOpenRefuses(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, ".git"), 0o700)
+	if _, err := Open(ctx, dir, t.TempDir()); err == nil {
+		t.Error("opened a non-bare repo")
+	}
+	if err := Init(ctx, dir); err == nil {
+		t.Error("init over a non-empty dir")
+	}
+	for s, ok := range map[string]bool{"git version 2.43.0": true, "git version 2.40.1": true, "git version 2.39.5": false, "git version 3.0.0": true, "nope": false} {
+		if versionOK(s) != ok {
+			t.Errorf("versionOK(%q)", s)
+		}
+	}
+}
+
+func TestBadName(t *testing.T) {
+	for name, bad := range map[string]bool{
+		"main.st": false, ".github": false, "gitx": false, ".gitkeep": false,
+		".git": true, ".GIT": true, ".Git.": true, ".git ": true, ".git. . ": true, "GIT~1": true,
+		".gitmodules": true, ".GITMODULES ": true, "gitmod~1": true,
+		"a\nb": true, "a\x01": true, "a\\b": true, "a:b": true, "\xff": true, "": true, "..": true,
+	} {
+		if (badName(name) != "") != bad {
+			t.Errorf("badName(%q) = %q", name, badName(name))
+		}
+	}
+}
+
+var _ = bytes.Contains
+
+// A QUESTIONS.md in a unit's folder (the real agent wrote one there) is read
+// out like the top-level one, and neither is committed or reads as a delete.
+func TestQuestionsAtAnyDepth(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"units/lift/a.st": "a\n"})
+	dir := export(t, r, main)
+	write(t, dir, "units/lift/QUESTIONS.md", "1. Which pump?\n")
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ing.Commit != main || len(ing.Changed) != 0 || len(ing.Refused) != 0 {
+		t.Fatalf("a nested QUESTIONS.md changed the tree: %+v", ing)
+	}
+	if want := "# From units/lift/QUESTIONS.md\n\n1. Which pump?\n"; ing.Questions != want {
+		t.Errorf("nested only: %q", ing.Questions)
+	}
+	write(t, dir, "QUESTIONS.md", "1. Latch it?\n")
+	write(t, dir, "units/a/QUESTIONS.md", "1. Hand mode?\n")
+	ing, err = r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "1. Latch it?\n\n# From units/a/QUESTIONS.md\n\n1. Hand mode?\n\n# From units/lift/QUESTIONS.md\n\n1. Which pump?\n"
+	if ing.Questions != want || ing.Commit != main {
+		t.Errorf("both: %q", ing.Questions)
+	}
+	if got := builder.SplitQuestions(ing.Questions); len(got) != 3 {
+		t.Errorf("split %q", got)
+	}
+}

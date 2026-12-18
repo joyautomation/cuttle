@@ -1,0 +1,67 @@
+<script lang="ts">
+	import Icon from './Icon.svelte';
+	import { onMount } from 'svelte';
+	import { FRONT, loginUrl, makeClient } from './api';
+	import Card from './Card.svelte';
+	import { newDraft, type Draft } from './drafts.svelte';
+	import { safeHref } from './card';
+	import { rowNotes, startFeed } from './panel';
+	import { mergeEvents } from './card';
+	import type { AgentEvent, Summary, UnitStatus } from './types';
+
+	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
+	// An expired session sends the person to sign in, then back here.
+	const client = makeClient(FRONT, fetch, () => location.assign(loginUrl(FRONT)));
+	let rows = $state<Summary[]>([]);
+	let hash = $state(location.hash);
+	let down = $state(false);
+	let stub = $state(false);
+	let units = $state<UnitStatus[]>([]);
+	// Unsent text per request id: the card is unmounted on Back, the draft is not.
+	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
+	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
+	onMount(() => { client.instance().then((i) => { stub = !!i.stub; units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); }, () => {}); });
+	let live = $state<Record<string, AgentEvent[]>>({});
+	let told = $state(0); // state events of the open request
+	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => (down = x),
+		onEvent: (e) => {
+			// Keep events only for the open card; others are fetched when opened.
+			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };
+		} }));
+	const id = $derived(/^#\/requests\/([^/]+)$/.exec(hash)?.[1] ? decodeURIComponent(/^#\/requests\/([^/]+)$/.exec(hash)![1]) : '');
+	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}/${told}` : ''; })());
+</script>
+
+<svelte:window onhashchange={() => (hash = location.hash)} />
+<main class:open={!!id}>
+	<nav aria-label="Requests">
+		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
+		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
+		{#if units.length}
+			<div class="screens" aria-label="Plant screens"><b>Plant screens</b>
+				{#each units as u (u.unit)}<a href={safeHref(u.url)}>{u.unit}{u.healthy ? '' : ' (not running)'}</a>{/each}
+			</div>
+		{/if}
+		{#each rows as r (r.id)}
+			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small></a>
+		{:else}<p>No requests yet</p>{/each}
+	</nav>
+	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} live={live[id] ?? []} draft={draftOf(id)} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>
+</main>
+
+<style>
+	/* minmax(0, 1fr): a plain 1fr grows to its longest line, and a line of a diff scrolls in its own box. */
+	main { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: 12px; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; background: #161614; min-height: 100vh; }
+	/* A phone shows the list or the open card, never both stacked: the card has a way back to the list. */
+	.back { display: none; }
+	@media (max-width: 700px) {
+		main { grid-template-columns: minmax(0, 1fr); }
+		main.open nav, main:not(.open) section { display: none; }
+		.back { display: flex; gap: 8px; align-items: center; padding: 12px 16px; color: #9ecbff; text-decoration: none; min-height: 48px; box-sizing: border-box; border-bottom: 1px solid #262624; } .back.end { border-top: 1px solid #262624; border-bottom: 0; margin-top: 12px; }
+		nav a { padding: 16px; }
+	}
+	.screens { padding: 12px 16px; border-bottom: 1px solid #333; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; } .screens a { border: 0; padding: 0; min-height: 44px; display: inline-flex; align-items: center; }
+	nav { display: grid; align-content: start; border-right: 1px solid #333; } nav a { padding: 12px 16px; gap: 2px; color: #9ecbff; text-decoration: none; display: grid; border-bottom: 1px solid #262624; overflow-wrap: anywhere; }
+	nav a { transition: background-color 120ms; } nav a.cur { background: #232321; }
+	@media (prefers-reduced-motion: reduce) { nav a { transition: none; } } small { opacity: 0.7; font-size: 13px; } .err { color: #ff8a80; padding: 0 16px; } .hint { padding: 16px; opacity: 0.7; }
+</style>

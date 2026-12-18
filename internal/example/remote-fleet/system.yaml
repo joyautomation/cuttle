@@ -1,0 +1,8 @@
+version: 1
+instances:
+  - name: dev-1
+assign:
+  - { unit: scada, on: dev-1 }
+  - { unit: well-1, on: dev-1 }
+  - { unit: well-2, on: dev-1 }
+  - { unit: booster-1, on: dev-1 }

@@ -1,0 +1,677 @@
+// Package api holds the /_cuttle/api types and the Service the
+// HTTP layer calls. The overlay mirrors it in TypeScript from the
+// fixtures in testdata/. The HTTP layer (package front) owns
+// routing, multipart, cookies, CORS and SSE framing. Every route calls
+// authz.Check first and passes its Grant on as the Caller.
+//
+// JSON names are snake_case. Every string an agent wrote is plain text.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// Caller is who made a call, as authz.Check and the session decided.
+type Caller struct {
+	User string
+	From authz.Kind
+	Unit string // authz.Grant.Unit: the unit whose page made the call
+	// Service is the service token's name, for From authz.Service; User
+	// is then "", so no decision can name it.
+	Service string
+	// Token is the personal access token's name, for From authz.Agent;
+	// User is then its owner, whose agent made the call. "" for every other
+	// caller.
+	Token string
+}
+
+// WhereInput is the "where" part of POST /requests, as the browser sends
+// it. The server rebuilds store.Where from it: Instance from
+// CUTTLE_INSTANCE, Unit from Caller.Unit (both ignored here), and the text
+// fields cleaned (control characters stripped, length capped).
+type WhereInput struct {
+	Instance string `json:"instance,omitempty"` // ignored
+	Unit     string `json:"unit,omitempty"`     // ignored
+	Page     string `json:"page"`
+	Element  string `json:"element,omitempty"`
+	File     string `json:"file,omitempty"`
+	X        *int   `json:"x,omitempty"` // point mode: the click, in page coordinates
+	Y        *int   `json:"y,omitempty"`
+	// The view the person was looking at, so the server can render the page
+	// itself and crop around the click. The server clamps them.
+	Query string  `json:"query,omitempty"` // location.search, with its "?"
+	VW    int     `json:"vw,omitempty"`    // viewport width and height, CSS pixels
+	VH    int     `json:"vh,omitempty"`
+	SX    int     `json:"sx,omitempty"` // scroll offset: the click in the viewport is (x-sx, y-sy)
+	SY    int     `json:"sy,omitempty"`
+	DPR   float64 `json:"dpr,omitempty"` // devicePixelRatio
+}
+
+// Upload is one file from POST /requests: a part named "attachments"
+// (repeated, Kind upload) or "crop" (at most one, Kind crop). Limits:
+// png, jpeg, pdf, svg, txt, csv; 20 MB each; at most 10.
+type Upload struct {
+	Name string
+	Mime string
+	Kind store.AttachmentKind
+	Body io.Reader
+}
+
+// CreateInput is a parsed POST /requests (multipart: text, where, attachments, crop, personal).
+type CreateInput struct {
+	Text        string
+	Where       WhereInput
+	Attachments []Upload
+	// Refs come from a service only (the service API's "refs" part); a
+	// person's create with refs is refused.
+	Refs []store.Ref
+	// Personal is the "personal" part, a person's "only my runner". A service's create with it is refused.
+	Personal bool
+	// Unit is the unit an agent names: it has no page whose listener would
+	// say. It must be running. A create from anyone else with it is refused.
+	Unit string
+}
+
+// CreateResponse is the 201 body of POST /requests and POST /requests/{id}/revert.
+type CreateResponse struct {
+	ID string `json:"id"`
+	// Already is set when nothing was filed: an agent filed the same words a
+	// moment ago, and this is the state that request, ID, is in now.
+	Already store.State `json:"-"`
+}
+
+// ListQuery is GET /requests?cursor=&limit=.
+type ListQuery struct {
+	Cursor string
+	Limit  int
+}
+
+// Summary is one row of the requests panel.
+type Summary struct {
+	ID         string      `json:"id"`
+	Title      string      `json:"title"`
+	State      store.State `json:"state"`
+	Round      int         `json:"round"`
+	CostUSD    float64     `json:"cost_usd"`
+	By         string      `json:"by"`
+	Via        string      `json:"via,omitempty"` // store.Request.Via
+	CreatedAt  time.Time   `json:"created_at"`
+	UpdatedAt  time.Time   `json:"updated_at"`
+	Unit       string      `json:"unit"`
+	FlagsCount int         `json:"flags_count"`
+	// Waiting is Detail's waiting.why; "" when the request isn't waiting
+	// for a runner.
+	Waiting string `json:"waiting,omitempty"`
+	// PickedBy is who picked it up (store.Request.PickedBy).
+	PickedBy string `json:"picked_by,omitempty"`
+	// RemoteWait is the wait on the remote that holds main: StopCI or
+	// StopPush; "" for none.
+	RemoteWait string `json:"remote_wait,omitempty"`
+}
+
+// ListResponse is GET /requests. NextCursor is empty on the last page.
+type ListResponse struct {
+	Requests   []Summary `json:"requests"`
+	NextCursor string    `json:"next_cursor,omitempty"`
+}
+
+// Detail is GET /requests/{id}, and the answer to every POST on a request.
+// Commit, Tree and TimedOut are the latest round's: the values the card
+// renders and sends back on approve.
+type Detail struct {
+	store.Request
+	// Lease shadows the request's own: the runner's name, the round and
+	// the times, never the ids.
+	Lease    *LeaseView          `json:"lease,omitempty"`
+	Round    int                 `json:"round"` // the latest round's N, 0 before the first
+	Commit   string              `json:"commit,omitempty"`
+	Tree     string              `json:"tree,omitempty"`
+	TimedOut bool                `json:"timed_out"`
+	CostUSD  float64             `json:"cost_usd"` // all rounds
+	Diff     Diff                `json:"diff"`
+	Twins    []contract.TwinLink `json:"twins"`
+	// Waiting is why a queued request has no runner to take it. Absent
+	// when it isn't queued, and when one that may take it is connected:
+	// then it is only in the queue.
+	Waiting *Waiting `json:"waiting,omitempty"`
+	// Can is what the person reading may do with it now, of the Can*
+	// below: a page can't tell who reads it. It is only for what to offer;
+	// the call itself checks again. Empty for an agent.
+	Can []string `json:"can,omitempty"`
+}
+
+// Detail.Can.
+const (
+	CanPickup   = "pickup"    // POST /requests/{id}/pickup
+	CanDrop     = "drop"      // POST /requests/{id}/drop
+	CanStopCI   = "stop-ci"   // POST /requests/{id}/stop, phase StopCI
+	CanStopPush = "stop-push" // the same, phase StopPush
+)
+
+// Waiting.Why.
+const (
+	WaitLabelsFile = "labels_file" // runner-labels.yaml on main is broken: no round is leased
+	WaitLabels     = "labels"      // no runner that may take it has the labels it needs, or the ones connected lack them
+	WaitYourRunner = "your_runner" // only its owner's personal runners may take it, and none is connected
+	WaitBlocked    = "blocked"     // every connected runner that could take it is blocked
+	WaitRunner     = "runner"      // no runner that could take it is connected
+)
+
+// Waiting is what a queued request waits for. Text is Cuttle's, one line,
+// for the person reading: "waiting for your runner" is "waiting for bob's
+// runner" to anyone but bob.
+type Waiting struct {
+	Why  string `json:"why"`
+	Text string `json:"text"`
+	// Needs are the labels its next round needs, and Missing those of
+	// them on no runner that may take it, or, when one that has them all
+	// is off, on none that is connected.
+	Needs   []string `json:"needs,omitempty"`
+	Missing []string `json:"missing,omitempty"`
+	// Owner is whose runner it waits for: who picked it up, or who filed
+	// it as personal.
+	Owner string `json:"owner,omitempty"`
+}
+
+// Change is how a file changed.
+type Change string
+
+const (
+	Added    Change = "added"
+	Modified Change = "modified"
+	Deleted  Change = "deleted"
+)
+
+// FileDiff is one changed file, base..commit of the latest round.
+type FileDiff struct {
+	Path    string `json:"path"` // from the system repo's root
+	Change  Change `json:"change"`
+	Unified string `json:"unified"`          // unified diff text; "" for a binary file
+	Binary  bool   `json:"binary,omitempty"` // optional: present and true only for a binary file
+	// Diagram is true for an .ld, .fbd or .sfc file: its models are one
+	// GET /requests/{id}/diagram?path= away, read when the card shows the file.
+	Diagram bool `json:"diagram,omitempty"`
+}
+
+// NotDrawnUnit is a unit of a diagram file that has no body of the file's
+// language (naut diagram model, notDrawn): the diagram is not the whole file.
+type NotDrawnUnit struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"` // PROGRAM, FUNCTION_BLOCK or FUNCTION
+	Line int    `json:"line"`
+}
+
+// DiagramSide is one commit's side of a diagram diff. Model is naut's own
+// model JSON for the file (schema 1), unchanged and never interpreted here:
+// a viewer builds its page from the parsed data only. A file missing at that
+// commit is Missing, with the blank model naut gives for empty input. Fallback
+// is the plain reason there is no model, and the card then shows the text
+// diff; it is never an error and never blocks the request.
+type DiagramSide struct {
+	Model    json.RawMessage `json:"model,omitempty"`
+	Missing  bool            `json:"missing,omitempty"`
+	NotDrawn []NotDrawnUnit  `json:"notDrawn,omitempty"`
+	Fallback string          `json:"fallback,omitempty"`
+}
+
+// DiagramResponse is GET /requests/{id}/diagram?path=<file>: the models of
+// one changed .ld, .fbd or .sfc file at the request's base and at its tip.
+// The path is one that FileDiff.Diagram marks.
+type DiagramResponse struct {
+	Path string `json:"path"`
+	// Round and Commit say which round's tip the head model was made from: the
+	// same as the card's round and commit, so a client can drop a response
+	// that is not for the change it shows now.
+	Round  int         `json:"round"`
+	Commit string      `json:"commit"`
+	Lang   string      `json:"lang,omitempty"` // ld, fbd or sfc; absent when no side has a model
+	Base   DiagramSide `json:"base"`
+	Head   DiagramSide `json:"head"`
+}
+
+// LogicDiagramResponse is GET /logic/diagram?unit=&task=: the drawable model
+// of the program a unit's task runs, for "Show logic". Commit is the commit
+// the unit runs now (read once for the whole answer). Path is the program
+// file of that task at that commit, found from the commit's own
+// nautilus.yaml. SourceSHA256 and SourceBytes are the hash and length of the
+// text the controller runs for the task (naut compose: libraries, then the
+// file), the text GET /api/program shows as "source": a viewer draws the
+// diagram only when the hash of the source it got is this one. Diagram holds
+// the model or the plain reason there is none; it is never an error.
+type LogicDiagramResponse struct {
+	Unit         string      `json:"unit"`
+	Task         string      `json:"task"`
+	Commit       string      `json:"commit"`
+	Path         string      `json:"path,omitempty"`
+	Lang         string      `json:"lang,omitempty"` // ld, fbd or sfc
+	SourceSHA256 string      `json:"source_sha256,omitempty"`
+	SourceBytes  int         `json:"source_bytes,omitempty"`
+	Diagram      DiagramSide `json:"diagram"`
+}
+
+// Diff is the change grouped by kind.
+type Diff struct {
+	Screens []FileDiff `json:"screens"`
+	Logic   []FileDiff `json:"logic"`
+	Tests   []FileDiff `json:"tests"`
+	Config  []FileDiff `json:"config"`
+	System  []FileDiff `json:"system"`
+}
+
+// QA is one answer in POST /requests/{id}/answer.
+type QA struct {
+	Q string `json:"q"`
+	A string `json:"a"`
+}
+
+// AnswerBody is POST /requests/{id}/answer.
+type AnswerBody struct {
+	Answers []QA `json:"answers"`
+}
+
+// PickupBody is POST /requests/{id}/pickup: the request as the picker
+// states it, in their own words. It is what their runner works from.
+type PickupBody struct {
+	Text string `json:"text"`
+}
+
+// CommentBody is POST /requests/{id}/comment.
+type CommentBody struct {
+	Text string `json:"text"`
+}
+
+// RoundRef names a round and the commit and tree the card rendered.
+type RoundRef struct {
+	Round  int    `json:"round"`
+	Commit string `json:"commit"`
+	Tree   string `json:"tree"`
+}
+
+// ApproveBody is POST /requests/{id}/approve: the round, commit and tree
+// the reviewer saw. If they aren't the current round's, the answer is 409
+// stale_round with the current ones.
+type ApproveBody = RoundRef
+
+// RejectBody is POST /requests/{id}/reject.
+type RejectBody struct {
+	Reason string `json:"reason"`
+}
+
+// StopBody is POST /requests/{id}/stop. Phase names the wait the person
+// saw and meant: StopCI (approved, waiting for CI) or StopPush (merged, its
+// push of main pending). A request that has moved on is wrong_state and
+// nothing changes.
+type StopBody struct {
+	Phase string `json:"phase"`
+}
+
+const (
+	StopCI   = "ci"
+	StopPush = "push"
+)
+
+// UnitStatus is one unit in GET /instance.
+type UnitStatus struct {
+	Unit   string `json:"unit"`
+	Commit string `json:"commit"` // "" for a unit that isn't running
+	// Tree is the git tree id of units/<unit> at Commit: it moves only
+	// when the unit's own files do, while Commit moves with every merge.
+	// "" when Commit is.
+	Tree      string              `json:"tree"`
+	Healthy   bool                `json:"healthy"`
+	Port      int                 `json:"port"`
+	URL       string              `json:"url"`
+	LastApply *contract.UnitApply `json:"last_apply,omitempty"`
+}
+
+// InstanceStatus is GET /instance, and the payload of the "instance" event.
+type InstanceStatus struct {
+	Instance string       `json:"instance"`
+	Units    []UnitStatus `json:"units"`
+	// Stub is true while the builder is a development stand-in.
+	Stub bool `json:"stub,omitempty"`
+	// Runners are the runners Cuttle has heard from since it started, for "waiting for a runner". Everything in one but name, auth
+	// and blocked is runner says.
+	Runners []RunnerStatus `json:"runners"`
+}
+
+// RunnerStatus is one runner in GET /instance.
+type RunnerStatus struct {
+	Name    string    `json:"name"` // the token's
+	Auth    string    `json:"auth"` // the token's: api-key or subscription
+	Agent   string    `json:"agent"`
+	Model   string    `json:"model"`
+	Version string    `json:"version"`
+	SeenAt  time.Time `json:"seen_at"` // its last take or heartbeat
+	// Polling: it called take in the last 60 s.
+	Polling bool `json:"polling"`
+	// Blocked is Cuttle's reason for not leasing to it: a version
+	// mismatch, or its day's budget used up.
+	Blocked string            `json:"blocked,omitempty"`
+	Lease   *RunnerLease      `json:"lease,omitempty"`
+	Budget  *runnerapi.Budget `json:"budget,omitempty"` // API-key mode: its day
+}
+
+// RunnerLease is the request and round a runner holds now.
+type RunnerLease struct {
+	Request string `json:"request"`
+	Round   int    `json:"round"`
+}
+
+// Intake is what the service API (/_cuttle/service/v1/)
+// calls, after authz.Check with the service listener. It holds no
+// decision: a service may file a request and read its own requests and the
+// instance, never approve, reject, comment, answer or revert. A request
+// another caller filed is not_found, as a missing id is.
+type Intake interface {
+	// Create files a request for c.Service, with at least one ref.
+	Create(ctx context.Context, c Caller, in CreateInput) (CreateResponse, error)
+	// Request is GET /requests/{id}: the narrow view.
+	Request(ctx context.Context, c Caller, id string) (RequestStatus, error)
+	// Lifecycle is GET /requests/{id}/events: lifecycle events only.
+	Lifecycle(ctx context.Context, c Caller, id string) (LifecycleResponse, error)
+	// InstanceV1 is GET /instance: cuttle.instance/v1, with only c's own
+	// requests.
+	InstanceV1(ctx context.Context, c Caller) (InstanceV1, error)
+}
+
+// RequestStatus is a service's view of its request: no text, diff, agent
+// output, attachment URL or person's words.
+type RequestStatus struct {
+	ID          string      `json:"id"`
+	State       store.State `json:"state"`
+	Refs        []store.Ref `json:"refs"`
+	MergeCommit string      `json:"merge_commit,omitempty"`
+	Apply       *ApplyView  `json:"apply,omitempty"`
+}
+
+// ApplyView is the reconciler's result without its error text.
+type ApplyView struct {
+	Commit string          `json:"commit"`
+	OK     bool            `json:"ok"`
+	Units  []UnitApplyView `json:"units"`
+}
+
+// UnitApplyView is one unit of ApplyView.
+type UnitApplyView struct {
+	Unit       string          `json:"unit"`
+	Action     contract.Action `json:"action"`
+	OK         bool            `json:"ok"`
+	Commit     string          `json:"commit"`
+	RolledBack bool            `json:"rolled_back"`
+}
+
+// Lifecycle event kinds.
+const (
+	LifeCreated  = "created"  // at: created_at
+	LifeRound    = "round"    // a round started: round, round_kind
+	LifeGate     = "gate"     // one gate step's result: round, unit, step, ok
+	LifeApproved = "approved" // at, round, by: the approver
+	LifeRejected = "rejected" // at, round (the reason is a person's text: left out)
+	LifeMerged   = "merged"   // commit: main's commit that holds the change
+	LifeApplied  = "applied"  // commit, ok
+)
+
+// LifecycleEvent is one step of a request's life, as a service sees it:
+// Cuttle's own facts, never agent text or a person's words (beyond the
+// approver's name).
+type LifecycleEvent struct {
+	Kind      string             `json:"kind"`
+	At        *time.Time         `json:"at,omitempty"`
+	Round     int                `json:"round,omitempty"`
+	RoundKind store.RoundKind    `json:"round_kind,omitempty"`
+	Unit      string             `json:"unit,omitempty"`
+	Step      store.GateStepName `json:"step,omitempty"`
+	OK        *bool              `json:"ok,omitempty"`
+	By        string             `json:"by,omitempty"`
+	Commit    string             `json:"commit,omitempty"`
+}
+
+// LifecycleResponse is a service's GET /requests/{id}/events.
+type LifecycleResponse struct {
+	ID     string           `json:"id"`
+	State  store.State      `json:"state"`
+	Events []LifecycleEvent `json:"events"`
+}
+
+// SchemaInstanceV1 names the instance document reef reads.
+const SchemaInstanceV1 = "cuttle.instance/v1"
+
+// InstanceV1 is cuttle.instance/v1: `cuttle status --json`, and the
+// service API's GET /instance.
+type InstanceV1 struct {
+	Schema   string      `json:"schema"`
+	Instance string      `json:"instance"`
+	Units    []UnitV1    `json:"units"`
+	Requests []RequestV1 `json:"requests"`
+}
+
+// Values of UnitV1.ApplyResult and UnitV1.Health. "ok" is the only pass;
+// a reader treats every other value as not ok.
+const (
+	OK              = "ok"
+	ApplyFailed     = "failed"      // the last apply failed, and the unit didn't roll back
+	ApplyRolledBack = "rolled-back" // the last apply failed and the unit went back
+	ApplyNone       = "none"        // no apply since serve started
+	HealthDown      = "unhealthy"   // running, its health check fails
+	HealthStopped   = "stopped"     // not running
+)
+
+// UnitV1 is one unit of cuttle.instance/v1.
+type UnitV1 struct {
+	Unit        string     `json:"unit"`
+	Commit      string     `json:"commit"`
+	Tree        string     `json:"tree"`
+	AppliedAt   *time.Time `json:"applied_at"`
+	ApplyResult string     `json:"apply_result"`
+	Health      string     `json:"health"`
+}
+
+// RequestV1 is one request of cuttle.instance/v1.
+type RequestV1 struct {
+	ID          string      `json:"id"`
+	State       store.State `json:"state"`
+	Refs        []store.Ref `json:"refs"`
+	MergeCommit string      `json:"merge_commit"`
+}
+
+// LeaseView is what the card shows of a request's lease: the runner's
+// name, the round and the times, never the lease id, the token id or the
+// process.
+type LeaseView struct {
+	Runner         string     `json:"runner"`
+	Round          int        `json:"round"`
+	TakenAt        time.Time  `json:"taken_at"`
+	ExpiresAt      time.Time  `json:"expires_at"`
+	Deadline       *time.Time `json:"deadline,omitempty"` // none once the round's upload is in
+	ContextFetched *time.Time `json:"context_fetched,omitempty"`
+}
+
+// ViewOf is the card's view of a lease; nil for none.
+func ViewOf(l *store.Lease) *LeaseView {
+	if l == nil {
+		return nil
+	}
+	v := &LeaseView{Runner: l.Runner, Round: l.Round, TakenAt: l.TakenAt, ExpiresAt: l.ExpiresAt, ContextFetched: l.ContextFetched}
+	if !l.Deadline.IsZero() {
+		d := l.Deadline
+		v.Deadline = &d
+	}
+	return v
+}
+
+// SSE event names on GET /stream.
+const (
+	EventState    = "request.state"
+	EventAgent    = "request.event"
+	EventInstance = "instance"
+	// EventReset says the stream can't resume from the client's
+	// Last-Event-ID (another process's, or events since dropped): the
+	// client reloads what it shows. Its payload is {}.
+	EventReset = "reset"
+)
+
+// StateEvent is the payload of request.state.
+type StateEvent struct {
+	ID    string      `json:"id"`
+	State store.State `json:"state"`
+	Round int         `json:"round"`
+}
+
+// AgentEvent is the payload of request.event, and one entry of
+// GET /requests/{id}/events: one adapter.Event of a request's current
+// round, keys redacted.
+type AgentEvent struct {
+	ID   string    `json:"id"`
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind"`
+	Text string    `json:"text"`
+}
+
+// EventsResponse is GET /requests/{id}/events: the latest round's agent
+// events so far (the server keeps the last 1000), so a card opened or
+// reloaded mid-round isn't empty. New ones then come on /stream.
+type EventsResponse struct {
+	Round  int          `json:"round"`
+	Events []AgentEvent `json:"events"`
+}
+
+// StreamEvent is one SSE event. Seq is its "id:" line; a client
+// reconnecting with Last-Event-ID gets the events after it. Exactly one of
+// the payloads is set, matching Name. The HTTP layer adds a heartbeat
+// comment every 15 s.
+type StreamEvent struct {
+	Seq      string
+	Name     string
+	Unit     string // request.state: the request's unit, for Visible; never sent
+	State    *StateEvent
+	Agent    *AgentEvent
+	Instance *InstanceStatus
+}
+
+// Data is the event's JSON payload.
+func (e StreamEvent) Data() any {
+	switch e.Name {
+	case EventState:
+		return e.State
+	case EventAgent:
+		return e.Agent
+	case EventInstance:
+		return e.Instance
+	case EventReset:
+		return struct{}{}
+	}
+	return nil
+}
+
+// Visible reports whether a stream event may go to the caller. A unit page
+// gets request.state of its own unit's requests only, as List lists them:
+// no agent text (request.event), no instance status, no other unit's
+// requests. A reset carries nothing, so a unit page that names its unit
+// gets it too, and reloads. The front gets everything. Subscribe filters
+// with it.
+func Visible(c Caller, e StreamEvent) bool {
+	switch c.From {
+	case authz.Front:
+		return true
+	case authz.Unit:
+		if c.Unit == "" {
+			return false
+		}
+		return e.Name == EventReset || e.Name == EventState && e.Unit == c.Unit
+	}
+	return false
+}
+
+// Service is what the HTTP layer calls, after authz.Check. Its methods
+// return *Error for the failures the client should see.
+type Service interface {
+	Create(ctx context.Context, c Caller, in CreateInput) (CreateResponse, error)
+	List(ctx context.Context, c Caller, q ListQuery) (ListResponse, error)
+	Get(ctx context.Context, c Caller, id string) (Detail, error)
+	Answer(ctx context.Context, c Caller, id string, b AnswerBody) (Detail, error)
+	Comment(ctx context.Context, c Caller, id string, b CommentBody) (Detail, error)
+	// Approve is one compare-and-set, store.Transition(id, Approved,
+	// store.Approval(...)): wrong_state if the request isn't in review or
+	// its latest round has no commit, tree or gate result; then
+	// stale_round (with the current round) if b isn't the latest round.
+	// wrong_state wins over stale_round. A double click or a comment
+	// landing mid-approve gets one of the two; it can't approve unseen.
+	Approve(ctx context.Context, c Caller, id string, b ApproveBody) (Detail, error)
+	Reject(ctx context.Context, c Caller, id string, b RejectBody) (Detail, error)
+	// Stop is a person ending a wait on the remote (CI/CD mode): an
+	// approved request waiting for CI goes back to review, and a merged one
+	// whose push of main keeps failing ends as apply-failed. wrong_state
+	// for any other request. Same rights as a decision: the front, a
+	// person.
+	Stop(ctx context.Context, c Caller, id string, b StopBody) (Detail, error)
+	Revert(ctx context.Context, c Caller, id string) (CreateResponse, error)
+	// Pickup takes on someone else's queued request as the caller's own
+	//; Drop gives it back.
+	Pickup(ctx context.Context, c Caller, id string, b PickupBody) (Detail, error)
+	Drop(ctx context.Context, c Caller, id string) (Detail, error)
+	// Share opens the caller's own personal request to every runner that
+	// may take it, for good.
+	Share(ctx context.Context, c Caller, id string) (Detail, error)
+	Instance(ctx context.Context, c Caller) (InstanceStatus, error)
+	// Events is GET /requests/{id}/events.
+	Events(ctx context.Context, c Caller, id string) (EventsResponse, error)
+	// Diagram is GET /requests/{id}/diagram?path=: the models of one file
+	// that is in the request's diff, base and tip. not_found for any other
+	// path.
+	Diagram(ctx context.Context, c Caller, id, path string) (DiagramResponse, error)
+	// LogicDiagram is GET /logic/diagram?unit=&task=: the model of the program
+	// a running unit's task runs. From a unit's page the unit is that page's own
+	// (a unit named by the caller must be the same); from the front it is the
+	// unit given. A unit or task that does not exist, or does not run, is
+	// not_found.
+	LogicDiagram(ctx context.Context, c Caller, unit, task string) (LogicDiagramResponse, error)
+	// Subscribe streams events until ctx ends, only those Visible to c.
+	// lastEventID is the Last-Event-ID header, "" for none.
+	Subscribe(ctx context.Context, c Caller, lastEventID string) (<-chan StreamEvent, error)
+	// Attachment serves a file on the cookieless path, which carries no
+	// session, so the path's token is the only right to read it. The token
+	// is at least 128 random bits, made when the file is stored, and
+	// compared in constant time; a wrong one is not_found. The caller adds
+	// Content-Disposition: attachment and X-Content-Type-Options: nosniff.
+	Attachment(ctx context.Context, requestID, attachmentID, token string) (store.Attachment, io.ReadCloser, error)
+}
+
+// UnitsV1 is the units of cuttle.instance/v1, from GET /instance's.
+// apply_result and health pass only as "ok".
+func UnitsV1(units []UnitStatus) []UnitV1 {
+	out := make([]UnitV1, 0, len(units))
+	for _, u := range units {
+		v := UnitV1{Unit: u.Unit, Commit: u.Commit, Tree: u.Tree, ApplyResult: ApplyNone}
+		switch {
+		case u.Commit == "":
+			v.Health, v.Tree = HealthStopped, ""
+		case u.Healthy:
+			v.Health = OK
+		default:
+			v.Health = HealthDown
+		}
+		if a := u.LastApply; a != nil {
+			at := a.At.UTC()
+			v.AppliedAt = &at
+			switch {
+			case a.OK:
+				v.ApplyResult = OK
+			case a.RolledBack:
+				v.ApplyResult = ApplyRolledBack
+			default:
+				v.ApplyResult = ApplyFailed
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}

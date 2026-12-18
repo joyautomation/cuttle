@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { blocks, clean } from './safe';
+
+describe('blocks', () => {
+	it('keeps links, images and html as literal text', () => {
+		const b = blocks('See [x](http://evil) ![i](http://evil/a.png) <img src=x onerror=1>');
+		expect(b).toEqual([{ t: 'p', text: 'See [x](http://evil) ![i](http://evil/a.png) <img src=x onerror=1>' }]);
+	});
+	it('splits headings, items and fences', () => {
+		const b = blocks('## Summary\nDid it.\n\n- one\n- two\n```\nIF a THEN\n```\n');
+		expect(b.map((x) => x.t)).toEqual(['h', 'p', 'li', 'li', 'code']);
+		expect(b[4]).toEqual({ t: 'code', text: 'IF a THEN' });
+	});
+	it('strips control characters', () => {
+		expect(blocks('a\u001b[31mb')[0]).toEqual({ t: 'p', text: 'ab' });
+	});
+	it('strips bidi overrides', () => {
+		expect(blocks('a\u202eb\u2066c')[0]).toEqual({ t: 'p', text: 'abc' });
+	});
+});
+
+describe('clean', () => {
+	it('strips ANSI, controls and bidi overrides, and tolerates null', () => {
+		expect(clean('a\u001b[31mb\u202ec\u2066d\u0007e')).toBe('abcde');
+		expect(clean('evil\u202Efdp.exe')).toBe('evilfdp.exe');
+		expect(clean(undefined)).toBe('');
+		expect(clean('plain\ttext\n')).toBe('plain\ttext\n');
+	});
+});
+
+import { inline, friendly } from './safe';
+const text = (s: string) => inline(s).map((x) => x.text).join('');
+describe('inline', () => {
+	it('splits bold, italic and code, never HTML', () => {
+		expect(inline('a **b** `c` *d* <b>x</b>')).toEqual([
+			{ t: 'text', text: 'a ' }, { t: 'b', text: 'b' }, { t: 'text', text: ' ' }, { t: 'code', text: 'c' }, { t: 'text', text: ' ' }, { t: 'i', text: 'd' }, { t: 'text', text: ' <b>x</b>' }]);
+	});
+	it('hides a leading workspace root, nothing mid-path', () => {
+		expect(friendly('see /work/QUESTIONS.md and /work/units/a.ld')).toBe('see the questions below and units/a.ld');
+		expect(friendly('/etc/work/passwd')).toBe('/etc/work/passwd');
+		expect(friendly('a/work/b and docs/QUESTIONS.md and /work/../etc')).toBe('a/work/b and docs/QUESTIONS.md and /work/../etc');
+		expect(text('x`a`/work/b')).toBe('xa/work/b');
+	});
+	it('leaves code spans exactly as written', () => {
+		expect(inline('`/work/units/a.ld` and `*x*`')).toEqual([{ t: 'code', text: '/work/units/a.ld' }, { t: 'text', text: ' and ' }, { t: 'code', text: '*x*' }]);
+	});
+	it('leaves arithmetic and globs alone', () => {
+		expect(inline('2*3*4 and tag*foo*bar')).toEqual([{ t: 'text', text: '2*3*4 and tag*foo*bar' }]);
+		expect(inline('*x* and **y**').map((x) => x.t)).toEqual(['i', 'text', 'b']);
+	});
+	it('keeps scripts and links as plain text', () => {
+		expect(text('<script>alert(1)</script> [go](javascript:alert(1)) ![i](x)')).toBe('<script>alert(1)</script> [go](javascript:alert(1)) ![i](x)');
+	});
+});

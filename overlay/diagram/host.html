@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diagram</title>
+<link rel="stylesheet" href="fbd-flow.css" crossorigin="anonymous">
+<style>html,body{margin:0;height:100%}#app{height:100vh}
+/* The viewer's "exit diff" posts a message that host.js drops: it does nothing here, so it is not shown. */
+button[title^="Leave the diff"]{display:none!important}
+/* Show logic (host.js adds the class): the picture is of a running unit and cannot be edited here,
+   so the diff legend and the Logix "read-only" pill (it names an export) are not shown. */
+.cuttle-ro .legend,.cuttle-ro .ropill{display:none!important}
+/* Also hidden there: the "?" help (it lists editing gestures and writes to the running controller:
+   Toggle Bit, Force, Set Live Value) and the lock that offers to make the picture draggable. */
+.cuttle-ro .nx-help,.cuttle-ro [class*="controls-interactive"],.cuttle-ro [aria-label="Toggle Interactivity"]{display:none!important}/* On a phone the FBD mini-map covers a third of the picture. */
+@media (max-width:600px){.cuttle-ro .svelte-flow__minimap{display:none!important}}</style>
+<div id="app"></div>
+<script src="host.js"></script>
+<script src="fbd-flow.js" crossorigin="anonymous"></script>

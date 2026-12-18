@@ -1,0 +1,28 @@
+name: multi
+server:
+  addr: "localhost:8080"
+  online-edits: true
+tasks:
+  - program: m.st
+    scan: 100ms
+  - program: lad.ld
+    scan: 100ms
+  - name: fb
+    program: blocks.fbd
+    scan: 100ms
+  - program: step.sfc
+    scan: 100ms
+  - program: programs/sub.ld
+    scan: 100ms
+  - name: subfb
+    program: programs/subfb.fbd
+    scan: 100ms
+  - program: programs/substep.sfc
+    scan: 100ms
+tags:
+  - { name: Sensor,   role: input,    type: REAL, init: 0.0 }
+  - { name: Setpoint, role: setpoint, type: REAL, init: 50.0 }
+  - { name: Actuator, role: output,   type: REAL }
+  - { name: Alarm,    role: output,   type: BOOL }
+driver:
+  type: memory

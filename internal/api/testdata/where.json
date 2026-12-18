@@ -1,0 +1,1 @@
+{"instance": "dev-1", "unit": "lift-station", "page": "/pumps", "element": "pump-2", "file": "hmi/src/routes/pumps/+page.svelte", "x": 412, "y": 188, "query": "?tab=2", "vw": 1280, "vh": 800, "sx": 16, "sy": 120, "dpr": 2}

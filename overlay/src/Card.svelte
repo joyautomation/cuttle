@@ -1,0 +1,356 @@
+<script lang="ts">
+	import Icon from './Icon.svelte';
+	import { untrack } from 'svelte';
+	import { ApiError, type Client } from './api';
+	import { titleCut, byVia, canApprove, canRevert, clip, diffLines, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screensNotChecked, sortFlags, STOPS } from './card';
+	import { clean } from './safe';
+	import { newDraft, type Draft } from './drafts.svelte';
+	import Asked from './Asked.svelte';
+	import Prose from './Prose.svelte';
+	import DiagramView from './DiagramView.svelte';
+	import type { AgentEvent, Detail, FileDiff } from './types';
+
+	// Front origin only. The server refuses every action below from anywhere else.
+	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
+	let { client, id, tick = '', live = [], draft: given }: { client: Client; id: string; tick?: string; live?: AgentEvent[]; draft?: Draft } = $props();
+	const own = newDraft();
+	const draft = $derived(given ?? own);
+
+	let d = $state<Detail | null>(null);
+	let msg = $state('');
+	let busy = $state(false);
+
+	let seq = 0;
+	let notice = $state('');
+	let settling = $state(false);
+	async function load() {
+		const mine = ++seq;
+		try {
+			const r = await client.get(id);
+			if (mine !== seq) return; // a newer load is under way; never let an older answer show
+			if (draft.round && r.round !== draft.round) {
+				notice = `Updated to round ${r.round}. Look it over before approving.`;
+				settling = true;
+				setTimeout(() => (settling = false), 1000);
+			}
+			draft.round = r.round;
+			d = r;
+		} catch (e) { if (mine === seq) msg = e instanceof ApiError ? clean(e.message) : 'Cannot reach Cuttle'; }
+	}
+	let fetched = $state<AgentEvent[]>([]);
+	async function loadEvents() {
+		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
+	}
+	$effect(() => { void id; void tick; load(); loadEvents(); });
+
+	// What a queued request waits for, and what the remote says, change without a new state or
+	// round, so nothing on the stream tells of it: read them again every 20 s while they show.
+	// The rest of the card stays as it is, down to a half typed text.
+	async function refresh() {
+		if (!d || busy) return;
+		const mark = seq;
+		let r: Detail;
+		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
+		if (mark !== seq || busy || !d) return; // a load or an action got there first
+		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can;
+	}
+	const watching = $derived(d?.state === 'queued' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	$effect(() => {
+		if (!watching) return;
+		const t = setInterval(refresh, 20_000);
+		return () => clearInterval(t);
+	});
+	const runnerLine = $derived(d ? runnerText(d) : undefined);
+	const remoteLine = $derived(d ? remoteText(d) : undefined);
+	const stop = $derived(STOPS.find((s) => d?.can?.includes(s.can)));
+	const events = $derived(mergeEvents(fetched, live));
+
+	async function act(f: () => Promise<Detail | { id: string }>) {
+		busy = true; msg = '';
+		try {
+			const r = await f();
+			if ('state' in r) d = r;
+		} catch (e) {
+			if (e instanceof ApiError && (e.body.code === 'stale_round' || e.body.code === 'wrong_state')) {
+				msg = e.body.code === 'stale_round' ? 'A newer round arrived. Review it before approving.' : clean(e.message);
+				await load();
+			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
+		} finally { busy = false; }
+	}
+
+	// A diagram file's code change stays open until its diagram is drawn and shows the whole change; only then
+	// does it fold, and only when it is out of the reader's sight (below the screen), so nothing moves under a
+	// finger. What the reader opened or folded is kept for that file, round and commit: a new round starts over.
+	let folded = $state<Record<string, boolean>>({});
+	let chosen = $state<Record<string, boolean>>({});
+	const codeEl: Record<string, HTMLElement | undefined> = {};
+	const key = (f: FileDiff) => `${f.path}\n${d?.round}\n${d?.commit ?? ''}`;
+	// What the card itself would show: a diagram file's code change is open until its diagram folded it; others are folded.
+	const autoOpen = (f: FileDiff) => (f.diagram ? !folded[key(f)] : false);
+	const isOpen = (f: FileDiff) => chosen[key(f)] ?? autoOpen(f);
+	function covered(f: FileDiff, c: boolean | undefined) {
+		const k = key(f);
+		if (c !== true) { folded[k] = false; return; }
+		const el = codeEl[k];
+		if (el && el.getBoundingClientRect().top > window.innerHeight) folded[k] = true;
+	}
+	const byDiagram = (fs: FileDiff[]) => [...fs.filter((f) => f.diagram), ...fs.filter((f) => !f.diagram)];
+
+	// The server cuts a title at 80 characters; say so, so it does not end mid-sentence without a sign.
+	const cut = $derived(d ? titleCut(d.title, d.text) : false);
+	const PROPOSAL = 'Use your proposal.';
+	const useProposals = () => { draft.answers = questions.map((_, i) => draft.answers[i]?.trim() ? draft.answers[i] : PROPOSAL); return act(() => client.answer(d!.id, questions.map((q, i) => ({ q, a: draft.answers[i] })))); };
+
+	const round = $derived(d ? latestRound(d) : undefined);
+	const gate = $derived(d ? canApprove(d) : { ok: false });
+	const reqs = $derived(round ? gateByReq(round.gate) : []);
+	const unseen = $derived(screensNotChecked(round));
+	const questions = $derived(d?.state === 'questions' ? (round?.questions ?? []) : []);
+	// Reset typed answers only when the questions themselves change, not on every reload.
+	const qkey = $derived(`${d?.round ?? 0}\n${questions.join('\n')}`);
+	$effect(() => { void qkey; if (!untrack(() => d) || untrack(() => draft.qkey) === qkey) return; draft.qkey = qkey; draft.answers = untrack(() => questions).map(() => ''); });
+
+	async function revert() {
+		if (!d) return;
+		busy = true; msg = '';
+		try { const r = await client.revert(d.id); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
+		catch (e) { msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle'; }
+		finally { busy = false; }
+	}
+	// A panel the reader taps open fades its content in; one the card opens by itself (a failed check, a change the diagram
+	// does not show) is there at once, at full strength.
+	function tapped(e: MouseEvent) {
+		const sum = (e.target as Element).closest?.('summary');
+		if (sum?.parentElement instanceof HTMLDetailsElement) sum.parentElement.classList.add('tapped');
+	}
+	const approve = () => d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '' }));
+</script>
+
+{#snippet code(f: FileDiff, label: string)}
+	<details class="code" open={isOpen(f)} ontoggle={(e) => { const o = e.currentTarget.open; if (o !== autoOpen(f)) chosen[key(f)] = o; }} bind:this={codeEl[key(f)]}>
+		<summary><Icon name="chevron-right" size={18} />{label}</summary>
+		<pre class="diff">{#each diffLines(f.unified) as l}<span class={l.t}>{l.text}
+</span>{/each}</pre>
+	</details>
+{/snippet}
+
+{#if !d}
+	{#if msg}<p class="err" role="alert">{msg}</p>{:else}<div class="spin" role="status" aria-label="Loading"></div>{/if}
+{:else}
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: delegation for the summaries inside; a key press on a summary is a click too -->
+<article class="card" class:fresh={settling} onclick={tapped}>
+	<h2>{clean(d.title)}{#if cut}…{/if}</h2>
+	<p class="meta">{clean(d.state)} · round {d.round} · ${d.cost_usd.toFixed(2)} · {clean(d.where.unit || d.where.page)}{d.timed_out ? ' · timed out' : ''}</p>
+	{#if msg}<p class="err" role="alert">{msg}</p>{/if}
+	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
+	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
+	{#if d.refs?.length}
+		<p class="refs" aria-label="Filed for">Filed by {clean(d.service || d.by)} for {#each d.refs as r, i}{i ? ', ' : ''}<code>{clean(r.kind)}:{clean(r.id)}</code>{/each}</p>
+	{:else if d.via}
+		<p class="refs" aria-label="Filed by">Filed by {byVia(d.by, d.via)}</p>
+	{/if}
+
+	<!-- What was asked comes first. A picked-up request is worked from the picker's words alone, so both show. -->
+	<Asked text={d.text} label="What was asked" startOpen={!!d.via} />
+	{#if d.pickup_text}<Asked text={d.pickup_text} label="What {clean(d.picked_by)} asked, picking it up" />{/if}
+
+	{#if round?.final}
+		<section aria-label="What the agent says">
+			<h3>Summary</h3><Prose text={round.final.summary} />
+			{#if round.final.assumptions.length}<h3>Assumptions</h3>{#each round.final.assumptions as a}<Prose text={'- ' + a} />{/each}{/if}
+			{#if round.final.overrides.length}<h3>Overrides</h3>{#each round.final.overrides as a}<Prose text={'- ' + a} />{/each}{/if}
+		</section>
+	{/if}
+
+	{#if d.flags.length}
+		<section aria-label="Flags">
+			{#each sortFlags(d.flags) as f}
+				<p class="flag {f.severity}"><b>{clean(f.kind)}</b> {clean(f.detail)}{#if f.kind === 'ci-failed' && d.remote?.url && safeHref(d.remote.url)}{' '}<a href={safeHref(d.remote.url)} target="_blank" rel="noopener">Open the check</a>{/if}{#if f.paths?.length}<br /><small>{f.paths.map(clean).join(', ')}</small>{/if}</p>
+			{/each}
+		</section>
+	{/if}
+
+	{#if questions.length}
+		<section aria-label="Questions">
+			<h3>Questions</h3>
+			{#each questions as q, i}
+				<label><Prose text={q} /><textarea rows="2" bind:value={draft.answers[i]}></textarea></label>
+			{/each}
+			<button class="primary" disabled={busy} onclick={useProposals}>Use all proposals</button>
+			<button disabled={busy || draft.answers.some((a) => !a.trim())} onclick={() => act(() => client.answer(d!.id, questions.map((q, i) => ({ q, a: draft.answers[i] }))))}>Send answers</button>
+		</section>
+	{/if}
+
+	{#each KINDS as k}
+		{#if d.diff[k].length}
+			<section aria-label="Diff: {k}">
+				<h3>{k}</h3>
+				{#each byDiagram(d.diff[k]) as f (f.path)}
+					{#if f.diagram}
+						<details class="file">
+							<summary><Icon name="chevron-right" size={18} />{clean(f.change)} {clean(f.path)}</summary>
+							<p class="what">{fileLine(k, f)}</p>
+							<DiagramView {client} {id} file={f} round={d.round} commit={d.commit ?? ''} auto oncover={(c) => covered(f, c)} />
+							{#if f.binary}<p class="meta">binary file</p>{/if}
+							{@render code(f, 'The code change')}
+						</details>
+					{:else}
+						<p class="what">{fileLine(k, f)}</p>
+						{@render code(f, 'Show the code change · ' + clean(f.path))}
+					{/if}
+				{/each}
+			</section>
+		{/if}
+	{/each}
+
+	{#if reqs.length}
+		<section aria-label="Checks">
+			<h3>Checks by requirement</h3>
+			{#each reqs as r}
+				<div class="req">
+					<b>{clean(r.req) || 'No requirement cited'}</b>
+					{#each r.results as x}<span class={x.blind ? 'notice' : x.ok ? 'ok' : 'bad'}><Icon name={x.blind ? 'exclamation-triangle' : x.ok ? 'check-circle' : 'x-circle'} size={16} /> {x.unit ? clean(x.unit) + ' ' : ''}{clean(x.step)}{x.blind ? ', but not the screens' : x.ok ? ': passed' : ': FAILED'}</span>{/each}
+					{#each r.diagnostics as g}<p class="diag {g.severity}">{clean(g.severity)}: {clean(g.message)}{g.file ? ` (${clean(g.file)}${g.line ? ':' + g.line : ''})` : ''}</p>{/each}
+				</div>
+			{/each}
+		</section>
+	{/if}
+
+	{#if d.picked_by}<p class="meta" aria-label="Picked up by">Picked up by {clean(d.picked_by)}. Only their own runner works it, and only they answer and comment.</p>{/if}
+
+	{#if remoteLine}
+		<section class="actions" aria-label="Remote">
+			<p class="notice">{remoteLine}{#if d.remote?.url && safeHref(d.remote.url)}{' '}<a href={safeHref(d.remote.url)} target="_blank" rel="noopener">Open the check</a>{/if}</p>
+			{#if stop}<button disabled={busy} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stop.label}</button><small>{stop.what}</small>{/if}
+		</section>
+	{/if}
+	{#if d.can?.includes('pickup')}
+		<section class="actions" aria-label="Pick up">
+			<label for="pick-{d.id}">To take this on yourself, say what you want done. Your runner gets only your words, not {clean(d.by)}'s text or files.</label>
+			<textarea id="pick-{d.id}" rows="3" placeholder="In your own words" bind:value={draft.mine}></textarea>
+			<button disabled={busy || !draft.mine.trim()} onclick={() => act(() => client.pickup(d!.id, draft.mine).then((r) => ((draft.mine = ''), r)))}>Pick up</button>
+		</section>
+	{/if}
+	{#if d.can?.includes('drop')}
+		<section class="actions" aria-label="Drop">
+			<button disabled={busy} onclick={() => act(() => client.drop(d!.id))}>Drop the pickup</button>
+			<small>It goes back to the shared queue as {clean(d.by)} wrote it.</small>
+		</section>
+	{/if}
+	{#if d.state === 'queued' && d.next_round}
+		<section aria-label="Queued"><p class="notice">{NEXT_ROUND[d.next_round] ?? 'Queued.'}</p>
+			{#if d.conflict}<pre class="diff">{clean(d.conflict)}</pre>{/if}
+		</section>
+	{/if}
+
+	{#if d.merge || d.apply}
+		<section aria-label="Result">
+			<h3>Result</h3>
+			{#if d.merge}<p>Merged into main as <code>{clean(d.merge).slice(0, 12)}</code>.</p>{/if}
+			{#if d.apply}
+				<p class={d.apply.ok ? 'ok' : 'bad'}>{d.apply.ok ? 'Applied to every unit.' : d.apply.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.'}</p>
+				{#each d.apply.units as u}
+					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(u.action)}: {u.ok ? 'ok' : 'failed'}{u.rolled_back ? ', rolled back to the previous commit' : ''}{u.error ? ` (${clean(u.error)})` : ''}</p>
+				{/each}
+				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
+				{#if !d.apply.ok}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
+			{/if}
+			{#if canRevert(d)}<button disabled={busy} onclick={revert}>Revert this change</button>{/if}
+		</section>
+	{/if}
+
+	{#if d.attachments.length}
+		<section aria-label="Attachments"><h3>Attachments</h3>
+			{#each d.attachments as a}
+				<!-- Served from a cookieless path as a download; never rendered inline. -->
+				<p>{#if safeFileUrl(a.url)}<a href={safeFileUrl(a.url)} download rel="noopener">{clean(a.name)}</a>{:else}{clean(a.name)} (no download){/if} <small>{clean(a.kind)} · {Math.ceil(a.size / 1024)} KB</small></p>
+			{/each}
+		</section>
+	{/if}
+
+	{#if d.twins.length}
+		<section aria-label="Twins"><h3>Try it</h3>
+			{#each d.twins as t}{#if safeHref(t.url)}<a href={safeHref(t.url)} target="_blank" rel="noopener">Twin of {clean(t.unit)}</a>{' '}{/if}{/each}
+		</section>
+	{/if}
+
+	{#if d.comments.length || d.answers.length}
+		<section class="talk" aria-label="Conversation">
+			{#each d.answers as a}<p><small>round {a.round}{a.by ? ` · answered by ${byVia(a.by, a.via)}` : ''}</small> Q: {clean(a.q)}<br />A: {clean(a.a)}</p>{/each}
+			{#each d.comments as c}<p><small>round {c.round} · {byVia(c.by, c.via)}</small> {clean(c.text)}</p>{/each}
+		</section>
+	{/if}
+
+	{#if events.length}
+		<section aria-label="Activity"><h3>Activity</h3>
+			<ul class="log">{#each events.slice(-40) as e}<li><small>{clean(e.kind)}</small> {clip(clean(e.text))}</li>{/each}</ul>
+		</section>
+	{/if}
+
+	{#if runnerLine}<p class="notice" aria-label="Runner">{runnerLine}</p>{/if}
+	{#if d.interrupted}<p class="notice">{d.interrupted} {d.interrupted === 1 ? 'round was' : 'rounds were'} cut off; at 3 the request fails.</p>{/if}
+
+	{#if d.state === 'review'}
+		<section class="actions" aria-label="Decide">
+			{#each unseen as n}<p class="flag amber" aria-label="Screens not checked"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
+			<button class="primary" disabled={busy || settling || !gate.ok} onclick={approve}>Approve</button>
+			{#if !gate.ok}<span class="why" role="status">{gate.reason}</span>{/if}
+			<textarea rows="2" placeholder="Comment: another round" bind:value={draft.comment}></textarea>
+			<button disabled={busy || !draft.comment.trim()} onclick={() => act(() => client.comment(d!.id, draft.comment).then((r) => ((draft.comment = ''), r)))}>Comment</button>
+			<textarea rows="1" placeholder="Reason to reject" bind:value={draft.reason}></textarea>
+			<button class="reject" disabled={busy} onclick={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}>Reject</button>
+		</section>
+	{/if}
+</article>
+{/if}
+
+<style>
+	/* Type scale: 13 small, 15 body, 17 section, 22 title. Space scale: 4 8 12 16 24. Touch targets 44. */
+	/* No word may make the page wider than a phone: what lies beside the screen is not seen. */
+	.card { font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; max-width: 900px; margin: 0 auto; padding: 16px; overflow-wrap: anywhere; }
+	h2 { margin: 0 0 4px; line-height: 1.25; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+	h3 { margin: 24px 0 8px; font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
+	.meta, small { opacity: 0.7; font-size: 13px; }
+	p { margin: 8px 0; }
+	.flag { padding: 8px 12px; border-left: 4px solid #888; background: #232321; border-radius: 0 6px 6px 0; margin: 8px 0; }
+	.flag.red { border-color: #ff5252; } .flag.amber { border-color: #f0b429; }
+	.what { margin: 8px 0 4px; font-weight: 600; }
+	summary { cursor: pointer; padding: 8px 0; min-height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; list-style: none; }
+	summary::-webkit-details-marker { display: none; }
+	details > summary :global(.icon) { opacity: 0.7; }
+	details[open] > summary :global(.icon) { transform: rotate(90deg); }
+	details.file { border-top: 1px solid #2c2c29; }
+	.diff { background: #111; padding: 8px; overflow: auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 8px 0; border-radius: 6px; }
+	.diff .add { color: #7ee787; display: block; } .diff .del { color: #ff8a80; display: block; }
+	.diff .hunk { color: #9ecbff; display: block; } .diff .ctx { display: block; }
+	.req { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 12px 0; border-top: 1px solid #333; }
+	.req b { flex-basis: 100%; }
+	.req span { display: inline-flex; gap: 4px; align-items: center; }
+	.diag { flex-basis: 100%; margin: 0; font-size: 13px; } .ok { color: #7ee787; } .bad { color: #ff8a80; }
+	.actions { display: grid; gap: 12px; margin-top: 24px; }
+	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 10px; font: inherit; }
+	section[aria-label="Questions"] label { display: grid; gap: 8px; margin: 16px 0; }
+	button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 16px; min-height: 44px; font: inherit; }
+	button.reject { color: #ff8a80; border-color: #6b3a37; background: transparent; }
+	button.primary { background: #1d4d2b; border-color: #2f7a45; } button[disabled] { opacity: 0.5; cursor: default; }
+	.notice { color: #f0b429; }
+	.log { list-style: none; padding: 0; margin: 0; max-height: 200px; overflow: auto; font-size: 13px; } .unit { margin: 4px 0; }
+	.err, .why { color: #ff8a80; } a { color: #9ecbff; }
+	.spin { width: 28px; height: 28px; margin: 64px auto; border: 3px solid #3a3a37; border-top-color: #9ecbff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+	@keyframes spin { to { transform: rotate(360deg); } }
+	/* Motion: short and calm. The card slides in when opened from the list, a panel's content fades in, the chevron turns,
+	   and a card that moved to a new round flashes once. prefers-reduced-motion: none of it, only the spinner turns, slowly. */
+	.card { animation: enter 200ms ease-out; position: relative; } /* once: this property never changes while the card stays */
+	.card.fresh::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: 8px; animation: flash 1s ease-out; }
+	.card :global(details.tapped[open] > :not(summary)) { animation: reveal 180ms ease-out; }
+	details > summary :global(.icon) { transition: transform 150ms ease; }
+	button { transition: background-color 120ms, opacity 120ms; }
+	@keyframes enter { from { opacity: 0; transform: translateY(8px); } }
+	@keyframes reveal { from { opacity: 0; transform: translateY(-4px); } }
+	@keyframes flash { 0% { background-color: rgba(240, 180, 41, 0.16); } 100% { background-color: transparent; } }
+	@media (prefers-reduced-motion: reduce) {
+		.card, .card.fresh::after, .card :global(details.tapped[open] > :not(summary)), details > summary :global(.icon), button { animation: none; transition: none; }
+		.spin { animation-duration: 3s; }
+	}
+</style>

@@ -1,0 +1,11 @@
+{
+  "id": "r-20261215-0004", "title": "Rename the wet well", "text": "Rename the wet well on the overview.", "by": "bob",
+  "created_at": "2026-12-15T15:00:00Z", "updated_at": "2026-12-15T15:00:00Z", "state": "queued", "refs": [],
+  "where": {"instance": "dev-1", "unit": "overview", "page": "/"},
+  "attachments": [], "base": "", "branch": "", "rounds": [], "answers": [], "comments": [], "flags": [],
+  "personal": true,
+  "round": 0, "timed_out": false, "cost_usd": 0,
+  "diff": {"screens": [], "logic": [], "tests": [], "config": [], "system": []},
+  "twins": [],
+  "waiting": {"why": "your_runner", "text": "waiting for bob's runner: bob has none", "owner": "bob"}
+}

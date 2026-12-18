@@ -1,0 +1,165 @@
+// Mirrors internal/api (Go) and its fixtures in internal/api/testdata/*.json.
+// Every string an agent wrote is plain text: never render it as HTML.
+
+export type State =
+	| 'queued' | 'working' | 'questions' | 'gating' | 'review' | 'approved'
+	| 'applying' | 'applied' | 'rejected' | 'apply-failed' | 'failed';
+
+export interface Where {
+	instance?: string; unit?: string; page: string; element?: string; file?: string;
+	/** click position in page (document) coordinates; viewport position = x - sx, y - sy */
+	x?: number; y?: number;
+	/** what the server needs to render the page itself and crop around the click */
+	query?: string; vw?: number; vh?: number; sx?: number; sy?: number; dpr?: number;
+}
+export interface Attachment {
+	id: string; name: string; mime: string; size: number; kind: 'upload' | 'crop'; url: string;
+}
+export interface Diagnostic {
+	severity: 'error' | 'warning' | 'info'; id?: string; file?: string; line?: number; message: string; req_id?: string;
+}
+export interface GateResult {
+	unit: string; step: string; ok: boolean; req_ids: string[]; diagnostics: Diagnostic[];
+}
+export interface Final {
+	summary: string; assumptions: string[]; overrides: string[]; units_changed: string[];
+}
+export interface Round {
+	n: number; kind: 'first' | 'answers' | 'gate' | 'comment' | 'rebase' | 'revert' | 'restart' | string; agent: string; model: string; started_at: string; ended_at?: string;
+	cost_usd: number; turns: number; minutes: number; exit_code: number; timed_out: boolean; over_budget?: boolean;
+	questions: string[]; final?: Final; commit: string; tree: string; gate: GateResult[];
+	/** the runner token's name (Cuttle's); agent and model are runner says */
+	runner?: string;
+	/** why a runner lost this round: lease-lost, released, revoked, restart */
+	cut?: string;
+	/** who said it timed out: cuttle (its own clock) or runner */
+	timed_out_by?: 'cuttle' | 'runner';
+	upload_sha256?: string;
+	/** the round ended without a tree: why (plain text) */
+	runner_failed?: string;
+}
+/** source "runner": the runner says so, Cuttle can't check it */
+export interface Flag { kind: string; severity: string; detail: string; paths?: string[]; source?: string }
+/** A request's lease as the card sees it: never its ids. */
+export interface LeaseView {
+	runner: string; round: number; taken_at: string; expires_at: string; deadline?: string; context_fetched?: string;
+}
+/** The latest lease a runner lost. */
+export interface LastCut { runner: string; round: number; cut: string; counted: boolean; started: boolean; at: string }
+export interface FileDiff {
+	path: string; change: 'added' | 'modified' | 'deleted'; unified: string; binary?: boolean;
+	/** True for an .ld, .fbd or .sfc file: its models are GET /requests/{id}/diagram?path=. */
+	diagram?: boolean;
+}
+/** A unit of a diagram file that naut does not draw (the diagram is not the whole file). */
+export interface NotDrawnUnit { name: string; kind: string; line: number }
+/** One commit's side of a diagram diff: naut's model as parsed data, or why there is none. */
+export interface DiagramSide { model?: unknown; missing?: boolean; notDrawn?: NotDrawnUnit[]; fallback?: string }
+/** round and commit: the tip the head model was made from; the card draws it only when they are the ones it shows. */
+export interface DiagramResponse { path: string; round: number; commit: string; lang?: 'ld' | 'fbd' | 'sfc'; base: DiagramSide; head: DiagramSide }
+/** GET /logic/diagram: the model of the program a unit's task runs, from the commit the unit runs.
+ * source_sha256 and source_bytes are of the text the controller runs (what /api/program shows as source). */
+export interface LogicDiagramResponse {
+	unit: string; task: string; commit: string; path?: string; lang?: 'ld' | 'fbd' | 'sfc';
+	source_sha256?: string; source_bytes?: number; diagram: DiagramSide;
+}
+export interface Diff { screens: FileDiff[]; logic: FileDiff[]; tests: FileDiff[]; config: FileDiff[]; system: FileDiff[] }
+export interface Twin { unit: string; url: string }
+export interface Decision { kind: string; by: string; at: string; round: number; commit: string; tree: string; reason?: string }
+
+export interface UnitApply {
+	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
+}
+export interface Apply { commit: string; ok: boolean; units: UnitApply[] }
+
+export interface Detail {
+	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;
+	/** the personal access token whose agent filed it for by; absent when filed by hand */
+	via?: string;
+	/** rounds in a row agents started; at 3 the next answer or comment must come from a person */
+	agent_rounds?: number;
+	state: State; where: Where; attachments: Attachment[]; base: string; branch: string;
+	rounds: Round[]; answers: { round: number; q: string; a: string; by?: string; via?: string }[];
+	comments: { round: number; by: string; via?: string; at: string; text: string }[];
+	flags: Flag[]; decision?: Decision; revert_of?: string; failed_reason?: string;
+	/** the outside records a service filed the request for; [] for a person's */
+	refs: Ref[];
+	/** the service token's name, for a request a service filed; by is then "service:<name>" */
+	service?: string;
+	/** who picked up this shared request: it is theirs now, worked from pickup_text */
+	picked_by?: string; picked_at?: string; pickup_text?: string;
+	/** its requester's "only my runner": only they answer and comment until they share it */
+	personal?: boolean;
+	round: number; commit?: string; tree?: string; timed_out: boolean; cost_usd: number;
+	diff: Diff; twins: Twin[];
+	/** main's HEAD after the merge */
+	merge?: string; apply?: Apply;
+	/** why a queued request will run again */
+	next_round?: 'answers' | 'comment' | 'gate' | 'rebase' | 'restart';
+	/** rebase conflict text, when next_round is rebase (plain text) */
+	conflict?: string;
+	/** rounds cut off after the agent may have started; the request fails at 3 */
+	interrupted?: number;
+	/** main commit holding .cuttle/requests/<id>.md (equals merge on approval) */
+	record?: string;
+	lease?: LeaseView;
+	last_cut?: LastCut;
+	/** rounds a runner took and lost before starting; the request fails at 5 */
+	uncounted_cuts?: number;
+	conflict_base?: string;
+	/** why a queued request has no runner to take it; absent when one is connected */
+	waiting?: Waiting;
+	/** the wait on the remote's CI, and how it ended; absent without a remote */
+	remote?: RemoteGate;
+	/** what the person reading may do now; the server checks again. The card has no other way to know who reads it. */
+	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | string)[];
+}
+/** failed: CI failed, the remote refused, or (while approved) it waits behind another request. detail and url are
+ * the remote's words, capped. */
+export interface RemoteGate {
+	phase: 'staged' | 'waiting' | 'failed' | string; branch: string; onto?: string; staged?: string;
+	url?: string; detail?: string; pushed_at?: string; checked_at?: string; main_pushed?: boolean;
+}
+/** text is Cuttle's, one line, for the person reading. */
+export interface Waiting {
+	why: 'labels_file' | 'labels' | 'your_runner' | 'blocked' | 'runner' | string; text: string;
+	needs?: string[]; missing?: string[]; owner?: string;
+}
+export interface Summary {
+	id: string; title: string; state: State; round: number; cost_usd: number; by: string;
+	created_at: string; updated_at: string; unit: string; flags_count: number;
+	/** the personal access token whose agent filed it for by */
+	via?: string;
+	/** waiting.why */
+	waiting?: string;
+	picked_by?: string;
+	/** the wait on the remote that holds main */
+	remote_wait?: 'ci' | 'push' | string;
+}
+export interface ListResponse { requests: Summary[]; next_cursor?: string }
+
+export type ErrorCode =
+	| 'stale_round' | 'wrong_origin' | 'wrong_state' | 'unauthenticated' | 'forbidden'
+	| 'validation' | 'not_found' | 'too_large' | 'bad_type' | 'internal';
+export interface ErrorBody {
+	error: { code: ErrorCode; message: string; current?: { round: number; commit: string; tree: string } };
+}
+
+export interface StateEvent { id: string; state: State; round: number }
+export interface AgentEvent { id: string; at: string; kind: string; text: string }
+/** kind "reef-gap": a gap in a reef gap report. id is [a-z0-9._/-], at most 200 characters. */
+export interface Ref { kind: 'reef-gap' | string; id: string }
+export interface UnitStatus {
+	/** tree: units/<unit>'s git tree id at commit; "" for a unit that isn't running */
+	unit: string; commit: string; tree: string; healthy: boolean; port: number; url: string; last_apply?: UnitApply;
+}
+export interface RunnerBudget {
+	day: string; cap_usd: number; spent_usd: number; remaining_usd: number; resets_at: string; exhausted: boolean; error?: string;
+}
+/** A runner Cuttle has heard from. All but name, auth and blocked is runner says. */
+export interface RunnerStatus {
+	name: string; auth: string; agent: string; model: string; version: string; seen_at: string; polling: boolean;
+	blocked?: string; lease?: { request: string; round: number }; budget?: RunnerBudget;
+}
+export interface InstanceEvent { instance: string; units: UnitStatus[]; runners: RunnerStatus[]; stub?: boolean }
+export interface EventsResponse { round: number; events: AgentEvent[] }

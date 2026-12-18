@@ -1,0 +1,376 @@
+// Package remote is CI/CD mode's remote: the customer's git
+// remote and its CI. Cuttle pushes an approved change to a branch, reads
+// the remote's CI result for that exact commit, and pushes main only after
+// CI passed. It implements builder.Remote.
+//
+// The credential is one token, in a file that only serve reads (ours, mode
+// 0600). It reaches git through an askpass helper that reads the file, so
+// it is never in an argv, an environment, a repo, a log or an error: every
+// text that leaves this package is scrubbed first. The remote step runs in
+// serve's process, outside every sandbox.
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/builder"
+)
+
+// Config is one remote.
+type Config struct {
+	URL        string   // https://host/owner/repo(.git) or file:///path/to/bare.git
+	TokenFile  string   // ours, mode 0600
+	APIBase    string   // the CI API: https://api.github.com (plain http only on loopback)
+	Repo       string   // owner/repo on the API; default: from the URL
+	Checks     []string // the required check names: at least one
+	GitDir     string   // the system repo (bare), the push's source
+	Scratch    string   // a dir of serve's own, for the git HOME and the askpass script
+	Exe        string   // the cuttle binary, for askpass; default os.Executable
+	Git        string   // git binary; default from PATH
+	GitTimeout time.Duration
+}
+
+// Remote implements builder.Remote.
+type Remote struct {
+	cfg    Config
+	url    *url.URL
+	host   string
+	scheme string
+	ci     *ciClient
+	git    string
+	ask    string // the askpass script
+
+	trace func(argv, env []string) // tests: every git call
+}
+
+var (
+	idRe  = regexp.MustCompile(`^r-[0-9]{8}-[0-9]{4}$`)
+	oidRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+)
+
+// New checks the configuration and the token file, and sets up the git
+// scratch. It refuses anything fail-open: no required check, a URL with a
+// secret in it, a transport other than https or file, a token file others
+// can read.
+func New(cfg Config) (*Remote, error) {
+	u, err := url.Parse(cfg.URL)
+	if err != nil || u.Path == "" {
+		return nil, errors.New("remote: --remote must be an https:// or file:// URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(cfg.URL, " \t\r\n\\'\"`$;|&<>") {
+		return nil, errors.New("remote: --remote must be a plain URL with no credentials, query or fragment: the token goes in --remote-token-file")
+	}
+	switch u.Scheme {
+	case "https":
+		if u.Host == "" {
+			return nil, errors.New("remote: --remote has no host")
+		}
+	case "file":
+		if u.Host != "" || !filepath.IsAbs(u.Path) {
+			return nil, errors.New("remote: a file:// remote must be file:///absolute/path")
+		}
+	default:
+		return nil, fmt.Errorf("remote: --remote scheme %q is not allowed (https or file only)", u.Scheme)
+	}
+	if len(cfg.Checks) == 0 {
+		return nil, errors.New("remote: CI/CD mode needs at least one --remote-ci-check: a CI that is not named can never pass")
+	}
+	for _, c := range cfg.Checks {
+		if strings.TrimSpace(c) == "" || len(c) > 200 {
+			return nil, errors.New("remote: --remote-ci-check is empty or too long")
+		}
+	}
+	if cfg.GitDir == "" || cfg.Scratch == "" {
+		return nil, errors.New("remote: git dir and scratch are required")
+	}
+	if _, err := readToken(cfg.TokenFile); err != nil {
+		return nil, err
+	}
+	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme}
+	if cfg.Git == "" {
+		if r.git, err = exec.LookPath("git"); err != nil {
+			return nil, err
+		}
+	} else {
+		r.git = cfg.Git
+	}
+	if r.cfg.GitTimeout == 0 {
+		r.cfg.GitTimeout = 2 * time.Minute
+	}
+	if r.cfg.Repo == "" {
+		parts := strings.Split(strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/"), "/")
+		if u.Scheme != "https" || len(parts) != 2 {
+			return nil, errors.New("remote: name the CI's repository with --remote-ci-repo owner/repo")
+		}
+		r.cfg.Repo = parts[0] + "/" + parts[1]
+	}
+	if !repoRe.MatchString(r.cfg.Repo) || strings.HasPrefix(r.cfg.Repo, ".") || strings.Contains(r.cfg.Repo, "/.") {
+		return nil, fmt.Errorf("remote: repository %q is not owner/repo", r.cfg.Repo)
+	}
+	// The token is a bearer for the CI API: it goes to GitHub's only when
+	// the remote is GitHub's. Any other remote names its API.
+	if cfg.APIBase == "" && !strings.EqualFold(u.Hostname(), "github.com") {
+		return nil, errors.New("remote: --remote-ci-api is required unless the remote's host is github.com (the token is never sent to another host)")
+	}
+	if r.ci, err = newCI(cfg.APIBase, r.cfg.Repo, cfg.Checks, cfg.TokenFile); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(cfg.Scratch, "home"), 0o700); err != nil {
+		return nil, err
+	}
+	if r.cfg.Exe == "" {
+		if r.cfg.Exe, err = os.Executable(); err != nil {
+			return nil, err
+		}
+	}
+	// The askpass script holds paths only, never the token.
+	r.ask = filepath.Join(cfg.Scratch, "askpass.sh")
+	script := "#!/bin/sh\nexec " + shQuote(r.cfg.Exe) + " git-askpass \"$@\"\n"
+	if err := os.WriteFile(r.ask, []byte(script), 0o700); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+var repoRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$`)
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// readToken reads the token file: a regular file of ours, mode 0600, one
+// token on one line.
+func readToken(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("remote: --remote-token-file is required")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("remote: token file: %w", err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	st, _ := fi.Sys().(*syscall.Stat_t)
+	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o077 != 0 || st == nil || int(st.Uid) != os.Getuid() {
+		return "", fmt.Errorf("remote: token file %s must be a regular file of ours with mode 0600", path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	if err != nil {
+		return "", err
+	}
+	tok := strings.TrimSpace(string(b))
+	if tok == "" || strings.ContainsAny(tok, " \t\r\n") {
+		return "", errors.New("remote: the token file holds no single token")
+	}
+	return tok, nil
+}
+
+// scrub removes the token, and the forms it takes in a header or a URL,
+// from text on its way to a log, an error or the card.
+func scrub(s, tok string) string {
+	if tok == "" {
+		return s
+	}
+	for _, v := range []string{
+		base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok)),
+		base64.RawStdEncoding.EncodeToString([]byte("x-access-token:" + tok)),
+		url.QueryEscape(tok), url.PathEscape(tok), tok,
+	} {
+		s = strings.ReplaceAll(s, v, "[token]")
+	}
+	return s
+}
+
+// scrubbed is s with the file's current token removed.
+func (r *Remote) scrubbed(s string) string {
+	tok, _ := readToken(r.cfg.TokenFile)
+	return scrub(s, tok)
+}
+
+// env is the whole environment of a push: nothing is inherited, and the
+// token is in none of it, only the path of the file askpass reads.
+func (r *Remote) env() []string {
+	return []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=" + filepath.Join(r.cfg.Scratch, "home"),
+		"XDG_CONFIG_HOME=" + filepath.Join(r.cfg.Scratch, "home"),
+		"LC_ALL=C", "LANG=C",
+		"GIT_DIR=" + r.cfg.GitDir,
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_ASKPASS=" + r.ask,
+		"CUTTLE_ASKPASS_FILE=" + r.cfg.TokenFile,
+		"CUTTLE_ASKPASS_HOST=" + r.host,
+		"GIT_OPTIONAL_LOCKS=0",
+	}
+}
+
+// args is a git command line: every transport off but the remote's own,
+// no hooks, no credential helper, no config of anyone's.
+func (r *Remote) args(a ...string) []string {
+	out := []string{"--no-pager",
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+		"-c", "safe.bareRepository=explicit", "-c", "credential.helper=",
+		"-c", "protocol.allow=never", "-c", "protocol." + r.scheme + ".allow=always",
+		"-c", "http.followRedirects=false", "-c", "gc.auto=0",
+		"-c", "core.pager=cat"}
+	return append(out, a...)
+}
+
+// gitErr is a failed git call, its text scrubbed.
+type gitErr struct {
+	text string
+	code int
+}
+
+func (e *gitErr) Error() string { return e.text }
+
+func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.cfg.GitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, r.git, r.args(a...)...)
+	cmd.Env = r.env()
+	if r.trace != nil {
+		r.trace(append([]string{r.git}, cmd.Args[1:]...), cmd.Env)
+	}
+	cmd.Dir = r.cfg.Scratch
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		code := -1
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		}
+		txt := strings.TrimSpace(errb.String() + "\n" + out.String())
+		if txt == "" {
+			txt = err.Error()
+		}
+		return out.String(), &gitErr{text: r.scrubbed(txt), code: code}
+	}
+	return out.String(), nil
+}
+
+// refusal sorts git's failure text: what a retry can't fix is a refusal.
+func refusal(e *gitErr) error {
+	t := strings.ToLower(e.text)
+	for _, k := range []string{"authentication failed", "permission denied", "could not read username", "could not read password",
+		"invalid username or password", "access denied", "returned error: 401", "returned error: 403", "returned error: 404",
+		"repository not found", "[rejected]", "[remote rejected]", "non-fast-forward", "protected branch", "fetch first",
+		"not authorized", "does not appear to be a git repository"} {
+		if strings.Contains(t, k) {
+			return &builder.RefusedError{Why: oneLine(e.text)}
+		}
+	}
+	return e
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 300 {
+		s = s[:300]
+	}
+	return s
+}
+
+// CheckMain implements builder.Remote.
+func (r *Remote) CheckMain(ctx context.Context, head string) error {
+	_, err := r.HeldHead(ctx, head)
+	return err
+}
+
+// HeldHead implements builder.Remote: the newest commit on Cuttle's main
+// that the remote's main holds. It is head when the remote has it, the
+// remote's own main when that is an ancestor of head (the commits after it
+// are not pushed), and head for an empty remote (nothing was ever pushed to
+// hold back). A remote main that is not an ancestor of head is a refusal
+// (Diverged).
+func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
+	if !oidRe.MatchString(head) {
+		return "", errors.New("remote: bad head")
+	}
+	out, err := r.run(ctx, "ls-remote", r.cfg.URL, "refs/heads/main")
+	if err != nil {
+		return "", refusal(err.(*gitErr))
+	}
+	f := strings.Fields(out)
+	if len(f) == 0 {
+		return head, nil // an empty remote
+	}
+	if !oidRe.MatchString(f[0]) {
+		return "", errors.New("remote: ls-remote answered something else")
+	}
+	if f[0] == head {
+		return head, nil
+	}
+	_, err = r.run(ctx, "merge-base", "--is-ancestor", f[0], head)
+	if err == nil {
+		return f[0], nil
+	}
+	if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
+		return "", &builder.RefusedError{Diverged: true, Why: "the remote's main (" + f[0][:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand"}
+	}
+	return "", err
+}
+
+// PushBranch implements builder.Remote.
+func (r *Remote) PushBranch(ctx context.Context, id, commit string) error {
+	if !idRe.MatchString(id) || !oidRe.MatchString(commit) {
+		return errors.New("remote: bad id or commit")
+	}
+	// cuttle/<id> is Cuttle's own namespace: a re-stage (a sibling commit
+	// after a failed delete) may replace it. Main is never forced.
+	return r.push(ctx, "+"+commit+":refs/heads/cuttle/"+id)
+}
+
+// PushMain implements builder.Remote: fast-forward only, never forced.
+func (r *Remote) PushMain(ctx context.Context, commit string) error {
+	if !oidRe.MatchString(commit) {
+		return errors.New("remote: bad commit")
+	}
+	return r.push(ctx, commit+":refs/heads/main")
+}
+
+// DeleteBranch implements builder.Remote.
+func (r *Remote) DeleteBranch(ctx context.Context, id string) error {
+	if !idRe.MatchString(id) {
+		return errors.New("remote: bad id")
+	}
+	err := r.push(ctx, ":refs/heads/cuttle/"+id)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "remote ref does not exist") {
+		return nil
+	}
+	return err
+}
+
+func (r *Remote) push(ctx context.Context, refspec string) error {
+	_, err := r.run(ctx, "push", "--porcelain", "--no-verify", "--no-follow-tags", r.cfg.URL, refspec)
+	if err != nil {
+		return refusal(err.(*gitErr))
+	}
+	return nil
+}
+
+// CI implements builder.Remote.
+func (r *Remote) CI(ctx context.Context, commit string) (builder.CIResult, error) {
+	if !oidRe.MatchString(commit) {
+		return builder.CIResult{}, errors.New("remote: bad commit")
+	}
+	return r.ci.read(ctx, commit)
+}
+
+var _ builder.Remote = (*Remote)(nil)

@@ -1,0 +1,1369 @@
+package builder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+// Defaults.
+const (
+	DefaultMaxRounds     = 3                        // rounds per person input (the first, an answer, a comment)
+	DefaultMaxRequestUSD = 10.0                     // per request, all rounds
+	MaxInterruptions     = runnerapi.CountedCutsMax // counted cuts before the request fails
+	CuttleAgent          = "cuttle"
+	DefaultTimeout       = 15 * time.Minute // a round's timeout (cuttle serve --round-timeout)
+)
+
+// Builder runs requests one at a time. It is the only writer
+// of the system repo. No agent runs in it: it prepares each round,
+// leases it to a runner (runnerapi.Server, lease.go), takes the runner's
+// files back, and ingests, gates and twins them.
+type Builder struct {
+	inSlack        func() // test hook: Take has entered its answer slack
+	Store          store.Store
+	WS             Workspace
+	Gate           Gate
+	Twins          contract.Twins
+	Applier        contract.Applier
+	ContextBuilder ContextBuilder
+	Sink           EventSink
+	State          string // <state>: round dirs under agent/, exports under export/
+	Attachments    string // where request attachments are kept: <dir>/<request id>/<attachment id>
+
+	// NautVersion is Cuttle's naut version: a take from a runner whose
+	// naut differs is refused.
+	NautVersion string
+	// Remote, when set, is CI/CD mode: an approved change is
+	// staged, pushed and CI'd before it lands. Nil: nothing changes.
+	Remote      Remote
+	RemoteTimes RemoteTimes
+
+	// Tokens is the runner token registry, for revocation. Nil: no token
+	// is ever revoked (tests).
+	Tokens Tokens
+	// Times are the protocol's times; zero values take runnerapi's.
+	Times Times
+	// FreeSpace reports the free bytes where a dir is; default statfs.
+	FreeSpace func(dir string) (int64, error)
+	// MinFree is the least free space an upload may start or go on with;
+	// default runnerapi.FreeSpaceMin.
+	MinFree int64
+
+	MaxRequestUSD float64       // default DefaultMaxRequestUSD
+	Timeout       time.Duration // a round's timeout; default DefaultTimeout
+	MaxRounds     int           // default DefaultMaxRounds
+
+	Now  func() time.Time
+	Logf func(format string, a ...any)
+	// Backoff is the wait after a step failed; default 5 s. A request whose
+	// step fails MaxErrors times in a row ends (failed, or apply-failed).
+	Backoff time.Duration
+
+	wake chan struct{}
+	once sync.Once
+
+	mu        sync.Mutex
+	ciDue     map[string]time.Time           // when a waiting request's next CI read is due
+	pushTries map[string]int                 // failed pushes of main in a row, per request (backoff)
+	landMu    sync.Mutex                     // Land, the push of main and a person's Stop: one at a time
+	errs      map[string]int                 // consecutive step errors per request
+	skip      map[string]bool                // rejections whose record keeps failing: left for a restart
+	twinOf    map[string][]contract.TwinLink // the running twin's links per request
+
+	l         leases    // the protocol's in-memory side (lease.go)
+	maps      mapCache  // runner-labels.yaml at the last commit read (labels.go)
+	nextLapse time.Time // the sweep's next due time (under mu)
+	holdEnd   time.Time // when the last step's hold ends, zero if it held nothing (under mu)
+}
+
+// MaxErrors is how many times in a row a request's step may fail.
+const MaxErrors = 3
+
+// TwinLinks returns the links of the request's running twin.
+func (b *Builder) TwinLinks(id string) []contract.TwinLink {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]contract.TwinLink{}, b.twinOf[id]...)
+}
+
+func (b *Builder) stopTwin(id string) {
+	if b.Twins == nil {
+		return
+	}
+	b.mu.Lock()
+	_, running := b.twinOf[id]
+	delete(b.twinOf, id)
+	b.mu.Unlock()
+	if !running {
+		return // twins live in this process: after a restart none runs
+	}
+	if err := b.Twins.Stop(id); err != nil {
+		b.Logf("builder: %s: twin stop: %v", id, err)
+	}
+}
+
+func (b *Builder) startTwin(ctx context.Context, spec contract.TwinSpec) {
+	if b.Twins == nil || len(spec.Units) == 0 {
+		return
+	}
+	links, err := b.Twins.Start(ctx, spec)
+	if err != nil {
+		b.Logf("builder: %s: twin: %v", spec.RequestID, err)
+		return
+	}
+	b.mu.Lock()
+	b.twinOf[spec.RequestID] = links
+	b.mu.Unlock()
+}
+
+func (b *Builder) init() {
+	b.once.Do(func() {
+		b.wake = make(chan struct{}, 1)
+		if b.Now == nil {
+			b.Now = time.Now
+		}
+		if b.Logf == nil {
+			b.Logf = log.Printf
+		}
+		if b.MaxRounds == 0 {
+			b.MaxRounds = DefaultMaxRounds
+		}
+		if b.MaxRequestUSD == 0 {
+			b.MaxRequestUSD = DefaultMaxRequestUSD
+		}
+		if b.Timeout == 0 {
+			b.Timeout = DefaultTimeout
+		}
+		d := DefaultTimes()
+		for _, x := range []struct{ v, def *time.Duration }{{&b.Times.Heartbeat, &d.Heartbeat}, {&b.Times.TTL, &d.TTL},
+			{&b.Times.Slack, &d.Slack}, {&b.Times.Sweep, &d.Sweep}, {&b.Times.Supersede, &d.Supersede}, {&b.Times.Answer, &d.Answer}} {
+			if *x.v == 0 {
+				*x.v = *x.def
+			}
+		}
+		if b.FreeSpace == nil {
+			b.FreeSpace = freeSpace
+		}
+		if b.MinFree == 0 {
+			b.MinFree = runnerapi.FreeSpaceMin
+		}
+		if b.Backoff == 0 {
+			b.Backoff = 5 * time.Second
+		}
+		b.errs = map[string]int{}
+		b.ciDue = map[string]time.Time{}
+		b.pushTries = map[string]int{}
+		b.RemoteTimes = b.RemoteTimes.withDefaults()
+		b.skip = map[string]bool{}
+		b.twinOf = map[string][]contract.TwinLink{}
+	})
+	b.linit()
+}
+
+// Wake tells the loop there may be work: a new request, an answer, a
+// comment, a decision.
+func (b *Builder) Wake() {
+	b.init()
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run recovers what a restart cut off, then works until ctx ends. Between
+// steps it sweeps the leases every Times.Sweep and at the earliest expiry.
+func (b *Builder) Run(ctx context.Context) error {
+	b.init()
+	if err := b.Recover(ctx); err != nil {
+		return err
+	}
+	for {
+		did, err := b.Step(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			b.Logf("builder: %v", err)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(b.Backoff):
+			}
+			continue
+		}
+		if did {
+			continue
+		}
+		wait := b.Times.Sweep
+		b.mu.Lock()
+		due := []time.Time{b.nextLapse, b.holdEnd}
+		b.mu.Unlock()
+		for _, next := range due {
+			if d := time.Until(next); !next.IsZero() && d < wait {
+				wait = max(d, 10*time.Millisecond)
+			}
+		}
+		if d, ok := b.ciWait(); ok && d < wait {
+			wait = max(d, 10*time.Millisecond)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-b.wake:
+		case <-time.After(wait):
+		}
+	}
+}
+
+// Recover puts each request a restart left mid-way back on its path:
+// working ingests its round's tree again if
+// the round's end was saved, else runs the round again (either way failed
+// after MaxInterruptions), gating gates the recorded commit again, applying
+// applies again (Apply is idempotent). Approved needs nothing here: Step
+// takes it, and checks main for the request's trailer before merging.
+//
+// It runs in two passes. First the leases: each
+// saved lease gets a fresh TTL and its deadline moves on by the downtime,
+// upload dirs a crash left are removed, and only then are runner calls
+// served. Then each request is resumed, which can gate for minutes.
+func (b *Builder) Recover(ctx context.Context) error {
+	b.init()
+	if err := b.recoverLeases(); err != nil {
+		return err
+	}
+	all, err := b.Store.List()
+	if err != nil {
+		return err
+	}
+	for _, r := range all {
+		if err := b.resume(ctx, r, true); err != nil {
+			b.Logf("builder: recover %s: %v", r.ID, err)
+		}
+	}
+	return nil
+}
+
+// resume continues a request found mid-way: after a restart (recovering),
+// or one the loop picked. Only one step runs at a time, so a request in
+// working, gating or applying when a step starts is one of these.
+//
+// A leased round in working with no end saved is its runner's: left alone
+// (the sweep ends its lease if it lapses). A round whose end is saved is
+// finished: its tree ingested, or, if it ended without one, the request
+// goes to review on its last gated commit or fails. Only a restart counts
+// that as an interruption, so a crash in ingest can't loop. A round in
+// working with no lease and no end (saved before leases, or a crash) is cut
+// by the restart and runs again.
+func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) error {
+	var err error
+	switch r.State {
+	case store.Working:
+		l := r.Latest()
+		if l != nil && l.RunnerFailed != "" {
+			return b.runnerFailed(ctx, r)
+		}
+		if r.Lease != nil && !endSaved(l) {
+			return nil // its runner's
+		}
+		tree, refused, finished := b.finishedTree(r)
+		if recovering && (finished || r.Lease == nil) && r.Interrupted+1 >= MaxInterruptions {
+			_, err = b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
+				x.Interrupted++
+				x.FailedReason = fmt.Sprintf("a restart cut a round off %d times", x.Interrupted)
+				return nil
+			}))
+		} else if finished {
+			if recovering {
+				r, err = b.Store.Update(r.ID, func(x *store.Request) error {
+					if x.State != store.Working {
+						return &store.WrongStateError{State: x.State, Why: "not working"}
+					}
+					x.Interrupted++
+					return nil
+				})
+			}
+			if err == nil {
+				err = b.finish(ctx, r, tip(r), tree, refused)
+			}
+		} else if k := cutRun(r); k >= MaxInterruptions {
+			// A saved end with no tree to ingest: Unpack refuses an empty
+			// one, so this is a bug or a damaged state dir. Bounded either
+			// way, never a loop. Interrupted can't bound
+			// it: an accepted upload resets it.
+			_, err = b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
+				x.Interrupted++
+				x.FailedReason = fmt.Sprintf("%d rounds in a row ended with no tree to ingest", k)
+				return nil
+			}))
+		} else {
+			_, err = b.Store.Transition(r.ID, store.Queued, store.From(store.Working, func(x *store.Request) error {
+				x.Interrupted++
+				x.NextRound = store.RoundRestart
+				if xl := x.Latest(); xl != nil && xl.Agent != CuttleAgent {
+					xl.Cut = store.CutRestart
+				}
+				return nil
+			}))
+		}
+	case store.Gating:
+		err = b.gate(ctx, r.ID)
+	case store.Applying:
+		err = b.apply(ctx, r.ID)
+	}
+	return err
+}
+
+// Step does one piece of work: it sweeps the leases, then takes the first
+// of pick()'s, then serves a waiting runner (tryTake). It reports whether
+// there was work.
+func (b *Builder) Step(ctx context.Context) (bool, error) {
+	b.init()
+	all, err := b.Store.List()
+	if err != nil {
+		return false, err
+	}
+	if b.isReady() {
+		next := b.sweep(all)
+		b.mu.Lock()
+		b.nextLapse = next
+		b.mu.Unlock()
+		if all, err = b.Store.List(); err != nil {
+			return false, err
+		}
+	}
+	b.noteWaiting(all)
+	b.noteFreed(all)
+	b.mu.Lock()
+	b.holdEnd = time.Time{}
+	live := all[:0:0]
+	for _, x := range all {
+		if !b.skip[x.ID] {
+			live = append(live, x)
+		}
+	}
+	b.mu.Unlock()
+	r := b.pick(live)
+	if r == nil {
+		return b.tryTake(ctx, live)
+	}
+	switch r.State {
+	case store.Approved:
+		err = b.approved(ctx, *r)
+	case store.Rejected:
+		err = b.recordRejection(ctx, *r)
+	case store.Queued:
+		err = b.round(ctx, *r)
+	default:
+		err = b.resume(ctx, *r, false)
+	}
+	if r.State != store.Queued || err == nil {
+		if cur, gerr := b.Store.Get(r.ID); gerr == nil && cur.State.Terminal() {
+			os.RemoveAll(filepath.Join(b.State, "agent", r.ID))
+			b.endRemote(ctx, cur)
+		}
+	}
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	b.mu.Lock()
+	if err == nil {
+		delete(b.errs, r.ID)
+		b.mu.Unlock()
+		return true, nil
+	}
+	b.errs[r.ID]++
+	n := b.errs[r.ID]
+	b.mu.Unlock()
+	if n >= MaxErrors {
+		b.giveUp(*r, err)
+	}
+	return true, fmt.Errorf("%s: %w", r.ID, err)
+}
+
+// giveUp ends a request whose step keeps failing, so it can't hold the
+// builder forever. The error itself goes to the log, not the card.
+func (b *Builder) giveUp(r store.Request, err error) {
+	b.Logf("builder: %s: giving up after %d errors: %v", r.ID, MaxErrors, err)
+	cur, gerr := b.Store.Get(r.ID)
+	if gerr != nil {
+		return
+	}
+	reason := fmt.Sprintf("builder error: the step failed %d times", MaxErrors)
+	switch cur.State {
+	case store.Applying:
+		_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
+			x.Apply = &contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
+			return nil
+		}))
+	case store.Rejected:
+		// Already terminal; the record waits for a restart.
+		b.mu.Lock()
+		b.skip[r.ID] = true
+		b.mu.Unlock()
+	case store.Approved:
+		// Its merge may be on main already (the step that keeps failing
+		// is the move to applying): then it is apply-failed, with Merge
+		// set, never failed with its commit on main.
+		m, merged, merr := b.WS.Merged(context.Background(), r.ID)
+		if merr != nil {
+			// Once more: failing a request whose merge is on main would
+			// hide that it changed main.
+			b.Logf("builder: %s: giving up: merged: %v (trying again)", r.ID, merr)
+			m, merged, merr = b.WS.Merged(context.Background(), r.ID)
+		}
+		if merr != nil {
+			// Still unknown: failing it could hide a merge that is on
+			// main. It waits for a restart, whose step asks main again
+			// before anything else.
+			b.Logf("builder: %s: giving up: merged: %v; waits for a restart", r.ID, merr)
+			b.mu.Lock()
+			b.skip[r.ID] = true
+			b.mu.Unlock()
+			break
+		}
+		if !merged {
+			_, gerr = b.Store.Transition(r.ID, store.Failed, store.From(store.Approved, func(x *store.Request) error {
+				x.FailedReason = reason
+				return nil
+			}))
+			break
+		}
+		_, gerr = b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
+			x.Merge, x.Record = m, m
+			return nil
+		}))
+		if gerr == nil {
+			_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
+				x.Apply = &contract.ApplyResult{Commit: m, OK: false, Units: []contract.UnitApply{}}
+				return nil
+			}))
+		}
+	default:
+		_, gerr = b.Store.Transition(r.ID, store.Failed, store.From(cur.State, func(x *store.Request) error {
+			x.FailedReason = reason
+			return nil
+		}))
+	}
+	if gerr != nil {
+		b.Logf("builder: %s: giving up: %v", r.ID, gerr)
+	} else if end, e := b.Store.Get(r.ID); e == nil && end.State.Terminal() {
+		b.endRemote(context.Background(), end)
+	}
+	b.mu.Lock()
+	delete(b.errs, r.ID)
+	b.mu.Unlock()
+}
+
+// pick chooses the loop's next job, in this order: a request mid-way
+// (working, gating or applying), an approval, a rejection to record, a
+// queued request no runner runs (a revert, or one whose cap is spent).
+//
+// A queued request whose next round needs an agent is passed over: takes
+// serve those (tryTake). A leased round in working with no end saved is
+// its runner's: while one is out (the slot), pick returns nothing else,
+// as approvals waited behind the in-process agent before leases.
+func (b *Builder) pick(all []store.Request) *store.Request {
+	var stranded, approved, rejected, reentry, fresh []store.Request
+	held := false
+	for _, r := range all {
+		switch {
+		case r.State == store.Working && r.Lease != nil && !endSaved(r.Latest()):
+			held = true
+		case r.State == store.Applying && b.pushWaits(r):
+			// A merged request whose push of main waits to retry: it still
+			// holds main (below), but isn't a job until it is due.
+		case r.State == store.Working || r.State == store.Gating || r.State == store.Applying:
+			stranded = append(stranded, r)
+		case r.State == store.Approved:
+			approved = append(approved, r)
+		case r.State == store.Rejected && r.Record == "" && r.Decision != nil:
+			rejected = append(rejected, r)
+		case r.State == store.Queued && needsAgent(r) && b.capLeft(r) >= float64(runnerapi.MinLeaseMicro)/1e6:
+			// a runner's: tryTake
+		case r.State == store.Queued && len(r.Rounds) > 0:
+			reentry = append(reentry, r)
+		case r.State == store.Queued:
+			fresh = append(fresh, r)
+		}
+	}
+	if b.Remote != nil {
+		approved = b.remoteTurn(approved)
+		for _, r := range all {
+			if r.State == store.Applying && holdsMain(r) {
+				approved = nil // a merged request still to push: nothing lands on it
+			}
+		}
+		if holding(all) {
+			// A record commit moves main too: it waits for the holder.
+			rejected = nil
+		}
+	}
+	lists := [][]store.Request{stranded, approved, rejected, reentry, fresh}
+	if held {
+		lists = lists[:1]
+	}
+	for _, l := range lists {
+		if len(l) == 0 {
+			continue
+		}
+		sort.Slice(l, func(i, j int) bool {
+			if !l[i].UpdatedAt.Equal(l[j].UpdatedAt) {
+				return l[i].UpdatedAt.Before(l[j].UpdatedAt)
+			}
+			return l[i].ID < l[j].ID
+		})
+		return &l[0]
+	}
+	return nil
+}
+
+// saveCost saves a round's running cost as the runner reports it (a cost
+// event's text is the round's total so far, in integer micro-dollars), so
+// a round cut off still counts toward the request's cap. It only ever raises the saved figure. Runner says.
+func (b *Builder) saveCost(id string, n int, micro int64) {
+	if micro <= 0 {
+		return
+	}
+	v := float64(micro) / 1e6
+	_, err := b.Store.Update(id, func(x *store.Request) error {
+		l := x.Latest()
+		if x.State != store.Working || l == nil || l.N != n || endSaved(l) || v <= l.CostUSD {
+			return errNoChange
+		}
+		l.CostUSD = v
+		return nil
+	})
+	if err != nil && !errors.Is(err, errNoChange) {
+		b.Logf("builder: %s: saving the round's cost: %v", id, err)
+	}
+}
+
+var errNoChange = errors.New("no change")
+
+func spent(r store.Request) float64 {
+	t := 0.0
+	for _, x := range r.Rounds {
+		t += x.CostUSD
+	}
+	return t
+}
+
+// round runs a queued request that no runner runs: a revert (its only
+// round is Cuttle's), or a request whose cap is spent (less than $0.50
+// left, so no runner may take it): that fails, as a spent cap always has.
+func (b *Builder) round(ctx context.Context, r store.Request) error {
+	if r.RevertOf == "" {
+		_, err := b.Store.Transition(r.ID, store.Failed, store.From(store.Queued, func(x *store.Request) error {
+			x.FailedReason = fmt.Sprintf("the request's budget of $%.2f is spent", b.MaxRequestUSD)
+			return nil
+		}))
+		return err
+	}
+	// A revert's every round is the revert, whatever queued it (a
+	// restart, a rebase conflict): it never runs an agent.
+	// It is made on main as it is, so a re-run one is against main now.
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return err
+	}
+	r, err = b.Store.Transition(r.ID, store.Working, store.From(store.Queued, func(x *store.Request) error {
+		x.Base = head
+		x.Branch = "req/" + x.ID
+		x.NextRound, x.Conflict, x.ConflictBase = "", "", ""
+		x.Rounds = append(x.Rounds, store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRevert, Agent: CuttleAgent, StartedAt: b.Now().UTC()})
+		return nil
+	}))
+	if err != nil {
+		var wrong *store.WrongStateError
+		if errors.As(err, &wrong) {
+			return nil // it moved on meanwhile (withdrawn): nothing to do
+		}
+		return err
+	}
+	return b.revertRound(ctx, r, head)
+}
+
+// finishedTree reports whether r's latest round is a runner's round whose
+// end is saved but was never ingested, where its tree is, and the paths
+// refused before ingest. A missing or empty tree, or a missing
+// refused.json, doesn't count: ingesting it would read as deleting
+// everything, so the round runs again instead.
+func (b *Builder) finishedTree(r store.Request) (string, []Refusal, bool) {
+	l := r.Latest()
+	if l == nil || l.EndedAt == nil || l.RunnerFailed != "" || l.Commit != "" || r.RevertOf != "" || l.Kind == store.RoundRevert || l.Agent == CuttleAgent {
+		return "", nil, false
+	}
+	rd := b.roundDir(r.ID, l.N)
+	tree := filepath.Join(rd, "tree")
+	ents, err := os.ReadDir(tree)
+	if err != nil || len(ents) == 0 {
+		return "", nil, false
+	}
+	refused, err := readRefused(rd)
+	if err != nil {
+		return "", nil, false
+	}
+	return tree, refused, true
+}
+
+// finish ingests the tree of r's latest round, whose end is saved, and
+// moves the request on: to questions, or to gating. A shutdown on the way
+// leaves it in working, for resume to finish again.
+func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree string, refused []Refusal) error {
+	l := r.Latest()
+	ing, err := b.WS.Ingest(ctx, r.ID, parent, tree, refused)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
+			x.FailedReason = "ingest failed"
+			return nil
+		}))
+		return errors.Join(err, terr)
+	}
+	questions := SplitQuestions(ing.Questions)
+	if len(questions) > 0 && len(ing.Changed) == 0 && !l.TimedOut && !l.OverBudget {
+		_, err := b.Store.Transition(r.ID, store.Questions, store.From(store.Working, func(x *store.Request) error {
+			x.Latest().Questions = questions
+			return nil
+		}))
+		return err
+	}
+	return b.toGating(ctx, r.ID, ing, func(x *store.Round) {
+		x.Questions = questions
+	}, l.OverBudget)
+}
+
+// runnerFailed handles a round that ended without a tree: if an
+// earlier round has a gated commit, the request goes to review on it,
+// flagged runner-failed; otherwise it fails with the round's reason.
+func (b *Builder) runnerFailed(ctx context.Context, r store.Request) error {
+	why := r.Latest().RunnerFailed
+	if builtTree(r) {
+		return b.toReviewOn(ctx, r.ID, store.Flag{Kind: store.FlagRunnerFailed, Severity: store.Red, Detail: why})
+	}
+	_, err := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
+		x.FailedReason = why
+		return nil
+	}))
+	return err
+}
+
+// toGating records the ingested commit, entering gating, then gates it.
+func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round func(*store.Round), overBudget bool) error {
+	_, err := b.Store.Transition(id, store.Gating, store.From(store.Working, func(x *store.Request) error {
+		l := x.Latest()
+		round(l)
+		l.Commit, l.Tree = ing.Commit, ing.Tree
+		if ing.Commit != "" {
+			// A commit on the moved base resolves the conflict.
+			x.Conflict, x.ConflictBase = "", ""
+		}
+		diffs, err := b.diffSince(ctx, x.Base, ing.Commit)
+		if err != nil {
+			return err
+		}
+		changed := pathsOf(diffs)
+		keys, err := b.WS.ManifestKeys(ctx, x.Base, ing.Commit)
+		if err != nil {
+			return err
+		}
+		needs, err := b.needsFlag(ctx, x.Base, ing.Commit, changed)
+		if err != nil {
+			return err
+		}
+		clashes, err := b.WS.CaseCollisions(ctx, x.Base, ing.Commit)
+		if err != nil {
+			return err
+		}
+		x.Flags = Flags(*x, changed, ing, *l, keys)
+		if needs != nil {
+			x.Flags = append(x.Flags, *needs)
+		}
+		if f := Unshown(diffs); f != nil {
+			x.Flags = append(x.Flags, *f)
+		}
+		if f := KeyShaped(diffs); f != nil {
+			x.Flags = append(x.Flags, *f)
+		}
+		if f := Collided(clashes); f != nil {
+			x.Flags = append(x.Flags, *f)
+		}
+		if overBudget {
+			x.Flags = append(x.Flags, store.Flag{Kind: store.FlagOverBudget, Severity: store.Red,
+				Detail: "the round reached its budget; its tree was gated as it was", Source: store.SourceRunner})
+		}
+		return nil
+	}))
+	if err != nil {
+		return err
+	}
+	return b.gate(ctx, id)
+}
+
+func (b *Builder) changedSince(ctx context.Context, from, to string) ([]string, error) {
+	d, err := b.diffSince(ctx, from, to)
+	return pathsOf(d), err
+}
+
+func (b *Builder) diffSince(ctx context.Context, from, to string) ([]api.FileDiff, error) {
+	if from == to {
+		return nil, nil
+	}
+	return b.WS.Diff(ctx, from, to)
+}
+
+func pathsOf(d []api.FileDiff) []string {
+	var out []string
+	for _, f := range d {
+		out = append(out, f.Path)
+	}
+	return out
+}
+
+// gate runs the gate on an export of the latest round's commit, then
+// decides: review, or a gate-fix round. The gate-fix round goes to the
+// same runner on the same lease if it is live (gating → working,
+// next-round), else it queues for any runner (gating → queued).
+func (b *Builder) gate(ctx context.Context, id string) error {
+	r, err := b.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	l := r.Latest()
+	if l == nil || l.Commit == "" {
+		return errors.New("builder: gate on a round with no commit: " + id)
+	}
+	g, err := b.runGate(ctx, r)
+	if err != nil {
+		return err
+	}
+	flagged := false
+	for _, f := range r.Flags {
+		flagged = flagged || f.Kind == store.FlagTimedOut || f.Kind == store.FlagOverBudget || f.Kind == store.FlagRunnerFailed
+	}
+	more := !g.ok && !flagged && l.Kind != store.RoundRevert && r.RevertOf == "" && roundsSinceInput(r) < b.MaxRounds
+	if more && b.capLeft(r) < float64(runnerapi.MinLeaseMicro)/1e6 {
+		more = false
+		r.Flags = append(r.Flags, store.Flag{Kind: store.FlagOverBudget, Severity: store.Red, Detail: "the request's budget is spent"})
+	}
+	if more {
+		now := b.Now()
+		if r.Lease != nil {
+			if _, gone := b.lapse(r.Lease, now); !gone {
+				return b.gateFix(ctx, r, g.steps)
+			}
+		}
+		_, err = b.Store.Transition(id, store.Queued, store.From(store.Gating, func(x *store.Request) error {
+			x.Latest().Gate = g.steps
+			x.NextRound = store.RoundGate
+			return nil
+		}))
+		return err
+	}
+	b.startTwin(ctx, g.twin)
+	_, err = b.Store.Transition(id, store.Review, store.From(store.Gating, func(x *store.Request) error {
+		x.Latest().Gate = g.steps
+		x.Flags = r.Flags
+		if !g.ok {
+			x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "the gate still fails"})
+		}
+		return nil
+	}))
+	return err
+}
+
+// builtTree reports that some round of r made a commit: there is a gated
+// tree to send to review.
+func builtTree(r store.Request) bool {
+	for _, x := range r.Rounds {
+		if x.Commit != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// cutRun counts r's latest round and the cut rounds with no commit just
+// before it: the rounds that would be in a row with no tree if the latest
+// is cut too.
+func cutRun(r store.Request) int {
+	k := 1
+	for i := len(r.Rounds) - 2; i >= 0 && r.Rounds[i].Cut != "" && r.Rounds[i].Commit == ""; i-- {
+		k++
+	}
+	return k
+}
+
+// toReviewOn ends a request in working that has a built, gated tree and
+// whose latest round ended without one: it goes to gating, dropping the
+// trailing rounds that have no commit (their cost added to the round
+// kept), with flag f, and the gate runs again on the tree it has, which
+// then goes to review flagged (gate() sees the flag).
+func (b *Builder) toReviewOn(ctx context.Context, id string, f store.Flag) error {
+	_, err := b.Store.Transition(id, store.Gating, store.From(store.Working, func(x *store.Request) error {
+		for n := len(x.Rounds); n > 1 && x.Rounds[n-1].Commit == "" && lastCommit(*x) != ""; n = len(x.Rounds) {
+			x.Rounds[n-2].CostUSD += x.Rounds[n-1].CostUSD
+			x.Rounds = x.Rounds[:n-1]
+		}
+		if x.ConflictBase != "" {
+			// No round has committed since the conflict (toGating clears
+			// ConflictBase), so the kept commit is built on the base
+			// before the rebase, however many rounds without a commit
+			// came between: the card's diff and the next approval are
+			// against it, and the conflict is the next approval's to
+			// find again, not a later round's to resolve.
+			x.Base = x.ConflictBase
+			x.Conflict, x.ConflictBase = "", ""
+		}
+		if l := x.Latest(); l == nil || l.Commit == "" {
+			return errors.New("builder: no gated tree to send to review")
+		}
+		x.Flags = addFlag(x.Flags, f)
+		return nil
+	}))
+	if err != nil {
+		return err
+	}
+	return b.gate(ctx, id)
+}
+
+// gateFix starts a gate-fix round on the request's live lease: gating →
+// working with the round appended, the lease moved to it with a new
+// deadline, then its dir and context.tar. The runner hears next-round at
+// its next heartbeat, once context.tar is there.
+func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.GateStep) error {
+	parent := r.Latest().Commit
+	now := b.Now().UTC()
+	lease := r.Lease.ID
+	r, err := b.Store.Transition(r.ID, store.Working, store.From(store.Gating, func(x *store.Request) error {
+		if x.Lease == nil || x.Lease.ID != lease {
+			return errNoChange
+		}
+		prev := x.Latest()
+		prev.Gate = steps
+		n := len(x.Rounds) + 1
+		x.Rounds = append(x.Rounds, store.Round{N: n, Kind: store.RoundGate, Agent: prev.Agent, Model: prev.Model,
+			Runner: x.Lease.Runner, StartedAt: now, Lease: lease})
+		x.Lease.Round, x.Lease.ContextFetched = n, nil
+		x.Lease.PrevBase = x.Base // a gate-fix round doesn't move it
+		x.Lease.Deadline = now.Add(b.Timeout + b.Times.Slack)
+		return nil
+	}))
+	if errors.Is(err, errNoChange) {
+		// The lease went meanwhile: queue it for any runner.
+		_, err = b.Store.Transition(r.ID, store.Queued, store.From(store.Gating, func(x *store.Request) error {
+			x.Latest().Gate = steps
+			x.NextRound = store.RoundGate
+			return nil
+		}))
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	l := b.leaseAnswer(r, r.Lease, store.RoundGate)
+	if err := b.writeRound(ctx, r, parent, "", "", l); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return b.failRound(r.ID, err)
+	}
+	return nil
+}
+
+// roundsSinceInput counts the rounds since the last person input: the
+// latest round that isn't a gate-fix round, and the gate-fix rounds after it.
+// addFlag adds f unless a flag of its kind is there already.
+// rebaseFlags are a rebase round's flags: those computed from the rebased
+// change, the ones that came from the run (refused, skipped, timed out,
+// over budget), and rebase-moved if the change is not what the reviewer
+// saw: a path they didn't see, or a flag that changed.
+func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys []KeyChange, needs *store.Flag, clashes []CaseCollision, round store.Round, seen []string) []store.Flag {
+	fresh := Flags(x, changed, Ingested{}, round, keys)
+	if needs != nil {
+		fresh = append(fresh, *needs)
+	}
+	if f := Unshown(diffs); f != nil {
+		fresh = append(fresh, *f)
+	}
+	if f := KeyShaped(diffs); f != nil {
+		fresh = append(fresh, *f)
+	}
+	if f := Collided(clashes); f != nil {
+		fresh = append(fresh, *f)
+	}
+	sig := func(fl []store.Flag) string {
+		var parts []string
+		for _, f := range fl {
+			switch f.Kind {
+			case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget,
+				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagNoChange,
+				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged:
+				continue
+			}
+			ps := append([]string{}, f.Paths...)
+			sort.Strings(ps)
+			part := string(f.Kind) + ":" + strings.Join(ps, ",")
+			if len(ps) == 1 && ps[0] == system.LabelsFile {
+				part += ":" + f.Detail // other old or new needs than the reviewer saw
+			}
+			if f.Kind == store.FlagCaseCollision {
+				part += ":" + f.Detail // what it deletes, and how many names aren't in Paths
+			}
+			parts = append(parts, part)
+		}
+		sort.Strings(parts)
+		return strings.Join(parts, ";")
+	}
+	moved := sig(x.Flags) != sig(fresh)
+	// A moved verdict nobody has looked at yet stays: if main moved again
+	// before the send-back, the newer rebase compares against a round no
+	// one approved. It clears only when the decision names the round being
+	// rebased (the one before this new round).
+	if prev := len(x.Rounds) - 2; flagged(x.Flags, store.FlagRebaseMoved) && prev >= 0 &&
+		(x.Decision == nil || x.Decision.Round != x.Rounds[prev].N) {
+		moved = true
+	}
+	saw := map[string]bool{}
+	for _, p := range seen {
+		saw[p] = true
+	}
+	var unseen []string
+	for _, p := range changed {
+		if !saw[p] {
+			unseen = append(unseen, p)
+			moved = true
+		}
+	}
+	for _, f := range x.Flags {
+		switch f.Kind {
+		case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget:
+			fresh = append(fresh, f)
+		}
+	}
+	if moved {
+		detail := "rebasing onto main changed what was reviewed"
+		if len(unseen) > 0 {
+			detail += ": paths the review didn't show"
+		} else {
+			detail += ": its flags changed"
+		}
+		fresh = append(fresh, store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red,
+			Detail: detail + ". Approve this round to merge it.", Paths: unseen})
+	}
+	return fresh
+}
+
+func flagged(fl []store.Flag, k store.FlagKind) bool {
+	for _, f := range fl {
+		if f.Kind == k {
+			return true
+		}
+	}
+	return false
+}
+
+func addFlag(fl []store.Flag, f store.Flag) []store.Flag {
+	for _, x := range fl {
+		if x.Kind == f.Kind {
+			return fl
+		}
+	}
+	return append(fl, f)
+}
+
+func roundsSinceInput(r store.Request) int {
+	n := 0
+	for i := len(r.Rounds) - 1; i >= 0; i-- {
+		n++
+		// A restart carries on the round it cut off: not person input.
+		if k := r.Rounds[i].Kind; k != store.RoundGate && k != store.RoundRestart {
+			break
+		}
+	}
+	return n
+}
+
+// tip is the commit a new round builds on: the last ingested commit since
+// the base last changed (an agent rebase round starts again from main), or
+// the base. Rounds with no commit (questions, cut off) are skipped.
+func tip(r store.Request) string {
+	for i := len(r.Rounds) - 1; i >= 0; i-- {
+		x := r.Rounds[i]
+		if x.Commit != "" {
+			return x.Commit
+		}
+		if x.Kind == store.RoundRebase {
+			break // started from main as it was then: the base
+		}
+	}
+	return r.Base
+}
+
+func lastCommit(r store.Request) string {
+	for i := len(r.Rounds) - 1; i >= 0; i-- {
+		if r.Rounds[i].Commit != "" {
+			return r.Rounds[i].Commit
+		}
+	}
+	return ""
+}
+
+func joinDiffs(d []api.FileDiff) string {
+	var b strings.Builder
+	for _, f := range d {
+		fmt.Fprintf(&b, "--- %s (%s)\n%s\n", f.Path, f.Change, f.Unified)
+	}
+	return b.String()
+}
+
+func (b *Builder) copyAttachments(r store.Request, dst string) error {
+	for _, a := range forRound(r).Attachments {
+		if !store.ValidID(r.ID) || strings.ContainsAny(a.ID, "/\\.") || a.ID == "" {
+			return fmt.Errorf("bad attachment id %q", a.ID)
+		}
+		src, err := os.Open(filepath.Join(b.Attachments, r.ID, a.ID))
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(filepath.Join(dst, AttachmentName(a)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400)
+		if err != nil {
+			src.Close()
+			return err
+		}
+		_, err = io.Copy(out, src)
+		src.Close()
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// revertRound makes a revert request's only round: no agent runs.
+// Its gate still runs.
+func (b *Builder) revertRound(ctx context.Context, r store.Request, head string) error {
+	target, err := b.Store.Get(r.RevertOf)
+	if err != nil || target.Merge == "" {
+		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
+			x.FailedReason = "the request to revert was never merged"
+			return nil
+		}))
+		return errors.Join(err, terr)
+	}
+	rp, err := b.WS.Revert(ctx, r.ID, target.Merge, head)
+	if err != nil || rp.Conflict != "" {
+		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
+			x.FailedReason = "the revert doesn't apply to main as it is now"
+			if rp.Conflict != "" {
+				x.FailedReason += ": " + rp.Conflict
+			}
+			return nil
+		}))
+		return errors.Join(err, terr)
+	}
+	changed, err := b.changedSince(ctx, head, rp.Commit)
+	if err != nil {
+		return err
+	}
+	end := b.Now().UTC()
+	return b.toGating(ctx, r.ID, Ingested{Commit: rp.Commit, Tree: rp.Tree, Changed: changed}, func(x *store.Round) {
+		x.EndedAt = &end
+		x.Final = &store.FinalMessage{Summary: "Revert of request " + target.ID + ".", Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}
+	}, false)
+}
+
+// approved merges an approved request: rebased and re-gated first if main
+// moved, then onto main with the record file, then applied. Nothing
+// is merged whose round has no gate result, even after a restart.
+func (b *Builder) approved(ctx context.Context, r store.Request) error {
+	if m, ok, err := b.WS.Merged(ctx, r.ID); err != nil {
+		return err
+	} else if ok {
+		// A restart came between the merge and the state write.
+		return b.toApplying(ctx, r.ID, m)
+	}
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return err
+	}
+	if rg := r.Remote; rg != nil && (rg.Phase == store.RemoteStaged || rg.Phase == store.RemoteWaiting) && rg.Onto != head {
+		// Main moved under a staged commit: it never lands. The approval
+		// starts again, rebased, re-gated and CI'd.
+		if r, err = b.dropStaged(ctx, r); err != nil {
+			return err
+		}
+	}
+	if head != r.Base {
+		rp, err := b.WS.Rebase(ctx, r.ID, r.Latest().Commit, head)
+		if err != nil {
+			return err
+		}
+		if rp.Conflict != "" {
+			_, err := b.Store.Transition(r.ID, store.Queued, store.From(store.Approved, func(x *store.Request) error {
+				x.NextRound, x.Conflict, x.Decision = store.RoundRebase, rp.Conflict, nil
+				x.ConflictBase = x.Base
+				return nil
+			}))
+			return err
+		}
+		// A clean rebase is a round of its own, by cuttle, with its own
+		// commit, tree and gate. It is gated below before any merge. Its
+		// flags are computed again on the rebased change,
+		// and if the change is not the one the reviewer saw, it goes back
+		// to review. The verdict is saved with the round, so a restart
+		// keeps it.
+		diffs, err := b.diffSince(ctx, head, rp.Commit)
+		if err != nil {
+			return err
+		}
+		changed := pathsOf(diffs)
+		keys, err := b.WS.ManifestKeys(ctx, head, rp.Commit)
+		if err != nil {
+			return err
+		}
+		needs, err := b.needsFlag(ctx, head, rp.Commit, changed)
+		if err != nil {
+			return err
+		}
+		clashes, err := b.WS.CaseCollisions(ctx, head, rp.Commit)
+		if err != nil {
+			return err
+		}
+		seen, err := b.changedSince(ctx, r.Base, r.Latest().Commit)
+		if err != nil {
+			return err
+		}
+		now := b.Now().UTC()
+		r, err = b.Store.Update(r.ID, func(x *store.Request) error {
+			x.Base = head
+			round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent,
+				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree,
+				Final: &store.FinalMessage{Summary: "Rebased onto main.", Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
+			x.Rounds = append(x.Rounds, round)
+			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, round, seen)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	var twin *contract.TwinSpec
+	if l := r.Latest(); len(l.Gate) == 0 {
+		g, err := b.runGate(ctx, r)
+		if err != nil {
+			return err
+		}
+		twin = &g.twin
+		if !g.ok {
+			b.startTwin(ctx, g.twin)
+			_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, func(x *store.Request) error {
+				x.Latest().Gate = g.steps
+				x.Decision = nil
+				x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "the gate fails after rebasing onto main"})
+				return nil
+			}))
+			return err
+		}
+		r, err = b.Store.Update(r.ID, func(x *store.Request) error {
+			x.Latest().Gate = g.steps
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if l := r.Latest(); l.Kind == store.RoundRebase && r.Decision.Round != l.N && flagged(r.Flags, store.FlagRebaseMoved) {
+		// The reviewer approved another change than the one that would
+		// merge: they look again, and approving this round merges it.
+		if twin != nil {
+			b.startTwin(ctx, *twin)
+		}
+		_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, func(x *store.Request) error {
+			x.Decision = nil
+			return nil
+		}))
+		return err
+	}
+	l := r.Latest()
+	trailers, err := mergeTrailers(r)
+	if err != nil {
+		return err
+	}
+	spec := MergeSpec{
+		ID: r.ID, Onto: head, Commit: l.Commit, Tree: l.Tree, Record: Record(r),
+		Message:  fmt.Sprintf("%s (request %s)", oneLine(r.Title), r.ID),
+		Trailers: trailers,
+	}
+	if b.Remote != nil {
+		return b.viaRemote(ctx, r, head, spec)
+	}
+	if r.Remote != nil && (r.Remote.Phase == store.RemoteStaged || r.Remote.Phase == store.RemoteWaiting) {
+		return fmt.Errorf("builder: %s: out for CI, and remote mode is off", r.ID)
+	}
+	m, err := b.WS.Merge(ctx, spec)
+	if err != nil {
+		return err
+	}
+	return b.toApplying(ctx, r.ID, m)
+}
+
+// mergeTrailers are the merge's trailers: the request, its approver, and
+// one Cuttle-Ref per ref. The refs were checked at create; they are
+// checked again here, where they become commit text, and a bad one stops
+// the merge rather than write a trailer from it. Last come the trailers of
+// what agents did (withVia).
+func mergeTrailers(r store.Request) ([][2]string, error) {
+	if err := store.ValidRefs(r.Refs); err != nil {
+		return nil, fmt.Errorf("builder: %s: refs: %w", r.ID, err)
+	}
+	t := [][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Approved-By", oneLine(r.Decision.By)}}
+	for _, ref := range r.Refs {
+		t = append(t, [2]string{"Cuttle-Ref", ref.String()})
+	}
+	return withVia(t, r)
+}
+
+type gateRun struct {
+	steps []store.GateStep
+	ok    bool
+	twin  contract.TwinSpec // to start the twin on this export
+}
+
+// runGate gates the latest round's commit on a fresh export, with no state
+// change. The request's twin is stopped first: it runs from the export
+// this replaces.
+func (b *Builder) runGate(ctx context.Context, r store.Request) (gateRun, error) {
+	l := r.Latest()
+	changed, err := b.changedSince(ctx, r.Base, l.Commit)
+	if err != nil {
+		return gateRun{}, err
+	}
+	units := Units(changed)
+	b.stopTwin(r.ID)
+	dir := filepath.Join(b.State, "export", r.ID, strconv.Itoa(l.N))
+	if err := os.RemoveAll(filepath.Join(b.State, "export", r.ID)); err != nil {
+		return gateRun{}, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return gateRun{}, err
+	}
+	if err := b.WS.Export(ctx, l.Commit, dir); err != nil {
+		return gateRun{}, err
+	}
+	g := gateRun{twin: contract.TwinSpec{RequestID: r.ID, Commit: l.Commit, ExportDir: dir, Units: units}}
+	g.steps, err = b.Gate.Run(ctx, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed})
+	if err != nil {
+		// The gate couldn't run: a fault, not a verdict. It is a step
+		// error (backoff, retry, give up after MaxErrors), never a failing
+		// gate that would send the agent another round.
+		return gateRun{}, fmt.Errorf("gate: %w", err)
+	}
+	g.ok = len(g.steps) > 0
+	for _, s := range g.steps {
+		g.ok = g.ok && s.OK
+	}
+	return g, nil
+}
+
+func (b *Builder) toApplying(ctx context.Context, id, merge string) error {
+	if err := b.markApplying(id, merge); err != nil {
+		return err
+	}
+	return b.apply(ctx, id)
+}
+
+func (b *Builder) markApplying(id, merge string) error {
+	b.stopTwin(id)
+	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
+		x.Merge, x.Record = merge, merge
+		return nil
+	}))
+	return err
+}
+
+// apply asks the runtime to converge to the merge. Calling it again after a
+// restart is safe: Apply is idempotent.
+func (b *Builder) apply(ctx context.Context, id string) error {
+	r, err := b.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	if stopped, err := b.pushMain(ctx, r); stopped || err != nil {
+		return err
+	}
+	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
+	if err != nil {
+		return err
+	}
+	changed := map[string][]string{}
+	for _, f := range d {
+		if strings.HasPrefix(f.Path, ".cuttle/") {
+			continue // the request records: nothing to apply
+		}
+		u := UnitOf(f.Path)
+		p := f.Path
+		if u != "" {
+			p = strings.TrimPrefix(f.Path, "units/"+u+"/")
+		}
+		changed[u] = append(changed[u], p)
+	}
+	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: id, Commit: r.Merge, Prev: r.Base, Changed: changed})
+	if aerr != nil {
+		b.Logf("builder: %s: apply: %v", id, aerr)
+		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}}
+	}
+	to := store.Applied
+	if !res.OK {
+		to = store.ApplyFailed
+	}
+	_, err = b.Store.Transition(id, to, store.From(store.Applying, func(x *store.Request) error {
+		x.Apply = &res
+		return nil
+	}))
+	return err
+}
+
+// recordRejection commits the rejected request's record file on main.
+func (b *Builder) recordRejection(ctx context.Context, r store.Request) error {
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return err
+	}
+	trailers, err := withVia([][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Rejected-By", oneLine(r.Decision.By)}}, r)
+	if err != nil {
+		return err
+	}
+	c, err := b.WS.Record(ctx, MergeSpec{ID: r.ID, Onto: head, Record: Record(r),
+		Message: fmt.Sprintf("Rejected: %s (request %s)", oneLine(r.Title), r.ID), Trailers: trailers})
+	if err != nil {
+		return err
+	}
+	b.stopTwin(r.ID)
+	_, err = b.Store.Update(r.ID, func(x *store.Request) error {
+		x.Record = c
+		return nil
+	})
+	return err
+}

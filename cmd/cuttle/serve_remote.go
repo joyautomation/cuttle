@@ -1,0 +1,88 @@
+package main
+
+// CI/CD mode's flags and the askpass helper.
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/remote"
+)
+
+func init() {
+	register("git-askpass", "git's credential helper for --remote (run by git, not by hand)", func(args []string) int {
+		if len(args) != 1 {
+			return 2
+		}
+		if err := remote.Askpass(args[0], os.Getenv, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	})
+}
+
+// remoteFlags are serve's flags for CI/CD mode. With --remote unset, none
+// of the others may be set: a half-configured second gate must not look
+// like a configured one.
+type remoteFlags struct {
+	url, tokenFile, api, repo *string
+	checks                    *stringList
+	poll, start, timeout      *time.Duration
+}
+
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
+func addRemoteFlags(fs *flag.FlagSet) *remoteFlags {
+	f := &remoteFlags{checks: &stringList{}}
+	f.url = fs.String("remote", "", "CI/CD mode: the git remote an approved change is pushed to, https://... or file:///...")
+	f.tokenFile = fs.String("remote-token-file", "", "the remote's token (ours, mode 0600); never on a command line")
+	f.api = fs.String("remote-ci-api", "", "the CI API base (default https://api.github.com, only when the remote is on github.com; required otherwise; plain http only on loopback)")
+	f.repo = fs.String("remote-ci-repo", "", "owner/repo on the CI API (default: from the https URL)")
+	fs.Var(f.checks, "remote-ci-check", "a CI check that must pass (repeat for each); at least one is required")
+	f.poll = fs.Duration("remote-ci-poll", 10*time.Second, "how often CI is read")
+	f.start = fs.Duration("remote-ci-start", 3*time.Minute, "a required check must appear within this")
+	f.timeout = fs.Duration("remote-ci-timeout", 30*time.Minute, "CI must finish within this")
+	return f
+}
+
+// build returns nil for no remote. It refuses anything fail-open.
+func (f *remoteFlags) build(fs *flag.FlagSet, repo, state string) (builder.Remote, builder.RemoteTimes, error) {
+	var times builder.RemoteTimes
+	if *f.url == "" {
+		var stray []string
+		fs.Visit(func(x *flag.Flag) {
+			if strings.HasPrefix(x.Name, "remote-") {
+				stray = append(stray, "--"+x.Name)
+			}
+		})
+		if len(stray) > 0 {
+			return nil, times, fmt.Errorf("%s set without --remote", strings.Join(stray, ", "))
+		}
+		return nil, times, nil
+	}
+	if *f.poll < 200*time.Millisecond || *f.poll > time.Minute {
+		return nil, times, fmt.Errorf("--remote-ci-poll must be 200ms to 1m")
+	}
+	if *f.start < time.Second || *f.start > time.Hour || *f.timeout < *f.start || *f.timeout > 24*time.Hour {
+		return nil, times, fmt.Errorf("--remote-ci-start must be 1s to 1h and --remote-ci-timeout from there to 24h")
+	}
+	gitDir, err := filepath.Abs(repo)
+	if err != nil {
+		return nil, times, err
+	}
+	r, err := remote.New(remote.Config{URL: *f.url, TokenFile: *f.tokenFile, APIBase: *f.api, Repo: *f.repo,
+		Checks: *f.checks, GitDir: gitDir, Scratch: filepath.Join(state, "remote")})
+	if err != nil {
+		return nil, times, err
+	}
+	return r, builder.RemoteTimes{Poll: *f.poll, Start: *f.start, Timeout: *f.timeout}, nil
+}

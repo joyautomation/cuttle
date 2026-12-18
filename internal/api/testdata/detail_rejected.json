@@ -1,0 +1,43 @@
+{
+  "id": "r-20261209-0009",
+  "title": "Revert r-20261209-0007",
+  "text": "Revert request r-20261209-0007.",
+  "by": "admin",
+  "created_at": "2026-12-09T19:00:00Z",
+  "updated_at": "2026-12-09T19:04:00Z",
+  "state": "rejected", "refs": [],
+  "where": {
+    "instance": "dev-1",
+    "unit": "",
+    "page": "/"
+  },
+  "attachments": [],
+  "base": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
+  "branch": "req/r-20261209-0009",
+  "rounds": [],
+  "answers": [],
+  "comments": [],
+  "flags": [],
+  "decision": {
+    "kind": "reject",
+    "by": "admin",
+    "at": "2026-12-09T19:04:00Z",
+    "round": 1,
+    "commit": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
+    "tree": "1234567890abcdef1234567890abcdef12345678",
+    "reason": "Keep the trip."
+  },
+  "revert_of": "r-20261209-0007",
+  "round": 0,
+  "timed_out": false,
+  "cost_usd": 0,
+  "diff": {
+    "screens": [],
+    "logic": [],
+    "tests": [],
+    "config": [],
+    "system": []
+  },
+  "twins": [],
+  "record": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f"
+}

@@ -1,0 +1,174 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+type heldRemote struct {
+	builder.Remote
+	held  string
+	err   error
+	block bool
+}
+
+func (h heldRemote) HeldHead(ctx context.Context, _ string) (string, error) {
+	if h.block {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return h.held, h.err
+}
+
+type recApplier struct{ got []contract.ApplyRequest }
+
+func (r *recApplier) Apply(_ context.Context, q contract.ApplyRequest) (contract.ApplyResult, error) {
+	r.got = append(r.got, q)
+	return contract.ApplyResult{OK: true}, nil
+}
+
+type listed struct {
+	all []store.Request
+	err error
+}
+
+func (l listed) List() ([]store.Request, error) { return l.all, l.err }
+
+var everything = func(string) bool { return true }
+
+func req(id, merge, onto string, pushed bool, age time.Duration) store.Request {
+	return store.Request{ID: id, Merge: merge, UpdatedAt: time.Now().Add(-age),
+		Remote: &store.RemoteGate{MainPushed: pushed, Onto: onto}}
+}
+
+func runStart(t *testing.T, rem builder.Remote, head string, st requestLister, exists func(string) bool) (string, string, error) {
+	t.Helper()
+	ap := &recApplier{}
+	var log []string
+	_, err := startPlant(context.Background(), ap, rem, head, st, exists, func(f string, a ...any) {
+		log = append(log, strings.TrimSpace(strings.ReplaceAll(fmt.Sprintf(f, a...), "\n", " ")))
+	})
+	if err != nil {
+		return "", strings.Join(log, "|"), err
+	}
+	if len(ap.got) != 1 {
+		t.Fatalf("applied %d times", len(ap.got))
+	}
+	return ap.got[0].Commit, strings.Join(log, "|"), nil
+}
+
+// with a remote the plant starts on the commit the remote holds, never
+// on local main's unpushed head, and logs both commits when they differ.
+func TestStartPlantRemoteAnswers(t *testing.T) {
+	st := listed{}
+	if c, log, err := runStart(t, nil, "aaa", st, everything); err != nil || c != "aaa" || log != "" {
+		t.Fatalf("no remote: %q %q %v", c, log, err)
+	}
+	if c, log, err := runStart(t, heldRemote{held: "aaa"}, "aaa", st, everything); err != nil || c != "aaa" || log != "" {
+		t.Fatalf("remote has it: %q %q %v", c, log, err)
+	}
+	c, log, err := runStart(t, heldRemote{held: "old"}, "new", st, everything)
+	if err != nil || c != "old" || !strings.Contains(log, "new") || !strings.Contains(log, "old") {
+		t.Fatalf("remote behind: %q %q %v", c, log, err)
+	}
+}
+
+// F1: a remote that can't be asked still lets the plant start, but never on
+// a merge that isn't known pushed; the log says which case it took and names
+// both commits.
+func TestStartPlantRemoteDown(t *testing.T) {
+	down := heldRemote{err: errors.New("dial tcp: i/o timeout")}
+	pushed1 := req("r-1", "m1", "m0", true, 3*time.Hour)
+	pushed2 := req("r-2", "m2", "m1", true, 2*time.Hour)
+	stuck := req("r-3", "m3", "m2", false, time.Hour)
+	later := req("r-4", "m4", "m3", false, 0)
+
+	// A pushed merge and a later unpushed one: the commit before the unpushed.
+	c, log, err := runStart(t, down, "m4", listed{all: []store.Request{pushed1, pushed2, stuck, later}}, everything)
+	if err != nil || c != "m2" || !strings.Contains(log, "r-3") || !strings.Contains(log, "m4") || !strings.Contains(log, "i/o timeout") {
+		t.Fatalf("unpushed: %q %q %v", c, log, err)
+	}
+	// Only unpushed ones (the first approval after a plant had no remote):
+	// before the first, never the unpushed head.
+	c, _, err = runStart(t, down, "m3", listed{all: []store.Request{stuck}}, everything)
+	if err != nil || c != "m2" {
+		t.Fatalf("only unpushed: %q %v", c, err)
+	}
+	// Stopped or refused (apply-failed, not pushed) is unpushed too.
+	af := stuck
+	af.State = store.ApplyFailed
+	if c, _, err = runStart(t, down, "m3", listed{all: []store.Request{pushed1, af}}, everything); err != nil || c != "m2" {
+		t.Fatalf("apply-failed: %q %v", c, err)
+	}
+	// Everything pushed: the newest pushed merge, by the store's order.
+	c, log, err = runStart(t, down, "m9", listed{all: []store.Request{pushed2, pushed1}}, everything)
+	if err != nil || c != "m2" || !strings.Contains(log, "newest merge recorded as pushed") {
+		t.Fatalf("pushed: %q %q %v", c, log, err)
+	}
+	// No request ever went through the remote: local head, and it says so.
+	c, log, err = runStart(t, down, "m0", listed{all: []store.Request{{ID: "r-0", Merge: "m0"}}}, everything)
+	if err != nil || c != "m0" || !strings.Contains(log, "no request ever went through the remote") {
+		t.Fatalf("none: %q %q %v", c, log, err)
+	}
+	// A token the remote refused is the same as down.
+	refused := heldRemote{err: &builder.RefusedError{Why: "401"}}
+	if c, _, err = runStart(t, refused, "m4", listed{all: []store.Request{pushed2, stuck}}, everything); err != nil || c != "m2" {
+		t.Fatalf("refused: %q %v", c, err)
+	}
+}
+
+// F3: a recorded commit the repo doesn't hold is skipped, and the log says
+// when nothing usable is left.
+func TestStartPlantSkipsCommitsTheRepoLacks(t *testing.T) {
+	down := heldRemote{err: errors.New("down")}
+	pushed1 := req("r-1", "m1", "m0", true, 3*time.Hour)
+	pushed2 := req("r-2", "m2", "m1", true, 2*time.Hour)
+	has := func(c string) bool { return c != "m2" }
+	c, _, err := runStart(t, down, "m9", listed{all: []store.Request{pushed1, pushed2}}, has)
+	if err != nil || c != "m1" {
+		t.Fatalf("newest is missing: %q %v", c, err)
+	}
+	c, log, err := runStart(t, down, "m9", listed{all: []store.Request{pushed1, pushed2}}, func(string) bool { return false })
+	if err != nil || c != "m9" || !strings.Contains(log, "LOCAL HEAD") {
+		t.Fatalf("none held: %q %q %v", c, log, err)
+	}
+	// The commit before an unpushed merge that the repo lacks falls through.
+	stuck := req("r-3", "m3", "gone", false, time.Hour)
+	if c, _, err = runStart(t, down, "m9", listed{all: []store.Request{pushed1, stuck}}, func(c string) bool { return c != "gone" }); err != nil || c != "m1" {
+		t.Fatalf("onto missing: %q %v", c, err)
+	}
+}
+
+// F1: a store that can't be read is an error, never a silent fallback.
+func TestStartPlantStoreUnreadable(t *testing.T) {
+	ap := &recApplier{}
+	_, err := startPlant(context.Background(), ap, heldRemote{err: errors.New("down")}, "m9",
+		listed{err: errors.New("closed")}, everything, func(string, ...any) {})
+	if err == nil || len(ap.got) != 0 {
+		t.Fatalf("started with an unreadable store: %v applies %d", err, len(ap.got))
+	}
+}
+
+// F4: the start's question to the remote is bounded, so a black-holed
+// remote doesn't hold the plant for the git timeout.
+func TestStartPlantProbeIsBounded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the probe")
+	}
+	t0 := time.Now()
+	c, _, err := runStart(t, heldRemote{block: true}, "m1", listed{}, everything)
+	if err != nil || c != "m1" {
+		t.Fatalf("%q %v", c, err)
+	}
+	if d := time.Since(t0); d > startProbe+5*time.Second || d < startProbe-time.Second {
+		t.Errorf("took %v, the probe is %v", d, startProbe)
+	}
+}

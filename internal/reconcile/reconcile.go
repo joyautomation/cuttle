@@ -1,0 +1,334 @@
+// Package reconcile converges the running units to system.yaml at main's
+// HEAD.
+package reconcile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+// ErrNotActivatable is what Host.Activate returns when Nautilus answered
+// 404 (it never captured the commit) or 409 (topology changed). The
+// reconciler falls back to a restart.
+var ErrNotActivatable = errors.New("commit not activatable")
+
+// Host is what the reconciler drives: the real implementation supervises
+// naut run children, a fake stands in for tests.
+type Host interface {
+	// System reads system.yaml as of commit.
+	System(commit string) (*system.System, error)
+	// Running lists the units that run, with the commit each runs.
+	Running() map[string]string
+	// Start runs unit from commit. Stop stops it.
+	Start(ctx context.Context, unit, commit string) error
+	Stop(unit string) error
+	// Activate warm-swaps the running unit to commit.
+	Activate(ctx context.Context, unit, commit string) error
+	// Health checks /api/meta answers and the programs run.
+	Health(ctx context.Context, unit string) error
+}
+
+// Relabeler is an optional Host method: a unit whose running files need no
+// change for a commit (nothing it reads changed) is recorded as running that
+// commit. Without it the next apply sees the unit on an older commit than
+// Prev and restarts it for nothing.
+type Relabeler interface {
+	Relabel(unit, commit string)
+}
+
+// Reconciler implements contract.Applier.
+type Reconciler struct {
+	Host     Host
+	Instance string
+	// HealthWait is how long a unit gets to become healthy after a change.
+	HealthWait time.Duration
+
+	mu     sync.Mutex // one apply at a time
+	lastMu sync.Mutex // guards last, so /instance never waits on an apply
+	last   map[string]contract.UnitApply
+}
+
+var _ contract.Applier = (*Reconciler)(nil)
+
+// programExt are the files a warm swap can replace: program sources.
+var programExt = map[string]bool{".st": true, ".fbd": true, ".ld": true, ".sfc": true}
+
+// OnlyPrograms reports whether every changed path is something a warm swap
+// handles. Nautilus doesn't decide this (it answers 200 for a commit that
+// also changed tags: a Nautilus gap), so Cuttle does. Test files and
+// markdown never reach the running controller, so they don't count.
+func OnlyPrograms(changed []string) bool {
+	for _, p := range changed {
+		switch {
+		case programExt[strings.ToLower(path.Ext(p))]:
+		case strings.HasSuffix(p, "_test.yaml"), strings.HasSuffix(p, ".md"):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// rootSafe reports whether every changed file outside the unit dirs (key "")
+// is one a running controller can't read. It is an allowlist: system.yaml,
+// runner-labels.yaml (Cuttle's own), AGENTS.md, .gitignore and *.md. In phase 1 naut reads nothing outside its
+// own unit dir, which is why relabeling a unit on such a change is safe; any
+// other root file (shared/limits.yaml, say) may be read by a later naut, so
+// the unit restarts instead.
+func rootSafe(changed []string) bool {
+	for _, p := range changed {
+		switch {
+		case p == "system.yaml", p == system.LabelsFile, p == "AGENTS.md", p == ".gitignore":
+		case !strings.Contains(p, "/") && strings.HasSuffix(p, ".md"):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func touchesRuntime(changed []string) bool {
+	for _, p := range changed {
+		if !strings.HasSuffix(p, "_test.yaml") && !strings.HasSuffix(p, ".md") {
+			return true
+		}
+	}
+	return false
+}
+
+// Apply converges this instance to req.Commit. It is idempotent: a unit
+// already running Commit is reported as ActionNone.
+func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sys, err := r.Host.System(req.Commit)
+	if err != nil {
+		return contract.ApplyResult{}, fmt.Errorf("reading system.yaml at %s: %w", req.Commit, err)
+	}
+	want := map[string]bool{}
+	for _, u := range sys.UnitsOn(r.Instance) {
+		want[u] = true
+	}
+	running := r.Host.Running()
+	units := map[string]bool{}
+	for u := range want {
+		units[u] = true
+	}
+	for u := range running {
+		units[u] = true
+	}
+	names := make([]string, 0, len(units))
+	for u := range units {
+		names = append(names, u)
+	}
+	sort.Strings(names)
+
+	res := contract.ApplyResult{Commit: req.Commit, OK: true}
+	for _, u := range names {
+		ua := r.applyUnit(ctx, req, u, want[u], running)
+		if !ua.OK {
+			res.OK = false
+		}
+		res.Units = append(res.Units, ua)
+		r.remember(ua)
+	}
+	return res, nil
+}
+
+func (r *Reconciler) remember(ua contract.UnitApply) {
+	r.lastMu.Lock()
+	defer r.lastMu.Unlock()
+	if r.last == nil {
+		r.last = map[string]contract.UnitApply{}
+	}
+	r.last[ua.Unit] = ua
+}
+
+// Units lists the units with a last apply outcome, sorted.
+func (r *Reconciler) Units() []string {
+	r.lastMu.Lock()
+	defer r.lastMu.Unlock()
+	out := make([]string, 0, len(r.last))
+	for u := range r.last {
+		out = append(out, u)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// LastApply returns a unit's last apply outcome, for /instance.
+func (r *Reconciler) LastApply(unit string) (contract.UnitApply, bool) {
+	r.lastMu.Lock()
+	defer r.lastMu.Unlock()
+	ua, ok := r.last[unit]
+	return ua, ok
+}
+
+func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, unit string, wanted bool, running map[string]string) contract.UnitApply {
+	ua := contract.UnitApply{Unit: unit, Action: contract.ActionNone, OK: true, Commit: running[unit], At: time.Now()}
+	cur, isRunning := running[unit]
+	fail := func(err error) contract.UnitApply {
+		ua.OK, ua.Error = false, err.Error()
+		return ua
+	}
+	switch {
+	case !wanted && isRunning:
+		ua.Action = contract.ActionStop
+		if err := r.Host.Stop(unit); err != nil {
+			return fail(err)
+		}
+		ua.Commit = ""
+		return ua
+	case !wanted:
+		return ua
+	case !isRunning:
+		ua.Action = contract.ActionStart
+		if err := r.Host.Start(ctx, unit, req.Commit); err != nil {
+			return fail(err)
+		}
+		return r.settle(ctx, ua, req.Commit, "", false)
+	case cur == req.Commit:
+		return ua // idempotent: already there
+	}
+	// Changed is relative to Prev. It says what differs from what the unit
+	// runs only if the unit runs Prev: after a failed apply that rolled
+	// back, the unit runs an older commit than Prev, and the changes in
+	// between (a tag, say) must not be skipped or half-applied.
+	if cur != req.Prev {
+		log.Printf("cuttle: reconcile: %s runs %s, not Prev %s; restarting", unit, short(cur), short(req.Prev))
+		return r.restart(ctx, ua, unit, req.Commit, cur)
+	}
+	changed := req.Changed[unit]
+	if !rootSafe(req.Changed[""]) {
+		return r.restart(ctx, ua, unit, req.Commit, cur)
+	}
+	if !touchesRuntime(changed) {
+		// Nothing the running controller reads changed: it keeps running, and
+		// the host records it on the new commit so the next apply doesn't
+		// find it behind Prev and restart it.
+		if rl, ok := r.Host.(Relabeler); ok {
+			rl.Relabel(unit, req.Commit)
+		}
+		ua.Commit = req.Commit
+		return ua
+	}
+	if OnlyPrograms(changed) {
+		ua.Action = contract.ActionActivate
+		err := r.Host.Activate(ctx, unit, req.Commit)
+		if err == nil {
+			return r.settle(ctx, ua, req.Commit, cur, true)
+		}
+		log.Printf("cuttle: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
+	}
+	return r.restart(ctx, ua, unit, req.Commit, cur)
+}
+
+func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, commit, cur string) contract.UnitApply {
+	ua.Action = contract.ActionRestart
+	if err := r.Host.Stop(unit); err != nil {
+		ua.OK, ua.Error = false, err.Error()
+		return ua
+	}
+	if err := r.Host.Start(ctx, unit, commit); err != nil {
+		return r.rollback(ctx, ua, cur, err)
+	}
+	return r.settle(ctx, ua, commit, cur, false)
+}
+
+// settle checks health after a change and rolls back to prev on failure.
+func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, prev string, activated bool) contract.UnitApply {
+	err := r.waitHealthy(ctx, ua.Unit)
+	if err == nil {
+		ua.Commit = commit
+		return ua
+	}
+	if prev == "" {
+		// Nothing to go back to. Don't leave the sick child running, or a
+		// later apply would see the unit as running and do nothing.
+		if serr := r.Host.Stop(ua.Unit); serr != nil {
+			log.Printf("cuttle: reconcile: %s: stopping the unhealthy unit: %v", ua.Unit, serr)
+		}
+		ua.OK, ua.Error = false, "unhealthy after start: "+err.Error()
+		return ua
+	}
+	if activated {
+		// Warm swap back; if that fails too, restart on the previous commit.
+		if aerr := r.Host.Activate(ctx, ua.Unit, prev); aerr == nil && r.waitHealthy(ctx, ua.Unit) == nil {
+			ua.OK, ua.Error, ua.RolledBack, ua.Commit = false, "unhealthy after activate: "+err.Error(), true, prev
+			return ua
+		}
+		r.stop(ua.Unit)
+	}
+	return r.rollback(ctx, ua, prev, err)
+}
+
+// rollback restarts the unit on prev and reports the failure.
+func (r *Reconciler) rollback(ctx context.Context, ua contract.UnitApply, prev string, cause error) contract.UnitApply {
+	ua.OK, ua.Error = false, "apply failed: "+cause.Error()
+	if prev == "" {
+		return ua
+	}
+	// A cancelled request must not leave the unit stopped.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.healthWait()+time.Minute)
+	defer cancel()
+	r.stop(ua.Unit)
+	if err := r.Host.Start(ctx, ua.Unit, prev); err != nil {
+		ua.Error += "; rollback to " + short(prev) + " also failed: " + err.Error()
+		return ua
+	}
+	if err := r.waitHealthy(ctx, ua.Unit); err != nil {
+		ua.Error += "; rolled back to " + short(prev) + " but it is unhealthy: " + err.Error()
+		return ua
+	}
+	ua.RolledBack, ua.Commit = true, prev
+	return ua
+}
+
+func (r *Reconciler) stop(unit string) {
+	if err := r.Host.Stop(unit); err != nil {
+		log.Printf("cuttle: reconcile: %s: stop: %v", unit, err)
+	}
+}
+
+func (r *Reconciler) healthWait() time.Duration {
+	if r.HealthWait == 0 {
+		return 30 * time.Second
+	}
+	return r.HealthWait
+}
+
+func (r *Reconciler) waitHealthy(ctx context.Context, unit string) error {
+	wait := r.healthWait()
+	deadline := time.Now().Add(wait)
+	for {
+		err := r.Host.Health(ctx, unit)
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func short(c string) string {
+	if len(c) > 8 {
+		return c[:8]
+	}
+	return c
+}

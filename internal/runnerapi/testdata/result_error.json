@@ -1,0 +1,5 @@
+{"agent": "claude", "agent_version": "2.1.346", "model": "claude-opus-5-5",
+ "auth": "api-key", "exit_code": 127, "turns": 0, "cost_usd": 0,
+ "timed_out": false, "over_budget": false,
+ "error": "claude exited before its first turn",
+ "final": "", "files": 1, "bytes": 20, "unsent": [], "notes": []}

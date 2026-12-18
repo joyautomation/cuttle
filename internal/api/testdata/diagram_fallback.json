@@ -1,0 +1,12 @@
+{
+  "path": "units/lift-station/programs/seq.sfc",
+  "round": 2,
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "base": {
+    "missing": true,
+    "fallback": "this naut has no diagram model command"
+  },
+  "head": {
+    "fallback": "naut diagram model took longer than 20s"
+  }
+}
