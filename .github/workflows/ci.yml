@@ -3,6 +3,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Run by hand on any branch: Actions > ci > Run workflow.
+  workflow_dispatch:
 permissions:
   contents: read
 # A new push to a PR cancels that PR's older run, so old heads don't hold up the queue.
