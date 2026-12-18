@@ -22,7 +22,7 @@ try {
 	const href = await link.getAttribute('href');
 	const unit = await ctx.newPage();
 	await unit.goto(href);
-	await unit.getByRole('button', { name: '+ Request' }).click({ timeout: 60_000 });
+	await unit.getByRole('button', { name: 'Request', exact: true }).click({ timeout: 60_000 });
 	await unit.locator('textarea[aria-label="Request text"]').fill('Add a comment line to the top of fleet.st saying what the program does');
 	await unit.getByRole('button', { name: 'Send request' }).click();
 	const status = unit.getByRole('status').first();
