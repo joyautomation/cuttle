@@ -181,6 +181,10 @@ func TestAgentFilingLimits(t *testing.T) {
 // that gave up on a call repeats it.
 func TestAgentFilesTheSameAgain(t *testing.T) {
 	e, s := viaSetup(t, editLift)
+	// Noon UTC: the clock moves by minutes below, and the count of requests
+	// filed today starts again at 0 on a new UTC day.
+	noon := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return noon }
 	in := api.CreateInput{Text: "Trip on high level", Unit: "lift"}
 	first, err := s.Create(e.ctx, agent, in)
 	if err != nil || first.Already != "" {

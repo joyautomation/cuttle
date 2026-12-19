@@ -414,7 +414,9 @@ func TestManyMarkersCostOnePass(t *testing.T) {
 		if _, err := pemLines(t.Context(), text); err != nil {
 			t.Fatal(err)
 		}
-		if d := time.Since(start); d > 10*time.Second {
+		// Two passes per marker take minutes; one pass took over 10 s under
+		// -race on a busy CI runner.
+		if d := time.Since(start); d > 30*time.Second {
 			t.Errorf("%.40q...: %v", text, d)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
