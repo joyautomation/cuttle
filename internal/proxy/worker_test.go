@@ -22,13 +22,24 @@ import (
 )
 
 // workerScript answers page loads and files as naut's own worker does.
-const workerScript = `self.addEventListener('install', (e) => e.waitUntil(self.skipWaiting()));
+// It is strict, and /strict says whether it still is.
+const workerScript = workerStart + workerRest
+
+const workerStart = "/* a unit's own worker */\n'use strict';"
+
+const workerRest = `
+const strict = (function () { return this === undefined; })();
+self.addEventListener('install', (e) => e.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
 	const req = e.request;
 	if (req.method !== 'GET') return;
 	if (req.mode === 'navigate') {
 		e.respondWith(fetch(req).catch(() => new Response('offline')));
+		return;
+	}
+	if (new URL(req.url).pathname === '/strict') {
+		e.respondWith(new Response(String(strict)));
 		return;
 	}
 	e.respondWith(fetch(req));
@@ -46,6 +57,7 @@ func workerNaut(t *testing.T, encoding string) (*url.URL, *atomic.Pointer[http.H
 			last.Store(&h)
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			w.Header().Set("Etag", `"v1"`)
+			w.Header().Set("Last-Modified", "Fri, 18 Dec 2026 00:00:00 GMT")
 			if encoding != "" {
 				w.Header().Set("Content-Encoding", encoding)
 			}
@@ -101,11 +113,12 @@ func yes() bool { return true }
 func no() bool  { return false }
 
 func TestWorkerLeavesPageLoadsToTheBrowser(t *testing.T) {
-	load := map[string]string{"Cookie": good, "Service-Worker": "script", "Sec-Fetch-Site": "same-origin", "If-None-Match": `"v1"`}
+	load := map[string]string{"Cookie": good, "Service-Worker": "script", "Sec-Fetch-Dest": "serviceworker", "Sec-Fetch-Site": "same-origin",
+		"If-None-Match": `"v1"`, "If-Modified-Since": "Fri, 18 Dec 2026 00:00:00 GMT", "If-Range": `"v1"`, "Range": "bytes=0-9"}
 	naut, last := workerNaut(t, "")
 	s := workerPort(t, yes, naut, frontOrigin, twinOrigin)
 	body, resp := get(t, s.URL+"/sw.js", load)
-	if resp.StatusCode != 200 || body != leaveNavigations+workerScript {
+	if resp.StatusCode != 200 || body != workerStart+";"+leaveNavigations+workerRest {
 		t.Errorf("the worker's script: %d %q", resp.StatusCode, body)
 	}
 	if resp.ContentLength != int64(len(body)) || resp.Header.Get("Etag") != "" {
@@ -114,8 +127,13 @@ func TestWorkerLeavesPageLoadsToTheBrowser(t *testing.T) {
 	if v := strings.Join(resp.Header.Values("Vary"), ","); !strings.Contains(v, "Service-Worker") {
 		t.Errorf("Vary: %q", v)
 	}
-	if last.Load().Get("If-None-Match") != "" {
-		t.Error("a browser with the old script could hear 'not modified'")
+	if v := resp.Header.Get("Last-Modified"); v != "" {
+		t.Errorf("Last-Modified of the changed script: %q", v)
+	}
+	for _, k := range []string{"If-None-Match", "If-Modified-Since", "If-Range", "Range"} {
+		if v := last.Load().Get(k); v != "" {
+			t.Errorf("naut got %s %q: it could answer with less than the script", k, v)
+		}
 	}
 
 	// The file read as a file, and every other file, stay naut's.
@@ -126,12 +144,17 @@ func TestWorkerLeavesPageLoadsToTheBrowser(t *testing.T) {
 		t.Errorf("sw.js as a file, again: %d", resp.StatusCode)
 	}
 
+	// A page can say Service-Worker, but not what its fetch is for.
+	if body, resp := get(t, s.URL+"/sw.js", map[string]string{"Cookie": good, "Service-Worker": "script", "Sec-Fetch-Dest": "empty"}); body != workerScript || resp.Header.Get("Etag") != `"v1"` {
+		t.Errorf("a page's own fetch that says it loads a worker: %q", body)
+	}
+
 	// Reading needs no sign-in: the worker breaks nothing, and stays.
 	open := workerPort(t, no, naut, frontOrigin, twinOrigin)
-	if body, _ := get(t, open.URL+"/sw.js", map[string]string{"Service-Worker": "script"}); body != workerScript {
+	if body, _ := get(t, open.URL+"/sw.js", map[string]string{"Service-Worker": "script", "Sec-Fetch-Dest": "serviceworker"}); body != workerScript {
 		t.Errorf("without a sign-in for everything: %q", body)
 	}
-	if _, resp := get(t, open.URL+"/sw.js", map[string]string{"Service-Worker": "script", "If-None-Match": `"v1"`}); resp.StatusCode != 304 {
+	if _, resp := get(t, open.URL+"/sw.js", map[string]string{"Service-Worker": "script", "Sec-Fetch-Dest": "serviceworker", "If-None-Match": `"v1"`}); resp.StatusCode != 304 {
 		t.Errorf("without a sign-in for everything, again: %d", resp.StatusCode)
 	}
 
@@ -140,6 +163,44 @@ func TestWorkerLeavesPageLoadsToTheBrowser(t *testing.T) {
 	br := workerPort(t, yes, packed, frontOrigin, twinOrigin)
 	if body, resp := get(t, br.URL+"/sw.js", load); body != workerScript || resp.Header.Get("Content-Encoding") != "br" {
 		t.Errorf("an encoded script: %q", body)
+	}
+}
+
+// A script's directives stay its first statements. "|" is where the listener
+// goes.
+func TestPrologue(t *testing.T) {
+	for _, js := range []string{
+		"|",
+		"|self.x = 1",
+		"|// 'use strict';\nself.x = 1",
+		"|/* 'use strict'; */ self.x = 1",
+		"'use strict';| self.x = 1",
+		"\uFEFF// a\n/* b\n * c **/ \"use strict\" ;|self.x = 1",
+		"'a\\'b'; 'use strict';|\nself.x = 1",
+		"'use strict'|\nself.x = 1",
+		"'use strict'| // a\nself.x = 1",
+		"'use strict'| /* a\n */ self.x = 1",
+		"'a'\n'use strict'|\n{ self.x = 1 }",
+		"'use strict'|\ninside()",
+		// The string is part of an expression.
+		"|'use strict' + self.x",
+		"|'use strict'\n+ self.x",
+		"|'use strict'\n.length",
+		"|'a'\nin self",
+		"|'a'\ninstanceof self",
+		"'use strict';|'a'.length",
+		// It can't tell.
+		"|'use strict' self.x",
+		"|'use strict",
+		"|'use strict\\",
+		"|'use strict'",
+		"|/* a",
+		"|// a",
+	} {
+		want := strings.Index(js, "|")
+		if got := prologue([]byte(strings.Replace(js, "|", "", 1))); got != want {
+			t.Errorf("%q: %d, want %d", js, got, want)
+		}
 	}
 }
 

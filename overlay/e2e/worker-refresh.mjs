@@ -26,6 +26,7 @@ try {
 	const file = page.waitForResponse(unit + '/file.txt');
 	await page.evaluate(() => fetch('/file.txt'));
 	want('the worker answers the page\'s own reads', (await file).fromServiceWorker(), true);
+	want('the worker is as strict as it was', await page.evaluate(async () => (await fetch('/strict')).text()), 'true');
 	want('a refresh', (await page.reload()).status(), 200);
 	want('another refresh', (await page.reload()).status(), 200);
 	want('a link from the front, with the worker live', await open('unit'), 200);
