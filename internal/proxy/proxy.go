@@ -95,6 +95,9 @@ func newProxy(c Config) http.Handler {
 		}
 		// The browser may ask for compression; we must read the HTML.
 		r.Header.Del("Accept-Encoding")
+		if c.Guard.All && loadsWorker(r) {
+			wholeWorker(r.Header)
+		}
 		director(r)
 		if c.Resolve != nil {
 			if u := c.Resolve(); u != nil {
@@ -121,6 +124,12 @@ func newProxy(c Config) http.Handler {
 		}
 		// So no cache gives a signed-in person the copy without it.
 		resp.Header.Add("Vary", "Cookie")
+		// Only with a sign-in for everything does the guard ask where a page
+		// load came from.
+		if c.Guard.All && resp.Request != nil && loadsWorker(resp.Request) {
+			changeWorker(resp)
+			return nil
+		}
 		return inject(resp, c)
 	}
 	return rp

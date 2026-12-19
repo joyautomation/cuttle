@@ -185,4 +185,4 @@ jobs:
       - if: steps.has.outputs.yes
         env:
           CUTTLE_TEST_BROWSER: "1"
-        run: go test -count=1 -run 'DiagramFrame|DiagramAsset' ./internal/front
+        run: go test -count=1 -run 'DiagramFrame|DiagramAsset|WorkerInBrowser' ./internal/front ./internal/proxy

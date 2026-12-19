@@ -214,6 +214,14 @@ func TestGuardAll(t *testing.T) {
 	p.want("a twin's page reading", "GET", "/api/state", hdr{"Cookie": good, "Origin": twinOrigin}, 403)
 	p.want("another page's image", "GET", "/x.png", hdr{"Cookie": good, "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors"}, 403)
 	p.want("another page's frame", "GET", "/", hdr{"Cookie": good, "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe"}, 403)
+	// What a service worker's own fetch of a page load looks like. It is the
+	// same for a tab and for another page's frame, so neither passes.
+	p.want("a page load through a worker", "GET", "/", hdr{"Cookie": good, "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty"}, 403)
+	p.want("the same, from the front by its Referer", "GET", "/", hdr{"Cookie": good, "Referer": frontOrigin + "/", "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty"}, 403)
+	p.want("the same, from another site", "GET", "/", hdr{"Cookie": good, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty"}, 403)
+	p.want("the same, signed out", "GET", "/", hdr{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty"}, 303)
+	p.want("another page loading the worker's script", "GET", "/sw.js", hdr{"Cookie": good, "Service-Worker": "script", "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "script"}, 403)
+	p.want("the worker's script, signed out", "GET", "/sw.js", hdr{"Service-Worker": "script", "Sec-Fetch-Site": "same-origin"}, 401)
 }
 
 // With all, opening a page signed out goes to the sign-in, which knows the
