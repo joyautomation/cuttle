@@ -64,7 +64,7 @@ func leaked(out []byte, tokens []string) bool {
 // diagnostics, and the packer must send none in the upload. The agent is
 // assumed able to plant links.
 //
-// Needs naut (not in CI). The two HMI cases pass only while no browser
+// Needs naut (CUTTLE_TEST_NAUT). The two HMI cases pass only while no browser
 // runs in the agent sandbox: NAUT_BROWSER=none keeps naut from looking for one
 // (browser_test.go). naut's HMI build copies static/ through links
 // and inlines an import from outside the project, and `naut check` prints
@@ -74,9 +74,9 @@ func leaked(out []byte, tokens []string) bool {
 // sandbox is no_new_privs and naut doesn't pass --no-sandbox. The log line
 // says whether a browser was found.
 func TestBwrapNautCredential(t *testing.T) {
-	naut, err := exec.LookPath("naut")
-	if err != nil {
-		t.Skip("no naut")
+	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	if naut == "" {
+		skipOrFail(t, "CUTTLE_TEST_NAUT is not set")
 	}
 	b := newTB(t)
 	b.Tools["naut"] = naut
@@ -538,9 +538,9 @@ echo "== bash environ"; tr '\0' '\n' < /proc/$$/environ
 // static/ build copies the holder's environ whole (the canary is in it).
 // The test checks all three, so a naut that read nothing would fail it.
 func TestBwrapNautTokenFD(t *testing.T) {
-	naut, err := exec.LookPath("naut")
-	if err != nil {
-		t.Skip("no naut")
+	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	if naut == "" {
+		skipOrFail(t, "CUTTLE_TEST_NAUT is not set")
 	}
 	b := newTB(t)
 	b.Tools["naut"] = naut

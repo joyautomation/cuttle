@@ -218,6 +218,28 @@ func (b *Bwrap) alwaysRefused(p string) error {
 	return nil
 }
 
+// notBoundEverywhere refuses a browser's folder that is, holds or is in
+// something every profile binds: the agent's sandbox would have it too.
+func (b *Bwrap) notBoundEverywhere(dir string) error {
+	bound := append([]string{usrDir, b.helper}, rootDirs...)
+	for _, f := range etcFiles {
+		bound = append(bound, "/etc/"+f)
+	}
+	for _, p := range bound {
+		real, err := filepath.EvalSymlinks(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if dir == real || under(dir, real) || under(real, dir) {
+			return fmt.Errorf("%q is, holds or is in %s, which every sandbox gets", dir, p)
+		}
+	}
+	return nil
+}
+
 func (b *Bwrap) config() error {
 	b.once.Do(func() { b.cfgErr = b.loadConfig() })
 	return b.cfgErr
@@ -264,6 +286,9 @@ func (b *Bwrap) loadConfig() error {
 		}
 		if br == b.homeDir || under(b.homeDir, br) {
 			return fmt.Errorf("sandbox: the browser's folder %q is $HOME or holds it", br)
+		}
+		if err := b.notBoundEverywhere(br); err != nil {
+			return fmt.Errorf("sandbox: the browser: %w", err)
 		}
 		// Set last: from here on no root, tool or bind may touch it.
 		b.browser = br
@@ -606,7 +631,7 @@ func (b *Bwrap) check(spec Spec) (*plan, error) {
 		p.fixed = append(p.fixed, mount{Bind: bd, file: f})
 	}
 	if spec.Profile == Render {
-		if err := checkLauncher(p.fixed[len(p.fixed)-1].file); err != nil {
+		if err := checkBrowserDir(p.fixed[len(p.fixed)-1].file, b.browser); err != nil {
 			return nil, err
 		}
 	}
@@ -873,7 +898,12 @@ func outerEnv() []string {
 	return env
 }
 
-// etcFiles are bound read-only from the host when they exist.
+// The host's own files that every profile binds read-only: /usr, the folders
+// beside it (often links into it), and these of /etc, when they exist.
+const usrDir = "/usr"
+
+var rootDirs = []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"}
+
 var etcFiles = []string{"ld.so.cache", "ld.so.conf", "ld.so.conf.d", "nsswitch.conf", "localtime", "alternatives", "ssl/certs", "ca-certificates"}
 
 func (b *Bwrap) args(p *plan, rt string) ([]string, error) {
@@ -896,12 +926,12 @@ func (b *Bwrap) args(p *plan, rt string) ([]string, error) {
 		"--unshare-all", "--unshare-user",
 		"--die-with-parent", "--new-session", "--cap-drop", "ALL",
 		"--hostname", "sandbox", "--clearenv",
-		"--ro-bind", "/usr", "/usr",
+		"--ro-bind", usrDir, usrDir,
 	}
 	if p.spec.Profile != Render {
 		a = append(a, "--disable-userns")
 	}
-	for _, d := range []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"} {
+	for _, d := range rootDirs {
 		fi, err := os.Lstat(d)
 		switch {
 		case err != nil:

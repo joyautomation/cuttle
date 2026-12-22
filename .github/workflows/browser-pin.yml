@@ -1,0 +1,17 @@
+name: browser-pin
+# Downloads what the browser's pin names, for both kinds of machine, and compares
+# the checksums. Only when the pin or this check changes.
+on:
+  pull_request:
+    paths: [internal/gatebrowser/pin.json, .github/browser-pin.sh, .github/workflows/browser-pin.yml]
+permissions:
+  contents: read
+jobs:
+  checksums:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: mkdir "$RUNNER_TEMP/pin" && bash .github/browser-pin.sh "$RUNNER_TEMP/pin"
