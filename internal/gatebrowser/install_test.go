@@ -423,7 +423,7 @@ func TestPin(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 	ok := string(pinFile)
-	for _, c := range [][2]string{{`"159.`, `"../159.`}, {`"released"`, `"date"`}, {`2026-`, `26-`}, {`https:`, `http:`}, {`"sha256": ""`, `"sha256": "abc"`}} {
+	for _, c := range [][2]string{{`"159.`, `"../159.`}, {`"released"`, `"date"`}, {`2026-`, `26-`}, {`https:`, `http:`}, {`"sha256": "`, `"sha256": "x`}} {
 		if _, err := parsePin([]byte(strings.Replace(ok, c[0], c[1], 1))); err == nil {
 			t.Errorf("a pin with %s for %s passed", c[1], c[0])
 		}
