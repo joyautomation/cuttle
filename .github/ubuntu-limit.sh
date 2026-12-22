@@ -98,12 +98,17 @@ limit_on
 ! unshare -Urn ip link set lo up || die "unshare runs"
 ! sudo -u nobody $copy --ro-bind / / true || die "another user can run the copy"
 
+# With the browser: the page renders through the copy with Chrome's own sandbox
+# on, and every kind of its processes has its walls.
 step "the gate runs a unit, and the escape tests pass"
 CUTTLE_TEST_UBUNTU_LIMIT=1 go test -count=1 -v ./internal/ubuntutest | tee "$T/gate"
 has "$T/gate" "--- PASS: TestGateRunsAUnitWithTheLimitOn"
 go test -count=1 -race -v ./internal/sandbox >"$T/escape" || { cat "$T/escape"; die "the escape tests"; }
 grep -E '^(---|ok)' "$T/escape"
 has "$T/escape" "--- PASS: TestBwrapHardening"
+for t in Filter Shows Refusals RealNautProcessKinds RealNautReach RealNautOnlyThere RealNautLiftStation; do
+  has "$T/escape" "--- PASS: TestRender$t "
+done
 
 # The label goes along into the sandbox, so there only --disable-userns stops a
 # namespace: the same command works without it. If the first two ever fail,

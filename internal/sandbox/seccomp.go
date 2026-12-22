@@ -58,6 +58,8 @@ var socketFamilies = map[Profile][]uint32{
 	Agent: {unix.AF_UNIX, unix.AF_INET, unix.AF_INET6},
 	Twin:  {unix.AF_UNIX, unix.AF_INET, unix.AF_INET6},
 	Gate:  {unix.AF_UNIX},
+	// AF_INET too, but only as TCP: renderRules.
+	Render: {unix.AF_UNIX},
 }
 
 // deniedIoctls fail with EPERM whatever the fd: TIOCSTI pushes input into
@@ -70,6 +72,8 @@ const (
 	bpfJeqK   = 0x15 // BPF_JMP|BPF_JEQ|BPF_K
 	bpfJgeK   = 0x35 // BPF_JMP|BPF_JGE|BPF_K
 	bpfRetK   = 0x06 // BPF_RET|BPF_K
+	bpfJsetK  = 0x45 // BPF_JMP|BPF_JSET|BPF_K
+	bpfAndK   = 0x54 // BPF_ALU|BPF_AND|BPF_K
 
 	// struct seccomp_data offsets. An argument is 64 bits; the low word
 	// (first, on the little-endian arches here) is all the kernel reads of
@@ -104,7 +108,11 @@ func (a *bpfAsm) label(l string)              { a.at[l] = len(a.ins) }
 func (a *bpfAsm) ld(off uint32)               { a.emit(insn{code: bpfLdWAbs, k: off}, "", "") }
 func (a *bpfAsm) jeq(k uint32, jt, jf string) { a.emit(insn{code: bpfJeqK, k: k}, jt, jf) }
 func (a *bpfAsm) jge(k uint32, jt, jf string) { a.emit(insn{code: bpfJgeK, k: k}, jt, jf) }
-func (a *bpfAsm) ret(k uint32)                { a.emit(insn{code: bpfRetK, k: k}, "", "") }
+func (a *bpfAsm) jset(k uint32, jt, jf string) {
+	a.emit(insn{code: bpfJsetK, k: k}, jt, jf)
+}
+func (a *bpfAsm) and(k uint32) { a.emit(insn{code: bpfAndK, k: k}, "", "") }
+func (a *bpfAsm) ret(k uint32) { a.emit(insn{code: bpfRetK, k: k}, "", "") }
 
 func (a *bpfAsm) assemble() ([]insn, error) {
 	out := append([]insn(nil), a.ins...)
@@ -156,7 +164,13 @@ func seccompProgram(profile Profile) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("sandbox: no seccomp filter for profile %q", profile)
 	}
-	eperm, err := syscallNumbers(deniedCommon)
+	render := profile == Render
+	denied := deniedCommon
+	if render {
+		// Chrome's own sandbox needs it.
+		denied = slices.DeleteFunc(slices.Clone(denied), func(n string) bool { return n == "chroot" })
+	}
+	eperm, err := syscallNumbers(denied)
 	if err != nil {
 		return nil, err
 	}
@@ -179,6 +193,11 @@ func seccompProgram(profile Profile) ([]byte, error) {
 	a.jeq(special[0], "ioctl", "")
 	a.jeq(special[1], "socket", "")
 	a.jeq(special[2], "prlimit", "")
+	if render {
+		if err := a.renderCalls(); err != nil {
+			return nil, err
+		}
+	}
 	for _, nr := range eperm {
 		a.jeq(nr, "eperm", "")
 	}
@@ -194,6 +213,10 @@ func seccompProgram(profile Profile) ([]byte, error) {
 	for _, req := range deniedIoctls {
 		a.jeq(req, "eperm", "")
 	}
+	if render {
+		a.jge(siocFirst, "", "allow")
+		a.jge(siocEnd, "allow", "eperm")
+	}
 	a.ret(unix.SECCOMP_RET_ALLOW)
 
 	// socket: the domain is args[0].
@@ -202,7 +225,13 @@ func seccompProgram(profile Profile) ([]byte, error) {
 	for _, f := range families {
 		a.jeq(f, "allow", "")
 	}
+	if render {
+		a.jeq(unix.AF_INET, "inet", "")
+	}
 	a.ret(unix.SECCOMP_RET_ERRNO | uint32(unix.EAFNOSUPPORT))
+	if render {
+		a.renderArgs()
+	}
 
 	// prlimit64: the pid is args[0], a pid_t (the kernel reads its low
 	// word). 0 is the caller.
@@ -232,6 +261,95 @@ func seccompProgram(profile Profile) ([]byte, error) {
 		out = append(out, b[:]...)
 	}
 	return out, nil
+}
+
+// The Render profile's rules, beside the denylist. Chrome's own sandbox needs
+// nested user namespaces, and in one a process has every capability over the
+// network namespace it makes along: the rules close what that opens in the
+// kernel. The socket options are an allowlist, taken from a logged render, so
+// an option nobody thought of is refused.
+const (
+	// renderCeiling is the first call number the denylist was not written
+	// for: from there on the kernel looks as if it had no such call.
+	// (New numbers are the same on every architecture.)
+	renderCeiling = 467
+	// The kernel's range of socket ioctls: addresses, names, bridges.
+	siocFirst, siocEnd = 0x8900, 0x8a00
+	// The namespaces a process may not make: all but user, PID and network.
+	// CLONE_NEWTIME counts for unshare only: in clone's flags that bit is
+	// part of the exit signal.
+	deniedNamespaces = unix.CLONE_NEWNS | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP
+	// The kernel's SOCK_TYPE_MASK: the rest of socket's type are flags.
+	sockTypeMask = 0xf
+)
+
+var (
+	renderSetSock = []uint32{unix.SO_REUSEADDR, unix.SO_KEEPALIVE, unix.SO_RCVBUF, unix.SO_PASSCRED}
+	renderSetTCP  = []uint32{unix.TCP_NODELAY, unix.TCP_KEEPIDLE, unix.TCP_KEEPINTVL, unix.TCP_KEEPCNT}
+	renderGetSock = []uint32{unix.SO_ERROR, unix.SO_RCVBUF}
+)
+
+// renderCalls sends the calls that Render has rules for to them. The syscall
+// number is loaded.
+func (a *bpfAsm) renderCalls() error {
+	names := []string{"clone", "unshare", "socketpair", "setsockopt", "getsockopt"}
+	nrs, err := syscallNumbers(append(names, "clone3"))
+	if err != nil {
+		return err
+	}
+	a.jge(renderCeiling, "enosys", "")
+	for i, n := range names {
+		a.jeq(nrs[i], n, "")
+	}
+	// Its flags are behind a pointer, which a filter can't follow. The C
+	// library falls back to clone.
+	a.jeq(nrs[len(names)], "enosys", "")
+	return nil
+}
+
+// renderArgs are the argument checks. Every argument here is an int to the
+// kernel, but for the flags of clone and unshare: clone reads the low word,
+// and unshare refuses a flag it doesn't know.
+func (a *bpfAsm) renderArgs() {
+	allowOnly := func(ks []uint32) {
+		for _, k := range ks {
+			a.jeq(k, "allow", "")
+		}
+		a.ret(unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM))
+	}
+	a.label("inet") // socket(AF_INET, type, protocol)
+	a.ld(offArg1Low)
+	a.and(sockTypeMask)
+	a.jeq(unix.SOCK_STREAM, "", "eperm")
+	a.ld(offArg2Low)
+	allowOnly([]uint32{0, unix.IPPROTO_TCP})
+
+	a.label("socketpair")
+	a.ld(offArg0Low)
+	a.jeq(unix.AF_UNIX, "allow", "")
+	a.ret(unix.SECCOMP_RET_ERRNO | uint32(unix.EAFNOSUPPORT))
+
+	a.label("clone")
+	a.ld(offArg0Low)
+	a.jset(deniedNamespaces, "eperm", "allow")
+	a.label("unshare")
+	a.ld(offArg0Low)
+	a.jset(deniedNamespaces|unix.CLONE_NEWTIME, "eperm", "allow")
+
+	a.label("setsockopt") // (fd, level, option, ...)
+	a.ld(offArg1Low)
+	a.jeq(unix.SOL_TCP, "settcp", "")
+	a.jeq(unix.SOL_SOCKET, "", "eperm")
+	a.ld(offArg2Low)
+	allowOnly(renderSetSock)
+	a.label("settcp")
+	a.ld(offArg2Low)
+	allowOnly(renderSetTCP)
+	a.label("getsockopt")
+	a.ld(offArg1Low)
+	a.jeq(unix.SOL_SOCKET, "", "eperm")
+	a.ld(offArg2Low)
+	allowOnly(renderGetSock)
 }
 
 var auditArch = map[string]uint32{

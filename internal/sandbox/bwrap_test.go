@@ -149,6 +149,8 @@ func probe(args []string) int {
 		_, _, e = unix.Syscall6(unix.SYS_QUOTACTL_FD, none, 0, 0, 0, 0, 0)
 		fmt.Printf("quotactl_fd=%v\n", errnoOrNil(e))
 		return 0
+	case "nested", "doors", "proc-sweep", "exit", "try-write", "render-watch", "mounts":
+		return renderProbe(args)
 	case "ioctls":
 		f, err := os.Open("/dev/null")
 		if err != nil {

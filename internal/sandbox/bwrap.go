@@ -22,7 +22,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Bwrap runs a Spec under bubblewrap. Every profile gets:
+// Bwrap runs a Spec under bubblewrap. Every profile gets (Render differs in
+// some of it, see render.go):
 //
 //   - all namespaces unshared, nested user namespaces disabled, every
 //     capability dropped, a new session, and death with its parent;
@@ -63,6 +64,10 @@ type Bwrap struct {
 	// Tools are host binaries (or directories) bound read-only at
 	// /opt/cuttle/bin/<name>, e.g. "naut", "claude".
 	Tools map[string]string
+	// Browser is the folder of the browser that naut check opens a unit's
+	// screens in, with BrowserLauncher in it; "" for none. It is bound in the
+	// Render profile only. Not one of the Tools, which every profile gets.
+	Browser string
 	// Roots are the host directories under which a caller's binds may lie:
 	// the per-run agent, gate and twin dirs. Not the whole state dir.
 	Roots []string
@@ -102,6 +107,7 @@ type Bwrap struct {
 	byPath  map[string]string // resolved host path -> name
 	bwrap   string
 	helper  string
+	browser string // Browser, resolved
 	homeDir string
 }
 
@@ -119,7 +125,7 @@ const (
 // naut check opens a unit's screens in the browser that NAUT_BROWSER names,
 // or else in one it finds on PATH, and prints what the page's script throws.
 // The script is the agent's and can hold any file the sandbox can read, so no
-// sandbox gets a browser: with this value naut doesn't look for one.
+// sandbox but Render gets a browser: with this value naut doesn't look for one.
 const (
 	browserEnv = "NAUT_BROWSER"
 	noBrowser  = "none"
@@ -135,9 +141,10 @@ var (
 
 // Limits defaults per profile.
 var defaultLimits = map[Profile]Limits{
-	Agent: {CPUQuotaPercent: 200, MemoryBytes: 4 << 30, TasksMax: 512, TmpBytes: 512 << 20, DiskBytes: 1 << 30, DiskFiles: 100000},
-	Gate:  {CPUQuotaPercent: 200, MemoryBytes: 2 << 30, TasksMax: 512, TmpBytes: 512 << 20, DiskBytes: 1 << 30, DiskFiles: 100000},
-	Twin:  {CPUQuotaPercent: 100, MemoryBytes: 1 << 30, TasksMax: 256, TmpBytes: 256 << 20, DiskBytes: 512 << 20, DiskFiles: 50000},
+	Agent:  {CPUQuotaPercent: 200, MemoryBytes: 4 << 30, TasksMax: 512, TmpBytes: 512 << 20, DiskBytes: 1 << 30, DiskFiles: 100000},
+	Gate:   {CPUQuotaPercent: 200, MemoryBytes: 2 << 30, TasksMax: 512, TmpBytes: 512 << 20, DiskBytes: 1 << 30, DiskFiles: 100000},
+	Twin:   {CPUQuotaPercent: 100, MemoryBytes: 1 << 30, TasksMax: 256, TmpBytes: 256 << 20, DiskBytes: 512 << 20, DiskFiles: 50000},
+	Render: {CPUQuotaPercent: 200, MemoryBytes: 2 << 30, TasksMax: 512, TmpBytes: 512 << 20},
 }
 
 func (l Limits) withDefaults(p Profile) Limits {
@@ -197,6 +204,8 @@ func hasGitComponent(p string) bool {
 func (b *Bwrap) alwaysRefused(p string) error {
 	copyDir := filepath.Dir(CopyPath)
 	switch {
+	case b.browser != "" && (p == b.browser || under(p, b.browser) || under(b.browser, p)):
+		return fmt.Errorf("%q is, holds or is in the browser's folder, which only the render profile gets", p)
 	case hasGitComponent(p):
 		return fmt.Errorf("%q has a .git component", p)
 	case p == "/run" || under(p, "/run"):
@@ -244,6 +253,20 @@ func (b *Bwrap) loadConfig() error {
 	}
 	if b.helper, err = filepath.EvalSymlinks(b.helper); err != nil {
 		return fmt.Errorf("sandbox: the helper binary: %w", err)
+	}
+	if b.Browser != "" {
+		br, err := canonical(b.Browser)
+		if err != nil {
+			return fmt.Errorf("sandbox: the browser: %w", err)
+		}
+		if err := b.alwaysRefused(br); err != nil {
+			return fmt.Errorf("sandbox: the browser: %w", err)
+		}
+		if br == b.homeDir || under(b.homeDir, br) {
+			return fmt.Errorf("sandbox: the browser's folder %q is $HOME or holds it", br)
+		}
+		// Set last: from here on no root, tool or bind may touch it.
+		b.browser = br
 	}
 	var refuse []string
 	for _, r := range b.Refuse {
@@ -492,8 +515,13 @@ func (b *Bwrap) check(spec Spec) (*plan, error) {
 			return nil, errors.New("sandbox: PATH is the profile's")
 		}
 		// Empty is refused too: naut takes it for unset and looks on PATH.
-		if k == browserEnv && v != noBrowser {
-			return nil, fmt.Errorf("sandbox: %s can only be %q, not %q", browserEnv, noBrowser, v)
+		if want := browserFor(spec.Profile); k == browserEnv && v != want {
+			return nil, fmt.Errorf("sandbox: %s can only be %q, not %q", browserEnv, want, v)
+		}
+	}
+	if spec.Profile == Render {
+		if err := b.checkRender(spec); err != nil {
+			return nil, err
 		}
 	}
 	p := &plan{spec: spec, limits: spec.Limits.withDefaults(spec.Profile)}
@@ -558,11 +586,17 @@ func (b *Bwrap) check(spec Spec) (*plan, error) {
 	fixed := []Bind{{Src: b.helper, Dst: helperPath}}
 	names := make([]string, 0, len(b.tools))
 	for n := range b.tools {
+		if spec.Profile == Render && n != "naut" {
+			continue
+		}
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
 		fixed = append(fixed, Bind{Src: b.tools[n], Dst: ToolsDir + "/" + n})
+	}
+	if spec.Profile == Render {
+		fixed = append(fixed, Bind{Src: b.browser, Dst: BrowserDir})
 	}
 	for _, bd := range fixed {
 		f, _, _, err := openSrc(bd.Src)
@@ -570,6 +604,11 @@ func (b *Bwrap) check(spec Spec) (*plan, error) {
 			return nil, fmt.Errorf("sandbox: %s: %w", bd.Dst, err)
 		}
 		p.fixed = append(p.fixed, mount{Bind: bd, file: f})
+	}
+	if spec.Profile == Render {
+		if err := checkLauncher(p.fixed[len(p.fixed)-1].file); err != nil {
+			return nil, err
+		}
 	}
 	ok = true
 	return p, nil
@@ -663,6 +702,9 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	helperArgs := []string{helperPath, "--ctl", "4"}
 	if b.coreLimitForTests != "" {
 		helperArgs = append(helperArgs, "--core-limit", b.coreLimitForTests)
+	}
+	if spec.Profile == Render {
+		helperArgs = append(helperArgs, "--oom-score-adj", strconv.Itoa(renderOOMScore))
 	}
 	if spec.TokenPipe != nil {
 		// Our own copy, closed with the others once bwrap has started; the
@@ -773,7 +815,7 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 // sandboxes (no bubblewrap, user namespaces off, no systemd user manager
 // with Scope) is found at startup rather than at the first request. When
 // Ubuntu's limit on user namespaces is why, the error says so and names the
-// setup that fixes it.
+// setup that fixes it. Render isn't tried: without it all else still works.
 func (b *Bwrap) Check(ctx context.Context) error {
 	for _, p := range []Profile{Agent, Gate, Twin} {
 		var out strings.Builder
@@ -851,10 +893,13 @@ func (b *Bwrap) args(p *plan, rt string) ([]string, error) {
 		}
 	}
 	a := []string{
-		"--unshare-all", "--unshare-user", "--disable-userns",
+		"--unshare-all", "--unshare-user",
 		"--die-with-parent", "--new-session", "--cap-drop", "ALL",
 		"--hostname", "sandbox", "--clearenv",
 		"--ro-bind", "/usr", "/usr",
+	}
+	if p.spec.Profile != Render {
+		a = append(a, "--disable-userns")
 	}
 	for _, d := range []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"} {
 		fi, err := os.Lstat(d)
@@ -877,6 +922,13 @@ func (b *Bwrap) args(p *plan, rt string) ([]string, error) {
 		"--size", strconv.FormatInt(l.TmpBytes, 10), "--tmpfs", "/tmp",
 		"--size", strconv.FormatInt(l.TmpBytes, 10), "--tmpfs", SandboxHome,
 		"--dir", "/etc")
+	if p.spec.Profile == Render {
+		m, err := renderArgs(rt)
+		if err != nil {
+			return nil, err
+		}
+		a = append(a, m...)
+	}
 	for _, f := range etcFiles {
 		a = append(a, "--ro-bind-try", "/etc/"+f, "/etc/"+f)
 	}
@@ -905,7 +957,7 @@ func (b *Bwrap) args(p *plan, rt string) ([]string, error) {
 	for k, v := range p.spec.Env {
 		env[k] = v
 	}
-	env[browserEnv] = noBrowser
+	env[browserEnv] = browserFor(p.spec.Profile)
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		keys = append(keys, k)

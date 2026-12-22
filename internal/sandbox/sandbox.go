@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Profile is one of the three sandboxes The profile, not the
+// Profile is one of the four sandboxes. The profile, not the
 // caller, decides the namespaces, the seccomp filter, the read-only system
 // binds, the network and the base environment. A Spec can only add to
 // what its profile allows.
@@ -23,6 +23,10 @@ const (
 	Agent Profile = "agent" // the agent's tree rw, context.md ro; network: the model proxy only
 	Gate  Profile = "gate"  // an export ro, a scratch dir; no network
 	Twin  Profile = "twin"  // an export ro, a scratch state dir; no network; reached by a forward
+	// Render is naut check with a browser (Bwrap.Browser): an export ro,
+	// nothing writable, no network but its own loopback. The page's script is
+	// the agent's, and can read and print every file in here.
+	Render Profile = "render"
 )
 
 // Bind maps a host path into the sandbox.
