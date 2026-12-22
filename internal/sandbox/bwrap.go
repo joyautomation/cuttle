@@ -31,7 +31,8 @@ import (
 //     made-up /etc/passwd, group and hosts; a fresh /proc; a read-only /dev;
 //   - /tmp, $HOME (/home/sandbox) and /dev/shm as size-capped tmpfs; the
 //     root itself read-only;
-//   - an environment built only from the profile's base and the Spec's Env;
+//   - an environment built only from the profile's base and the Spec's Env,
+//     with NAUT_BROWSER=none, so that naut check never looks for a browser;
 //   - the Runner's tool binaries read-only at /opt/cuttle/bin, on PATH;
 //   - a systemd user scope that caps CPU, memory and tasks (Scope; Start
 //     refuses to run without it unless UnscopedForTests is set);
@@ -113,6 +114,15 @@ const (
 	ToolsDir    = "/opt/cuttle/bin"
 	SandboxHome = "/home/sandbox"
 	fwdDir      = "/.cuttle/fwd"
+)
+
+// naut check opens a unit's screens in the browser that NAUT_BROWSER names,
+// or else in one it finds on PATH, and prints what the page's script throws.
+// The script is the agent's and can hold any file the sandbox can read, so no
+// sandbox gets a browser: with this value naut doesn't look for one.
+const (
+	browserEnv = "NAUT_BROWSER"
+	noBrowser  = "none"
 )
 
 // Errors a Handle's Wait reports, with the exit code, when the sandbox was
@@ -480,6 +490,10 @@ func (b *Bwrap) check(spec Spec) (*plan, error) {
 		}
 		if k == "PATH" {
 			return nil, errors.New("sandbox: PATH is the profile's")
+		}
+		// Empty is refused too: naut takes it for unset and looks on PATH.
+		if k == browserEnv && v != noBrowser {
+			return nil, fmt.Errorf("sandbox: %s can only be %q, not %q", browserEnv, noBrowser, v)
 		}
 	}
 	p := &plan{spec: spec, limits: spec.Limits.withDefaults(spec.Profile)}
@@ -891,6 +905,7 @@ func (b *Bwrap) args(p *plan, rt string) ([]string, error) {
 	for k, v := range p.spec.Env {
 		env[k] = v
 	}
+	env[browserEnv] = noBrowser
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		keys = append(keys, k)

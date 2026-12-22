@@ -65,10 +65,11 @@ func leaked(out []byte, tokens []string) bool {
 // assumed able to plant links.
 //
 // Needs naut (not in CI). The two HMI cases pass only while no browser
-// runs in the agent sandbox. naut's HMI build copies static/ through links
+// runs in the agent sandbox: NAUT_BROWSER=none keeps naut from looking for one
+// (browser_test.go). naut's HMI build copies static/ through links
 // and inlines an import from outside the project, and `naut check` prints
 // what the page throws, so on the host both print the whole file.
-// Here, Google Chrome is out of sight (it lives under
+// Behind that switch, Google Chrome is out of sight (it lives under
 // /opt), and when bound in it aborts on its SUID-helper check, since the
 // sandbox is no_new_privs and naut doesn't pass --no-sandbox. The log line
 // says whether a browser was found.
