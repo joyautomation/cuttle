@@ -1,0 +1,14 @@
+{
+  "version": "159.0.8154.112",
+  "released": "2026-12-17",
+  "platforms": {
+    "linux64": {
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+      "sha256": ""
+    },
+    "linux-arm64": {
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+      "sha256": ""
+    }
+  }
+}
