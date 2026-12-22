@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/gatebrowser"
@@ -54,7 +57,13 @@ func TestGateBrowserLine(t *testing.T) {
 		{"too old", 90, pin.MayRender(on(pin, 90)()), true, []string{"too old", "90 days ago", "update Cuttle"}, ""},
 		{"the clock", -1, pin.MayRender(on(pin, -1)()), true, []string{"clock is wrong", "set the clock"}, "update"},
 		{"changed", 1, errors.New(b.dir + "/x has changed"), true, []string{"x has changed.", "run `cuttle gate-browser install`"}, ""},
-		{"others above", 1, fmt.Errorf("sandbox: %w", &sandbox.OthersCanWriteError{Paths: []string{"/h/.local"}}), true, []string{"chmod go-w /h/.local. What", "run the chmod above"}, "gate-browser install"},
+		{"others above", 1, fmt.Errorf("sandbox: %w", &sandbox.OthersCanWriteError{Paths: []string{"/h/.local"}}), true, []string{"others can write to /h/.local. What", "run `chmod go-w /h/.local`, and restart"}, "gate-browser install"},
+		{"others above, two spaces", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/my  docs/.local"}}, true, []string{"run `chmod go-w '/h/my  docs/.local'`"}, "gate-browser install"},
+		{"others above, an odd name", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/\x1b[2J\t/.local"}}, true, []string{"/h/[2J/.local", "There is no command here"}, "`chmod"},
+		{"others above, not UTF-8", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/\xff/.local"}}, true, []string{"There is no command here"}, "`chmod"},
+		{"an odd name in it", 1, &sandbox.OthersCanWriteError{Paths: []string{b.dir + "/a\x1b[2J"}}, true, []string{b.dir + "/a[2J."}, "chmod"},
+		{"an odd name that changed", 1, errors.New(b.dir + "/\x1b[2J\u202e\a has changed"), true, []string{"/[2J has changed"}, ""},
+		{"a sandbox that doesn't start", 1, errRender{errors.New("sandbox: bubblewrap: no such file")}, true, []string{"restart cuttle serve to try again", "report it"}, "gate-browser install"},
 		{"others in it", 1, many, true, []string{"others can write to " + b.dir + " and ", "/b and 2 more.", "run `cuttle gate-browser install`"}, "chmod"},
 		{"another user above", 1, &sandbox.AnotherUserError{Path: "/h/.local"}, true, []string{"/h/.local belongs to another user", "find out why"}, "gate-browser install"},
 		{"another user in it", 1, &sandbox.AnotherUserError{Path: b.dir + "/x"}, true, []string{"belongs to another user", "gate-browser install"}, ""},
@@ -64,8 +73,8 @@ func TestGateBrowserLine(t *testing.T) {
 		{"anything else", 1, errRender{errors.New("naut\nsays  x")}, true, []string{"naut says x.", "report it"}, "gate-browser install"},
 	} {
 		b.now = on(pin, c.day)
-		l := b.line(c.err)
-		if strings.HasPrefix(l, "WARNING: ") != c.warn || strings.Contains(l, "WARNING") != c.warn || strings.Contains(l, "\n") || strings.Contains(l, "sysctl") {
+		l := b.line(nil, c.err)
+		if strings.HasPrefix(l, "WARNING: ") != c.warn || strings.Contains(l, "WARNING") != c.warn || strings.ContainsFunc(l, func(r rune) bool { return !unicode.IsPrint(r) }) || strings.Contains(l, "sysctl") {
 			t.Errorf("%s: %s", c.what, l)
 		}
 		for _, w := range c.want {
@@ -76,6 +85,44 @@ func TestGateBrowserLine(t *testing.T) {
 		if c.not != "" && strings.Contains(l, c.not) {
 			t.Errorf("%s: %q in: %s", c.what, c.not, l)
 		}
+	}
+	b.now = on(pin, 1)
+	l := b.line(errors.New("naut\nsaid\x1b  x"), nil)
+	if !strings.HasPrefix(l, "the gate's browser works") || !strings.HasSuffix(l, "). The first of two tries failed: naut said x.") {
+		t.Errorf("a first try that failed: %s", l)
+	}
+}
+
+// The gate asks before every render, and is told what the clock says then:
+// serve runs for months.
+func TestTheAgeIsAskedAnew(t *testing.T) {
+	pin := testPin(t)
+	b := &gateBrowser{pin: pin, now: on(pin, 89)}
+	may := b.forGate().MayRender
+	if err := may(); err != nil {
+		t.Fatalf("day 89: %v", err)
+	}
+	b.now = on(pin, 90)
+	if err := may(); !errors.Is(err, gatebrowser.ErrTooOld) {
+		t.Errorf("day 90, the same serve: %v", err)
+	}
+}
+
+// The one sandbox with the browser has the memory and task cap, naut and
+// nothing else, and the gate's own folder alone.
+func TestTheBrowsersSandbox(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	b, err := newGateBrowser("/state", "/x/naut")
+	if err != nil {
+		t.Skip(err) // no browser for this kind of machine
+	}
+	bw := b.bw
+	if !bw.Scope || bw.UnscopedForTests || bw.Browser != b.dir || bw.Bwrap != "" || bw.Helper != "" ||
+		!maps.Equal(bw.Tools, map[string]string{"naut": "/x/naut"}) || !slices.Equal(bw.Roots, []string{"/state/gate"}) || !slices.Equal(bw.Refuse, []string{"/state"}) {
+		t.Errorf("%+v", bw)
+	}
+	if b.forGate().Runner != sandbox.Runner(bw) {
+		t.Error("the gate gets another sandbox")
 	}
 }
 
@@ -132,9 +179,10 @@ func TestServesGateBrowserRealNaut(t *testing.T) {
 		t.Fatalf("cp: %v %s", err, out)
 	}
 	want("installed", line(1, nil), "the gate's browser works")
+	want("no bubblewrap", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "/no/bwrap", "restart cuttle serve to try again")
 	want("60 days", line(60, nil), "WARNING: the gate's browser works, but it is 60 days old")
 	// Nothing is started then: this bubblewrap doesn't exist, and the line doesn't say so.
-	want("90 days", line(90, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "too old")
+	want("90 days", line(90, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "too old", "What to do: update Cuttle")
 
 	lib := filepath.Join(b.dir, "libEGL.so")
 	os.Chmod(lib, 0o666)

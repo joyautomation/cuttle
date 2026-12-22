@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -195,11 +197,34 @@ func (e *AnotherUserError) Error() string { return e.Path + " belongs to another
 type OthersCanWriteError struct{ Paths []string }
 
 func (e *OthersCanWriteError) Error() string {
-	var q []string
-	for _, p := range e.Paths {
-		q = append(q, shellQuote(p))
+	how := "chmod go-w"
+	if c := e.Command(); c != "" {
+		how = c
 	}
-	return fmt.Sprintf("others can write to %s. Take that away with: chmod go-w %s", strings.Join(e.Paths, " and "), strings.Join(q, " "))
+	return printable(fmt.Sprintf("others can write to %s. Take that away with: %s", strings.Join(e.Paths, " and "), how))
+}
+
+// Command is what to run about it, "" when a path has a character that can't be
+// shown: a command that names another path is worse than none.
+func (e *OthersCanWriteError) Command() string {
+	c := "chmod go-w"
+	for _, p := range e.Paths {
+		if !utf8.ValidString(p) || printable(p) != p {
+			return ""
+		}
+		c += " " + shellQuote(p)
+	}
+	return c
+}
+
+// printable drops what a terminal wouldn't show, or would obey.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // checkLauncher reads the launcher through the browser folder's open file, the

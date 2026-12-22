@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/gatebrowser"
@@ -55,20 +56,23 @@ func (b *gateBrowser) forGate() *gate.Browser {
 // check looks at the installed files, the browser's age and one real render, and
 // returns the one line for serve's log. It takes some seconds.
 func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) string {
+	var first error
 	err := gatebrowser.Check(b.dir, b.zipSum)
 	if err == nil {
 		err = b.pin.MayRender(b.now())
 	}
 	if err == nil {
-		if err = g.CheckBrowser(ctx); err != nil && ctx.Err() == nil {
-			if why := b.bw.WhyNoBrowser(ctx); why != nil {
+		if first, err = g.CheckBrowser(ctx); err != nil && ctx.Err() == nil {
+			// Only a reason that it knows says more than the render did.
+			var libs *sandbox.MissingLibrariesError
+			if why := b.bw.WhyNoBrowser(ctx); errors.As(why, &libs) || errors.Is(why, sandbox.ErrNoNested) {
 				err = why
 			} else {
 				err = errRender{err}
 			}
 		}
 	}
-	return b.line(err)
+	return b.line(first, err)
 }
 
 const (
@@ -76,9 +80,26 @@ const (
 	thenRestart    = ", and restart cuttle serve."
 )
 
-// line says that the browser works or, when err isn't nil, that it doesn't, why,
-// and what to do about it.
-func (b *gateBrowser) line(err error) string {
+// line is one line without control characters: naut, Chrome and the names of
+// files have a part in it. first is what was wrong with the first of two tries.
+func (b *gateBrowser) line(first, err error) string {
+	l := b.verdict(err)
+	if first != nil {
+		l += " The first of two tries failed: " + oneLine(first.Error()) + "."
+	}
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, l)
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// verdict says that the browser works or, when err isn't nil, that it doesn't,
+// why, and what to do about it.
+func (b *gateBrowser) verdict(err error) string {
 	name, old := "Chrome "+b.pin.Version, b.pin.MayRender(b.now())
 	if err == nil {
 		if d := b.pin.Days(b.now()); d >= gatebrowser.WarnDays {
@@ -92,7 +113,7 @@ func (b *gateBrowser) line(err error) string {
 		}
 		return "the gate has no browser: " + name + " is not installed. To install it, run `" + installBrowser + "`" + thenRestart
 	}
-	why, do := err.Error(), ""
+	why, do := oneLine(err.Error()), ""
 	var open *sandbox.OthersCanWriteError
 	var owner *sandbox.AnotherUserError
 	var libs *sandbox.MissingLibrariesError
@@ -111,7 +132,14 @@ func (b *gateBrowser) line(err error) string {
 			do = "ask whoever runs this machine: something on it, or the container that Cuttle is in, forbids them."
 		}
 	case errors.As(err, &open) && above(open.Paths[0]):
-		do = "run the chmod above" + thenRestart
+		// The command isn't put on one line like the rest: that would change a
+		// path with two spaces in it.
+		why = "others can write to " + strings.Join(open.Paths, " and ")
+		if do = open.Command(); do != "" {
+			do = "run `" + do + "`" + thenRestart
+		} else {
+			do = "take that away with chmod go-w. There is no command here, because the name has characters in it that can't be shown."
+		}
 	case errors.As(err, &open):
 		// Whoever could write there may have changed the files and their list too.
 		why = "others can write to " + strings.Join(open.Paths[:min(3, len(open.Paths))], " and ")
@@ -126,7 +154,7 @@ func (b *gateBrowser) line(err error) string {
 	default:
 		do = "run `" + installBrowser + "`, which puts a new one there" + thenRestart
 	}
-	return "WARNING: the gate's browser doesn't work: " + strings.Join(strings.Fields(why), " ") + ". What to do: " + do
+	return "WARNING: the gate's browser doesn't work: " + why + ". What to do: " + do
 }
 
 // errRender marks a render that failed though the installed files are right.

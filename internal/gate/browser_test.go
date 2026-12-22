@@ -52,33 +52,46 @@ func (ended) Stop(_ time.Duration) error { return nil }
 func TestCheckBrowser(t *testing.T) {
 	good := rendered(`"done"`, "") + chrome
 	bad := strings.Replace(good, "root=empty filters=+1", "root=empty filters=+0", 1)
+	unseen := strings.Replace(good, "kind=zygote-unsandboxed ", "x=", 1)
 	noBrowser := notOpened(rendered(`"no-browser"`, "")) + chrome
 	withError := strings.Replace(good, `"diagnostics":[]`, `"diagnostics":[{"severity":"error","id":"hmi/render-error","message":"x"}]`, 1)
 	for _, c := range []struct {
 		what    string
 		answers []string
 		code    int
+		first   string // in the first try's, "" when there was one only
 		want    string // in the error, "" for none
-		runs    int
 	}{
-		{"all is well", []string{good}, 0, "", 1},
-		{"a busy moment", []string{bad, good}, 0, "", 2},
-		{"a renderer without its filter", []string{bad, bad}, 0, "its own sandbox as it must: renderer has", 2},
-		{"no Chrome seen", []string{rendered(`"done"`, ""), rendered(`"done"`, "")}, 0, "no process of Chrome", 2},
-		{"no browser", []string{noBrowser, noBrowser}, 0, `naut says "no-browser" about the gate's own page: hmi: not rendered`, 2},
-		{"an old naut", []string{rendered("", "") + chrome, rendered("", "") + chrome}, 0, "doesn't say whether", 2},
-		{"an error on the page", []string{withError, withError}, 0, "has an error in it", 2},
-		{"no JSON", []string{"x", "x"}, 0, "no answer (exit 0)", 2},
-		{"naut fails", []string{good, good}, 1, "no answer (exit 1)", 2},
+		{"all is well", []string{good}, 0, "", ""},
+		// Spoiled by a busy machine, it may be: a second try.
+		{"a kind that wasn't seen", []string{unseen, good}, 0, "no zygote-unsandboxed process", ""},
+		{"no Chrome seen", []string{rendered(`"done"`, ""), rendered(`"done"`, "")}, 0, "no process of Chrome", "no process of Chrome"},
+		{"no browser", []string{noBrowser, noBrowser}, 0, `"no-browser"`, `naut says "no-browser" about the gate's own page: hmi: not rendered`},
+		{"no browser at first", []string{noBrowser, good}, 0, `"no-browser"`, ""},
+		{"no JSON", []string{"x", good}, 0, "no answer (exit 0)", ""},
+		{"naut fails", []string{good, good}, 1, "no answer (exit 1)", "no answer (exit 1)"},
+		{"no answer, then a wall missing", []string{"x", bad}, 0, "no answer", "renderer has"},
+		// Seen, so final.
+		{"a renderer without its filter", []string{bad}, 0, "", "its own sandbox as it must: renderer has"},
+		{"that, and a kind that wasn't seen", []string{strings.Replace(bad, "kind=zygote-unsandboxed ", "x=", 1)}, 0, "", "renderer has"},
+		{"that, and no browser", []string{strings.Replace(noBrowser, "root=empty filters=+1", "root=empty filters=+0", 1)}, 0, "", "renderer has"},
+		{"that, and no JSON", []string{"x" + strings.TrimPrefix(bad, rendered(`"done"`, ""))}, 0, "", "renderer has"},
+		{"an old naut", []string{rendered("", "") + chrome}, 0, "", "doesn't say whether"},
+		{"an error on the page", []string{withError}, 0, "", "has an error in it"},
+		{"not every page", []string{rendered(`"incomplete"`, "") + chrome}, 0, "", `naut says "incomplete"`},
+		{"a page that fails the browser", []string{rendered(`"failed"`, "") + chrome}, 0, "", `naut says "failed"`},
 	} {
 		r := &says{t: t, answers: c.answers, code: c.code}
 		g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return nil }}}
-		err := g.CheckBrowser(context.Background())
+		first, err := g.CheckBrowser(context.Background())
+		if (first == nil) != (c.first == "") || first != nil && !strings.Contains(first.Error(), c.first) {
+			t.Errorf("%s: the first try: want %q: %v", c.what, c.first, first)
+		}
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: want %q: %v", c.what, c.want, err)
 		}
-		if len(r.specs) != c.runs {
-			t.Errorf("%s: %d runs, want %d", c.what, len(r.specs), c.runs)
+		if len(r.specs) != len(c.answers) {
+			t.Errorf("%s: %d runs, want %d", c.what, len(r.specs), len(c.answers))
 		}
 		sp := r.specs[0]
 		if want := sandbox.WatchRender(sandbox.ToolsDir+"/naut", "check", "--json", "."); sp.Profile != sandbox.Render || !slices.Equal(sp.Argv, want) || len(sp.ReadWrite) != 0 || r.page != probeFiles["hmi/src/routes/+page.svelte"] {
@@ -97,16 +110,16 @@ func TestEveryRenderAsks(t *testing.T) {
 	r := &says{t: t, answers: []string{good, good}}
 	var no error
 	g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return no }}}
-	if err := g.CheckBrowser(context.Background()); err != nil {
+	if _, err := g.CheckBrowser(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	no = errors.New("too old")
-	if err := g.CheckBrowser(context.Background()); !errors.Is(err, no) || len(r.specs) != 1 {
+	if _, err := g.CheckBrowser(context.Background()); !errors.Is(err, no) || len(r.specs) != 1 {
 		t.Errorf("%d runs: %v", len(r.specs), err)
 	}
 	for _, b := range []*Browser{nil, {}, {Runner: r}, {MayRender: func() error { return nil }}} {
 		g.Browser = b
-		if err := g.CheckBrowser(context.Background()); err == nil || !strings.Contains(err.Error(), "no browser") {
+		if _, err := g.CheckBrowser(context.Background()); err == nil || !strings.Contains(err.Error(), "no browser") {
 			t.Errorf("%+v: %v", b, err)
 		}
 	}
