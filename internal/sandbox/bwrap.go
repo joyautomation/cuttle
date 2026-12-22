@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,7 +267,10 @@ func (b *Bwrap) loadConfig() error {
 	if err != nil {
 		return fmt.Errorf("sandbox: bubblewrap: %w", err)
 	}
-	b.bwrap = p
+	// It is started in /, where a relative path would name another file.
+	if b.bwrap, err = filepath.Abs(p); err != nil {
+		return fmt.Errorf("sandbox: bubblewrap: %w", err)
+	}
 	b.helper = b.Helper
 	if b.helper == "" {
 		if b.helper, err = os.Executable(); err != nil {
@@ -567,6 +571,9 @@ func (b *Bwrap) check(spec Spec) (*plan, error) {
 				return nil, fmt.Errorf("sandbox: %w", err)
 			}
 			p.mounts = append(p.mounts, m)
+			if _, tool := b.byPath[m.Src]; spec.Profile == Render && (tool || slices.Contains(b.roots, m.Src)) {
+				return nil, fmt.Errorf("sandbox: bind %s: the render profile binds no tool and no whole root: a page can print what is in there", m.Dst)
+			}
 			if dsts[m.Dst] {
 				return nil, fmt.Errorf("sandbox: two binds at %s", m.Dst)
 			}
@@ -679,7 +686,11 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 			return nil, fmt.Errorf("sandbox: %s's filesystem has %d bytes free, below the floor of %d", m.Src, free, floor)
 		}
 	}
-	rt, err := os.MkdirTemp("", "cuttle-sbx-")
+	tmp, err := filepath.Abs(os.TempDir()) // bubblewrap gets paths in it, and is started in /
+	if err != nil {
+		return nil, err
+	}
+	rt, err := os.MkdirTemp(tmp, "cuttle-sbx-")
 	if err != nil {
 		return nil, err
 	}
@@ -804,6 +815,7 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = outerEnv()
+	cmd.Dir = "/" // the sandbox can read bubblewrap's PWD: not where Cuttle was started
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = spec.Stdin, spec.Stdout, spec.Stderr
 	cmd.ExtraFiles = extra
 	if err := cmd.Start(); err != nil {
@@ -889,7 +901,7 @@ func (b *Bwrap) watchEvery() time.Duration {
 // outerEnv is the environment of systemd-run and bwrap themselves. The
 // sandbox's own environment is set with --clearenv and --setenv.
 func outerEnv() []string {
-	env := []string{"PATH=/usr/bin:/bin"}
+	env := []string{"PATH=/usr/bin:/bin", "PWD=/"}
 	for _, k := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)

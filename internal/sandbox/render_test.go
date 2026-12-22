@@ -195,6 +195,9 @@ func TestRenderRefusals(t *testing.T) {
 		t.Fatalf("the refusals prove nothing: %d %v %s", code, err, out)
 	}
 	tree := b.dir(t, "tree")
+	refused("a bind of a root", "not under a sandbox root", ok, Spec{Profile: Render, ReadOnly: []Bind{{Src: b.root, Dst: "/work"}}})
+	refused("a bind of a root in a root", "no whole root", with(func(x *Bwrap) { x.Roots = append(x.Roots, tree) }), Spec{Profile: Render, ReadOnly: []Bind{{Src: tree, Dst: "/work"}}})
+	refused("a bind of a tool", "binds no tool", ok, Spec{Profile: Render, ReadOnly: []Bind{{Src: ok.Tools["probe"], Dst: "/work"}}})
 	refused("a writable bind", "no writable bind", ok, Spec{Profile: Render, ReadWrite: []Bind{{Src: tree, Dst: "/work"}}})
 	refused("a forward", "no forward", ok, Spec{Profile: Render, Forwards: []Forward{{Dir: In, Port: 80, Socket: "/x/y"}}})
 	for _, v := range []string{"", "none", BrowserDir + "/chrome-headless-shell"} {
@@ -694,5 +697,55 @@ func TestRenderFilterText(t *testing.T) {
 		if ceiling != (p == Render) {
 			t.Errorf("%s: a rule for every call from %d up: %v", p, renderCeiling, ceiling)
 		}
+	}
+}
+
+// A page can read the environment and the working directory of the sandbox's
+// first process, bubblewrap: the folder that Cuttle was started in isn't there.
+func TestTheStartersFolderIsNotShown(t *testing.T) {
+	b := newTB(t)
+	dir := filepath.Join(ourDir(t), "browser")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, BrowserLauncher), []byte(BrowserLauncherText), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.Browser = dir
+	from := b.dir(t, "started-from-here")
+	t.Chdir(from)
+	for _, p := range []Profile{Agent, Gate, Twin, Render} {
+		code, err, out := run(t, b, Spec{Profile: p, Argv: []string{"/bin/sh", "-c", "tr '\\0' '\\n' < /proc/1/environ && echo read; readlink /proc/1/cwd; true"}})
+		if code != 0 || err != nil || !strings.Contains(out, "read") {
+			t.Fatalf("%s: %d %v %s", p, code, err, out)
+		}
+		if strings.Contains(out, from) || !strings.Contains(out, "PWD=/\n") {
+			t.Errorf("%s: shows where Cuttle was started: %s", p, out)
+		}
+	}
+}
+
+// bubblewrap is started in /, and what was given relative to Cuttle's own
+// folder is still found.
+func TestRelativeHostPaths(t *testing.T) {
+	b := newTB(t)
+	real, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := b.dir(t, "here")
+	if err := os.WriteFile(filepath.Join(dir, "wrap"), []byte("#!/bin/sh\necho wrapped\nexec "+real+" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.dir(t, "here/tmp")
+	t.Chdir(dir)
+	t.Setenv("TMPDIR", "tmp")
+	b.Bwrap.Bwrap = "./wrap"
+	code, err, out := run(t, b, Spec{Profile: Gate, Argv: []string{"/bin/cat", "/etc/passwd"}})
+	if code != 0 || err != nil || !strings.HasPrefix(out, "wrapped\n") || !strings.Contains(out, SandboxHome) {
+		t.Errorf("%d %v %s", code, err, out)
+	}
+	if left, _ := os.ReadDir("tmp"); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
