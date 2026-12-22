@@ -54,6 +54,9 @@ type Gate struct {
 	Scratch string
 	// Timeout is per unit, default DefaultTimeout.
 	Timeout time.Duration
+	// Browser is what the gate can open screens in; nil: nothing. Only
+	// CheckBrowser uses it: no unit's screens are opened yet.
+	Browser *Browser
 }
 
 var _ builder.Gate = (*Gate)(nil)
@@ -279,12 +282,6 @@ type outcome struct {
 // (non-nil) is a failing verdict already (timeout, output too large); a
 // non-nil error is a fault.
 func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepName, args ...string) (*outcome, *store.GateStep, error) {
-	step := store.GateStep{Unit: unit, Step: name, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
-	fail := func(id, msg string) (*outcome, *store.GateStep, error) {
-		step.OK = false
-		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: id, Message: msg})
-		return nil, &step, nil
-	}
 	if err := os.MkdirAll(g.Scratch, 0o700); err != nil {
 		return nil, nil, err
 	}
@@ -294,6 +291,25 @@ func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepN
 	}
 	defer os.RemoveAll(scratch)
 
+	return g.finish(ctx, g.Runner, sandbox.Spec{
+		Profile:   sandbox.Gate,
+		Argv:      append([]string{"/cuttle-bin/naut"}, args...),
+		Dir:       "/work",
+		Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch"},
+		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/cuttle-bin/naut"}, {Src: udir, Dst: "/work"}},
+		ReadWrite: []sandbox.Bind{{Src: scratch, Dst: "/scratch"}},
+	}, unit, name, args)
+}
+
+// finish starts the spec, which runs `naut <args>`, and waits for its end. The
+// result is exec's.
+func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, unit string, name store.GateStepName, args []string) (*outcome, *store.GateStep, error) {
+	step := store.GateStep{Unit: unit, Step: name, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+	fail := func(id, msg string) (*outcome, *store.GateStep, error) {
+		step.OK = false
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: id, Message: msg})
+		return nil, &step, nil
+	}
 	var out, errb limited
 	out.max, errb.max = maxOutput, 64<<10
 	timeout := g.Timeout
@@ -302,15 +318,8 @@ func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepN
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	h, err := g.Runner.Start(cctx, sandbox.Spec{
-		Profile:   sandbox.Gate,
-		Argv:      append([]string{"/cuttle-bin/naut"}, args...),
-		Dir:       "/work",
-		Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch"},
-		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/cuttle-bin/naut"}, {Src: udir, Dst: "/work"}},
-		ReadWrite: []sandbox.Bind{{Src: scratch, Dst: "/scratch"}},
-		Stdout:    &out, Stderr: &errb,
-	})
+	spec.Stdout, spec.Stderr = &out, &errb
+	h, err := r.Start(cctx, spec)
 	if err != nil {
 		return nil, nil, fmt.Errorf("gate: start naut %s: %w", args[0], err)
 	}

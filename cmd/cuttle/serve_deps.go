@@ -227,6 +227,7 @@ type serviceOpts struct {
 	Tokens      builder.Tokens // the runner token registry, for revocation
 	Times       builder.Times  // the protocol's times; zero: runnerapi's
 	Timeout     time.Duration  // a round's timeout (--round-timeout)
+	Browser     *gate.Browser  // for the gate alone; nil: none
 	Remote      builder.Remote // CI/CD mode; nil: off
 	RemoteTimes builder.RemoteTimes
 }
@@ -247,7 +248,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 	b := &builder.Builder{
 		Store: d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst,
 		State: state, Attachments: att,
-		Gate:        &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch},
+		Gate:        &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser},
 		NautVersion: o.NautVersion, Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,
 		Remote: o.Remote, RemoteTimes: o.RemoteTimes,
 		ContextBuilder: &contextb.Builder{Live: func(ctx context.Context, unit string) (map[string]any, error) {

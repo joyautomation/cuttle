@@ -1,0 +1,113 @@
+package gate
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/sandbox"
+)
+
+// chrome is what the watcher prints about a Chrome that has all its walls.
+const chrome = `
+kind=broker user=naut's pid=naut's net=naut's root=naut's filters=+1 nnp=1 caps=none oom=200
+kind=browser user=naut's pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps=none oom=1000
+kind=gpu-process user=naut's pid=naut's net=naut's root=naut's filters=+1 nnp=1 caps=none oom=200
+kind=network.mojom.NetworkService user=naut's pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps=none oom=1000
+kind=renderer user=own pid=own net=own root=empty filters=+1 nnp=1 caps=none oom=300
+kind=zygote user=own pid=own net=own root=empty filters=+0 nnp=1 caps=200000 oom=1000
+kind=zygote-unsandboxed user=naut's pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps=none oom=1000
+`
+
+// says is a Runner whose n-th run prints the n-th answer.
+type says struct {
+	t       *testing.T
+	answers []string
+	code    int
+	specs   []sandbox.Spec
+	page    string
+}
+
+func (s *says) Start(_ context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
+	b, err := os.ReadFile(sp.ReadOnly[0].Src + "/hmi/src/routes/+page.svelte")
+	if err != nil {
+		s.t.Error(err)
+	}
+	s.page = string(b)
+	io.WriteString(sp.Stdout, s.answers[len(s.specs)])
+	s.specs = append(s.specs, sp)
+	return ended(s.code), nil
+}
+
+type ended int
+
+func (e ended) Wait() (int, error)       { return int(e), nil }
+func (ended) Stop(_ time.Duration) error { return nil }
+
+func TestCheckBrowser(t *testing.T) {
+	good := rendered(`"done"`, "") + chrome
+	bad := strings.Replace(good, "root=empty filters=+1", "root=empty filters=+0", 1)
+	noBrowser := notOpened(rendered(`"no-browser"`, "")) + chrome
+	withError := strings.Replace(good, `"diagnostics":[]`, `"diagnostics":[{"severity":"error","id":"hmi/render-error","message":"x"}]`, 1)
+	for _, c := range []struct {
+		what    string
+		answers []string
+		code    int
+		want    string // in the error, "" for none
+		runs    int
+	}{
+		{"all is well", []string{good}, 0, "", 1},
+		{"a busy moment", []string{bad, good}, 0, "", 2},
+		{"a renderer without its filter", []string{bad, bad}, 0, "its own sandbox as it must: renderer has", 2},
+		{"no Chrome seen", []string{rendered(`"done"`, ""), rendered(`"done"`, "")}, 0, "no process of Chrome", 2},
+		{"no browser", []string{noBrowser, noBrowser}, 0, `naut says "no-browser" about the gate's own page: hmi: not rendered`, 2},
+		{"an old naut", []string{rendered("", "") + chrome, rendered("", "") + chrome}, 0, "doesn't say whether", 2},
+		{"an error on the page", []string{withError, withError}, 0, "has an error in it", 2},
+		{"no JSON", []string{"x", "x"}, 0, "no answer (exit 0)", 2},
+		{"naut fails", []string{good, good}, 1, "no answer (exit 1)", 2},
+	} {
+		r := &says{t: t, answers: c.answers, code: c.code}
+		g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return nil }}}
+		err := g.CheckBrowser(context.Background())
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: want %q: %v", c.what, c.want, err)
+		}
+		if len(r.specs) != c.runs {
+			t.Errorf("%s: %d runs, want %d", c.what, len(r.specs), c.runs)
+		}
+		sp := r.specs[0]
+		if want := sandbox.WatchRender(sandbox.ToolsDir+"/naut", "check", "--json", "."); sp.Profile != sandbox.Render || !slices.Equal(sp.Argv, want) || len(sp.ReadWrite) != 0 || r.page != probeFiles["hmi/src/routes/+page.svelte"] {
+			t.Errorf("%s: it ran %+v on %q", c.what, sp, r.page)
+		}
+		if left, _ := os.ReadDir(g.Scratch); len(left) != 0 {
+			t.Errorf("%s: left in the scratch folder: %v", c.what, left)
+		}
+	}
+}
+
+// Before every render the gate asks whether there may be one, also when an
+// earlier one was fine.
+func TestEveryRenderAsks(t *testing.T) {
+	good := rendered(`"done"`, "") + chrome
+	r := &says{t: t, answers: []string{good, good}}
+	var no error
+	g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return no }}}
+	if err := g.CheckBrowser(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	no = errors.New("too old")
+	if err := g.CheckBrowser(context.Background()); !errors.Is(err, no) || len(r.specs) != 1 {
+		t.Errorf("%d runs: %v", len(r.specs), err)
+	}
+	for _, b := range []*Browser{nil, {}, {Runner: r}, {MayRender: func() error { return nil }}} {
+		g.Browser = b
+		if err := g.CheckBrowser(context.Background()); err == nil || !strings.Contains(err.Error(), "no browser") {
+			t.Errorf("%+v: %v", b, err)
+		}
+	}
+}

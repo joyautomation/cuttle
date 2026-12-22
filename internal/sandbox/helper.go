@@ -49,7 +49,8 @@ import (
 //     a line on stderr saying whether the kernel dumped its core).
 //
 // Run as "cuttle-sandbox-init --crash-for-check", it is instead the dummy
-// that CoreCheck crashes: it stays dumpable and dies of SIGABRT.
+// that CoreCheck crashes: it stays dumpable and dies of SIGABRT. render_watch.go
+// has more such modes, for looking at a browser.
 func init() {
 	if filepath.Base(os.Args[0]) == HelperName && len(os.Args) > 1 {
 		os.Exit(helperMain(os.Args[1:]))
@@ -71,6 +72,14 @@ func helperMain(args []string) int {
 	}
 	if len(args) == 1 && args[0] == crashArg {
 		return crashForCheck()
+	}
+	switch {
+	case len(args) > 1 && args[0] == watchArg:
+		return watchRender(args[1:], nil)
+	case len(args) == 1 && args[0] == nestedArg:
+		return nestedCheck()
+	case len(args) == 1 && args[0] == nestedChildArg:
+		return nestedChild()
 	}
 	ctlFD, tokenFD := -1, -1
 	coreSoft, coreHard := uint64(1), uint64(1)

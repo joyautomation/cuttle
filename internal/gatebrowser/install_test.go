@@ -16,9 +16,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -155,7 +157,7 @@ func TestInstall(t *testing.T) {
 	if b, _ := os.ReadFile(dir + "/launch"); string(b) != sandbox.BrowserLauncherText {
 		t.Errorf("the launcher is %q", b)
 	}
-	if err := CheckFiles(dir, sum(z)); err != nil {
+	if err := checkFiles(dir, sum(z)); err != nil {
 		t.Errorf("its own files: %v", err)
 	}
 
@@ -171,7 +173,7 @@ func TestInstall(t *testing.T) {
 	if _, err := in.Install(context.Background(), zipFile(t, z)); err != nil {
 		t.Fatalf("over a changed one: %v", err)
 	}
-	if err := CheckFiles(dir, sum(z)); err != nil {
+	if err := checkFiles(dir, sum(z)); err != nil {
 		t.Errorf("not replaced: %v", err)
 	}
 	if ents, _ := os.ReadDir(in.Root); len(ents) != 2 || ents[0].Name() != "1.2.3.3" {
@@ -240,6 +242,13 @@ func TestUnpackStaysInItsFolder(t *testing.T) {
 	}
 	if _, err := os.Lstat(outer + "/x"); err == nil {
 		t.Error("it wrote beside its folder")
+	}
+	// Nor does it write over a file that is there.
+	z = makeZip(t, good...)
+	os.Mkdir(outer+"/full", 0o755)
+	os.WriteFile(outer+"/full/libEGL.so", []byte("x"), 0o644)
+	if err := unpack(context.Background(), bytes.NewReader(z), int64(len(z)), outer+"/full", strings.TrimSuffix(top, "/"), sum(z), defaultLimits); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("over a file: %v", err)
 	}
 }
 
@@ -317,9 +326,11 @@ func TestInstallRefusesFirst(t *testing.T) {
 // Every folder at fault is named before anything is fetched, and stays as it is.
 func TestInstallWantsFoldersOfItsOwn(t *testing.T) {
 	h := home(t)
-	os.MkdirAll(h+"/.local/share", 0o755)
-	os.Chmod(h+"/.local", 0o775)
-	os.Chmod(h+"/.local/share", 0o775)
+	const root = "/.local/share/cuttle/browser"
+	os.MkdirAll(h+root, 0o755)
+	for _, d := range []string{"/.local", "/.local/share", root} {
+		os.Chmod(h+d, 0o775)
+	}
 	before := tree(t, h)
 	z := makeZip(t, good...)
 	in := installer(t, z)
@@ -328,7 +339,7 @@ func TestInstallWantsFoldersOfItsOwn(t *testing.T) {
 		return nil, errors.New("no")
 	})}
 	_, err := in.Install(context.Background(), "")
-	if want := "chmod go-w " + h + "/.local/share " + h + "/.local"; err == nil || !strings.HasSuffix(err.Error(), want) {
+	if want := "chmod go-w " + h + root + " " + h + "/.local/share " + h + "/.local"; err == nil || !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("want %q: %v", want, err)
 	}
 	if after := tree(t, h); !slices.Equal(before, after) {
@@ -370,17 +381,22 @@ func TestInstallOneAtATime(t *testing.T) {
 // just made, or takes one away that another one works in.
 func TestFirstInstallsAtOnce(t *testing.T) {
 	z := makeZip(t, good...)
-	from := zipFile(t, z)
+	from, bad := zipFile(t, z), zipFile(t, []byte("not the zip"))
 	for range 200 {
 		home(t)
 		in := installer(t, z)
 		start, errs := make(chan struct{}), make(chan error)
-		for range 4 {
+		var failed sync.WaitGroup
+		failed.Add(2)
+		for i := range 4 {
 			go func() {
 				<-start
 				_, err := in.Install(context.Background(), from)
 				errs <- err
 			}()
+			if i%2 == 0 { // one that fails, and takes its folders away again
+				go func() { in.Install(context.Background(), bad); failed.Done() }()
+			}
 		}
 		close(start)
 		done := 0
@@ -391,8 +407,12 @@ func TestFirstInstallsAtOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		failed.Wait()
+		// A failing one may have held the lock all the time.
 		if done == 0 {
-			t.Fatal("none of them installed it")
+			if _, err := in.Install(context.Background(), from); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
@@ -432,7 +452,7 @@ func TestFetchKeepsItsCopy(t *testing.T) {
 	if b, _ := os.ReadFile(from); !bytes.Equal(b, changed) {
 		t.Error("the file didn't change, so this shows nothing")
 	}
-	if err := CheckFiles(dir, sum(z)); err != nil {
+	if err := checkFiles(dir, sum(z)); err != nil {
 		t.Error(err)
 	}
 }
@@ -451,11 +471,186 @@ func TestDefaultRoot(t *testing.T) {
 	}
 }
 
+// An install that is stopped while it unpacks ends there and leaves nothing.
+func TestInstallStops(t *testing.T) {
+	h := home(t)
+	before := tree(t, h)
+	z := makeZip(t, good...)
+	in := installer(t, z)
+	ctx, cancel := context.WithCancel(context.Background())
+	in.Logf = func(f string, _ ...any) {
+		if f == "unpacking" {
+			cancel()
+		}
+	}
+	if _, err := in.Install(ctx, zipFile(t, z)); !errors.Is(err, context.Canceled) {
+		t.Errorf("want a cancelled install: %v", err)
+	}
+	if after := tree(t, h); !slices.Equal(before, after) {
+		t.Errorf("left behind: %v", after)
+	}
+}
+
+// Stopped while it still copies the zip: it doesn't go on to the hash.
+func TestInstallStopsWhileItCopies(t *testing.T) {
+	home(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := installer(t, makeZip(t, good...)).Install(ctx, zipFile(t, []byte("another zip"))); !errors.Is(err, context.Canceled) {
+		t.Errorf("want a cancelled install: %v", err)
+	}
+}
+
+// Another install that fails takes its folders away in the middle of this one's
+// steps. This one begins again, and has the folder that it has locked.
+func TestLockRootBesideAFailingInstall(t *testing.T) {
+	defer func(old func(string)) { testHook = old }(testHook)
+	for _, at := range []string{"make", "made", "opened"} {
+		h := home(t)
+		root := h + "/a/b/browser"
+		testHook = func(string) {}
+		var other func(bool)
+		if at != "make" {
+			var err error
+			if other, err = lockRoot(root); err != nil {
+				t.Fatal(err)
+			}
+		}
+		times := 0
+		testHook = func(now string) {
+			if now != at {
+				return
+			}
+			times++
+			switch {
+			case at == "make" && times == 2: // a is there and b isn't
+				os.Remove(h + "/a")
+			case at != "make" && times == 1:
+				hook := testHook
+				testHook = func(string) {}
+				other(true)
+				testHook = hook
+			}
+		}
+		unlock, err := lockRoot(root)
+		if err != nil {
+			t.Errorf("%s: %v", at, err)
+			continue
+		}
+		if _, err := os.Stat(root); err != nil {
+			t.Errorf("%s: it has locked a folder that is gone: %v", at, err)
+		}
+		// Its own folders go before the lock does.
+		testHook = func(now string) {
+			if _, err := os.Stat(root); now == "unlocked" && err == nil {
+				t.Errorf("%s: unlocked, and the folder is still to go", at)
+			}
+		}
+		unlock(true)
+		if ents, _ := os.ReadDir(h); len(ents) != 0 {
+			t.Errorf("%s: left behind: %v", at, ents)
+		}
+	}
+}
+
+// A download that never ends is cut at the limit: this server sends far more,
+// and then keeps the connection open.
+func TestEndlessDownload(t *testing.T) {
+	var waited atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(make([]byte, 1<<20))
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			waited.Store(true)
+		}
+	}))
+	defer srv.Close()
+	home(t)
+	in := installer(t, makeZip(t, good...))
+	in.Pin.Platforms["linux64"] = Download{URL: srv.URL, SHA256: sum(nil)}
+	if _, err := in.Install(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "larger than 4096 bytes") {
+		t.Errorf("want the limit: %v", err)
+	}
+	if waited.Load() {
+		t.Error("it read past the limit")
+	}
+}
+
+// The old folder comes back when the new one can't take its place.
+func TestSwapPutsTheOldOneBack(t *testing.T) {
+	d := t.TempDir()
+	os.Mkdir(d+"/b", 0o755)
+	os.WriteFile(d+"/b/old", nil, 0o644)
+	if err := swap(d+"/no-stage", d+"/b"); err == nil {
+		t.Error("no error")
+	}
+	if got := tree(t, d); len(got) != 3 || !strings.HasSuffix(got[2], " b/old") {
+		t.Errorf("it isn't as it was: %v", got)
+	}
+}
+
+// Leftovers are found by their names alone, whatever signs the path has, and no
+// other folder is touched.
+func TestInstallInAnOddHome(t *testing.T) {
+	h := home(t)
+	for _, d := range []string{"/a[b]*", "/ab"} {
+		os.MkdirAll(h+d+"/.local/share/cuttle/browser/.new-1", 0o755)
+	}
+	t.Setenv("HOME", h+"/a[b]*")
+	z := makeZip(t, good...)
+	if _, err := installer(t, z).Install(context.Background(), zipFile(t, z)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(h + "/a[b]*/.local/share/cuttle/browser/.new-1"); err == nil {
+		t.Error("the leftover is still there")
+	}
+	if _, err := os.Stat(h + "/ab/.local/share/cuttle/browser/.new-1"); err != nil {
+		t.Errorf("another folder was touched: %v", err)
+	}
+}
+
+// A folder that a render would refuse is not "installed already".
+func TestInstallReplacesWhatARenderRefuses(t *testing.T) {
+	home(t)
+	z := makeZip(t, good...)
+	in, from := installer(t, z), zipFile(t, z)
+	for what, change := range map[string]func(dir string){
+		"a file that others can write to":   func(d string) { os.Chmod(d+"/libEGL.so", 0o666) },
+		"a folder that others can write to": func(d string) { os.Chmod(d+"/locales", 0o777) },
+		"another launcher, and the list with its hash": func(d string) {
+			const text = "#!/bin/sh\n"
+			os.WriteFile(d+"/launch", []byte(text), 0o755)
+			l, _ := os.ReadFile(d + "/files.sha256")
+			os.WriteFile(d+"/files.sha256", []byte(strings.Replace(string(l), sum([]byte(sandbox.BrowserLauncherText)), sum([]byte(text)), 1)), 0o644)
+			if err := checkFiles(d, sum(z)); err != nil {
+				t.Errorf("the list has the hash, so this shows nothing: %v", err)
+			}
+		},
+	} {
+		dir, err := in.Install(context.Background(), from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(dir)
+		if Check(dir, sum(z)) == nil {
+			t.Errorf("%s: passed", what)
+		}
+		if _, err := in.Install(context.Background(), from); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		if err := Check(dir, sum(z)); err != nil {
+			t.Errorf("%s: still there: %v", what, err)
+		}
+	}
+}
+
 func TestCheckFiles(t *testing.T) {
 	home(t)
 	z := makeZip(t, good...)
 	in := installer(t, z)
-	if err := CheckFiles(in.Root+"/1.2.3.4", sum(z)); !errors.Is(err, ErrNotInstalled) {
+	if err := Check(in.Root+"/1.2.3.4", sum(z)); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("before the install: %v", err)
 	}
 	for _, c := range []struct {
@@ -483,7 +678,7 @@ func TestCheckFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.change(dir)
-		if err := CheckFiles(dir, sum(z)); err == nil || !strings.Contains(err.Error(), c.why) {
+		if err := checkFiles(dir, sum(z)); err == nil || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: want %q: %v", c.what, c.why, err)
 		}
 	}
@@ -492,7 +687,7 @@ func TestCheckFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"", sum([]byte("x"))} {
-		if CheckFiles(dir, s) == nil {
+		if checkFiles(dir, s) == nil {
 			t.Errorf("files of another zip passed for %q", s)
 		}
 	}

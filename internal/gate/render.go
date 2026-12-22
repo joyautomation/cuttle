@@ -300,23 +300,11 @@ func (p *probe) render(ctx context.Context, g *Gate) (string, error) {
 // ask runs naut check on a project of the gate's own. Without an answer, say is
 // why.
 func (g *Gate) ask(ctx context.Context, files map[string]string) (res *checkOut, say string, err error) {
-	if err := os.MkdirAll(g.Scratch, 0o700); err != nil {
-		return nil, "", err
-	}
-	dir, err := os.MkdirTemp(g.Scratch, "probe-")
+	dir, err := g.project(files)
 	if err != nil {
 		return nil, "", err
 	}
 	defer os.RemoveAll(dir)
-	for name, body := range files {
-		f := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
-			return nil, "", err
-		}
-		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
-			return nil, "", err
-		}
-	}
 	o, bad, err := g.exec(ctx, "", dir, store.StepCheck, checkArgs...)
 	if err != nil {
 		return nil, "", err
@@ -324,11 +312,41 @@ func (g *Gate) ask(ctx context.Context, files map[string]string) (res *checkOut,
 	if bad != nil {
 		return nil, bad.Diagnostics[0].Message, nil
 	}
+	return answer(o.code, o.out)
+}
+
+func answer(code int, out string) (res *checkOut, say string, err error) {
 	res = &checkOut{}
-	if json.Unmarshal([]byte(o.out), res) != nil || o.code != 0 {
-		return nil, fmt.Sprintf("no answer (exit %d)", o.code), nil
+	if json.Unmarshal([]byte(out), res) != nil || code != 0 {
+		return nil, fmt.Sprintf("no answer (exit %d)", code), nil
 	}
 	return res, "", nil
+}
+
+// project writes a project of the gate's own into a new folder, for the caller
+// to remove.
+func (g *Gate) project(files map[string]string) (dir string, err error) {
+	if err := os.MkdirAll(g.Scratch, 0o700); err != nil {
+		return "", err
+	}
+	if dir, err = os.MkdirTemp(g.Scratch, "probe-"); err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(dir)
+		}
+	}()
+	for name, body := range files {
+		f := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 // NautWarning asks the gate's naut once, on a small project without a screen,

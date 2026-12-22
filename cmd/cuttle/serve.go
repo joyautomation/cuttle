@@ -224,7 +224,12 @@ func runServe(args []string) int {
 	guardPorts(inst, signInAll, &signIn, tokens.Logf)
 	defer inst.Close()
 
-	svc, err := newService(deps, inst, name, *state, serviceOpts{Naut: sb.Naut, NautVersion: nautVer, Tokens: tokens, Times: times, Timeout: *roundTimeout, Remote: rem, RemoteTimes: remTimes})
+	browser, noBrowser := newGateBrowser(*state, sb.Naut)
+	var forGate *gate.Browser
+	if browser != nil {
+		forGate = browser.forGate()
+	}
+	svc, err := newService(deps, inst, name, *state, serviceOpts{Browser: forGate, Naut: sb.Naut, NautVersion: nautVer, Tokens: tokens, Times: times, Timeout: *roundTimeout, Remote: rem, RemoteTimes: remTimes})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 1
@@ -294,6 +299,7 @@ func runServe(args []string) int {
 			if w := g.NautWarning(ctx); w != "" && ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", w)
 			}
+			checkGateBrowser(ctx, browser, noBrowser, g)
 		}()
 	}
 
