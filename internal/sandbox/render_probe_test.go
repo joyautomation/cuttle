@@ -263,28 +263,42 @@ func tellDevTools(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-// renderWatch runs a command and, while it runs, looks at every process that
+// renderWatch is watchRender for the tests: it also tells a page the address of
+// DevTools, and sweeps /proc while a page is open.
+func renderWatch(argv []string) int {
+	go http.ListenAndServe(tellAddr, http.HandlerFunc(tellDevTools))
+	swept := make(chan int, 1)
+	sweeping := false
+	watchRender(argv, func() {
+		sweeping = true
+		go func() { swept <- procSweep() }()
+	})
+	if sweeping {
+		<-swept
+	}
+	return 0 // a page with an error in it makes naut's 1
+}
+
+// watchRender runs a command and, while it runs, looks at every process that
 // Chrome starts. At the end it prints a line for each kind, as the process was
 // when last seen: Chrome puts its walls up after a process has started. One
-// that lived for less than half a second is left out. While a page is open it
-// also sweeps /proc.
-func renderWatch(argv []string) int {
+// that lived for less than half a second is left out. onPage is called once,
+// when a page is open.
+func watchRender(argv []string, onPage func()) int {
 	self := procOf("self")
 	type seen struct {
 		first time.Time
 		procInfo
 	}
 	procs := map[string]*seen{}
-	go http.ListenAndServe(tellAddr, http.HandlerFunc(tellDevTools))
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr
 	if err := c.Start(); err != nil {
 		fmt.Println(err)
 		return 1
 	}
-	done, swept := make(chan error, 1), make(chan int, 1)
+	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
-	sweeping := false
 	lines := map[string]bool{}
 	for {
 		ents, _ := os.ReadDir("/proc")
@@ -306,9 +320,9 @@ func renderWatch(argv []string) int {
 			}
 			s.procInfo = p
 			if time.Since(s.first) > 500*time.Millisecond {
-				if p.kind == "renderer" && !sweeping {
-					sweeping = true
-					go func() { swept <- procSweep() }()
+				if p.kind == "renderer" && onPage != nil {
+					onPage()
+					onPage = nil
 				}
 			}
 		}
@@ -323,9 +337,6 @@ func renderWatch(argv []string) int {
 			}
 			for _, l := range slices.Sorted(maps.Keys(lines)) {
 				fmt.Println(l)
-			}
-			if sweeping {
-				<-swept
 			}
 			return 0
 		case <-time.After(20 * time.Millisecond):
