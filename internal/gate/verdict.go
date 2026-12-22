@@ -1,0 +1,435 @@
+package gate
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// What the gate makes of a render: a second naut check of a unit, with the
+// browser, after one without it has passed. Nothing uses it yet.
+//
+// The unit's own pages run beside naut there, so everything that comes out of a
+// render may be the unit's own words, whatever it says. That is why this can
+// only add to the first check: it fails the unit, or says which screens were
+// opened, and an answer that isn't understood fails.
+
+// renderEnd is how a render ended.
+type renderEnd int
+
+const (
+	endAnswer renderEnd = iota // by itself: naut may have said something
+	endMemory                  // killed at the memory cap
+	endTime                    // stopped at the time limit
+	endOutput                  // it printed more than the gate reads
+)
+
+// renderRun is all that the verdict on one rests on.
+type renderRun struct {
+	end    renderEnd
+	code   int    // naut's exit code
+	out    string // what naut check --json printed
+	built  string // what naut hmi build printed about the same unit: how many pages it has
+	repeat bool   // the second render of the unit in this request
+
+	// budget is how long naut may take for all pages together.
+	budget time.Duration
+	// own is what naut said about the gate's own page, in a run of its own:
+	// never something from this unit's. "" when it wasn't asked. It is needed
+	// when naut says "no-browser".
+	own string
+	// before are the screens that the check without a browser left out.
+	before []skipped
+	// changed are the pages that the request changes.
+	changed map[string]bool
+}
+
+type decision int
+
+const (
+	renderFails decision = iota
+	renderPasses
+	renderAgain // the same once more, and then it counts
+)
+
+// verdict is what the gate does and says.
+type verdict struct {
+	is decision
+	// diags are the errors, or on a pass the notices and naut's warnings.
+	diags []store.Diagnostic
+	// opened is the line for a pass, "" when no screen was opened.
+	opened string
+}
+
+const (
+	allOpened   = "All screens were opened in a browser without 3D, and none threw an error"
+	otherOpened = "The other screens were opened in a browser without 3D, and none threw an error"
+
+	noWebGL = "The gate's browser has no WebGL. A 3D page must use naut's 3D kit, or show something else without WebGL"
+
+	maxFindings  = 20   // of a render's, on the card and for the agent alike
+	maxFinding   = 300  // characters
+	maxLeftOut   = 1000 // pages in a notice
+	slowPage     = 15 * time.Second
+	webGLText    = "Error creating WebGL context" // three.js says so, which naut packs
+	noLoadText   = "the page didn't finish loading"
+	renderError  = "hmi/render-error"
+	renderFailed = "hmi/render-failed"
+	renderWarn   = "hmi/render-warning"
+)
+
+// judge decides. It reads nothing but r.
+func (r renderRun) judge() verdict {
+	switch r.end {
+	case endAnswer:
+	case endMemory:
+		return r.again("a page used up the memory, and the browser was stopped. This machine may have been short of it")
+	case endTime:
+		return r.again("a page used up the time, and the browser was stopped. This machine may have been busy")
+	case endOutput:
+		return fails("naut printed more about the screens than the gate reads")
+	default:
+		return fails("the gate doesn't know how the browser ended")
+	}
+	res := readCheck(r.out)
+	if res == nil {
+		return fails(fmt.Sprintf("naut gave no complete answer about the screens (exit %d)", r.code))
+	}
+	var errs, warns []diag
+	broken := *res.Render == "failed"
+	for _, d := range *res.Diagnostics {
+		switch d.Severity {
+		case "warning":
+			if d.ID == renderWarn { // the check has said the others already
+				warns = append(warns, d)
+			}
+		case "info":
+		default:
+			errs = append(errs, d)
+			_, _, text, ok := screenText(d)
+			broken = broken || d.ID == renderFailed || ok && strings.HasPrefix(text, noLoadText)
+		}
+	}
+	if broken { // whatever else it says
+		if len(errs) == 0 {
+			return fails("naut says that a screen doesn't finish loading or fails the browser, but not which")
+		}
+		return verdict{diags: shown(errs, nil)}
+	}
+	if len(errs) != *res.Errors || r.code != min(len(errs), 1) ||
+		res.OK != nil && *res.OK != (len(errs) == 0) || res.Complete != nil && !*res.Complete {
+		return fails(fmt.Sprintf("naut's answer about the screens contradicts itself (exit %d, %d errors said, %d listed)", r.code, *res.Errors, len(errs)))
+	}
+
+	// The pages that got no WebGL. What else they said is set aside.
+	no3D := map[string]int{}
+	for _, d := range errs {
+		if route, ok := gotNoWebGL(d); ok {
+			no3D[route] = 0
+		}
+	}
+	aside := func(d diag) bool {
+		if d.ID != renderError && d.ID != renderWarn {
+			return false
+		}
+		route, _, _, ok := screenText(d)
+		if _, is := no3D[route]; !ok || !is {
+			return false
+		}
+		if _, itself := gotNoWebGL(d); !itself {
+			no3D[route]++
+		}
+		return true
+	}
+	errs = slices.DeleteFunc(errs, aside)
+	if len(errs) > 0 {
+		return verdict{diags: shown(errs, nil)}
+	}
+	warns = slices.DeleteFunc(warns, aside)
+
+	return r.leftOut(res, no3D, warns)
+}
+
+// leftOut goes on with an answer without errors: which pages weren't opened,
+// and whether that passes.
+func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) verdict {
+	tooMany := fails(fmt.Sprintf("naut left out more than %d screens", maxLeftOut))
+	if len(res.RenderSkipped) > maxLeftOut { // before anything is looked up in it
+		return tooMany
+	}
+	for _, b := range r.before {
+		if !slices.Contains(res.RenderSkipped, b) {
+			return fails("naut left " + name(b.Page) + " out when it checked the unit, and doesn't say so after the browser ran")
+		}
+	}
+	missed := map[string]bool{} // the unit's own pages that weren't loaded, or not at both sizes
+	var late, known []string
+	others := 0 // that are not pages of the unit's own app
+	for i, s := range res.RenderSkipped {
+		if slices.Contains(res.RenderSkipped[:i], s) {
+			continue
+		}
+		switch {
+		case s.Reason == "budget":
+			late = append(late, s.Page)
+			missed[s.Page] = true
+		case s.Reason == "route-parameter":
+			known = append(known, name(s.Page)+" ("+skipWords[s.Reason]+")")
+			missed[s.Page] = true
+		case !slices.Contains(r.before, s): // these don't depend on a browser
+			return fails(fmt.Sprintf("naut left %s out after the browser ran, for a reason that it didn't give before: %s", name(s.Page), name(s.Reason)))
+		case s.Reason == "prebuilt":
+			known = append(known, name(s.Page)+" (it was built outside naut)")
+			others++
+		case skipWords[s.Reason] != "":
+			known = append(known, name(s.Page)+" ("+skipWords[s.Reason]+")")
+			others++
+		default:
+			return fails(fmt.Sprintf("naut left %s out for a reason that cuttle doesn't know: %s", name(s.Page), name(s.Reason)))
+		}
+	}
+	notLoaded := len(missed)
+	for p := range no3D { // loaded, but nobody can say it was looked at
+		missed[p] = true
+	}
+	if len(missed)+others > maxLeftOut {
+		return tooMany
+	}
+
+	switch word := *res.Render; {
+	case word == "no-browser":
+		return r.noBrowser(known)
+	case word != "done" && word != "incomplete":
+		return fails("naut says " + name(word) + " about the screens after the browser ran, which it can't")
+	case (word == "done") != (len(res.RenderSkipped) == 0):
+		return fails(fmt.Sprintf("naut says %q about the screens, and lists %d that it left out", word, len(res.RenderSkipped)))
+	case slices.ContainsFunc(*res.Diagnostics, func(d diag) bool { return d.ID == notRendered }):
+		return fails(fmt.Sprintf("naut says %q about the screens, and also that it opened none", word))
+	}
+	v := verdict{is: renderPasses, opened: allOpened}
+	if len(missed)+others == 0 {
+		v.diags = shown(nil, warns)
+		return v
+	}
+	pages, ok := pagesBuilt(r.built)
+	loaded, opened := pages-notLoaded, pages-len(missed)
+	if !ok || opened < 0 {
+		return fails("the gate can't tell how many screens the unit has, so not how many were opened")
+	}
+	if len(late) > 0 && (r.budget <= 0 || time.Duration(loaded)*slowPage < r.budget) {
+		return fails(fmt.Sprintf("the pages took more than %d s each: %d of %d were opened in %s. Either they are slow, or this machine was busy", slowPage/time.Second, loaded, pages, r.budget))
+	}
+	v.opened = otherOpened
+	if opened == 0 {
+		v.opened = ""
+	}
+	v.diags = append(notices(r.notice(late, known, no3D)), shown(nil, warns)...)
+	return v
+}
+
+// noBrowser: naut found no browser for the unit. Only the gate's own page can
+// tell whether that is the unit's doing.
+func (r renderRun) noBrowser(known []string) verdict {
+	switch r.own {
+	case "no-browser":
+		msg := []string{unseen([]string{"the gate has no browser that can open them"}, nil)}
+		if len(known) > 0 {
+			msg = lines(msg[0]+" These were NOT checked either: ", known)
+		}
+		return verdict{is: renderPasses, diags: notices(msg)}
+	case "done":
+		return r.again("the browser failed on this unit's screens, but not on the gate's own page. A page of the unit may hang or use up the machine, or this machine was busy")
+	}
+	return fails(fmt.Sprintf("no browser opened the screens, and the gate can't tell why: its own page gave %q", cut(r.own)))
+}
+
+func (r renderRun) again(why string) verdict {
+	if r.repeat {
+		return fails(why + ". It was tried twice")
+	}
+	return verdict{is: renderAgain}
+}
+
+func fails(why string) verdict {
+	return verdict{diags: []store.Diagnostic{{Severity: store.SevError, ID: screensFailed, Message: clip(why, maxMessage)}}}
+}
+
+// notice names every page that was left out, the most important first.
+func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
+	var out []string
+	if n := len(late); n > 0 {
+		slices.SortStableFunc(late, func(a, b string) int { return btoi(r.changed[b]) - btoi(r.changed[a]) })
+		var q []string
+		for _, p := range late {
+			q = append(q, name(p))
+		}
+		out = lines(fmt.Sprintf("%s NOT opened, the time ran out. The unit's own order of its pages decides which: ", count(n, "screen was", "screens were")), q)
+	}
+	var threeD []string
+	for p, others := range no3D {
+		s := name(p)
+		if others > 0 {
+			s += " (" + count(others, "other finding on it was", "other findings on it were") + " set aside)"
+		}
+		threeD = append(threeD, s)
+	}
+	slices.Sort(threeD)
+	out = append(out, lines("These screens were NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: ", threeD)...)
+	return append(out, lines("These screens were NOT checked: ", known)...)
+}
+
+func notices(msgs []string) (out []store.Diagnostic) {
+	for _, m := range msgs {
+		out = append(out, store.Diagnostic{Severity: store.SevWarning, ID: ScreensNotChecked, Message: m})
+	}
+	return out
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func count(n int, one, more string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, more)
+}
+
+// lines puts all items into as many messages as they need, each with room for
+// what a message may hold. None without items.
+func lines(first string, items []string) (out []string) {
+	head := first
+	for len(items) > 0 {
+		n, room := 1, maxMessage-len([]rune(head))-len([]rune(items[0]))-1
+		for n < len(items) && len([]rune(items[n]))+2 <= room {
+			room -= len([]rune(items[n])) + 2
+			n++
+		}
+		out = append(out, head+strings.Join(items[:n], "; ")+".")
+		items, head = items[n:], "NOT checked either: "
+	}
+	return out
+}
+
+// shown are the findings for the card and the agent, errors first: a page
+// chooses what is in them, so they are few, short and plain. An ID that isn't
+// one of a render's three is not passed on, nor is a file's name.
+func shown(errs, warns []diag) []store.Diagnostic {
+	out := []store.Diagnostic{}
+	add := func(d diag, sev store.DiagSeverity) {
+		if len(out) == maxFindings {
+			return
+		}
+		x := store.Diagnostic{Severity: sev, ID: screensFailed, Message: cut(d.Message)}
+		if d.ID == renderError || d.ID == renderFailed || d.ID == renderWarn {
+			x.ID = d.ID
+		}
+		if _, _, text, ok := screenText(d); sev == store.SevError && ok && strings.HasPrefix(text, "throws:") {
+			x.Message += ". " + noWebGL
+		}
+		out = append(out, x)
+	}
+	for _, d := range errs {
+		add(d, store.SevError)
+	}
+	for _, d := range warns {
+		add(d, store.SevWarning)
+	}
+	if more := len(errs) + len(warns) - len(out); more > 0 {
+		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings not shown", more)})
+	}
+	return out
+}
+
+// cut makes one plain line of at most maxFinding characters.
+func cut(s string) string {
+	var out []rune
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			r = ' '
+		}
+		if !unicode.IsPrint(r) {
+			continue
+		}
+		if len(out) == maxFinding {
+			out[maxFinding-1] = '…'
+			break
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+// readCheck reads a whole answer of naut check --json, nil when it isn't one.
+func readCheck(out string) *checkOut {
+	var res checkOut
+	dec := json.NewDecoder(strings.NewReader(out))
+	if dec.Decode(&res) != nil {
+		return nil
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil
+	}
+	if res.Schema == nil || *res.Schema != SchemaVersion || res.Files == nil || *res.Files <= 0 || res.Errors == nil || res.Diagnostics == nil || res.Render == nil {
+		return nil
+	}
+	return &res
+}
+
+// viewMark is where the text begins in naut's "hmi: screen <route> (<view>): <text>".
+var viewMark = regexp.MustCompile(` \((desktop|phone|desktop and phone)\): `)
+
+// screenText takes a finding about a screen apart. The route is a folder's name
+// and the text a page's, so either can hold what looks like the mark: with more
+// than one nobody can tell where the text begins, and ok is false.
+func screenText(d diag) (route, view, text string, ok bool) {
+	m, ok := strings.CutPrefix(d.Message, "hmi: screen ")
+	at := viewMark.FindAllStringSubmatchIndex(m, 2)
+	if !ok || len(at) != 1 {
+		return "", "", "", false
+	}
+	return m[:at[0][0]], m[at[0][2]:at[0][3]], m[at[0][1]:], true
+}
+
+// gotNoWebGL says whether a finding is that of a page that asked three.js for 3D
+// and got no WebGL. That says nothing about the unit: the gate's browser has none.
+func gotNoWebGL(d diag) (route string, ok bool) {
+	route, _, text, ok := screenText(d)
+	return route, ok && d.ID == renderError && strings.HasPrefix(text, "throws:") && strings.Contains(text, webGLText)
+}
+
+var pagesMark = regexp.MustCompile(`: ([0-9]+) pages? \(`)
+
+// pagesBuilt reads the number of the unit's pages out of what naut hmi build
+// printed: "built hmi/: 4 pages (/ /3d ...), ...". Names that the unit chose are
+// in that line too, so it counts only when just one thing in it looks like the
+// number.
+func pagesBuilt(out string) (n int, ok bool) {
+	var built []string
+	for l := range strings.Lines(out) {
+		if strings.HasPrefix(l, "built ") {
+			built = append(built, l)
+		}
+	}
+	if len(built) != 1 {
+		return 0, false
+	}
+	m := pagesMark.FindAllStringSubmatch(built[0], 2)
+	if len(m) != 1 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[0][1])
+	return n, err == nil && n > 0
+}

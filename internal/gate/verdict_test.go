@@ -1,0 +1,384 @@
+package gate
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+
+	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+func finding(id, sev, msg string) diag {
+	return diag{File: "nautilus.yaml", Severity: sev, ID: id, Message: msg}
+}
+func throws(route, view, what string) diag {
+	return finding(renderError, "error", "hmi: screen "+route+" ("+view+"): throws: "+what)
+}
+
+// noGL is what naut says of a page of lift-station's in the gate's browser.
+func noGL(route, view string) diag {
+	return throws(route, view, "Error: THREE.WebGLRenderer: Error creating WebGL context.")
+}
+
+// said is a whole answer of naut's.
+func said(word string, skips []skipped, ds ...diag) string {
+	errs := 0
+	for _, d := range ds {
+		if d.Severity == "error" {
+			errs++
+		}
+	}
+	if skips == nil {
+		skips = []skipped{}
+	}
+	if ds == nil {
+		ds = []diag{}
+	}
+	b, _ := json.Marshal(map[string]any{"schema": 1, "files": 2, "errors": errs, "diagnostics": ds, "render": word, "render_skipped": skips})
+	return string(b) + "\n"
+}
+
+func built(n string) string {
+	return "warning: x\nbuilt hmi/: " + n + " (/ /a), 0 errors, 0 warnings, 2 Svelte files compiled, in 1.2s\n"
+}
+
+func skips(reason string, n int) (out []skipped) {
+	for i := range n {
+		out = append(out, skipped{fmt.Sprintf("/p%d", i), reason})
+	}
+	return out
+}
+
+func text(v verdict) string {
+	var s []string
+	for _, d := range v.diags {
+		s = append(s, string(d.Severity)+" "+d.ID+": "+d.Message)
+	}
+	return strings.Join(s, "\n")
+}
+
+func TestVerdict(t *testing.T) {
+	const both, min3 = "desktop and phone", 3 * time.Minute
+	nested := skipped{"sub", "nested-project"}
+	late := func(n int) []skipped { return skips("budget", n) }
+	param := skipped{"/[id]", "route-parameter"}
+	other := finding(renderError, "error", "hmi: screen /3d (phone): the page is blank: no text, drawing or control shows")
+	hang := finding(renderFailed, "error", "hmi: screen /3d (phone): the page fails the browser twice (a hang or a crash; a blank page loads fine): x")
+	warn := func(route string) diag {
+		return finding(renderWarn, "warning", "hmi: screen "+route+" (desktop): small")
+	}
+	edit := func(s, old, new string) string {
+		if !strings.Contains(s, old) {
+			t.Fatalf("no %q in %s", old, s)
+		}
+		return strings.Replace(s, old, new, 1)
+	}
+	for _, c := range []struct {
+		what   string
+		r      renderRun
+		is     decision
+		opened string
+		want   []string // in the messages
+		not    string   // not in them
+	}{
+		{"done", renderRun{out: said("done", nil)}, renderPasses, allOpened, nil, "NOT"},
+		{"done, with a warning", renderRun{out: said("done", nil, warn("/a"), finding("st/unused", "warning", "x is unused"))}, renderPasses, allOpened, []string{"warning hmi/render-warning: hmi: screen /a (desktop): small"}, "unused"},
+
+		// A page that throws, hangs or doesn't load.
+		{"a throw", renderRun{code: 1, out: said("done", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{"error hmi/render-error: hmi: screen /a (desktop and phone): throws: Error: boom. " + noWebGL}, ""},
+		{"a blank page", renderRun{code: 1, out: said("done", nil, other)}, renderFails, "", []string{"the page is blank"}, "WebGL"},
+		{"failed", renderRun{code: 1, out: said("failed", nil, hang)}, renderFails, "", []string{"hmi/render-failed: hmi: screen /3d (phone)"}, ""},
+		{"failed, without a word on it", renderRun{out: said("failed", nil)}, renderFails, "", []string{"but not which"}, ""},
+		{"a hang under done", renderRun{code: 1, built: built("3 pages"), out: said("done", nil, noGL("/3d", "desktop"), hang)}, renderFails, "", []string{"fails the browser twice"}, "NOT"},
+		{"a hang, and the wrong exit code", renderRun{code: 137, out: said("done", nil, hang)}, renderFails, "", []string{"fails the browser twice"}, "contradicts"},
+		{"didn't load, on a page without WebGL", renderRun{code: 1, built: built("3 pages"), out: said("incomplete", []skipped{param}, noGL("/3d", "desktop"), finding(renderError, "error", "hmi: screen /3d (phone): the page didn't finish loading in 48s"))}, renderFails, "", []string{"finish loading"}, "NOT"},
+		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{"error cuttle/screens: z"}, "st/x"},
+		{"a severity nobody knows", renderRun{code: 1, out: edit(edit(said("done", nil, finding("st/x", "fatal", "z")), `"errors":0`, `"errors":1`), "z", "zz")}, renderFails, "", []string{"error cuttle/screens: zz"}, ""},
+
+		// No WebGL.
+		{"3D", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both))}, renderPasses, otherOpened, []string{`NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: "/3d".`}, "set aside"},
+		{"3D, and more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", "desktop"), noGL("/3d", "phone"), other, throws("/3d", "phone", "Error: x"), warn("/3d"), warn("/a"))}, renderPasses, otherOpened, []string{`"/3d" (3 other findings on it were set aside).`, "screen /a (desktop): small"}, "blank"},
+		{"3D, one more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, other, noGL("/3d", "desktop"))}, renderPasses, otherOpened, []string{`(1 other finding on it was set aside)`}, "blank"},
+		{"3D on every page", renderRun{code: 1, built: built("2 pages"), out: said("done", nil, noGL("/", both), noGL("/b", both))}, renderPasses, "", []string{`"/"; "/b".`}, ""},
+		{"3D, and another page throws", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), throws("/a", both, "Error: boom"))}, renderFails, "", []string{"screen /a", "boom"}, "/3d"},
+		{"3D at one size, a hang at the other", renderRun{code: 1, built: built("4 pages"), out: said("failed", nil, noGL("/3d", "desktop"), hang)}, renderFails, "", []string{"fails the browser twice"}, "NOT"},
+		{"a page called /webgl", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/webgl", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
+		{"a folder called like the text", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/Error creating WebGL context", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
+		{"a folder called like the message", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/a (phone): throws: Error creating WebGL context", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
+		{"the text without a throw", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderError, "error", "hmi: screen /a (phone): pipe Error creating WebGL context draws nothing"))}, renderFails, "", []string{"pipe"}, "NOT"},
+		{"the text under another ID", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding("hmi/error", "error", noGL("/3d", both).Message))}, renderFails, "", nil, "NOT"},
+		{"the text under another ID, and more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding("hmi/error", "error", noGL("/3d", both).Message), other)}, renderFails, "", []string{"the page is blank"}, "NOT"},
+		{"3D, and an error about that page that isn't the browser's", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), finding("hmi/error", "error", "hmi: screen /3d (phone): wrong"))}, renderFails, "", []string{"wrong"}, "NOT"},
+		{"a 3D page without three.js", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/3d", both, "TypeError: Cannot read properties of null (reading 'createShader')"))}, renderFails, "", []string{"createShader", noWebGL}, "NOT"},
+
+		// Pages that were left out.
+		{"a page with a parameter", renderRun{built: built("3 pages"), out: said("incomplete", []skipped{param})}, renderPasses, otherOpened, []string{`These screens were NOT checked: "/[id]" (its address has a variable part`}, ""},
+		{"nothing but that", renderRun{built: built("1 page"), out: said("incomplete", []skipped{param})}, renderPasses, "", []string{`"/[id]"`}, ""},
+		{"a nested project", renderRun{built: built("1 page"), before: []skipped{nested}, out: said("incomplete", []skipped{nested})}, renderPasses, otherOpened, []string{`"sub" (it belongs to another project`}, ""},
+		{"a screen built elsewhere", renderRun{built: built("1 page"), before: []skipped{{"web", "prebuilt"}}, out: said("incomplete", []skipped{{"web", "prebuilt"}})}, renderPasses, otherOpened, []string{`"web" (it was built outside naut)`}, ""},
+		{"one that the check had left out is gone", renderRun{built: built("1 page"), before: []skipped{nested}, out: said("done", nil)}, renderFails, "", []string{`"sub"`, "doesn't say so"}, ""},
+		{"it has another reason", renderRun{built: built("1 page"), before: []skipped{nested}, out: said("incomplete", []skipped{{"sub", "route-parameter"}})}, renderFails, "", []string{`"sub"`}, ""},
+		{"one that the check hadn't left out", renderRun{built: built("1 page"), out: said("incomplete", []skipped{nested})}, renderFails, "", []string{"didn't give before"}, ""},
+		{"a reason nobody knows", renderRun{built: built("1 page"), before: []skipped{{"/x", "new"}}, out: said("incomplete", []skipped{{"/x", "new"}})}, renderFails, "", []string{`doesn't know: "new"`}, ""},
+		{"1000 pages with a parameter", renderRun{built: built("1001 pages"), out: said("incomplete", skips("route-parameter", 1000))}, renderPasses, otherOpened, []string{`"/p999"`}, ""},
+		{"1001", renderRun{built: built("1002 pages"), out: said("incomplete", skips("route-parameter", 1001))}, renderFails, "", []string{"more than 1000"}, ""},
+		{"1000 of those, and one without WebGL", renderRun{code: 1, built: built("1002 pages"), out: said("incomplete", skips("route-parameter", 1000), noGL("/3d", both))}, renderFails, "", []string{"more than 1000"}, ""},
+
+		// The time ran out.
+		{"12 opened in 3 minutes", renderRun{budget: min3, built: built("43 pages"), out: said("incomplete", late(31))}, renderPasses, otherOpened, []string{"31 screens were NOT opened, the time ran out. The unit's own order", `"/p0"; "/p1"`, `"/p30".`}, ""},
+		{"11 opened in 3 minutes", renderRun{budget: min3, built: built("42 pages"), out: said("incomplete", late(31))}, renderFails, "", []string{"more than 15 s each: 11 of 42 were opened in 3m0s. Either they are slow, or this machine was busy"}, "NOT"},
+		{"40 opened in 10 minutes", renderRun{budget: 10 * time.Minute, built: built("41 pages"), out: said("incomplete", late(1))}, renderPasses, otherOpened, []string{"1 screen was NOT opened"}, ""},
+		{"39 opened in 10 minutes", renderRun{budget: 10 * time.Minute, built: built("40 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"39 of 40"}, ""},
+		{"no time given", renderRun{built: built("43 pages"), out: said("incomplete", late(31))}, renderFails, "", []string{"more than 15 s"}, ""},
+		{"a changed page first", renderRun{budget: min3, changed: map[string]bool{"/p2": true}, built: built("43 pages"), out: said("incomplete", late(3))}, renderPasses, otherOpened, []string{`: "/p2"; "/p0"; "/p1".`}, ""},
+		{"a page named twice counts once", renderRun{budget: min3, built: built("13 pages"), out: said("incomplete", append(late(1), late(1)...))}, renderPasses, otherOpened, []string{`1 screen was NOT opened`}, ""},
+		{"a page without WebGL took its time too", renderRun{code: 1, budget: min3, built: built("13 pages"), out: said("incomplete", late(1), noGL("/3d", both))}, renderPasses, otherOpened, []string{"1 screen was NOT opened", "no WebGL"}, ""},
+		{"and with it there were 11", renderRun{code: 1, budget: min3, built: built("12 pages"), out: said("incomplete", late(1), noGL("/3d", both))}, renderFails, "", []string{"11 of 12"}, ""},
+		{"12 loaded, all without WebGL", renderRun{code: 1, budget: min3, built: built("13 pages"), out: said("incomplete", late(1), func() (ds []diag) {
+			for i := range 12 {
+				ds = append(ds, noGL(fmt.Sprintf("/x%d", i), both))
+			}
+			return ds
+		}()...)}, renderPasses, "", []string{"1 screen was NOT opened", `"/x11"`}, ""},
+		{"a 3D page whose second size came too late", renderRun{code: 1, budget: min3, built: built("13 pages"), out: said("incomplete", late(1), noGL("/p0", "desktop"))}, renderPasses, otherOpened, []string{"1 screen was NOT opened", "no WebGL"}, ""},
+
+		// How many pages there are.
+		{"no number", renderRun{budget: min3, out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, "NOT"},
+		{"no number, 3D", renderRun{code: 1, out: said("done", nil, noGL("/3d", both))}, renderFails, "", []string{"can't tell how many"}, "NOT"},
+		{"not a number", renderRun{budget: min3, built: built("many pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"a negative number", renderRun{budget: min3, built: built("-40 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"0", renderRun{budget: min3, built: built("0 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"0, and a nested project", renderRun{built: built("0 pages"), before: []skipped{nested}, out: said("incomplete", []skipped{nested})}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"a number too large", renderRun{budget: min3, built: built("99999999999999999999 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"fewer than were left out", renderRun{budget: min3, built: built("30 pages"), out: said("incomplete", late(31))}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"a folder called like the number", renderRun{budget: min3, built: "built x: 99 pages (a/: 3 pages (/ /a), 0 errors\n", out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"two such lines", renderRun{budget: min3, built: built("99 pages") + built("3 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
+
+		// Runs without naut's word.
+		{"out of memory", renderRun{end: endMemory, out: said("done", nil)}, renderAgain, "", nil, ""},
+		{"out of memory again", renderRun{end: endMemory, repeat: true, out: said("done", nil)}, renderFails, "", []string{"used up the memory", "tried twice"}, ""},
+		{"out of time", renderRun{end: endTime, out: said("done", nil)}, renderAgain, "", nil, ""},
+		{"out of time again", renderRun{end: endTime, repeat: true}, renderFails, "", []string{"used up the time", "may have been busy", "tried twice"}, ""},
+		{"too much output", renderRun{end: endOutput, out: said("done", nil)}, renderFails, "", []string{"more about the screens than"}, ""},
+		{"an end nobody knows", renderRun{end: 9, out: said("done", nil)}, renderFails, "", []string{"doesn't know how"}, ""},
+
+		// No browser: the gate's own page tells why.
+		{"no browser", renderRun{own: "done", out: said("no-browser", nil)}, renderAgain, "", nil, ""},
+		{"no browser again", renderRun{own: "done", repeat: true, out: said("no-browser", nil)}, renderFails, "", []string{"but not on the gate's own page", "tried twice"}, "NOT"},
+		{"no browser there either", renderRun{own: "no-browser", out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: the gate has no browser that can open them."}, "either"},
+		{"nor there, and a nested project", renderRun{own: "no-browser", before: []skipped{nested}, out: said("no-browser", []skipped{nested})}, renderPasses, "", []string{`can open them. These were NOT checked either: "sub" (`}, ""},
+		{"the own page wasn't asked", renderRun{out: said("no-browser", nil)}, renderFails, "", []string{"can't tell why"}, "NOT"},
+		{"the own page failed", renderRun{own: "failed", out: said("no-browser", nil)}, renderFails, "", []string{`gave "failed"`}, "NOT"},
+		{"a throw, then no browser", renderRun{own: "no-browser", code: 1, out: said("no-browser", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
+
+		// Answers that can't be.
+		{"nothing", renderRun{}, renderFails, "", []string{"no complete answer about the screens (exit 0)"}, ""},
+		{"no JSON", renderRun{code: 137, out: "x"}, renderFails, "", []string{"(exit 137)"}, ""},
+		{"two answers", renderRun{out: said("done", nil) + said("done", nil)}, renderFails, "", []string{"no complete answer"}, ""},
+		{"something after it", renderRun{out: said("done", nil) + "}"}, renderFails, "", []string{"no complete answer"}, ""},
+		{"another schema", renderRun{out: edit(said("done", nil), `"schema":1`, `"schema":2`)}, renderFails, "", []string{"no complete answer"}, ""},
+		{"no files", renderRun{out: edit(said("done", nil), `"files":2`, `"files":0`)}, renderFails, "", []string{"no complete answer"}, ""},
+		{"no word", renderRun{out: edit(said("done", nil), `"render":"done"`, `"x":1`)}, renderFails, "", []string{"no complete answer"}, ""},
+		{"a clean answer from a naut that was killed", renderRun{code: 137, out: said("done", nil)}, renderFails, "", []string{"contradicts itself (exit 137"}, ""},
+		{"exit 1 without an error", renderRun{code: 1, out: said("done", nil)}, renderFails, "", []string{"contradicts itself"}, ""},
+		{"exit 0 with an error", renderRun{built: built("4 pages"), out: said("done", nil, noGL("/3d", both))}, renderFails, "", []string{"contradicts itself"}, ""},
+		{"an error that isn't listed", renderRun{code: 1, out: edit(said("done", nil), `"errors":0`, `"errors":1`)}, renderFails, "", []string{"contradicts itself"}, ""},
+		{"an error that isn't listed, and exit 0", renderRun{out: edit(said("done", nil), `"errors":0`, `"errors":1`)}, renderFails, "", []string{"contradicts itself"}, ""},
+		{"not ok", renderRun{out: edit(said("done", nil), `"files"`, `"ok":false,"files"`)}, renderFails, "", []string{"contradicts itself"}, ""},
+		{"not complete", renderRun{out: edit(said("done", nil), `"files"`, `"complete":false,"files"`)}, renderFails, "", []string{"contradicts itself"}, ""},
+		{"done, and a page left out", renderRun{built: built("3 pages"), out: said("done", []skipped{param})}, renderFails, "", []string{`says "done"`, "lists 1"}, "NOT"},
+		{"incomplete, and none left out", renderRun{built: built("3 pages"), out: said("incomplete", nil)}, renderFails, "", []string{"lists 0"}, ""},
+		{"done, and none opened", renderRun{out: said("done", nil, finding(notRendered, "info", "x"))}, renderFails, "", []string{"opened none"}, ""},
+		{"off", renderRun{out: said("off", nil)}, renderFails, "", []string{`"off"`}, "NOT"},
+		{"off, and a page left out", renderRun{built: built("3 pages"), out: said("off", []skipped{param})}, renderFails, "", []string{`"off"`}, "NOT"},
+		{"no-hmi", renderRun{out: said("no-hmi", nil)}, renderFails, "", []string{`"no-hmi"`}, "NOT"},
+		{"a word nobody knows", renderRun{out: said("DONE", nil)}, renderFails, "", []string{`"DONE"`}, "NOT"},
+	} {
+		v := c.r.judge()
+		s := text(v)
+		if v.is != c.is || v.opened != c.opened {
+			t.Errorf("%s: %d %q, want %d %q: %s", c.what, v.is, v.opened, c.is, c.opened, s)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(s, w) {
+				t.Errorf("%s: no %q in: %s", c.what, w, s)
+			}
+		}
+		if c.not != "" && strings.Contains(s, c.not) {
+			t.Errorf("%s: %q in: %s", c.what, c.not, s)
+		}
+		// An error is there exactly when it fails, and nothing calls a screen checked.
+		if hasErrorDiag(v.diags) != (v.is == renderFails) {
+			t.Errorf("%s: decision %d with: %s", c.what, v.is, s)
+		}
+		for _, d := range v.diags {
+			if m := strings.NewReplacer("NOT checked", "", "checked the unit", "").Replace(d.Message + v.opened); strings.Contains(m, "checked") {
+				t.Errorf("%s: it says checked: %.300s", c.what, m)
+			}
+			if len([]rune(d.Message)) > maxMessage || d.File != "" || d.Line != 0 {
+				t.Errorf("%s: %.300s", c.what, fmt.Sprint(d))
+			}
+		}
+	}
+}
+
+// A page chooses what its findings say: 300 characters of one get through, and
+// 20 findings of a run. All of them count.
+func TestVerdictCutsWhatAPageSays(t *testing.T) {
+	for n, want := range map[int]int{299: 299, 300: 300, 301: 300, 5000: 300} {
+		c := cut(strings.Repeat("é", n))
+		if len([]rune(c)) != want || strings.HasSuffix(c, "…") != (n > 300) {
+			t.Errorf("%d characters give %d: %s", n, len([]rune(c)), c)
+		}
+	}
+	if c := cut("a\nb\tc\x1b[2J\u202ed\u200b"); c != "a b c[2Jd" {
+		t.Errorf("%q", c)
+	}
+	var ds []diag
+	for i := range 21 {
+		ds = append(ds, finding(renderWarn, "warning", fmt.Sprintf("hmi: screen /a (desktop): w%d", i)))
+	}
+	v := renderRun{out: said("done", nil, ds[:20]...)}.judge()
+	if len(v.diags) != 20 {
+		t.Errorf("20 findings give %d", len(v.diags))
+	}
+	v = renderRun{out: said("done", nil, ds...)}.judge()
+	if len(v.diags) != 21 || v.diags[20].Message != "1 more findings not shown" || v.diags[20].Severity != store.SevInfo {
+		t.Errorf("21 findings: %s", text(v))
+	}
+	// An error after 40 warnings is shown, and so is one after 40 of no WebGL.
+	last := throws("/z", "phone", strings.Repeat("x\x1b\n", 400))
+	v = renderRun{code: 1, out: said("done", nil, append(append(ds, ds...), last)...)}.judge()
+	if v.is != renderFails || len(v.diags) != 1 || !strings.HasSuffix(v.diags[0].Message, "x …. "+noWebGL) && !strings.HasSuffix(v.diags[0].Message, " x…. "+noWebGL) {
+		t.Errorf("%s", text(v))
+	}
+	ds = nil
+	for i := range 40 {
+		ds = append(ds, noGL(fmt.Sprintf("/%d", i), "phone"))
+	}
+	v = renderRun{code: 1, built: built("99 pages"), out: said("done", nil, append(ds, last)...)}.judge()
+	if v.is != renderFails || !strings.Contains(text(v), "screen /z") {
+		t.Errorf("an error behind 40 pages without WebGL: %s", text(v))
+	}
+	for _, d := range v.diags {
+		if strings.ContainsFunc(d.Message, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			t.Errorf("%q", d.Message)
+		}
+	}
+	// The names of 1000 pages are all there, each in quotes and short.
+	var s []skipped
+	for i := range 1000 {
+		s = append(s, skipped{fmt.Sprintf("/%d%s", i, strings.Repeat("\n\u202e", 100)), "budget"})
+	}
+	v = renderRun{budget: 3 * time.Minute, built: built("1012 pages"), out: said("incomplete", s)}.judge()
+	all := text(v)
+	for i := range 1000 {
+		if !strings.Contains(all, fmt.Sprintf(`"/%d\n`, i)) {
+			t.Fatalf("page %d isn't named", i)
+		}
+	}
+	for _, d := range v.diags {
+		if n := len([]rune(d.Message)); d.ID != ScreensNotChecked || n > maxMessage || strings.ContainsFunc(d.Message, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			t.Errorf("%d characters: %.100q", n, d.Message)
+		}
+	}
+}
+
+// A list as long as naut's answer may be is refused without a long look.
+func TestVerdictOnALongList(t *testing.T) {
+	out := said("incomplete", skips("budget", 100_000))
+	t0 := time.Now()
+	v := renderRun{budget: 3 * time.Minute, built: built("200000 pages"), out: out}.judge()
+	if took := time.Since(t0); v.is != renderFails || !strings.Contains(text(v), "more than 1000") || took > 5*time.Second {
+		t.Errorf("after %s: %d %.300s", took, v.is, text(v))
+	}
+}
+
+// The pinned naut and the pinned browser on two small units, and on naut's own lift-station, which has
+// one page in 3D: that one is on the notice. With an error in another page it
+// fails.
+func TestRealNautVerdict(t *testing.T) {
+	naut, examples := realNaut(t)
+	shell := os.Getenv("CUTTLE_TEST_SHELL")
+	if shell == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_SHELL is not set")
+		}
+		t.Skip("CUTTLE_TEST_SHELL isn't set")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if naut, err = filepath.EvalSymlinks(naut); err != nil {
+		t.Fatal(err)
+	}
+	g := &Gate{Naut: naut, Scratch: filepath.Join(root, "scratch"),
+		Runner:  &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true},
+		Browser: &Browser{Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true, Browser: shell}, MayRender: func() error { return nil }}}
+	judge := func(t *testing.T, dir string) verdict {
+		ctx := context.Background()
+		b, bad, err := g.exec(ctx, "u", dir, store.StepHMIBuild, "hmi", "build", ".")
+		if err != nil || bad != nil {
+			t.Fatalf("%v %+v", err, bad)
+		}
+		o, bad, err := g.render(ctx, "u", dir, nil)
+		if err != nil || bad != nil {
+			t.Fatalf("%v %+v", err, bad)
+		}
+		v := renderRun{code: o.code, out: o.out, built: b.out, budget: 3 * time.Minute}.judge()
+		t.Logf("%d %q\n%s", v.is, v.opened, text(v))
+		return v
+	}
+	units := realUnits()
+	for u, want := range map[string]struct{ opened, say string }{
+		"page":  {allOpened, ""},
+		"param": {otherOpened, `warning cuttle/screens-not-checked: These screens were NOT checked: "/[id]" (its address has a variable part, so there is no one page to open).`},
+	} {
+		t.Run(u, func(t *testing.T) {
+			t.Parallel()
+			for name, body := range units[u] {
+				p := filepath.Join(root, u, filepath.FromSlash(name))
+				os.MkdirAll(filepath.Dir(p), 0o755)
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v := judge(t, filepath.Join(root, u)); v.is != renderPasses || v.opened != want.opened || text(v) != want.say {
+				t.Errorf("%+v", v)
+			}
+		})
+	}
+	for _, name := range []string{"as it is", "with an error"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(root, strings.ReplaceAll(name, " ", "-"))
+			if out, err := exec.Command("cp", "-r", filepath.Join(examples, "lift-station"), dir).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if name == "as it is" {
+				v := judge(t, dir)
+				if v.is != renderPasses || v.opened != otherOpened || len(v.diags) == 0 || !strings.Contains(v.diags[0].Message, `got no WebGL, which the gate's browser doesn't have: "/3d".`) ||
+					slices.ContainsFunc(v.diags[1:], func(d store.Diagnostic) bool { return d.ID == ScreensNotChecked }) {
+					t.Errorf("%+v", v)
+				}
+				return
+			}
+			page := filepath.Join(dir, "hmi", "src", "routes", "broken", "+page.svelte")
+			os.MkdirAll(filepath.Dir(page), 0o755)
+			os.WriteFile(page, []byte("<script>throw new Error('boom')</script>\n<h1>x</h1>\n"), 0o644)
+			if v := judge(t, dir); v.is != renderFails || !strings.Contains(text(v), "screen /broken (desktop and phone): throws: Error: boom. "+noWebGL) || strings.Contains(text(v), "/3d") {
+				t.Errorf("%+v", v)
+			}
+		})
+	}
+}
