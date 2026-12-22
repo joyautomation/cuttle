@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"debug/elf"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/gate"
+	"github.com/joyautomation/cuttle/internal/gatebrowser"
+	"github.com/joyautomation/cuttle/internal/sandbox"
+)
+
+func testPin(t *testing.T) gatebrowser.Pin {
+	t.Helper()
+	pin, err := gatebrowser.Pinned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pin
+}
+
+// on is a clock that stands n days after the browser's release.
+func on(pin gatebrowser.Pin, n int) func() time.Time {
+	return func() time.Time { return pin.Released.AddDate(0, 0, n) }
+}
+
+// Each line says what is wrong and what to do. Only "not installed" is no
+// warning, and no line offers to change a setting of the whole machine.
+func TestGateBrowserLine(t *testing.T) {
+	pin := testPin(t)
+	b := &gateBrowser{pin: pin, dir: "/h/.local/share/cuttle/browser/" + pin.Version}
+	many := &sandbox.OthersCanWriteError{Paths: []string{b.dir, b.dir + "/a", b.dir + "/b", b.dir + "/c", b.dir + "/d"}}
+	for _, c := range []struct {
+		what string
+		day  int
+		err  error
+		warn bool
+		want []string
+		not  string
+	}{
+		{"works", 59, nil, false, []string{"browser works (Chrome " + pin.Version + ")"}, "What to do"},
+		{"works, but old", 60, nil, true, []string{"works, but it is 60 days old", "stops using it at 90", "update Cuttle"}, ""},
+		{"not installed", 10, gatebrowser.ErrNotInstalled, false, []string{"is not installed", "`cuttle gate-browser install`, and restart"}, ""},
+		{"not installed, and old", 90, gatebrowser.ErrNotInstalled, false, []string{"has no browser", "update Cuttle"}, ""},
+		{"too old", 90, pin.MayRender(on(pin, 90)()), true, []string{"too old", "90 days ago", "update Cuttle"}, ""},
+		{"the clock", -1, pin.MayRender(on(pin, -1)()), true, []string{"clock is wrong", "set the clock"}, "update"},
+		{"changed", 1, errors.New(b.dir + "/x has changed"), true, []string{"x has changed.", "run `cuttle gate-browser install`"}, ""},
+		{"others above", 1, fmt.Errorf("sandbox: %w", &sandbox.OthersCanWriteError{Paths: []string{"/h/.local"}}), true, []string{"chmod go-w /h/.local. What", "run the chmod above"}, "gate-browser install"},
+		{"others in it", 1, many, true, []string{"others can write to " + b.dir + " and ", "/b and 2 more.", "run `cuttle gate-browser install`"}, "chmod"},
+		{"another user above", 1, &sandbox.AnotherUserError{Path: "/h/.local"}, true, []string{"/h/.local belongs to another user", "find out why"}, "gate-browser install"},
+		{"another user in it", 1, &sandbox.AnotherUserError{Path: b.dir + "/x"}, true, []string{"belongs to another user", "gate-browser install"}, ""},
+		{"libraries", 1, &sandbox.MissingLibrariesError{Libs: []string{"libnss3.so", "libnssutil3.so", "libasound.so.2"}}, true, []string{"libnss3.so, libnssutil3.so, libasound.so.2", "`sudo apt-get install libnss3 libasound2t64`"}, ""},
+		{"a library nobody knows", 1, &sandbox.MissingLibrariesError{Libs: []string{"libnss3.so", "libx.so"}}, true, []string{"libx.so", "install them, and"}, "apt-get"},
+		{"no namespaces", 1, sandbox.ErrNoNested, true, []string{"user namespaces"}, "gate-browser install"},
+		{"anything else", 1, errRender{errors.New("naut\nsays  x")}, true, []string{"naut says x.", "report it"}, "gate-browser install"},
+	} {
+		b.now = on(pin, c.day)
+		l := b.line(c.err)
+		if strings.HasPrefix(l, "WARNING: ") != c.warn || strings.Contains(l, "WARNING") != c.warn || strings.Contains(l, "\n") || strings.Contains(l, "sysctl") {
+			t.Errorf("%s: %s", c.what, l)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(l, w) {
+				t.Errorf("%s: no %q in: %s", c.what, w, l)
+			}
+		}
+		if c.not != "" && strings.Contains(l, c.not) {
+			t.Errorf("%s: %q in: %s", c.what, c.not, l)
+		}
+	}
+}
+
+// The line for the machine as it is, with the installed browser and the pinned
+// naut, and then with one fault after the other.
+func TestServesGateBrowserRealNaut(t *testing.T) {
+	naut, shell := os.Getenv("CUTTLE_TEST_NAUT"), os.Getenv("CUTTLE_TEST_SHELL")
+	if naut == "" || shell == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run: it needs CUTTLE_TEST_NAUT and CUTTLE_TEST_SHELL")
+		}
+		t.Skip("CUTTLE_TEST_NAUT or CUTTLE_TEST_SHELL isn't set")
+	}
+	pin := testPin(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(home, 0o755)
+	t.Setenv("HOME", home)
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Mkdir(filepath.Join(state, "gate"), 0o700)
+	if naut, err = realPath(naut); err != nil {
+		t.Fatal(err)
+	}
+	// line is what serve logs when it starts now, on the browser's day n.
+	var b *gateBrowser
+	line := func(n int, change func(*sandbox.Bwrap)) string {
+		t.Helper()
+		if b, err = newGateBrowser(state, naut); err != nil {
+			t.Fatal(err)
+		}
+		b.now = on(pin, n)
+		if change != nil {
+			change(b.bw)
+		}
+		return b.check(context.Background(), &gate.Gate{Scratch: filepath.Join(state, "gate"), Browser: b.forGate()})
+	}
+	want := func(what, got string, parts ...string) {
+		t.Helper()
+		t.Log(what+":", got)
+		for _, p := range parts {
+			if !strings.Contains(got, p) {
+				t.Errorf("%s: no %q in: %s", what, p, got)
+			}
+		}
+	}
+	want("nothing there", line(1, nil), "is not installed")
+	os.MkdirAll(filepath.Dir(b.dir), 0o755)
+	if out, err := exec.Command("cp", "-r", "--preserve=mode", "--reflink=auto", shell, b.dir).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v %s", err, out)
+	}
+	want("installed", line(1, nil), "the gate's browser works")
+	want("60 days", line(60, nil), "WARNING: the gate's browser works, but it is 60 days old")
+	// Nothing is started then: this bubblewrap doesn't exist, and the line doesn't say so.
+	want("90 days", line(90, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "too old")
+
+	lib := filepath.Join(b.dir, "libEGL.so")
+	os.Chmod(lib, 0o666)
+	want("a file for everybody", line(1, nil), "others can write to "+lib, "gate-browser install")
+	os.Chmod(lib, 0o644)
+	f, _ := os.OpenFile(lib, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("x")
+	f.Close()
+	want("a changed file", line(1, nil), "libEGL.so has changed", "gate-browser install")
+	relist(t, b.dir)
+
+	wrap := filepath.Join(t.TempDir(), "bwrap")
+	os.WriteFile(wrap, []byte("#!/bin/sh\nexec bwrap --disable-userns \"$@\"\n"), 0o755)
+	want("no namespaces", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = wrap }), "user namespaces")
+
+	// A list that fits the change: only the render can notice these.
+	chrome := filepath.Join(b.dir, "chrome-headless-shell")
+	bin, err := os.ReadFile(chrome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(chrome, []byte(strings.Replace(string(bin), "\x00libnss3.so\x00", "\x00libnss0.so\x00", 1)), 0o755)
+	relist(t, b.dir)
+	want("a missing library", line(1, nil), "libnss0.so", "install them")
+
+	os.WriteFile(chrome, bin, 0o755)
+	os.Mkdir(filepath.Join(b.dir, "r"), 0o755)
+	ents, _ := os.ReadDir(b.dir)
+	for _, e := range ents {
+		if n := e.Name(); n != "r" && n != sandbox.BrowserLauncher && n != "files.sha256" {
+			os.Rename(filepath.Join(b.dir, n), filepath.Join(b.dir, "r", n))
+		}
+	}
+	os.WriteFile(chrome, []byte("#!/bin/sh\nexec "+sandbox.BrowserDir+"/r/chrome-headless-shell --no-sandbox \"$@\"\n"), 0o755)
+	relist(t, b.dir)
+	want("Chrome without its sandbox", line(1, nil), "WARNING", "doesn't have its own sandbox", "renderer has")
+}
+
+// relist writes the folder's list anew, as someone could who can write there.
+func relist(t *testing.T, dir string) {
+	t.Helper()
+	list := filepath.Join(dir, "files.sha256")
+	old, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(string(old), "\n")
+	out := first + "\n"
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || p == list {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(dir, p)
+		out += fmt.Sprintf("%x  %s\n", sha256.Sum256(b), rel)
+		return err
+	})
+	if err := os.WriteFile(list, []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The command for Ubuntu knows every library that the pinned browser asks for,
+// but for libc's own, which every machine has.
+func TestLibPackages(t *testing.T) {
+	shell := os.Getenv("CUTTLE_TEST_SHELL")
+	if shell == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run: it needs CUTTLE_TEST_SHELL")
+		}
+		t.Skip("CUTTLE_TEST_SHELL isn't set")
+	}
+	f, err := elf.Open(filepath.Join(shell, "chrome-headless-shell"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	libs, err := f.ImportedLibraries()
+	if err != nil || len(libs) < 10 {
+		t.Fatalf("%v %v", libs, err)
+	}
+	for _, l := range libs {
+		switch l {
+		case "libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "libgcc_s.so.1", "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1":
+			continue
+		}
+		if libPackages[l] == "" {
+			t.Errorf("no package for %s", l)
+		}
+	}
+}

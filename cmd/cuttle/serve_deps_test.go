@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/gitws"
 	"github.com/joyautomation/cuttle/internal/instance"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
@@ -39,10 +40,13 @@ func TestNewSandboxRoots(t *testing.T) {
 	if err != nil {
 		// Only a host that can't run bwrap skips; a config error (a wrong
 		// root, a refused path) must fail the test.
-		if strings.Contains(err.Error(), "root") || strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "tool") {
+		if strings.Contains(err.Error(), "root") || strings.Contains(err.Error(), "browser") || strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "tool") {
 			t.Fatal(err)
 		}
 		t.Skipf("this host can't run the sandbox: %v", err)
+	}
+	if b := sb.Runner.(*sandbox.Bwrap).Browser; b != "" {
+		t.Errorf("the sandbox of the checks and the twins has a browser: %s", b)
 	}
 	if want, _ := filepath.EvalSymlinks(naut); sb.Naut != want {
 		t.Fatalf("Naut = %q, want %q", sb.Naut, want)
@@ -107,10 +111,14 @@ func TestNewService(t *testing.T) {
 	times := builder.Times{TTL: 3 * time.Second}
 	// No agent runs in Cuttle: the gate and the context builder are
 	// wired, and the rounds go to runners.
-	svc, err := newService(d, inst, "i", state, serviceOpts{Naut: "/n", NautVersion: "0.23.1", Tokens: tok, Times: times, Timeout: 7 * time.Minute})
+	browser := &gate.Browser{}
+	svc, err := newService(d, inst, "i", state, serviceOpts{Browser: browser, Naut: "/n", NautVersion: "0.23.1", Tokens: tok, Times: times, Timeout: 7 * time.Minute})
 	if err != nil || svc.Builder.Gate == nil || svc.Builder.ContextBuilder == nil || svc.Builder.NautVersion != "0.23.1" ||
 		svc.Builder.Tokens != tok || svc.Builder.Times != times || svc.Builder.Timeout != 7*time.Minute {
 		t.Fatalf("%+v %v", svc, err)
+	}
+	if g := svc.Builder.Gate.(*gate.Gate); g.Browser != browser || g.Runner != d.Runner {
+		t.Errorf("the gate's browser is %p and its runner %p, want %p and %p", g.Browser, g.Runner, browser, d.Runner)
 	}
 }
 

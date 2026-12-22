@@ -532,29 +532,9 @@ func checkSweep(t *testing.T, out string) {
 	}
 }
 
-// Every kind of process that Chrome runs, and the walls each has. naut's own
-// are the outer ones. A kind or a wall that isn't here fails: that is what
-// notices a Chrome that runs without its sandbox.
+// Every kind of process that Chrome runs has the walls of the table.
 func TestRenderRealNautProcessKinds(t *testing.T) {
 	b := newRTB(t)
-	const (
-		same  = "user=naut's pid=naut's net=naut's root=naut's"
-		apart = "user=own pid=own net=own root=empty"
-		rest  = " nnp=1 caps=none"
-	)
-	want := map[string]string{
-		"browser":                      same + " filters=+0" + rest,
-		"network.mojom.NetworkService": same + " filters=+0" + rest,
-		"gpu-process":                  same + " filters=+1" + rest,
-		"broker":                       same + " filters=+1" + rest,
-		"zygote-unsandboxed":           same + " filters=+0" + rest,  // starts the GPU process
-		"zygote":                       apart + " filters=+0" + rest, // starts the renderers
-		"renderer":                     apart + " filters=+1" + rest,
-	}
-	// There are two zygotes: the first process of the renderers' namespace, and
-	// the one that starts them, which keeps CAP_SYS_ADMIN there to give each a
-	// PID namespace of its own.
-	const zygoteAdmin = apart + " filters=+0 nnp=1 caps=200000"
 	// The page says whether it got WebGL.
 	unit := hmiUnit(t, b.dir(t, "unit"), "const c = (k) => !!document.createElement('canvas').getContext(k); throw new Error('webgl ' + c('webgl') + ' ' + c('webgl2') + ' 2d ' + c('2d'));")
 	out := b.render(t, unit, append([]string{"render-watch"}, nautCheck...)...)
@@ -562,29 +542,12 @@ func TestRenderRealNautProcessKinds(t *testing.T) {
 	if render != "done" || !strings.Contains(strings.Join(errs, "\n"), "throws: Error: webgl false false 2d true") {
 		t.Errorf("render %q, want done and a page without WebGL: %q", render, errs)
 	}
-	seen := map[string]bool{}
-	for l := range strings.Lines(out) {
-		l, ok := strings.CutPrefix(strings.TrimSpace(l), "kind=")
-		if !ok {
-			continue
-		}
-		kind, walls, _ := strings.Cut(l, " ")
-		walls, oom, _ := strings.Cut(walls, " oom=")
-		seen[kind] = true
-		if want[kind] == "" {
-			t.Errorf("a kind of process that isn't on the list: %s", l)
-		} else if walls != want[kind] && !(kind == "zygote" && walls == zygoteAdmin) {
-			t.Errorf("%s has\n%s, want\n%s", kind, walls, want[kind])
-		}
-		// Chrome lowers the score of some of its own, but not the browser's.
-		if kind == "browser" && oom != "1000" {
-			t.Errorf("the browser's oom_score_adj is %s", oom)
-		}
+	if _, err := ReadWalls(out); err != nil {
+		t.Error(err)
 	}
-	for k := range want {
-		if !seen[k] {
-			t.Errorf("no %s process seen", k)
-		}
+	// Chrome lowers the score of some of its own, but not the browser's.
+	if !strings.Contains(out, "kind=browser "+chromeWalls["browser"]+" oom=1000\n") {
+		t.Error("the browser's oom_score_adj isn't 1000")
 	}
 	checkSweep(t, out)
 	if t.Failed() {
