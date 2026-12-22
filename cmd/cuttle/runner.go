@@ -291,19 +291,22 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 			return nil, err
 		}
 	}
-	var sb sandbox.Runner = &sandbox.Bwrap{Tools: tools, Roots: roots, Refuse: append([]string{state}, o.Refuse...), Scope: true}
+	bw := runnerSandbox(tools, roots, append([]string{state}, o.Refuse...))
+	if bw.Browser != "" {
+		return nil, errors.New("a runner's sandbox gets no browser: only the gate opens a unit's screens")
+	}
+	var sb sandbox.Runner = bw
 	if sub {
 		// Never unsandboxed, and never where a crash of the CLI could
 		// leave a core: the start self-check crashes a dummy in the
 		// agent profile and refuses on any core or crash file.
-		bw := sb.(*sandbox.Bwrap)
 		if err := bw.Check(ctx); err != nil {
 			return nil, fmt.Errorf("the sandbox can't run on this host: %w", err)
 		}
 		if err := coreCheck(ctx, bw); err != nil {
 			return nil, fmt.Errorf("subscription mode refused: the core self-check failed: %w", err)
 		}
-	} else if err := sb.(*sandbox.Bwrap).Check(ctx); err != nil {
+	} else if err := bw.Check(ctx); err != nil {
 		// Only the fake agent may run unsandboxed, and only on request.
 		if script == "" || os.Getenv(sandbox.UnsafeEnv) != "1" {
 			return nil, fmt.Errorf("the sandbox can't run on this host: %w", err)
@@ -345,6 +348,12 @@ func checkModes(keyFile, claudeTokenFile, script string) error {
 		return errors.New("give one of --anthropic-key-file (API-key mode), --claude-token-file (subscription mode) or --fake-agent")
 	}
 	return nil
+}
+
+// runnerSandbox makes the agent's sandbox. The gate's browser is never in it, and
+// newRunner refuses one that has it; a variable so a test can show that.
+var runnerSandbox = func(tools map[string]string, roots, refuse []string) *sandbox.Bwrap {
+	return &sandbox.Bwrap{Tools: tools, Roots: roots, Refuse: refuse, Scope: true}
 }
 
 // coreCheck is subscription mode's start self-check; a variable so a test
