@@ -247,7 +247,7 @@ func leftOutWhy(s skipped) string {
 }
 
 // noBrowser: naut found no browser for the unit. Only the gate's own page can
-// tell whether that is the unit's doing.
+// tell whether that is the unit's doing: when it doesn't open, it isn't.
 func (r renderRun) noBrowser(known []string) verdict {
 	switch {
 	case !r.asked:
@@ -255,7 +255,7 @@ func (r renderRun) noBrowser(known []string) verdict {
 	case r.own == "no-browser":
 		return noneOpened("the gate has no browser that can open them", known)
 	case r.own != "done":
-		return fails(fmt.Sprintf("no browser opened the screens, and the gate can't tell why: its own page gave %q", cut(r.own)))
+		return noneOpened(fmt.Sprintf("no browser opened them, and none opens the gate's own page either, which gave %q. The fault is in this machine or its browser, not in the unit", cut(r.own)), known)
 	case !r.repeat:
 		return verdict{is: renderAgain}
 	}

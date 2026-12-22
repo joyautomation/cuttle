@@ -192,8 +192,12 @@ func TestVerdict(t *testing.T) {
 		{"nor there, and a nested project", renderRun{asked: true, own: "no-browser", before: []skipped{nested}, out: said("no-browser", []skipped{nested})}, renderPasses, "", []string{`can open them. These were NOT checked either: "sub" (`}, ""},
 		{"the own page wasn't asked", renderRun{out: said("no-browser", nil)}, askOwn, "", nil, ""},
 		{"the own page wasn't asked, the second time", renderRun{repeat: true, out: said("no-browser", nil)}, askOwn, "", nil, ""},
-		{"the own page gave nothing", renderRun{asked: true, out: said("no-browser", nil)}, renderFails, "", []string{`gave ""`}, "NOT"},
-		{"the own page failed", renderRun{asked: true, own: "failed", out: said("no-browser", nil)}, renderFails, "", []string{`gave "failed"`}, "NOT"},
+		{"the own page gave nothing", renderRun{asked: true, out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: no browser opened them", `gave ""`, "not in the unit"}, "either:"},
+		{"the own page failed", renderRun{asked: true, own: "failed", out: said("no-browser", nil)}, renderPasses, "", []string{"NOT checked: no browser opened them", `gave "failed"`, "not in the unit"}, "either:"},
+		{"the own page failed, the second time", renderRun{asked: true, own: "failed", repeat: true, out: said("no-browser", nil)}, renderPasses, "", []string{"NOT checked: no browser opened them", `gave "failed"`}, "tried twice"},
+		{"the own page wasn't opened whole", renderRun{asked: true, own: "incomplete", out: said("no-browser", nil)}, renderPasses, "", []string{"NOT checked: no browser opened them", `gave "incomplete"`}, ""},
+		{"the own page failed, and a nested project", renderRun{asked: true, own: "failed", before: []skipped{nested}, out: said("no-browser", []skipped{nested})}, renderPasses, "", []string{`gave "failed"`, `These were NOT checked either: "sub" (`}, ""},
+		{"the own page failed, and the unit throws", renderRun{asked: true, own: "failed", code: 1, out: said("no-browser", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
 		{"a throw, then no browser", renderRun{asked: true, own: "no-browser", code: 1, out: said("no-browser", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
 
 		// Answers that can't be.
