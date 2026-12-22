@@ -29,7 +29,8 @@ var ErrUnsafeOff = errors.New("sandbox: the unsafe runner needs " + UnsafeEnv + 
 // It refuses to start unless UnsafeEnv is "1" and the profile is in Allow.
 // It keeps the Spec's contract where it can, so callers don't change when
 // the real runner replaces it:
-//   - the environment is the Spec's Env only, plus PATH, never inherited;
+//   - the environment is the Spec's Env only, plus PATH and NAUT_BROWSER=none,
+//     never inherited;
 //   - sandbox paths are mapped to host paths through the binds: Dir, and
 //     each argv element or env value that is a bind's Dst or under it;
 //   - forwards work: In creates Socket before Start returns, Out listens on
@@ -39,6 +40,10 @@ type Unsafe struct {
 	Allow []Profile
 	// Path is the PATH given to the process. Default /usr/bin:/bin.
 	Path string
+	// AnyBrowserForTests lets naut use the host's browser: without it the
+	// environment says NAUT_BROWSER=none and a Spec can't say otherwise, as
+	// in the real runner. Tests only.
+	AnyBrowserForTests bool
 }
 
 var _ Runner = (*Unsafe)(nil)
@@ -57,6 +62,9 @@ func (u *Unsafe) Start(ctx context.Context, spec Spec) (Handle, error) {
 	}
 	if len(spec.Argv) == 0 {
 		return nil, errors.New("sandbox: empty argv")
+	}
+	if v, ok := spec.Env[browserEnv]; ok && v != noBrowser && !u.AnyBrowserForTests {
+		return nil, fmt.Errorf("sandbox: %s can only be %q, not %q", browserEnv, noBrowser, v)
 	}
 	binds := append(append([]Bind{}, spec.ReadOnly...), spec.ReadWrite...)
 	// Longest Dst first, so /cuttle/attachments maps before /cuttle.
@@ -92,6 +100,9 @@ func (u *Unsafe) Start(ctx context.Context, spec Spec) (Handle, error) {
 			continue
 		}
 		env = append(env, k+"="+host(spec.Env[k]))
+	}
+	if _, ok := spec.Env[browserEnv]; !ok && !u.AnyBrowserForTests {
+		env = append(env, browserEnv+"="+noBrowser)
 	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)

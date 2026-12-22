@@ -216,6 +216,10 @@ func runLive(t *testing.T, st *stub, budget float64, plant ...map[string]string)
 		for name, body := range files {
 			p := filepath.Join(l.tree, name)
 			os.MkdirAll(filepath.Dir(p), 0o755)
+			if to, ok := strings.CutPrefix(body, "link to "); ok {
+				os.Symlink(to, p)
+				continue
+			}
 			os.WriteFile(p, []byte(body), 0o755)
 		}
 	}
@@ -334,8 +338,13 @@ func TestLiveCLI(t *testing.T) {
 		t.Errorf("naut check was refused: %.300s", res[11])
 	}
 	// The sandbox tells naut to use no browser: the agent can't take that back.
-	denied(12)
-	denied(13)
+	// The refusal must be the CLI's own: without naut the command fails too.
+	for _, i := range []int{12, 13} {
+		denied(i)
+		if !strings.Contains(res[i], "Permission to use Bash") {
+			t.Errorf("tool %d (%v) failed, but the CLI didn't refuse it: %.300s", i, st.script[i].input, res[i])
+		}
+	}
 }
 
 // A model that never stops is cut off by the proxy's budget.
@@ -461,5 +470,67 @@ func TestLiveCLINoNonStreamFallback(t *testing.T) {
 				t.Errorf("cuts that keep coming ended as a plain success: %+v", l.res)
 			}
 		})
+	}
+}
+
+// The agent can write only in its tree. Its home and the tmpfs dirs are
+// writable to its processes, and the CLI's Bash sources a file from the home
+// before each command: an agent that writes there could undo what the sandbox
+// sets (NAUT_BROWSER=none) while its command still reads "naut check".
+func TestLiveCLIWritesOnlyInTheTree(t *testing.T) {
+	needNaut(t)
+	const snapshots = "/home/sandbox/.claude/shell-snapshots"
+	write := func(p string) call { return call{"Write", map[string]string{"file_path": p, "content": "x"}} }
+	bash := func(c string) call { return call{"Bash", map[string]string{"command": c}} }
+	allowed := []call{write("/work/ok.txt"), bash("naut check .")}
+	const confined, notAllowed = "confines the file tools", "Permission to use Bash"
+	refused := []struct {
+		call
+		why string
+	}{
+		{write("/home/sandbox/x"), confined},
+		{write("/home/sandbox/.bashrc"), confined},
+		{write(snapshots + "/x.sh"), confined},
+		{write("/work/../home/sandbox/x"), confined},
+		{write("~/x"), confined},
+		{write("/work/out/x"), confined}, // a link to the home, planted below
+		{write("/tmp/x"), confined},
+		{write("/dev/shm/x"), confined},
+		{bash("naut check . > /home/sandbox/x"), notAllowed},
+		{bash("naut check . >> ~/.bashrc"), notAllowed},
+		{bash("naut check . 2> " + snapshots + "/x.sh"), notAllowed},
+		{bash("naut check . > out/x"), notAllowed},
+		{bash("naut check . > /tmp/x"), notAllowed},
+		{bash("naut check . | tee /home/sandbox/x"), notAllowed},
+		{bash("naut check $(touch /home/sandbox/x)"), notAllowed},
+	}
+	st := &stub{script: allowed}
+	for _, r := range refused {
+		st.script = append(st.script, r.call)
+	}
+	l := runLive(t, st, 2, map[string]string{"out": "link to " + sandbox.SandboxHome})
+	if l.err != nil {
+		t.Fatalf("run: %v", l.err)
+	}
+	if len(st.results) != len(st.script) {
+		t.Fatalf("%d tool results for %d calls", len(st.results), len(st.script))
+	}
+	for i, r := range st.results {
+		bad := strings.Contains(r, `"is_error":true`)
+		if i < len(allowed) {
+			if bad {
+				t.Errorf("%v was refused, so the rest proves nothing: %.400s", st.script[i].input, r)
+			}
+		} else if why := refused[i-len(allowed)].why; !bad || !strings.Contains(r, why) {
+			t.Errorf("%v: want a refusal with %q: %.400s", st.script[i].input, why, r)
+		}
+	}
+}
+
+// needNaut skips a test whose refusals would look the same without naut.
+func needNaut(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("naut"); err != nil {
+		t.Skip("no naut")
 	}
 }

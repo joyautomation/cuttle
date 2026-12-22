@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -57,6 +61,29 @@ func TestUnsafeEnvAndBinds(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(tree, "made")); string(b) != "hi\n" {
 		t.Errorf("not run in the tree")
+	}
+}
+
+func TestUnsafeRefusesABrowser(t *testing.T) {
+	t.Setenv(UnsafeEnv, "1")
+	start := func(env map[string]string) (string, error) {
+		var out bytes.Buffer
+		h, err := (&Unsafe{Allow: []Profile{Agent}}).Start(context.Background(), Spec{Profile: Agent, Argv: []string{"/usr/bin/env"}, Env: env, Stdout: &out})
+		if err != nil {
+			return "", err
+		}
+		h.Wait()
+		return out.String(), nil
+	}
+	for _, v := range []string{"", "/usr/bin/chromium"} {
+		if _, err := start(map[string]string{"NAUT_BROWSER": v}); err == nil || !strings.Contains(err.Error(), "NAUT_BROWSER") {
+			t.Errorf("NAUT_BROWSER=%q: %v", v, err)
+		}
+	}
+	for _, env := range []map[string]string{nil, {"NAUT_BROWSER": "none"}} {
+		if out, err := start(env); err != nil || strings.Count(out, "NAUT_BROWSER=") != 1 || !strings.Contains(out, "NAUT_BROWSER=none\n") {
+			t.Errorf("%v: want NAUT_BROWSER=none once: %v\n%s", env, err, out)
+		}
 	}
 }
 
@@ -130,5 +157,87 @@ func TestUnsafeInForward(t *testing.T) {
 	b, _ := io.ReadAll(c)
 	if string(b) != "pong" {
 		t.Errorf("got %q", b)
+	}
+}
+
+// Only a test may let naut use the host's browser. In the module's other code
+// the field is declared once and otherwise only read, as !x.AnyBrowserForTests,
+// so no flag, variable or setting can reach it. An Unsafe literal without field
+// names would set it unnamed.
+func TestUnsafeBrowserIsForTestsOnly(t *testing.T) {
+	const field = "AnyBrowserForTests"
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	files, declared, read := 0, 0, 0
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if n := d.Name(); path != root && (strings.HasPrefix(n, ".") || n == "node_modules" || n == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		files++
+		fine := map[*ast.Ident]bool{}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.Field:
+				for _, id := range n.Names {
+					if id.Name == field {
+						fine[id] = true
+						declared++
+						if n.Tag != nil {
+							t.Errorf("%s: %s has a tag", fset.Position(id.Pos()), field)
+						}
+					}
+				}
+			case *ast.UnaryExpr:
+				if s, ok := n.X.(*ast.SelectorExpr); ok && n.Op == token.NOT && s.Sel.Name == field {
+					fine[s.Sel] = true
+					read++
+				}
+			case *ast.CompositeLit:
+				name := ""
+				switch typ := n.Type.(type) {
+				case *ast.Ident:
+					name = typ.Name
+				case *ast.SelectorExpr:
+					name = typ.Sel.Name
+				}
+				if name == "Unsafe" && len(n.Elts) > 0 {
+					if _, ok := n.Elts[0].(*ast.KeyValueExpr); !ok {
+						t.Errorf("%s: an Unsafe without field names", fset.Position(n.Pos()))
+					}
+				}
+			case *ast.Ident:
+				if n.Name == field && !fine[n] {
+					t.Errorf("%s: %s is for tests only", fset.Position(n.Pos()), field)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The scan saw the code it is about.
+	if files < 20 || declared != 1 || read != 2 {
+		t.Errorf("%d files, declared %d times, read %d times", files, declared, read)
 	}
 }

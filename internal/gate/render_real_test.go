@@ -215,7 +215,7 @@ func TestRealNautScreensWithABrowser(t *testing.T) {
 	}
 	t.Setenv(sandbox.UnsafeEnv, "1")
 	_, exp := realExport(t, examples)
-	host := &sandbox.Unsafe{Allow: []sandbox.Profile{sandbox.Gate}}
+	host := &sandbox.Unsafe{Allow: []sandbox.Profile{sandbox.Gate}, AnyBrowserForTests: true}
 	// A short path: Chrome makes a socket under it, whose path has at most 107
 	// characters. (In the sandbox it is /scratch.)
 	scratch, err := os.MkdirTemp("/tmp", "cuttle-gate-")
