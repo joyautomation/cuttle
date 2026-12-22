@@ -72,7 +72,6 @@ func helperMain(args []string) int {
 	if len(args) == 1 && args[0] == crashArg {
 		return crashForCheck()
 	}
-	unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
 	ctlFD, tokenFD := -1, -1
 	coreSoft, coreHard := uint64(1), uint64(1)
 	var argv []string
@@ -107,6 +106,11 @@ func helperMain(args []string) int {
 				return fail(fmt.Errorf("--token-fd %q", v))
 			}
 			tokenFD = n
+		case "--oom-score-adj":
+			// Before anything starts, so every process inherits it.
+			if err := os.WriteFile("/proc/self/oom_score_adj", []byte(v), 0); err != nil {
+				return fail(err)
+			}
 		case "--core-limit": // tests only (Bwrap.coreLimitForTests): N or SOFT:HARD
 			soft, hard, ok := strings.Cut(v, ":")
 			if !ok {
@@ -140,6 +144,9 @@ func helperMain(args []string) int {
 	if len(argv) == 0 {
 		return fail(errors.New("no command"))
 	}
+	// After the flags: a non-dumpable process can't write its own /proc files
+	// (--oom-score-adj). Nothing else runs in the sandbox yet.
+	unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
 	// Nothing but stdin, stdout and stderr reaches the command: every other
 	// fd is marked close-on-exec. That covers what the Runner passed (the
 	// seccomp program, the control pipe, the listeners, which are dup'd
