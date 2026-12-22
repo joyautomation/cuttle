@@ -63,16 +63,7 @@ func TestBwrapRealNautFindsNoBrowser(t *testing.T) {
 	b.Tools["google-chrome"] = wrapper // the first name naut looks for
 	b.Tools["chrome-files"] = filepath.Dir(chrome)
 
-	unit := b.dir(t, "unit")
-	for name, body := range map[string]string{
-		"main.st":       "PROGRAM Main\nVAR x : BOOL; END_VAR\nx := TRUE;\nEND_PROGRAM\n",
-		"nautilus.yaml": "name: u\ntasks:\n  - { program: main.st, scan: 100ms }\nserver: { hmi: hmi }\n",
-	} {
-		if err := os.WriteFile(filepath.Join(unit, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	hmiApp(t, unit, "")
+	unit := hmiUnit(t, b.dir(t, "unit"), "")
 
 	// check returns naut's "render" and all it printed.
 	check := func(t *testing.T, p Profile, argv ...string) (render, out string) {
@@ -105,4 +96,19 @@ func TestBwrapRealNautFindsNoBrowser(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hmiUnit writes a unit with one screen into dir, whose page runs body.
+func hmiUnit(t *testing.T, dir, body string) string {
+	t.Helper()
+	for name, text := range map[string]string{
+		"main.st":       "PROGRAM Main\nVAR x : BOOL; END_VAR\nx := TRUE;\nEND_PROGRAM\n",
+		"nautilus.yaml": "name: u\ntasks:\n  - { program: main.st, scan: 100ms }\nserver: { hmi: hmi }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hmiApp(t, dir, body)
+	return dir
 }

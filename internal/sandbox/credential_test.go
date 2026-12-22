@@ -80,6 +80,9 @@ func TestBwrapNautCredential(t *testing.T) {
 	}
 	b := newTB(t)
 	b.Tools["naut"] = naut
+	if src := headlessShell(); src != "" { // as on a machine that can render
+		b.Browser = installBrowser(t, src)
+	}
 	cred, tokens := dummyCred(t)
 	credFile := filepath.Join(b.dir(t, "cred"), ".credentials.json")
 	if err := os.WriteFile(credFile, cred, 0o600); err != nil {
