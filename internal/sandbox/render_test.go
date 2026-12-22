@@ -755,7 +755,7 @@ func TestOthersCanWriteCommand(t *testing.T) {
 // folder is still found.
 func TestRelativeHostPaths(t *testing.T) {
 	b := newTB(t)
-	real, err := exec.LookPath("bwrap")
+	real, err := findBwrap() // on Ubuntu with its limit only this one works
 	if err != nil {
 		t.Fatal(err)
 	}
