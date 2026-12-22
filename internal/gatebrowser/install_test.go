@@ -541,12 +541,26 @@ func TestLockRootBesideAFailingInstall(t *testing.T) {
 			t.Errorf("%s: it has locked a folder that is gone: %v", at, err)
 		}
 		// Its own folders go before the lock does.
+		mine, err := os.Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
 		testHook = func(now string) {
+			if now == "undone" {
+				if _, err := os.Stat(root); err == nil {
+					t.Errorf("%s: the folder is still to go", at)
+				}
+				if unix.Flock(int(mine.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil {
+					t.Errorf("%s: the lock went before the folder", at)
+				}
+				return
+			}
 			if _, err := os.Stat(root); now == "unlocked" && err == nil {
 				t.Errorf("%s: unlocked, and the folder is still to go", at)
 			}
 		}
 		unlock(true)
+		mine.Close()
 		if ents, _ := os.ReadDir(h); len(ents) != 0 {
 			t.Errorf("%s: left behind: %v", at, ents)
 		}

@@ -153,6 +153,7 @@ func lockRoot(root string) (unlock func(failed bool), err error) {
 			if failed {
 				undo()
 			}
+			testHook("undone")
 			lock.Close()
 			testHook("unlocked")
 		}, nil
