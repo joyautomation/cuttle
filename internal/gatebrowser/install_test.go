@@ -366,6 +366,91 @@ func TestInstallOneAtATime(t *testing.T) {
 	}
 }
 
+// Several first installs at once: none trips over a folder that another one has
+// just made, or takes one away that another one works in.
+func TestFirstInstallsAtOnce(t *testing.T) {
+	z := makeZip(t, good...)
+	from := zipFile(t, z)
+	for range 200 {
+		home(t)
+		in := installer(t, z)
+		start, errs := make(chan struct{}), make(chan error)
+		for range 4 {
+			go func() {
+				<-start
+				_, err := in.Install(context.Background(), from)
+				errs <- err
+			}()
+		}
+		close(start)
+		done := 0
+		for range 4 {
+			if err := <-errs; err == nil {
+				done++
+			} else if !strings.Contains(err.Error(), "another install is running") {
+				t.Fatal(err)
+			}
+		}
+		if done == 0 {
+			t.Fatal("none of them installed it")
+		}
+	}
+}
+
+// What is unpacked is the copy that was hashed, also when the file it came from
+// changes right after.
+func TestFetchKeepsItsCopy(t *testing.T) {
+	z := makeZip(t, good...)
+	from := zipFile(t, z)
+	in := installer(t, z)
+	f, size, err := in.fetch(context.Background(), in.Pin.Platforms["linux64"], from, t.TempDir(), 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	changed := bytes.Repeat([]byte("x"), len(z))
+	if err := os.WriteFile(from, changed, 0o644); err != nil { // the same file, not a new one
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(io.NewSectionReader(f, 0, size)); err != nil || !bytes.Equal(got, z) {
+		t.Errorf("the copy changed with its source (%v)", err)
+	}
+
+	// The same for the whole install: the file changes between the hash and the unpacking.
+	home(t)
+	os.WriteFile(from, z, 0o644)
+	in = installer(t, z)
+	in.Logf = func(f string, _ ...any) {
+		if f == "unpacking" {
+			os.WriteFile(from, changed, 0o644)
+		}
+	}
+	dir, err := in.Install(context.Background(), from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(from); !bytes.Equal(b, changed) {
+		t.Error("the file didn't change, so this shows nothing")
+	}
+	if err := CheckFiles(dir, sum(z)); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestDefaultRoot(t *testing.T) {
+	h := home(t)
+	if root, err := DefaultRoot(); err != nil || root != h+"/.local/share/cuttle/browser" {
+		t.Errorf("%q %v", root, err)
+	}
+	t.Chdir(h)
+	for _, rel := range []string{".", "x/.."} {
+		t.Setenv("HOME", rel)
+		if root, err := DefaultRoot(); err == nil || !strings.Contains(err.Error(), "not a full path") {
+			t.Errorf("HOME=%s: %q %v", rel, root, err)
+		}
+	}
+}
+
 func TestCheckFiles(t *testing.T) {
 	home(t)
 	z := makeZip(t, good...)

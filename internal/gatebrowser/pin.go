@@ -85,6 +85,9 @@ func DefaultRoot() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !filepath.IsAbs(home) {
+		return "", fmt.Errorf("$HOME is %q, which is not a full path", home)
+	}
 	if home, err = filepath.EvalSymlinks(home); err != nil {
 		return "", err
 	}

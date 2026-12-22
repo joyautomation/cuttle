@@ -45,7 +45,8 @@ var ErrNoHash = errors.New("this version of Cuttle can't install a browser: it d
 
 // Install downloads the zip, or reads it from the file from, and unpacks it only
 // if its hash is the pin's. It returns the browser's folder. When it fails, it
-// leaves everything as it was.
+// leaves everything as it was, but for empty folders when another install ran at
+// the same time.
 func (in *Installer) Install(ctx context.Context, from string) (dir string, err error) {
 	dl, ok := in.Pin.Platforms[in.Platform]
 	if !ok {
@@ -78,6 +79,7 @@ func (in *Installer) Install(ctx context.Context, from string) (dir string, err 
 	}
 	defer lock.Close()
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		undo = func() {} // the other one works in these folders now
 		return "", fmt.Errorf("another install is running in %s (%w)", in.Root, err)
 	}
 	if CheckFiles(dir, dl.SHA256) == nil {
@@ -120,6 +122,7 @@ func (in *Installer) logf(f string, a ...any) {
 
 // makeDirs makes the folders of path that aren't there, for this user alone to
 // write to whatever the umask. undo removes those it made, if they are empty.
+// One that another install makes at the same time is that one's.
 func makeDirs(path string) (undo func(), err error) {
 	var made []string
 	undo = func() {
@@ -137,7 +140,9 @@ func makeDirs(path string) (undo func(), err error) {
 		missing = append(missing, p)
 	}
 	for i := len(missing) - 1; i >= 0; i-- {
-		if err := os.Mkdir(missing[i], 0o700); err != nil {
+		if err := os.Mkdir(missing[i], 0o700); errors.Is(err, fs.ErrExist) {
+			continue
+		} else if err != nil {
 			return undo, err
 		}
 		made = append(made, missing[i])

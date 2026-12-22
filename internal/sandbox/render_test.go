@@ -317,12 +317,46 @@ func TestCheckParents(t *testing.T) {
 	if errors.As(err, &open) && !slices.Equal(open.Paths, []string{top}) || err == nil || open == nil && !strings.Contains(err.Error(), "belongs to another user") {
 		t.Errorf("outside the home folder all of them count: %v", err)
 	}
+	t.Setenv("HOME", home)
 	os.WriteFile(home+"/file", nil, 0o644)
-	if err := CheckParents(home + "/file/x"); err == nil {
-		t.Error("a file above it")
+	if err := CheckParents(home + "/file/x"); err == nil || !strings.HasSuffix(err.Error(), "/file is not a folder") {
+		t.Errorf("a file above it: %v", err)
 	}
 	if !trustedOwner(1000, 1000) || !trustedOwner(0, 1000) || trustedOwner(1001, 1000) || trustedOwner(1000, 0) {
 		t.Error("the owner may be this user or root, and nobody else")
+	}
+}
+
+// A folder of another user is refused, whatever its mode. The test can't make
+// one, so it asks as another user about its own.
+func TestBrowserOfAnotherUser(t *testing.T) {
+	us := uint32(os.Getuid())
+	if us == 0 {
+		skipOrFail(t, "root's folders are fine for everybody")
+	}
+	home := ourDir(t) // the only folder that counts for a path right in it
+	for _, mode := range []fs.FileMode{0o755, 0o777 | fs.ModeSticky} {
+		if err := os.Chmod(home, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkParents(home+"/browser", us); err != nil {
+			t.Errorf("%v, our own: %v", mode, err)
+		}
+		if err := checkParents(home+"/browser", us+1); err == nil || err.Error() != home+" belongs to another user" {
+			t.Errorf("%v, another user's: %v", mode, err)
+		}
+	}
+	os.Chmod(home, 0o755)
+	dir, err := os.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := checkTree(dir, "/b", us); err != nil {
+		t.Errorf("our own browser: %v", err)
+	}
+	if err := checkTree(dir, "/b", us+1); err == nil || err.Error() != "/b belongs to another user" {
+		t.Errorf("another user's browser: %v", err)
 	}
 }
 

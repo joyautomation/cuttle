@@ -79,9 +79,18 @@ func (b *Bwrap) checkRender(spec Spec) error {
 // files, or read what it keeps. Nothing in a sandbox is such a process: none has
 // the folder writable.
 func checkBrowserDir(dir *os.File, path string) error {
-	if err := CheckParents(path); err != nil {
+	us := uint32(os.Getuid())
+	if err := checkParents(path, us); err != nil {
 		return fmt.Errorf("sandbox: the browser: %w", err)
 	}
+	if err := checkTree(dir, path, us); err != nil {
+		return fmt.Errorf("sandbox: the browser: %w", err)
+	}
+	return checkLauncher(dir)
+}
+
+// checkTree is checkBrowserDir's rule for the folder and all in it.
+func checkTree(dir *os.File, path string, us uint32) error {
 	fd := "/proc/self/fd/" + strconv.Itoa(int(dir.Fd()))
 	var open []string
 	err := filepath.WalkDir(fd+"/.", func(p string, d fs.DirEntry, err error) error {
@@ -96,7 +105,7 @@ func checkBrowserDir(dir *os.File, path string) error {
 		if !fi.Mode().IsRegular() && !fi.IsDir() {
 			return fmt.Errorf("%s is neither a file nor a folder", p)
 		}
-		othersWrite, err := onlyOurs(p, fi)
+		othersWrite, err := onlyOurs(p, fi, us)
 		if othersWrite {
 			open = append(open, p)
 		}
@@ -105,17 +114,18 @@ func checkBrowserDir(dir *os.File, path string) error {
 	if err == nil && open != nil {
 		err = &OthersCanWriteError{Paths: open}
 	}
-	if err != nil {
-		return fmt.Errorf("sandbox: the browser: %w", err)
-	}
-	return checkLauncher(dir)
+	return err
 }
 
 // CheckParents says whether anyone but this user and root could swap path for
 // something else: by a folder above it, up to and with the home folder, or up to
 // / for a path outside it. path itself needn't exist, nor all the folders above
-// it. An OthersCanWriteError names every folder at fault.
-func CheckParents(path string) error {
+// it. An OthersCanWriteError names every folder that others can write to.
+func CheckParents(path string) error { return checkParents(path, uint32(os.Getuid())) }
+
+// checkParents takes the user's id, since a test can't make a folder of another
+// user, but can ask as another user about its own.
+func checkParents(path string, us uint32) error {
 	home, err := os.UserHomeDir()
 	if err == nil {
 		home, err = filepath.EvalSymlinks(home)
@@ -133,7 +143,7 @@ func CheckParents(path string) error {
 		case !fi.IsDir():
 			return fmt.Errorf("%s is not a folder", p)
 		default:
-			othersWrite, err := onlyOurs(p, fi)
+			othersWrite, err := onlyOurs(p, fi, us)
 			if err != nil {
 				return err
 			}
@@ -153,11 +163,11 @@ func CheckParents(path string) error {
 	return nil
 }
 
-// onlyOurs is an error when p isn't this user's or root's, and says whether
+// onlyOurs is an error when p isn't the user us's or root's, and says whether
 // others can write to it. An access list that lets them shows in the group's bits.
-func onlyOurs(p string, fi fs.FileInfo) (othersWrite bool, err error) {
+func onlyOurs(p string, fi fs.FileInfo, us uint32) (othersWrite bool, err error) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || !trustedOwner(st.Uid, uint32(os.Getuid())) {
+	if !ok || !trustedOwner(st.Uid, us) {
 		return false, fmt.Errorf("%s belongs to another user", p)
 	}
 	return fi.Mode().Perm()&0o022 != 0, nil
