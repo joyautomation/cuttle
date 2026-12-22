@@ -77,15 +77,17 @@ const (
 
 	noWebGL = "The gate's browser has no WebGL. A 3D page must use naut's 3D kit, or show something else without WebGL"
 
-	maxFindings  = 20   // of a render's, on the card and for the agent alike
-	maxFinding   = 300  // characters
-	maxLeftOut   = 1000 // pages in a notice
+	maxFindings  = 20      // of a render's, on the card and for the agent alike
+	maxFinding   = 300     // characters
+	maxLeftOut   = 1000    // pages in a notice
+	maxPages     = 100_000 // that a unit can have: far more than any does, and far too few for a sum to overflow
 	slowPage     = 15 * time.Second
 	webGLText    = "Error creating WebGL context" // three.js says so, which naut packs
 	noLoadText   = "the page didn't finish loading"
 	renderError  = "hmi/render-error"
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
+	renderOther  = "hmi/other" // naut has no such ID
 )
 
 // judge decides. It reads nothing but r.
@@ -119,14 +121,15 @@ func (r renderRun) judge() verdict {
 		case "info":
 		default:
 			errs = append(errs, d)
-			_, _, text, ok := screenText(d)
-			broken = broken || d.ID == renderFailed || ok && strings.HasPrefix(text, noLoadText)
+			broken = broken || stuck(d)
 		}
 	}
 	if broken { // whatever else it says
 		if len(errs) == 0 {
 			return fails("naut says that a screen doesn't finish loading or fails the browser, but not which")
 		}
+		// These first: not all are shown.
+		slices.SortStableFunc(errs, func(a, b diag) int { return btoi(stuck(b)) - btoi(stuck(a)) })
 		return verdict{diags: shown(errs, nil)}
 	}
 	if len(errs) != *res.Errors || r.code != min(len(errs), 1) ||
@@ -247,7 +250,7 @@ func leftOutWhy(s skipped) string {
 }
 
 // noBrowser: naut found no browser for the unit. Only the gate's own page can
-// tell whether that is the unit's doing: when it doesn't open, it isn't.
+// tell whether that is the unit's doing: when it doesn't open, most likely not.
 func (r renderRun) noBrowser(known []string) verdict {
 	switch {
 	case !r.asked:
@@ -255,7 +258,7 @@ func (r renderRun) noBrowser(known []string) verdict {
 	case r.own == "no-browser":
 		return noneOpened("the gate has no browser that can open them", known)
 	case r.own != "done":
-		return noneOpened(fmt.Sprintf("no browser opened them, and none opens the gate's own page either, which gave %q. The fault is in this machine or its browser, not in the unit", cut(r.own)), known)
+		return noneOpened(fmt.Sprintf("no browser opened them, and none opens the gate's own page either, which gave %q. The fault is most likely in this machine or its browser, not in the unit", cut(r.own)), known)
 	case !r.repeat:
 		return verdict{is: renderAgain}
 	}
@@ -264,8 +267,8 @@ func (r renderRun) noBrowser(known []string) verdict {
 
 // noWord: the run ended before naut said anything, which a page can cause and
 // so can the machine. After a second time the gate's own page tells which: when
-// that one opens the unit fails, for why. When it doesn't, the browser is at
-// fault, and nobody has looked at the screens: how says what happened.
+// that one opens the unit fails, for why. When it doesn't, the browser is
+// most likely at fault, and nobody has looked at the screens: how says what happened.
 func (r renderRun) noWord(how, why string) verdict {
 	switch {
 	case !r.repeat:
@@ -279,7 +282,7 @@ func (r renderRun) noWord(how, why string) verdict {
 	for _, s := range r.before {
 		known = append(known, leftOutWhy(s))
 	}
-	return noneOpened(fmt.Sprintf("the browser gave no answer about them twice (the last time %s), and it doesn't open the gate's own page either, which gave %q. The fault is in this machine or its browser, not in the unit", how, cut(r.own)), known)
+	return noneOpened(fmt.Sprintf("the browser gave no answer about them twice (the last time %s), and it doesn't open the gate's own page either, which gave %q. The fault is most likely in this machine or its browser, not in the unit", how, cut(r.own)), known)
 }
 
 // noneOpened passes with the notice that no screen was opened.
@@ -357,17 +360,18 @@ func lines(first string, items []string) (out []string) {
 }
 
 // shown are the findings for the card and the agent, errors first: a page
-// chooses what is in them, so they are few, short and plain. An ID that isn't
-// one of a render's three is not passed on, nor is a file's name.
+// chooses what is in them, so they are few, short and plain. A file's name is
+// not passed on, nor is an ID that isn't one of a render's three: such a finding
+// gets one that the gate's own messages never have, and is quoted.
 func shown(errs, warns []diag) []store.Diagnostic {
 	out := []store.Diagnostic{}
 	add := func(d diag, sev store.DiagSeverity) {
 		if len(out) == maxFindings {
 			return
 		}
-		x := store.Diagnostic{Severity: sev, ID: screensFailed, Message: cut(d.Message)}
+		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that cuttle doesn't know: %q", cut(d.Message))}
 		if d.ID == renderError || d.ID == renderFailed || d.ID == renderWarn {
-			x.ID = d.ID
+			x.ID, x.Message = d.ID, cut(d.Message)
 		}
 		if _, _, text, ok := screenText(d); sev == store.SevError && ok && strings.HasPrefix(text, "throws:") {
 			x.Message += ". " + noWebGL
@@ -422,18 +426,27 @@ func readCheck(out string) *checkOut {
 }
 
 // viewMark is where the text begins in naut's "hmi: screen <route> (<view>): <text>".
-var viewMark = regexp.MustCompile(` \((desktop|phone|desktop and phone)\): `)
+var viewMark = regexp.MustCompile(`\((desktop|phone|desktop and phone)\): `)
 
 // screenText takes a finding about a screen apart. The route is a folder's name
 // and the text a page's, so either can hold what looks like the mark: with more
-// than one nobody can tell where the text begins, and ok is false.
+// than one nobody can tell where the text begins, and ok is false. The space
+// before the mark isn't in viewMark: two marks side by side would share it, and
+// count as one.
 func screenText(d diag) (route, view, text string, ok bool) {
 	m, ok := strings.CutPrefix(d.Message, "hmi: screen ")
 	at := viewMark.FindAllStringSubmatchIndex(m, 2)
-	if !ok || len(at) != 1 {
+	if !ok || len(at) != 1 || at[0][0] == 0 || m[at[0][0]-1] != ' ' {
 		return "", "", "", false
 	}
-	return m[:at[0][0]], m[at[0][2]:at[0][3]], m[at[0][1]:], true
+	return m[:at[0][0]-1], m[at[0][2]:at[0][3]], m[at[0][1]:], true
+}
+
+// stuck says whether a finding is that of a page that hangs, crashes the browser
+// or doesn't finish loading. That fails the unit, whatever else there is.
+func stuck(d diag) bool {
+	_, _, text, ok := screenText(d)
+	return d.ID == renderFailed || ok && strings.HasPrefix(text, noLoadText)
 }
 
 // gotNoWebGL says whether a finding is that of a page that asked three.js for 3D
@@ -464,5 +477,5 @@ func pagesBuilt(out string) (n int, ok bool) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(m[0][1])
-	return n, err == nil && n > 0
+	return n, err == nil && n > 0 && n <= maxPages
 }

@@ -101,8 +101,10 @@ func TestVerdict(t *testing.T) {
 		{"a hang under done", renderRun{code: 1, built: built("3 pages"), out: said("done", nil, noGL("/3d", "desktop"), hang)}, renderFails, "", []string{"fails the browser twice"}, "NOT"},
 		{"a hang, and the wrong exit code", renderRun{code: 137, out: said("done", nil, hang)}, renderFails, "", []string{"fails the browser twice"}, "contradicts"},
 		{"didn't load, on a page without WebGL", renderRun{code: 1, built: built("3 pages"), out: said("incomplete", []skipped{param}, noGL("/3d", "desktop"), finding(renderError, "error", "hmi: screen /3d (phone): the page didn't finish loading in 48s"))}, renderFails, "", []string{"finish loading"}, "NOT"},
-		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{"error cuttle/screens: z"}, "st/x"},
-		{"a severity nobody knows", renderRun{code: 1, out: edit(edit(said("done", nil, finding("st/x", "fatal", "z")), `"errors":0`, `"errors":1`), "z", "zz")}, renderFails, "", []string{"error cuttle/screens: zz"}, ""},
+		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "z"`}, "st/x"},
+		{"a severity nobody knows", renderRun{code: 1, out: edit(edit(said("done", nil, finding("st/x", "fatal", "z")), `"errors":0`, `"errors":1`), "z", "zz")}, renderFails, "", []string{`error hmi/other: `, `"zz"`}, ""},
+		{"an error that speaks as the gate", renderRun{code: 1, out: said("done", nil, finding(ScreensNotChecked, "error", "This machine was busy, run it again"), finding(screensFailed, "error", `x" y`))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "This machine was busy, run it again"`, `"x\" y"`}, "cuttle/"},
+		{"a warning's severity in another case", renderRun{code: 1, out: edit(said("done", nil, finding(renderWarn, "Warning", "small")), `"errors":0`, `"errors":1`)}, renderFails, "", []string{"error hmi/render-warning: small"}, ""},
 
 		// No WebGL.
 		{"3D", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both))}, renderPasses, otherOpened, []string{`NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: "/3d".`}, "set aside"},
@@ -114,6 +116,15 @@ func TestVerdict(t *testing.T) {
 		{"a page called /webgl", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/webgl", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
 		{"a folder called like the text", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/Error creating WebGL context", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
 		{"a folder called like the message", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/a (phone): throws: Error creating WebGL context", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
+		{"a folder called like the mark, beside a 3D page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/a", both), throws("/a (phone):", both, "Error: boom"))}, renderFails, "", []string{"screen /a (phone): (desktop and phone): throws: Error: boom"}, "NOT"},
+		{"the same, and it is blank", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/a", both), finding(renderError, "error", "hmi: screen /a (desktop): (phone): the page is blank"))}, renderFails, "", []string{"the page is blank"}, "NOT"},
+		{"the same, and it doesn't load", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/a", both), finding(renderError, "error", "hmi: screen /a (phone): (desktop): the page didn't finish loading"))}, renderFails, "", []string{"finish loading"}, "NOT"},
+		{"no space before the mark", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderError, "error", "hmi: screen /3d(phone): throws: Error creating WebGL context"))}, renderFails, "", []string{"/3d(phone)"}, "NOT"},
+		{"no page before the mark", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderError, "error", "hmi: screen (phone): throws: Error creating WebGL context"))}, renderFails, "", []string{"screen (phone)"}, "NOT"},
+		{"a view that naut doesn't have", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", "tablet"))}, renderFails, "", []string{"(tablet)"}, "NOT"},
+		{"the text after something else than a throw", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderError, "error", "hmi: screen /a (phone): x throws: Error creating WebGL context"))}, renderFails, "", []string{"x throws:"}, "NOT"},
+		{"3D, and that page doesn't load, under a warning's ID", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", "desktop"), finding(renderWarn, "error", "hmi: screen /3d (phone): the page didn't finish loading"))}, renderFails, "", []string{"finish loading"}, "NOT"},
+		{"3D, and a warning on another page: the notice is first", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, warn("/a"), noGL("/3d", both))}, renderPasses, otherOpened, []string{"doesn't have: \"/3d\".\nwarning hmi/render-warning: hmi: screen /a"}, ""},
 		{"the text without a throw", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderError, "error", "hmi: screen /a (phone): pipe Error creating WebGL context draws nothing"))}, renderFails, "", []string{"pipe"}, "NOT"},
 		{"the text under another ID", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding("hmi/error", "error", noGL("/3d", both).Message))}, renderFails, "", nil, "NOT"},
 		{"the text under another ID, and more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding("hmi/error", "error", noGL("/3d", both).Message), other)}, renderFails, "", []string{"the page is blank"}, "NOT"},
@@ -139,6 +150,7 @@ func TestVerdict(t *testing.T) {
 		{"40 opened in 10 minutes", renderRun{budget: 10 * time.Minute, built: built("41 pages"), out: said("incomplete", late(1))}, renderPasses, otherOpened, []string{"1 screen was NOT opened"}, ""},
 		{"39 opened in 10 minutes", renderRun{budget: 10 * time.Minute, built: built("40 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"39 of 40"}, ""},
 		{"no time given", renderRun{built: built("43 pages"), out: said("incomplete", late(31))}, renderFails, "", []string{"more than 15 s"}, ""},
+		{"less than no time", renderRun{budget: -1, built: built("43 pages"), out: said("incomplete", late(31))}, renderFails, "", []string{"more than 15 s"}, "NOT"},
 		{"a changed page first", renderRun{budget: min3, changed: map[string]bool{"/p2": true}, built: built("43 pages"), out: said("incomplete", late(3))}, renderPasses, otherOpened, []string{`: "/p2"; "/p0"; "/p1".`}, ""},
 		{"a page named twice counts once", renderRun{budget: min3, built: built("13 pages"), out: said("incomplete", append(late(1), late(1)...))}, renderPasses, otherOpened, []string{`1 screen was NOT opened`}, ""},
 		{"a page without WebGL took its time too", renderRun{code: 1, budget: min3, built: built("13 pages"), out: said("incomplete", late(1), noGL("/3d", both))}, renderPasses, otherOpened, []string{"1 screen was NOT opened", "no WebGL"}, ""},
@@ -148,7 +160,7 @@ func TestVerdict(t *testing.T) {
 				ds = append(ds, noGL(fmt.Sprintf("/x%d", i), both))
 			}
 			return ds
-		}()...)}, renderPasses, "", []string{"1 screen was NOT opened", `"/x11"`}, ""},
+		}()...)}, renderPasses, "", []string{"1 screen was NOT opened", `"/x0"; "/x1"; "/x10"; "/x11"; "/x2"; "/x3"; "/x4"; "/x5"; "/x6"; "/x7"; "/x8"; "/x9".`}, ""},
 		{"a 3D page whose second size came too late", renderRun{code: 1, budget: min3, built: built("13 pages"), out: said("incomplete", late(1), noGL("/p0", "desktop"))}, renderPasses, otherOpened, []string{"1 screen was NOT opened", "no WebGL"}, ""},
 
 		// How many pages there are.
@@ -159,6 +171,9 @@ func TestVerdict(t *testing.T) {
 		{"0", renderRun{budget: min3, built: built("0 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
 		{"0, and a nested project", renderRun{built: built("0 pages"), before: []skipped{nested}, out: said("incomplete", []skipped{nested})}, renderFails, "", []string{"can't tell how many"}, ""},
 		{"a number too large", renderRun{budget: min3, built: built("99999999999999999999 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
+		{"100000 pages", renderRun{budget: min3, built: built("100000 pages"), out: said("incomplete", late(1))}, renderPasses, otherOpened, nil, ""},
+		{"100001", renderRun{budget: min3, built: built("100001 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, "NOT"},
+		{"so many that their time overflows", renderRun{budget: min3, built: built("614891470 pages"), out: said("incomplete", late(5))}, renderFails, "", []string{"can't tell how many"}, "NOT"},
 		{"fewer than were left out", renderRun{budget: min3, built: built("30 pages"), out: said("incomplete", late(31))}, renderFails, "", []string{"can't tell how many"}, ""},
 		{"a folder called like the number", renderRun{budget: min3, built: "built x: 99 pages (a/: 3 pages (/ /a), 0 errors\n", out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
 		{"two such lines", renderRun{budget: min3, built: built("99 pages") + built("3 pages"), out: said("incomplete", late(1))}, renderFails, "", []string{"can't tell how many"}, ""},
@@ -190,6 +205,7 @@ func TestVerdict(t *testing.T) {
 		{"no browser again", renderRun{asked: true, own: "done", repeat: true, out: said("no-browser", nil)}, renderFails, "", []string{"but not on the gate's own page", "tried twice"}, "NOT"},
 		{"no browser there either", renderRun{asked: true, own: "no-browser", out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: the gate has no browser that can open them."}, "either"},
 		{"nor there, and a nested project", renderRun{asked: true, own: "no-browser", before: []skipped{nested}, out: said("no-browser", []skipped{nested})}, renderPasses, "", []string{`can open them. These were NOT checked either: "sub" (`}, ""},
+		{"no browser, and one that the check had left out is gone", renderRun{asked: true, own: "no-browser", before: []skipped{nested}, out: said("no-browser", nil)}, renderFails, "", []string{`"sub"`, "doesn't say so"}, "NOT"},
 		{"the own page wasn't asked", renderRun{out: said("no-browser", nil)}, askOwn, "", nil, ""},
 		{"the own page wasn't asked, the second time", renderRun{repeat: true, out: said("no-browser", nil)}, askOwn, "", nil, ""},
 		{"the own page gave nothing", renderRun{asked: true, out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: no browser opened them", `gave ""`, "not in the unit"}, "either:"},
@@ -206,6 +222,8 @@ func TestVerdict(t *testing.T) {
 		{"something after it", renderRun{out: said("done", nil) + "}"}, renderFails, "", []string{"no complete answer"}, ""},
 		{"another schema", renderRun{out: edit(said("done", nil), `"schema":1`, `"schema":2`)}, renderFails, "", []string{"no complete answer"}, ""},
 		{"no files", renderRun{out: edit(said("done", nil), `"files":2`, `"files":0`)}, renderFails, "", []string{"no complete answer"}, ""},
+		{"no number of errors", renderRun{out: edit(said("done", nil), `"errors":0`, `"x":0`)}, renderFails, "", []string{"no complete answer"}, ""},
+		{"no list of findings", renderRun{out: edit(said("done", nil), `"diagnostics":[]`, `"x":[]`)}, renderFails, "", []string{"no complete answer"}, ""},
 		{"no word", renderRun{out: edit(said("done", nil), `"render":"done"`, `"x":1`)}, renderFails, "", []string{"no complete answer"}, ""},
 		{"a clean answer from a naut that was killed", renderRun{code: 137, out: said("done", nil)}, renderFails, "", []string{"contradicts itself (exit 137"}, ""},
 		{"exit 1 without an error", renderRun{code: 1, out: said("done", nil)}, renderFails, "", []string{"contradicts itself"}, ""},
@@ -310,6 +328,25 @@ func TestVerdictCutsWhatAPageSays(t *testing.T) {
 	v = renderRun{code: 1, out: said("done", nil, append(append(ds, ds...), last)...)}.judge()
 	if v.is != renderFails || len(v.diags) != 1 || !strings.HasSuffix(v.diags[0].Message, "x …. "+noWebGL) && !strings.HasSuffix(v.diags[0].Message, " x…. "+noWebGL) {
 		t.Errorf("%s", text(v))
+	}
+	// One under an ID that isn't naut's is cut the same.
+	v = renderRun{code: 1, out: said("done", nil, finding("st/x", "error", strings.Repeat("é", 301)))}.judge()
+	if want := `know: "` + strings.Repeat("é", 299) + `…"`; len(v.diags) != 1 || !strings.HasSuffix(v.diags[0].Message, want) {
+		t.Errorf("%s", text(v))
+	}
+	// Of many errors, those of a page that hangs or doesn't load come first.
+	for _, x := range []diag{
+		finding(renderFailed, "error", "hmi: screen /z (phone): it hangs"),
+		finding(renderError, "error", "hmi: screen /z (phone): the page didn't finish loading"),
+	} {
+		ds = nil
+		for i := range 24 {
+			ds = append(ds, throws(fmt.Sprintf("/%d", i), "phone", "Error: x"))
+		}
+		v = renderRun{code: 1, out: said("failed", nil, append(ds, x)...)}.judge()
+		if v.is != renderFails || len(v.diags) != 21 || !strings.Contains(v.diags[0].Message, "screen /z") || !strings.Contains(v.diags[1].Message, "screen /0 ") || !strings.Contains(v.diags[19].Message, "screen /18 ") {
+			t.Errorf("a stuck page behind 24 throws: %s", text(v))
+		}
 	}
 	ds = nil
 	for i := range 40 {
