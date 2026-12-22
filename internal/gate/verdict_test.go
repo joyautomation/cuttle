@@ -165,23 +165,38 @@ func TestVerdict(t *testing.T) {
 
 		// Runs without naut's word.
 		{"out of memory", renderRun{end: endMemory, out: said("done", nil)}, renderAgain, "", nil, ""},
-		{"out of memory again", renderRun{end: endMemory, repeat: true, out: said("done", nil)}, renderFails, "", []string{"used up the memory", "tried twice"}, ""},
+		{"out of memory again", renderRun{end: endMemory, repeat: true, out: said("done", nil)}, askOwn, "", nil, ""},
+		{"out of memory again, and the own page opens", renderRun{end: endMemory, repeat: true, asked: true, own: "done", out: said("done", nil)}, renderFails, "", []string{"used up the memory", "may have been busy", "tried twice", "own page did open"}, "NOT"},
+		{"out of memory again, and the own page doesn't open", renderRun{end: endMemory, repeat: true, asked: true, own: "failed", out: said("done", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: the browser gave no answer about them twice (the last time it used up the memory)", `gave "failed"`, "not in the unit"}, "either:"},
 		{"out of time", renderRun{end: endTime, out: said("done", nil)}, renderAgain, "", nil, ""},
-		{"out of time again", renderRun{end: endTime, repeat: true}, renderFails, "", []string{"used up the time", "may have been busy", "tried twice"}, ""},
+		{"out of time again", renderRun{end: endTime, repeat: true}, askOwn, "", nil, ""},
+		{"out of time again, and the own page opens", renderRun{end: endTime, repeat: true, asked: true, own: "done"}, renderFails, "", []string{"used up the time", "may have been busy", "tried twice", "own page did open"}, "NOT"},
+		{"out of time again, and no browser for the own page", renderRun{end: endTime, repeat: true, asked: true, own: "no-browser"}, renderPasses, "", []string{"NOT checked", "the last time it used up the time", `gave "no-browser"`}, ""},
+		{"no answer", renderRun{code: 137}, renderAgain, "", nil, ""},
+		{"no answer, only an empty line", renderRun{code: 2, out: " \n"}, renderAgain, "", nil, ""},
+		{"no answer and exit 0", renderRun{}, renderAgain, "", nil, ""},
+		{"no answer again", renderRun{code: 137, repeat: true}, askOwn, "", nil, ""},
+		{"no answer again, and the own page opens", renderRun{code: 137, repeat: true, asked: true, own: "done"}, renderFails, "", []string{"without an answer about the screens (exit 137)", "crashed", "was busy", "tried twice", "own page did open"}, "NOT"},
+		{"no answer again, nor about the own page", renderRun{code: 137, repeat: true, asked: true}, renderPasses, "", []string{"NOT checked", "the last time it ended with exit 137", `gave ""`}, ""},
+		{"no answer again, and a nested project", renderRun{code: 137, repeat: true, asked: true, own: "failed", before: []skipped{nested, {"web", "prebuilt"}}}, renderPasses, "", []string{`These were NOT checked either: "sub" (it belongs to another project`, `"web" (it was built outside naut)`}, ""},
+		{"a word on the own page that nobody asked for", renderRun{end: endMemory, repeat: true, own: "failed"}, askOwn, "", nil, ""},
+		{"half an answer", renderRun{code: 137, out: said("done", nil)[:40]}, renderFails, "", []string{"no complete answer about the screens (exit 137)"}, ""},
+		{"half an answer again, and the own page doesn't open", renderRun{code: 137, repeat: true, asked: true, own: "failed", out: said("done", nil)[:40]}, renderFails, "", []string{"no complete answer"}, "NOT"},
 		{"too much output", renderRun{end: endOutput, out: said("done", nil)}, renderFails, "", []string{"more about the screens than"}, ""},
 		{"an end nobody knows", renderRun{end: 9, out: said("done", nil)}, renderFails, "", []string{"doesn't know how"}, ""},
 
 		// No browser: the gate's own page tells why.
-		{"no browser", renderRun{own: "done", out: said("no-browser", nil)}, renderAgain, "", nil, ""},
-		{"no browser again", renderRun{own: "done", repeat: true, out: said("no-browser", nil)}, renderFails, "", []string{"but not on the gate's own page", "tried twice"}, "NOT"},
-		{"no browser there either", renderRun{own: "no-browser", out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: the gate has no browser that can open them."}, "either"},
-		{"nor there, and a nested project", renderRun{own: "no-browser", before: []skipped{nested}, out: said("no-browser", []skipped{nested})}, renderPasses, "", []string{`can open them. These were NOT checked either: "sub" (`}, ""},
-		{"the own page wasn't asked", renderRun{out: said("no-browser", nil)}, renderFails, "", []string{"can't tell why"}, "NOT"},
-		{"the own page failed", renderRun{own: "failed", out: said("no-browser", nil)}, renderFails, "", []string{`gave "failed"`}, "NOT"},
-		{"a throw, then no browser", renderRun{own: "no-browser", code: 1, out: said("no-browser", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
+		{"no browser", renderRun{asked: true, own: "done", out: said("no-browser", nil)}, renderAgain, "", nil, ""},
+		{"no browser again", renderRun{asked: true, own: "done", repeat: true, out: said("no-browser", nil)}, renderFails, "", []string{"but not on the gate's own page", "tried twice"}, "NOT"},
+		{"no browser there either", renderRun{asked: true, own: "no-browser", out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: the gate has no browser that can open them."}, "either"},
+		{"nor there, and a nested project", renderRun{asked: true, own: "no-browser", before: []skipped{nested}, out: said("no-browser", []skipped{nested})}, renderPasses, "", []string{`can open them. These were NOT checked either: "sub" (`}, ""},
+		{"the own page wasn't asked", renderRun{out: said("no-browser", nil)}, askOwn, "", nil, ""},
+		{"the own page wasn't asked, the second time", renderRun{repeat: true, out: said("no-browser", nil)}, askOwn, "", nil, ""},
+		{"the own page gave nothing", renderRun{asked: true, out: said("no-browser", nil)}, renderFails, "", []string{`gave ""`}, "NOT"},
+		{"the own page failed", renderRun{asked: true, own: "failed", out: said("no-browser", nil)}, renderFails, "", []string{`gave "failed"`}, "NOT"},
+		{"a throw, then no browser", renderRun{asked: true, own: "no-browser", code: 1, out: said("no-browser", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
 
 		// Answers that can't be.
-		{"nothing", renderRun{}, renderFails, "", []string{"no complete answer about the screens (exit 0)"}, ""},
 		{"no JSON", renderRun{code: 137, out: "x"}, renderFails, "", []string{"(exit 137)"}, ""},
 		{"two answers", renderRun{out: said("done", nil) + said("done", nil)}, renderFails, "", []string{"no complete answer"}, ""},
 		{"something after it", renderRun{out: said("done", nil) + "}"}, renderFails, "", []string{"no complete answer"}, ""},
@@ -226,6 +241,37 @@ func TestVerdict(t *testing.T) {
 			}
 			if len([]rune(d.Message)) > maxMessage || d.File != "" || d.Line != 0 {
 				t.Errorf("%s: %.300s", c.what, fmt.Sprint(d))
+			}
+		}
+	}
+}
+
+// A run without an answer never earns a tick, whatever else is known: until the
+// own page was asked there is no pass, and after that only one with a notice.
+func TestVerdictWithoutAnAnswer(t *testing.T) {
+	for _, end := range []renderEnd{endMemory, endTime, endAnswer} {
+		for _, own := range []string{"", "done", "incomplete", "no-browser", "failed", "off", "x"} {
+			for i := range 4 {
+				r := renderRun{end: end, code: 1, own: own, repeat: i&1 != 0, asked: i&2 != 0}
+				want := renderPasses
+				switch {
+				case !r.repeat:
+					want = renderAgain
+				case !r.asked:
+					want = askOwn
+				case own == "done":
+					want = renderFails
+				}
+				v := r.judge()
+				if v.is != want || v.opened != "" {
+					t.Errorf("%+v: %d %q, want %d", r, v.is, v.opened, want)
+				}
+				if n := len(v.diags); n != btoi(want == renderPasses || want == renderFails) {
+					t.Errorf("%+v: %d messages: %s", r, n, text(v))
+				}
+				if want == renderPasses && (v.diags[0].ID != ScreensNotChecked || v.diags[0].Severity != store.SevWarning) {
+					t.Errorf("%+v: %s", r, text(v))
+				}
 			}
 		}
 	}

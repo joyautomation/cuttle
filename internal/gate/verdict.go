@@ -42,10 +42,11 @@ type renderRun struct {
 
 	// budget is how long naut may take for all pages together.
 	budget time.Duration
-	// own is what naut said about the gate's own page, in a run of its own:
-	// never something from this unit's. "" when it wasn't asked. It is needed
-	// when naut says "no-browser".
-	own string
+	// asked says that the gate's own page was opened since, in a run of its
+	// own, and own is naut's word on it, "" when that run gave none: never
+	// something from this unit's run. The verdict asks for it with askOwn.
+	asked bool
+	own   string
 	// before are the screens that the check without a browser left out.
 	before []skipped
 	// changed are the pages that the request changes.
@@ -58,6 +59,7 @@ const (
 	renderFails decision = iota
 	renderPasses
 	renderAgain // the same once more, and then it counts
+	askOwn      // the gate's own page has to be opened, and then the same run judged again
 )
 
 // verdict is what the gate does and says.
@@ -91,13 +93,16 @@ func (r renderRun) judge() verdict {
 	switch r.end {
 	case endAnswer:
 	case endMemory:
-		return r.again("a page used up the memory, and the browser was stopped. This machine may have been short of it")
+		return r.noWord("it used up the memory", "a page used up the memory, and the browser was stopped. This machine may have been busy or short of memory")
 	case endTime:
-		return r.again("a page used up the time, and the browser was stopped. This machine may have been busy")
+		return r.noWord("it used up the time", "a page used up the time, and the browser was stopped. This machine may have been busy")
 	case endOutput:
 		return fails("naut printed more about the screens than the gate reads")
 	default:
 		return fails("the gate doesn't know how the browser ended")
+	}
+	if strings.TrimSpace(r.out) == "" { // anything else that isn't an answer fails below
+		return r.noWord(fmt.Sprintf("it ended with exit %d", r.code), fmt.Sprintf("naut ended without an answer about the screens (exit %d). A page may have crashed it, or this machine was busy", r.code))
 	}
 	res := readCheck(r.out)
 	if res == nil {
@@ -182,15 +187,12 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 			late = append(late, s.Page)
 			missed[s.Page] = true
 		case s.Reason == "route-parameter":
-			known = append(known, name(s.Page)+" ("+skipWords[s.Reason]+")")
+			known = append(known, leftOutWhy(s))
 			missed[s.Page] = true
 		case !slices.Contains(r.before, s): // these don't depend on a browser
 			return fails(fmt.Sprintf("naut left %s out after the browser ran, for a reason that it didn't give before: %s", name(s.Page), name(s.Reason)))
-		case s.Reason == "prebuilt":
-			known = append(known, name(s.Page)+" (it was built outside naut)")
-			others++
-		case skipWords[s.Reason] != "":
-			known = append(known, name(s.Page)+" ("+skipWords[s.Reason]+")")
+		case s.Reason == "prebuilt" || skipWords[s.Reason] != "":
+			known = append(known, leftOutWhy(s))
 			others++
 		default:
 			return fails(fmt.Sprintf("naut left %s out for a reason that cuttle doesn't know: %s", name(s.Page), name(s.Reason)))
@@ -235,27 +237,58 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	return v
 }
 
+// leftOutWhy names a screen that naut left out, and why.
+func leftOutWhy(s skipped) string {
+	why := skipWords[s.Reason]
+	if s.Reason == "prebuilt" {
+		why = "it was built outside naut"
+	}
+	return name(s.Page) + " (" + why + ")"
+}
+
 // noBrowser: naut found no browser for the unit. Only the gate's own page can
 // tell whether that is the unit's doing.
 func (r renderRun) noBrowser(known []string) verdict {
-	switch r.own {
-	case "no-browser":
-		msg := []string{unseen([]string{"the gate has no browser that can open them"}, nil)}
-		if len(known) > 0 {
-			msg = lines(msg[0]+" These were NOT checked either: ", known)
-		}
-		return verdict{is: renderPasses, diags: notices(msg)}
-	case "done":
-		return r.again("the browser failed on this unit's screens, but not on the gate's own page. A page of the unit may hang or use up the machine, or this machine was busy")
+	switch {
+	case !r.asked:
+		return verdict{is: askOwn}
+	case r.own == "no-browser":
+		return noneOpened("the gate has no browser that can open them", known)
+	case r.own != "done":
+		return fails(fmt.Sprintf("no browser opened the screens, and the gate can't tell why: its own page gave %q", cut(r.own)))
+	case !r.repeat:
+		return verdict{is: renderAgain}
 	}
-	return fails(fmt.Sprintf("no browser opened the screens, and the gate can't tell why: its own page gave %q", cut(r.own)))
+	return fails("the browser failed on this unit's screens, but not on the gate's own page. A page of the unit may hang or use up the machine, or this machine was busy. It was tried twice")
 }
 
-func (r renderRun) again(why string) verdict {
-	if r.repeat {
-		return fails(why + ". It was tried twice")
+// noWord: the run ended before naut said anything, which a page can cause and
+// so can the machine. After a second time the gate's own page tells which: when
+// that one opens the unit fails, for why. When it doesn't, the browser is at
+// fault, and nobody has looked at the screens: how says what happened.
+func (r renderRun) noWord(how, why string) verdict {
+	switch {
+	case !r.repeat:
+		return verdict{is: renderAgain}
+	case !r.asked:
+		return verdict{is: askOwn}
+	case r.own == "done":
+		return fails(why + ". It was tried twice, and the gate's own page did open")
 	}
-	return verdict{is: renderAgain}
+	var known []string
+	for _, s := range r.before {
+		known = append(known, leftOutWhy(s))
+	}
+	return noneOpened(fmt.Sprintf("the browser gave no answer about them twice (the last time %s), and it doesn't open the gate's own page either, which gave %q. The fault is in this machine or its browser, not in the unit", how, cut(r.own)), known)
+}
+
+// noneOpened passes with the notice that no screen was opened.
+func noneOpened(why string, known []string) verdict {
+	msg := []string{unseen([]string{why}, nil)}
+	if len(known) > 0 {
+		msg = lines(msg[0]+" These were NOT checked either: ", known)
+	}
+	return verdict{is: renderPasses, diags: notices(msg)}
 }
 
 func fails(why string) verdict {
