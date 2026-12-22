@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -64,33 +65,23 @@ func (in *Installer) Install(ctx context.Context, from string) (dir string, err 
 	if err := sandbox.CheckParents(dir); err != nil {
 		return "", err
 	}
-	undo, err := makeDirs(in.Root)
-	defer func() {
-		if err != nil {
-			undo()
-		}
-	}()
+	unlock, err := lockRoot(in.Root)
 	if err != nil {
 		return "", err
 	}
-	lock, err := os.Open(in.Root)
-	if err != nil {
-		return "", err
-	}
-	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		undo = func() {} // the other one works in these folders now
-		return "", fmt.Errorf("another install is running in %s (%w)", in.Root, err)
-	}
-	if CheckFiles(dir, dl.SHA256) == nil {
+	defer func() { unlock(err != nil) }()
+	if Check(dir, dl.SHA256) == nil {
 		in.logf("%s is installed already", dir)
 		return dir, nil
 	}
 	// What an install that was killed left behind. Nobody else holds the lock.
-	for _, pat := range []string{".new-*", ".old-*"} {
-		left, _ := filepath.Glob(filepath.Join(in.Root, pat))
-		for _, l := range left {
-			os.RemoveAll(l)
+	ents, err := os.ReadDir(in.Root)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".new-") || strings.HasPrefix(e.Name(), ".old-") {
+			os.RemoveAll(filepath.Join(in.Root, e.Name()))
 		}
 	}
 	stage, err := os.MkdirTemp(in.Root, ".new-")
@@ -120,6 +111,55 @@ func (in *Installer) logf(f string, a ...any) {
 	}
 }
 
+// testHook, when set, runs where another install can come between two steps.
+var testHook = func(at string) {}
+
+// lockRoot makes root and the folders above it where they are missing, and locks
+// it for this install. unlock takes the folders it made away again when the
+// install failed, before it lets go of the lock: after that they may be another
+// install's.
+func lockRoot(root string) (unlock func(failed bool), err error) {
+	for range 10 {
+		undo, err := makeDirs(root)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a failing install has just taken a folder away
+		}
+		if err != nil {
+			undo()
+			return nil, err
+		}
+		testHook("made")
+		lock, err := os.Open(root)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			undo()
+			return nil, err
+		}
+		testHook("opened")
+		if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			lock.Close()
+			return nil, fmt.Errorf("another install is running in %s (%w)", root, err)
+		}
+		// The lock may be on a folder that was taken away before we had it.
+		is, err1 := lock.Stat()
+		now, err2 := os.Stat(root)
+		if err1 != nil || err2 != nil || !os.SameFile(is, now) {
+			lock.Close()
+			continue
+		}
+		return func(failed bool) {
+			if failed {
+				undo()
+			}
+			lock.Close()
+			testHook("unlocked")
+		}, nil
+	}
+	return nil, fmt.Errorf("another install keeps changing %s: try again", root)
+}
+
 // makeDirs makes the folders of path that aren't there, for this user alone to
 // write to whatever the umask. undo removes those it made, if they are empty.
 // One that another install makes at the same time is that one's.
@@ -140,6 +180,7 @@ func makeDirs(path string) (undo func(), err error) {
 		missing = append(missing, p)
 	}
 	for i := len(missing) - 1; i >= 0; i-- {
+		testHook("make")
 		if err := os.Mkdir(missing[i], 0o700); errors.Is(err, fs.ErrExist) {
 			continue
 		} else if err != nil {
@@ -189,7 +230,7 @@ func (in *Installer) fetch(ctx context.Context, dl Download, from, tmp string, l
 		return nil, 0, err
 	}
 	h := sha256.New()
-	size, err = io.Copy(io.MultiWriter(f, h), io.LimitReader(src, limit+1))
+	size, err = io.Copy(io.MultiWriter(f, h), io.LimitReader(untilDone{ctx, src}, limit+1))
 	if err != nil {
 		return nil, 0, fmt.Errorf("reading the zip: %w", err)
 	}
@@ -200,6 +241,19 @@ func (in *Installer) fetch(ctx context.Context, dl Download, from, tmp string, l
 		return nil, 0, fmt.Errorf("this is not the zip that Cuttle knows, and nothing was unpacked: its sha256 is %s and must be %s (the zip is at %s)", got, dl.SHA256, dl.URL)
 	}
 	return f, size, nil
+}
+
+// untilDone is a reader that ends with ctx: a copy of a file doesn't look at it.
+type untilDone struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r untilDone) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(b)
 }
 
 // get follows no redirect: the pin names the file itself.
@@ -225,7 +279,7 @@ func (in *Installer) get(ctx context.Context, url string) (io.ReadCloser, error)
 }
 
 // swap puts stage at dir. A folder that is there already is one that
-// CheckFiles found fault with; it comes back if the new one can't take its place.
+// Check found fault with; it comes back if the new one can't take its place.
 func swap(stage, dir string) error {
 	old := filepath.Join(filepath.Dir(dir), ".old-"+filepath.Base(stage))
 	switch err := os.Rename(dir, old); {

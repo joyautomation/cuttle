@@ -310,6 +310,17 @@ func TestCheckParents(t *testing.T) {
 	if err := CheckParents(p); err != nil {
 		t.Errorf("above the home folder: %v", err)
 	}
+	// The command survives the shell with any path.
+	odd := filepath.Join(home, "it's a $(home)")
+	mk(odd)
+	os.Chmod(odd, 0o777)
+	err = CheckParents(odd + "/browser")
+	if _, cmd, ok := strings.Cut(fmt.Sprint(err), "with: "); !ok || exec.Command("sh", "-c", cmd).Run() != nil {
+		t.Errorf("the command for an odd path: %v", err)
+	}
+	if err := CheckParents(odd + "/browser"); err != nil {
+		t.Errorf("the command didn't help: %v", err)
+	}
 	t.Setenv("HOME", home+"/a/b")
 	open = nil
 	err = CheckParents(home + "/x")

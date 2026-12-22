@@ -163,17 +163,11 @@ func makeDirsIn(root *os.Root, dir string) error {
 	return root.Chmod(dir, 0o755)
 }
 
-// ErrNotInstalled: there is no folder for this version.
-var ErrNotInstalled = errors.New("the browser is not installed")
-
-// CheckFiles compares the folder with the list that the install wrote: the same
+// checkFiles compares the folder with the list that the install wrote: the same
 // files, no more and no fewer, from the zip with this hash. It finds a disk that
 // went bad and a change made by mistake. Someone who can write to the folder can
 // change the list too.
-func CheckFiles(dir, zipSum string) error {
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		return ErrNotInstalled
-	}
+func checkFiles(dir, zipSum string) error {
 	b, err := os.ReadFile(filepath.Join(dir, listFile))
 	if err != nil {
 		return err

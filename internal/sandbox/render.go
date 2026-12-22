@@ -69,6 +69,16 @@ func (b *Bwrap) checkRender(spec Spec) error {
 	return nil
 }
 
+// CheckBrowser is the same check for a browser that isn't about to start.
+func CheckBrowser(path string) error {
+	dir, _, _, err := openSrc(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return checkBrowserDir(dir, path)
+}
+
 // checkBrowserDir says whether the browser's folder can be trusted, at every
 // start of a render: it, all in it and the folders above it are this user's or
 // root's and nobody else can write to them, and the launcher holds its text.
@@ -168,12 +178,17 @@ func checkParents(path string, us uint32) error {
 func onlyOurs(p string, fi fs.FileInfo, us uint32) (othersWrite bool, err error) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok || !trustedOwner(st.Uid, us) {
-		return false, fmt.Errorf("%s belongs to another user", p)
+		return false, &AnotherUserError{Path: p}
 	}
 	return fi.Mode().Perm()&0o022 != 0, nil
 }
 
 func trustedOwner(owner, us uint32) bool { return owner == us || owner == 0 }
+
+// AnotherUserError is for a path that is neither this user's nor root's.
+type AnotherUserError struct{ Path string }
+
+func (e *AnotherUserError) Error() string { return e.Path + " belongs to another user" }
 
 // OthersCanWriteError is for paths that others may change. A group counts, also
 // when it holds nobody else today. Cuttle says what to run and doesn't run it.

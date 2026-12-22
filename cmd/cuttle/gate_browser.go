@@ -41,7 +41,11 @@ func runGateBrowser(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), sigs...)
 	defer stop()
 	in := gatebrowser.Installer{Pin: pin, Platform: gatebrowser.Platform(), Root: root,
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, "cuttle gate-browser: "+f+"\n", a...) }}
