@@ -273,8 +273,9 @@ const (
 	// for: from there on the kernel looks as if it had no such call.
 	// (New numbers are the same on every architecture.)
 	renderCeiling = 467
-	// The kernel's range of socket ioctls: addresses, names, bridges.
-	siocFirst, siocEnd = 0x8900, 0x8a00
+	// The kernel's range of socket ioctls: addresses, names, bridges, and
+	// at the end the wireless ones.
+	siocFirst, siocEnd = 0x8900, 0x8c00
 	// The namespaces a process may not make: all but user, PID and network.
 	// CLONE_NEWTIME counts for unshare only: in clone's flags that bit is
 	// part of the exit signal.

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io/fs"
 	"maps"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // headlessShell is the folder of the newest headless shell that Playwright
@@ -208,9 +211,9 @@ func TestRenderFilter(t *testing.T) {
 		k, v, _ := strings.Cut(strings.TrimSpace(l), "=")
 		got[k] = v
 	}
-	want := map[string]string{"caps": "true", "467": "ENOSYS", "clone3": "ENOSYS", "chroot": "ok",
+	want := map[string]string{"caps": "true", "467": "ENOSYS", "500": "ENOSYS", "1000": "ENOSYS", "clone3": "ENOSYS", "chroot": "ok",
 		"unshare time": "EPERM", "unshare mnt high": "EPERM", "unshare net": "ok", "clone net": "ok", "clone pid": "ok",
-		"mount": "EPERM", "umount": "EPERM", "open_tree": "EPERM", "setns": "EPERM", "ioctl 0x8a00": "ENOTTY"}
+		"mount": "EPERM", "umount": "EPERM", "open_tree": "EPERM", "setns": "EPERM", "ioctl 0x8c00": "ENOTTY"}
 	all := func(v, prefix string, names ...string) {
 		for _, n := range names {
 			want[prefix+" "+n] = v
@@ -223,7 +226,7 @@ func TestRenderFilter(t *testing.T) {
 	all("EAFNOSUPPORT", "socket", "inet6", "netlink", "packet", "alg", "netlink high")
 	all("ok", "socketpair", "unix")
 	all("EAFNOSUPPORT", "socketpair", "inet", "inet6", "netlink", "packet")
-	all("EPERM", "ioctl", "0x8900", "SIOCGIFNAME", "SIOCGIFFLAGS", "SIOCBRADDBR", "0x89ff", "SIOCGIFNAME high")
+	all("EPERM", "ioctl", "0x8900", "SIOCGIFNAME", "SIOCGIFFLAGS", "SIOCBRADDBR", "0x89ff", "SIOCGIFNAME high", "0x8a00", "SIOCGIWNAME", "0x8bff")
 	all("ok", "ioctl", "FIONREAD")
 	all("ok", "set", "SO_REUSEADDR", "SO_KEEPALIVE", "SO_RCVBUF", "TCP_NODELAY", "TCP_KEEPIDLE", "TCP_KEEPINTVL", "TCP_KEEPCNT")
 	all("EPERM", "set", "SO_MARK", "SO_PRIORITY", "SO_ATTACH_FILTER", "SO_RCVBUFFORCE", "IP_TRANSPARENT", "IP_XFRM_POLICY", "iptables",
@@ -261,9 +264,12 @@ func TestProcMasks(t *testing.T) {
 	if a, err := procMasks(proc, "/e", []string{"version"}); err != nil || strings.Contains(strings.Join(a, " "), "version") {
 		t.Errorf("a shown entry was emptied: %v %v", a, err)
 	}
-	os.Symlink("bus/usb", filepath.Join(proc, "odd"))
-	if _, err := procMasks(proc, "/e", nil); err == nil {
-		t.Error("a link that can't be covered was let through")
+	for _, to := range []string{"bus/usb", "/etc/passwd"} {
+		os.Remove(filepath.Join(proc, "odd"))
+		os.Symlink(to, filepath.Join(proc, "odd"))
+		if _, err := procMasks(proc, "/e", nil); err == nil {
+			t.Errorf("a link to %s, which can't be covered, was let through", to)
+		}
 	}
 	if len(procShown) != 0 {
 		t.Errorf("a page can print what is in %v: say what each shows, and change this test", procShown)
@@ -529,5 +535,25 @@ func TestRenderRealNautLiftStation(t *testing.T) {
 	}
 	if render != "done" || !strings.Contains(strings.Join(errs, "\n"), "Error creating WebGL context") || webgl == 0 {
 		t.Errorf("render %q, want done and only /3d without WebGL: %q", render, errs)
+	}
+}
+
+// Only Render may chroot. A call from a sandbox shows nothing here: without a
+// namespace of its own the kernel refuses it anyway. So this looks for the
+// number in the filters.
+func TestOnlyRenderMayChroot(t *testing.T) {
+	for _, p := range []Profile{Agent, Gate, Twin, Render} {
+		prog, err := seccompProgram(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		denied := false
+		for ; len(prog) >= 8; prog = prog[8:] {
+			code, k := binary.NativeEndian.Uint16(prog), binary.NativeEndian.Uint32(prog[4:])
+			denied = denied || code == unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K && k == unix.SYS_CHROOT
+		}
+		if denied != (p != Render) {
+			t.Errorf("%s: a rule for chroot: %v", p, denied)
+		}
 	}
 }

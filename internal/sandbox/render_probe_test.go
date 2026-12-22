@@ -92,7 +92,9 @@ func doors() {
 
 	const high = 1 << 32 // the kernel reads an int: the bits above don't count
 	none := ^uintptr(0)
-	call("467", 467, none, 0, none)
+	for _, n := range []uintptr{467, 500, 1000} { // the list's end, and well past it
+		call(strconv.Itoa(int(n)), n, none, 0, none)
+	}
 	call("clone3", unix.SYS_CLONE3)
 	for _, n := range []struct {
 		name string
@@ -144,7 +146,7 @@ func doors() {
 		name string
 		req  uintptr
 	}{{"0x8900", 0x8900}, {"SIOCGIFNAME", unix.SIOCGIFNAME}, {"SIOCGIFFLAGS", unix.SIOCGIFFLAGS}, {"SIOCBRADDBR", 0x89a0}, {"0x89ff", 0x89ff},
-		{"SIOCGIFNAME high", unix.SIOCGIFNAME | high}, {"0x8a00", 0x8a00}, {"FIONREAD", unix.TIOCINQ}} {
+		{"SIOCGIFNAME high", unix.SIOCGIFNAME | high}, {"0x8a00", 0x8a00}, {"SIOCGIWNAME", 0x8b01}, {"0x8bff", 0x8bff}, {"0x8c00", 0x8c00}, {"FIONREAD", unix.TIOCINQ}} {
 		call("ioctl "+r.name, unix.SYS_IOCTL, s, r.req, ptr(&buf[0]))
 	}
 	type opt struct {
