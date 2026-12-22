@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -65,6 +67,114 @@ func (b *Bwrap) checkRender(spec Spec) error {
 		return errors.New("sandbox: the render profile has no forward")
 	}
 	return nil
+}
+
+// checkBrowserDir says whether the browser's folder can be trusted, at every
+// start of a render: it, all in it and the folders above it are this user's or
+// root's and nobody else can write to them, and the launcher holds its text.
+// dir is the open folder that gets mounted, path where it is.
+//
+// It doesn't stop another process of this same user: that one can change any
+// file after the check, or before it. It could as well change Cuttle's own
+// files, or read what it keeps. Nothing in a sandbox is such a process: none has
+// the folder writable.
+func checkBrowserDir(dir *os.File, path string) error {
+	if err := CheckParents(path); err != nil {
+		return fmt.Errorf("sandbox: the browser: %w", err)
+	}
+	fd := "/proc/self/fd/" + strconv.Itoa(int(dir.Fd()))
+	var open []string
+	err := filepath.WalkDir(fd+"/.", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		p = filepath.Join(path, strings.TrimPrefix(p, fd))
+		if !fi.Mode().IsRegular() && !fi.IsDir() {
+			return fmt.Errorf("%s is neither a file nor a folder", p)
+		}
+		othersWrite, err := onlyOurs(p, fi)
+		if othersWrite {
+			open = append(open, p)
+		}
+		return err
+	})
+	if err == nil && open != nil {
+		err = &OthersCanWriteError{Paths: open}
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox: the browser: %w", err)
+	}
+	return checkLauncher(dir)
+}
+
+// CheckParents says whether anyone but this user and root could swap path for
+// something else: by a folder above it, up to and with the home folder, or up to
+// / for a path outside it. path itself needn't exist, nor all the folders above
+// it. An OthersCanWriteError names every folder at fault.
+func CheckParents(path string) error {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		home, err = filepath.EvalSymlinks(home)
+	}
+	if err != nil {
+		return err
+	}
+	var open []string
+	for p := filepath.Dir(path); ; p = filepath.Dir(p) {
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return err
+		case !fi.IsDir():
+			return fmt.Errorf("%s is not a folder", p)
+		default:
+			othersWrite, err := onlyOurs(p, fi)
+			if err != nil {
+				return err
+			}
+			// In a folder like /tmp, with the sticky bit, others can't rename or
+			// remove what isn't theirs.
+			if othersWrite && fi.Mode()&fs.ModeSticky == 0 {
+				open = append(open, p)
+			}
+		}
+		if p == home || p == filepath.Dir(p) {
+			break
+		}
+	}
+	if open != nil {
+		return &OthersCanWriteError{Paths: open}
+	}
+	return nil
+}
+
+// onlyOurs is an error when p isn't this user's or root's, and says whether
+// others can write to it. An access list that lets them shows in the group's bits.
+func onlyOurs(p string, fi fs.FileInfo) (othersWrite bool, err error) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || !trustedOwner(st.Uid, uint32(os.Getuid())) {
+		return false, fmt.Errorf("%s belongs to another user", p)
+	}
+	return fi.Mode().Perm()&0o022 != 0, nil
+}
+
+func trustedOwner(owner, us uint32) bool { return owner == us || owner == 0 }
+
+// OthersCanWriteError is for paths that others may change. A group counts, also
+// when it holds nobody else today. Cuttle says what to run and doesn't run it.
+type OthersCanWriteError struct{ Paths []string }
+
+func (e *OthersCanWriteError) Error() string {
+	var q []string
+	for _, p := range e.Paths {
+		q = append(q, shellQuote(p))
+	}
+	return fmt.Sprintf("others can write to %s. Take that away with: chmod go-w %s", strings.Join(e.Paths, " and "), strings.Join(q, " "))
 }
 
 // checkLauncher reads the launcher through the browser folder's open file, the

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -31,17 +33,33 @@ func headlessShell() string {
 // Runner's root.
 func installBrowser(t *testing.T, src string) string {
 	t.Helper()
-	parent, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(parent, "browser")
+	dir := filepath.Join(ourDir(t), "browser")
 	if out, err := exec.Command("cp", "-r", "--reflink=auto", src, dir).CombinedOutput(); err != nil {
 		t.Fatalf("cp: %v %s", err, out)
 	}
 	if err := os.WriteFile(filepath.Join(dir, BrowserLauncher), []byte(BrowserLauncherText), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The copy has the source's modes, and Playwright's folders the umask's.
+	if out, err := exec.Command("chmod", "-R", "go-w", dir).CombinedOutput(); err != nil {
+		t.Fatalf("chmod: %v %s", err, out)
+	}
+	return dir
+}
+
+// ourDir is a folder that nobody else can write to, whatever the umask. It is
+// $HOME for the rest of the test, so what is above it doesn't count: in a user
+// namespace /tmp isn't root's.
+func ourDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
 	return dir
 }
 
@@ -131,8 +149,9 @@ exec /opt/cuttle/browser/chrome-headless-shell --gpu-sandbox-start-early "$@"
 // only the launcher will do.
 func TestRenderRefusals(t *testing.T) {
 	b := newTB(t)
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
+	above := ourDir(t)
+	dir := filepath.Join(above, "browser")
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	launcher := filepath.Join(dir, BrowserLauncher)
@@ -188,6 +207,51 @@ func TestRenderRefusals(t *testing.T) {
 	os.Symlink(dir, link)
 	refused("the browser through a link", "symlink", with(func(x *Bwrap) { x.Browser = link }), Spec{Profile: Agent})
 
+	// Who can write there. Checked at every start, so one Runner sees it all.
+	other := filepath.Join(dir, "locales")
+	os.Mkdir(other, 0o755)
+	page := filepath.Join(other, "en.pak")
+	os.WriteFile(page, nil, 0o644)
+	for _, c := range []struct {
+		path string
+		mode os.FileMode
+	}{{above, 0o775}, {above, 0o757}, {dir, 0o775}, {other, 0o777}, {other, 0o777 | os.ModeSticky}, {page, 0o664}, {page, 0o646}, {launcher, 0o775}} {
+		fi, err := os.Stat(c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(c.path, c.mode)
+		refused(fmt.Sprintf("%s with the mode %o", c.path, c.mode), "chmod go-w "+c.path, ok, Spec{Profile: Render})
+		os.Chmod(c.path, fi.Mode())
+	}
+	os.Symlink("en.pak", filepath.Join(other, "link"))
+	refused("a link in the folder", "neither a file nor a folder", ok, Spec{Profile: Render})
+	os.Remove(filepath.Join(other, "link"))
+	if code, err, out := run(t, ok, Spec{Profile: Render, Argv: []string{"/bin/true"}}); code != 0 || err != nil {
+		t.Fatalf("not as it was before: %d %v %s", code, err, out)
+	}
+
+	// A folder that every profile would show.
+	for _, p := range []string{"/usr", "/usr/share/doc", "/etc", "/etc/ssl/certs"} {
+		refused("the browser in "+p, "every sandbox gets", with(func(x *Bwrap) { x.Browser = p }), Spec{Profile: Agent})
+	}
+	helperDir := filepath.Join(above, "helper")
+	os.Mkdir(helperDir, 0o755)
+	self, _ := os.Executable()
+	if err := os.Link(self, filepath.Join(helperDir, "cuttle")); err != nil {
+		if out, err := exec.Command("cp", self, filepath.Join(helperDir, "cuttle")).CombinedOutput(); err != nil {
+			t.Fatalf("cp: %v %s", err, out)
+		}
+	}
+	refused("the helper in the browser's folder", "every sandbox gets", with(func(x *Bwrap) { x.Browser, x.Helper = helperDir, filepath.Join(helperDir, "cuttle") }), Spec{Profile: Agent})
+	home := filepath.Join(above, "home")
+	os.MkdirAll(filepath.Join(home, "user"), 0o755)
+	t.Setenv("HOME", filepath.Join(home, "user"))
+	for _, p := range []string{filepath.Join(home, "user"), home} {
+		refused("the browser's folder "+p, "is $HOME or holds it", with(func(x *Bwrap) { x.Browser = p }), Spec{Profile: Agent})
+	}
+	t.Setenv("HOME", above)
+
 	write(BrowserLauncherText + "\n")
 	refused("a longer launcher", "the text it must", ok, Spec{Profile: Render})
 	write(strings.Replace(BrowserLauncherText, "--gpu-sandbox-start-early", "--no-sandbox", 1))
@@ -198,6 +262,64 @@ func TestRenderRefusals(t *testing.T) {
 	os.Rename(launcher, filepath.Join(dir, "real"))
 	os.Symlink("real", launcher)
 	refused("the launcher as a link", BrowserLauncher, ok, Spec{Profile: Render})
+	// The check of the whole folder refuses that first. The launcher's own must too.
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := checkLauncher(f); !errors.Is(err, unix.ELOOP) {
+		t.Errorf("the launcher as a link: %v", err)
+	}
+}
+
+// Which folders above a path count, and that all at fault are named at once.
+func TestCheckParents(t *testing.T) {
+	top := ourDir(t)
+	home := filepath.Join(top, "home")
+	p := filepath.Join(home, "a", "b", "c", "browser")
+	mk := func(d string) {
+		t.Helper()
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk(filepath.Join(home, "a", "b"))
+	for _, d := range []string{home, home + "/a", home + "/a/b"} {
+		os.Chmod(d, 0o755)
+	}
+	t.Setenv("HOME", home)
+	if err := CheckParents(p); err != nil {
+		t.Errorf("nobody else can write, and c isn't there yet: %v", err)
+	}
+	os.Chmod(home, 0o775)
+	os.Chmod(home+"/a", 0o775)
+	os.Chmod(home+"/a/b", 0o777|os.ModeSticky) // as /tmp
+	err := CheckParents(p)
+	var open *OthersCanWriteError
+	if !errors.As(err, &open) || !slices.Equal(open.Paths, []string{home + "/a", home}) || !strings.HasSuffix(err.Error(), "chmod go-w "+home+"/a "+home) {
+		t.Errorf("got %v", err)
+	}
+	os.Chmod(home, 0o755)
+	os.Chmod(home+"/a", 0o755)
+	os.Chmod(top, 0o777)
+	if err := CheckParents(p); err != nil {
+		t.Errorf("above the home folder: %v", err)
+	}
+	t.Setenv("HOME", home+"/a/b")
+	open = nil
+	err = CheckParents(home + "/x")
+	// In a user namespace it can get as far as /tmp, which looks like a stranger's.
+	if errors.As(err, &open) && !slices.Equal(open.Paths, []string{top}) || err == nil || open == nil && !strings.Contains(err.Error(), "belongs to another user") {
+		t.Errorf("outside the home folder all of them count: %v", err)
+	}
+	os.WriteFile(home+"/file", nil, 0o644)
+	if err := CheckParents(home + "/file/x"); err == nil {
+		t.Error("a file above it")
+	}
+	if !trustedOwner(1000, 1000) || !trustedOwner(0, 1000) || trustedOwner(1001, 1000) || trustedOwner(1000, 0) {
+		t.Error("the owner may be this user or root, and nobody else")
+	}
 }
 
 // The filter, from inside a nested user and network namespace with every
@@ -286,7 +408,7 @@ func TestRenderShows(t *testing.T) {
 	for _, f := range etcFiles {
 		want["/etc/"+f] = true
 	}
-	for _, d := range []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"} {
+	for _, d := range rootDirs {
 		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
 			want[d] = true
 		}
@@ -538,22 +660,27 @@ func TestRenderRealNautLiftStation(t *testing.T) {
 	}
 }
 
-// Only Render may chroot. A call from a sandbox shows nothing here: without a
-// namespace of its own the kernel refuses it anyway. So this looks for the
-// number in the filters.
-func TestOnlyRenderMayChroot(t *testing.T) {
+// Two rules that a call from a sandbox can't show, so this looks for their
+// numbers in the filters. Only Render may chroot: without a namespace of its own
+// the kernel refuses that anyway. And Render refuses every call from the list's
+// end up: a kernel without those calls gives the same answer.
+func TestRenderFilterText(t *testing.T) {
 	for _, p := range []Profile{Agent, Gate, Twin, Render} {
 		prog, err := seccompProgram(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		denied := false
+		denied, ceiling := false, false
 		for ; len(prog) >= 8; prog = prog[8:] {
 			code, k := binary.NativeEndian.Uint16(prog), binary.NativeEndian.Uint32(prog[4:])
 			denied = denied || code == unix.BPF_JMP|unix.BPF_JEQ|unix.BPF_K && k == unix.SYS_CHROOT
+			ceiling = ceiling || code == unix.BPF_JMP|unix.BPF_JGE|unix.BPF_K && k == renderCeiling
 		}
 		if denied != (p != Render) {
 			t.Errorf("%s: a rule for chroot: %v", p, denied)
+		}
+		if ceiling != (p == Render) {
+			t.Errorf("%s: a rule for every call from %d up: %v", p, renderCeiling, ceiling)
 		}
 	}
 }
