@@ -56,15 +56,11 @@ jobs:
           echo "CUTTLE_TEST_NAUT=$RUNNER_TEMP/naut" >> "$GITHUB_ENV"
           # TestRouteTableIsThePinnedNauts reads its routes; fails, not skips.
           echo "CUTTLE_TEST_NAUT_SRC=$src" >> "$GITHUB_ENV"
-      # Playwright's headless shell, at the overlay's version, for the tests of
-      # the sandbox that renders. They fail, not skip, without it.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: overlay/package-lock.json
-      - working-directory: overlay
-        run: npm ci --ignore-scripts && npx playwright install --with-deps --only-shell chromium
+      # The gate's own browser, installed as a person does, for the tests of the
+      # sandbox that renders. They fail, not skip, without it.
+      - run: |
+          go run ./cmd/cuttle gate-browser install
+          echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
       - run: go test -race ./...
   # A customer's Ubuntu 24.04: its limit on user namespaces stays ON here (the
   # go job turns it off). Without the setup Cuttle says what to do; after it
@@ -98,15 +94,11 @@ jobs:
           (cd "$src" && go build -o "$RUNNER_TEMP/naut" ./cmd/naut)
           echo "CUTTLE_TEST_NAUT=$RUNNER_TEMP/naut" >> "$GITHUB_ENV"
           echo "CUTTLE_TEST_NAUT_SRC=$src" >> "$GITHUB_ENV"
-      # Playwright's headless shell, at the overlay's version, for the tests of
-      # the sandbox that renders. They fail, not skip, without it.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: overlay/package-lock.json
-      - working-directory: overlay
-        run: npm ci --ignore-scripts && npx playwright install --with-deps --only-shell chromium
+      # The gate's own browser, installed as a person does, for the tests of the
+      # sandbox that renders. They fail, not skip, without it.
+      - run: |
+          go run ./cmd/cuttle gate-browser install
+          echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
       - run: bash .github/ubuntu-limit.sh "$RUNNER_TEMP/cuttle" "$RUNNER_TEMP/naut"
   # README.md is the first page a newcomer reads. This job runs its commands, in
   # order, on an Ubuntu 24.04 with the limit on user namespaces ON and without Go

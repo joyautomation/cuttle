@@ -84,9 +84,12 @@ func TestRunnersAgentSeesNoBrowser(t *testing.T) {
 	dir := browserHome(t)
 	naut := os.Getenv("CUTTLE_TEST_NAUT")
 	shells, _ := filepath.Glob(filepath.Join(realHome, ".cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64"))
+	if dir := os.Getenv("CUTTLE_TEST_SHELL"); dir != "" {
+		shells = []string{dir}
+	}
 	if naut == "" || len(shells) == 0 {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run: it needs CUTTLE_TEST_NAUT and Playwright's headless shell")
+			t.Fatal("in CI this test must run: it needs CUTTLE_TEST_NAUT and CUTTLE_TEST_SHELL")
 		}
 		t.Skip("CUTTLE_TEST_NAUT isn't set, or there is no headless shell")
 	}

@@ -18,9 +18,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// headlessShell is the folder of the newest headless shell that Playwright
-// installed; "" when there is none.
+// headlessShell is the folder that CUTTLE_TEST_SHELL names: in CI the pinned
+// browser, as Cuttle's own command installed it. Without it, it is the newest
+// headless shell that Playwright installed, or "" when there is none.
 func headlessShell() string {
+	if dir := os.Getenv("CUTTLE_TEST_SHELL"); dir != "" {
+		return dir
+	}
 	home, _ := os.UserHomeDir()
 	found, _ := filepath.Glob(filepath.Join(home, ".cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64"))
 	if len(found) == 0 {
@@ -83,7 +87,7 @@ func newRTB(t *testing.T) rtb {
 	b := newTB(t)
 	src := headlessShell()
 	if src == "" {
-		skipOrFail(t, "no headless shell: npx playwright install --only-shell chromium")
+		skipOrFail(t, "no headless shell: set CUTTLE_TEST_SHELL to the folder that cuttle gate-browser install names")
 	}
 	t.Log("browser:", src)
 	b.Browser = installBrowser(t, src)
