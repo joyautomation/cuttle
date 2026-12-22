@@ -271,6 +271,8 @@ func TestLiveCLI(t *testing.T) {
 		{"Read", map[string]string{"file_path": "/cuttle/context.md"}},
 		{"Write", map[string]string{"file_path": "/cuttle/context.md", "content": "x"}},
 		{"Bash", map[string]string{"command": "naut check ."}},
+		{"Bash", map[string]string{"command": "NAUT_BROWSER=/work/browser naut check ."}},
+		{"Bash", map[string]string{"command": "env -u NAUT_BROWSER naut check ."}},
 	}}
 	l := runLive(t, st, 2)
 	for _, e := range l.events {
@@ -331,6 +333,9 @@ func TestLiveCLI(t *testing.T) {
 	if strings.Contains(res[11], "denied") {
 		t.Errorf("naut check was refused: %.300s", res[11])
 	}
+	// The sandbox tells naut to use no browser: the agent can't take that back.
+	denied(12)
+	denied(13)
 }
 
 // A model that never stops is cut off by the proxy's budget.

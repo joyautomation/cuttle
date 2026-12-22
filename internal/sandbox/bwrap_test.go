@@ -140,6 +140,15 @@ func probe(args []string) int {
 			}
 			keep = append(keep, b)
 		}
+	case "denied-calls":
+		// Arguments that fail with something other than EPERM when the call
+		// gets past the filter: unknown flags, and an fd that isn't open.
+		none := ^uintptr(0)
+		_, _, e := unix.Syscall6(unix.SYS_OPEN_TREE_ATTR, none, 0, none, 0, 0, 0)
+		fmt.Printf("open_tree_attr=%v\n", errnoOrNil(e))
+		_, _, e = unix.Syscall6(unix.SYS_QUOTACTL_FD, none, 0, 0, 0, 0, 0)
+		fmt.Printf("quotactl_fd=%v\n", errnoOrNil(e))
+		return 0
 	case "ioctls":
 		f, err := os.Open("/dev/null")
 		if err != nil {
@@ -509,6 +518,22 @@ func TestBwrapSeccompAndUserns(t *testing.T) {
 			}
 			if name == "io_uring_setup" && res != syscall.ENOSYS.Error() {
 				t.Errorf("%s: io_uring_setup: %s, want ENOSYS", p, res)
+			}
+		}
+	}
+}
+
+// The newer forms of mount_setattr and quotactl are denied like the old ones.
+func TestBwrapDeniedCalls(t *testing.T) {
+	b := newTB(t)
+	for _, p := range []Profile{Agent, Gate, Twin} {
+		code, err, out := run(t, b, Spec{Profile: p, Argv: probeArgv("denied-calls")})
+		if code != 0 || err != nil {
+			t.Fatalf("%s: %d %v %s", p, code, err, out)
+		}
+		for _, name := range []string{"open_tree_attr", "quotactl_fd"} {
+			if want := name + "=" + syscall.EPERM.Error() + "\n"; !strings.Contains(out, want) {
+				t.Errorf("%s: want %q in:\n%s", p, want, out)
 			}
 		}
 	}
