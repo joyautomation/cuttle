@@ -386,6 +386,11 @@ func TestCheckFiles(t *testing.T) {
 			os.Symlink("../lib", d+"/libEGL.so")
 		}},
 		{"no list", "files.sha256", func(d string) { os.Remove(d + "/files.sha256") }},
+		{"a list with a line that isn't one", "isn't a hash and a name", func(d string) {
+			f, _ := os.OpenFile(d+"/files.sha256", os.O_APPEND|os.O_WRONLY, 0)
+			f.WriteString("abc\n")
+			f.Close()
+		}},
 		{"an empty list", "from another download", func(d string) { os.WriteFile(d+"/files.sha256", nil, 0o644) }},
 	} {
 		dir, err := in.Install(context.Background(), zipFile(t, z))
@@ -423,7 +428,7 @@ func TestPin(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 	ok := string(pinFile)
-	for _, c := range [][2]string{{`"159.`, `"../159.`}, {`"released"`, `"date"`}, {`2026-`, `26-`}, {`https:`, `http:`}, {`"sha256": "`, `"sha256": "x`}} {
+	for _, c := range [][2]string{{`"159.`, `"../159.`}, {`"released": "2026-12-17",`, ``}, {`"released"`, `"date"`}, {`"platforms"`, `"more": 1, "platforms"`}, {`"linux64": {`, `"linux64": {"size": 1, `}, {`2026-`, `26-`}, {`https:`, `http:`}, {`"sha256": "`, `"sha256": "x`}} {
 		if _, err := parsePin([]byte(strings.Replace(ok, c[0], c[1], 1))); err == nil {
 			t.Errorf("a pin with %s for %s passed", c[1], c[0])
 		}
