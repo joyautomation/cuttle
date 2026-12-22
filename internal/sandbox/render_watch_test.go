@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func goodWalls() string {
@@ -25,7 +26,11 @@ func TestReadWalls(t *testing.T) {
 	if said, err := ReadWalls("{\"a\": \"kind=\"}\n" + good); err != nil || said != "{\"a\": \"kind=\"}\n" {
 		t.Errorf("%q %v", said, err)
 	}
-	for _, c := range []struct{ what, why, old, new string }{
+	for _, c := range []struct {
+		what, why, old, new string
+	}{
+		{"a renderer that may gain rights", "renderer has", "kind=renderer " + chromeWalls["renderer"], "kind=renderer " + wallsApart + " filters=+1 nnp=0 caps=none"},
+		{"the first zygote with rights", "zygote-unsandboxed has", "kind=zygote-unsandboxed " + chromeWalls["zygote-unsandboxed"], "kind=zygote-unsandboxed " + wallsSame + " filters=+0 nnp=1 caps=200000"},
 		{"a renderer without its filter", "renderer has", "kind=renderer " + chromeWalls["renderer"], "kind=renderer " + wallsApart + " filters=+0" + wallsRest},
 		{"a renderer in naut's namespaces", "renderer has", "kind=renderer " + chromeWalls["renderer"], "kind=renderer " + wallsSame + " filters=+1" + wallsRest},
 		{"a GPU process without its filter", "gpu-process has", "kind=gpu-process " + chromeWalls["gpu-process"], "kind=gpu-process " + wallsSame + " filters=+0" + wallsRest},
@@ -36,8 +41,15 @@ func TestReadWalls(t *testing.T) {
 		if !strings.Contains(good, c.old) {
 			t.Fatalf("%s: nothing to change", c.what)
 		}
-		if _, err := ReadWalls(strings.Replace(good, c.old, c.new, 1)); err == nil || !strings.Contains(err.Error(), c.why) {
+		_, err := ReadWalls(strings.Replace(good, c.old, c.new, 1))
+		var walls *WallsError
+		if !errors.As(err, &walls) || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: want %q: %v", c.what, c.why, err)
+			continue
+		}
+		// Only a kind that wasn't seen may be the fault of a busy machine.
+		if seen := c.what != "no broker"; (len(walls.Wrong) > 0) != seen {
+			t.Errorf("%s: seen %v: %+v", c.what, seen, walls)
 		}
 	}
 	// One bad renderer among good ones.
@@ -116,5 +128,80 @@ func TestWatchSeesOnlyTheRender(t *testing.T) {
 	}
 	if code, err, out := run(t, b, Spec{Profile: Render, Argv: argv}); code != 0 || err != nil || strings.Contains(out, kindLine) {
 		t.Errorf("in a render: %d %v %s", code, err, out)
+	}
+}
+
+// What the watcher makes of a /proc that it can't read all of: never a wall
+// that must be there.
+func TestWhatCantBeReadIsNoWall(t *testing.T) {
+	proc := t.TempDir()
+	const mine, theirs = "user:[1]", "user:[2]"
+	make := func(id, args, ns, filters string) string {
+		d := filepath.Join(proc, id)
+		os.MkdirAll(filepath.Join(d, "ns"), 0o755)
+		os.MkdirAll(filepath.Join(d, "root"), 0o755)
+		os.WriteFile(filepath.Join(d, "cmdline"), []byte(strings.ReplaceAll(args, " ", "\x00")), 0o644)
+		os.WriteFile(filepath.Join(d, "oom_score_adj"), []byte("300\n"), 0o644)
+		os.WriteFile(filepath.Join(d, "status"), []byte("NoNewPrivs:\t1\nSeccomp_filters:\t"+filters+"\nCapEff:\t0000000000000000\n"), 0o644)
+		for _, n := range []string{"user", "pid", "net"} {
+			os.Symlink(ns, filepath.Join(d, "ns", n))
+		}
+		return d
+	}
+	os.WriteFile(filepath.Join(make("self", "watch", mine, "2"), "root", "usr"), nil, 0o644)
+	const args = "/x/chrome-headless-shell --type=renderer"
+	d := make("7", args, theirs, "3")
+	line := func() string {
+		t.Helper()
+		self, _ := procOf(proc, "self")
+		p, ok := procOf(proc, "7")
+		if !ok {
+			t.Fatal("not Chrome's")
+		}
+		l, _, _ := strings.Cut(p.line(self), " oom=")
+		return l
+	}
+	good := kindLine + "renderer " + chromeWalls["renderer"]
+	if l := line(); l != good {
+		t.Fatalf("a good renderer: %s", l)
+	}
+	for _, c := range []struct{ gone, want string }{
+		{"7/ns/user", "user=? "}, {"7/ns/pid", "pid=? "}, {"7/ns/net", "net=? "}, {"7/root", "root=? "}, {"7/status", "nnp= "},
+		{"self/ns/user", "user=? "}, {"self/ns/pid", "pid=? "}, {"self/ns/net", "net=? "}, {"self/status", "filters=+3 "},
+	} {
+		p := filepath.Join(proc, c.gone)
+		os.Rename(p, p+".gone")
+		l := line()
+		if !strings.Contains(l+" ", c.want) {
+			t.Errorf("without %s: %s", c.gone, l)
+		}
+		if _, err := ReadWalls(strings.Replace(goodWalls(), good, l, 1)); err == nil {
+			t.Errorf("without %s it passes: %s", c.gone, l)
+		}
+		os.Rename(p+".gone", p)
+	}
+	// In naut's own namespaces, and both unreadable, isn't the same namespace.
+	if rel("", "") != "?" {
+		t.Error("two namespaces that can't be read are the same")
+	}
+	if l := line(); l != good {
+		t.Fatalf("not as it was: %s", l)
+	}
+	os.WriteFile(filepath.Join(d, "root", "x"), nil, 0o644)
+	if l := line(); !strings.Contains(l, "root=naut's") {
+		t.Errorf("a root with something in it: %s", l)
+	}
+}
+
+// The search for a reason takes no longer than it may, and keeps no more.
+func TestTryRenderHasLimits(t *testing.T) {
+	b := newRTB(t)
+	t0 := time.Now()
+	if out, err := b.tryRender(context.Background(), 500*time.Millisecond, "/bin/sleep", "60"); err == nil || !strings.Contains(err.Error(), "longer than 500ms") || time.Since(t0) > 20*time.Second {
+		t.Errorf("after %s: %q %v", time.Since(t0), out, err)
+	}
+	out, err := b.tryRender(context.Background(), whyTime, "/bin/sh", "-c", "echo first; head -c 1000000 /dev/zero | tr '\\0' x")
+	if err != nil || len(out) != whyOutput || !strings.HasPrefix(out, "first\nxxx") {
+		t.Errorf("%d bytes, %v", len(out), err)
 	}
 }

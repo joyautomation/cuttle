@@ -41,48 +41,57 @@ func (g *Gate) render(ctx context.Context, unit, dir string, wrap func(...string
 
 // CheckBrowser opens the gate's own page in the browser and looks at Chrome's
 // processes meanwhile: nil when the page was opened without an error and Chrome
-// has all the walls of its own that it must have. A busy machine can spoil one
-// try, so there are two.
-func (g *Gate) CheckBrowser(ctx context.Context) error {
-	err := g.checkBrowser(ctx)
-	if err != nil && ctx.Err() == nil {
-		err = g.checkBrowser(ctx)
+// has all the walls of its own that it must have.
+//
+// A busy machine can spoil a run, so one that gave no answer, found no browser
+// or didn't see every kind of process gets a second try, and first is what was
+// wrong with it. Anything else was seen, and is final: above all a process
+// without its walls.
+func (g *Gate) CheckBrowser(ctx context.Context) (first, err error) {
+	spoiled, err := g.checkBrowser(ctx)
+	if err != nil && spoiled && ctx.Err() == nil {
+		first = err
+		_, err = g.checkBrowser(ctx)
 	}
-	return err
+	return first, err
 }
 
-func (g *Gate) checkBrowser(ctx context.Context) error {
+func (g *Gate) checkBrowser(ctx context.Context) (spoiled bool, err error) {
 	dir, err := g.project(probeFiles)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.RemoveAll(dir)
 	o, bad, err := g.render(ctx, "", dir, sandbox.WatchRender)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if bad != nil {
-		return errors.New(bad.Diagnostics[0].Message)
+		return true, errors.New(bad.Diagnostics[0].Message)
 	}
-	said, walls := sandbox.ReadWalls(o.out)
+	said, err := sandbox.ReadWalls(o.out)
+	var walls *sandbox.WallsError
+	if errors.As(err, &walls) && len(walls.Wrong) > 0 { // whatever naut says
+		return false, fmt.Errorf("Chrome doesn't have its own sandbox as it must: %w", walls)
+	}
 	res, say, _ := answer(o.code, said)
 	switch {
 	case res == nil:
-		return fmt.Errorf("naut gave %s on the gate's own page%s", say, o.detail)
+		return true, fmt.Errorf("naut gave %s on the gate's own page%s", say, o.detail)
 	case res.Render == nil:
-		return errors.New("this naut doesn't say whether it opened the gate's own page")
+		return false, errors.New("this naut doesn't say whether it opened the gate's own page")
 	case *res.Render != "done":
 		why := ""
 		if i := slices.IndexFunc(*orNone(res.Diagnostics), func(d diag) bool { return d.ID == notRendered }); i >= 0 {
 			why = ": " + clip((*res.Diagnostics)[i].Message, 300)
 		}
-		return fmt.Errorf("naut says %q about the gate's own page%s", clip(*res.Render, 50), why)
+		return *res.Render == "no-browser", fmt.Errorf("naut says %q about the gate's own page%s", clip(*res.Render, 50), why)
 	case hasErrors(res):
-		return errors.New("the gate's own page has an error in it")
-	case walls != nil:
-		return fmt.Errorf("Chrome doesn't have its own sandbox as it must: %w", walls)
+		return false, errors.New("the gate's own page has an error in it")
+	case err != nil:
+		return true, fmt.Errorf("Chrome doesn't have its own sandbox as it must: %w", err)
 	}
-	return nil
+	return false, nil
 }
 
 func orNone(ds *[]diag) *[]diag {

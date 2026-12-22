@@ -714,6 +714,9 @@ func TestTheStartersFolderIsNotShown(t *testing.T) {
 	b.Browser = dir
 	from := b.dir(t, "started-from-here")
 	t.Chdir(from)
+	if env := outerEnv(); !slices.Contains(env, "PWD=/") {
+		t.Errorf("bubblewrap's environment: %v", env)
+	}
 	for _, p := range []Profile{Agent, Gate, Twin, Render} {
 		code, err, out := run(t, b, Spec{Profile: p, Argv: []string{"/bin/sh", "-c", "tr '\\0' '\\n' < /proc/1/environ && echo read; readlink /proc/1/cwd; true"}})
 		if code != 0 || err != nil || !strings.Contains(out, "read") {
@@ -721,6 +724,29 @@ func TestTheStartersFolderIsNotShown(t *testing.T) {
 		}
 		if strings.Contains(out, from) || !strings.Contains(out, "PWD=/\n") {
 			t.Errorf("%s: shows where Cuttle was started: %s", p, out)
+		}
+	}
+}
+
+// The command names exactly the paths at fault, or there is none; and what is
+// said about them has nothing in it that a terminal would obey.
+func TestOthersCanWriteCommand(t *testing.T) {
+	for p, want := range map[string]string{
+		"/h/a":          "chmod go-w /ok /h/a",
+		"/h/my  docs/a": "chmod go-w /ok '/h/my  docs/a'",
+		"/h/ä":          "chmod go-w /ok '/h/ä'",
+		"/h/\x1b[2J":    "",
+		"/h/a\tb":       "",
+		"/h/a\nb":       "",
+		"/h/\u202ea":    "",
+		"/h/\xff":       "",
+	} {
+		e := &OthersCanWriteError{Paths: []string{"/ok", p}}
+		if got := e.Command(); got != want {
+			t.Errorf("%q: %q, want %q", p, got, want)
+		}
+		if s := e.Error(); printable(s) != s || !strings.Contains(s, "others can write to /ok and /h/") || !strings.Contains(s, "chmod go-w") {
+			t.Errorf("%q: %q", p, s)
 		}
 	}
 }

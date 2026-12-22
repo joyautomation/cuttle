@@ -56,19 +56,35 @@ const kindLine = "kind="
 // Chrome's processes meanwhile. ReadWalls reads what it prints.
 func WatchRender(argv ...string) []string { return append([]string{helperPath, watchArg}, argv...) }
 
-// ReadWalls takes the output of WatchRender apart: what the command itself
-// printed, and an error unless every kind of process that Chrome runs was seen,
-// with the walls it must have. The lines come from inside the sandbox, so they
-// say something only about a page that is known to be harmless.
-func ReadWalls(out string) (said string, err error) {
-	at := strings.Index("\n"+out, "\n"+kindLine)
-	if at < 0 {
-		return out, errors.New("no process of Chrome was seen")
+// WallsError says what is wrong with Chrome's own walls. Wrong is what was seen
+// of a process that lacks one, or of a kind that nobody knows: a fact. Missing
+// are the kinds that weren't seen, which a run that was cut short explains too.
+type WallsError struct{ Wrong, Missing []string }
+
+func (e *WallsError) Error() string {
+	if len(e.Wrong) == 0 && len(e.Missing) == len(chromeWalls) {
+		return "no process of Chrome was seen"
 	}
-	said = out[:at]
-	var bad []string
+	all := slices.Clone(e.Wrong)
+	for _, k := range e.Missing {
+		all = append(all, "no "+k+" process was seen")
+	}
+	return strings.Join(all, "; ")
+}
+
+// ReadWalls takes the output of WatchRender apart: what the command itself
+// printed, and a WallsError unless every kind of process that Chrome runs was
+// seen, with the walls it must have. The lines come from inside the sandbox, so
+// they say something only about a page that is known to be harmless: they are
+// never read for a unit's.
+func ReadWalls(out string) (said string, err error) {
+	said, lines := out, ""
+	if at := strings.Index("\n"+out, "\n"+kindLine); at >= 0 {
+		said, lines = out[:at], out[at:]
+	}
+	var bad WallsError
 	seen := map[string]bool{}
-	for l := range strings.Lines(out[at:]) {
+	for l := range strings.Lines(lines) {
 		l, ok := strings.CutPrefix(strings.TrimSpace(l), kindLine)
 		if !ok {
 			continue
@@ -78,18 +94,18 @@ func ReadWalls(out string) (said string, err error) {
 		seen[kind] = true
 		switch want := chromeWalls[kind]; {
 		case want == "":
-			bad = append(bad, fmt.Sprintf("a kind of process that Cuttle doesn't know: %.200q", l))
+			bad.Wrong = append(bad.Wrong, fmt.Sprintf("a kind of process that Cuttle doesn't know: %.200q", l))
 		case walls != want && !(kind == "zygote" && walls == wallsZygoteAdmin):
-			bad = append(bad, fmt.Sprintf("%s has %.200q and must have %q", kind, walls, want))
+			bad.Wrong = append(bad.Wrong, fmt.Sprintf("%s has %.200q and must have %q", kind, walls, want))
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(chromeWalls)) {
 		if !seen[k] {
-			bad = append(bad, "no "+k+" process was seen")
+			bad.Missing = append(bad.Missing, k)
 		}
 	}
-	if bad != nil {
-		return said, errors.New(strings.Join(bad, "; "))
+	if bad.Wrong != nil || bad.Missing != nil {
+		return said, &bad
 	}
 	return said, nil
 }
@@ -97,14 +113,14 @@ func ReadWalls(out string) (said string, err error) {
 // watchRender runs a command and, while it runs, looks at every process that
 // Chrome starts. At the end it prints a line for each kind, as the process was
 // when last seen: Chrome puts its walls up after a process has started. One
-// that lived for less than half a second is left out. onPage is called once,
-// when a page is open.
+// first seen in the last half second of the run is left out. onPage is called
+// once, when a page is open.
 //
 // It reads /proc: of every process there the command line, and of Chrome's own
 // also the namespaces, the root, the oom_score_adj and the status. In a render
 // /proc has the processes of that render and no other.
 func watchRender(argv []string, onPage func()) int {
-	self, _ := procOf("self")
+	self, _ := procOf("/proc", "self")
 	type seen struct {
 		first time.Time
 		procInfo
@@ -125,7 +141,7 @@ func watchRender(argv []string, onPage func()) int {
 			if _, err := strconv.Atoi(e.Name()); err != nil {
 				continue
 			}
-			p, ok := procOf(e.Name())
+			p, ok := procOf("/proc", e.Name())
 			if !ok {
 				continue
 			}
@@ -147,8 +163,7 @@ func watchRender(argv []string, onPage func()) int {
 				if time.Since(p.first) < settled {
 					continue
 				}
-				lines[fmt.Sprintf(kindLine+"%s user=%s pid=%s net=%s root=%s filters=%+d nnp=%s caps=%s oom=%s", p.kind, rel(p.user, self.user), rel(p.pid, self.pid),
-					rel(p.net, self.net), p.root, p.filters-self.filters, p.nnp, p.caps, p.oom)] = true
+				lines[p.line(self)] = true
 			}
 			fmt.Println()
 			for _, l := range slices.Sorted(maps.Keys(lines)) {
@@ -160,12 +175,13 @@ func watchRender(argv []string, onPage func()) int {
 	}
 }
 
-func rel(a, b string) string {
-	if a == b {
-		return "naut's"
-	}
-	if a == "" {
+// rel compares a namespace with naut's. One that can't be read is neither.
+func rel(a, naut string) string {
+	switch {
+	case a == "" || naut == "":
 		return "?"
+	case a == naut:
+		return "naut's"
 	}
 	return "own"
 }
@@ -177,11 +193,18 @@ type procInfo struct {
 	filters              int
 }
 
-// procOf reads what a process is and has. ok is false for one that isn't
-// Chrome's, and for one that ended or became another kind on the way: what was
-// read then is of no process.
-func procOf(id string) (p procInfo, ok bool) {
-	dir := "/proc/" + id
+// line is what ReadWalls reads. self is the watcher's own process, which has
+// what naut has.
+func (p procInfo) line(self procInfo) string {
+	return fmt.Sprintf(kindLine+"%s user=%s pid=%s net=%s root=%s filters=%+d nnp=%s caps=%s oom=%s", p.kind, rel(p.user, self.user), rel(p.pid, self.pid),
+		rel(p.net, self.net), p.root, p.filters-self.filters, p.nnp, p.caps, p.oom)
+}
+
+// procOf reads what a process is and has. proc is /proc, but in tests. ok is
+// false for one that isn't Chrome's, and for one that ended or became another
+// kind on the way: what was read then is of no process.
+func procOf(proc, id string) (p procInfo, ok bool) {
+	dir := proc + "/" + id
 	if p.kind = kindOf(dir); p.kind == "" && id != "self" {
 		return p, false
 	}
@@ -280,27 +303,53 @@ func (e *MissingLibrariesError) Error() string {
 // ErrNoNested: a process in the sandbox can't make a sandbox of its own.
 var ErrNoNested = errors.New("this machine doesn't let a program in Cuttle's sandbox make user namespaces, which Chrome's own sandbox needs")
 
-// WhyNoBrowser looks for the reason that the browser doesn't start: a
-// MissingLibrariesError, ErrNoNested, or nil when it is neither.
-func (b *Bwrap) WhyNoBrowser(ctx context.Context) error {
-	try := func(argv ...string) (string, error) {
-		var out strings.Builder
-		h, err := b.Start(ctx, Spec{Profile: Render, Argv: argv, Stdout: &out})
-		if err != nil {
-			return "", err
-		}
-		_, err = h.Wait()
-		return out.String(), err
+// What one run that looks for the reason may take and print.
+const (
+	whyTime   = 30 * time.Second
+	whyOutput = 64 << 10
+)
+
+// tryRender runs a command in a Render sandbox for at most limit, and returns
+// the start of what it printed.
+func (b *Bwrap) tryRender(ctx context.Context, limit time.Duration, argv ...string) (string, error) {
+	lctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	out := head{max: whyOutput}
+	h, err := b.Start(lctx, Spec{Profile: Render, Argv: argv, Stdout: &out})
+	if err != nil {
+		return "", err
 	}
+	_, err = h.Wait()
+	if lctx.Err() != nil {
+		return "", fmt.Errorf("sandbox: %s ran longer than %s", argv[0], limit)
+	}
+	return string(out.b), err
+}
+
+// head keeps the first max bytes that are written to it.
+type head struct {
+	b   []byte
+	max int
+}
+
+func (h *head) Write(p []byte) (int, error) {
+	h.b = append(h.b, p[:min(len(p), h.max-len(h.b))]...)
+	return len(p), nil
+}
+
+// WhyNoBrowser looks for the reason that the browser doesn't start: a
+// MissingLibrariesError, ErrNoNested, or nil when it is neither. Any other error
+// is about the search and not the reason.
+func (b *Bwrap) WhyNoBrowser(ctx context.Context) error {
 	// The loader lists what the program needs and doesn't start it.
-	out, err := try("/usr/bin/env", "LD_TRACE_LOADED_OBJECTS=1", BrowserDir+"/chrome-headless-shell")
+	out, err := b.tryRender(ctx, whyTime, "/usr/bin/env", "LD_TRACE_LOADED_OBJECTS=1", BrowserDir+"/chrome-headless-shell")
 	if err != nil {
 		return err
 	}
 	if libs := missingLibs(out); libs != nil {
 		return &MissingLibrariesError{Libs: libs}
 	}
-	out, err = try(helperPath, nestedArg)
+	out, err = b.tryRender(ctx, whyTime, helperPath, nestedArg)
 	if err != nil {
 		return err
 	}
