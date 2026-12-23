@@ -10,6 +10,22 @@ and decision stays in a git repository.
 This page takes a clean Ubuntu 24.04 machine to an example plant running, a first request filed with your own agent,
 approved, and the change live. Count on an hour, most of it builds. Run the commands in one terminal, in order. If you open a new terminal, run the `export` lines again first (`PATH` and `DEMO`). Steps that need you (reading a file, signing in to Claude) are shown as commands too, but are described in the text around them.
 
+## Install from a release
+
+This works from the first release on; until there is one, build from source as below. A release has `cuttle` and `cuttle-mcp` for Linux on x86-64 and arm64, and `cuttle-mcp` alone for Mac and Windows. Take the version from the [releases page](https://github.com/joyautomation/cuttle/releases), and `arm64` for `amd64` on an arm64 machine:
+
+```sh manual
+v=v0.1.0 a=amd64
+u=https://github.com/joyautomation/cuttle/releases/download/$v
+curl -fsSLO $u/cuttle_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf cuttle_${v}_linux_$a.tar.gz && ./cuttle version
+```
+
+`sha256sum` must print `OK` for the archive. That shows the download is whole. To check also that GitHub's workflow built it from this repository, with the [GitHub CLI](https://cli.github.com): `gh attestation verify cuttle_${v}_linux_$a.tar.gz --repo joyautomation/cuttle`.
+
+The walk below has been run on x86-64 only, and its downloads are for it; on arm64 it is CI that runs the sandbox's tests. Cuttle still needs the other programs of step 1 (git, bubblewrap, naut and, for the runner, Claude Code), and step 3.
+
 ## 0. What you need
 
 - Ubuntu 24.04 on the machine itself or a virtual machine (not a container), **x86-64 only** (the downloads below are for it), a login with `sudo`, and a browser on that same machine.
