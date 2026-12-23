@@ -366,6 +366,18 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 			b.clearDue(r.ID)
 			return nil // stopped meanwhile
 		}
+		all, gerr := b.Store.List()
+		if gerr != nil {
+			b.landMu.Unlock()
+			return gerr
+		}
+		if rv, _ := b.goesPast(b.live(all)); rv != nil {
+			b.landMu.Unlock()
+			// A revert was approved meanwhile. The next step puts this one back (makeWay),
+			// whenever its CI is due; if that fails, the loop doesn't spin.
+			b.setDue(r.ID, now.Add(b.RemoteTimes.Poll))
+			return nil
+		}
 		merged, err := b.WS.Land(ctx, spec, rg.Staged)
 		if err == nil && merged != rg.Staged {
 			err = fmt.Errorf("builder: %s: landed %s, not the staged %s", r.ID, merged, rg.Staged)
@@ -557,11 +569,11 @@ func (b *Builder) noteWaiting(all []store.Request) {
 	}
 	msg := "waits for " + holder + " to reach the remote"
 	for _, r := range all {
-		if r.State != store.Approved || r.ID == holder || (r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Detail == msg)) {
+		if r.State != store.Approved || r.ID == holder || wasPutBack(r) || (r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Detail == msg)) {
 			continue
 		}
 		_, err := b.Store.Update(r.ID, func(x *store.Request) error {
-			if x.State != store.Approved || (x.Remote != nil && x.Remote.Phase != store.RemoteFailed) {
+			if x.State != store.Approved || wasPutBack(*x) || (x.Remote != nil && x.Remote.Phase != store.RemoteFailed) {
 				return errNoChange
 			}
 			if x.Remote == nil {

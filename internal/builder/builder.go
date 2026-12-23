@@ -357,6 +357,11 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
+	if b.makeWay(ctx, b.live(all)) {
+		if all, err = b.Store.List(); err != nil {
+			return false, err
+		}
+	}
 	b.noteWaiting(all)
 	b.noteFreed(all)
 	b.mu.Lock()
