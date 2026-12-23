@@ -253,9 +253,8 @@ echo '@cost 0.01'
 			t.Errorf("%s: main is %s, want %s", dir, got, want)
 		}
 		for _, p := range []string{"refs/heads/cuttle/", "refs/heads/cuttle-stage/"} {
-			if out := gitOut(t, dir, "for-each-ref", p); out != "" {
-				t.Errorf("left in %s: %s", dir, out)
-			}
+			// Cuttle saves the end of a request first, and then takes its refs away.
+			waitFor(t, "no ref below "+p+" in "+dir, 30*time.Second, func() bool { return gitOut(t, dir, "for-each-ref", p) == "" })
 		}
 	}
 }
