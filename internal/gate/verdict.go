@@ -99,7 +99,7 @@ const (
 	renderError  = "hmi/render-error"
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
-	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address, and naut refused
+	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
 	renderOther  = "hmi/other"          // naut has no such ID
 	ruleOff      = "cuttle/rule-off"    // the gate's own words about a rule that the unit switches off
 )
@@ -306,7 +306,7 @@ func quiet(silent []silenced, has map[string]bool, no3D map[string]int) (out []s
 			asked = append(asked, name(s.Page))
 		}
 	}
-	return notices(ruleOff, lines("These screens asked for another address, which naut refused. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: ", "These screens did so too: ", asked)), ""
+	return notices(ruleOff, lines("These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: ", "These screens did so too: ", asked)), ""
 }
 
 // leftOutWhy names a screen that naut left out, and why.

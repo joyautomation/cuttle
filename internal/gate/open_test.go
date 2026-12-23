@@ -322,6 +322,19 @@ func TestSeveralUnits(t *testing.T) {
 		t.Errorf("%q, want %q", order, want)
 	}
 
+	// Slow looks count too, though the renders here take no time: else each unit could
+	// take 20 minutes of them.
+	o = newOpener(t, units, answers(said("no-browser", nil)), answers(said("done", nil)))
+	o.during = func() { o.at = o.at.Add(5*time.Minute + time.Second) }
+	o.g.Timeout = 5 * time.Minute
+	order = nil
+	for _, s := range only(o.run(t, spec), store.StepScreens) {
+		order = append(order, fmt.Sprintf("%s %v", s.Unit, findDiag(s, ScreensOpened) != nil))
+	}
+	if want := []string{"d true", "b false", "a false", "c false"}; !slices.Equal(order, want) {
+		t.Errorf("slow looks: %q, want %q", order, want)
+	}
+
 	o = newOpener(t, units, answers(said("no-browser", nil)))
 	o.during = func() {
 		if o.looks > 1 {

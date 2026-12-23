@@ -87,7 +87,7 @@ func (g *Gate) open(ctx context.Context, f firstRun, changed []string, spent *re
 	if !spent.enough(g.timeout()) {
 		return f.unopened(fmt.Sprintf("the browser has worked %s for this request already, on other units, and it may work %s", spent.used.Round(time.Second), requestTime)), nil
 	}
-	why, err := g.withBrowser(ctx, func(ctx context.Context) error {
+	why, err := g.withBrowser(context.WithValue(ctx, spentKey{}, spent), func(ctx context.Context) error {
 		v, err = g.opened(ctx, f, changed, spent)
 		return err
 	})

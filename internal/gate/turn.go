@@ -101,7 +101,11 @@ func (b *Browser) look(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	from := b.now()
 	err = b.Look(ctx)
+	if t, _ := ctx.Value(spentKey{}).(*renderTime); t != nil {
+		t.used += max(0, b.now().Sub(from))
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -151,9 +155,13 @@ func (g *Gate) withBrowser(ctx context.Context, do func(context.Context) error) 
 	return nil, do(ctx)
 }
 
-// renderTime is what the browser has worked for one request. Waiting for it, and
-// looking at it, don't count.
+// renderTime is what the browser has worked for one request, looks at it that the
+// request needed included: else a machine on which each look is slow would have no
+// limit. Waiting for the browser doesn't count.
 type renderTime struct{ used time.Duration }
+
+// spentKey is where a context has the renderTime that a look is counted in.
+type spentKey struct{}
 
 // enough says whether another unit's screens can be opened: a render that takes
 // all the time it may must still fit. What a unit's render leads to, its repeat
@@ -163,7 +171,7 @@ func (t *renderTime) enough(one time.Duration) bool { return t.used+one <= reque
 // ownWord opens the gate's own page in a run of its own, for a verdict that asks
 // for it: "done" when it opens as it must in a browser with all its walls, else what
 // was wrong. It is the look that serve starts with, and its answer is kept: after a
-// bad one no other unit is opened in this browser. Like every look it doesn't count as the request's time.
+// bad one no other unit is opened in this browser.
 func (g *Gate) ownWord(ctx context.Context) (string, error) {
 	err := g.Browser.look(ctx)
 	switch {
