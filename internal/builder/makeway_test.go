@@ -455,6 +455,16 @@ func TestAPersonStopsWhatIsPutBack(t *testing.T) {
 	if r := e.get(e.h); r.Remote.Staged != "another" || e.fr.branches[e.h] == "" {
 		t.Errorf("another commit was put back: %+v", r.Remote)
 	}
+	// Approved by someone else before the write: another approval.
+	e.b.Store = &updStore{Store: e.st, before: func() {
+		_, err := e.st.Update(e.h, func(x *store.Request) error { x.Decision.By = "ben"; return nil })
+		e.ok(err)
+	}}
+	all, _ = e.st.List()
+	e.b.makeWay(e.ctx, all)
+	if r := e.get(e.h); r.Remote.Staged != "another" || e.fr.branches[e.h] == "" {
+		t.Errorf("another approval was put back: %+v", r.Remote)
+	}
 	// Put back, the request can be withdrawn, and stopping its CI is over.
 	e.one()
 	if err := func() error {
@@ -511,7 +521,7 @@ func TestTwoRevertsGoPastCI(t *testing.T) {
 	e.neverLanded()
 }
 
-// The revert doesn't land after all: h goes on by itself.
+// The revert doesn't land after all: h goes on by itself, before one approved later.
 func TestARevertThatWentPastDoesNotLand(t *testing.T) {
 	for name, end := range map[string]func(e *wayEnv, rv string){
 		"withdrawn": func(e *wayEnv, rv string) {
@@ -523,6 +533,7 @@ func TestARevertThatWentPastDoesNotLand(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := waySetup(t)
+			y := e.inReview(map[string]string{"units/overview/hmi/src/y.svelte": "y"})
 			rv := e.reviewed()
 			e.ws.commitOnMain(map[string]string{"AGENTS.md": "other"}) // the revert is checked again
 			e.ok(e.approve(e.h))
@@ -530,6 +541,8 @@ func TestARevertThatWentPastDoesNotLand(t *testing.T) {
 				e.one()
 			}
 			e.staged = e.get(e.h).Remote.Staged
+			e.ok(e.approve(y))
+			e.quiet("the card of y says what it waits for")
 			was := e.get(e.h)
 			e.g.held.Store(rv, func(context.Context) ([]store.GateStep, error) {
 				e.back(rv, was)
@@ -547,6 +560,7 @@ func TestARevertThatWentPastDoesNotLand(t *testing.T) {
 			e.fr.ci = green
 			e.lands(e.h)
 			e.neverLanded()
+			e.want(y, store.Approved)
 		})
 	}
 	t.Run("withdrawn before the loop saw it", func(t *testing.T) {
