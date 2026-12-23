@@ -457,7 +457,10 @@ func TestAPersonStopsWhatIsPutBack(t *testing.T) {
 	}
 	// Approved by someone else before the write: another approval.
 	e.b.Store = &updStore{Store: e.st, before: func() {
-		_, err := e.st.Update(e.h, func(x *store.Request) error { x.Decision.By = "ben"; return nil })
+		_, err := e.st.Transition(e.h, store.Review, nil)
+		e.ok(err)
+		l := e.get(e.h).Latest()
+		_, err = e.st.Transition(e.h, store.Approved, store.Approval("ben", time.Now(), l.N, l.Commit, l.Tree))
 		e.ok(err)
 	}}
 	all, _ = e.st.List()
