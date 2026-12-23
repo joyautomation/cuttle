@@ -1,7 +1,8 @@
 # A release of Cuttle, from a pushed tag v*: the files are built once, run on
 # both architectures, and published by the last job. Run by hand (Actions >
-# release > Run workflow), and on a PR that changes it, it is a dry run: it
-# builds and checks everything and publishes nothing.
+# release > Run workflow), and on a PR that changes it or what goes into a
+# release, it is a dry run: it builds and checks everything and publishes
+# nothing.
 # Actions are pinned to commits: this workflow makes what people install.
 name: release
 on:
@@ -9,7 +10,15 @@ on:
     tags: ['v*']
   workflow_dispatch:
   pull_request:
-    paths: [.github/workflows/release.yml, '.github/release-*']
+    paths:
+      - .github/workflows/release.yml
+      - '.github/release-*'
+      # A new dependency has to come with a license that release-licenses allows.
+      - go.mod
+      - overlay/package-lock.json
+      - overlay/vite.config.ts
+      - overlay/bundledList.ts
+      - 'overlay/diagram/**'
 permissions:
   contents: read
 concurrency:
@@ -108,7 +117,7 @@ jobs:
           mkdir "$RUNNER_TEMP/broken" "$RUNNER_TEMP/unpacked"
           tar -C "$RUNNER_TEMP/unpacked" -xzf "$RUNNER_TEMP"/release/cuttle_*_linux_amd64.tar.gz
           install -m 755 "$RUNNER_TEMP/check/bare/cuttle" "$RUNNER_TEMP/unpacked/cuttle"
-          (cd "$RUNNER_TEMP/unpacked" && tar -czf "$RUNNER_TEMP/broken/cuttle_bare_linux_amd64.tar.gz" cuttle cuttle-mcp LICENSE NOTICE)
+          (cd "$RUNNER_TEMP/unpacked" && tar -czf "$RUNNER_TEMP/broken/cuttle_bare_linux_amd64.tar.gz" cuttle cuttle-mcp LICENSE NOTICE THIRD_PARTY_LICENSES)
           (cd "$RUNNER_TEMP/broken" && sha256sum *.tar.gz >SHA256SUMS)
           if bash .github/release-check.sh "$RUNNER_TEMP/broken" amd64 "$RUNNER_TEMP/check/dist.sums" "" >"$RUNNER_TEMP/control.log" 2>&1; then
             cat "$RUNNER_TEMP/control.log"; echo "a cuttle without the overlay passed the check" >&2; exit 1
@@ -130,6 +139,7 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
       - run: bash .github/release-test.sh
+      - run: node --test .github/release-licenses-test.mjs
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |

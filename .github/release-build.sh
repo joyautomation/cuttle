@@ -2,6 +2,8 @@
 # release-build.sh <out dir> [tag]: the files of a release. The overlay and the
 # diagram viewer must have been built (overlay/dist), so that they are inside
 # the cuttle binary. With a tag, the binaries must name it as their version.
+# Every archive gets the same THIRD_PARTY_LICENSES, made from what the builds
+# put into the bundles and the binaries (release-licenses.mjs).
 set -euo pipefail
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 tag=${2:-}
@@ -27,25 +29,32 @@ build() {
   [ -z "$tag" ] || [ "$(go version -m "$4" | awk '$1 == "mod" { print $3 }')" = "$tag" ] ||
     die "$4 doesn't name $tag as its version: $(go version -m "$4" | awk '$1 == "mod" { print $3 }')"
 }
+# cuttle-mcp alone runs on the machine of the person with Claude Desktop.
+mcp_only="darwin_arm64 darwin_amd64 windows_amd64"
+exe() { [ "${1%_*}" = windows ] && echo cuttle-mcp.exe || echo cuttle-mcp; }
+for arch in amd64 arm64; do
+  mkdir "$work/linux_$arch"
+  build linux $arch cuttle "$work/linux_$arch/cuttle"
+  build linux $arch cuttle-mcp "$work/linux_$arch/cuttle-mcp"
+done
+for target in $mcp_only; do
+  mkdir "$work/$target"
+  build "${target%_*}" "${target#*_}" cuttle-mcp "$work/$target/$(exe $target)"
+done
+node .github/release-licenses.mjs "$work/THIRD_PARTY_LICENSES" "$work"/*/cuttle*
+docs="LICENSE NOTICE THIRD_PARTY_LICENSES"
 for arch in amd64 arm64; do
   d="$work/linux_$arch"
-  mkdir "$d"
-  build linux $arch cuttle "$d/cuttle"
-  build linux $arch cuttle-mcp "$d/cuttle-mcp"
-  cp LICENSE NOTICE "$d/"
-  tar -C "$d" --owner=0 --group=0 -czf "$out/cuttle_${name}_linux_$arch.tar.gz" cuttle cuttle-mcp LICENSE NOTICE
+  cp LICENSE NOTICE "$work/THIRD_PARTY_LICENSES" "$d/"
+  tar -C "$d" --owner=0 --group=0 -czf "$out/cuttle_${name}_linux_$arch.tar.gz" cuttle cuttle-mcp $docs
 done
-# cuttle-mcp alone runs on the machine of the person with Claude Desktop.
-for target in darwin_arm64 darwin_amd64 windows_amd64; do
-  os=${target%_*} arch=${target#*_} d="$work/$target" exe=cuttle-mcp
-  [ "$os" != windows ] || exe=cuttle-mcp.exe
-  mkdir "$d"
-  build "$os" "$arch" cuttle-mcp "$d/$exe"
-  cp LICENSE NOTICE "$d/"
-  if [ "$os" = windows ]; then
-    (cd "$d" && zip -q "$out/cuttle-mcp_${name}_$target.zip" "$exe" LICENSE NOTICE)
+for target in $mcp_only; do
+  d="$work/$target"
+  cp LICENSE NOTICE "$work/THIRD_PARTY_LICENSES" "$d/"
+  if [ "${target%_*}" = windows ]; then
+    (cd "$d" && zip -q "$out/cuttle-mcp_${name}_$target.zip" "$(exe $target)" $docs)
   else
-    tar -C "$d" --owner=0 --group=0 -czf "$out/cuttle-mcp_${name}_$target.tar.gz" "$exe" LICENSE NOTICE
+    tar -C "$d" --owner=0 --group=0 -czf "$out/cuttle-mcp_${name}_$target.tar.gz" "$(exe $target)" $docs
   fi
 done
 (cd "$out" && sha256sum -- *.tar.gz *.zip >SHA256SUMS)

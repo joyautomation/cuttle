@@ -20,7 +20,11 @@ archives=("$rel"/cuttle_*_linux_"$arch".tar.gz)
 [ "${#archives[@]}" = 1 ] && [ -f "${archives[0]}" ] || die "no single archive for linux/$arch"
 tar -C "$work" -xzf "${archives[0]}"
 got=$(cd "$work" && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd' ')
-[ "$got" = "LICENSE NOTICE cuttle cuttle-mcp" ] || die "the archive holds: $got"
+[ "$got" = "LICENSE NOTICE THIRD_PARTY_LICENSES cuttle cuttle-mcp" ] || die "the archive holds: $got"
+# One of each kind of thing that it has to hold.
+for entry in "Go " "Go module " "Nautilus " "npm package monaco-editor " "npm package @xyflow/svelte " "heroicons "; do
+  grep -q "^- $entry" "$work/THIRD_PARTY_LICENSES" || die "THIRD_PARTY_LICENSES lists no ${entry% }"
+done
 
 reported=$("$work/cuttle" version)
 [ -z "$version" ] || [ "$reported" = "$version" ] || die "cuttle version says $reported, want $version"
