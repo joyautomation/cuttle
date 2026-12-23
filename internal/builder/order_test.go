@@ -154,10 +154,16 @@ func (e *orderEnv) during(id string, do func()) (bool, error) {
 	return false, nil
 }
 
+// stopped is a gate run for id that do, a click, stops: at once, not when the watcher
+// looks by itself.
 func (e *orderEnv) stopped(id string, do func()) {
 	e.t.Helper()
-	if did, err := e.during(id, do); !did || err != nil {
+	var clicked time.Time
+	if did, err := e.during(id, func() { do(); clicked = time.Now() }); !did || err != nil {
 		e.t.Fatalf("a stopped step: %v %v", did, err)
+	}
+	if d := time.Since(clicked); d > watchEvery/2 {
+		e.t.Errorf("the stop took %v", d)
 	}
 	if e.b.errs[id] != 0 {
 		e.t.Errorf("the stop counts as an error")
@@ -413,23 +419,129 @@ func TestShutdownDuringAStop(t *testing.T) {
 	e.want(x, store.Gating)
 }
 
-// The same stop twice, with nothing done in between, is slow and loud, and fails nobody.
-func TestAStopThatRepeatsIsAnError(t *testing.T) {
+// If pick ever gave what mayGate refuses, the second refusal would be slow and loud,
+// and fail nobody. A step for a revert in between, or a stop of a gate run that had
+// started, is progress.
+func TestARefusalThatRepeatsIsAnError(t *testing.T) {
 	e := orderSetup(t)
-	x := e.get(e.checked(over("x")))
-	rv := &gateStopped{revert: &store.Request{ID: "r", State: store.Queued}}
-	if err := e.b.afterStop(x, rv); err != nil {
+	target := e.onPlant(lift("new"))
+	x := e.checked(over("x"))
+	rv := e.revert(target)
+	// What Step does when pick is wrong.
+	refused := func() error {
+		t.Helper()
+		var stop *gateStopped
+		if err := e.b.resume(e.ctx, e.get(x), false); !errors.As(err, &stop) || stop.running {
+			t.Fatalf("not refused: %v", err)
+		}
+		return e.b.afterStop(e.get(x), stop)
+	}
+	if err := refused(); err != nil {
 		t.Errorf("the first: %v", err)
 	}
-	if err := e.b.afterStop(x, rv); err == nil {
-		t.Error("the second is no error")
+	for range 2 {
+		if refused() == nil {
+			t.Error("a repeat is no error")
+		}
 	}
-	rv.revert.State = store.Approved
-	if err := e.b.afterStop(x, rv); err != nil {
-		t.Errorf("another: %v", err)
+	if err := e.b.afterStop(e.get(x), &gateStopped{revert: &store.Request{ID: rv, State: store.Queued}, running: true}); err != nil {
+		t.Errorf("a stop: %v", err)
 	}
-	if e.b.errs[x.ID] != 0 {
+	if err := refused(); err != nil {
+		t.Errorf("after a stop: %v", err)
+	}
+	// The revert has its step, and is queued once more: the same refusal as before it.
+	e.one()
+	e.want(rv, store.Review)
+	if _, err := e.st.Transition(rv, store.Queued, func(r *store.Request) error { r.NextRound = store.RoundRebase; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := refused(); err != nil {
+		t.Errorf("after a step for the revert: %v", err)
+	}
+	if e.b.errs[x] != 0 {
 		t.Error("it counts")
+	}
+}
+
+// Checks that were stopped for a revert start again behind a pending push of main.
+// "Stop the push" makes the revert the first again: a second stop, and no error.
+func TestASecondStopAfterStopThePush(t *testing.T) {
+	e, fr, ck, target := remoteOrder(t)
+	h := e.inReview(over("h"))
+	rv := e.revert(target)
+	e.one()
+	e.want(rv, store.Review)
+	e.ok(e.approve(h))
+	e.one() // staged
+	e.one() // pushed
+	x := e.checked(over("x"))
+	e.g.held.Store(x, untilStopped)
+	e.stopped(x, func() { e.ok(e.approve(rv)); e.b.Wake() })
+	fr.ci, fr.pushMain = []CIResult{{State: CIPass, Seen: true}}, errors.New("no network")
+	ck.add(11 * time.Second)
+	e.one()
+	e.want(h, store.Applying)
+	e.stopped(x, func() {
+		if _, err := e.b.Stop(e.ctx, h, "ana", api.StopPush); err != nil {
+			t.Error(err)
+		}
+		e.b.Wake()
+	})
+	e.want(x, store.Gating)
+}
+
+// A revert that waits for a restart stops nothing.
+func TestARevertThatIsSkippedStopsNothing(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	x := e.checked(over("x"))
+	rv := e.revert(target)
+	e.b.mu.Lock()
+	e.b.skip[rv] = true
+	e.b.mu.Unlock()
+	e.one()
+	e.want(x, store.Review)
+	e.want(rv, store.Queued)
+}
+
+// A request that moves on while it is checked again keeps what it has then, and
+// doesn't merge, though its checks pass.
+func TestAReCheckOfWhatMovedOnIsDropped(t *testing.T) {
+	for name, move := range map[string]func(e *orderEnv, id string) error{
+		"back to review": func(e *orderEnv, id string) error {
+			_, err := e.st.Transition(id, store.Review, func(x *store.Request) error { x.Decision = nil; return nil })
+			return err
+		},
+		"another commit": func(e *orderEnv, id string) error {
+			_, err := e.st.Update(id, func(x *store.Request) error { x.Latest().Commit = "other"; return nil })
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := orderSetup(t)
+			x := e.inReview(over("x"))
+			e.ok(e.approve(x))
+			e.ws.commitOnMain(map[string]string{"AGENTS.md": "other"})
+			head, _ := e.ws.Head(e.ctx)
+			var moved store.Request
+			e.g.held.Store(x, func(ctx context.Context) ([]store.GateStep, error) {
+				time.Sleep(50 * time.Millisecond) // the watcher has had its first look: only the save can tell
+				if err := move(e, x); err != nil {
+					t.Error(err)
+				}
+				moved = e.get(x)
+				return pass(ctx)
+			})
+			e.b.Step(e.ctx)
+			r := e.get(x)
+			if r.State != moved.State || len(r.Rounds) != 1 || r.Base != moved.Base || lastCommit(r) != lastCommit(moved) {
+				t.Errorf("not as it was moved: %+v", r)
+			}
+			if now, _ := e.ws.Head(e.ctx); now != head {
+				t.Error("it merged")
+			}
+		})
 	}
 }
 
@@ -708,6 +820,10 @@ func TestAPersonEndsItDuringAStep(t *testing.T) {
 	if was := e.get(x); e.b.personEnded(was, wrong) || e.b.personEnded(store.Request{ID: x, State: store.Approved}, errors.New("other")) {
 		t.Error("an error of the loop's own is taken for a person's")
 	}
+	// Moves that no person makes.
+	if q := e.create("q", "lift"); e.b.personEnded(store.Request{ID: q, State: store.Approved}, wrong) || e.b.personEnded(store.Request{ID: x, State: store.Gating}, wrong) {
+		t.Error("any other state is taken for a person's end")
+	}
 }
 
 func TestWaitingTurn(t *testing.T) {
@@ -744,12 +860,14 @@ func TestWaitingTurn(t *testing.T) {
 		{"behind the holder of main", behind, []store.Request{ci}, turnView{}, "", ""},
 		{"a stopped re-check", approved, []store.Request{other}, turnView{first: &other, stopped: "rv"}, api.WaitRevert, "its checks were stopped for the revert rv, and start again from the beginning after it"},
 		{"stopped checks", checking, []store.Request{other}, turnView{first: &other, stopped: "rv"}, api.WaitRevert, "its checks were stopped for the revert rv"},
+		{"stopped, and another revert is first now", checking, []store.Request{other}, turnView{first: &other, stopped: "old"}, api.WaitRevert, "stopped for the revert old, and start again from the beginning after the revert rv"},
 		{"stopped, and the revert is over", checking, nil, turnView{stopped: "rv"}, api.WaitChecks, "start again from the beginning"},
 		{"checks that wait", checking, []store.Request{other}, turnView{first: &other}, api.WaitRevert, "its checks wait for the revert rv"},
 		{"checks that run", checking, nil, turnView{gating: "me"}, "", ""},
-		{"something is left", checking, nil, turnView{left: true}, api.WaitChecks, "restart cuttle serve"},
+		{"something is left", checking, nil, turnView{left: true}, api.WaitChecks, "something of an earlier check hasn't ended yet"},
 		{"a revert, checks", revert, []store.Request{gating}, turnView{first: &revert, gating: "g"}, api.WaitChecks, "stopping the checks of g; this goes first"},
 		{"a revert, a revert's checks", revert, []store.Request{other}, turnView{first: &other, gating: "rv"}, api.WaitChecks, "the checks of the revert rv to end"},
+		{"a revert, checks that stop for another", revert, []store.Request{gating}, turnView{first: &other, gating: "g"}, api.WaitRevert, "waiting for the revert rv, which goes first"},
 		{"a revert, a revert at the remote", revert, []store.Request{pushing}, turnView{first: &pushing}, api.WaitRevert, "waiting for the revert rv"},
 		{"a revert, a round", revert, []store.Request{working}, turnView{first: &revert}, "", ""},
 		{"an approved revert, a round", approvedRevert, []store.Request{working}, turnView{first: &approvedRevert}, "", ""},

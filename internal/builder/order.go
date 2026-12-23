@@ -321,11 +321,16 @@ func (b *Builder) noteStop(was store.Request, s *gateStopped) {
 	}
 }
 
-// afterStop is what a step that ended in a stop returns. The same request stopped
-// twice for the same thing, with nothing done for a revert in between, means that
-// pick gives what mayGate refuses: an error, so that Run waits and says so instead
-// of spinning. It doesn't count toward giving the request up.
+// afterStop is what a step that ended in a stop returns. A gate run that was stopped
+// had been allowed to start, however often that happens. But the same request refused
+// twice for the same thing before its gate started, with nothing done for a revert in
+// between, means that pick gives what mayGate refuses: an error, so that Run waits and
+// says so instead of spinning. It doesn't count toward giving the request up.
 func (b *Builder) afterStop(r store.Request, s *gateStopped) error {
+	if s.running {
+		b.lastStop = ""
+		return nil
+	}
 	key := fmt.Sprint(r.ID, r.State, len(r.Rounds), lastCommit(r), s.why)
 	if s.revert != nil {
 		key += fmt.Sprint(s.revert.ID, s.revert.State)
@@ -333,7 +338,7 @@ func (b *Builder) afterStop(r store.Request, s *gateStopped) error {
 	again := b.lastStop == key
 	b.lastStop = key
 	if again {
-		return fmt.Errorf("%s: its checks were stopped twice, with nothing done in between: %w", r.ID, s)
+		return fmt.Errorf("%s: its checks were refused twice, with nothing done in between: %w", r.ID, s)
 	}
 	return nil
 }
@@ -416,14 +421,18 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 			round = x.ID
 		}
 	}
-	if f := v.first; f != nil && f.ID != r.ID && !(r.RevertOf != "" && v.gating != "") {
+	if f := v.first; f != nil && f.ID != r.ID && !(r.RevertOf != "" && gatingRevert) {
 		push := ""
 		if f.State == store.Applying && holdsMain(*f) {
 			push = ". Its push of main hasn't gone through yet: \"Stop the push\" on its card ends the wait"
 		}
 		switch {
 		case v.stopped != "":
-			return say(api.WaitRevert, "its checks were stopped for the revert "+v.stopped+", and start again from the beginning after it"+push)
+			after := "it"
+			if f.ID != v.stopped { // that one is over, and another came before the checks started again
+				after = "the revert " + f.ID
+			}
+			return say(api.WaitRevert, "its checks were stopped for the revert "+v.stopped+", and start again from the beginning after "+after+push)
 		case r.State == store.Gating:
 			return say(api.WaitRevert, "its checks wait for the revert "+f.ID+", which goes first"+push)
 		}
@@ -431,7 +440,7 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 	}
 	switch {
 	case v.left:
-		return say(api.WaitChecks, "a stopped check hasn't ended yet, so no other checks start. The log of cuttle serve says which. If it doesn't end, restart cuttle serve")
+		return say(api.WaitChecks, "something of an earlier check hasn't ended yet, so no other checks start. The log of cuttle serve says which. If it doesn't end, restart cuttle serve")
 	case v.gating != "" && r.RevertOf != "" && gatingRevert:
 		return say(api.WaitChecks, "waiting for the checks of the revert "+v.gating+" to end")
 	case v.gating != "" && r.RevertOf != "":

@@ -90,7 +90,7 @@ type Builder struct {
 	stopped   map[string]string              // requests whose gate run was stopped, until it starts again: the revert it was for
 	heldBack  map[string]time.Time           // requests that what an earlier gate run left keeps waiting, since when
 	lookAgain time.Time                      // when to ask again whether it is gone, zero for never
-	lastStop  string                         // the last stop of a gate run, "" after a step for a revert (the loop's own)
+	lastStop  string                         // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
 
 	l         leases    // the protocol's in-memory side (lease.go)
 	maps      mapCache  // runner-labels.yaml at the last commit read (labels.go)
