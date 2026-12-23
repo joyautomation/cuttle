@@ -748,3 +748,242 @@ func TestUploadRefusedOnTheWay(t *testing.T) {
 		}
 	}
 }
+
+// untilStopped is an agent that runs until it is stopped, and says when.
+func untilStopped(at *atomic.Int64) *funcAdapter {
+	return &funcAdapter{run: func(ctx context.Context, job adapter.Job, ev chan<- adapter.Event) (adapter.Result, error) {
+		<-ctx.Done()
+		at.Store(time.Now().UnixNano())
+		return adapter.Result{}, ctx.Err()
+	}}
+}
+
+// beats puts something in front of h's server that answers the i-th heartbeat
+// with answer(i), or passes it on for 0.
+func (h *harness) beats(t *testing.T, answer func(i int) int) *atomic.Int32 {
+	t.Helper()
+	oneLease(t, h.srv, map[string]string{"b.st": "b"})
+	n := &atomic.Int32{}
+	h.through(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
+			if st := answer(int(n.Add(1))); st != 0 {
+				http.Error(w, "the proxy's own page", st)
+				return
+			}
+		}
+		h.srv.ServeHTTP(w, r)
+	})
+	return n
+}
+
+// Something in between refuses a few heartbeats, as while a proxy reloads: the
+// agent works on and the round is saved.
+func TestHeartbeatRefusedOnTheWay(t *testing.T) {
+	t.Parallel()
+	for _, st := range []int{302, 401, 403, 404, 413, 507} {
+		var h *harness
+		var n *atomic.Int32
+		h = newHarness(t, &funcAdapter{run: func(ctx context.Context, job adapter.Job, ev chan<- adapter.Event) (adapter.Result, error) {
+			for n.Load() < 5 && ctx.Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
+			return adapter.Result{Final: "ok"}, ctx.Err()
+		}})
+		n = h.beats(t, func(i int) int {
+			if i <= 3 {
+				return st
+			}
+			return 0
+		})
+		h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+			s := runnerapi.StatusWorking
+			if b.Phase == runnerapi.PhaseWaiting {
+				s = runnerapi.StatusEnded
+			}
+			return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: s, Deadline: time.Now().Add(time.Hour)}
+		}
+		if err := h.run(t, func() bool { return h.logged("ended") }); err != nil {
+			t.Fatalf("%d: %v", st, err)
+		}
+		if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 || h.logged(" lost (") {
+			t.Errorf("%d: %d uploads, releases %+v; log:\n%s", st, len(h.srv.uploads), h.srv.releases, h.logs)
+		}
+	}
+}
+
+// Every heartbeat after a good one is refused in between: Cuttle lets the
+// lease lapse then, and the agent is stopped by that time, not at the round's
+// deadline. A refusal is no good heartbeat.
+func TestHeartbeatsRefusedUntilTheLeaseLapses(t *testing.T) {
+	t.Parallel()
+	if d := (Times{}).withDefaults().LeaseTTL; d != runnerapi.LeaseTTL {
+		t.Errorf("a lease is taken to last %v", d)
+	}
+	var stopped, good atomic.Int64
+	h := newHarness(t, untilStopped(&stopped))
+	const ttl = 500 * time.Millisecond
+	h.runner.Times.LeaseTTL = ttl
+	// Tries come 30 and 330 ms after the last good one; the next would come at
+	// 930 ms, but the wait for it is cut at the lapse.
+	h.runner.Times.BackoffLo, h.runner.Times.BackoffHi = 300*time.Millisecond, 10*time.Second
+	h.beats(t, func(i int) int {
+		if i <= 12 { // past one ttl after the take
+			time.Sleep(50 * time.Millisecond)
+			good.Store(time.Now().UnixNano())
+			return 0
+		}
+		return 403
+	})
+	if err := h.run(t, func() bool { return h.logged(" lost (") }); err != nil {
+		t.Fatal(err)
+	}
+	if after := time.Duration(stopped.Load() - good.Load()); after < ttl-100*time.Millisecond || after > ttl+250*time.Millisecond {
+		t.Errorf("the agent stopped %v after the last good heartbeat; the lease lasts %v", after, ttl)
+	}
+	if len(h.srv.uploads) != 0 || !h.logged("refused the heartbeats until the lease lapsed; the last: 403 Forbidden") {
+		t.Errorf("%d uploads; log:\n%s", len(h.srv.uploads), h.logs)
+	}
+}
+
+// Cuttle ended the lease while something in between refused the heartbeats:
+// the first one that gets through stops the agent.
+func TestLeaseEndedBehindRefusedHeartbeats(t *testing.T) {
+	t.Parallel()
+	var stopped atomic.Int64
+	h := newHarness(t, untilStopped(&stopped))
+	n := h.beats(t, func(i int) int {
+		if i <= 3 {
+			return 404
+		}
+		return 0
+	})
+	h.srv.heartbeat = func(runnerapi.HeartbeatBody) (int, any) {
+		return apiErr(runnerapi.CodeLeaseLost, func(e *runnerapi.Error) { e.Reason = runnerapi.ReasonLapsed })
+	}
+	if err := h.run(t, func() bool { return h.logged(" lost (") }); err != nil {
+		t.Fatal(err)
+	}
+	if stopped.Load() == 0 || n.Load() != 4 || len(h.srv.uploads) != 0 {
+		t.Errorf("stopped %v after %d heartbeats, %d uploads", stopped.Load() != 0, n.Load(), len(h.srv.uploads))
+	}
+}
+
+// Cuttle's own refusal of a heartbeat ends the lease at once.
+func TestCuttleRefusesTheHeartbeat(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{runnerapi.CodeUnauthenticated, runnerapi.CodeForbidden} {
+		var stopped atomic.Int64
+		h := newHarness(t, untilStopped(&stopped))
+		n := h.beats(t, func(int) int { return 0 })
+		h.srv.heartbeat = func(runnerapi.HeartbeatBody) (int, any) { return apiErr(code, nil) }
+		if err := h.run(t, func() bool { return h.logged(" lost (") }); err != nil {
+			t.Fatal(err)
+		}
+		if stopped.Load() == 0 || n.Load() != 1 {
+			t.Errorf("%s: stopped %v after %d heartbeats", code, stopped.Load() != 0, n.Load())
+		}
+	}
+}
+
+// A 2xx that says nothing of the lease isn't Cuttle's: it is no good heartbeat.
+func TestHeartbeatAnswerWithoutAStatus(t *testing.T) {
+	t.Parallel()
+	for name, f := range map[string]http.HandlerFunc{
+		"an empty object": func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, struct{}{}) },
+		"another status":  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) },
+		"no content":      func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) },
+		"a page":          func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>sign in") },
+	} {
+		_, err := silentClient(t, time.Second, f).Heartbeat(context.Background(), testLeaseID, runnerapi.HeartbeatBody{Round: 1, Phase: runnerapi.PhaseRunning})
+		if !IsNet(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Round 1's upload arrives and its answer never comes back. Once a heartbeat
+// says that Cuttle has it, the runner stops sending it and goes on to round 2,
+// even when the last try was refused for good.
+func TestUploadSavedAndNotAnswered(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		status   int
+		says     runnerapi.Status // what the heartbeat says of round 1 first
+		lastTry  bool             // the heartbeat says so during the second try
+		wantPuts int32
+	}{
+		"gating":                         {502, runnerapi.StatusGating, false, 1},
+		"the next round":                 {502, runnerapi.StatusNextRound, false, 1},
+		"refused":                        {403, runnerapi.StatusGating, false, 1},
+		"gating while the last try runs": {403, runnerapi.StatusGating, true, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+			oneLease(t, h.srv, map[string]string{"b.st": "b"})
+			// A try comes well after a heartbeat; refusals last one try.
+			h.runner.Times.BackoffLo, h.runner.Times.BackoffHi = 300*time.Millisecond, 300*time.Millisecond
+			h.runner.Times.RefusedFor = 200 * time.Millisecond
+			var puts, told atomic.Int32
+			var saved atomic.Bool
+			h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+				a := runnerapi.HeartbeatAnswer{Round: b.Round, Status: runnerapi.StatusWorking, Deadline: time.Now().Add(time.Hour)}
+				switch {
+				case b.Round == 1 && saved.Load():
+					a.Status = c.says
+					if told.Add(1) > 5 {
+						a.Status = runnerapi.StatusNextRound
+					}
+					if a.Status == runnerapi.StatusNextRound {
+						a.Round = 2
+					}
+				case b.Round == 2 && b.Phase == runnerapi.PhaseWaiting:
+					a.Status = runnerapi.StatusEnded
+				}
+				return 200, a
+			}
+			h.through(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPut || !strings.Contains(r.URL.Path, "/rounds/1/") {
+					h.srv.ServeHTTP(w, r)
+					return
+				}
+				i := puts.Add(1)
+				io.Copy(io.Discard, r.Body)
+				if !c.lastTry || i == 2 {
+					saved.Store(true)
+				}
+				if c.lastTry && i == 2 {
+					for told.Load() < 2 && r.Context().Err() == nil { // the first of them has arrived then
+						time.Sleep(time.Millisecond)
+					}
+				}
+				http.Error(w, "the proxy's own page", c.status)
+			})
+			if err := h.run(t, func() bool { return h.logged("ended") }); err != nil {
+				t.Fatal(err)
+			}
+			h.check(t)
+			if puts.Load() != c.wantPuts || len(h.srv.releases) != 0 {
+				t.Errorf("round 1 sent %d times, want %d; releases %+v", puts.Load(), c.wantPuts, h.srv.releases)
+			}
+			if len(h.srv.uploads) != 1 || h.srv.uploads[0].n != 2 {
+				t.Errorf("round 2's upload: %d of them", len(h.srv.uploads))
+			}
+		})
+	}
+}
+
+// A heartbeat for round 1 that is answered when the runner is in round 2 says
+// nothing of round 2's upload.
+func TestLateAnswerIsOfItsOwnRound(t *testing.T) {
+	l := &lease{round: 2, changed: make(chan struct{})}
+	l.answered(1, &runnerapi.HeartbeatAnswer{Round: 2, Status: runnerapi.StatusNextRound})
+	l.answered(1, &runnerapi.HeartbeatAnswer{Round: 1, Status: runnerapi.StatusGating})
+	l.answered(2, &runnerapi.HeartbeatAnswer{Round: 2, Status: runnerapi.StatusWorking})
+	if !l.has(1) || l.has(2) {
+		t.Errorf("round 1 %v, round 2 %v", l.has(1), l.has(2))
+	}
+	if l.answered(2, &runnerapi.HeartbeatAnswer{Round: 2, Status: runnerapi.StatusGating}); !l.has(2) {
+		t.Error("round 2 isn't there")
+	}
+}

@@ -48,6 +48,7 @@ type lease struct {
 	next     int    // the round a next-round answer named
 	lostWhy  string // the lease_lost reason, or the call that ended it
 	started  bool   // the agent started in the current round
+	saved    int    // the last round whose upload Cuttle has, by a heartbeat
 	changed  chan struct{}
 
 	ctx    context.Context // ends when the lease is lost or the runner stops
@@ -181,10 +182,13 @@ func (l *lease) waitNext(n int) (int, bool) {
 }
 
 // heartbeat keeps the lease until it ends. A network error is retried with
-// backoff; lease_lost ends the lease; any other refusal (a revoked token's
-// 401) ends it too, and the take that follows says why.
+// backoff; lease_lost ends the lease; any other refusal of Cuttle's (a revoked
+// token's 401) ends it too, and the take that follows says why. What something
+// in between refuses is retried as well, but only while Cuttle can still hold
+// the lease: LeaseTTL after the last good heartbeat it has lapsed.
 func (l *lease) heartbeat(every time.Duration) {
 	r := l.r
+	good := time.Now() // when the last good heartbeat was sent; the take counts as one
 	t := time.NewTimer(every)
 	defer t.Stop()
 	back := r.Times.BackoffLo
@@ -196,21 +200,15 @@ func (l *lease) heartbeat(every time.Duration) {
 		case <-l.poke:
 		}
 		round, phase, _, _, _, _ := l.get()
+		sent := time.Now()
+		var a *APIError
 		ans, err := r.Client.Heartbeat(l.ctx, l.id, runnerapi.HeartbeatBody{Round: round, Phase: phase, Budget: r.budgetStatus()})
 		switch {
 		case l.ctx.Err() != nil:
 			return
 		case err == nil:
-			back = r.Times.BackoffLo
-			l.set(func() {
-				if !ans.Deadline.IsZero() {
-					l.deadline = ans.Deadline
-				}
-				l.status = ans.Status
-				if ans.Status == runnerapi.StatusNextRound {
-					l.next = ans.Round
-				}
-			})
+			back, good = r.Times.BackoffLo, sent
+			l.answered(round, ans)
 			if ans.Status == runnerapi.StatusEnded && phase != runnerapi.PhaseWaiting {
 				// The round ended without a tree (a refused upload, or the
 				// request left working): stop what runs.
@@ -219,10 +217,18 @@ func (l *lease) heartbeat(every time.Duration) {
 			}
 			t.Reset(every)
 		case IsCode(err, runnerapi.CodeLeaseLost):
-			var a *APIError
 			errors.As(err, &a)
 			l.lose(a.Reason)
 			return
+		case errors.As(err, &a) && a.foreign():
+			left := r.Times.LeaseTTL - time.Since(good)
+			if left <= 0 {
+				l.lose(fmt.Sprintf("something between this machine and Cuttle refused the heartbeats until the lease lapsed; the last: %s", a.Message))
+				return
+			}
+			r.logf("runner: heartbeat: something between this machine and Cuttle refused it: %s; retrying", a.Message)
+			t.Reset(min(back, left))
+			back = min(back*2, r.Times.BackoffHi)
 		case IsNet(err) || IsCode(err, runnerapi.CodeInternal) || IsCode(err, runnerapi.CodeStaleRound):
 			r.logf("runner: heartbeat: %v; retrying", err)
 			t.Reset(back)
@@ -233,6 +239,32 @@ func (l *lease) heartbeat(every time.Duration) {
 			return
 		}
 	}
+}
+
+// answered takes in the answer to a heartbeat for round.
+func (l *lease) answered(round int, ans *runnerapi.HeartbeatAnswer) {
+	l.set(func() {
+		if !ans.Deadline.IsZero() {
+			l.deadline = ans.Deadline
+		}
+		l.status = ans.Status
+		switch ans.Status {
+		case runnerapi.StatusNextRound:
+			l.next = ans.Round
+			l.saved = max(l.saved, round)
+		case runnerapi.StatusGating:
+			// Of the round asked about: the answer may come when the runner
+			// is in the next one already.
+			l.saved = max(l.saved, round)
+		}
+	})
+}
+
+// has reports whether a heartbeat said that Cuttle has round n's upload.
+func (l *lease) has(n int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.saved >= n
 }
 
 // release gives the lease back, best effort.
@@ -423,13 +455,19 @@ func (l *lease) runRound(n int, dir string) error {
 // upload sends round n's archive until Cuttle has it or refuses it. What
 // something in between refuses may pass, so that is tried again too, for
 // RefusedFor on end; only a 413 won't change for the same bytes. refused is
-// that refusal, when it was the last answer.
+// that refusal, when it was the last answer. An upload can arrive and its
+// answer not come back: once a heartbeat says that Cuttle has it, it is done.
 func (l *lease) upload(ctx context.Context, n int, archive string) (err error, refused *APIError) {
 	var since time.Time // the first refusal of those on end
 	err = l.retry(ctx, "upload", func() error {
+		if l.has(n) {
+			return nil
+		}
 		err := l.r.Client.Upload(ctx, l.id, n, archive, true)
 		var a *APIError
 		switch {
+		case err != nil && l.has(n):
+			return nil
 		case err != nil && ctx.Err() != nil:
 			return err // cut short: it says nothing new
 		case !errors.As(err, &a) || !a.foreign():
@@ -448,8 +486,8 @@ func (l *lease) upload(ctx context.Context, n int, archive string) (err error, r
 }
 
 // refusedOnTheWay ends a round whose upload something between here and
-// Cuttle keeps refusing. Its work is lost, and the next round's would be too, after
-// the agent was paid for it: the runner gives the round back and stops.
+// Cuttle keeps refusing. Its work is lost, and the next round's would be too,
+// after the agent was paid for it: the runner gives the round back and stops.
 func (l *lease) refusedOnTheWay(n int, archive string, a *APIError) error {
 	why := fmt.Sprintf("something between this machine and Cuttle refused the upload (%s), not Cuttle itself", a.Message)
 	if a.Status == http.StatusRequestEntityTooLarge {
