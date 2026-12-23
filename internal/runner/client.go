@@ -352,6 +352,10 @@ func (c *Client) Heartbeat(ctx context.Context, lease string, body runnerapi.Hea
 		}
 		return nil, err
 	}
+	if !r.Status.Valid() {
+		// A proxy's own 200, say: it kept no lease.
+		return nil, &NetError{Err: errors.New("the heartbeat's answer holds no status")}
+	}
 	r.Deadline = c.clock.local(r.Deadline, a.date, a.at)
 	return &r, nil
 }

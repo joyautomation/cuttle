@@ -28,6 +28,7 @@ type Times struct {
 	BackoffHi   time.Duration // the longest wait between retries; default runnerapi.RetryMax
 	EventsEvery time.Duration // how often events are sent; default 1 s
 	RefusedFor  time.Duration // how long an upload that a proxy refuses is tried again; default refusedFor
+	LeaseTTL    time.Duration // how long a lease outlasts its last good heartbeat; default runnerapi.LeaseTTL
 	WaitS       int           // the take's long poll; default runnerapi.WaitDefault
 }
 
@@ -43,6 +44,9 @@ func (t Times) withDefaults() Times {
 	}
 	if t.RefusedFor == 0 {
 		t.RefusedFor = refusedFor
+	}
+	if t.LeaseTTL == 0 {
+		t.LeaseTTL = runnerapi.LeaseTTL
 	}
 	if t.WaitS == 0 {
 		t.WaitS = runnerapi.WaitDefault
