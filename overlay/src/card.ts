@@ -121,7 +121,8 @@ export function runnerText(d: Detail): string | undefined {
 		if (r?.ended_at) return `${clean(d.lease.runner)} finished round ${d.lease.round}; ingesting.`;
 		return `${clean(d.lease.runner)} is working on round ${d.lease.round}.`;
 	}
-	if (d.state !== 'queued' || d.revert_of) return undefined;
+	if (d.state === 'approved' || (d.state === 'queued' && d.revert_of)) return d.waiting && sentence(d.waiting.text);
+	if (d.state !== 'queued') return undefined;
 	let lost = '';
 	if (d.last_cut) {
 		const c = d.last_cut;

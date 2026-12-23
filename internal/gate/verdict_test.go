@@ -504,6 +504,24 @@ func TestVerdictOnALongList(t *testing.T) {
 // The pinned naut and the pinned browser on two small units, and on naut's own lift-station, which has
 // one page in 3D: that one is on the notice. With an error in another page it
 // fails.
+// drawnUnit is lift-station without an app of its own, but with a drawing and a plant
+// model: naut makes the pages, two of them with a variable part that no folder of the
+// unit has.
+func drawnUnit(t *testing.T, examples, dir string) {
+	t.Helper()
+	if out, err := exec.Command("cp", "-r", filepath.Join(examples, "lift-station"), dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	os.RemoveAll(filepath.Join(dir, "hmi", "src", "routes")) // the drawing uses what is beside it
+	os.Remove(filepath.Join(dir, "lift-station.scene.json")) // and this what was in the app
+	m := filepath.Join(dir, "nautilus.yaml")
+	b, err := os.ReadFile(m)
+	if err != nil || !strings.Contains(string(b), "\n  hmi: hmi/build\n") {
+		t.Fatalf("%v: %s", err, b)
+	}
+	os.WriteFile(m, []byte(strings.Replace(string(b), "\n  hmi: hmi/build\n", "\n", 1)), 0o644)
+}
+
 func TestRealNautVerdictWithChrome(t *testing.T) {
 	naut, examples := realNaut(t)
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
@@ -560,22 +578,10 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 			}
 		})
 	}
-	// Without an app of its own, but with a drawing and a plant model: naut makes the
-	// pages, two of them with a variable part that no folder of the unit has.
 	t.Run("naut's own app", func(t *testing.T) {
 		t.Parallel()
 		dir := filepath.Join(root, "drawn")
-		if out, err := exec.Command("cp", "-r", filepath.Join(examples, "lift-station"), dir).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-		os.RemoveAll(filepath.Join(dir, "hmi", "src", "routes")) // the drawing uses what is beside it
-		os.Remove(filepath.Join(dir, "lift-station.scene.json")) // and this what was in the app
-		m := filepath.Join(dir, "nautilus.yaml")
-		b, err := os.ReadFile(m)
-		if err != nil || !strings.Contains(string(b), "\n  hmi: hmi/build\n") {
-			t.Fatalf("%v: %s", err, b)
-		}
-		os.WriteFile(m, []byte(strings.Replace(string(b), "\n  hmi: hmi/build\n", "\n", 1)), 0o644)
+		drawnUnit(t, examples, dir)
 		v := judge(t, dir)
 		if v.is != renderPasses || v.opened != otherOpened || !strings.Contains(text(v), `"/assets/[id]" (its address has a variable part`) || !strings.Contains(text(v), `"/areas/[id]" (`) {
 			t.Errorf("%+v", v)

@@ -9,7 +9,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
-// Who may open screens, and when. Nothing here is called for a unit yet.
+// Who may open screens, and when. open.go has the units.
 
 const (
 	// requestTime is how long the browser may work for one request.

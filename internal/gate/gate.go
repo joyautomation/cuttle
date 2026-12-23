@@ -40,7 +40,8 @@ const (
 //
 // Per touched unit: naut check, then (if it passed) naut test, then (if the
 // test passed and the unit has an operator screen) naut hmi build. A change
-// to system.yaml runs all of these on every assigned unit. Then cuttle check
+// to system.yaml runs all of these on every assigned unit. Then the screens of
+// the units that passed are opened in the browser (open.go). Then cuttle check
 // on the whole system, in this process. An empty change gets one passing step
 // with an info line saying nothing was checked.
 type Gate struct {
@@ -54,9 +55,11 @@ type Gate struct {
 	Scratch string
 	// Timeout is per unit, default DefaultTimeout.
 	Timeout time.Duration
-	// Browser is what the gate can open screens in; nil: nothing. Only
-	// CheckBrowser uses it: no unit's screens are opened yet.
+	// Browser is what the gate can open screens in; nil: nothing.
 	Browser *Browser
+	// Logf gets what a card doesn't say: why no screens could be opened, with
+	// the paths of this machine. May be nil.
+	Logf func(format string, a ...any)
 }
 
 var _ builder.Gate = (*Gate)(nil)
@@ -116,6 +119,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 	var steps []store.GateStep
 	checked := map[string]bool{} // units naut check actually ran on
 	browser := &probe{}
+	var toOpen []firstRun
 	var assigned map[string]bool
 	if len(spec.Changed) > 0 || len(spec.Units) > 0 {
 		assigned, _ = assignedUnits(spec.Dir) // an error leaves nil: every removed unit stays unchecked
@@ -158,12 +162,13 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/unit-not-a-directory", Message: "units/" + u + " is not a plain directory"}}})
 			continue
 		}
-		step, prebuilt, err := g.check(ctx, u, udir, browser)
+		step, said, err := g.check(ctx, u, udir, browser)
 		if err != nil {
 			return nil, err
 		}
 		checked[u] = true
 		steps = append(steps, step)
+		at := len(steps) - 1
 		if !step.OK {
 			continue // test and hmi build on a unit that does not check say nothing new
 		}
@@ -172,18 +177,32 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 			return nil, err
 		}
 		steps = append(steps, ts)
-		if hasHMI(udir) && !prebuilt { // naut hmi build refuses a screen built elsewhere
+		if hasHMI(udir) && !said.prebuilt() { // naut hmi build refuses a screen built elsewhere
 			if !ts.OK {
 				steps = append(steps, store.GateStep{Unit: u, Step: store.StepHMIBuild, OK: false, ReqIDs: []string{},
 					Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/skipped", Message: "naut hmi build was skipped because naut test failed"}}})
 				continue
 			}
-			hs, err := g.hmiStep(ctx, u, udir)
+			hs, built, err := g.hmiStep(ctx, u, udir)
 			if err != nil {
 				return nil, err
 			}
 			steps = append(steps, hs)
+			if hs.OK && said.render == "no-browser" && g.Browser != nil {
+				toOpen = append(toOpen, firstRun{unit: u, udir: udir, check: at, left: said.left, built: built})
+			}
 		}
+	}
+	opened, err := g.openAll(ctx, spec, toOpen)
+	if err != nil {
+		return nil, err
+	}
+	for i, f := range toOpen {
+		// The check said that nobody looked at the screens. The unit's step for
+		// them says now what became of that, so the card has it once.
+		c := &steps[f.check]
+		c.Diagnostics = slices.DeleteFunc(c.Diagnostics, func(d store.Diagnostic) bool { return d.ID == ScreensNotChecked })
+		steps = append(steps, opened[i])
 	}
 	// A suite file the change deletes or renames away fails, whatever else
 	// the change touches: a removed unit's suites included. Removing a unit
@@ -284,6 +303,13 @@ type outcome struct {
 	detail string // "; stderr: ..." or ""
 }
 
+func (g *Gate) timeout() time.Duration {
+	if g.Timeout == 0 {
+		return DefaultTimeout
+	}
+	return g.Timeout
+}
+
 // exec runs `naut <args>` on one unit in the gate sandbox. A returned step
 // (non-nil) is a failing verdict already (timeout, output too large); a
 // non-nil error is a fault.
@@ -318,10 +344,7 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 	}
 	var out, errb limited
 	out.max, errb.max = maxOutput, 64<<10
-	timeout := g.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
+	timeout := g.timeout()
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	spec.Stdout, spec.Stderr = &out, &errb
@@ -362,21 +385,32 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 	return o, nil, nil
 }
 
-// check runs naut check on one unit. prebuilt says that the unit's screen was
-// built elsewhere, so there is nothing of it for naut to build.
-func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (step store.GateStep, prebuilt bool, err error) {
+// checkSaid is what a check without errors said about the unit's screens.
+type checkSaid struct {
+	render string    // naut's word
+	left   []skipped // as naut gave it
+}
+
+// prebuilt says that the unit's screen was built elsewhere, so there is nothing
+// of it for naut to build.
+func (s checkSaid) prebuilt() bool {
+	return slices.ContainsFunc(s.left, func(x skipped) bool { return x.Reason == "prebuilt" })
+}
+
+// check runs naut check on one unit.
+func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (step store.GateStep, said checkSaid, err error) {
 	step = store.GateStep{Unit: unit, Step: store.StepCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
-	fail := func(id, msg string) (store.GateStep, bool, error) {
+	fail := func(id, msg string) (store.GateStep, checkSaid, error) {
 		step.OK = false
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: id, Message: msg})
-		return step, false, nil
+		return step, said, nil
 	}
 	o, bad, err := g.exec(ctx, unit, udir, store.StepCheck, checkArgs...)
 	if err != nil {
-		return step, false, err
+		return step, said, err
 	}
 	if bad != nil {
-		return *bad, false, nil
+		return *bad, said, nil
 	}
 	detail := o.detail
 	var res checkOut
@@ -411,7 +445,7 @@ func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (st
 	if !hasErr { // with errors the step fails as it is, and naut may have stopped before the screens
 		notice, problem, err := g.screens(ctx, udir, &res, browser)
 		if err != nil {
-			return step, false, err
+			return step, said, err
 		}
 		if problem != "" {
 			hasErr = true
@@ -436,8 +470,11 @@ func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (st
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
 			Message: fmt.Sprintf("naut check did not pass cleanly (exit %d, ok and complete as reported)%s", o.code, detail)})
 	}
-	prebuilt = slices.ContainsFunc(res.RenderSkipped, func(x skipped) bool { return x.Reason == "prebuilt" })
-	return step, prebuilt, nil
+	said.left = res.RenderSkipped
+	if res.Render != nil {
+		said.render = *res.Render
+	}
+	return step, said, nil
 }
 
 // clip drops control characters and caps the length.

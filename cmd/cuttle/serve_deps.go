@@ -245,10 +245,11 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 	if err != nil {
 		return nil, err
 	}
+	g := &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser}
 	b := &builder.Builder{
 		Store: d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst,
 		State: state, Attachments: att,
-		Gate:        &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser},
+		Gate:        g,
 		NautVersion: o.NautVersion, Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,
 		Remote: o.Remote, RemoteTimes: o.RemoteTimes,
 		ContextBuilder: &contextb.Builder{Live: func(ctx context.Context, unit string) (map[string]any, error) {
@@ -260,6 +261,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 	if err != nil {
 		return nil, err
 	}
+	g.Logf = svc.Logf
 	dm := &diagram.Modeler{Naut: o.Naut, Version: o.NautVersion, Runner: d.Runner, WS: d.Repo,
 		Scratch: filepath.Join(state, "diagram"), KeyShaped: builder.KeyShapedString,
 		Logf: func(f string, a ...any) { svc.Logf(f, a...) }}

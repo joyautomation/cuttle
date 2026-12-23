@@ -277,25 +277,25 @@ func findMimic(udir string) string {
 
 // hmiStep runs naut hmi build (no npm, no network: it builds in process).
 // It has no JSON form yet: exit status decides, and the lines it prints are
-// the diagnostics.
-func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (store.GateStep, error) {
-	step := store.GateStep{Unit: unit, Step: store.StepHMIBuild, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+// the diagnostics. built is all that it printed on stdout, unread.
+func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (step store.GateStep, built string, err error) {
+	step = store.GateStep{Unit: unit, Step: store.StepHMIBuild, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	o, bad, err := g.exec(ctx, unit, udir, store.StepHMIBuild, "hmi", "build", ".")
 	if err != nil {
-		return step, err
+		return step, "", err
 	}
 	if bad != nil {
-		return *bad, nil
+		return *bad, "", nil
 	}
 	lines := strings.Split(strings.TrimSpace(o.out+"\n"+o.stderr), "\n")
-	built := false
+	done := false
 	for _, l := range lines {
 		l = strings.TrimSpace(clip(l, 500))
 		if l == "" {
 			continue
 		}
 		if strings.HasPrefix(l, "built ") {
-			built = true
+			done = true
 		}
 		sev := store.SevInfo
 		switch {
@@ -308,12 +308,12 @@ func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (store.GateStep, 
 			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: sev, ID: "naut/hmi-build", Message: l})
 		}
 	}
-	step.OK = o.code == 0 && built
+	step.OK = o.code == 0 && done
 	if !step.OK && !hasErrorDiag(step.Diagnostics) {
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
 			Message: fmt.Sprintf("naut hmi build did not report a build (exit %d)%s", o.code, o.detail)})
 	}
-	return step, nil
+	return step, o.out, nil
 }
 
 // systemStep runs cuttle check (internal/system) on the export.

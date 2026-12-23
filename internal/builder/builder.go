@@ -1273,7 +1273,8 @@ func (b *Builder) runGate(ctx context.Context, r store.Request) (gateRun, error)
 		return gateRun{}, err
 	}
 	g := gateRun{twin: contract.TwinSpec{RequestID: r.ID, Commit: l.Commit, ExportDir: dir, Units: units}}
-	g.steps, err = b.Gate.Run(ctx, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed})
+	g.steps, err = b.Gate.Run(ctx, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed,
+		Revert: r.RevertOf != ""}) // only /revert sets that, and a rebase of the request keeps it
 	if err != nil {
 		// The gate couldn't run: a fault, not a verdict. It is a step
 		// error (backoff, retry, give up after MaxErrors), never a failing

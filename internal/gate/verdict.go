@@ -15,7 +15,7 @@ import (
 )
 
 // What the gate makes of a render: a second naut check of a unit, with the
-// browser, after one without it has passed. Nothing uses it yet.
+// browser, after one without it has passed (open.go).
 //
 // The unit's own pages run beside naut there, so everything that comes out of a
 // render may be the unit's own words, whatever it says. That is why this can

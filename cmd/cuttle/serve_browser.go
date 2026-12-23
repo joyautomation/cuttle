@@ -169,7 +169,8 @@ func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) (first, err error
 
 const (
 	installBrowser = "cuttle gate-browser install"
-	thenRestart    = ", and restart cuttle serve."
+	thenRestart    = ", and restart cuttle serve." // only for a new Cuttle or naut
+	thenLook       = ". No restart is needed: the gate looks again before it opens screens, 10 minutes after its last look at the earliest."
 )
 
 // line is one line without control characters: naut, Chrome and the names of
@@ -197,13 +198,13 @@ func (b *gateBrowser) verdict(err error) string {
 		if d := b.pin.Days(b.now()); d >= gatebrowser.WarnDays {
 			return "WARNING: the gate's browser works, but it is " + getsOld(d)
 		}
-		return "the gate's browser works (" + name + ")."
+		return "the gate's browser works (" + name + "). The screens of a unit that a request changes are opened in it."
 	}
 	if errors.Is(err, gatebrowser.ErrNotInstalled) {
 		if errors.Is(old, gatebrowser.ErrTooOld) {
 			return "the gate has no browser, and the one that this Cuttle installs is too old by now. To give it one, update Cuttle, run `" + installBrowser + "`" + thenRestart
 		}
-		return "the gate has no browser: " + name + " is not installed. To install it, run `" + installBrowser + "`" + thenRestart
+		return "the gate has no browser: " + name + " is not installed. To install it, run `" + installBrowser + "`" + thenLook
 	}
 	why, do := oneLine(err.Error()), ""
 	var open *sandbox.OthersCanWriteError
@@ -220,25 +221,25 @@ func (b *gateBrowser) verdict(err error) string {
 	case errors.Is(err, gatebrowser.ErrTooOld):
 		do = "update Cuttle, run `" + installBrowser + "`" + thenRestart
 	case errors.Is(err, gatebrowser.ErrClock):
-		do = "set the clock" + thenRestart
+		do = "set the clock" + thenLook
 	case errors.As(err, &libs):
-		do = "install them" + debianPackages(libs.Libs) + thenRestart
+		do = "install them" + debianPackages(libs.Libs) + thenLook
 	case errors.Is(err, sandbox.ErrNoNested):
 		if do = sandbox.NestedSetup(); do != "" {
-			do += thenRestart
+			do += thenLook
 		} else {
 			do = "ask whoever runs this machine: something on it, or the container that Cuttle is in, forbids them."
 		}
 	case errors.Is(err, gate.ErrOldNaut):
 		do = "install a naut, " + gate.NeedsNaut + thenRestart
 	case errors.Is(err, sandbox.ErrLauncher):
-		do = "run `" + installBrowser + "` again" + thenRestart
+		do = "run `" + installBrowser + "` again" + thenLook
 	case errors.As(err, &open) && above(open.Paths[0]):
 		// The command isn't put on one line like the rest: that would change a
 		// path with two spaces in it.
 		why = "others can write to " + strings.Join(open.Paths, " and ")
 		if do = open.Command(); do != "" {
-			do = "run `" + do + "`" + thenRestart
+			do = "run `" + do + "`" + thenLook
 		} else {
 			do = "take that away with chmod go-w. There is no command here, because the name has characters in it that can't be shown."
 		}
@@ -248,13 +249,13 @@ func (b *gateBrowser) verdict(err error) string {
 		if n := len(open.Paths) - 3; n > 0 {
 			why += fmt.Sprintf(" and %d more", n)
 		}
-		do = "run `" + installBrowser + "`, which puts a new one there" + thenRestart
+		do = "run `" + installBrowser + "`, which puts a new one there" + thenLook
 	case errors.As(err, &owner) && above(owner.Path):
 		do = "find out why. Everything from the home folder down to " + filepath.Dir(b.dir) + " must belong to the user that runs Cuttle, or to root."
 	case errors.Is(err, errRender{}):
-		do = "restart cuttle serve to try again. If this line comes back, report it: it is a fault in Cuttle or in this machine."
+		do = "nothing now, the gate tries again by itself. If requests still say tomorrow that no screens were opened, report it: it is a fault in Cuttle or in this machine."
 	default:
-		do = "run `" + installBrowser + "`, which puts a new one there" + thenRestart
+		do = "run `" + installBrowser + "`, which puts a new one there" + thenLook
 	}
 	return "WARNING: the gate's browser doesn't work: " + why + ". What to do: " + do
 }

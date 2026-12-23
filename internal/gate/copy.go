@@ -28,7 +28,11 @@ const (
 // unitCopy is a folder that copyUnit made: nothing else of Scratch is opened.
 type unitCopy struct{ dir string }
 
-func (c unitCopy) remove() { removeAll(c.dir) }
+func (c unitCopy) remove() {
+	if c.dir != "" {
+		removeAll(c.dir)
+	}
+}
 
 // cantCopy is what is wrong with the unit itself, in words for a card. Any other
 // error of a copy is this machine's or ctx's, and may name its folders.
