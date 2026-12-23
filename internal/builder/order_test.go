@@ -469,19 +469,20 @@ func TestARefusalThatRepeatsIsAnError(t *testing.T) {
 func TestASecondStopAfterStopThePush(t *testing.T) {
 	e, fr, ck, target := remoteOrder(t)
 	h := e.inReview(over("h"))
-	rv := e.revert(target)
-	e.one()
-	e.want(rv, store.Review)
 	e.ok(e.approve(h))
 	e.one() // staged
 	e.one() // pushed
 	x := e.checked(over("x"))
 	e.g.held.Store(x, untilStopped)
-	e.stopped(x, func() { e.ok(e.approve(rv)); e.b.Wake() })
+	var rv string
+	e.stopped(x, func() { rv = e.revert(target) })
+	e.one()
+	e.want(rv, store.Review)
 	fr.ci, fr.pushMain = []CIResult{{State: CIPass, Seen: true}}, errors.New("no network")
 	ck.add(11 * time.Second)
 	e.one()
 	e.want(h, store.Applying)
+	e.ok(e.approve(rv)) // waits for the push
 	e.stopped(x, func() {
 		if _, err := e.b.Stop(e.ctx, h, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
 			t.Error(err)
@@ -756,37 +757,37 @@ func TestARevertAtTheRemote(t *testing.T) {
 	e.want(x, store.Review)
 }
 
-// An approved revert behind a request that waits for CI stops other checks too, and
-// that request's CI is still read. Behind a pending push of main it doesn't.
+// An approved revert behind a request that waits for CI stops other checks too, and goes
+// past that request. Behind a pending push of main it does neither.
 func TestARevertBehindTheHolderOfMain(t *testing.T) {
-	e, fr, ck, target := remoteOrder(t)
-	h := e.inReview(over("h"))
-	rv := e.revert(target)
-	e.one()
-	e.want(rv, store.Review)
-	e.ok(e.approve(h))
-	e.one() // staged
-	e.one() // pushed
-	x := e.checked(over("x"))
-	e.g.held.Store(x, untilStopped)
-	e.stopped(x, func() { e.ok(e.approve(rv)); e.b.Wake() })
-	if did, err := e.b.Step(e.ctx); did || err != nil {
-		t.Errorf("between two reads: %v %v", did, err)
+	for _, pushing := range []bool{false, true} {
+		e, fr, ck, target := remoteOrder(t)
+		h := e.inReview(over("h"))
+		rv := e.revert(target)
+		e.one()
+		e.want(rv, store.Review)
+		e.ok(e.approve(h))
+		e.one() // staged
+		e.one() // pushed
+		x := e.checked(over("x"))
+		if !pushing {
+			e.g.held.Store(x, untilStopped)
+			e.stopped(x, func() { e.ok(e.approve(rv)); e.b.Wake() })
+			e.one()
+			if a, b := e.get(h), e.get(rv); a.State != store.Approved || holdsMain(a) || !holdsMain(b) {
+				t.Errorf("h %+v, the revert %+v", a.Remote, b.Remote)
+			}
+			continue
+		}
+		fr.ci, fr.pushMain = []CIResult{{State: CIPass, Seen: true}}, errors.New("no network")
+		ck.add(11 * time.Second)
+		e.one()
+		e.want(h, store.Applying)
+		e.ok(e.approve(rv))
+		e.one()
+		e.want(x, store.Review)
+		e.want(rv, store.Approved)
 	}
-	reads := fr.count("ci")
-	ck.add(11 * time.Second)
-	e.one()
-	if fr.count("ci") != reads+1 {
-		t.Error("CI isn't read")
-	}
-	fr.ci, fr.pushMain = []CIResult{{State: CIPass, Seen: true}}, errors.New("no network")
-	ck.add(11 * time.Second)
-	e.one()
-	e.want(h, store.Applying)
-	e.g.held.Delete(x)
-	e.one()
-	e.want(x, store.Review)
-	e.want(rv, store.Approved)
 }
 
 // pushHook calls do inside a push of a branch.
@@ -871,7 +872,9 @@ func TestWaitingTurn(t *testing.T) {
 		{"a revert, a revert at the remote", revert, []store.Request{pushing}, turnView{first: &pushing}, api.WaitRevert, "waiting for the revert rv"},
 		{"a revert, a round", revert, []store.Request{working}, turnView{first: &revert}, "", ""},
 		{"an approved revert, a round", approvedRevert, []store.Request{working}, turnView{first: &approvedRevert}, "", ""},
-		{"an approved revert behind CI", approvedRevert, []store.Request{ci}, turnView{first: &approvedRevert}, "", ""},
+		{"an approved revert behind CI", approvedRevert, []store.Request{ci}, turnView{first: &approvedRevert}, api.WaitRevert, "ending the wait for CI of h; this goes first"},
+		{"an approved revert behind CI, and another is first", approvedRevert, []store.Request{ci}, turnView{first: &other}, "", ""},
+		{"an approved revert behind a push", approvedRevert, []store.Request{{ID: "h", State: store.Applying, Remote: ci.Remote}}, turnView{}, "", ""},
 		{"on its way through a remote", out, []store.Request{gating}, turnView{gating: "g"}, "", ""},
 		{"a request for an agent", store.Request{ID: "me", State: store.Queued}, []store.Request{gating}, turnView{gating: "g"}, "", ""},
 		{"in review", store.Request{ID: "me", State: store.Review}, []store.Request{gating}, turnView{gating: "g"}, "", ""},

@@ -17,9 +17,9 @@ import (
 
 // revertFirst is the revert that is under way or next, nil when there is none: one
 // on its way to the plant, then one half done, then the oldest that is queued. One
-// that waits for the remote (its CI, its push of main, or the CI of the request in
-// front of it) counts too: a gate run started meanwhile would hold up the read of
-// the answer. An approved one behind a merged request whose push of main is pending
+// that waits for the remote (its CI, its push of main) counts too: a gate run started
+// meanwhile would hold up the read of the answer. An approved one goes past a request
+// that waits for CI (goesPast), but one behind a merged request whose push of main is pending
 // doesn't: that wait has no limit, and checks go on during it.
 func (b *Builder) revertFirst(all []store.Request) *store.Request {
 	pushing := false // a merged request still holds main
@@ -59,8 +59,14 @@ func (b *Builder) revertFirst(all []store.Request) *store.Request {
 	return first
 }
 
-// older is the order in which requests of one kind take their turn.
+// older is the order in which requests of one kind take their turn. Approvals go by
+// when they were given: a read of CI and a note on the card are changes too, and one
+// that was put back for a revert keeps its turn.
 func older(a, b store.Request) bool {
+	if a.State == store.Approved && b.State == store.Approved && a.Decision != nil && b.Decision != nil &&
+		!a.Decision.At.Equal(b.Decision.At) {
+		return a.Decision.At.Before(b.Decision.At)
+	}
 	if !a.UpdatedAt.Equal(b.UpdatedAt) {
 		return a.UpdatedAt.Before(b.UpdatedAt)
 	}
@@ -409,10 +415,12 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 		}
 		return nil // the card says that its checks run
 	}
-	var round string
+	var round, front string
 	gatingRevert := false
 	for _, x := range all {
 		switch {
+		case x.State == store.Approved && holdsMain(x) && r.State == store.Approved && v.first != nil && v.first.ID == r.ID && x.ID != r.ID:
+			front = x.ID // makeWay's next
 		case x.ID != r.ID && holdsMain(x) && x.RevertOf == "" && r.State == store.Approved:
 			return nil // the card says which one it waits for (noteWaiting)
 		case x.ID == v.gating:
@@ -436,9 +444,15 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 		case r.State == store.Gating:
 			return say(api.WaitRevert, "its checks wait for the revert "+f.ID+", which goes first"+push)
 		}
-		return say(api.WaitRevert, "waiting for the revert "+f.ID+", which goes first"+push)
+		again := ""
+		if wasPutBack(r) {
+			again = "; its CI starts again after it"
+		}
+		return say(api.WaitRevert, "waiting for the revert "+f.ID+", which goes first"+again+push)
 	}
 	switch {
+	case front != "":
+		return say(api.WaitRevert, "ending the wait for CI of "+front+"; this goes first")
 	case v.left:
 		return say(api.WaitChecks, "something of an earlier check hasn't ended yet, so no other checks start. The log of cuttle serve says which. If it doesn't end, restart cuttle serve")
 	case v.gating != "" && r.RevertOf != "" && gatingRevert:

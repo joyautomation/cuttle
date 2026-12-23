@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
 )
@@ -327,6 +329,7 @@ func TestRefusalSorting(t *testing.T) {
 		"fatal: Authentication failed for 'https://github.com/acme/plant.git/'",
 		" ! [remote rejected] sha -> main (protected branch hook declined)",
 		"! [rejected] sha -> main (non-fast-forward)",
+		"remote: error: cannot lock ref 'refs/heads/cuttle/r-1': 'refs/heads/cuttle' exists; cannot create 'refs/heads/cuttle/r-1'\n!\tsha:refs/heads/cuttle/r-1\t[remote rejected] (failed to update ref)",
 		"fatal: repository 'https://github.com/x/y/' not found\nThe requested URL returned error: 404",
 	} {
 		if _, ok := refusal(&gitErr{text: s}).(*builder.RefusedError); !ok {
@@ -337,11 +340,57 @@ func TestRefusalSorting(t *testing.T) {
 		"fatal: unable to access 'https://github.com/': Could not resolve host: github.com",
 		"fatal: unable to access: Connection timed out",
 		"fatal: the remote end hung up unexpectedly",
+		// What git says when a push that was given up lands between the next one's read and its write.
+		"remote: error: cannot lock ref 'refs/heads/main': is at 16c2cd32 but expected b3014003\nerror: failed to push some refs\n!\tsha:refs/heads/main\t[remote rejected] (failed to update ref)",
+		"remote: error: cannot lock ref 'refs/heads/cuttle/r-1': reference already exists\n!\tsha:refs/heads/cuttle/r-1\t[remote rejected] (failed to update ref)",
 	} {
 		if _, ok := refusal(&gitErr{text: s}).(*builder.RefusedError); ok {
 			t.Errorf("a refusal, but retryable: %q", s)
 		}
 	}
+}
+
+// A remote that accepts and never answers: git's https helper outlives the git that is
+// killed when the time is up, and the call still returns.
+func TestATimeLimitHoldsAgainstASilentRemote(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, closed := make(chan struct{}, 9), make(chan struct{})
+	go func() {
+		defer close(closed)
+		var conns []net.Conn
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				break
+			}
+			conns = append(conns, c)
+			accepted <- struct{}{}
+		}
+		for _, c := range conns {
+			c.Close() // ends the helper
+		}
+	}()
+	f := newFixture(t, func(c *Config) { c.URL = "https://" + ln.Addr().String() + "/x.git" })
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	res := make(chan error, 1)
+	go func() { res <- f.r.DeleteBranch(limited, id1) }()
+	select {
+	case err := <-res:
+		if err == nil || limited.Err() == nil {
+			t.Errorf("it returned before its time was up: %v", err)
+		}
+		if len(accepted) == 0 {
+			t.Error("git never connected: the test shows nothing")
+		}
+	case <-time.After(15 * time.Second):
+		t.Error("a limit of 1 s, and no return after 15 s")
+	}
+	ln.Close()
+	<-closed
 }
 
 // The token is a bearer for the CI API: no default API for a host that

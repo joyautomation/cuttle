@@ -20,6 +20,9 @@ type fakeRemote struct {
 	ci          []CIResult
 	ciErr       error
 	pushMain    error
+	deleteErr   error             // DeleteBranch
+	deleteIn    time.Duration     // the time that the last DeleteBranch had, zero for no limit
+	onCI        func()            // runs inside CI, outside the lock
 	branches    map[string]string // id → commit pushed
 	remoteMain  string
 	ciAsked     []string
@@ -62,6 +65,9 @@ func (f *fakeRemote) PushBranch(ctx context.Context, id, c string) error {
 	return nil
 }
 func (f *fakeRemote) CI(ctx context.Context, c string) (CIResult, error) {
+	if f.onCI != nil {
+		f.onCI()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.note("ci")
@@ -92,6 +98,12 @@ func (f *fakeRemote) DeleteBranch(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.note("deletebranch")
+	if d, ok := ctx.Deadline(); ok {
+		f.deleteIn = time.Until(d)
+	}
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	delete(f.branches, id)
 	return nil
 }

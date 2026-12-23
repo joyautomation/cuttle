@@ -366,6 +366,19 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 			b.clearDue(r.ID)
 			return nil // stopped meanwhile
 		}
+		all, gerr := b.Store.List()
+		if gerr != nil {
+			b.landMu.Unlock()
+			return gerr
+		}
+		if rv, _ := b.goesPast(b.live(all)); rv != nil {
+			b.landMu.Unlock()
+			// A revert was approved meanwhile. The next step puts this one back (makeWay)
+			// at once, without waiting for its next CI read; if that fails, the loop
+			// doesn't spin.
+			b.setDue(r.ID, now.Add(b.RemoteTimes.Poll))
+			return nil
+		}
 		merged, err := b.WS.Land(ctx, spec, rg.Staged)
 		if err == nil && merged != rg.Staged {
 			err = fmt.Errorf("builder: %s: landed %s, not the staged %s", r.ID, merged, rg.Staged)
@@ -540,15 +553,16 @@ func (b *Builder) markCarried(ctx context.Context, by string) {
 }
 
 // noteWaiting says on each approval that waits behind the holder of main
-// what it waits for.
+// what it waits for. Behind a revert, one that was put back keeps saying so: its turn
+// line names the revert. Behind any other holder it doesn't: no turn line says that.
 func (b *Builder) noteWaiting(all []store.Request) {
 	if b.Remote == nil {
 		return
 	}
-	holder := ""
+	holder, byRevert := "", false
 	for _, r := range all {
 		if holdsMain(r) {
-			holder = r.ID
+			holder, byRevert = r.ID, r.RevertOf != ""
 			break
 		}
 	}
@@ -557,11 +571,11 @@ func (b *Builder) noteWaiting(all []store.Request) {
 	}
 	msg := "waits for " + holder + " to reach the remote"
 	for _, r := range all {
-		if r.State != store.Approved || r.ID == holder || (r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Detail == msg)) {
+		if r.State != store.Approved || r.ID == holder || byRevert && wasPutBack(r) || (r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Detail == msg)) {
 			continue
 		}
 		_, err := b.Store.Update(r.ID, func(x *store.Request) error {
-			if x.State != store.Approved || (x.Remote != nil && x.Remote.Phase != store.RemoteFailed) {
+			if x.State != store.Approved || byRevert && wasPutBack(*x) || (x.Remote != nil && x.Remote.Phase != store.RemoteFailed) {
 				return errNoChange
 			}
 			if x.Remote == nil {

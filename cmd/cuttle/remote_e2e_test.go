@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -153,6 +154,108 @@ echo '@cost 0.01'
 	for _, id := range []string{id1, id2} {
 		if _, b := c.do("GET", "/_cuttle/api/requests/"+id, "", nil); strings.Contains(string(b), e2eToken) {
 			t.Errorf("the token is on the card of %s", id)
+		}
+	}
+}
+
+// An approved revert goes past a request that waits for CI, with real git and a bare
+// remote: the waiting commit never lands, its branch goes, and the request lands later
+// as another commit that CI has seen.
+func TestARevertGoesPastCIEndToEnd(t *testing.T) {
+	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
+	e.script("naut", servingNaut(t))
+	remoteDir := filepath.Join(e.tmp, "remote.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	tokenFile := filepath.Join(e.tmp, "remote.token")
+	if err := os.WriteFile(tokenFile, []byte(e2eToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conf := standin.Config{Remote: remoteDir, Repo: "acme/plant", Check: "cuttle-gate", Token: e2eToken}
+	quick := standin.New(conf)
+	conf.Delay = time.Hour
+	never := standin.New(conf)
+	var hold atomic.Value // the part of a path that CI doesn't answer for
+	hold.Store("/none/")
+	ci := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, hold.Load().(string)) {
+			never.ServeHTTP(w, r)
+			return
+		}
+		quick.ServeHTTP(w, r)
+	}))
+	defer ci.Close()
+	script := e.script("agent", `#!/bin/sh
+B=$(cat)
+case "$B" in
+*"a note"*) echo note > units/lift/NOTES.md ;;
+*) echo '(* edited *)' >> units/lift/programs/main.st ;;
+esac
+echo '@cost 0.01'
+`)
+	e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", script,
+		"--remote", "file://"+remoteDir, "--remote-token-file", tokenFile,
+		"--remote-ci-api", ci.URL, "--remote-ci-repo", "acme/plant", "--remote-ci-check", "cuttle-gate",
+		"--remote-ci-poll", "300ms", "--remote-ci-start", "1m", "--remote-ci-timeout", "5m")
+
+	c, target := e.fileRequestText("make the lift faster")
+	until := func(id, what string, ok func(api.Detail) bool) api.Detail {
+		t.Helper()
+		var d api.Detail
+		waitFor(t, id+" "+what, 90*time.Second, func() bool { d = c.detail(id); return ok(d) })
+		return d
+	}
+	is := func(s store.State) func(api.Detail) bool { return func(d api.Detail) bool { return d.State == s } }
+	approve := func(id string) {
+		t.Helper()
+		d := until(id, "in review", is(store.Review))
+		if st, b := c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
+			strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != 200 {
+			t.Fatalf("approve %s: %d %s", id, st, b)
+		}
+	}
+	approve(target)
+	until(target, "applied", is(store.Applied))
+
+	_, h := e.fileRequestText("leave a note")
+	st, b := c.do("POST", "/_cuttle/api/requests/"+target+"/revert", "application/json", nil)
+	var created api.CreateResponse
+	if json.Unmarshal(b, &created) != nil || created.ID == "" {
+		t.Fatalf("revert: %d %s", st, b)
+	}
+	rv := created.ID
+	until(rv, "in review", is(store.Review))
+	hold.Store("/")
+	approve(h)
+	d := until(h, "waiting for CI", func(d api.Detail) bool {
+		return d.State == store.Approved && d.Remote != nil && d.Remote.Phase == store.RemoteWaiting
+	})
+	old := d.Remote.Staged
+	hold.Store(old)
+	if got := gitOut(t, remoteDir, "rev-parse", "refs/heads/cuttle/"+h); got != old {
+		t.Fatalf("the branch is at %s, not at %s", got, old)
+	}
+
+	approve(rv)
+	d = until(h, "put back", func(d api.Detail) bool { return d.Remote == nil || d.Remote.Staged != old })
+	if d.State != store.Approved || d.Decision == nil {
+		t.Errorf("put back: %s %+v", d.State, d.Decision)
+	}
+	r := until(rv, "applied", is(store.Applied))
+	d = until(h, "applied", is(store.Applied))
+	if d.Merge == old || len(d.Rounds) != 2 || d.Rounds[1].Kind != store.RoundRebase {
+		t.Errorf("h: merge %s, was %s, rounds %+v", d.Merge, old, d.Rounds)
+	}
+	// The revert, then h, and nothing between: the same on both mains.
+	for _, dir := range []string{e.repo, remoteDir} {
+		if got, want := gitOut(t, dir, "rev-list", "-2", "main"), d.Merge+"\n"+r.Merge; got != want {
+			t.Errorf("%s: main is %s, want %s", dir, got, want)
+		}
+		for _, p := range []string{"refs/heads/cuttle/", "refs/heads/cuttle-stage/"} {
+			if out := gitOut(t, dir, "for-each-ref", p); out != "" {
+				t.Errorf("left in %s: %s", dir, out)
+			}
 		}
 	}
 }

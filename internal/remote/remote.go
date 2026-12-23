@@ -250,6 +250,10 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 	cmd.Dir = r.cfg.Scratch
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
+	// Git's https helper holds the pipes and outlives a git that was killed: without
+	// this the time limit is none. A push that it still ends does no harm: the remote
+	// moves a ref only from where that push read it (see refusal).
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		code := -1
 		var ee *exec.ExitError
@@ -268,6 +272,11 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 // refusal sorts git's failure text: what a retry can't fix is a refusal.
 func refusal(e *gitErr) error {
 	t := strings.ToLower(e.text)
+	// Another push moved the ref between this one's read and its write: most likely our
+	// own, which ended after its time was up. The next try reads the ref again.
+	if strings.Contains(t, "cannot lock ref") && (strings.Contains(t, "but expected") || strings.Contains(t, "reference already exists")) {
+		return e
+	}
 	for _, k := range []string{"authentication failed", "permission denied", "could not read username", "could not read password",
 		"invalid username or password", "access denied", "returned error: 401", "returned error: 403", "returned error: 404",
 		"repository not found", "[rejected]", "[remote rejected]", "non-fast-forward", "protected branch", "fetch first",
