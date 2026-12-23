@@ -75,8 +75,8 @@ type verdict struct {
 }
 
 const (
-	allOpened   = "All screens were opened in a browser without 3D, and none threw an error"
-	otherOpened = "The other screens were opened in a browser without 3D, and none threw an error"
+	allOpened   = "All screens were opened in a browser without 3D, and naut saw no error"
+	otherOpened = "The other screens were opened in a browser without 3D, and naut saw no error"
 
 	// after either: a render can be fooled by the pages that it opens
 	notProof = ". This does not show that a screen is right."

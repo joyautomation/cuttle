@@ -90,7 +90,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	// The step that opens them: all, some, none, and one that failed.
 	const opened = clone(review); opened.id = 'r-screens';
 	const step = (unit, ok, ...diagnostics) => ({ unit, step: 'screens', ok, req_ids: [], diagnostics });
-	const line = (which) => ({ severity: 'info', id: 'cuttle/screens-opened', message: `${which} screens were opened in a browser without 3D, and none threw an error. This does not show that a screen is right.` });
+	const line = (which) => ({ severity: 'info', id: 'cuttle/screens-opened', message: `${which} screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.` });
 	const note = (message) => ({ severity: 'warning', id: 'cuttle/screens-not-checked', message });
 	opened.rounds.at(-1).gate.push(
 		step('booster', true, line('All'), { severity: 'warning', id: 'hmi/render-warning', message: `in the browser run, by naut or a page: "hmi: screen /a (phone): <b>${'x'.repeat(200)}</b>"` }),

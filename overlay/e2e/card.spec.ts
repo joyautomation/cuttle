@@ -59,7 +59,7 @@ test('screens that were opened: a line of its own, no word that they are right, 
 	await page.goto(fake.front + '/_cuttle/#/requests/r-screens');
 	const checks = page.getByLabel('Checks');
 	await expect(checks).toContainText('booster screens: opened in a browser');
-	await expect(checks).toContainText('info: booster: All screens were opened in a browser without 3D, and none threw an error. This does not show that a screen is right.');
+	await expect(checks).toContainText('info: booster: All screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.');
 	await expect(checks).toContainText('info: well-site: The other screens were opened');
 	await expect(checks.locator('.notice', { hasText: 'well-site screens: only some opened' })).toHaveCount(1);
 	await expect(checks.locator('.notice', { hasText: 'epic screens: NOT opened' })).toHaveCount(1);
