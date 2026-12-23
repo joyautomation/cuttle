@@ -265,6 +265,99 @@ func TestWithdrawDuringAnApply(t *testing.T) {
 	e.ended(y, "while round 1 was being checked")
 }
 
+// slowTwins tells when a twin is being stopped, and waits.
+type slowTwins struct {
+	contract.Twins
+	stop func(id string)
+}
+
+func (s slowTwins) Stop(id string) error {
+	s.stop(id)
+	return s.Twins.Stop(id)
+}
+
+// A twin can take 40 s to end: a withdrawal doesn't wait for the one of a request that
+// is about to merge.
+func TestWithdrawDuringATwinsStop(t *testing.T) {
+	e := withdrawSetup(t)
+	x := e.inReview(over("x"))
+	y := e.checked(lift("y"))
+	e.ok(e.approve(x))
+	if len(e.b.TwinLinks(x)) == 0 {
+		t.Fatal("x has no twin")
+	}
+	stops := 0
+	e.b.Twins = slowTwins{e.b.Twins, func(id string) {
+		if stops++; id != x || stops > 1 {
+			t.Errorf("stop %d is of %s", stops, id)
+			return
+		}
+		clicked := make(chan error, 1)
+		go func() { clicked <- e.click(y, api.StopChecks, 1) }()
+		select {
+		case err := <-clicked:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("the click waits for the twin of another request")
+		}
+	}}
+	e.one()
+	e.want(x, store.Applied)
+	if stops != 1 {
+		t.Errorf("%d stops", stops)
+	}
+	e.ended(y, "while round 1 was being checked")
+}
+
+// lateStore changes a request just before the write that rejects it.
+type lateStore struct {
+	store.Store
+	before func()
+}
+
+func (s *lateStore) Transition(id string, to store.State, fn func(*store.Request) error) (store.Request, error) {
+	if f := s.before; f != nil && to == store.Rejected {
+		s.before = nil
+		f()
+	}
+	return s.Store.Transition(id, to, fn)
+}
+
+// The phase and the round are checked in the write itself: what changes just before it
+// still counts.
+func TestWithdrawChecksInTheWrite(t *testing.T) {
+	for name, change := range map[string]func(e *withdrawEnv, x string) error{
+		"the phase": func(e *withdrawEnv, x string) error {
+			_, err := e.st.Transition(x, store.Review, nil)
+			return err
+		},
+		"the round": func(e *withdrawEnv, x string) error {
+			_, err := e.st.Update(x, func(r *store.Request) error {
+				n := *r.Latest()
+				n.N = 2
+				r.Rounds = append(r.Rounds, n)
+				return nil
+			})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := withdrawSetup(t)
+			x := e.checked(over("x"))
+			changed := false
+			e.b.Store = &lateStore{e.b.Store, func() { changed = true; e.ok(change(e, x)) }}
+			if err := e.click(x, api.StopChecks, 1); code(err) != api.CodeWrongState {
+				t.Errorf("the click: %v", err)
+			}
+			if r := e.get(x); !changed || r.State == store.Rejected || r.Decision != nil {
+				t.Errorf("changed %v, then %s %+v", changed, r.State, r.Decision)
+			}
+		})
+	}
+}
+
 // What the card showed must still hold: the phase and the round, and that it isn't
 // merged. Else the answer is wrong_state and nothing changes.
 func TestWithdrawRefuses(t *testing.T) {
@@ -350,10 +443,20 @@ func TestWhoMayWithdraw(t *testing.T) {
 	}
 	e.want(x, store.Approved)
 	e.want(y, store.Gating)
-	// The control, and anyone: not only who filed or approved it.
-	for id, phase := range map[string]string{x: api.StopMerge, y: api.StopChecks} {
-		if d, err := e.s.Stop(e.ctx, asUser("carol"), id, api.StopBody{Phase: phase, Round: 1}); err != nil || d.State != store.Rejected || d.Decision.By != "carol" || len(d.Can) != 0 {
-			t.Errorf("%s by a person: %+v %v", phase, d.Decision, err)
+	// The control, and anyone: not only who filed or approved it. The decision names both
+	// people, and the reason is cleaned and cut as any text of a person.
+	reason := "a\x00b\u202e\n" + strings.Repeat("é", maxReasonText)
+	kept := "ab\n" + strings.Repeat("é", maxReasonText-3)
+	for _, w := range []struct{ id, phase, said string }{
+		{x, api.StopMerge, approvedByAdmin},
+		{y, api.StopChecks, "while round 1 was being checked"},
+	} {
+		d, err := e.s.Stop(e.ctx, asUser("carol"), w.id, api.StopBody{Phase: w.phase, Round: 1, Reason: reason})
+		if err != nil || len(d.Can) != 0 {
+			t.Errorf("%s by a person: can %v, %v", w.phase, d.Can, err)
+		}
+		if got := e.want(w.id, store.Rejected).Decision; got.By != "carol" || got.Withdrawn != w.said || got.Reason != kept {
+			t.Errorf("%s by a person: by %q, %q, a reason of %d bytes", w.phase, got.By, got.Withdrawn, len(got.Reason))
 		}
 	}
 }
@@ -464,6 +567,9 @@ func TestCanWithdraw(t *testing.T) {
 	want(api.CanStopMerge)
 	e.one()
 	e.want(x, store.Applied)
+	want()
+	x, _ = e.lease()
+	e.want(x, store.Working)
 	want()
 }
 

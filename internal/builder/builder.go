@@ -1229,7 +1229,13 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 // merge puts the approved r on main and moves it to applying. The two are one step
 // against a person's withdrawal, which takes the same lock: main never holds a change
 // whose request was withdrawn. r is read again under it.
+//
+// r's twin ends before the lock: that can take 40 s, and a click on any other request
+// would wait for it. A merge that is then refused or fails doesn't need it back: r was
+// withdrawn, or is tried again, and only new checks, which start a twin of their own,
+// lead from here to a review.
 func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) error {
+	b.stopTwin(r.ID)
 	b.landMu.Lock()
 	defer b.landMu.Unlock()
 	cur, err := b.Store.Get(r.ID)
