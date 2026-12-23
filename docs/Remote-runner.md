@@ -59,12 +59,14 @@ Ubuntu has it: `sudo apt install caddy`. `<name>` is the host's IP address or na
 	auto_https disable_redirects
 }
 https://10.0.0.5:8443 {
+	bind 10.0.0.5
 	tls internal
 	reverse_proxy 127.0.0.1:8081
 }
 ```
 
-`tls internal` makes Caddy its own certificate authority (CA). `disable_redirects` keeps port 80 closed. Load it, and
+`tls internal` makes Caddy its own certificate authority (CA). `disable_redirects` keeps port 80 closed. `bind` takes
+the host's own IP address in the plant's network, also if `<name>` is a name: Caddy then listens on that one only. Load it, and
 copy out the CA's certificate, which the runners will need:
 
 ```sh
@@ -74,7 +76,22 @@ sudo cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt > ~/ro
 
 Take `root.crt` only. The file `root.key` beside it can make certificates that your runners trust: it stays where it is.
 
-Let the host's firewall open port 8443 to the runners' machines only. With `ufw`, for each:
+Let the host's firewall open port 8443 to the runners' machines only. With `ufw`, first look whether it is on:
+
+```sh
+sudo ufw status
+```
+
+It must say `active`. Ubuntu comes with `ufw` off, and then a rule does nothing: the port is open to the whole network. If it
+says `inactive`, allow ssh first, or you lock yourself out, and then turn it on. `ufw` then refuses every connection from outside
+that no rule allows, so also allow whatever else others reach on this host:
+
+```sh
+sudo ufw allow OpenSSH     # or your own ssh port: sudo ufw allow <port>/tcp
+sudo ufw enable
+```
+
+Then, for each runner's machine:
 
 ```sh
 sudo ufw allow from <runner's IP address> to any port 8443 proto tcp
@@ -94,7 +111,8 @@ As the user that runs `cuttle serve`, with that serve's state directory:
 cuttle runner-token add --state <serve's state directory> --name shop-pc --out shop-pc.token
 ```
 
-For a runner on your own Claude subscription, add `--auth subscription`; it then takes only its owner's requests. The
+This makes a token for a runner with an Anthropic API key. For a runner on your own Claude subscription, add
+`--auth subscription`; it then takes only its owner's requests. Step 4 has a command for each. The
 token is only in that file and is printed nowhere.
 
 ## 3. Set up the runner's machine
@@ -114,10 +132,19 @@ chmod 600 ~/.config/cuttle/runner-token
 chmod 644 ~/.config/cuttle/root.crt
 ```
 
-`root.crt` is no secret, but it must arrive unchanged: whoever can swap it can pose as your Cuttle. Compare what
-`sha256sum` says on both machines. Then delete the token's file on the Cuttle host.
+`root.crt` is no secret, but it must arrive unchanged: whoever can swap it can pose as your Cuttle. Keep it in a folder
+that only you can write. Compare what `sha256sum` says on both machines. Then delete the token's file on the Cuttle host.
 
 ## 4. Start it
+
+With an Anthropic API key, for a token made as in step 2:
+
+```sh
+cuttle runner --server https://<name>:8443 --server-ca ~/.config/cuttle/root.crt --token-file ~/.config/cuttle/runner-token \
+  --naut <naut> --claude <claude> --claude-version <its version> --anthropic-key-file <file>
+```
+
+On your own Claude subscription, for a token made with `--auth subscription`:
 
 ```sh
 cuttle runner --server https://<name>:8443 --server-ca ~/.config/cuttle/root.crt --token-file ~/.config/cuttle/runner-token \
@@ -125,11 +152,13 @@ cuttle runner --server https://<name>:8443 --server-ca ~/.config/cuttle/root.crt
 ```
 
 With Tailscale leave `--server-ca` out. With it, only that CA counts for this address, and none of the CAs that
-the machine trusts otherwise. The Claude options are as in the README's step 6. The log should say
+the machine trusts otherwise. The file with the key or the Claude token must be yours, with mode 0600;
+the README's step 6 makes the Claude token. The log should say
 `taking from https://<name>:8443`, and no line with `retrying` after it.
 
 If a supervisor such as systemd starts it, let it start again after an end, but not after exit code 3 (another `naut`
-version) or 4 (the runner stopped taking requests): these want a person.
+version) or 4 (the runner stopped taking requests): these want a person. So does a runner that ends with `unauthenticated` (exit
+code 1, like other errors): its token is revoked or wrong, and starting it again won't help.
 
 ## If it doesn't work
 
@@ -146,6 +175,7 @@ version) or 4 (the runner stopped taking requests): these want a person.
 | "the runners' address doesn't go by this name" | `--runner-origin` is not what the runner has as `--server`, or the proxy doesn't pass on the name. |
 | "the runner API isn't on this address" | The proxy passes on to the front page's address, not to `--runner-addr`. |
 | "unauthenticated" | The token was revoked, or is another Cuttle's. |
+| `runner.auth "subscription" is not the token's "api-key"`, or the other way round | The token and the Claude option don't fit together. Make a token of the other kind (step 2), or use the other command of step 4. |
 | exit code 3 | Cuttle runs another version of `naut`. Install that one here. |
 
 ## What to expect
@@ -179,6 +209,6 @@ To renew a token, revoke it, make a new one, and start the runner with the new f
 ## What was tested
 
 Two virtual machines with Ubuntu 24.04.5, Cuttle behind Ubuntu's Caddy 2.6.2 on one, as in 1b, and `cuttle runner` on the other, with a
-script in place of Claude: a request got to its review; without `--server-ca` the runner was refused; and an upload over a slow link
-that was cut for 12 seconds was sent again and accepted. Not tested: `tailscale serve`, a plant's own CA, nginx, `ufw` in use, and a runner
-with Claude on another machine.
+script in place of Claude: without `--server-ca` the runner was refused; and an upload of 42 MB over a slow link that was cut for
+12 seconds was sent again and accepted, and its request got to its review. The `bind` line was tried afterwards, with the same Caddy but without
+a runner. Not tested: `tailscale serve`, a plant's own CA, nginx, `ufw` in use, and a runner with Claude on another machine.

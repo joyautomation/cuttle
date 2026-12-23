@@ -416,9 +416,32 @@ func TestReadCAFile(t *testing.T) {
 			t.Errorf("a file of uid %d: want %v", uid, ok)
 		}
 	}
+	// Another user's file, through ReadCAFile itself.
+	theirs := put("theirs", ca.pem(), 0o644)
+	if os.Getuid() == 0 {
+		if err := os.Chown(theirs, 12345, -1); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		getuid = func() int { return os.Getuid() + 1 }
+	}
+	pool, err := ReadCAFile(theirs)
+	// Root's is taken whoever we are: it gets as far as what is in the file.
+	var st syscall.Stat_t
+	if syscall.Stat("/etc/passwd", &st) == nil && st.Uid == 0 {
+		if _, err := ReadCAFile("/etc/passwd"); err == nil || !strings.Contains(err.Error(), "no CA certificate") {
+			t.Errorf("root's file: %v", err)
+		}
+	} else {
+		t.Log("no file of root's here to read")
+	}
+	getuid = os.Getuid
+	if err == nil || pool != nil || !strings.Contains(err.Error(), "must be yours or root's") {
+		t.Errorf("another user's file: %v", err)
+	}
 
 	// A server's own certificate beside a CA is not trusted for itself.
-	pool, err := ReadCAFile(put("both", append(ca.pem(), leafPEM...), 0o644))
+	pool, err = ReadCAFile(put("both", append(ca.pem(), leafPEM...), 0o644))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -123,6 +123,16 @@ func TestStatusClient(t *testing.T) {
 	if hc.CheckRedirect == nil || hc.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
 		t.Error("it follows redirects")
 	}
+	// 192.0.2.7 stands for where a hosts file may send localhost.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://192.0.2.7/", nil)
+	if res, err := hc.Do(req); err == nil {
+		res.Body.Close()
+		t.Error("it connects to another machine")
+	} else if !strings.Contains(err.Error(), "plain http is only for this machine") {
+		t.Errorf("another machine: %v", err)
+	}
 	// End to end: a proxy named in the environment is not used.
 	proxied := false
 	px := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { proxied = true }))

@@ -39,22 +39,27 @@ const (
 )
 
 // errElsewhere is a plain http connection that would have left this machine.
-var errElsewhere = errors.New("plain http is only for this machine, and the name in --server leads to another one: use https, or 127.0.0.1")
+var errElsewhere = errors.New("plain http is only for this machine, and the name in --server leads to another one: give 127.0.0.1 in its place")
 
-// newHTTPClient trusts the CAs in roots for https, or the system's when it is
-// nil. Whatever URL a call has, plain http reaches loopback only and https
-// gets its certificate checked: both are decided where the connection is made.
-func newHTTPClient(roots *x509.CertPool) *http.Client {
-	secure := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
-	plain := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second,
-		// Each address as it is connected to: localhost is only a name, and
-		// goes where the hosts file or a DNS server says.
+// LocalDialer connects to this machine only, for plain http with a token in
+// it. It looks at each address as it is connected to: localhost is only a
+// name, and goes where the hosts file or a DNS server says.
+func LocalDialer() *net.Dialer {
+	return &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second,
 		Control: func(_, addr string, _ syscall.RawConn) error {
 			if a, err := netip.ParseAddrPort(addr); err != nil || !a.Addr().Unmap().IsLoopback() {
 				return errElsewhere
 			}
 			return nil
 		}}
+}
+
+// newHTTPClient trusts the CAs in roots for https, or the system's when it is
+// nil. Whatever URL a call has, plain http reaches loopback only and https
+// gets its certificate checked: both are decided where the connection is made.
+func newHTTPClient(roots *x509.CertPool) *http.Client {
+	secure := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+	plain := LocalDialer()
 	tr := &http.Transport{
 		Proxy: nil, // never HTTP_PROXY and friends
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -256,4 +261,7 @@ func ReadCAFile(path string) (*x509.CertPool, error) {
 }
 
 // caFileOwner says whether a file of uid's can be trusted here.
-func caFileOwner(uid int) bool { return uid == 0 || uid == os.Getuid() }
+func caFileOwner(uid int) bool { return uid == 0 || uid == getuid() }
+
+// getuid is a variable so that a test can be another user than a file's.
+var getuid = os.Getuid
