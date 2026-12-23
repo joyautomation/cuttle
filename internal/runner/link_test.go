@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -68,8 +69,27 @@ func TestClockLocal(t *testing.T) {
 		t.Error("the deadline hangs on this machine's wall clock")
 	}
 	k = &clock{}
-	if d := now.Add(time.Hour).Round(0); !k.local(d, date(-day), now).Equal(d) {
-		t.Error("a lease without a timeout: the Date was believed")
+	for _, off := range []time.Duration{-day, time.Hour + 30*time.Second} { // the second fits a round of no length
+		if d := now.Add(time.Hour).Round(0); !k.local(d, date(off), now).Equal(d) {
+			t.Errorf("a lease without a timeout: a Date %v off was believed", off)
+		}
+	}
+}
+
+// The owner is told of a clock that is off once, not at every take, and again
+// when the difference changes or comes back.
+func TestClockToldOnce(t *testing.T) {
+	h := newHarness(t, writes(nil))
+	k := &h.runner.Client.clock
+	for i, c := range []struct {
+		off  time.Duration
+		want int // lines so far
+	}{{30 * time.Second, 0}, {day, 1}, {day, 1}, {day + 2*time.Second, 1}, {2 * day, 2}, {0, 2}, {2 * day, 3}} {
+		k.off = c.off
+		h.runner.tellClock()
+		if n := strings.Count(h.logs.String(), "this machine's clock is"); n != c.want {
+			t.Fatalf("step %d (%v): told %d times, want %d", i, c.off, n, c.want)
+		}
 	}
 }
 
@@ -354,6 +374,68 @@ func TestSlowTransferLeftAlone(t *testing.T) {
 		if took := time.Since(start); took < 3*idle/2 {
 			t.Errorf("%s took only %v: the test shows nothing", name, took)
 		}
+	}
+}
+
+// The last of an upload leaves the system's buffer long after the runner has
+// handed it over. On a slow link that is no silence either.
+func TestSlowEndOfAnUpload(t *testing.T) {
+	t.Parallel()
+	const idle = 1500 * time.Millisecond
+	hs := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for {
+			if _, err := io.CopyN(io.Discard, r.Body, 32<<10); err != nil {
+				break
+			}
+			time.Sleep(40 * time.Millisecond)
+		}
+		writeJSON(w, 200, runnerapi.UploadAnswer{Status: runnerapi.UploadAccepted})
+	}))
+	// What this end holds has left the runner's: it must be little.
+	hs.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			c.(*net.TCPConn).SetReadBuffer(32 << 10)
+		}
+	}
+	hs.Start()
+	t.Cleanup(hs.Close)
+	u, _ := url.Parse(hs.URL)
+	c := NewClient(u, testToken)
+	c.Idle = idle
+	big := bigFile(t, 4)
+	if err := inTime(t, func(ctx context.Context) error { return c.Upload(ctx, testLeaseID, 1, big, true) }); err != nil {
+		t.Error(err)
+	}
+}
+
+// A disk that is slow to take a context is not a silent link.
+func TestSlowDiskIsNotSilence(t *testing.T) {
+	t.Parallel()
+	const idle = 300 * time.Millisecond
+	body := make([]byte, 1<<20) // more than a pipe holds
+	c := silentClient(t, idle, func(w http.ResponseWriter, r *http.Request) { w.Write(body) })
+	dst := filepath.Join(t.TempDir(), "context.tar")
+	if err := syscall.Mkfifo(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan int64, 1)
+	go func() {
+		time.Sleep(3 * idle) // the open waits for a reader
+		f, err := os.Open(dst)
+		if err != nil {
+			got <- -1
+			return
+		}
+		defer f.Close()
+		time.Sleep(3 * idle) // and the write for the pipe to empty
+		n, _ := io.Copy(io.Discard, f)
+		got <- n
+	}()
+	if err := inTime(t, func(ctx context.Context) error { return c.Context(ctx, testLeaseID, 1, dst) }); err != nil {
+		t.Error(err)
+	}
+	if n := <-got; n != int64(len(body)) {
+		t.Errorf("%d bytes, want %d", n, len(body))
 	}
 }
 

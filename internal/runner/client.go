@@ -158,6 +158,9 @@ func (c *Client) watch(ctx context.Context) *watch {
 // moved starts the wait again.
 func (w *watch) moved() { w.t.Reset(w.idle) }
 
+// pause ends the wait until moved: what follows doesn't wait for the link.
+func (w *watch) pause() { w.t.Stop() }
+
 func (w *watch) stop() {
 	w.t.Stop()
 	w.cancel(nil)
@@ -187,6 +190,21 @@ func (r *watchedReader) Read(p []byte) (int, error) {
 		r.w.moved()
 	}
 	return n, err
+}
+
+// waits is r, watched only while a read of it waits: what the caller does with
+// the bytes, a write to a busy disk say, takes the time it takes.
+func (w *watch) waits(r io.Reader) io.Reader { return &waitingReader{r, w} }
+
+type waitingReader struct {
+	r io.Reader
+	w *watch
+}
+
+func (r *waitingReader) Read(p []byte) (int, error) {
+	r.w.moved()
+	defer r.w.pause()
+	return r.r.Read(p)
 }
 
 // NewClient returns a client with the runner's HTTP rules.
@@ -373,12 +391,12 @@ func (c *Client) Context(ctx context.Context, lease string, n int, dst string) e
 		return w.err(err)
 	}
 	defer resp.Body.Close()
-	w.moved()
+	w.pause()
 	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, io.LimitReader(w.reader(resp.Body), ctxMaxBytes+1))
+	_, err = io.Copy(f, io.LimitReader(w.waits(resp.Body), ctxMaxBytes+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

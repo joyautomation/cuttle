@@ -433,8 +433,6 @@ func (l *lease) refusedOnTheWay(n int, archive string, a *APIError) error {
 		}
 		why = fmt.Sprintf("a proxy between this machine and Cuttle refuses uploads of this size (%d bytes): raise its limit for request bodies", size)
 	}
-	// Lost before it is released, as in notStarted.
-	l.lose(why)
 	l.release(n, why)
 	return &ErrStopTaking{Why: why}
 }
