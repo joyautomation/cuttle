@@ -86,7 +86,7 @@ apport_test() {
   CUTTLE_REQUIRE_APPORT=1 go test -race -v -count=1 -timeout 10m -run '^TestCoreDumpHandler$' ./internal/sandbox 2>&1 | tee "$log"
   passed TestCoreDumpHandler
   # The test reads apport's log: with apport never called it would prove little.
-  grep -q 'called for' /var/log/apport.log || { cat /var/log/apport.log; die "apport was never called"; }
+  grep -q 'crashed in a container' /var/log/apport.log || { cat /var/log/apport.log; die "apport was never called"; }
   restore
   trap - EXIT
   [ "$(cat /proc/sys/kernel/core_pattern)" = "$old" ] || die "core_pattern wasn't put back"
