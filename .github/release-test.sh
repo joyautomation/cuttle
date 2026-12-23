@@ -21,7 +21,7 @@ case "$1 $*" in
     [ -z "${RUNS_DOWN:-}" ] || exit 1; jq -r "${@: -1}" <<<"$runs" ;;
   *" --paginate repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100 --jq "*)
     [ -z "${JOBS_DOWN:-}" ] || exit 1; jq -r "${@: -1}" <<<"$jobs" ;;
-  "api "*/releases\ *) [ -z "${LIST_DOWN:-}" ] || exit 1; printf '%s\n' ${RELEASES:-v0.9.0} ;;
+  *" --paginate repos/o/r/releases "*) [ -z "${LIST_DOWN:-}" ] || exit 1; printf '%s\n' ${RELEASES:-v0.9.0} ;;
   "api "*/commits/refs/tags/*) [ -n "${TAGGED:-}" ] || exit 1; echo "$TAGGED" ;;
   "api "*/compare/main...*) [ -z "${COMPARE_DOWN:-}" ] || exit 1; echo "${STATUS:-behind}" ;;
   "release release create "*) echo "$*" >>"$CASE/writes" ;;

@@ -39,11 +39,15 @@ CUTTLE_INSTANCE=dev-1 CUTTLE_TOKEN=not-a-secret-only-for-ci \
   >"$work/serve.log" 2>&1 &
 serve_pid=$!
 url=http://127.0.0.1:$port/_cuttle
+# alive: our serve is still running, so what answers on the port is it.
+alive() { kill -0 "$serve_pid" 2>/dev/null || { cat "$work/serve.log" >&2; die "cuttle serve ended"; }; }
+up=
 for _ in $(seq 1 100); do
-  kill -0 "$serve_pid" 2>/dev/null || { cat "$work/serve.log" >&2; die "cuttle serve ended"; }
-  curl -fsS -o /dev/null "$url/" 2>/dev/null && break
+  alive
+  if curl -fsS -o /dev/null "$url/" 2>/dev/null; then up=1; break; fi
   sleep 0.2
 done
+[ -n "$up" ] || { cat "$work/serve.log" >&2; die "cuttle serve didn't come up"; }
 for f in overlay.js diagram/host.html diagram/host.js diagram/fbd-flow.js diagram/fbd-flow.css diagram/BUILT_FROM; do
   grep -q "  \./$f\$" "$sums" || die "the build has no $f"
 done
@@ -56,4 +60,5 @@ while read -r want name; do
 done <"$sums"
 pin=$(sed -n 's/^commit=//p' "$(dirname "$0")/../overlay/diagram/NAUTILUS_PIN")
 curl -fsS "$url/diagram/BUILT_FROM" | grep -qx "nautilus $pin" || die "the viewer isn't from the pinned commit"
+alive
 echo "release-check: linux/$arch serves all $n files"
