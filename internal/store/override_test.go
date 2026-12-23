@@ -1,7 +1,10 @@
 package store
 
 import (
+	"bytes"
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,6 +39,73 @@ func TestEveryNautIDIsDecided(t *testing.T) {
 			}
 		}
 		t.Errorf("the lists have %d IDs, naut has %d", len(got), len(want))
+	}
+}
+
+// What a person can take upon themselves, once more and by hand: moving an ID from one
+// list to the other is a decision about safety, and has to be made here too.
+func TestTheRulesOfNautCheckAreThese(t *testing.T) {
+	want := []string{
+		"IO021", "REQ002", "REQ003", "REQ004", "REQ007",
+		"alarms/contact", "cameras/error", "channels/undeclared", "checkout/error",
+		"mimics/error", "plant/error", "scenes/error", "substitutes/error",
+	}
+	got := slices.Clone(nautRules)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the rules are\n%q, want\n%q", got, want)
+	}
+}
+
+// sameIDs says how naut's own list, in its source at src, differs from the copy here.
+func sameIDs(src string) error {
+	theirs, err := os.ReadFile(filepath.Join(src, "cmd", "naut", "testdata", "check-ids.golden"))
+	if err != nil {
+		return err
+	}
+	ours, err := os.ReadFile("testdata/naut-check-ids.golden")
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(ours, theirs) {
+		return errors.New("testdata/naut-check-ids.golden isn't the pinned naut's cmd/naut/testdata/check-ids.golden: copy it, and decide for each new ID")
+	}
+	return nil
+}
+
+func TestTheCopyOfNautsIDsIsThePins(t *testing.T) {
+	ours, err := os.ReadFile("testdata/naut-check-ids.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what string
+		list []byte
+		same bool
+	}{
+		{"the same", ours, true},
+		{"one more", append(slices.Clone(ours), "driver/new\n"...), false},
+		{"none", nil, false},
+	} {
+		src := t.TempDir()
+		if c.list != nil {
+			dir := filepath.Join(src, "cmd", "naut", "testdata")
+			os.MkdirAll(dir, 0o755)
+			os.WriteFile(filepath.Join(dir, "check-ids.golden"), c.list, 0o644)
+		}
+		if err := sameIDs(src); (err == nil) != c.same {
+			t.Errorf("%s: %v", c.what, err)
+		}
+	}
+	src := os.Getenv("CUTTLE_TEST_NAUT_SRC")
+	if src == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT_SRC is not set")
+		}
+		t.Skip("set CUTTLE_TEST_NAUT_SRC to the Nautilus source at the pinned commit")
+	}
+	if err := sameIDs(src); err != nil {
+		t.Error(err)
 	}
 }
 
