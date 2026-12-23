@@ -103,7 +103,9 @@ mode. With nobody there to ask (`claude -p`), it refuses those calls.
 
 Claude Desktop's own connectors are for servers on the internet. For Cuttle it starts a small
 program on your machine, `cuttle-mcp`, which passes messages on and holds no right of
-its own. There is no download: build it with Go 1.25 or later in a clone of this repository,
+its own. From the first release on it can be downloaded from the
+[releases page](https://github.com/joyautomation/cuttle/releases) (check it against `SHA256SUMS` there).
+Or build it with Go 1.25 or later in a clone of this repository,
 on any machine, with the line for the one it will run on. Then put it in a folder of yours,
 such as `~/bin`.
 
