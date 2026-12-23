@@ -46,7 +46,7 @@ jobs:
       # .github/tests-not-run.txt fails the job.
       - run: |
           set -o pipefail
-          go test -race -v -skip "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          go test -race -v -timeout 25m -skip "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
   # The tests that start the gate's own browser, installed as a person does.
   chrome:

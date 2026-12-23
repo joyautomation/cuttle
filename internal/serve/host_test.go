@@ -16,7 +16,6 @@ import (
 	"github.com/joyautomation/cuttle/internal/reconcile"
 )
 
-// copyExport "exports" by copying a directory: the system repo's tree.
 // liftSystem is a system tree with one unit, a copy of the example at src.
 func liftSystem(t *testing.T, src string) string {
 	t.Helper()
@@ -34,6 +33,7 @@ func liftSystem(t *testing.T, src string) string {
 	return dir
 }
 
+// copyExport "exports" by copying a directory: the system repo's tree.
 func copyExport(src string) ExportFunc {
 	return func(_ context.Context, _ string, dir string) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

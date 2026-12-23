@@ -33,22 +33,66 @@ passed() {
   done
 }
 
-CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^(TestLiveCLI.*|TestRealCLICrash)$' \
-  ./internal/adapter/claude ./internal/sandbox 2>&1 | tee "$log"
-passed TestLiveCLI TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
-  TestLiveCLITreeConfigIgnored TestLiveCLIWritesOnlyInTheTree TestRealCLICrash
+# What handles a crash here, and after a failure what it did: the runner is
+# gone once the job ends. Only text fields of a crash report, never its dump:
+# this log is public.
+handler() {
+  echo "core_pattern: $(cat /proc/sys/kernel/core_pattern)"
+  echo "core_pipe_limit: $(cat /proc/sys/kernel/core_pipe_limit)"
+  echo "apport.service: $(systemctl is-active apport || true)"
+}
+why() {
+  handler
+  sudo tail -n 60 /var/log/apport.log || true
+  ls -la /var/crash || true
+  sudo dmesg | grep -iE 'core|apport' | tail -n 30 || true
+  local f
+  for f in /var/crash/_usr_share_apport_*.crash; do
+    [ -e "$f" ] || continue
+    echo "== $f"
+    sudo awk '/^[^ ]/ { show = /^(ProblemType|ExecutablePath|Signal|Traceback):/ } show' "$f"
+  done
+}
+# phase <function>: each runs whatever the one before it did, so that one run
+# of the job says all that is wrong.
+failed=
+phase() {
+  local rc
+  set +e
+  (set -e; "$1")
+  rc=$?
+  set -e
+  [ "$rc" = 0 ] || { failed="$failed $1"; why; }
+}
+
+claude_tests() {
+  CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^(TestLiveCLI.*|TestRealCLICrash)$' \
+    ./internal/adapter/claude ./internal/sandbox 2>&1 | tee "$log"
+  passed TestLiveCLI TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
+    TestLiveCLITreeConfigIgnored TestLiveCLIWritesOnlyInTheTree TestRealCLICrash
+}
 
 # Core dumps go to apport, as on a plain Ubuntu, for this one test.
-old=$(cat /proc/sys/kernel/core_pattern)
-restore() { sudo sysctl -qw "kernel.core_pattern=$old"; }
-trap restore EXIT
-sudo touch /var/log/apport.log
-sudo chmod 0644 /var/log/apport.log
-sudo sysctl -w 'kernel.core_pattern=|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E'
-CUTTLE_REQUIRE_APPORT=1 go test -race -v -count=1 -timeout 10m -run '^TestCoreDumpHandler$' ./internal/sandbox 2>&1 | tee "$log"
-passed TestCoreDumpHandler
-# The test reads apport's log: with apport never called it would prove little.
-grep -q 'called for' /var/log/apport.log || { cat /var/log/apport.log; die "apport was never called"; }
-restore
-trap - EXIT
-[ "$(cat /proc/sys/kernel/core_pattern)" = "$old" ] || die "core_pattern wasn't put back"
+apport_test() {
+  local old
+  old=$(cat /proc/sys/kernel/core_pattern)
+  restore() { sudo sysctl -qw "kernel.core_pattern=$old"; }
+  trap restore EXIT
+  sudo touch /var/log/apport.log
+  # Empty, so that what an earlier crash wrote does not pass for this test's.
+  sudo truncate -s 0 /var/log/apport.log
+  sudo chmod 0644 /var/log/apport.log
+  sudo sysctl -w 'kernel.core_pattern=|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E'
+  CUTTLE_REQUIRE_APPORT=1 go test -race -v -count=1 -timeout 10m -run '^TestCoreDumpHandler$' ./internal/sandbox 2>&1 | tee "$log"
+  passed TestCoreDumpHandler
+  # The test reads apport's log: with apport never called it would prove little.
+  grep -q 'called for' /var/log/apport.log || { cat /var/log/apport.log; die "apport was never called"; }
+  restore
+  trap - EXIT
+  [ "$(cat /proc/sys/kernel/core_pattern)" = "$old" ] || die "core_pattern wasn't put back"
+}
+
+handler
+phase claude_tests
+phase apport_test
+[ -z "$failed" ] || die "failed:$failed"
