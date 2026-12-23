@@ -250,7 +250,6 @@ func TestWhatCantBeReadIsNoWall(t *testing.T) {
 	}
 }
 
-// The search for a reason takes no longer than it may, and keeps no more.
 // Each of the two runs that look for the reason has its limit.
 func TestWhyNoBrowserStops(t *testing.T) {
 	b := newTB(t)
@@ -282,6 +281,7 @@ func TestWhyNoBrowserStops(t *testing.T) {
 	}
 }
 
+// The search for a reason takes no longer than it may, and keeps no more.
 func TestTryRenderHasLimitsWithChrome(t *testing.T) {
 	b := newRTB(t)
 	t0 := time.Now()
