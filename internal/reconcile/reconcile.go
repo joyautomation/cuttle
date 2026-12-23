@@ -40,8 +40,8 @@ type Host interface {
 
 // Relabeler is an optional Host method: a unit whose running files need no
 // change for a commit (nothing it reads changed) is recorded as running that
-// commit. Without it the next apply sees the unit on an older commit than
-// Prev and restarts it for nothing.
+// commit. Without it the next apply finds the unit behind Prev, and has to
+// check its health and compare its commit first.
 type Relabeler interface {
 	Relabel(unit, commit string)
 }
@@ -208,10 +208,16 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	// the unit runs Prev. It may run an older commit: after a failed apply that rolled
 	// back, or when main moved with no apply (the record of a rejection). The changes in
 	// between (a tag, say) must not be skipped or half-applied, so then the unit's own
-	// commit is compared.
+	// commit is compared. It may also be sick since that rollback. No later apply has to
+	// touch it then (the revert of the change that failed doesn't), so one that is
+	// unhealthy restarts here, and is checked again.
 	all := req.Changed
 	if cur != req.Prev {
-		var err error
+		err := r.Host.Health(ctx, unit)
+		if err != nil {
+			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s, and is unhealthy; restarting: %v", unit, short(cur), short(req.Prev), err)
+			return r.restart(ctx, ua, unit, req.Commit, cur)
+		}
 		if all, err = r.changes(ctx, cur, req.Commit); err != nil {
 			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s; restarting: %v", unit, short(cur), short(req.Prev), err)
 			return r.restart(ctx, ua, unit, req.Commit, cur)
@@ -223,8 +229,8 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	}
 	if !touchesRuntime(changed) {
 		// Nothing the running controller reads changed: it keeps running, and
-		// the host records it on the new commit so the next apply doesn't
-		// find it behind Prev and restart it.
+		// the host records it on the new commit, so the next apply finds it
+		// on Prev.
 		if rl, ok := r.Host.(Relabeler); ok {
 			rl.Relabel(unit, req.Commit)
 		}
