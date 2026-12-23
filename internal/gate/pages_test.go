@@ -181,6 +181,24 @@ func TestRealNautLayoutNoWebGLWithChrome(t *testing.T) {
 	}
 }
 
+// A unit's own service worker answers for none of its pages: the later ones throw,
+// and each is told.
+func TestRealNautWorkerWithChrome(t *testing.T) {
+	files := maps.Clone(realUnits()["page"])
+	files["hmi/src/routes/+page.svelte"] = "<script>navigator.serviceWorker.register('/sw.js')</script>\n<h1>x</h1>\n"
+	files["hmi/static/sw.js"] = answersAll
+	pages := []string{"/zz1", "/zz2", "/zz3"}
+	res, v := renderReal(t)(t, "worker", files, pages...)
+	if *res.Render != "done" || v.is != renderFails {
+		t.Errorf("naut says %q, and the verdict is %d", *res.Render, v.is)
+	}
+	for _, p := range pages {
+		if !strings.Contains(text(v), "screen "+p+" (desktop and phone): throws: ") {
+			t.Errorf("%s: its error isn't told", p)
+		}
+	}
+}
+
 // Two ways in which no page of a unit runs, whatever is in it: a page at the name
 // that naut's build gives an imported picture, which its content alone decides, and
 // an app.html of the unit's own that doesn't start the app.

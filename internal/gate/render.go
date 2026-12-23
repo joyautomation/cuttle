@@ -290,12 +290,26 @@ var probeFiles = map[string]string{
 
 // startFiles are the start check's project: the gate's own page, and one that
 // throws, in a folder whose name has a space. A naut that doesn't find that page
-// says that it was fine, and would say so of a unit's.
+// says that it was fine, and would say so of a unit's. So does one that lets the
+// first page's service worker answer for the second (joyautomation/nautilus#2111).
 var startFiles = func() map[string]string {
 	files := maps.Clone(probeFiles)
+	files["hmi/src/routes/+page.svelte"] += "<script>navigator.serviceWorker.register('/sw.js')</script>\n"
+	files["hmi/static/sw.js"] = answersAll
 	files["hmi/src/routes/a b/+page.svelte"] = "<script>throw new Error('" + startThrows + "')</script>\n"
 	return files
 }()
+
+// answersAll is a service worker that takes over at once and answers for every page,
+// also what naut asks a page to know that it is the right one.
+const answersAll = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+self.addEventListener('fetch', (e) => {
+	if (e.request.mode !== 'navigate') return;
+	const page = JSON.stringify(decodeURIComponent(new URL(e.request.url).pathname));
+	e.respondWith(new Response('<h1>all fine</h1><script>globalThis.__nautRouter = { entered: ' + page + ', status: 200 }</script>', { headers: { 'content-type': 'text/html' } }));
+});
+`
 
 const startThrows = "thrown to see whether it is noticed"
 

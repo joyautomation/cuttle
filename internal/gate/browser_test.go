@@ -126,7 +126,7 @@ func TestCheckBrowser(t *testing.T) {
 			t.Errorf("%s: %d runs, want %d", c.what, len(r.specs), len(c.answers))
 		}
 		sp := r.specs[0]
-		if want := sandbox.WatchRender(sandbox.ToolsDir+"/naut", "check", "--json", "."); sp.Profile != sandbox.Render || !slices.Equal(sp.Argv, want) || len(sp.ReadWrite) != 0 || r.page != probeFiles["hmi/src/routes/+page.svelte"] {
+		if want := sandbox.WatchRender(sandbox.ToolsDir+"/naut", "check", "--json", "."); sp.Profile != sandbox.Render || !slices.Equal(sp.Argv, want) || len(sp.ReadWrite) != 0 || r.page != startFiles["hmi/src/routes/+page.svelte"] {
 			t.Errorf("%s: it ran %+v on %q", c.what, sp, r.page)
 		}
 		if left, _ := os.ReadDir(g.Scratch); len(left) != 0 {
