@@ -23,7 +23,7 @@ func (b *Builder) goesPast(all []store.Request) (revert, front *store.Request) {
 		return nil, nil
 	}
 	for i, r := range all {
-		if r.State == store.Approved && holdsMain(r) {
+		if r.State == store.Approved && holdsMain(r) && r.RevertOf == "" {
 			return first, &all[i]
 		}
 	}

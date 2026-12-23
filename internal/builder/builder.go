@@ -1230,6 +1230,13 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	if b.Remote != nil {
 		return b.viaRemote(ctx, r, head, spec)
 	}
+	if r.Remote != nil && r.RevertOf != "" {
+		// Cuttle was started without the remote that this revert waited for: it goes on
+		// as if there had been none.
+		if r, err = b.dropStaged(ctx, r); err != nil {
+			return err
+		}
+	}
 	if r.Remote != nil && (r.Remote.Phase == store.RemoteStaged || r.Remote.Phase == store.RemoteWaiting) {
 		return fmt.Errorf("builder: %s: out for CI, and remote mode is off", r.ID)
 	}

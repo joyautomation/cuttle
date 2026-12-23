@@ -196,11 +196,12 @@ func (h *hub) changed(c store.Change) {
 
 // remoteStep is the part of r's remote record the card words differently.
 func remoteStep(r store.Request) (s struct {
-	phase  store.RemotePhase
-	pushed bool
+	phase   store.RemotePhase
+	pushed  bool
+	trouble store.Trouble
 }) {
 	if r.Remote != nil {
-		s.phase, s.pushed = r.Remote.Phase, r.Remote.MainPushed
+		s.phase, s.pushed, s.trouble = r.Remote.Phase, r.Remote.MainPushed, r.Remote.Trouble
 	}
 	return s
 }

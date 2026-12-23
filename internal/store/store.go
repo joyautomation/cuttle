@@ -163,6 +163,9 @@ func Approval(by string, at time.Time, round int, commit, tree, override string)
 			return err
 		}
 		r.Decision = &Decision{Kind: Approve, By: by, At: at, Round: round, Commit: commit, Tree: tree}
+		if r.Remote != nil { // a new approval is tried at once, whatever an earlier one ran into
+			r.Remote.Trouble = ""
+		}
 		if override != "" { // CheckApprove found it to be this result's
 			r.Decision.Overrode, _ = r.Override()
 		}

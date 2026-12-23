@@ -21,15 +21,23 @@ import (
 // meanwhile would hold up the read of the answer. An approved one goes past a request
 // that waits for CI (goesPast), but one behind a merged request whose push of main is pending
 // doesn't: that wait has no limit, and checks go on during it.
+//
+// A revert that waits for a remote in trouble is passed over until its next try is due:
+// that wait has no limit either. When it is due it is first again.
 func (b *Builder) revertFirst(all []store.Request) *store.Request {
-	pushing := false // a merged request still holds main
+	return b.firstRevert(all, func(r store.Request) bool { return b.waitsForRemote(r) && b.pushWaits(r) })
+}
+
+// firstRevert is revertFirst without the reverts that wait.
+func (b *Builder) firstRevert(all []store.Request, waits func(store.Request) bool) *store.Request {
+	pushing := false // a merged request, or a revert that waits, holds main
 	for _, r := range all {
-		pushing = pushing || b.Remote != nil && r.State == store.Applying && holdsMain(r)
+		pushing = pushing || b.Remote != nil && holdsMain(r) && (r.State == store.Applying || waits(r))
 	}
 	var first *store.Request
 	best := 0
 	for i, r := range all {
-		if r.RevertOf == "" {
+		if r.RevertOf == "" || waits(r) {
 			continue
 		}
 		rank := 0
@@ -258,7 +266,9 @@ func (b *Builder) mayGate(was store.Request) (*gateStopped, error) {
 	if was.RevertOf != "" {
 		return nil, nil // nothing goes before a revert that has begun
 	}
-	if first := b.revertFirst(b.live(all)); first != nil {
+	// One try at a remote in trouble is no reason to stop a gate run, due or not: each
+	// would, and a run that takes longer than the longest wait would never end.
+	if first := b.firstRevert(b.live(all), b.waitsForRemote); first != nil {
 		return &gateStopped{revert: first}, nil
 	}
 	return nil, nil
@@ -400,7 +410,7 @@ func (b *Builder) turnView(all []store.Request, id string) turnView {
 // isn't one of these.
 func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting {
 	switch {
-	case r.State == store.Approved && r.Remote != nil && r.Remote.Phase != store.RemoteFailed:
+	case r.State == store.Approved && r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Trouble != ""):
 		return nil // the card says where it is on its way through the remote
 	case r.State == store.Approved || r.State == store.Gating:
 	case r.State == store.Queued && !needsAgent(r):
