@@ -355,7 +355,7 @@ func TestWhatRenderBinds(t *testing.T) {
 			t.Errorf("%s shows %s, want %s", at, root, src)
 		case ours, slices.Contains(system, at):
 		case strings.HasPrefix(at, "/usr/"): // what the machine itself mounts there
-		case strings.HasPrefix(at, "/proc/"): // the masks: TestRenderShows
+		case strings.HasPrefix(at, "/proc/"): // the masks: TestRenderShowsWithChrome
 		default:
 			t.Errorf("the render profile shows %s, from %s", at, root)
 		}
@@ -464,7 +464,7 @@ func TestBrowserOfAnotherUser(t *testing.T) {
 // The filter, from inside a nested user and network namespace with every
 // capability there. An "ok", ENOTTY or the like is a control: the probe's call
 // works when no rule is in the way.
-func TestRenderFilter(t *testing.T) {
+func TestRenderFilterWithChrome(t *testing.T) {
 	b := newRTB(t)
 	got := map[string]string{}
 	out := b.render(t, "", "nested", "doors")
@@ -539,7 +539,7 @@ func TestProcMasks(t *testing.T) {
 
 // All that a page could import and print: the whole list of what is mounted,
 // the environment, and nothing in /proc but the processes' folders.
-func TestRenderShows(t *testing.T) {
+func TestRenderShowsWithChrome(t *testing.T) {
 	b := newRTB(t)
 	want := map[string]bool{"/": true, "/proc": true, "/usr": true, "/usr/local": true, "/probe": true, "/work": true,
 		"/tmp": true, SandboxHome: true, helperPath: true, ToolsDir + "/naut": true, BrowserDir: true,
@@ -623,7 +623,7 @@ func checkSweep(t *testing.T, out string) {
 }
 
 // Every kind of process that Chrome runs has the walls of the table.
-func TestRenderRealNautProcessKinds(t *testing.T) {
+func TestRenderRealNautProcessKindsWithChrome(t *testing.T) {
 	b := newRTB(t)
 	// The page says whether it got WebGL.
 	unit := hmiUnit(t, b.dir(t, "unit"), "const c = (k) => !!document.createElement('canvas').getContext(k); throw new Error('webgl ' + c('webgl') + ' ' + c('webgl2') + ' 2d ' + c('2d'));")
@@ -650,7 +650,7 @@ func TestRenderRealNautProcessKinds(t *testing.T) {
 // refused all the same. naut has a block of its own for other addresses, which
 // is lifted here: what refuses then is ours. The test itself listens on the
 // machine's own 127.0.0.1, which a page would reach if the network were shared.
-func TestRenderRealNautReach(t *testing.T) {
+func TestRenderRealNautReachWithChrome(t *testing.T) {
 	b := newRTB(t)
 	var asked atomic.Int32
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -709,7 +709,7 @@ func TestRenderRealNautReach(t *testing.T) {
 
 // The other profiles never get the browser: its folder isn't there, and one
 // that is bound in and named doesn't start. The same browser renders in Render.
-func TestRenderRealNautOnlyThere(t *testing.T) {
+func TestRenderRealNautOnlyThereWithChrome(t *testing.T) {
 	b := newRTB(t)
 	unit := hmiUnit(t, b.dir(t, "unit"), "")
 	if render, errs := nautSays(t, b.render(t, unit, append([]string{"render-watch"}, nautCheck...)...)); render != "done" || len(errs) != 0 {
@@ -755,7 +755,7 @@ func TestRealNautKeepsChromesSandbox(t *testing.T) {
 
 // A real unit with four screens. The one that draws in 3D gets no WebGL and
 // says so; the others must be clean.
-func TestRenderRealNautLiftStation(t *testing.T) {
+func TestRenderRealNautLiftStationWithChrome(t *testing.T) {
 	src := os.Getenv("CUTTLE_TEST_NAUT_SRC")
 	if src == "" {
 		skipOrFail(t, "CUTTLE_TEST_NAUT_SRC is not set")

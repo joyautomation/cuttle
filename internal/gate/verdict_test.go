@@ -417,7 +417,7 @@ func TestVerdictOnALongList(t *testing.T) {
 // The pinned naut and the pinned browser on two small units, and on naut's own lift-station, which has
 // one page in 3D: that one is on the notice. With an error in another page it
 // fails.
-func TestRealNautVerdict(t *testing.T) {
+func TestRealNautVerdictWithChrome(t *testing.T) {
 	naut, examples := realNaut(t)
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
 	if shell == "" {

@@ -56,7 +56,7 @@ var buildsOwn = []string{"/app.js", "/app.css", "/pwa.js", "/sw.js", "/manifest.
 
 // serverHas says whether naut's server has an answer of its own at an address:
 // its routes as they are at the pin (server.go and mounts_controller.go there),
-// for a GET. TestRealNautServesItself notices when naut begins to tell by itself.
+// for a GET. TestRealNautServesItselfWithChrome notices when naut begins to tell by itself.
 func serverHas(at string) bool {
 	switch {
 	case strings.HasPrefix(at, "/api/"), at == "/_nautilus", strings.HasPrefix(at, "/_nautilus/"),

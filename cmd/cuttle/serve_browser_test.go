@@ -130,7 +130,7 @@ func TestTheBrowsersSandbox(t *testing.T) {
 
 // The line for the machine as it is, with the installed browser and the pinned
 // naut, and then with one fault after the other.
-func TestServesGateBrowserRealNaut(t *testing.T) {
+func TestServesGateBrowserRealNautWithChrome(t *testing.T) {
 	naut, shell := os.Getenv("CUTTLE_TEST_NAUT"), os.Getenv("CUTTLE_TEST_SHELL")
 	if naut == "" || shell == "" {
 		if os.Getenv("CI") != "" {
@@ -250,7 +250,7 @@ func relist(t *testing.T, dir string) {
 
 // The command for Ubuntu knows every library that the pinned browser asks for,
 // but for libc's own, which every machine has.
-func TestLibPackages(t *testing.T) {
+func TestLibPackagesWithChrome(t *testing.T) {
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
 	if shell == "" {
 		if os.Getenv("CI") != "" {

@@ -75,7 +75,7 @@ func TestOwnPages(t *testing.T) {
 // The rule is as the pinned naut is: every page here throws. Of the hidden ones
 // it says nothing. When it begins to, this fails, and the rule has to go (what
 // naut says itself is better). Every other page's error it does tell.
-func TestRealNautServesItself(t *testing.T) {
+func TestRealNautServesItselfWithChrome(t *testing.T) {
 	naut, _ := realNaut(t)
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
 	if shell == "" {

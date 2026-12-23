@@ -73,7 +73,7 @@ func leaked(out []byte, tokens []string) bool {
 // /opt), and when bound in it aborts on its SUID-helper check, since the
 // sandbox is no_new_privs and naut doesn't pass --no-sandbox. The log line
 // says whether a browser was found.
-func TestBwrapNautCredential(t *testing.T) {
+func TestBwrapNautCredentialWithChrome(t *testing.T) {
 	naut := os.Getenv("CUTTLE_TEST_NAUT")
 	if naut == "" {
 		skipOrFail(t, "CUTTLE_TEST_NAUT is not set")
@@ -82,6 +82,8 @@ func TestBwrapNautCredential(t *testing.T) {
 	b.Tools["naut"] = naut
 	if src := headlessShell(); src != "" { // as on a machine that can render
 		b.Browser = installBrowser(t, src)
+	} else if os.Getenv("CI") != "" {
+		t.Fatal("in CI this test must run with the browser: CUTTLE_TEST_SHELL is not set")
 	}
 	cred, tokens := dummyCred(t)
 	credFile := filepath.Join(b.dir(t, "cred"), ".credentials.json")

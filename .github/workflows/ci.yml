@@ -12,6 +12,9 @@ permissions:
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # The tests that need the gate's browser, by their names.
+  CHROME_TESTS: WithChrome$
 jobs:
   go:
     runs-on: ubuntu-24.04
@@ -33,35 +36,28 @@ jobs:
       # The Runner needs --bind-fd and --ro-bind-fd (tested with 0.9.0).
       - run: bwrap --version
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # A systemd user manager, for the scope limits (TestBwrapOOM skips
-      # without one).
-      - run: |
-          sudo loginctl enable-linger "$USER"
-          for i in $(seq 1 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
-      # naut at the pinned Nautilus commit (the one the diagram viewer is built
-      # from): TestLogicHashIsWhatTheControllerRuns compares the hash Show logic
-      # answers with what a real controller runs. In CI it fails, not skips.
-      - name: build naut at the pin
-        run: |
-          set -eu
-          repo=$(sed -n 's/^repo=//p' overlay/diagram/NAUTILUS_PIN)
-          commit=$(sed -n 's/^commit=//p' overlay/diagram/NAUTILUS_PIN)
-          src="$RUNNER_TEMP/nautilus"
-          git init -q "$src"
-          git -C "$src" fetch -q --depth 1 "$repo" "$commit"
-          git -C "$src" checkout -q FETCH_HEAD
-          (cd "$src" && go build -o "$RUNNER_TEMP/naut" ./cmd/naut)
-          echo "CUTTLE_TEST_NAUT=$RUNNER_TEMP/naut" >> "$GITHUB_ENV"
-          # TestRouteTableIsThePinnedNauts reads its routes; fails, not skips.
-          echo "CUTTLE_TEST_NAUT_SRC=$src" >> "$GITHUB_ENV"
-      # The gate's own browser, installed as a person does, for the tests of the
-      # sandbox that renders. They fail, not skip, without it.
+      - run: bash .github/test-machine.sh
+      # Without the gate's browser: a test that needs it and hasn't the name that
+      # $CHROME_TESTS asks for fails here. So each one runs in one of the two jobs.
+      - run: go test -race -skip "$CHROME_TESTS" ./...
+  # The tests that start the gate's own browser, installed as a person does.
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: bash .github/test-machine.sh
       - run: |
           go run ./cmd/cuttle gate-browser install
           echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
-      - run: go test -race -timeout 20m ./...
+      - run: go test -race -timeout 20m -run "$CHROME_TESTS" ./...
   # A customer's Ubuntu 24.04: its limit on user namespaces stays ON here (the
   # go job turns it off). Without the setup Cuttle says what to do; after it
   # the gate runs a unit and the escape tests pass.
@@ -76,24 +72,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
-      - run: |
-          sudo loginctl enable-linger "$USER"
-          for i in $(seq 1 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
-      - name: build cuttle, and naut at the pin
-        run: |
-          set -eu
-          go build -o "$RUNNER_TEMP/cuttle" ./cmd/cuttle
-          repo=$(sed -n 's/^repo=//p' overlay/diagram/NAUTILUS_PIN)
-          commit=$(sed -n 's/^commit=//p' overlay/diagram/NAUTILUS_PIN)
-          src="$RUNNER_TEMP/nautilus"
-          git init -q "$src"
-          git -C "$src" fetch -q --depth 1 "$repo" "$commit"
-          git -C "$src" checkout -q FETCH_HEAD
-          (cd "$src" && go build -o "$RUNNER_TEMP/naut" ./cmd/naut)
-          echo "CUTTLE_TEST_NAUT=$RUNNER_TEMP/naut" >> "$GITHUB_ENV"
-          echo "CUTTLE_TEST_NAUT_SRC=$src" >> "$GITHUB_ENV"
+      - run: bash .github/test-machine.sh
+      - run: go build -o "$RUNNER_TEMP/cuttle" ./cmd/cuttle
       # The gate's own browser, installed as a person does, for the tests of the
       # sandbox that renders. They fail, not skip, without it.
       - run: |

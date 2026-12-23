@@ -80,7 +80,7 @@ func TestRunnerRefusesABrowser(t *testing.T) {
 
 // The agent's sandbox as newRunner makes it, on a machine with the browser: the
 // browser isn't in it, can't be bound, and doesn't work when it is there anyway.
-func TestRunnersAgentSeesNoBrowser(t *testing.T) {
+func TestRunnersAgentSeesNoBrowserWithChrome(t *testing.T) {
 	dir := browserHome(t)
 	naut := os.Getenv("CUTTLE_TEST_NAUT")
 	shells, _ := filepath.Glob(filepath.Join(realHome, ".cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64"))

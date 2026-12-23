@@ -84,7 +84,7 @@ func TestReadWalls(t *testing.T) {
 
 // The reasons that a browser doesn't start, each with the real one: a library
 // that isn't there, and a sandbox in which nothing can make a namespace.
-func TestWhyNoBrowser(t *testing.T) {
+func TestWhyNoBrowserWithChrome(t *testing.T) {
 	b := newRTB(t)
 	why := func(b *Bwrap) error { return b.WhyNoBrowser(context.Background()) }
 	if err := why(b.Bwrap); err != nil {
@@ -128,7 +128,7 @@ func TestWhyNoBrowser(t *testing.T) {
 // The watcher reads /proc, and in a render that holds the render's own processes
 // only: one outside that looks like Chrome's isn't seen. Without the sandbox the
 // same watcher sees it.
-func TestWatchSeesOnlyTheRender(t *testing.T) {
+func TestWatchSeesOnlyTheRenderWithChrome(t *testing.T) {
 	b := newRTB(t)
 	decoy := exec.Command("/bin/sleep", "60")
 	decoy.Args[0] = "/x/chrome-headless-shell --type=decoy"
@@ -282,7 +282,7 @@ func TestWhyNoBrowserStops(t *testing.T) {
 	}
 }
 
-func TestTryRenderHasLimits(t *testing.T) {
+func TestTryRenderHasLimitsWithChrome(t *testing.T) {
 	b := newRTB(t)
 	t0 := time.Now()
 	if out, err := b.tryRender(context.Background(), 500*time.Millisecond, "/bin/sleep", "60"); err == nil || !strings.Contains(err.Error(), "longer than 500ms") || time.Since(t0) > 20*time.Second {

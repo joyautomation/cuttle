@@ -485,7 +485,7 @@ var pagesMark = regexp.MustCompile(`: ([0-9]+) pages? \(`)
 // looks like the number.
 func pagesBuilt(out string) (n int, ok bool) {
 	m := pagesMark.FindAllStringSubmatchIndex(out, 2)
-	if len(m) != 1 || strings.Count("\n"+out, "\nbuilt ") != 1 {
+	if len(m) != 1 {
 		return 0, false
 	}
 	line := out[strings.LastIndex(out[:m[0][0]], "\n")+1:]
