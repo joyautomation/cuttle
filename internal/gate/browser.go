@@ -8,6 +8,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/sandbox"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -21,6 +23,16 @@ type Browser struct {
 	// MayRender is asked before every render: an error says why there is none
 	// now, such as a browser that is too old.
 	MayRender func() error
+	// Look is the whole check of the browser, with CheckBrowser in it. The gate
+	// asks for it again from time to time, so that a repair is noticed.
+	Look func(ctx context.Context) error
+	// Now is the clock, time.Now when nil.
+	Now func() time.Time
+
+	once   sync.Once
+	busy   chan struct{} // full while someone has the browser, who alone may use the rest
+	looked time.Time     // when Look last gave an answer
+	found  error         // and which
 }
 
 // render runs naut check with the browser on the project in dir. Every render
@@ -31,7 +43,7 @@ func (g *Gate) render(ctx context.Context, unit, dir string, wrap func(...string
 		return nil, nil, errors.New("gate: there is no browser")
 	}
 	if err := g.Browser.MayRender(); err != nil {
-		return nil, nil, err
+		return nil, nil, NotNow(err)
 	}
 	argv := append([]string{sandbox.ToolsDir + "/naut"}, checkArgs...)
 	if wrap != nil {

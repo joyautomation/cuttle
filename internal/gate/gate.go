@@ -270,6 +270,9 @@ var unitRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func validUnit(u string) bool { return unitRe.MatchString(u) }
 
+// timeoutID is the finding of a run that was stopped for its time.
+const timeoutID = "cuttle/timeout"
+
 // outcome is one sandboxed naut run, before anyone reads its output.
 type outcome struct {
 	code   int
@@ -285,7 +288,7 @@ func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepN
 	if err := os.MkdirAll(g.Scratch, 0o700); err != nil {
 		return nil, nil, err
 	}
-	scratch, err := os.MkdirTemp(g.Scratch, "gate-")
+	scratch, err := os.MkdirTemp(g.Scratch, runPrefix)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -338,7 +341,7 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err() // the builder is shutting down: not a verdict
 		}
-		return fail("cuttle/timeout", fmt.Sprintf("naut %s ran longer than %s and was stopped", args[0], timeout))
+		return fail(timeoutID, fmt.Sprintf("naut %s ran longer than %s and was stopped", args[0], timeout))
 	}
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err() // shutting down: a killed run is not a verdict

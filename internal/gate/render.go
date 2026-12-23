@@ -342,7 +342,7 @@ func (g *Gate) project(files map[string]string) (dir string, err error) {
 	if err := os.MkdirAll(g.Scratch, 0o700); err != nil {
 		return "", err
 	}
-	if dir, err = os.MkdirTemp(g.Scratch, "probe-"); err != nil {
+	if dir, err = os.MkdirTemp(g.Scratch, ownPrefix); err != nil {
 		return "", err
 	}
 	defer func() {

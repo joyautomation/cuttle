@@ -183,7 +183,7 @@ func TestEveryRenderAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	no = errors.New("too old")
-	if _, err := g.CheckBrowser(context.Background()); !errors.Is(err, no) || len(r.specs) != 1 {
+	if _, err := g.CheckBrowser(context.Background()); !errors.Is(err, no) || !IsNotNow(err) || len(r.specs) != 1 {
 		t.Errorf("%d runs: %v", len(r.specs), err)
 	}
 	for _, b := range []*Browser{nil, {}, {Runner: r}, {MayRender: func() error { return nil }}} {

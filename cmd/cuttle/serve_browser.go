@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -22,8 +24,24 @@ type gateBrowser struct {
 	pin    gatebrowser.Pin
 	zipSum string // of this machine's zip
 	dir    string
-	bw     *sandbox.Bwrap
-	now    func() time.Time // time.Now, but in tests
+	// sandbox makes the one sandbox that has the browser. A Bwrap keeps what it
+	// found at its first start, also that there was no browser, so each check
+	// makes a new one: bw, which the gate then uses.
+	sandbox func() *sandbox.Bwrap
+	bw      atomic.Pointer[sandbox.Bwrap]
+	now     func() time.Time      // time.Now, but in tests
+	copy    func() string         // sandbox.CopyWarning
+	free    func() (int64, error) // freeMemory
+	log     func(line string)     // to serve's log
+	said    string                // the last line about the browser
+	forG    *gate.Browser
+}
+
+var _ sandbox.Runner = (*gateBrowser)(nil)
+
+// Start implements sandbox.Runner for the gate.
+func (b *gateBrowser) Start(ctx context.Context, spec sandbox.Spec) (sandbox.Handle, error) {
+	return b.bw.Load().Start(ctx, spec)
 }
 
 // newGateBrowser looks at nothing on the disk yet: check does. The error is why
@@ -43,33 +61,101 @@ func newGateBrowser(state, naut string) (*gateBrowser, error) {
 	}
 	dir := filepath.Join(root, pin.Version)
 	// The gate's other sandbox, the twins' and the runners' never have it.
-	bw := &sandbox.Bwrap{Tools: map[string]string{"naut": naut}, Roots: []string{filepath.Join(state, "gate")},
-		Refuse: []string{state}, Scope: true, Browser: dir}
-	return &gateBrowser{pin: pin, zipSum: dl.SHA256, dir: dir, bw: bw, now: time.Now}, nil
+	bw := func() *sandbox.Bwrap {
+		return &sandbox.Bwrap{Tools: map[string]string{"naut": naut}, Roots: []string{filepath.Join(state, "gate")},
+			Refuse: []string{state}, Scope: true, Browser: dir}
+	}
+	b := &gateBrowser{pin: pin, zipSum: dl.SHA256, dir: dir, sandbox: bw, now: time.Now, copy: sandbox.CopyWarning, free: freeMemory,
+		log: func(l string) { fmt.Fprintln(os.Stderr, "cuttle serve:", l) }}
+	b.bw.Store(bw())
+	b.forG = &gate.Browser{Runner: b, MayRender: b.mayRender, Now: func() time.Time { return b.now() }}
+	return b, nil
 }
 
-// forGate is what the gate gets.
-func (b *gateBrowser) forGate() *gate.Browser {
-	return &gate.Browser{Runner: b.bw, MayRender: func() error { return b.pin.MayRender(b.now()) }}
+// forGate is what the gate gets, the same at every call.
+func (b *gateBrowser) forGate() *gate.Browser { return b.forG }
+
+// lookWith makes g's browser one that can be looked at. Before g runs.
+func (b *gateBrowser) lookWith(g *gate.Gate) {
+	b.forG.Look = func(ctx context.Context) error {
+		first, err := b.check(ctx, g)
+		if ctx.Err() == nil {
+			if l := b.line(first, err); l != b.said {
+				b.said = l
+				b.log(l)
+			}
+		}
+		return err
+	}
 }
 
-// check looks at the installed files, the browser's age and one real render, and
-// returns the one line for serve's log. It takes some seconds.
-func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) string {
-	var first error
-	err := gatebrowser.Check(b.dir, b.zipSum)
+var (
+	errOldCopy  = errors.New("Cuttle's copy of bubblewrap isn't known to be up to date")
+	errNoMemory = errors.New("this machine has too little memory free")
+	errMemory   = errors.New("can't tell how much memory is free")
+)
+
+// mayRender is asked before every render: what can change while the browser
+// stays as it is.
+func (b *gateBrowser) mayRender() error {
+	if err := b.pin.MayRender(b.now()); err != nil {
+		return err
+	}
+	if b.copy() != "" {
+		return errOldCopy
+	}
+	// The cap on a render's memory keeps nothing free for the running units.
+	need := sandbox.RenderMemory()
+	switch free, err := b.free(); {
+	case err != nil:
+		return fmt.Errorf("%w: %w", errMemory, err)
+	case free < need:
+		return fmt.Errorf("%w: %d MiB, and opening screens can take %d", errNoMemory, free>>20, need>>20)
+	}
+	return nil
+}
+
+// freeMemory is what the kernel says can be used without swapping.
+func freeMemory() (int64, error) {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, err
+	}
+	return memAvailable(string(b))
+}
+
+func memAvailable(meminfo string) (int64, error) {
+	for l := range strings.Lines(meminfo) {
+		if f := strings.Fields(l); len(f) == 3 && f[0] == "MemAvailable:" && f[2] == "kB" {
+			n, err := strconv.ParseInt(f[1], 10, 53)
+			if err != nil || n < 0 {
+				break
+			}
+			return n << 10, nil
+		}
+	}
+	return 0, errors.New("/proc/meminfo has no MemAvailable that can be read")
+}
+
+// check looks at the installed files, at what mayRender says and at one real
+// render. first is what was wrong with the first of two tries. It takes some
+// seconds.
+func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) (first, err error) {
+	bw := b.sandbox()
+	b.bw.Store(bw)
+	err = gatebrowser.Check(b.dir, b.zipSum)
 	if err == nil {
-		err = b.pin.MayRender(b.now())
+		err = gate.NotNow(b.mayRender())
 	}
 	if err == nil {
-		if first, err = g.CheckBrowser(ctx); err != nil && ctx.Err() == nil {
+		if first, err = g.CheckBrowser(ctx); err != nil && ctx.Err() == nil && !gate.IsNotNow(err) {
 			// Only a reason that it knows says more than the render did.
 			// A wall that is missing is told before any of them.
 			var libs *sandbox.MissingLibrariesError
 			var walls *sandbox.WallsError
 			var why error
 			if !errors.As(err, &walls) || len(walls.Wrong) == 0 {
-				why = b.bw.WhyNoBrowser(ctx)
+				why = bw.WhyNoBrowser(ctx)
 			}
 			if errors.As(why, &libs) || errors.Is(why, sandbox.ErrNoNested) {
 				err = why
@@ -78,7 +164,7 @@ func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) string {
 			}
 		}
 	}
-	return b.line(first, err)
+	return first, err
 }
 
 const (
@@ -109,7 +195,7 @@ func (b *gateBrowser) verdict(err error) string {
 	name, old := "Chrome "+b.pin.Version, b.pin.MayRender(b.now())
 	if err == nil {
 		if d := b.pin.Days(b.now()); d >= gatebrowser.WarnDays {
-			return fmt.Sprintf("WARNING: the gate's browser works, but it is %d days old, and Cuttle stops using it at %d. What to do: update Cuttle, run `%s`%s", d, gatebrowser.StopDays, installBrowser, thenRestart)
+			return "WARNING: the gate's browser works, but it is " + getsOld(d)
 		}
 		return "the gate's browser works (" + name + ")."
 	}
@@ -125,6 +211,12 @@ func (b *gateBrowser) verdict(err error) string {
 	var libs *sandbox.MissingLibrariesError
 	above := func(p string) bool { return p != b.dir && !strings.HasPrefix(p, b.dir+"/") }
 	switch {
+	case errors.Is(err, errOldCopy): // serve has a line of its own about that, with what to do
+		return "WARNING: the gate's browser isn't used: " + why + "."
+	case errors.Is(err, errNoMemory):
+		return "WARNING: the gate's browser isn't used now: " + why + ". What to do: give this machine more memory, or run less on it."
+	case errors.Is(err, errMemory):
+		return "WARNING: the gate's browser isn't used now: " + why + ". What to do: let the user that runs cuttle serve read /proc/meminfo, which must have a line MemAvailable."
 	case errors.Is(err, gatebrowser.ErrTooOld):
 		do = "update Cuttle, run `" + installBrowser + "`" + thenRestart
 	case errors.Is(err, gatebrowser.ErrClock):
@@ -167,6 +259,45 @@ func (b *gateBrowser) verdict(err error) string {
 	return "WARNING: the gate's browser doesn't work: " + why + ". What to do: " + do
 }
 
+func getsOld(days int) string {
+	return fmt.Sprintf("%d days old, and Cuttle stops using it at %d. What to do: update Cuttle, run `%s`%s", days, gatebrowser.StopDays, installBrowser, thenRestart)
+}
+
+// daily is what serve says once a day, since it runs for months: that the copy of
+// bubblewrap or the browser has got old meanwhile. It starts nothing. b is nil
+// when there can be no browser.
+func daily(b *gateBrowser, copyWarning func() string) (lines []string) {
+	if w := copyWarning(); w != "" {
+		lines = append(lines, "WARNING: "+w)
+	}
+	if b == nil {
+		return lines
+	}
+	if _, err := os.Lstat(b.dir); err != nil {
+		return lines // not installed: said at the start, and no fault
+	}
+	if err := b.pin.MayRender(b.now()); err != nil {
+		lines = append(lines, b.line(nil, err))
+	} else if d := b.pin.Days(b.now()); d >= gatebrowser.WarnDays {
+		lines = append(lines, "WARNING: the gate's browser is "+getsOld(d))
+	}
+	return lines
+}
+
+// everyDay logs daily's lines at each tick until ctx ends.
+func everyDay(ctx context.Context, tick <-chan time.Time, lines func() []string, log func(string)) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick:
+			for _, l := range lines() {
+				log(l)
+			}
+		}
+	}
+}
+
 // errRender marks a render that failed though the installed files are right.
 type errRender struct{ error }
 
@@ -202,16 +333,12 @@ func debianPackages(libs []string) string {
 	return " (on Ubuntu 24.04: `sudo apt-get install " + strings.Join(pkgs, " ") + "`)"
 }
 
-// checkGateBrowser logs the line. b is nil when there can be no browser, for the
-// reason why.
-func checkGateBrowser(ctx context.Context, b *gateBrowser, why error, g *gate.Gate) {
-	line := ""
+// checkGateBrowser looks at the browser, which logs the line. b is nil when there
+// can be no browser, for the reason why.
+func checkGateBrowser(ctx context.Context, b *gateBrowser, why error) {
 	if b == nil {
-		line = "the gate has no browser: " + why.Error() + "."
-	} else {
-		line = b.check(ctx, g)
+		fmt.Fprintln(os.Stderr, "cuttle serve: the gate has no browser: "+why.Error()+".")
+		return
 	}
-	if ctx.Err() == nil {
-		fmt.Fprintln(os.Stderr, "cuttle serve:", line)
-	}
+	b.forG.LookNow(ctx) // the gate keeps the answer
 }
