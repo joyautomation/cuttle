@@ -136,6 +136,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: read # to see that ci passed on the commit
       id-token: write # to sign the attestation
       attestations: write
     steps:

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # release-publish.sh <release dir> <tag> [--check | --dry-run]: makes the GitHub release
 # of a tag from the built files. It refuses wrong sums, a missing archive, a
-# tag whose commit isn't in main's history and a release that exists already.
+# tag whose commit isn't in main's history, a commit that ci hasn't passed as a
+# push to main and a release that exists already.
 # With --check it refuses the same and then publishes nothing: run before
 # anything public is said about the files. With --dry-run it asks nothing about
 # the tag either, which a dry run doesn't have. It needs gh, GH_TOKEN,
@@ -47,6 +48,18 @@ case $status in
   behind | identical) ;;
   *) die "$tag isn't on main's history ($status): merge it first" ;;
 esac
+# main's history also has commits that ci found red, or never ran: every job of
+# its newest run for a push of this commit to main has to be a success.
+run=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&per_page=100" \
+  --jq '.workflow_runs | sort_by(.run_number) | last // empty | "\(.id) \(.status)"') || die "ci's runs can't be read"
+[ -n "$run" ] || die "ci has no run of a push to main for $sha: if it was only just pushed, rerun this job later"
+read -r id state <<<"$run"
+[ "$state" = completed ] || die "ci is still running on $sha ($state): rerun this job when it is done"
+jobs=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100" \
+  --jq '.jobs[] | "\(.conclusion) \(.name)"') || die "the jobs of ci's run $id can't be read"
+[ -n "$jobs" ] || die "ci's run $id has no jobs"
+red=$(grep -v '^success ' <<<"$jobs" || true)
+[ -z "$red" ] || die "ci isn't green on $sha. Rerun its failed jobs, and this job once they pass. Not a success:"$'\n'"$red"
 if [ "$mode" = --check ]; then
   echo "release-publish: $tag can be published"
   exit 0

@@ -8,8 +8,19 @@ trap 'rm -rf "$top"' EXIT
 mkdir "$top/bin"
 cat >"$top/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-# Answers from the variables, and keeps what it was asked to write.
+# Answers from the variables, and keeps what it was asked to write. ci's runs
+# and jobs are answered as JSON, through the filter that was asked for, and only
+# to a request that names the workflow, the commit, the push and main.
+runs=${RUNS-}
+[ -n "$runs" ] || runs='{"workflow_runs":[{"id":7,"run_number":3,"status":"completed"}]}'
+jobs=${JOBS-}
+# Two pages, as --paginate hands them to the filter.
+[ -n "$jobs" ] || jobs='{"jobs":[{"name":"go","conclusion":"success"}]}{"jobs":[{"name":"chrome","conclusion":"success"}]}'
 case "$1 $*" in
+  *" repos/o/r/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=100 --jq "*)
+    [ -z "${RUNS_DOWN:-}" ] || exit 1; jq -r "${@: -1}" <<<"$runs" ;;
+  *" --paginate repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100 --jq "*)
+    [ -z "${JOBS_DOWN:-}" ] || exit 1; jq -r "${@: -1}" <<<"$jobs" ;;
   "api "*/releases\ *) [ -z "${LIST_DOWN:-}" ] || exit 1; printf '%s\n' ${RELEASES:-v0.9.0} ;;
   "api "*/commits/refs/tags/*) [ -n "${TAGGED:-}" ] || exit 1; echo "$TAGGED" ;;
   "api "*/compare/main...*) [ -z "${COMPARE_DOWN:-}" ] || exit 1; echo "${STATUS:-behind}" ;;
@@ -86,4 +97,16 @@ files v1.2.3; publish TAGGED= -- v1.2.3; refused "no such tag" "there is no tag"
 files v1.2.3; publish TAGGED=ffffffffffffffffffffffffffffffffffffffff -- v1.2.3; refused "a tag that moved" "the files were built from"
 files vfoo; publish -- vfoo; refused "a tag that is no version" "isn't a version"
 files dev-0123456789ab; publish -- dev-0123456789ab; refused "a dry run's name can't be published" "isn't a version"
+files v1.2.3; publish 'JOBS={"jobs":[{"name":"go","conclusion":"success"}]}{"jobs":[{"name":"walls","conclusion":"failure"}]}' -- v1.2.3
+refused "a commit that ci found red" "failure walls"
+files v1.2.3; publish 'JOBS={"jobs":[{"name":"go","conclusion":"skipped"}]}' -- v1.2.3 --check
+refused "a job that didn't run" "skipped go"
+files v1.2.3; publish 'RUNS={"workflow_runs":[{"id":7,"run_number":3,"status":"in_progress"},{"id":6,"run_number":2,"status":"completed"}]}' -- v1.2.3 --check
+refused "ci still running, after an older run that was done" "rerun this job when it is done"
+files v1.2.3; publish 'RUNS={"workflow_runs":[{"id":7,"run_number":3,"status":"queued"}]}' -- v1.2.3
+refused "ci not started yet" "still running"
+files v1.2.3; publish 'RUNS={"workflow_runs":[]}' -- v1.2.3; refused "a commit that ci never ran" "ci has no run"
+files v1.2.3; publish 'JOBS={"jobs":[]}' -- v1.2.3; refused "a run without jobs" "has no jobs"
+files v1.2.3; publish RUNS_DOWN=1 -- v1.2.3; refused "ci's runs can't be read" "runs can't be read"
+files v1.2.3; publish JOBS_DOWN=1 -- v1.2.3; refused "ci's jobs can't be read" "can't be read"
 exit $fail
