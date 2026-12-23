@@ -1,7 +1,8 @@
 name: browser-pin-weekly
 # Is the browser's pin behind Chrome's stable channel? The gate stops opening
 # screens when the pin is old (internal/gatebrowser/age.go), so this says in one
-# issue what to do. It changes no code. GitHub switches a schedule off after 60
+# issue what to do. And is each Go release line that the workflows and the README
+# name still supported? It says so in an issue of its own. It changes no code. GitHub switches a schedule off after 60
 # days without a commit in the repository.
 on:
   schedule:
@@ -25,3 +26,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/browser-pin-watch.sh "$RUNNER_TEMP/list.json"
+      # Also after a failure above: the two have nothing to do with each other.
+      - if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/go-line-watch.sh
