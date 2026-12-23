@@ -420,11 +420,15 @@ func TestCoreCheck(t *testing.T) {
 	settleCrashDirs(t)
 }
 
-// apportLog returns /var/log/apport.log's lines after the first n.
-func apportLog(n int) ([]string, int) {
+// apportLog returns /var/log/apport.log's lines after the first n. A log that
+// isn't there yet has none.
+func apportLog(n int) ([]string, int, error) {
 	f, err := os.Open("/var/log/apport.log")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, n, nil
+	}
 	if err != nil {
-		return []string{"(apport.log: " + err.Error() + ")"}, n
+		return nil, n, err
 	}
 	defer f.Close()
 	var out []string
@@ -436,7 +440,7 @@ func apportLog(n int) ([]string, int) {
 		}
 		i++
 	}
-	return out, i
+	return out, i, s.Err()
 }
 
 // Where core_pattern pipes to apport (the dev box): what apport does with a
@@ -450,12 +454,15 @@ func apportLog(n int) ([]string, int) {
 func TestCoreDumpHandler(t *testing.T) {
 	pat, _ := os.ReadFile("/proc/sys/kernel/core_pattern")
 	if !strings.HasPrefix(string(pat), "|/usr/share/apport/apport ") {
+		if os.Getenv("CUTTLE_REQUIRE_APPORT") != "" {
+			t.Fatalf("this job must run this test, not skip it: core_pattern doesn't pipe to apport: %q", pat)
+		}
 		t.Skipf("core_pattern doesn't pipe to apport: %q", pat)
 	}
 	b := newTB(t)
 	_, tokens := dummyCred(t)
 	token := tokens[0]
-	_, logN := apportLog(0)
+	_, logN, logErr := apportLog(0)
 	t.Run("no apport socket, not system.slice", func(t *testing.T) {
 		// The probe waits on stdin, so its cgroup can be read from the host
 		// (inside, the cgroup namespace shows "/"): apport reads it from the
@@ -503,31 +510,33 @@ func TestCoreDumpHandler(t *testing.T) {
 			if !strings.Contains(out, fmt.Sprintf("core dumped %v\n", wantDumped)) {
 				t.Errorf("want core dumped %v:\n%s", wantDumped, out)
 			}
-			// Apport runs after the process is gone; wait for its log line
-			// when one is due and the log can be read (group adm).
+			// Apport runs after the process is gone. When it is due, wait
+			// for its first line; when it isn't, the whole time, so that a
+			// late line is seen. Its wording differs by version, so any new
+			// line counts (the log is read by group adm).
 			var lines []string
 			deadline := time.Now().Add(10 * time.Second)
-			if !wantDumped {
-				deadline = time.Now().Add(time.Second)
-			}
-			for time.Now().Before(deadline) {
+			for time.Now().Before(deadline) && (!wantDumped || len(lines) == 0) {
 				var l []string
-				l, logN = apportLog(logN)
+				l, logN, logErr = apportLog(logN)
 				lines = append(lines, l...)
-				if strings.Contains(strings.Join(lines, "\n"), "crashed in a container") {
-					break
-				}
 				time.Sleep(200 * time.Millisecond)
 			}
 			for _, l := range lines {
 				t.Logf("apport: %s", l)
 			}
-			if !wantDumped && strings.Contains(strings.Join(lines, "\n"), "called for") {
+			if !wantDumped && len(lines) > 0 {
 				t.Errorf("apport was called at the limit of 1")
+			}
+			// The control for that: where apport is called, its log shows it.
+			if limit == "unlimited" && len(lines) == 0 {
+				t.Logf("apport.log gained nothing when apport was called (read error: %v): the check that it isn't called at the limit of 1 PROVED NOTHING", logErr)
 			}
 			newFiles(t, before, crashDirsAnd(tree), token)
 			if wantDumped {
 				settleCrashDirs(t)
+				// A late line of this crash isn't the next one's.
+				_, logN, logErr = apportLog(logN)
 			}
 		})
 	}
@@ -651,6 +660,9 @@ func cliPID(marker string) int {
 func TestRealCLICrash(t *testing.T) {
 	cli, err := exec.LookPath("claude")
 	if err != nil {
+		if os.Getenv("CUTTLE_REQUIRE_CLAUDE") != "" {
+			t.Fatal("this job must run this test, not skip it: no claude CLI")
+		}
 		t.Skip("no claude CLI")
 	}
 	cli, _ = filepath.EvalSymlinks(cli)

@@ -16,7 +16,7 @@ check() {
 ran='--- PASS: TestSomething (0.00s)'
 check nothing-skipped pass "$ran"
 check listed pass "$ran" '--- SKIP: TestLiveCLI (0.00s)'
-grep -q '^TestLiveCLI: needs the claude CLI$' "$top/out" || { echo "FAIL listed: it isn't printed"; failed=1; }
+grep -q '^TestLiveCLI: run by the walls job$' "$top/out" || { echo "FAIL listed: it isn't printed"; failed=1; }
 check listed-subtest pass "$ran" '    --- SKIP: TestLiveCLIModels/one (0.00s)'
 check unlisted fail "$ran" '--- SKIP: TestSomethingElse (0.00s)'
 check unlisted-subtest fail "$ran" '    --- SKIP: TestSomething/one (0.00s)'

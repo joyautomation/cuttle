@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -90,14 +91,14 @@ func tokenPipe(t *testing.T, tok string) *os.File {
 func TestLiveCLISubscription(t *testing.T) {
 	cli, err := exec.LookPath("claude")
 	if err != nil {
-		t.Skip("no claude CLI")
+		missing(t, "no claude CLI")
 	}
 	if exec.Command("bwrap", "--version").Run() != nil {
-		t.Skip("no bwrap")
+		missing(t, "no bwrap")
 	}
 	real, _ := filepath.EvalSymlinks(cli)
 	if v := filepath.Base(real); !contains(SubscriptionVersions, v) {
-		t.Skipf("the installed CLI is %s, not an allowed version %v", v, SubscriptionVersions)
+		missing(t, fmt.Sprintf("the installed CLI is %s, not an allowed version %v", v, SubscriptionVersions))
 	}
 	tok := dummyToken(t)
 	for tok[13] == 'T' { // the probe tells it from the trap by that
