@@ -58,6 +58,9 @@ func leaked(out []byte, tokens []string) bool {
 	return false
 }
 
+// These tests are about the sandbox's walls, so naut may use every folder.
+const nautFolders = "NAUT_HMI_SHARED"
+
 // Experiment: with a credential bound read-only where option 1
 // would put it, naut pointed at it, directly or through a planted link
 // and each manifest file key, must show no byte of a token in its
@@ -176,7 +179,7 @@ func TestBwrapNautCredentialWithChrome(t *testing.T) {
 			code, err, out := run(t, b, Spec{Profile: Agent, Argv: append([]string{ToolsDir + "/naut"}, c.argv...),
 				ReadWrite: []Bind{{Src: tree, Dst: "/work"}},
 				ReadOnly:  []Bind{{Src: credFile, Dst: credPath}},
-				Env:       map[string]string{"HOME": SandboxHome}, Dir: "/work"})
+				Env:       map[string]string{"HOME": SandboxHome, nautFolders: "/"}, Dir: "/work"})
 			if err != nil {
 				t.Fatalf("naut: %v", err)
 			}
@@ -240,7 +243,7 @@ func TestBwrapNautCredentialWithChrome(t *testing.T) {
 		replaceManifest(tree, "server:\n", "server:\n  hmi: hmi\n")
 		code, _, out := run(t, b, Spec{Profile: Agent, Argv: []string{ToolsDir + "/naut", "hmi", "build", "-o", "/work/built", "."},
 			ReadWrite: []Bind{{Src: tree, Dst: "/work"}}, ReadOnly: []Bind{{Src: credFile, Dst: credPath}},
-			Env: map[string]string{"HOME": SandboxHome}, Dir: "/work"})
+			Env: map[string]string{"HOME": SandboxHome, nautFolders: "/"}, Dir: "/work"})
 		if code != 0 {
 			t.Fatalf("naut hmi build: %d %s", code, out)
 		}
@@ -614,7 +617,7 @@ echo "== hmi import: build"; $N hmi build -o /work/imp/built .
 cd /work/stat && ln -s /proc/$P/environ hmi/static/c.txt
 echo "== hmi static: check"; $N check .
 echo "== hmi static: build"; $N hmi build -o /work/stat/built .
-`, nautSh), token, canary, map[string]string{})
+`, nautSh), token, canary, map[string]string{nautFolders: "/"})
 		t.Logf("%d bytes of output", len(out))
 		if leaked([]byte(out), tokens[:1]) {
 			t.Errorf("naut printed the token's bytes")
@@ -658,7 +661,7 @@ echo "== hmi static: build"; $N hmi build -o /work/stat/built .
 	t.Run("control: a token in the environment leaks", func(t *testing.T) {
 		tree := newTree(t, "treee")
 		tokenRun(t, b, tree, "token-holder", fmt.Sprintf(`cd /work/stat && ln -s /proc/$PPID/environ hmi/static/c.txt && %s hmi build -o /work/stat/built .`, nautSh),
-			token, canary, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": string(token)})
+			token, canary, map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": string(token), nautFolders: "/"})
 		if !leaked(built(filepath.Join(tree, "stat/built")), tokens[:1]) {
 			t.Errorf("a token in the holder's environment didn't reach the static build")
 		}

@@ -61,8 +61,9 @@ func (g *Gate) render(ctx context.Context, unit, dir string, wrap func(...string
 // ErrOldNaut: this naut doesn't notice a page that throws in a folder whose name
 // has a space, or doesn't say what it opened, or not which rules a unit has switched
 // off, or lets one page's service worker answer for the next, or misses an error
-// that a page hides from the browser. One that tells such an error also fails a page
-// with a file at its address: both came with the same commit.
+// that a page hides from the browser, or calls a page broken that got no WebGL. One
+// that tells a hidden error also fails a page with a file at its address: both came
+// with the same commit.
 var ErrOldNaut = errors.New("this naut is too old: it can call a screen fine that it never opened")
 
 // CheckBrowser opens the gate's own two pages in the browser and looks at
@@ -106,13 +107,16 @@ func (g *Gate) checkBrowser(ctx context.Context) (spoiled bool, err error) {
 	if json.Unmarshal([]byte(said), res) != nil || o.code != 0 && o.code != 1 {
 		return true, fmt.Errorf("naut gave no answer (exit %d) on the gate's own page%s", o.code, o.detail)
 	}
-	thrown, others := 0, 0
+	thrown, noGL, others := 0, 0, 0
 	for _, d := range *orNone(res.Diagnostics) {
 		route, _, text, ok := screenText(d)
 		switch {
 		case d.Severity != "error":
 		case ok && d.ID == renderError && route == "/a b" && strings.HasPrefix(text, "throws:") && strings.Contains(text, startThrows):
 			thrown++
+		case ok && d.ID == renderNoGL && route == "/a b":
+			noGL++
+		case ok && d.ID == renderError && route == "/a b" && strings.HasPrefix(text, "throws:") && strings.Contains(text, startNoGL): // an older naut's word for that
 		case ok && d.ID == renderError && route == "/a b" && strings.HasPrefix(text, "the page is blank"): // since it threw
 		default:
 			others++
@@ -129,7 +133,7 @@ func (g *Gate) checkBrowser(ctx context.Context) (spoiled bool, err error) {
 		return *res.Render == "no-browser", fmt.Errorf("naut says %q about the gate's own page%s", clip(*res.Render, 50), why)
 	case others > 0:
 		return false, errors.New("the gate's own page has an error in it")
-	case thrown == 0:
+	case thrown == 0, noGL == 0:
 		return false, ErrOldNaut
 	case o.code != 1:
 		return true, fmt.Errorf("naut found an error and ended with exit %d on the gate's own page%s", o.code, o.detail)

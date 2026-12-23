@@ -804,7 +804,7 @@ func TestRenderRealNautLiftStationWithChrome(t *testing.T) {
 			t.Errorf("%s", e)
 		}
 	}
-	if render != "done" || !strings.Contains(strings.Join(errs, "\n"), "Error creating WebGL context") || webgl == 0 {
+	if render != "done" || !strings.Contains(strings.Join(errs, "\n"), "gave no WebGL context") || webgl == 0 {
 		t.Errorf("render %q, want done and only /3d without WebGL: %q", render, errs)
 	}
 }

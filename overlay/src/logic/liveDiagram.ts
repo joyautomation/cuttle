@@ -12,9 +12,9 @@ import { diffMessage } from '../diagramKeys';
 
 export type Post =
 	| { type: 'model' | 'ldModel'; model: unknown; title: string; readOnly: true }
-	// SFC has no read-only flag in the viewer: a plain sfcModel is editable on screen
-	// (toolbar, drag, rename, Del). The viewer's diff mode is read-only everywhere, so the model is
-	// posted as a diff of itself: nothing is marked, and no gesture can change the picture.
+	// A plain sfcModel is editable on screen (toolbar, drag, rename, Del). The viewer's diff mode is
+	// read-only everywhere, so the model is posted as a diff of itself: nothing is marked, and no
+	// gesture can change the picture.
 	| { type: 'sfcDiff'; base: unknown; head: unknown; title: string };
 export interface Draw { kind: 'draw'; post: Post; notDrawn: NotDrawnUnit[]; commit: string }
 export interface TextOnly { kind: 'text'; why: string }
@@ -38,15 +38,16 @@ export function decide(info: Pick<ProgramInfo, 'task' | 'pou' | 'language' | 'so
 	}
 	const title = clean(info.pou || info.task);
 	const notDrawn = Array.isArray(r.diagram.notDrawn) ? r.diagram.notDrawn.filter(isNotDrawn) : [];
-	// Repeated rung names and transitions on one line draw as one in the viewer (it matches by name and
-	// id and throws on a repeat). The card's keying gives every rung and transition its own key first;
-	// a model it cannot key is text only, with the reason, never an empty canvas.
+	// Outside a diff the viewer tells rungs apart by diffId, or else by name, and transitions by id, and
+	// throws on a repeat. So each rung gets its key as diffId here, and the card's keying gives each
+	// transition its own id; a model without keys is text only, with the reason, never an empty canvas.
 	if (lang === 'fbd') return { kind: 'draw', commit: short, notDrawn, post: { type: 'model', model: r.diagram.model, title, readOnly: true } };
 	const k = diffMessage(lang, r.diagram.model, r.diagram.model);
 	if ('error' in k) return { kind: 'text', why: `No diagram: ${k.error}.` };
 	return {
 		kind: 'draw', commit: short, notDrawn,
-		post: lang === 'sfc' ? { type: 'sfcDiff', base: k.base, head: k.head, title } : { type: 'ldModel', model: k.base, title, readOnly: true },
+		post: lang === 'sfc' ? { type: 'sfcDiff', base: k.base, head: k.head, title } : { type: 'ldModel', model: apart(k.base), title, readOnly: true },
 	};
 }
+const apart = (m: unknown) => ({ ...(m as { rungs: { key: string }[] }), rungs: (m as { rungs: { key: string }[] }).rungs.map((r) => ({ ...r, diffId: r.key })) });
 const isNotDrawn = (u: unknown): u is NotDrawnUnit => isRec(u) && typeof u.name === 'string' && typeof u.kind === 'string' && typeof u.line === 'number';

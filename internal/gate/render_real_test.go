@@ -62,6 +62,7 @@ func realUnits() map[string]map[string]string {
 		"both":   unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
 		"none":   unit("", nil),
 		"file":   unit(app, map[string]string{page: "<h1>x</h1>\n", "hmi/src/routes/x.html/+page.svelte": "<h1>y</h1>\n", "hmi/static/x.html": "<h1>z</h1>\n"}),
+		"beside": unit(app, map[string]string{page: "<script>import { t } from '../../../shared/t.js'</script>\n<h1>{t}</h1>\n", "shared/t.js": "export const t = 'x';\n"}),
 		"marked": {"nautilus.yaml": realManifest, "main.st": strings.Replace(st, "VAR x", "(* @generated *) VAR x", 1)},
 	}
 }
@@ -226,6 +227,8 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		// before any screen is opened
 		"file":   {say: "screen /x.html: its address is also a file of the build (x.html"},
 		"marked": {say: "(* @generated *) is reserved to the compiler"},
+		// A screen may use a folder of its unit beside the hmi folder.
+		"beside": {ok: true, say: noBrowser},
 	})
 }
 

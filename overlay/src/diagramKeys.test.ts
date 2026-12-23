@@ -54,12 +54,11 @@ describe.skipIf(!have)('viewer diff by key (pinned viewer)', async () => {
 		const head = ld(rung('seal', 20, 'B'), rung('Seal', 10, 'X'));
 		const st = ldStatus(base, head);
 		expect(Object.values(st)).toEqual(['changed']);
-		const m = diffMessage('ld', base, head) as { base: { rungs: { name: string }[] }; head: { rungs: { name: string }[] } };
-		const lower = (x: { rungs: { name: string }[] }) => x.rungs.map((r) => r.name.toLowerCase());
-		expect(new Set(lower(m.base)).size).toBe(2);
-		expect(lower(m.base).sort()).toEqual(lower(m.head).sort());
-		// the case-sorted first key keeps its own name on both sides
-		expect(m.base.rungs.find((r) => r.name === 'Seal')).toBeTruthy();
+		expect(st).toEqual({ Seal: 'changed' });
+	});
+	it('a rung keeps its name for the picture', () => {
+		const base = ld(rung('#1', 10)), head = ld(rung('#1', 12), rung('fb/seal', 30, 'C', 'fb'));
+		expect(diffMessage('ld', base, head)).toEqual({ type: 'ldDiff', base, head });
 	});
 	it('a blank base (file added) shows every rung as added; a null rung list is none', () => {
 		const head = ld(rung('a', 1), rung('#2', 5));

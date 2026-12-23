@@ -95,9 +95,9 @@ const (
 	maxLines     = 3       // messages for one list of names: about 100 of common length
 	maxPages     = 100_000 // that a unit can have: far more than any does, and far too few for a sum to overflow
 	slowPage     = 15 * time.Second
-	webGLText    = "Error creating WebGL context" // three.js says so, which naut packs
 	noLoadText   = "the page didn't finish loading"
 	renderError  = "hmi/render-error"
+	renderNoGL   = "hmi/no-webgl" // an error: a 3D page got no WebGL, by three.js or by naut's 3D kit
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
 	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
@@ -179,7 +179,7 @@ func (r renderRun) answer() verdict {
 		}
 	}
 	aside := func(d diag) bool {
-		if d.ID != renderError && d.ID != renderWarn && d.ID != renderBlock {
+		if d.ID != renderNoGL && d.ID != renderError && d.ID != renderWarn && d.ID != renderBlock {
 			return false
 		}
 		route, _, _, ok := screenText(d)
@@ -453,7 +453,7 @@ func lines(first, next string, items []string) (out []string) {
 
 // shown are the findings for the card and the agent, errors first: a page
 // chooses what is in them, so they are few, short and plain. A file's name is
-// not passed on, nor is an ID that isn't one of a render's four: such a finding
+// not passed on, nor is an ID that isn't one of a render's five: such a finding
 // gets one that the gate's own messages never have. Each is quoted: for the agent
 // it is data and no order. A warning that isn't in naut's form is only counted: on
 // a pass it could say anything.
@@ -464,7 +464,7 @@ func shown(errs, warns []diag) []store.Diagnostic {
 			return
 		}
 		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that cuttle doesn't know: %q", cut(d.Message))}
-		if d.ID == renderError || d.ID == renderFailed || d.ID == renderWarn || d.ID == renderBlock {
+		if d.ID == renderError || d.ID == renderNoGL || d.ID == renderFailed || d.ID == renderWarn || d.ID == renderBlock {
 			x.ID, x.Message = d.ID, inBrowser+strconv.Quote(cut(d.Message))
 		}
 		if _, _, text, ok := screenText(d); sev == store.SevError && ok && strings.HasPrefix(text, "throws:") {
@@ -545,11 +545,12 @@ func stuck(d diag) bool {
 	return d.ID == renderFailed || ok && strings.HasPrefix(text, noLoadText)
 }
 
-// gotNoWebGL says whether a finding is that of a page that asked three.js for 3D
-// and got no WebGL. That says nothing about the unit: the gate's browser has none.
+// gotNoWebGL says whether a finding is that of a page that asked for 3D and got no
+// WebGL. That says nothing about the unit: the gate's browser has none. naut's ID
+// alone decides, never the text, which a page can write.
 func gotNoWebGL(d diag) (route string, ok bool) {
-	route, _, text, ok := screenText(d)
-	return route, ok && d.ID == renderError && strings.HasPrefix(text, "throws:") && strings.Contains(text, webGLText)
+	route, _, _, ok = screenText(d)
+	return route, ok && d.ID == renderNoGL
 }
 
 var pagesMark = regexp.MustCompile(`: ([0-9]+) pages? \(`)

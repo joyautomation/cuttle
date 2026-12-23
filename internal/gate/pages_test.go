@@ -292,7 +292,7 @@ func TestStartFiles(t *testing.T) {
 	if startFiles["hmi/static/sw.js"] != answersAll {
 		t.Error("the worker isn't there")
 	}
-	if p := startFiles["hmi/src/routes/a b/+page.svelte"]; !strings.Contains(p, "window.onerror = () => true; setTimeout(() => { throw new Error('"+startThrows+"') })") {
+	if p := startFiles["hmi/src/routes/a b/+page.svelte"]; !strings.Contains(p, "window.onerror = () => true; setTimeout(() => { throw new Error('"+startThrows+"') }); setTimeout(() => { throw new Error('"+startNoGL+"') })") {
 		t.Errorf("the second page doesn't throw and hide it: %s", p)
 	}
 	for _, w := range []string{"self.skipWaiting()", "clients.claim()", "if (e.request.mode !== 'navigate') return;", "decodeURIComponent(new URL(e.request.url).pathname)",

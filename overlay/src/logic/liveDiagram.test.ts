@@ -27,8 +27,8 @@ describe('decide', () => {
 		const d = decide(info(commitText, lang), resp({ lang }));
 		expect(d.kind === 'draw' && d.post.type).toBe(type);
 	});
-	// The viewer has no read-only mode for SFC: a plain model is editable on screen. Its diff mode is
-	// read-only everywhere, so SFC is posted as a diff of the model with itself.
+	// A plain model is editable on screen. The viewer's diff mode is read-only everywhere, so SFC is
+	// posted as a diff of the model with itself.
 	it('posts SFC as a diff of itself, so the viewer is read-only', () => {
 		const m = { name: 'S', steps: [], trans: [{ key: 'A>B', id: 'tr:3', from: 'A', to: 'B' }] };
 		const d = decide(info(commitText, 'sfc'), resp({ lang: 'sfc', diagram: { model: m } }));
@@ -70,12 +70,12 @@ describe('decide', () => {
 		expect(d.kind === 'draw' && d.notDrawn).toEqual([{ name: 'Helper', kind: 'FUNCTION_BLOCK', line: 9 }]);
 	});
 
-	// The viewer matches rungs by name and transitions by id and throws on a repeat: the keys of naut
-	// make each one its own, so the picture is drawn and never empty.
-	it('gives repeated rung names their own keys', () => {
+	// The viewer tells rungs apart by diffId and transitions by id and throws on a repeat: the keys of
+	// naut make each one its own, so the picture is drawn and never empty.
+	it('tells rungs with one name apart by their keys, and leaves the name', () => {
 		const rung = (key: string) => ({ key, name: 'r1', line: 1, endLine: 2, elements: [], coils: [] });
 		const d = decide(info(commitText), resp({ diagram: { model: { name: 'Seal', rungs: [rung('r1'), rung('r1~2')] } } }));
-		expect(d.kind === 'draw' && d.post.type === 'ldModel' && (d.post.model as { rungs: { name: string }[] }).rungs.map((r) => r.name)).toEqual(['r1', 'r1~2']);
+		expect(d.kind === 'draw' && d.post.type === 'ldModel' && (d.post.model as { rungs: { name: string; diffId: string }[] }).rungs.map((r) => [r.name, r.diffId])).toEqual([['r1', 'r1'], ['r1', 'r1~2']]);
 	});
 	it('gives two transitions on one line their own ids', () => {
 		const tr = (key: string) => ({ key, id: 'tr:14', from: 'A', to: 'B' });

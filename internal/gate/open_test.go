@@ -399,9 +399,14 @@ func TestNautsTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	def, err := os.ReadFile(filepath.Join(examples, "../internal/hmicheck/browser.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, f, _ := strings.Cut(string(b), "\nfunc renderHMI(")
 	f, _, _ = strings.Cut(f, "\n}\n")
-	if strings.Count(f, "context.WithTimeout(context.Background(), 3*time.Minute)") != 1 || nautTime != 3*time.Minute {
+	if strings.Count(f, "budget, err := hmicheck.RenderTimeout()") != 1 || strings.Count(f, "context.WithTimeout(context.Background(), budget)") != 1 ||
+		strings.Count(string(def), "\nconst DefaultRenderTimeout = 3 * time.Minute\n") != 1 || nautTime != 3*time.Minute {
 		t.Error("naut's time for a unit's pages isn't 3 minutes any more")
 	}
 }

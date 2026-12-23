@@ -56,8 +56,9 @@ var skipWords = map[string]string{
 // NeedsNaut is the oldest naut that says whether it looked at the screens, tells
 // when a page's address opened something else, also something of its own server's
 // or a file, names the rules that a unit has switched off, lets no page's service
-// worker answer for another, and tells an error that a page hides from the browser.
-const NeedsNaut = "one built from Nautilus d2cce04ae or newer"
+// worker answer for another, tells an error that a page hides from the browser, and
+// has an ID of its own for a page that got no WebGL.
+const NeedsNaut = "one built from Nautilus ed51cd7f6 or newer"
 
 // notRendered is the ID of naut's line that it didn't open the screens of the
 // unit itself, whatever "render" says.
@@ -297,12 +298,14 @@ var probeFiles = map[string]string{
 // naut that doesn't find that page says that it was fine, and would say so of a
 // unit's. So does one that lets the first page's service worker answer for the
 // second (joyautomation/nautilus#2111), or goes by what the browser reports
-// (joyautomation/nautilus#2119).
+// (joyautomation/nautilus#2119). The second page also throws what three.js does
+// without WebGL: a naut that has no ID of its own for that would fail every unit
+// with a 3D page.
 var startFiles = func() map[string]string {
 	files := maps.Clone(probeFiles)
 	files["hmi/src/routes/+page.svelte"] += "<script>navigator.serviceWorker.register('/sw.js')</script>\n"
 	files["hmi/static/sw.js"] = answersAll
-	files["hmi/src/routes/a b/+page.svelte"] = "<script>window.onerror = () => true; setTimeout(() => { throw new Error('" + startThrows + "') })</script>\n"
+	files["hmi/src/routes/a b/+page.svelte"] = "<script>window.onerror = () => true; setTimeout(() => { throw new Error('" + startThrows + "') }); setTimeout(() => { throw new Error('" + startNoGL + "') })</script>\n"
 	return files
 }()
 
@@ -317,7 +320,10 @@ self.addEventListener('fetch', (e) => {
 });
 `
 
-const startThrows = "thrown to see whether it is noticed"
+const (
+	startThrows = "thrown to see whether it is noticed"
+	startNoGL   = "Error creating WebGL context."
+)
 
 // render gives naut's "render" for the gate's own page, or what went wrong.
 func (p *probe) render(ctx context.Context, g *Gate) (string, error) {
