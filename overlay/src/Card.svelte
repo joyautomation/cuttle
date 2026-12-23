@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { titleCut, byVia, canApprove, canRevert, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, STOPS, withdrawal } from './card';
+	import { titleCut, byVia, canApprove, canRevert, overrideOf, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, STOPS, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -106,6 +106,9 @@
 
 	const round = $derived(d ? latestRound(d) : undefined);
 	const gate = $derived(d ? canApprove(d) : { ok: false });
+	const override = $derived(d ? overrideOf(d) : undefined);
+	// The second step is about one result: another one, or another request, asks again.
+	let sure = $state('');
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
 	const unseen = $derived(screenNotices(round));
 	const questions = $derived(d?.state === 'questions' ? (round?.questions ?? []) : []);
@@ -127,6 +130,7 @@
 		if (sum?.parentElement instanceof HTMLDetailsElement) sum.parentElement.classList.add('tapped');
 	}
 	const approve = () => d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '' }));
+	const approveAnyway = (hash: string) => d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', override: hash }));
 </script>
 
 {#snippet code(f: FileDiff, label: string)}
@@ -260,6 +264,7 @@
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
 				{#if !d.apply.ok}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
+				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it stays off.</p>{/if}
 			{/if}
 			{#if canRevert(d)}<button disabled={busy} onclick={revert}>Revert this change</button>{/if}
 		</section>
@@ -306,8 +311,24 @@
 	{#if d.state === 'review'}
 		<section class="actions" aria-label="Decide">
 			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
-			<button class="primary" disabled={busy || settling || !gate.ok} onclick={approve}>Approve</button>
-			{#if !gate.ok}<span class="why" role="status">{gate.reason}</span>{/if}
+			{#if override}
+				<div class="flag red" role="group" aria-label="Failed checks">
+					<p><b>Checks failed on this revert.</b></p>
+					{#each override.steps as s}<p>{clean(s)}</p>{/each}
+					<ul>{#each override.findings as f}<li>{clip(clean(f))}</li>{/each}</ul>
+					{#if override.more}<p>And {override.more} more, in the checks above.</p>{/if}
+				</div>
+				{#if sure === override.hash}
+					<p class="flag red" role="alert"><b>{override.count}, listed above. The screens were not looked at.</b> Cuttle puts this revert on the plant anyway. A unit that doesn't start with it is put back as it runs now.</p>
+					<button class="reject" disabled={busy || settling} onclick={() => approveAnyway(override.hash)}>Approve anyway</button>
+					<button disabled={busy} onclick={() => (sure = '')}>Back</button>
+				{:else}
+					<button disabled={busy || settling} onclick={() => (sure = override.hash)}>Approve although checks failed</button>
+				{/if}
+			{:else}
+				<button class="primary" disabled={busy || settling || !gate.ok} onclick={approve}>Approve</button>
+				{#if !gate.ok}<span class="why" role="status">{gate.reason}</span>{/if}
+			{/if}
 			<textarea rows="2" placeholder="Comment: another round" bind:value={draft.comment}></textarea>
 			<button disabled={busy || !draft.comment.trim()} onclick={() => act(() => client.comment(d!.id, draft.comment).then((r) => ((draft.comment = ''), r)))}>Comment</button>
 			<textarea rows="1" placeholder="Reason to reject" bind:value={draft.reason}></textarea>

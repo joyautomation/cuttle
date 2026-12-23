@@ -570,6 +570,13 @@ func (s *Service) Get(ctx context.Context, c api.Caller, id string) (api.Detail,
 func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (api.Detail, error) {
 	d := s.bare(r)
 	d.Can = s.can(c, r)
+	if only(c, authz.Front) == nil && person(c) == nil {
+		o, err := s.overrideView(ctx, r)
+		if err != nil {
+			s.Logf("service: %s: whether its failed checks can be overridden is unread: %v", r.ID, err)
+		}
+		d.Override = o
+	}
 	if r.State == store.Queued {
 		if v, err := s.Builder.waitView(ctx); err != nil {
 			s.Logf("service: %s: why it waits is unread: %v", r.ID, err)
@@ -835,13 +842,39 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	if err := person(c); err != nil {
 		return api.Detail{}, err
 	}
-	approve := store.Approval(c.User, s.Now().UTC(), b.Round, b.Commit, b.Tree)
-	return s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
+	if b.Override != "" {
+		// Before the store's write, since it asks git. What it looks at is fixed by the
+		// round that the approval names, and that is compared inside the write.
+		r, err := s.get(id)
+		if err != nil {
+			return api.Detail{}, err
+		}
+		if o, _ := r.Override(); o != nil { // otherwise CheckApprove has the reason
+			plain, err := s.Builder.plainUndo(ctx, r)
+			if err != nil {
+				return api.Detail{}, err
+			}
+			if !plain {
+				return api.Detail{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
+			}
+		}
+	}
+	approve := store.Approval(c.User, s.Now().UTC(), b.Round, b.Commit, b.Tree, b.Override)
+	var overrode *store.Overrode
+	d, err := s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
 		if err := notForPicker(c, r); err != nil {
 			return err
 		}
-		return approve(r)
+		if err := approve(r); err != nil {
+			return err
+		}
+		overrode = r.Decision.Overrode
+		return nil
 	})
+	if err == nil && overrode != nil {
+		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
+	}
+	return d, err
 }
 
 // Reject implements api.Service: from queued, questions or review. The

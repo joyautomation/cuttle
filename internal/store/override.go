@@ -1,29 +1,150 @@
 package store
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+)
+
 // A revert whose checks ran and failed is still a revert that a person may want: the
 // state it goes back to ran before, and a check can be newer or stricter than it. A
 // failed build is another thing, and so is a check that didn't finish. This file says
 // which is which. An ID that it doesn't know counts as a failed build.
 
+// NautPin is the Nautilus commit that the two lists below were judged for (the pin,
+// overlay/diagram/NAUTILUS_PIN). Another naut can give the same ID from another place,
+// or stop after it, so its findings are nobody's to take.
+const NautPin = "ed51cd7f62e449d0d7d7c600dfa332eca7b3ad85"
+
 // CanOverride says whether a person could take this failed step's findings upon
-// themselves: its run finished, and every error in it is of a rule that ran and failed.
-// Only a revert can be approved that way. A step doesn't know what it is a step of: the
-// caller has to look at the request's RevertOf.
-func (s GateStep) CanOverride() bool {
-	if s.OK || !s.Finished {
-		return false
-	}
-	errs := 0
+// themselves: only rules failed, and the naut of that run was the one the lists are for.
+// Only a revert can be approved that way. A step doesn't know what it is a step of:
+// Request.Override does.
+func (s GateStep) CanOverride() bool { return s.OnlyRules() && s.Naut == NautPin }
+
+// OnlyRules says that this failed step's run finished, and that every error in it is of
+// a rule that ran and failed.
+func (s GateStep) OnlyRules() bool {
+	return !s.OK && s.Finished && s.errors() > 0 && s.blocking() == nil
+}
+
+// isError: a severity that nobody knows is one.
+func (d Diagnostic) isError() bool { return d.Severity != SevWarning && d.Severity != SevInfo }
+
+func (s GateStep) errors() (n int) {
 	for _, d := range s.Diagnostics {
-		if d.Severity == SevWarning || d.Severity == SevInfo {
+		if d.isError() {
+			n++
+		}
+	}
+	return n
+}
+
+// blocking is the step's first error that isn't a rule's.
+func (s GateStep) blocking() *Diagnostic {
+	for i, d := range s.Diagnostics {
+		if d.isError() && !overridable[s.Step][d.ID] {
+			return &s.Diagnostics[i]
+		}
+	}
+	return nil
+}
+
+// What names the step for a person, with its unit.
+func (f FailedStep) What() string {
+	what := string(f.Step)
+	switch f.Step {
+	case StepCheck:
+		what = "naut check"
+	case StepTest:
+		what = "the tests"
+	case StepHMIBuild:
+		what = "the build of the screens"
+	case StepScreens:
+		what = "the look at the screens"
+	case StepCuttleCheck:
+		what = "the check of the system"
+	}
+	if f.Unit != "" {
+		what += " of " + f.Unit
+	}
+	return what
+}
+
+// GateHash names the round's commit and all that the gate said of it. An approval of
+// failed checks carries it, so it is of exactly the result that the person was shown.
+func (r Round) GateHash() string {
+	b, err := json.Marshal(struct {
+		N            int
+		Commit, Tree string
+		Gate         []GateStep
+	}{r.N, r.Commit, r.Tree, r.Gate})
+	if err != nil {
+		return "" // strings, numbers and booleans: it can't fail
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// Override is what a person takes upon themselves if they approve r, a revert, although
+// checks of its latest round failed. why says why nobody can. Both are empty when there
+// is nothing to override: r is no revert, has no result, or its checks passed.
+func (r *Request) Override() (o *Overrode, why string) {
+	l := r.Latest()
+	if r.RevertOf == "" || l == nil {
+		return nil, ""
+	}
+	o = &Overrode{Hash: l.GateHash()}
+	for _, s := range l.Gate {
+		if s.OK {
 			continue
 		}
-		if !overridable[s.Step][d.ID] {
-			return false
+		f := FailedStep{Unit: s.Unit, Step: s.Step, Errors: s.errors()}
+		o.Failed = append(o.Failed, f)
+		if why == "" && !s.CanOverride() {
+			why = f.What() + " " + s.whyNot()
 		}
-		errs++
 	}
-	return errs > 0
+	if len(o.Failed) == 0 {
+		return nil, ""
+	}
+	if why != "" {
+		return nil, why
+	}
+	return o, ""
+}
+
+// whyNot says, behind the step's name, why it can't be overridden, and what to do.
+func (s GateStep) whyNot() string {
+	bad := s.blocking()
+	switch {
+	case s.Step == StepHMIBuild || s.Step == StepScreens:
+		return "failed. File a change that fixes it instead"
+	case bad != nil && bad.ID != "":
+		return "failed with an error that nobody can take upon themselves (" + bad.ID + "). File a change that fixes it instead"
+	case !s.OnlyRules():
+		return "gave no whole result. Reject this revert and file it again"
+	}
+	return "ran with a naut that isn't known to be the right one. Build naut from Nautilus " + NautPin[:12] + " in a clean clone, restart Cuttle with it, then reject this revert and file it again"
+}
+
+// GateHolds says whether r's latest round may go onto main as far as its checks go:
+// they passed, or r's approval names exactly this failed result.
+func (r *Request) GateHolds() bool {
+	l := r.Latest()
+	if l == nil || len(l.Gate) == 0 {
+		return false
+	}
+	if gatePassed(l.Gate) {
+		return true
+	}
+	o, _ := r.Override()
+	return o != nil && r.Decision != nil && r.Decision.Overrode != nil && r.Decision.Overrode.Hash == o.Hash
+}
+
+func gatePassed(gate []GateStep) bool {
+	return !slices.ContainsFunc(gate, func(s GateStep) bool { return !s.OK })
 }
 
 // overridable are the findings of rules, by step. The other steps have none.
@@ -45,7 +166,7 @@ func set(ids []string) map[string]bool {
 	return m
 }
 
-// The IDs of naut check, all of them, as of Nautilus ed51cd7f6 (its
+// The IDs of naut check, all of them, as of NautPin (its
 // cmd/naut/testdata/check-ids.golden, which never renames or reuses one). A new naut
 // can bring new ones: each goes into one of these two lists.
 

@@ -148,7 +148,7 @@ func (e *env) want(id string, s store.State) store.Request {
 func (e *env) approve(id string) error {
 	r := e.get(id)
 	l := r.Latest()
-	_, err := e.st.Transition(id, store.Approved, store.Approval("admin", time.Now(), l.N, l.Commit, l.Tree))
+	_, err := e.st.Transition(id, store.Approved, store.Approval("admin", time.Now(), l.N, l.Commit, l.Tree, ""))
 	return err
 }
 
@@ -445,7 +445,7 @@ func TestRebaseMovedGoesBackToReview(t *testing.T) {
 		t.Fatalf("flags %+v", r.Flags)
 	}
 	// The round-1 card is stale now; the rebased round merges.
-	if _, err := e.st.Transition(id, store.Approved, store.Approval("admin", time.Now(), 1, r.Rounds[0].Commit, r.Rounds[0].Tree)); err == nil {
+	if _, err := e.st.Transition(id, store.Approved, store.Approval("admin", time.Now(), 1, r.Rounds[0].Commit, r.Rounds[0].Tree, "")); err == nil {
 		t.Fatal("approved the round before the rebase")
 	}
 	if err := e.approve(id); err != nil {
@@ -605,7 +605,7 @@ func TestRegateFailsAfterRebase(t *testing.T) {
 	// old round can be approved.
 	var wrong *store.WrongStateError
 	for _, x := range r.Rounds {
-		if _, err := e.st.Transition(id, store.Approved, store.Approval("admin", time.Now(), x.N, x.Commit, x.Tree)); !errors.As(err, &wrong) {
+		if _, err := e.st.Transition(id, store.Approved, store.Approval("admin", time.Now(), x.N, x.Commit, x.Tree, "")); !errors.As(err, &wrong) {
 			t.Errorf("approving round %d: %v", x.N, err)
 		}
 	}

@@ -127,7 +127,7 @@ type checkOut struct {
 }
 
 // checkArgs is the whole command line of a check. Nothing of the unit goes
-// into it: the render stays on. The IDs that store.CanOverride lets through were
+// into it: the render stays on. The IDs that store.OnlyRules lets through were
 // judged for these arguments: with others naut gives some another severity.
 var checkArgs = []string{"check", "--json", "."}
 
@@ -150,7 +150,15 @@ func (g *Gate) Run(ctx context.Context, spec builder.GateSpec) (steps []store.Ga
 				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/check-panic", Message: clip(fmt.Sprint("the gate panicked: ", r), 300)}}}}, nil
 		}
 	}()
-	return g.run(ctx, spec)
+	before := readNaut(g.Naut)
+	steps, err = g.run(ctx, spec)
+	from := before.during(readNaut(g.Naut))
+	for i := range steps {
+		if !steps[i].OK { // on a failed step only: nobody asks it of one that passed
+			steps[i].Naut = from
+		}
+	}
+	return steps, err
 }
 
 func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep, error) {
@@ -325,8 +333,9 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 	return steps, nil
 }
 
-// goesOn says whether the unit's next step runs after this one.
-func goesOn(s store.GateStep, revert bool) bool { return s.OK || revert && s.CanOverride() }
+// goesOn says whether the unit's next step runs after this one. It is no question here
+// whether naut is the pinned one: what the next step finds is worth knowing anyway.
+func goesOn(s store.GateStep, revert bool) bool { return s.OK || revert && s.OnlyRules() }
 
 func unitPresent(export, u string) bool {
 	_, err := os.Lstat(filepath.Join(export, "units", u))

@@ -90,7 +90,7 @@ func (e *wayEnv) approveBy(id, who string) {
 	e.t.Helper()
 	r := e.get(id)
 	l := r.Latest()
-	_, err := e.st.Transition(id, store.Approved, store.Approval(who, time.Now(), l.N, l.Commit, l.Tree))
+	_, err := e.st.Transition(id, store.Approved, store.Approval(who, time.Now(), l.N, l.Commit, l.Tree, ""))
 	e.ok(err)
 }
 
@@ -470,7 +470,7 @@ func TestAPersonStopsWhatIsPutBack(t *testing.T) {
 		e.ok(err)
 		was := e.get(e.h)
 		l := was.Latest()
-		_, err = e.st.Transition(e.h, store.Approved, store.Approval("ben", time.Now(), l.N, l.Commit, l.Tree))
+		_, err = e.st.Transition(e.h, store.Approved, store.Approval("ben", time.Now(), l.N, l.Commit, l.Tree, ""))
 		e.ok(err)
 	}}
 	all, _ = e.st.List()

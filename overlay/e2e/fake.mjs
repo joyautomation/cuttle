@@ -115,6 +115,13 @@ export function start(frontPort, unitPort, opts = {}) {
 	const checks = { why: 'checks', text: 'waiting for the checks of r-1 to end. Opening screens in a browser is part of them, which can take some minutes' };
 	add('r-turn', ci, { can: undefined, remote: undefined, waiting: checks });
 	add('r-revturn', waits, { title: 'Revert: Seal-in rung', revert_of: 'r-applied', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: undefined, waiting: { why: 'round', text: 'waiting for the runner that works on r-1 to end its round' } });
+	const override = fixture('detail_override');
+	add('r-override', override);
+	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus ed51cd7f62e4 in a clean clone, restart Cuttle with it, then reject this revert and file it again" } });
+	add('r-overwords', override, { title: 'Long words' });
+	for (const g of details['r-overwords'].rounds[0].gate) { g.unit = w; for (const x of g.diagnostics) { x.message = W('message'); x.file = path('found'); } }
+	for (const f of details['r-overwords'].override.failed) f.unit = w;
+	add('r-overfailed', fixture('detail_apply_failed'), { decision: { ...fixture('detail_apply_failed').decision, overrode: { hash: 'h', failed: override.override.failed } } });
 	add('r-gating', fixture('detail_gating'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
 	add('r-withdrawn', fixture('detail_withdrawn'));

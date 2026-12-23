@@ -257,21 +257,54 @@ func (r *Repo) Revert(ctx context.Context, id, commit, onto string) (builder.Rep
 	if err := checkID(id); err != nil {
 		return builder.Replayed{}, err
 	}
-	if err := checkOID("commit", commit); err != nil {
-		return builder.Replayed{}, err
-	}
-	if err := checkOID("onto", onto); err != nil {
-		return builder.Replayed{}, err
-	}
-	parent, err := r.line(ctx, "rev-parse", "--verify", "--end-of-options", commit+"^1")
+	parent, err := r.undone(ctx, commit, onto)
 	if err != nil {
 		return builder.Replayed{}, err
 	}
 	return r.replay(ctx, id, commit, onto, parent, "Revert (request "+id+")\n")
 }
 
+// undone checks what a revert is made of, and gives the commit it goes back to.
+func (r *Repo) undone(ctx context.Context, commit, onto string) (string, error) {
+	if err := checkOID("commit", commit); err != nil {
+		return "", err
+	}
+	if err := checkOID("onto", onto); err != nil {
+		return "", err
+	}
+	return r.line(ctx, "rev-parse", "--verify", "--end-of-options", commit+"^1")
+}
+
+// RevertTree implements builder.Workspace.
+func (r *Repo) RevertTree(ctx context.Context, commit, onto string) (builder.Replayed, error) {
+	parent, err := r.undone(ctx, commit, onto)
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	return r.replayTree(ctx, commit, onto, parent)
+}
+
 // replay merges base→theirs onto onto, and commits it on req/<id>.
 func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (builder.Replayed, error) {
+	rp, err := r.replayTree(ctx, base, onto, theirs)
+	if err != nil || rp.Conflict != "" {
+		return rp, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, err := r.commitTree(ctx, rp.Tree, onto, msg)
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	if err := r.setRef(ctx, "req/"+id, c, ""); err != nil {
+		return builder.Replayed{}, err
+	}
+	rp.Commit = c
+	return rp, nil
+}
+
+// replayTree is the tree that replay commits, or the conflict.
+func (r *Repo) replayTree(ctx context.Context, base, onto, theirs string) (builder.Replayed, error) {
 	tree, conflict, err := r.mergeTree(ctx, base, onto, theirs)
 	if err != nil || conflict != "" {
 		return builder.Replayed{Conflict: conflict}, err
@@ -282,16 +315,7 @@ func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (
 	if tree, err = r.keepCuttle(ctx, tree, onto); err != nil {
 		return builder.Replayed{}, err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	c, err := r.commitTree(ctx, tree, onto, msg)
-	if err != nil {
-		return builder.Replayed{}, err
-	}
-	if err := r.setRef(ctx, "req/"+id, c, ""); err != nil {
-		return builder.Replayed{}, err
-	}
-	return builder.Replayed{Commit: c, Tree: tree}, nil
+	return builder.Replayed{Tree: tree}, nil
 }
 
 // Merged implements builder.Workspace: the commit on main's first-parent

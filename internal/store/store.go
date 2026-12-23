@@ -114,16 +114,18 @@ func (r *Request) Latest() *Round {
 //
 //  1. The request must be in review, else *WrongStateError.
 //  2. Its latest round must have a commit, a tree and a gate result that
-//     passes, and must not be flagged no-change, else *WrongStateError
-//     (a failing gate is never approved; the
-//     person comments or rejects).
-//  3. round, commit and tree must be exactly the latest round's, else
-//     *StaleError with the current ones.
+//     passes, and must not be flagged no-change, else *WrongStateError.
+//     A failing gate is never approved (the person comments or rejects),
+//     but for a revert whose failed checks they can take upon themselves
+//     (Request.Override), and do: override is the hash of the result they saw.
+//  3. round, commit and tree must be exactly the latest round's, and override
+//     its result's hash, "" for one that passes, else *StaleError with the
+//     current ones.
 //
 // So wrong_state wins over stale_round. It is meant to run inside
 // Store.Transition(id, Approved, ...), so that a double click or a comment
 // landing mid-approve can't slip between the check and the change.
-func (r *Request) CheckApprove(round int, commit, tree string) error {
+func (r *Request) CheckApprove(round int, commit, tree, override string) error {
 	if r.State != Review {
 		return &WrongStateError{State: r.State, Why: "only a request in review can be approved"}
 	}
@@ -136,12 +138,18 @@ func (r *Request) CheckApprove(round int, commit, tree string) error {
 			return &WrongStateError{State: r.State, Why: "the request changes nothing"}
 		}
 	}
-	for _, g := range l.Gate {
-		if !g.OK {
+	want := ""
+	if !gatePassed(l.Gate) {
+		o, why := r.Override()
+		if why != "" {
+			return &WrongStateError{State: r.State, Why: "the gate fails: " + why}
+		}
+		if o == nil || override == "" {
 			return &WrongStateError{State: r.State, Why: "the gate fails"}
 		}
+		want = o.Hash
 	}
-	if round != l.N || commit != l.Commit || tree != l.Tree {
+	if round != l.N || commit != l.Commit || tree != l.Tree || override != want {
 		return &StaleError{Round: l.N, Commit: l.Commit, Tree: l.Tree}
 	}
 	return nil
@@ -149,12 +157,15 @@ func (r *Request) CheckApprove(round int, commit, tree string) error {
 
 // Approval records an approval after CheckApprove passes. Use it as the fn
 // of Store.Transition(id, Approved, ...).
-func Approval(by string, at time.Time, round int, commit, tree string) func(*Request) error {
+func Approval(by string, at time.Time, round int, commit, tree, override string) func(*Request) error {
 	return func(r *Request) error {
-		if err := r.CheckApprove(round, commit, tree); err != nil {
+		if err := r.CheckApprove(round, commit, tree, override); err != nil {
 			return err
 		}
 		r.Decision = &Decision{Kind: Approve, By: by, At: at, Round: round, Commit: commit, Tree: tree}
+		if override != "" { // CheckApprove found it to be this result's
+			r.Decision.Overrode, _ = r.Override()
+		}
 		return nil
 	}
 }

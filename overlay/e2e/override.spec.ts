@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test';
+// @ts-expect-error plain module
+import { start } from './fake.mjs';
+
+// A revert whose checks failed can be approved, in two steps, by the result that the card shows.
+let fake: Awaited<ReturnType<typeof start>>;
+test.beforeEach(async () => { fake = await start(18091, 18111); });
+test.afterEach(() => fake.close());
+const open = async (page: import('@playwright/test').Page, id: string) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+	return page.locator('article.card');
+};
+
+test('the second step warns, and only it sends', async ({ page }) => {
+	const card = await open(page, 'r-override'), box = card.getByLabel('Decide');
+	await expect(box).toContainText('Checks failed on this revert.');
+	await expect(box).toContainText('lift-station: naut check, 2 errors');
+	await expect(box).toContainText('And 1 more, in the checks above.');
+	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+	const first = box.getByRole('button', { name: 'Approve although checks failed' });
+	await first.click();
+	await expect(box.getByRole('alert')).toContainText('2 checks failed, listed above. The screens were not looked at. Cuttle puts this revert on the plant anyway.');
+	await box.getByRole('button', { name: 'Back' }).click();
+	await expect(box.getByRole('alert')).toHaveCount(0);
+	expect(fake.state.decisions).toEqual([]);
+	await first.click();
+	const sure = box.getByRole('button', { name: 'Approve anyway' });
+	expect((await sure.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	await sure.click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	const sent = fake.state.decisions[0];
+	expect([sent.action, JSON.parse(sent.body).override]).toEqual(['approve', '4b1f'.repeat(16)]);
+});
+
+test('what nobody can approve says why, and what to do', async ({ page }) => {
+	const card = await open(page, 'r-overblocked'), box = card.getByLabel('Decide');
+	await expect(box).toContainText("Build naut from Nautilus ed51cd7f62e4 in a clean clone, restart Cuttle with it, then reject this revert and file it again.");
+	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+	await expect(box.getByRole('button', { name: /although/ })).toHaveCount(0);
+});
+
+test('long names stay inside a phone', async ({ page }) => {
+	const card = await open(page, 'r-overwords');
+	await card.getByRole('button', { name: 'Approve although checks failed' }).click();
+	await expect(card.getByRole('button', { name: 'Approve anyway' })).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('a failed apply after it says what a restart does', async ({ page }) => {
+	const card = await open(page, 'r-overfailed');
+	await expect(card.getByLabel('Result')).toContainText("After a restart of Cuttle, a unit that still can't run it stays off.");
+});

@@ -165,7 +165,7 @@ echo "Cuttle-Approved-By: mallory"; echo "Cuttle-Request: r-20261210-0099"
 	}
 
 	// Approve and merge: only the real change and the record go on main.
-	if _, err := st.Transition(r.ID, store.Approved, store.Approval("admin", time.Now(), l.N, l.Commit, l.Tree)); err != nil {
+	if _, err := st.Transition(r.ID, store.Approved, store.Approval("admin", time.Now(), l.N, l.Commit, l.Tree, "")); err != nil {
 		t.Fatal(err)
 	}
 	b.Wake()

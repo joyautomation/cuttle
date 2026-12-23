@@ -69,7 +69,11 @@ export interface Twin { unit: string; url: string }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
 	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Cuttle's words */
 	withdrawn?: string;
+	/** on the approval of a revert whose checks failed: what the person took upon themselves */
+	overrode?: { hash: string; failed: FailedStep[] };
 }
+/** unit is "" for the check of the system */
+export interface FailedStep { unit: string; step: string; errors: number }
 
 export interface UnitApply {
 	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
@@ -119,6 +123,9 @@ export interface Detail {
 	remote?: RemoteGate;
 	/** what the person reading may do now; the server checks again. The card has no other way to know who reads it. */
 	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | string)[];
+	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the
+	 * approval), or, in blocked, why nobody can: a sentence without its full stop */
+	override?: { hash?: string; failed?: FailedStep[]; blocked?: string };
 }
 /** failed: CI failed, the remote refused, or (while approved) it waits behind another request. detail and url are
  * the remote's words, capped. */

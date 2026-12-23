@@ -21,14 +21,14 @@ func TestCheckApprove(t *testing.T) {
 	var stale *StaleError
 
 	r := reviewed()
-	if err := r.CheckApprove(2, "c2", "t2"); err != nil {
+	if err := r.CheckApprove(2, "c2", "t2", ""); err != nil {
 		t.Fatalf("current round refused: %v", err)
 	}
 	for _, c := range []struct {
 		round        int
 		commit, tree string
 	}{{1, "c2", "t2"}, {2, "c1", "t2"}, {2, "c2", "t1"}, {3, "c2", "t2"}} {
-		err := r.CheckApprove(c.round, c.commit, c.tree)
+		err := r.CheckApprove(c.round, c.commit, c.tree, "")
 		if !errors.As(err, &stale) || stale.Round != 2 || stale.Commit != "c2" || stale.Tree != "t2" {
 			t.Errorf("%+v: got %v, want stale with the current round", c, err)
 		}
@@ -44,21 +44,21 @@ func TestCheckApprove(t *testing.T) {
 		r := reviewed()
 		mutate(r.Latest())
 		l := r.Latest()
-		if err := r.CheckApprove(l.N, l.Commit, l.Tree); !errors.As(err, &wrong) {
+		if err := r.CheckApprove(l.N, l.Commit, l.Tree, ""); !errors.As(err, &wrong) {
 			t.Errorf("%s: got %v, want wrong state", name, err)
 		}
 	}
 	r = reviewed()
 	r.Latest().Gate = append(r.Latest().Gate, GateStep{Unit: "u", Step: StepCheck, OK: false})
-	if err := r.CheckApprove(2, "c2", "t2"); !errors.As(err, &wrong) {
+	if err := r.CheckApprove(2, "c2", "t2", ""); !errors.As(err, &wrong) {
 		t.Errorf("failing gate: got %v, want wrong state", err)
 	}
 	r = reviewed()
 	r.Flags = []Flag{{Kind: FlagNoChange, Severity: Red}}
-	if err := r.CheckApprove(2, "c2", "t2"); !errors.As(err, &wrong) {
+	if err := r.CheckApprove(2, "c2", "t2", ""); !errors.As(err, &wrong) {
 		t.Errorf("no-change round: got %v, want wrong state", err)
 	}
-	if err := (&Request{State: Review}).CheckApprove(0, "", ""); !errors.As(err, &wrong) {
+	if err := (&Request{State: Review}).CheckApprove(0, "", "", ""); !errors.As(err, &wrong) {
 		t.Errorf("no rounds: got %v, want wrong state", err)
 	}
 
@@ -69,7 +69,7 @@ func TestCheckApprove(t *testing.T) {
 		}
 		r := reviewed()
 		r.State = s
-		if err := r.CheckApprove(1, "old", "old"); !errors.As(err, &wrong) {
+		if err := r.CheckApprove(1, "old", "old", ""); !errors.As(err, &wrong) {
 			t.Errorf("state %s with a stale ref: got %v, want wrong state", s, err)
 		}
 	}
@@ -78,7 +78,7 @@ func TestCheckApprove(t *testing.T) {
 func TestApprovalRecordsTheDecision(t *testing.T) {
 	r := reviewed()
 	at := time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)
-	if err := Approval("admin", at, 2, "c2", "t2")(&r); err != nil {
+	if err := Approval("admin", at, 2, "c2", "t2", "")(&r); err != nil {
 		t.Fatal(err)
 	}
 	d := r.Decision
@@ -86,7 +86,7 @@ func TestApprovalRecordsTheDecision(t *testing.T) {
 		t.Fatalf("decision %+v", d)
 	}
 	r = reviewed()
-	if err := Approval("admin", at, 1, "c2", "t2")(&r); err == nil || r.Decision != nil {
+	if err := Approval("admin", at, 1, "c2", "t2", "")(&r); err == nil || r.Decision != nil {
 		t.Fatalf("stale approval recorded: %v %+v", err, r.Decision)
 	}
 }

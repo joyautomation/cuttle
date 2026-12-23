@@ -24,7 +24,8 @@ export interface Client {
 	create(f: { text: string; where: Where; files: File[]; crop?: Blob }): Promise<{ id: string }>;
 	answer(id: string, answers: { q: string; a: string }[]): Promise<Detail>;
 	comment(id: string, text: string): Promise<Detail>;
-	approve(id: string, v: { round: number; commit: string; tree: string }): Promise<Detail>;
+	/** override: the hash in Detail.override, to approve a revert although its checks failed. */
+	approve(id: string, v: { round: number; commit: string; tree: string; override?: string }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
 	revert(id: string): Promise<{ id: string }>;
 	/** Takes on someone else's queued request; text is the picker's own words, all their runner gets. */

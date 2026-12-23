@@ -1101,7 +1101,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	was := r
 	rebase := func(*store.Request) {}
 	if head != r.Base {
-		rp, err := b.WS.Rebase(ctx, r.ID, r.Latest().Commit, head)
+		rp, did, err := b.ontoMain(ctx, r, head)
 		if err != nil {
 			return err
 		}
@@ -1147,7 +1147,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 			x.Base = head
 			round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent,
 				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree,
-				Final: &store.FinalMessage{Summary: "Rebased onto main.", Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
+				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
 			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, round, seen)
 		}
@@ -1192,7 +1192,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		// look again, and approving this round merges it. Both are read from
 		// what is saved, so a restart after the gate changes nothing.
 		units := unseenNotices(gateSeen(r), l.Gate)
-		if len(units) > 0 || flagged(r.Flags, store.FlagRebaseMoved) {
+		// An approval of failed checks was of that one result, whatever this one says.
+		overrode := r.Decision.Overrode != nil
+		if len(units) > 0 || overrode || flagged(r.Flags, store.FlagRebaseMoved) {
 			if twin != nil {
 				b.startTwin(ctx, *twin)
 			}
@@ -1204,10 +1206,16 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				if len(units) > 0 {
 					x.Flags = addFlag(x.Flags, screensUnseen(units))
 				}
+				if overrode {
+					x.Flags = addFlag(x.Flags, checkedAgain)
+				}
 				return nil
 			}))
 			return err
 		}
+	}
+	if back, err := b.notToMerge(ctx, r); err != nil || back {
+		return err
 	}
 	l := r.Latest()
 	trailers, err := mergeTrailers(r)
@@ -1258,6 +1266,7 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) er
 }
 
 // mergeTrailers are the merge's trailers: the request, its approver, and
+// one Cuttle-Overrode per failed check that the approver took upon themselves, and
 // one Cuttle-Ref per ref. The refs were checked at create; they are
 // checked again here, where they become commit text, and a bad one stops
 // the merge rather than write a trailer from it. Last come the trailers of
@@ -1270,6 +1279,11 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 		return nil, fmt.Errorf("builder: %s: no approval to name in the merge", r.ID)
 	}
 	t := [][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Approved-By", oneLine(r.Decision.By)}}
+	if o := r.Decision.Overrode; o != nil {
+		for _, f := range o.Failed {
+			t = append(t, [2]string{"Cuttle-Overrode", failedText(f)})
+		}
+	}
 	for _, ref := range r.Refs {
 		t = append(t, [2]string{"Cuttle-Ref", ref.String()})
 	}

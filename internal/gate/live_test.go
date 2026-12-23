@@ -10,6 +10,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/store"
 )
 
 // TestLiveGate runs the real gate in the real bwrap sandbox on a project.
@@ -44,7 +45,25 @@ func TestLiveGate(t *testing.T) {
 	if !allOK(st) {
 		t.Error("the gate failed a sound project")
 	}
+	pinned := readNaut(naut).commit == store.NautPin
+	t.Logf("naut is the pinned build: %v", pinned)
+	if os.Getenv("CI") != "" && !pinned {
+		t.Errorf("CI's naut doesn't say that it is the pinned one: %q", readNaut(naut).commit)
+	}
+	os.WriteFile(filepath.Join(exp, "units", "lift", "broken.st"), []byte("PROGRAM"), 0o644)
+	bad, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"lift"}, Changed: []string{"units/lift/broken.st"}, Revert: true})
+	if err != nil || allOK(bad) {
+		t.Fatalf("a file that doesn't compile: %v %+v", err, bad)
+	}
+	for _, s := range bad {
+		if !s.OK && (s.Naut == store.NautPin) != pinned {
+			t.Errorf("%s %s failed by naut %q, pinned: %v", s.Unit, s.Step, s.Naut, pinned)
+		}
+	}
 	for _, s := range st {
+		if s.Naut != "" {
+			t.Errorf("%s %s passed, and names a naut", s.Unit, s.Step)
+		}
 		t.Logf("%s %s ok=%v", s.Unit, s.Step, s.OK)
 		for i, d := range s.Diagnostics {
 			if i < 4 {

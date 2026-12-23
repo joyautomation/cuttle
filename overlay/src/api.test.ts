@@ -12,6 +12,11 @@ describe('client', () => {
 		expect(init.credentials).toBe('include');
 		expect(init.body).toBe('{"round":2,"commit":"c","tree":"t"}');
 	});
+	it('approves failed checks by the result that was shown', async () => {
+		const f = vi.fn(async () => ok({}));
+		await makeClient('http://front', f as never).approve('r1', { round: 1, commit: 'c', tree: 't', override: 'h' });
+		expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].body).toBe('{"round":1,"commit":"c","tree":"t","override":"h"}');
+	});
 	it('pickup carries the text, stop the wait it means, drop nothing', async () => {
 		const f = vi.fn(async () => ok({}));
 		const c = makeClient('http://front', f as never);

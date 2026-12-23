@@ -13,7 +13,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/system"
 )
 
-// aRule is an ID that a person can take upon themselves (store.CanOverride).
+// aRule is an ID that a person can take upon themselves (store.OnlyRules).
 const aRule = "plant/error"
 
 // fails1 is a check's answer with one error for each ID.
@@ -98,7 +98,7 @@ func TestARevertsScreensAreJudgedBesideAFailedRule(t *testing.T) {
 		// naut says that there is no screen, and the unit has a file of one.
 		g, exp := setup(t, map[string]map[string]string{"u": {"check.json": fails1("no-hmi", c.id), "check.exit": "1", "hmi/x": "", "hmi.out": "built hmi/: 1 pages\n"}})
 		s := steps(gateAs(t, c.revert, g, exp, []string{"units/u/x"}, "u"), store.StepCheck, "u")
-		if s.OK || s.CanOverride() != c.override || hasID([]store.GateStep{*s}, screensFailed) != c.said {
+		if s.OK || s.OnlyRules() != c.override || hasID([]store.GateStep{*s}, screensFailed) != c.said {
 			t.Errorf("%s: %+v", c.what, s)
 		}
 	}
@@ -160,7 +160,7 @@ func TestManyErrorsDontHideThatNoScreenWasLookedAt(t *testing.T) {
 		body := strings.Replace(fails1("off", ids...), `"diagnostics":[`, `"diagnostics":[{"severity":"warning","id":"st/warning","message":"w"},`, 1)
 		g, exp := setup(t, map[string]map[string]string{"u": {"check.json": body, "check.exit": "1"}})
 		s := steps(gateAs(t, true, g, exp, []string{"units/u/x"}, "u"), store.StepCheck, "u")
-		if !s.Finished || !s.CanOverride() || len(s.Diagnostics) < n+2 {
+		if !s.Finished || !s.OnlyRules() || len(s.Diagnostics) < n+2 {
 			t.Fatalf("%d errors: finished %v, %d findings", n, s.Finished, len(s.Diagnostics))
 		}
 		if d := s.Diagnostics[n]; d.ID != ScreensNotChecked || d.Severity != store.SevWarning {
@@ -177,7 +177,7 @@ func TestAnIDIsNotMadeIntoAnother(t *testing.T) {
 	body := strings.Replace(fails1("no-hmi", aRule), `"plant/error"`, `"plant/\u0007error"`, 1)
 	g, exp := setup(t, map[string]map[string]string{"u": {"check.json": body, "check.exit": "1"}})
 	s := steps(gateAs(t, true, g, exp, []string{"units/u/x"}, "u"), store.StepCheck, "u")
-	if !s.Finished || s.CanOverride() || len(s.Diagnostics) != 1 || s.Diagnostics[0].ID != `"plant/\aerror"` {
+	if !s.Finished || s.OnlyRules() || len(s.Diagnostics) != 1 || s.Diagnostics[0].ID != `"plant/\aerror"` {
 		t.Errorf("%+v", s)
 	}
 }
@@ -276,7 +276,7 @@ func TestSystemStepFinished(t *testing.T) {
 			return fs, nil
 		}
 		s, err := systemStep(t.TempDir())
-		if err != nil || s.Finished != c.finished || s.CanOverride() != c.override {
+		if err != nil || s.Finished != c.finished || s.OnlyRules() != c.override {
 			t.Errorf("%v: %+v, %v", c.ids, s, err)
 		}
 	}

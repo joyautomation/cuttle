@@ -36,6 +36,8 @@ type Workspace interface {
 	// Revert makes the inverse of commit's change, on top of onto. It
 	// keeps onto's .cuttle/, so the reverted request's record stays.
 	Revert(ctx context.Context, id, commit, onto string) (Replayed, error)
+	// RevertTree is the tree that Revert makes, or the conflict, with nothing kept.
+	RevertTree(ctx context.Context, commit, onto string) (Replayed, error)
 	// Merged returns the commit on main that carries the trailer
 	// Cuttle-Request: <id>, if there is one.
 	Merged(ctx context.Context, id string) (string, bool, error)
