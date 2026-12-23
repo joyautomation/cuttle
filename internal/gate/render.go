@@ -50,8 +50,9 @@ var skipWords = map[string]string{
 
 // NeedsNaut is the oldest naut that says whether it looked at the screens, tells
 // when a page's address opened something else, also something of its own server's,
-// and names the rules that a unit has switched off.
-const NeedsNaut = "one built from Nautilus 33aedb696 or newer"
+// names the rules that a unit has switched off, and lets no page's service worker
+// answer for another.
+const NeedsNaut = "one built from Nautilus 4a864f6eb or newer"
 
 // notRendered is the ID of naut's line that it didn't open the screens of the
 // unit itself, whatever "render" says.
