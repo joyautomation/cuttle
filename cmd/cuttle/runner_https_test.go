@@ -136,14 +136,18 @@ func TestHTTPSIsForTheRunnerOnly(t *testing.T) {
 	if code := status([]string{"--server", remote, "--token-file", "none"}, io.Discard, &out, newStatusClient()); code != 2 || !strings.Contains(out.String(), "only http on loopback") {
 		t.Errorf("cuttle status: %d %s", code, out.String())
 	}
+	text := filepath.Join(t.TempDir(), "text")
+	if err := os.WriteFile(text, []byte("no certificate\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		want string
 		args []string
 	}{
 		{"token file", []string{"--server", remote}},
-		{"for an https --server only", []string{"--server", "http://127.0.0.1:1", "--server-ca", "/etc/hostname"}},
+		{"for an https --server only", []string{"--server", "http://127.0.0.1:1", "--server-ca", text}},
 		{"--server-ca", []string{"--server", remote, "--server-ca", ""}},
-		{"no CA certificate", []string{"--server", remote, "--server-ca", "/etc/passwd"}},
+		{"no CA certificate", []string{"--server", remote, "--server-ca", text}},
 	} {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -151,7 +155,7 @@ func TestHTTPSIsForTheRunnerOnly(t *testing.T) {
 		}
 		old := os.Stderr
 		os.Stderr = w
-		code := runRunner(append(c.args, "--token-file", filepath.Join(t.TempDir(), "none")))
+		code := runRunner(append(c.args, "--fake-agent", "x", "--token-file", filepath.Join(t.TempDir(), "none")))
 		os.Stderr = old
 		w.Close()
 		b, _ := io.ReadAll(r)

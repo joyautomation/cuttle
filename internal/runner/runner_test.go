@@ -887,7 +887,7 @@ func TestHTTPClientRules(t *testing.T) {
 	t.Setenv("http_proxy", other.URL)
 	u, _ := url.Parse(redir.URL)
 	c := NewClient(u, testToken, nil)
-	_, err := c.Take(context.Background(), runnerapi.TakeBody{})
+	_, err := c.Take(context.Background(), goodTake)
 	if err == nil || hit {
 		t.Fatalf("err %v, the other server was hit: %v", err, hit)
 	}

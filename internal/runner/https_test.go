@@ -32,6 +32,11 @@ import (
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 )
 
+// goodTake is a take that the client sends: one that isn't valid never leaves
+// the runner.
+var goodTake = runnerapi.TakeBody{Process: strings.Repeat("0a", 16), Leases: runnerapi.LeaseVersion,
+	Runner: runnerapi.Runner{Version: "dev", Agent: "fake", AgentVersion: "1", Auth: runnerapi.AuthAPIKey, Model: "m", NautVersion: "1"}}
+
 func TestCheckServers(t *testing.T) {
 	const both, remote, none = "both", "runner only", "none"
 	for s, want := range map[string]string{
@@ -101,7 +106,7 @@ func TestPlainHTTPStaysHere(t *testing.T) {
 	made, _ := url.Parse("https://cuttle.example")
 	c := NewClient(made, testToken, nil)
 	c.Server, _ = url.Parse("http://192.0.2.7")
-	if _, err := c.Take(t.Context(), runnerapi.TakeBody{}); !errors.Is(err, errElsewhere) || !IsNet(err) {
+	if _, err := c.Take(t.Context(), goodTake); !errors.Is(err, errElsewhere) || !IsNet(err) {
 		t.Errorf("a call: %v", err)
 	}
 }
@@ -259,7 +264,7 @@ func TestTLSRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := hear(t, c.cfg, nil)
-			_, err := h.client(c.roots).Take(t.Context(), runnerapi.TakeBody{})
+			_, err := h.client(c.roots).Take(t.Context(), goodTake)
 			if !IsNet(err) || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "evil.example") {
 				t.Errorf("%v, want %q", err, c.want)
 			}
@@ -299,7 +304,7 @@ func TestTLSAccepted(t *testing.T) {
 	h.StartTLS()
 	defer h.Close()
 	c := h.client(ca.pool())
-	if l, err := c.Take(t.Context(), runnerapi.TakeBody{}); l != nil || err != nil {
+	if l, err := c.Take(t.Context(), goodTake); l != nil || err != nil {
 		t.Fatal(l, err)
 	}
 	if proto != 1 || len(h.auth) != 1 || h.auth[0] != "Bearer "+testToken {
@@ -332,7 +337,7 @@ func TestHTTPSGoesNowhereElse(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	})
 	c := h.client(ca.pool())
-	if _, err := c.Take(t.Context(), runnerapi.TakeBody{}); err == nil || IsNet(err) {
+	if _, err := c.Take(t.Context(), goodTake); err == nil || IsNet(err) {
 		t.Errorf("a redirect: %v", err)
 	}
 	if other.token() || !h.token() {
@@ -354,7 +359,7 @@ func TestSilentHandshakeGivenUp(t *testing.T) {
 	defer l.Close() // never accepts: the system takes the connection
 	u, _ := url.Parse("https://" + l.Addr().String())
 	start := time.Now()
-	_, err = NewClient(u, testToken, nil).Take(t.Context(), runnerapi.TakeBody{})
+	_, err = NewClient(u, testToken, nil).Take(t.Context(), goodTake)
 	if took := time.Since(start); !IsNet(err) || took > handshakeTimeout+5*time.Second {
 		t.Errorf("%v after %v", err, took)
 	}
@@ -422,7 +427,7 @@ func TestReadCAFile(t *testing.T) {
 		ok   bool
 	}{{ca.issue(nil), true}, {leaf, false}} {
 		h := hear(t, &tls.Config{Certificates: []tls.Certificate{c.cert}}, nil)
-		if _, err := h.client(pool).Take(t.Context(), runnerapi.TakeBody{}); (err == nil) != c.ok || h.token() != c.ok {
+		if _, err := h.client(pool).Take(t.Context(), goodTake); (err == nil) != c.ok || h.token() != c.ok {
 			t.Errorf("ok %v: %v", c.ok, err)
 		}
 	}
@@ -433,12 +438,23 @@ func TestRoundOverHTTPS(t *testing.T) {
 	ca := newCA(t, "plant")
 	h := newHarness(t, writes(map[string]string{"units/lift/main.st": "changed"}))
 	oneLease(t, h.srv, map[string]string{"units/lift/main.st": "as it was"})
+	ended := false
+	h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+		st := runnerapi.StatusWorking
+		if b.Phase == runnerapi.PhaseWaiting {
+			st, ended = runnerapi.StatusEnded, true
+		}
+		return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: st, Deadline: time.Now().Add(time.Hour)}
+	}
 	hs := hear(t, &tls.Config{Certificates: []tls.Certificate{ca.issue(nil)}}, h.srv.ServeHTTP)
 	h.runner.Client = hs.client(ca.pool())
-	if err := h.run(t, func() bool { return len(h.srv.uploads) == 1 && len(h.srv.takes) >= 2 }); err != nil {
+	if err := h.run(t, func() bool { return ended && len(h.srv.takes) >= 2 }); err != nil {
 		t.Fatal(err)
 	}
 	h.check(t)
+	if len(h.srv.uploads) != 1 {
+		t.Fatalf("uploads: %d", len(h.srv.uploads))
+	}
 	if _, files := readUpload(t, h.srv.uploads[0]); files["units/lift/main.st"] != "changed" {
 		t.Errorf("files: %v", files)
 	}
