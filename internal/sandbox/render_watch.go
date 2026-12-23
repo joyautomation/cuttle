@@ -48,9 +48,20 @@ const (
 	// the one that starts them, which keeps CAP_SYS_ADMIN there to give each a
 	// PID namespace of its own.
 	wallsZygoteAdmin = wallsApart + " filters=+0 nnp=1 caps=200000"
+	// At its start the browser forks itself into a user namespace, only to see
+	// whether that works. The fork is gone after about 1 ms and lacks nothing that
+	// the browser has: its rights are rights in that namespace alone. It is no
+	// fault, and it isn't the browser. One that stays is a fault.
+	wallsForkTest = "user=own pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps="
 )
 
 const kindLine = "kind="
+
+// briefly ends the line of a process that was seen for less than briefTime.
+const (
+	briefly   = " briefly"
+	briefTime = 200 * time.Millisecond
+)
 
 // WatchRender is the command for a Render sandbox that runs argv and looks at
 // Chrome's processes meanwhile. ReadWalls reads what it prints.
@@ -90,7 +101,10 @@ func ReadWalls(out string) (said string, err error) {
 			continue
 		}
 		kind, walls, _ := strings.Cut(l, " ")
-		walls, _, _ = strings.Cut(walls, " oom=")
+		walls, rest, _ := strings.Cut(walls, " oom=")
+		if kind == "browser" && strings.HasPrefix(walls, wallsForkTest) && strings.HasSuffix(rest, briefly) {
+			continue
+		}
 		seen[kind] = true
 		switch want := chromeWalls[kind]; {
 		case want == "":
@@ -113,8 +127,9 @@ func ReadWalls(out string) (said string, err error) {
 // watchRender runs a command and, while it runs, looks at every process that
 // Chrome starts. At the end it prints a line for each kind, as the process was
 // when last seen: Chrome puts its walls up after a process has started. One
-// first seen in the last half second of the run is left out. onPage is called
-// once, when a page is open.
+// first seen in the last half second of the run is left out, and one that lives
+// for less than the 20 ms between two looks can be missed. onPage is called once,
+// when a page is open.
 //
 // It reads /proc: of every process there the command line, and of Chrome's own
 // also the namespaces, the root, the oom_score_adj and the status. In a render
@@ -122,7 +137,7 @@ func ReadWalls(out string) (said string, err error) {
 func watchRender(argv []string, onPage func()) int {
 	self, _ := procOf("/proc", "self")
 	type seen struct {
-		first time.Time
+		first, last time.Time
 		procInfo
 	}
 	const settled = 500 * time.Millisecond
@@ -150,7 +165,7 @@ func watchRender(argv []string, onPage func()) int {
 				s = &seen{first: time.Now()}
 				procs[e.Name()] = s
 			}
-			s.procInfo = p
+			s.procInfo, s.last = p, time.Now()
 			if p.kind == "renderer" && onPage != nil && time.Since(s.first) > settled {
 				onPage()
 				onPage = nil
@@ -163,7 +178,11 @@ func watchRender(argv []string, onPage func()) int {
 				if time.Since(p.first) < settled {
 					continue
 				}
-				lines[p.line(self)] = true
+				l := p.line(self)
+				if p.last.Sub(p.first) < briefTime { // so it ended long before the run did
+					l += briefly
+				}
+				lines[l] = true
 			}
 			fmt.Println()
 			for _, l := range slices.Sorted(maps.Keys(lines)) {

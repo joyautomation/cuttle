@@ -56,6 +56,27 @@ func TestReadWalls(t *testing.T) {
 	if _, err := ReadWalls(good + "kind=renderer " + wallsSame + " filters=+0" + wallsRest + " oom=300\n"); err == nil {
 		t.Error("a second renderer without walls passed")
 	}
+	// The browser's test of namespaces, as it was once caught: no fault beside the
+	// browser, but not in its place, and only as a browser with nothing else missing.
+	const fork = "user=own pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps=1ffffffffff oom=1000 briefly\n"
+	if _, err := ReadWalls(good + "kind=browser " + fork); err != nil {
+		t.Errorf("the browser's fork: %v", err)
+	}
+	var walls *WallsError
+	if _, err := ReadWalls(strings.Replace(good, "kind=browser "+chromeWalls["browser"]+" oom=300\n", "kind=browser "+fork, 1)); !errors.As(err, &walls) || !slices.Equal(walls.Missing, []string{"browser"}) {
+		t.Errorf("the fork alone: %v", err)
+	}
+	for _, l := range []string{
+		"kind=browser " + strings.Replace(fork, " briefly", "", 1), // it stayed
+		"kind=browser " + strings.Replace(fork, "nnp=1", "nnp=0", 1),
+		"kind=gpu-process " + fork,
+		"kind=renderer " + fork,
+		"kind=gpu-process " + wallsSame + " filters=+0" + wallsRest + " oom=200 briefly\n", // a short life excuses nothing else
+	} {
+		if _, err := ReadWalls(good + l); !errors.As(err, &walls) || len(walls.Wrong) != 1 {
+			t.Errorf("%s passed: %v", l, err)
+		}
+	}
 	if said, err := ReadWalls("{}\n"); err == nil || said != "{}\n" {
 		t.Errorf("no process at all: %q %v", said, err)
 	}
@@ -143,6 +164,27 @@ func TestWatchKeepsAShortLife(t *testing.T) {
 	c.Args[0] = HelperName
 	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "kind=gpu-process ") || !strings.Contains(string(out), " filters=+0 ") {
 		t.Errorf("%v %s", err, out)
+	}
+}
+
+// The watcher says which processes were there only briefly, and forgets none.
+func TestWatchSaysBriefly(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const script = `
+(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=short) &
+(exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=long) & sleep 1.2`
+	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
+	c.Args[0] = HelperName
+	out, err := c.CombinedOutput()
+	for kind, brief := range map[string]bool{"short": true, "long": false} {
+		_, l, ok := strings.Cut(string(out), kindLine+kind+" ")
+		l, _, _ = strings.Cut(l, "\n")
+		if err != nil || !ok || strings.HasSuffix(l, briefly) != brief {
+			t.Errorf("%s: %v %s", kind, err, out)
+		}
 	}
 }
 
