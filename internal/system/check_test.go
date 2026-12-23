@@ -125,7 +125,7 @@ func TestCheckFindings(t *testing.T) {
 		"tagged key":             {with(func(m map[string]string) { m["units/cons/nautilus.yaml"] = "!!str tls: /x\n" }), IDManifest},
 		"tag file with a tag":    {with(func(m map[string]string) { m["units/prod/tags/more.yaml"] = "- { name: !!binary RXh0cmE= }\n" }), IDManifest},
 		"tag file with an alias": {with(func(m map[string]string) { m["units/prod/tags/more.yaml"] = "- &a { name: Extra }\n- *a\n" }), IDManifest},
-		"import manifest tagged": {with(func(m map[string]string) { m["units/cons/sparkplug_manifest.yaml"] = "group: !!str Water\ntags: []\n" }), IDRemote},
+		"import manifest tagged": {with(func(m map[string]string) { m["units/cons/sparkplug_manifest.yaml"] = "group: !!str Water\ntags: []\n" }), IDImport},
 		"sparkplug broker remote": {with(func(m map[string]string) {
 			m["units/cons/nautilus.yaml"] = "sparkplug: {broker: 'tcp://mqtt.example.com:1883', group-id: G}\n"
 		}), IDSimDriver},
@@ -199,14 +199,14 @@ func TestCheckFindings(t *testing.T) {
 		"import device-scoped": {with(func(m map[string]string) {
 			m["units/cons/sparkplug_manifest.yaml"] = strings.Replace(consMan, `device: ""`, `device: FM1`, 1)
 		}), IDRemoteOther},
-		"import manifest absent": {with(func(m map[string]string) { delete(m, "units/cons/sparkplug_manifest.yaml") }), IDRemote},
+		"import manifest absent": {with(func(m map[string]string) { delete(m, "units/cons/sparkplug_manifest.yaml") }), IDImport},
 		"import manifest escapes": {with(func(m map[string]string) {
 			m["units/cons/field.yaml"] = strings.Replace(consField, "sparkplug_manifest.yaml", "../prod/nautilus.yaml", 1)
-		}), IDRemote},
+		}), IDImport},
 		"import without group": {with(func(m map[string]string) {
 			m["units/cons/field.yaml"] = "driver: {type: sparkplug-host, manifest: sparkplug_manifest.yaml}\n"
-		}), IDRemote},
-		"import manifest unparsable": {with(func(m map[string]string) { m["units/cons/sparkplug_manifest.yaml"] = "tags: [\n" }), IDRemote},
+		}), IDImport},
+		"import manifest unparsable": {with(func(m map[string]string) { m["units/cons/sparkplug_manifest.yaml"] = "tags: [\n" }), IDImport},
 		"opcua import":               {with(func(m map[string]string) { m["units/cons/field.yaml"] = "driver: {type: opcua-client}\n" }), IDRemoteOther},
 		"two owners": {with(func(m map[string]string) {
 			m["system.yaml"] = "version: 1\ninstances: [{name: a}]\nassign: [{unit: prod, on: a},{unit: cons, on: a},{unit: twin, on: a}]\n"
