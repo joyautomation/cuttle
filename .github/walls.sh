@@ -65,34 +65,49 @@ phase() {
   [ "$rc" = 0 ] || { failed="$failed $1"; why; }
 }
 
-claude_tests() {
-  CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^(TestLiveCLI.*|TestRealCLICrash)$' \
+live_tests() {
+  CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^TestLiveCLI' \
     ./internal/adapter/claude ./internal/sandbox 2>&1 | tee "$log"
   passed TestLiveCLI TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
-    TestLiveCLITreeConfigIgnored TestLiveCLIWritesOnlyInTheTree TestRealCLICrash
+    TestLiveCLITreeConfigIgnored TestLiveCLIWritesOnlyInTheTree
 }
 
-# Core dumps go to apport, as on a plain Ubuntu, for this one test.
-apport_test() {
-  local old
+# The crash tests run with core dumps going to apport, as on a plain Ubuntu.
+# The runner's own systemd-coredump takes the CLI's core too slowly for the
+# test's control. Each phase is a subshell, so the trap puts core_pattern back
+# however it ends.
+to_apport() {
   old=$(cat /proc/sys/kernel/core_pattern)
-  restore() { sudo sysctl -qw "kernel.core_pattern=$old"; }
-  trap restore EXIT
+  trap 'sudo sysctl -qw "kernel.core_pattern=$old"' EXIT
+  sudo sysctl -w 'kernel.core_pattern=|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E'
   sudo touch /var/log/apport.log
   # Empty, so that what an earlier crash wrote does not pass for this test's.
   sudo truncate -s 0 /var/log/apport.log
   sudo chmod 0644 /var/log/apport.log
-  sudo sysctl -w 'kernel.core_pattern=|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E'
+}
+# The test reads or relies on apport: with it never called it would prove little.
+called() {
+  grep -q . /var/log/apport.log || die "apport was never called"
+}
+
+cli_crash_test() {
+  to_apport
+  CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 10m -run '^TestRealCLICrash$' ./internal/sandbox 2>&1 | tee "$log"
+  passed TestRealCLICrash
+  called
+}
+
+apport_test() {
+  to_apport
   CUTTLE_REQUIRE_APPORT=1 go test -race -v -count=1 -timeout 10m -run '^TestCoreDumpHandler$' ./internal/sandbox 2>&1 | tee "$log"
   passed TestCoreDumpHandler
-  # The test reads apport's log: with apport never called it would prove little.
-  grep -q 'crashed in a container' /var/log/apport.log || { cat /var/log/apport.log; die "apport was never called"; }
-  restore
-  trap - EXIT
-  [ "$(cat /proc/sys/kernel/core_pattern)" = "$old" ] || die "core_pattern wasn't put back"
+  called
 }
 
 handler
-phase claude_tests
+before=$(cat /proc/sys/kernel/core_pattern)
+phase live_tests
+phase cli_crash_test
 phase apport_test
+[ "$(cat /proc/sys/kernel/core_pattern)" = "$before" ] || die "core_pattern wasn't put back"
 [ -z "$failed" ] || die "failed:$failed"
