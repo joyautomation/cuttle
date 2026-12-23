@@ -13,6 +13,10 @@ TestLiveCLITreeConfigIgnored: needs the claude CLI and a login
 TestLiveCLIWritesOnlyInTheTree: a wall; needs the claude CLI and a login
 TestRealCLICrash: a wall; needs the claude CLI
 #
+# NO JOB RUNS THIS ONE EITHER: it needs a machine whose core dumps go to apport,
+# as on a plain Ubuntu. GitHub's runner sends them to systemd-coredump.
+TestCoreDumpHandler: a wall; needs core dumps that go to apport
+#
 # Run by another job, which fails if they don't pass there.
 TestDiagramFrameInBrowser: run by the overlay job
 TestRefreshWithAWorkerInBrowser: run by the overlay job

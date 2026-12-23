@@ -26,7 +26,8 @@ if [ -n "$report" ]; then
   fi
 fi
 if [ -n "$unlisted" ]; then
-  printf 'test-skips: skipped, and .github/tests-not-run.txt has no line for:\n%s' "$unlisted" >&2
-  echo "Make them run here (or fail where CI is set), or add a line that says why not." >&2
+  # On the same stream as the list above, or a job's log mixes the two.
+  printf 'test-skips: skipped, and .github/tests-not-run.txt has no line for:\n%s' "$unlisted"
+  echo "Make them run here (or fail where CI is set), or add a line that says why not."
   exit 1
 fi
