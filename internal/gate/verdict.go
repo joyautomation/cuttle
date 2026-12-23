@@ -49,9 +49,9 @@ type renderRun struct {
 	own   string
 	// before are the screens that the check without a browser left out.
 	before []skipped
-	// pages are all pages of the unit's own app, and served those that naut's
-	// server hides: both from ownPages.
-	pages, served []string
+	// pages are all pages of the unit's own app, and hidden those that no browser
+	// opens, whatever naut says of them: both from ownPages.
+	pages, hidden []string
 	// changed are the pages that the request changes.
 	changed map[string]bool
 }
@@ -92,10 +92,30 @@ const (
 	renderWarn   = "hmi/render-warning"
 	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address, and naut refused
 	renderOther  = "hmi/other"          // naut has no such ID
+	ruleOff      = "cuttle/rule-off"    // the gate's own words about a rule that the unit switches off
 )
 
 // judge decides. It reads nothing but r.
 func (r renderRun) judge() verdict {
+	v := r.answer()
+	if len(r.hidden) == 0 || v.is != renderPasses && v.is != renderFails {
+		return v
+	}
+	var names []string
+	for _, p := range r.hidden {
+		names = append(names, name(p))
+	}
+	f := fails("The gate can't tell these screens from a file at their address: one in static/, or any under " + builtFiles + ", where naut puts what it builds. A browser that goes there gets the file. Give the screen's folder another name: " + list(names, listRoom))
+	for _, d := range v.diags { // the rest of what is wrong, and nothing that sounds like a pass
+		if d.Severity == store.SevError {
+			f.diags = append(f.diags, d)
+		}
+	}
+	return f
+}
+
+// answer is the verdict by what the run gave.
+func (r renderRun) answer() verdict {
 	switch r.end {
 	case endAnswer:
 	case endMemory:
@@ -215,13 +235,6 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	for p := range no3D { // loaded, but nobody can say it was looked at
 		missed[p] = true
 	}
-	var served []string
-	for _, p := range r.served {
-		if !missed[p] { // else the notice has it already
-			served = append(served, name(p))
-			missed[p] = true
-		}
-	}
 	if len(missed)+others > maxLeftOut {
 		return tooMany
 	}
@@ -236,9 +249,13 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	case slices.ContainsFunc(*res.Diagnostics, func(d diag) bool { return d.ID == notRendered }):
 		return fails(fmt.Sprintf("naut says %q about the screens, and also that it opened none", word))
 	}
+	silent, bad := quiet(*res.Silenced, has, no3D)
+	if bad != "" {
+		return fails(bad)
+	}
 	v := verdict{is: renderPasses, opened: allOpened}
 	if len(missed)+others == 0 {
-		v.diags = shown(nil, warns)
+		v.diags = append(silent, shown(nil, warns)...)
 		return v
 	}
 	pages, ok := pagesBuilt(r.built)
@@ -253,8 +270,34 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	if opened == 0 {
 		v.opened = ""
 	}
-	v.diags = append(notices(r.notice(late, known, served, no3D)), shown(nil, warns)...)
+	v.diags = slices.Concat(notices(ScreensNotChecked, r.notice(late, known, no3D)), silent, shown(nil, warns))
 	return v
+}
+
+// quiet is the notice about what the unit keeps naut from saying: the screens that
+// asked for another address. Any other rule fails the unit, or a pass would say of
+// a screen that nothing was wrong with it. What is about a page in no3D is set aside
+// there, with the rest about it.
+func quiet(silent []silenced, has map[string]bool, no3D map[string]int) (out []store.Diagnostic, bad string) {
+	if len(silent) > maxLeftOut {
+		return nil, fmt.Sprintf("naut names more than %d screens that a switched-off rule would have spoken of", maxLeftOut)
+	}
+	var asked []string
+	for i, s := range silent {
+		_, aside := no3D[s.Page]
+		switch {
+		case slices.Contains(silent[:i], s):
+		case s.ID != renderBlock:
+			return nil, "the unit switches off a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml), and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
+		case !has[s.Page]: // or a page could choose what the notice says
+			return nil, "naut names a screen that the unit doesn't have: " + name(s.Page)
+		case aside:
+			no3D[s.Page]++
+		default:
+			asked = append(asked, name(s.Page))
+		}
+	}
+	return notices(ruleOff, lines("These screens asked for another address, which naut refused. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: ", asked)), ""
 }
 
 // leftOutWhy names a screen that naut left out, and why.
@@ -308,7 +351,7 @@ func noneOpened(why string, known []string) verdict {
 	if len(known) > 0 {
 		msg = lines(msg[0]+" These were NOT checked either: ", known)
 	}
-	return verdict{is: renderPasses, diags: notices(msg)}
+	return verdict{is: renderPasses, diags: notices(ScreensNotChecked, msg)}
 }
 
 func fails(why string) verdict {
@@ -316,7 +359,7 @@ func fails(why string) verdict {
 }
 
 // notice names every page that was left out, the most important first.
-func (r renderRun) notice(late, known, served []string, no3D map[string]int) []string {
+func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
 	var out []string
 	if n := len(late); n > 0 {
 		slices.SortStableFunc(late, func(a, b string) int { return btoi(r.changed[b]) - btoi(r.changed[a]) })
@@ -336,13 +379,12 @@ func (r renderRun) notice(late, known, served []string, no3D map[string]int) []s
 	}
 	slices.Sort(threeD)
 	out = append(out, lines("These screens were NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: ", threeD)...)
-	out = append(out, lines("These screens were NOT checked, because naut's server answers at their address itself, and a browser that goes there gets something else. Give their folder another name, so that they can be opened: ", served)...)
 	return append(out, lines("These screens were NOT checked: ", known)...)
 }
 
-func notices(msgs []string) (out []store.Diagnostic) {
+func notices(id string, msgs []string) (out []store.Diagnostic) {
 	for _, m := range msgs {
-		out = append(out, store.Diagnostic{Severity: store.SevWarning, ID: ScreensNotChecked, Message: m})
+		out = append(out, store.Diagnostic{Severity: store.SevWarning, ID: id, Message: m})
 	}
 	return out
 }
@@ -440,7 +482,7 @@ func readCheck(out string) *checkOut {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil
 	}
-	if res.Schema == nil || *res.Schema != SchemaVersion || res.Files == nil || *res.Files <= 0 || res.Errors == nil || res.Diagnostics == nil || res.Render == nil {
+	if res.Schema == nil || *res.Schema != SchemaVersion || res.Files == nil || *res.Files <= 0 || res.Errors == nil || res.Diagnostics == nil || res.Render == nil || res.Silenced == nil {
 		return nil
 	}
 	return &res

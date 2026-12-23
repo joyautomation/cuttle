@@ -75,6 +75,9 @@ type checkOut struct {
 	// ea0e27f35 doesn't say.
 	Render        *string   `json:"render"`
 	RenderSkipped []skipped `json:"render_skipped"`
+	// The rules that the unit switches off and that would have spoken of a
+	// screen. A naut older than 33aedb696 doesn't say.
+	Silenced *[]silenced `json:"silenced"`
 }
 
 // checkArgs is the whole command line of a check. Nothing of the unit goes

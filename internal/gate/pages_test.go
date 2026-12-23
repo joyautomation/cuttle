@@ -2,16 +2,21 @@ package gate
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
-// writeUnit writes files into dir, each page as one that throws.
+// writeUnit writes files into dir, "-> x" as a link to x, and each page as one that
+// throws.
 func writeUnit(t *testing.T, dir string, files map[string]string, pages ...string) {
 	t.Helper()
 	all := map[string]string{}
@@ -26,56 +31,67 @@ func writeUnit(t *testing.T, dir string, files map[string]string, pages ...strin
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if to, ok := strings.CutPrefix(body, "-> "); ok {
+			if err := os.Symlink(to, p); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
-// Pages whose address naut's server takes, and pages beside them that it doesn't.
+// Pages at an address where naut's server or a static file answers, and pages
+// beside them where none does.
 var (
 	hiddenPages = []string{"/api/x", "/api/state", "/api/a/b", "/(ops)/api/y", "/signin", "/(ops)/auth/(x)/oidc/start", "/auth/oidc/callback", "/auth/oidc/elevated",
 		"/alarm-ack/x", "/_nautilus", "/_nautilus/x", "/app.js", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png",
-		"/file", "/(ops)/in/file", "/a b.txt"}
-	openPages = []string{"/api", "/apix", "/API/x", "/signin/x", "/Signin", "/auth/oidc", "/auth/oidc/start/x", "/alarm-ack", "/alarm-ack/a/b", "/alarm-inbound/sms", "/quorum/v1/x", "/assets/x", "/_app/x",
-		"/index.html", "/folder", "/file/x", "/in", "/a b", "/a%2Fb", "/(ops)/g", "/ü"}
-	besidePages = map[string]string{"hmi/static/file": "x", "hmi/static/in/file": "x", "hmi/static/a b.txt": "x", "hmi/static/folder/index.html": "<h1>x</h1>", "hmi/static/index.html": "<h1>x</h1>"}
+		"/file", "/(ops)/in/file", "/a b.txt", "/linked"}
+	// Where a file answers, by the unit's files alone, or could: nothing but the build knows what is in /_app/.
+	filePages = []string{"/file", "/(ops)/in/file", "/a b.txt", "/linked", "/_app/x", "/(ops)/_app/y"}
+	openPages = []string{"/api", "/apix", "/API/x", "/signin/x", "/Signin", "/auth/oidc", "/auth/oidc/start/x", "/alarm-ack", "/alarm-ack/a/b", "/alarm-inbound/sms", "/quorum/v1/x", "/assets/x", "/_app/x", "/(ops)/_app/y",
+		"/index.html", "/folder", "/file/x", "/in", "/a b", "/a%2Fb", "/(ops)/g", "/ü", "/app.css"}
+	besidePages = map[string]string{"hmi/static/file": "x", "hmi/static/in/file": "x", "hmi/static/linked": "-> in/file", "hmi/static/a b.txt": "x", "hmi/static/folder/index.html": "<h1>x</h1>", "hmi/static/index.html": "<h1>x</h1>"}
 )
 
 func TestOwnPages(t *testing.T) {
 	dir := t.TempDir()
-	writeUnit(t, dir, besidePages, slices.Concat(hiddenPages, openPages, []string{"/api/[id]", "/[...rest]", "/app.css", "/dangling", "/linked", ""})...)
+	want := slices.Concat(hiddenPages, openPages, []string{"/api/[id]", "/[...rest]", "/"})
+	writeUnit(t, dir, besidePages, slices.Concat(want[:len(want)-1], []string{""})...)
 	r := filepath.Join(dir, "hmi")
-	os.Symlink("nowhere", filepath.Join(r, "static", "dangling"))
-	os.Symlink("folder", filepath.Join(r, "static", "linked"))
 	os.Symlink("/etc", filepath.Join(r, "src/routes/away")) // naut doesn't go in, and nor does this
 	os.WriteFile(filepath.Join(r, "src/routes/api/+layout.svelte"), nil, 0o644)
-	pages, served, err := ownPages(dir, "hmi")
+	os.Symlink("nowhere", filepath.Join(r, "static/dangling"))
+	os.Symlink("folder", filepath.Join(r, "static/tofolder"))
+	writeUnit(t, dir, map[string]string{"hmi/static/api/[id]": "x"}) // the page has no one address, and naut leaves it out
+	links := []string{"/dangling", "/tofolder"}                      // naut builds neither
+	writeUnit(t, dir, nil, links...)
+	want = append(want, links...)
+	pages, hidden, err := ownPages(dir, "hmi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sorted := func(l ...[]string) []string { s := slices.Concat(l...); slices.Sort(s); return s }
-	also := []string{"/app.css", "/dangling", "/linked"}
-	if got, want := sorted(served), sorted(hiddenPages, also); !slices.Equal(got, want) {
-		t.Errorf("hidden:\n%q\nwant\n%q", got, want)
+	slices.Sort(hidden)
+	if files := slices.Sorted(slices.Values(slices.Concat(filePages, links))); !slices.Equal(hidden, files) {
+		t.Errorf("a file answers:\n%q\nwant\n%q", hidden, files)
 	}
-	if got, want := sorted(pages), sorted(hiddenPages, openPages, also, []string{"/", "/api/[id]", "/[...rest]"}); !slices.Equal(got, want) {
-		t.Errorf("all:\n%q\nwant\n%q", got, want)
+	slices.Sort(pages)
+	slices.Sort(want)
+	if !slices.Equal(pages, want) {
+		t.Errorf("all:\n%q\nwant\n%q", pages, want)
 	}
 	// An app at another place, and none.
 	os.Rename(r, filepath.Join(dir, "ui"))
-	if again, _, err := ownPages(dir, "ui"); err != nil || len(again) != len(pages) {
-		t.Errorf("%d pages, %v", len(again), err)
+	if again, same, err := ownPages(dir, "ui"); err != nil || len(again) != len(pages) || len(same) != len(hidden) {
+		t.Errorf("%d pages, %d hidden, %v", len(again), len(same), err)
 	}
 	if _, _, err := ownPages(dir, "hmi"); err == nil {
 		t.Error("no app, and no error")
 	}
 }
 
-// The rule is as the pinned naut is: every page here throws. Of the hidden ones
-// it says nothing. When it begins to, this fails, and the rule has to go (what
-// naut says itself is better). Every other page's error it does tell.
-func TestRealNautServesItselfWithChrome(t *testing.T) {
+// renderReal opens a unit's screens with the real naut and browser.
+func renderReal(t *testing.T) func(t *testing.T, name string, files map[string]string, pages ...string) (*checkOut, verdict) {
 	naut, _ := realNaut(t)
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
 	if shell == "" {
@@ -93,30 +109,206 @@ func TestRealNautServesItselfWithChrome(t *testing.T) {
 	}
 	g := &Gate{Naut: naut, Scratch: filepath.Join(root, "scratch"),
 		Browser: &Browser{Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true, Browser: shell}, MayRender: func() error { return nil }}}
-	for what, pages := range map[string][]string{"hidden": hiddenPages, "open": openPages} {
+	return func(t *testing.T, name string, files map[string]string, pages ...string) (*checkOut, verdict) {
+		t.Helper()
+		dir := filepath.Join(root, name)
+		writeUnit(t, dir, files, pages...)
+		o, bad, err := g.render(context.Background(), "u", dir, nil)
+		if err != nil || bad != nil {
+			t.Fatalf("%v %+v", err, bad)
+		}
+		res := readCheck(o.out)
+		if res == nil {
+			t.Fatalf("exit %d: %s", o.code, o.out)
+		}
+		own, hidden, err := ownPages(dir, "hmi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := renderRun{code: o.code, out: o.out, built: built(fmt.Sprintf("%d pages", len(own))), budget: 3 * time.Minute, pages: own, hidden: hidden}.judge()
+		t.Logf("%s, exit %d: %d %q\n%s", *res.Render, o.code, v.is, v.opened, text(v))
+		return res, v
+	}
+}
+
+// Every page here throws. Where naut's server or a static file answers at a page's
+// address naut says that, of each such page, and it fails the unit. Every other
+// page's error it does tell.
+func TestRealNautServesItselfWithChrome(t *testing.T) {
+	render := renderReal(t)
+	for what, c := range map[string]struct {
+		pages      []string
+		word, says string
+	}{
+		"hidden": {hiddenPages, "failed", " does not open the screens, "},
+		"open":   {openPages, "done", "boom"},
+	} {
 		t.Run(what, func(t *testing.T) {
-			dir := filepath.Join(root, what)
-			writeUnit(t, dir, realUnits()["page"])
-			writeUnit(t, dir, besidePages, pages...)
-			o, bad, err := g.render(context.Background(), "u", dir, nil)
-			if err != nil || bad != nil {
-				t.Fatalf("%v %+v", err, bad)
-			}
-			res := readCheck(o.out)
-			if res == nil || *res.Render != "done" {
-				t.Fatalf("exit %d: %s", o.code, o.out)
+			t.Parallel()
+			files := maps.Clone(besidePages)
+			maps.Copy(files, realUnits()["page"])
+			res, v := render(t, what, files, c.pages...)
+			if *res.Render != c.word || v.is != renderFails {
+				t.Errorf("naut says %q, and the verdict is %d", *res.Render, v.is)
 			}
 			told := map[string]bool{}
 			for _, d := range *res.Diagnostics {
-				if route, _, text, ok := screenText(d); ok && d.ID == renderError && strings.Contains(text, "boom") {
+				if route, _, text, ok := screenText(d); ok && d.ID == renderError && strings.Contains(text, c.says) {
 					told[route] = true
 				} else if d.Severity == "error" && !strings.HasPrefix(text, "the page is blank") { // as one that throws is
 					t.Errorf("%+v", d)
 				}
 			}
-			for _, p := range pages {
-				if told[p] != (what == "open") {
-					t.Errorf("%s: its error is told: %v", p, told[p])
+			for _, p := range c.pages {
+				if !told[p] {
+					t.Errorf("%s: its error isn't told", p)
+				}
+			}
+		})
+	}
+}
+
+// A file of the unit's own that answers at a page's address and says that it is the
+// page: naut finds nothing wrong, and no code of the page ran. In static/, there for a
+// page in a (group), and a picture that the build names by its content.
+func TestRealNautFileSaysItIsThePageWithChrome(t *testing.T) {
+	says := func(entered string) string {
+		return "<h1>all fine</h1><script>globalThis.__nautRouter = { entered: " + entered + ", status: 200 }</script>"
+	}
+	files := maps.Clone(realUnits()["page"])
+	maps.Copy(files, map[string]string{
+		"hmi/static/x.html":           says("location.pathname"),
+		"hmi/static/y.html":           says("'/(ops)/y.html'"),
+		"hmi/src/pic.svg":             svgPage,
+		"hmi/src/routes/+page.svelte": "<script>import pic from '../pic.svg'</script>\n<img src={pic} alt='x'><h1>x</h1>\n"})
+	pages := []string{"/x.html", "/(ops)/y.html", "/_app/pic-DWP2HVKD.svg"}
+	res, v := renderReal(t)(t, "u", files, pages...)
+	if *res.Render != "done" || *res.Errors != 0 { // else this shows nothing: a new naut tells, or the picture has another name
+		t.Errorf("naut says %q, with %d errors", *res.Render, *res.Errors)
+	}
+	for _, p := range pages {
+		if v.is != renderFails || !strings.Contains(text(v), "from a file at their address") || !strings.Contains(text(v), fmt.Sprintf("%q", p)) {
+			t.Errorf("%s isn't told: %d %s", p, v.is, text(v))
+		}
+	}
+}
+
+// svgPage is a picture with a script, which has all that naut looks for in a page.
+const svgPage = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#246"/><text x="10" y="50" fill="#fff" font-size="30">all fine</text><script>
+const b = document.documentElement;
+Object.defineProperty(document, 'body', { get: () => b });
+Object.defineProperty(document, 'head', { get: () => b });
+const mk = document.createElement.bind(document);
+document.createElement = (n) => document.createElementNS('http://www.w3.org/1999/xhtml', n);
+globalThis.__nautRouter = { entered: decodeURIComponent(location.pathname), status: 200 };
+</script></svg>
+`
+
+// The start check rests on these: with a naut that lets one page's worker answer for
+// the next, the page that throws has to come out as fine. CI has no such naut.
+func TestStartFiles(t *testing.T) {
+	if p := startFiles["hmi/src/routes/+page.svelte"]; !strings.HasPrefix(p, probeFiles["hmi/src/routes/+page.svelte"]) || !strings.Contains(p, "<script>navigator.serviceWorker.register('/sw.js')</script>") {
+		t.Errorf("the first page registers no worker: %s", p)
+	}
+	if startFiles["hmi/static/sw.js"] != answersAll {
+		t.Error("the worker isn't there")
+	}
+	if p := startFiles["hmi/src/routes/a b/+page.svelte"]; !strings.Contains(p, "throw new Error('"+startThrows+"')") {
+		t.Errorf("the second page doesn't throw: %s", p)
+	}
+	for _, w := range []string{"self.skipWaiting()", "clients.claim()", "if (e.request.mode !== 'navigate') return;", "decodeURIComponent(new URL(e.request.url).pathname)",
+		"e.respondWith(new Response('<h1>all fine</h1><script>globalThis.__nautRouter = { entered: ' + page + ', status: 200 }</script>', { headers: { 'content-type': 'text/html' } }))"} {
+		if !strings.Contains(answersAll, w) {
+			t.Errorf("the worker has no %s", w)
+		}
+	}
+}
+
+// What a person is told to install is what the tests run with.
+func TestNeedsNautIsThePin(t *testing.T) {
+	b, err := os.ReadFile("../../overlay/diagram/NAUTILUS_PIN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, commit, _ := strings.Cut(string(b), "\ncommit=")
+	if commit = strings.TrimSpace(commit); len(commit) != 40 || !strings.Contains(NeedsNaut, " "+commit[:9]+" ") {
+		t.Errorf("the pin is %q, and a person is told %q", commit, NeedsNaut)
+	}
+}
+
+// A unit can switch naut's warning about a refused request off. The gate says so.
+func TestRealNautSilencedWithChrome(t *testing.T) {
+	files := maps.Clone(realUnits()["page"])
+	files["nautilus.yaml"] += "check: { disable: [hmi/render-blocked] }\n"
+	files["hmi/src/routes/asks/+page.svelte"] = "<script>fetch('http://127.0.0.1:9/x').catch(() => {})</script>\n<h1>x</h1>\n"
+	res, v := renderReal(t)(t, "u", files)
+	if want := []silenced{{renderBlock, "/asks"}}; !slices.Equal(*res.Silenced, want) || len(*res.Diagnostics) != 0 {
+		t.Errorf("naut says %+v and %+v", *res.Silenced, *res.Diagnostics)
+	}
+	if v.is != renderPasses || v.opened != allOpened || len(v.diags) != 1 || v.diags[0].ID != ruleOff || !strings.HasSuffix(v.diags[0].Message, `: "/asks".`) {
+		t.Errorf("%+v", v)
+	}
+}
+
+// A layout that throws for want of WebGL keeps every page from drawing, but naut's
+// router is there: the pages are NOT checked, and the unit doesn't fail.
+func TestRealNautLayoutNoWebGLWithChrome(t *testing.T) {
+	files := maps.Clone(realUnits()["page"])
+	files["hmi/src/routes/+layout.svelte"] = "<script>throw new Error('Error creating WebGL context.')</script>\n<slot />\n"
+	res, v := renderReal(t)(t, "u", files)
+	if *res.Render != "done" || v.is != renderPasses || v.opened != "" || !strings.Contains(text(v), `doesn't have: "/" (1 other finding`) {
+		t.Errorf("naut says %q, and the verdict is %+v", *res.Render, v)
+	}
+}
+
+// A unit's own service worker answers for none of its pages: the later ones throw,
+// and each is told.
+func TestRealNautWorkerWithChrome(t *testing.T) {
+	files := maps.Clone(realUnits()["page"])
+	files["hmi/src/routes/+page.svelte"] = "<script>navigator.serviceWorker.register('/sw.js')</script>\n<h1>x</h1>\n"
+	files["hmi/static/sw.js"] = answersAll
+	pages := []string{"/zz1", "/zz2", "/zz3"}
+	res, v := renderReal(t)(t, "worker", files, pages...)
+	if *res.Render != "done" || v.is != renderFails {
+		t.Errorf("naut says %q, and the verdict is %d", *res.Render, v.is)
+	}
+	for _, p := range pages {
+		if !strings.Contains(text(v), "screen "+p+" (desktop and phone): throws: ") {
+			t.Errorf("%s: its error isn't told", p)
+		}
+	}
+}
+
+// Two ways in which no page of a unit runs, whatever is in it: a page at the name
+// that naut's build gives an imported picture, which its content alone decides, and
+// an app.html of the unit's own that doesn't start the app.
+func TestRealNautNeverStartedWithChrome(t *testing.T) {
+	const picture = "/_app/logo-OXKLHAZT.png"
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItiNKMZ1Qi+hcEKLNXzWgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELgui/wEPZWzwqQAAAABJRU5ErkJggg==") // 64 x 64, one color
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := renderReal(t)
+	for what, c := range map[string]struct {
+		files map[string]string
+		pages []string
+	}{
+		"picture": {map[string]string{
+			"hmi/src/logo.png":            string(png),
+			"hmi/src/routes/+page.svelte": "<script>import logo from '../logo.png'</script>\n<img src={logo} alt='x'><h1>x</h1>\n"}, []string{picture}},
+		"app.html": {map[string]string{"hmi/src/app.html": "<!doctype html><html><body><h1>static</h1></body></html>\n"}, []string{"/a", "/b"}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			files := maps.Clone(realUnits()["page"])
+			maps.Copy(files, c.files)
+			res, v := render(t, what, files, c.pages...)
+			if *res.Render != "failed" || v.is != renderFails {
+				t.Errorf("naut says %q, and the verdict is %d", *res.Render, v.is)
+			}
+			for _, p := range c.pages {
+				if !strings.Contains(text(v), "screen "+p+" (desktop and phone): its address "+p+" does not open the screens") {
+					t.Errorf("%s isn't told", p)
 				}
 			}
 		})

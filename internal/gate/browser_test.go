@@ -98,6 +98,7 @@ func TestCheckBrowser(t *testing.T) {
 		{"that, and no browser", []string{strings.Replace(noBrowser, "root=empty filters=+1", "root=empty filters=+0", 1)}, 0, "", "renderer has"},
 		{"that, and no JSON", []string{"x" + strings.TrimPrefix(bad, opened)}, 0, "", "renderer has"},
 		{"an old naut", []string{rendered("", "") + chrome}, 0, "", "too old"},
+		{"one that doesn't say which rules are off", []string{strings.Replace(good, `"silenced":[]`, `"x":[]`, 1)}, 0, "", "too old"},
 		{"a naut that doesn't notice the page that throws", []string{rendered(`"done"`, "") + chrome}, -1, "", "too old"},
 		{"only that the page is blank", []string{strings.Replace(good, `"message":"hmi: screen /a b (desktop and phone): throws`, `"severity":"warning","message":"x`, 1)}, 0, "", "too old"},
 		{"the other page is blank", []string{strings.Replace(good, "/a b (desktop and phone): the page", "/ (phone): the page", 1)}, 0, "", "has an error in it"},
@@ -125,7 +126,7 @@ func TestCheckBrowser(t *testing.T) {
 			t.Errorf("%s: %d runs, want %d", c.what, len(r.specs), len(c.answers))
 		}
 		sp := r.specs[0]
-		if want := sandbox.WatchRender(sandbox.ToolsDir+"/naut", "check", "--json", "."); sp.Profile != sandbox.Render || !slices.Equal(sp.Argv, want) || len(sp.ReadWrite) != 0 || r.page != probeFiles["hmi/src/routes/+page.svelte"] {
+		if want := sandbox.WatchRender(sandbox.ToolsDir+"/naut", "check", "--json", "."); sp.Profile != sandbox.Render || !slices.Equal(sp.Argv, want) || len(sp.ReadWrite) != 0 || r.page != startFiles["hmi/src/routes/+page.svelte"] {
 			t.Errorf("%s: it ran %+v on %q", c.what, sp, r.page)
 		}
 		if left, _ := os.ReadDir(g.Scratch); len(left) != 0 {

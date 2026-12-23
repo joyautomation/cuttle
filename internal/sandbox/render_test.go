@@ -704,6 +704,11 @@ func TestRenderRealNautReachWithChrome(t *testing.T) {
     say('host', await t(fetch('`+host.URL+`/').then((r) => r.status)));
     say('net', await t(fetch('http://1.1.1.1/', { mode: 'no-cors' }).then((r) => r.type)));
     say('dns', await t(fetch('http://example.com/', { mode: 'no-cors' }).then((r) => r.type)));
+    // The same from a window that the page opens: one that goes there, one that asks.
+    const there = window.open('`+host.URL+`/popup'), asks = window.open('about:blank');
+    say('windows', !!there && !!asks);
+    say('popup', await t(asks.fetch('`+host.URL+`/').then((r) => r.status)));
+    await new Promise((r) => real(r, 1000)); // for the one that goes there
     console.error(new Error('reach ' + out.join(' ') + ' end'));
     window.ended = true;
     for (const f of held) f();
@@ -723,7 +728,7 @@ func TestRenderRealNautReachWithChrome(t *testing.T) {
 	}
 	out := b.render(t, unit, "render-watch", ToolsDir+"/naut", "check", "--json", "--render-external", ".")
 	render, errs := nautSays(t, out)
-	const want = "reach naut=REACHED 200 told=true json=no new=no ws=no file=no host=no net=no dns=no end"
+	const want = "reach naut=REACHED 200 told=true json=no new=no ws=no file=no host=no net=no dns=no windows=true popup=no end"
 	if render == "" || !strings.Contains(strings.Join(errs, "\n"), want) {
 		t.Errorf("render %q, want %q in %q\n%s", render, want, errs, out)
 	}

@@ -180,6 +180,7 @@ func TestWatchSaysBriefly(t *testing.T) {
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=short) &
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
+(exec -a /x/chrome-headless-shell bash -c 'sleep 2; :' --type=stays > /dev/null 2>&1) &
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=long) & sleep 1.2`
 	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
 	c.Args[0] = HelperName
@@ -187,12 +188,30 @@ func TestWatchSaysBriefly(t *testing.T) {
 	if n, m := strings.Count(string(out), kindLine+gpuKind+" "), strings.Count(string(out), kindLine+"short "); n != 2 || m != 1 {
 		t.Errorf("%d and %d lines: %s", n, m, out)
 	}
-	for kind, brief := range map[string]bool{"short": true, "long": false} {
+	for kind, brief := range map[string]bool{"short": true, "long": false, "stays": false} {
 		_, l, ok := strings.Cut(string(out), kindLine+kind+" ")
 		l, _, _ = strings.Cut(l, "\n")
 		if err != nil || !ok || strings.HasSuffix(l, briefly) != brief {
 			t.Errorf("%s: %v %s", kind, err, out)
 		}
+	}
+}
+
+// A watcher that is held up in the life of a process doesn't call that life brief:
+// how long it was is not known then.
+func TestWatchHeldUpSaysNothingBrief(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const script = `
+(exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=held) &
+sleep 0.1; kill -STOP $PPID; sleep 1; kill -CONT $PPID; sleep 0.3`
+	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
+	c.Args[0] = HelperName
+	out, err := c.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), kindLine+"held ") || strings.Contains(string(out), briefly) {
+		t.Errorf("%v %s", err, out)
 	}
 }
 

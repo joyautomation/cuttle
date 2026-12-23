@@ -20,7 +20,7 @@ import (
 func rendered(render, skips string) string {
 	s := `{"schema":1,"files":2,"errors":0,"warnings":0,"infos":0,"diagnostics":[]`
 	if render != "" {
-		s += `,"render":` + render + `,"render_skipped":[` + skips + `]`
+		s += `,"render":` + render + `,"render_skipped":[` + skips + `],"silenced":[]`
 	}
 	return s + "}"
 }

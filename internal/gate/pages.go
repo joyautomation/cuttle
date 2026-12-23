@@ -5,16 +5,16 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"slices"
 	"strings"
 	"syscall"
 )
 
 // ownPages lists the pages of the unit's own app by the names that naut gives
-// them, and those of them that naut can't open though it doesn't say so: its
-// server answers at their address with something else. app is the app's folder
-// in the unit, as appDir has it.
-func ownPages(udir, app string) (pages, served []string, err error) {
+// them, and which of them no browser opens, because a file answers at their
+// address. naut tells that by what the file says of itself, and the file is the
+// unit's own: it can say that it is the page. app is the app's folder in the
+// unit, as appDir has it.
+func ownPages(udir, app string) (pages, hidden []string, err error) {
 	unit, err := os.OpenRoot(udir)
 	if err != nil {
 		return nil, nil, err
@@ -28,13 +28,17 @@ func ownPages(udir, app string) (pages, served []string, err error) {
 		}
 		page := "/" + strings.TrimPrefix(strings.TrimPrefix(path.Dir(p), routes), "/")
 		pages = append(pages, page)
-		if at, ok := address(page); ok && (serverHas(at) || fileAt(unit, path.Join(app, "static"), at)) {
-			served = append(served, page)
+		if at, ok := address(page); ok && (strings.HasPrefix(at, builtFiles) || fileAt(unit, path.Join(app, "static"), at)) {
+			hidden = append(hidden, page)
 		}
 		return nil
 	})
-	return pages, served, err
+	return pages, hidden, err
 }
+
+// builtFiles is where naut's build puts what the app imports, under names that
+// the content decides: whoever writes the content knows the name.
+const builtFiles = "/_app/"
 
 // address is where a page opens, decoded: a (group) is no part of it. One with
 // a [parameter] has no one address, and naut says itself that it left it out.
@@ -50,26 +54,9 @@ func address(page string) (at string, ok bool) {
 	return at, true
 }
 
-// buildsOwn are the files that naut puts in every build beside the app's own.
-// index.html isn't one of them: it is the app, which then opens the page.
-var buildsOwn = []string{"/app.js", "/app.css", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"}
-
-// serverHas says whether naut's server has an answer of its own at an address:
-// its routes as they are at the pin (server.go and mounts_controller.go there),
-// for a GET. TestRealNautServesItselfWithChrome notices when naut begins to tell by itself.
-func serverHas(at string) bool {
-	switch {
-	case strings.HasPrefix(at, "/api/"), at == "/_nautilus", strings.HasPrefix(at, "/_nautilus/"),
-		at == "/signin", at == "/auth/oidc/start", at == "/auth/oidc/callback", at == "/auth/oidc/elevated",
-		slices.Contains(buildsOwn, at):
-		return true
-	}
-	token, ok := strings.CutPrefix(at, "/alarm-ack/")
-	return ok && !strings.Contains(token, "/")
-}
-
 // fileAt says whether the app has a file at the address, which is served then.
-// One that can't be looked at counts as there.
+// One that can't be looked at counts as there. index.html is the app itself, whose
+// build writes over the unit's file.
 func fileAt(unit *os.Root, static, at string) bool {
 	if at == "" || at == "/index.html" {
 		return false

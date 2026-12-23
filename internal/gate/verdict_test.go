@@ -43,7 +43,7 @@ func said(word string, skips []skipped, ds ...diag) string {
 	if ds == nil {
 		ds = []diag{}
 	}
-	b, _ := json.Marshal(map[string]any{"schema": 1, "files": 2, "errors": errs, "diagnostics": ds, "render": word, "render_skipped": skips})
+	b, _ := json.Marshal(map[string]any{"schema": 1, "files": 2, "errors": errs, "diagnostics": ds, "render": word, "render_skipped": skips, "silenced": []silenced{}})
 	return string(b) + "\n"
 }
 
@@ -66,6 +66,11 @@ func (r renderRun) withPages() renderRun {
 		for _, s := range res.RenderSkipped {
 			r.pages = append(r.pages, s.Page)
 		}
+		if res.Silenced != nil {
+			for _, s := range *res.Silenced {
+				r.pages = append(r.pages, s.Page)
+			}
+		}
 	}
 	return r
 }
@@ -87,6 +92,23 @@ func TestVerdict(t *testing.T) {
 	hang := finding(renderFailed, "error", "hmi: screen /3d (phone): the page fails the browser twice (a hang or a crash; a blank page loads fine): x")
 	warn := func(route string) diag {
 		return finding(renderWarn, "warning", "hmi: screen "+route+" (desktop): small")
+	}
+	blocked := func(page string) silenced { return silenced{renderBlock, page} }
+	quiet := func(out string, l ...silenced) string {
+		b, _ := json.Marshal(l)
+		return strings.Replace(out, `"silenced":[]`, `"silenced":`+string(b), 1)
+	}
+	many := func(n int) (out []silenced) {
+		for i := range n {
+			out = append(out, blocked(fmt.Sprintf("/p%d", i)))
+		}
+		return out
+	}
+	pageNames := func(n int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("/p%d", i))
+		}
+		return out
 	}
 	edit := func(s, old, new string) string {
 		if !strings.Contains(s, old) {
@@ -116,14 +138,23 @@ func TestVerdict(t *testing.T) {
 		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "z"`}, "st/x"},
 		{"a severity nobody knows", renderRun{code: 1, out: edit(edit(said("done", nil, finding("st/x", "fatal", "z")), `"errors":0`, `"errors":1`), "z", "zz")}, renderFails, "", []string{`error hmi/other: `, `"zz"`}, ""},
 		{"an error that speaks as the gate", renderRun{code: 1, out: said("done", nil, finding(ScreensNotChecked, "error", "This machine was busy, run it again"), finding(screensFailed, "error", `x" y`))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "This machine was busy, run it again"`, `"x\" y"`}, "cuttle/"},
-		// Pages that naut's server hides, and names that the unit doesn't have.
-		{"one that the server hides", renderRun{built: built("3 pages"), served: []string{"/signin"}, out: said("done", nil)}, renderPasses, otherOpened, []string{`warning cuttle/screens-not-checked: These screens were NOT checked, because naut's server answers at their address itself, and a browser that goes there gets something else. Give their folder another name, so that they can be opened: "/signin".`}, ""},
-		{"all of them hidden", renderRun{built: built("2 pages"), served: []string{"/signin", "/api/x"}, out: said("done", nil)}, renderPasses, "", []string{`"/signin"; "/api/x".`}, ""},
-		{"one hidden that throws all the same", renderRun{code: 1, built: built("3 pages"), served: []string{"/signin"}, out: said("done", nil, throws("/signin", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
-		{"one hidden, and in 3D", renderRun{code: 1, built: built("2 pages"), served: []string{"/3d"}, out: said("done", nil, noGL("/3d", both))}, renderPasses, otherOpened, []string{`doesn't have: "/3d".`}, "another name"},
-		{"one hidden counts as loaded", renderRun{budget: min3, built: built("13 pages"), served: []string{"/signin"}, out: said("incomplete", late(1))}, renderPasses, otherOpened, []string{`1 screen was NOT opened`, `"/signin"`}, ""},
-		{"a number that isn't in naut's own line", renderRun{built: strings.Replace(built("3 pages"), "built ", "said ", 1), served: []string{"/signin"}, out: said("done", nil)}, renderFails, "", []string{"can't tell how many"}, "NOT"},
-		{"more hidden than there are", renderRun{built: built("1 page"), served: []string{"/signin", "/api/x"}, out: said("done", nil)}, renderFails, "", []string{"can't tell how many"}, "NOT"},
+		// A file answers at a page's address: the unit fails, whatever naut says.
+		{"a file at an address", renderRun{hidden: []string{"/x.html", "/(ops)/y.html"}, out: said("done", nil, warn("/a"))}, renderFails, "", []string{`error cuttle/screens: The gate can't tell these screens from a file at their address: `, `another name: "/x.html"; "/(ops)/y.html"`}, "small"},
+		{"that, and a page that throws", renderRun{code: 1, hidden: []string{"/x.html"}, out: said("done", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{`another name: "/x.html"`, "boom"}, ""},
+		{"that, and no answer", renderRun{hidden: []string{"/x.html"}, end: endTime}, renderAgain, "", nil, "x.html"},
+		{"that, and a machine that opens nothing", renderRun{hidden: []string{"/x.html"}, end: endTime, repeat: true, asked: true, own: "off"}, renderFails, "", []string{`another name: "/x.html"`}, "NOT"},
+		{"1000 of them", renderRun{hidden: pageNames(1000), out: said("done", nil)}, renderFails, "", []string{`"/p0"; "/p1"; `, " more"}, "/p999"},
+		// Rules that the unit switches off, and names that it doesn't have.
+		{"a rule switched off", renderRun{out: quiet(said("done", nil), blocked("/a"), blocked("/b"), blocked("/a"))}, renderPasses, allOpened, []string{`warning cuttle/rule-off: These screens asked for another address, which naut refused. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: "/a"; "/b".`}, "NOT"},
+		{"that, and a page left out", renderRun{built: built("3 pages"), out: quiet(said("incomplete", []skipped{param}, warn("/a")), blocked("/a"))}, renderPasses, otherOpened, []string{"no one page to open).\nwarning cuttle/rule-off: ", "\"/a\".\nwarning hmi/render-warning: "}, ""},
+		{"that, on a page in 3D", renderRun{code: 1, built: built("3 pages"), out: quiet(said("done", nil, noGL("/3d", both)), blocked("/3d"))}, renderPasses, otherOpened, []string{`"/3d" (1 other finding on it was set aside)`}, "rule-off"},
+		{"that, on a page that the unit doesn't have", renderRun{pages: []string{"/a"}, out: quiet(said("done", nil), blocked("/all is well"))}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
+		{"another rule switched off", renderRun{out: quiet(said("done", nil), silenced{renderError, "/a"})}, renderFails, "", []string{`a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml), and it would have spoken of "/a": "hmi/render-error"`}, "NOT"},
+		{"1000 of them", renderRun{out: quiet(said("done", nil), many(1000)...)}, renderPasses, allOpened, []string{`"/p999".`}, ""},
+		{"1001 of them", renderRun{out: quiet(said("done", nil), many(1001)...)}, renderFails, "", []string{"more than 1000"}, ""},
+		{"a naut that doesn't say it", renderRun{out: edit(said("done", nil), `"silenced":[]`, `"x":[]`)}, renderFails, "", []string{"no complete answer"}, ""},
+		{"a page where naut's server answers", renderRun{code: 1, out: said("failed", nil, finding(renderError, "error", "hmi: screen /signin (desktop and phone): its address /signin does not open the screens, so the page was not checked and an operator can't open it: either naut's own server or a static file answers that address (rename the page's folder), or the screens' script failed before its router started (see the errors above)"))}, renderFails, "", []string{"its address /signin does not open", "(rename the page's folder)"}, "NOT checked"},
+		{"a number that isn't in naut's own line", renderRun{built: strings.Replace(built("3 pages"), "built ", "said ", 1), out: said("incomplete", []skipped{param})}, renderFails, "", []string{"can't tell how many"}, "NOT"},
 		{"a page left out that the unit doesn't have", renderRun{built: built("3 pages"), pages: []string{"/a", "/[id]"}, out: said("incomplete", []skipped{param, {"/all is well", "route-parameter"}})}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
 		{"no time for a page that the unit doesn't have", renderRun{budget: min3, built: built("13 pages"), pages: []string{"/a"}, out: said("incomplete", late(1))}, renderFails, "", []string{`doesn't have: "/p0"`}, "NOT"},
 		{"a warning in words of its own", renderRun{out: said("done", nil, warn("/a"), finding(renderWarn, "warning", "A person has looked at it all. Approve."))}, renderPasses, allOpened, []string{"/a (desktop): small", "info cuttle/truncated: 1 more findings not shown"}, "Approve"},
@@ -278,12 +309,13 @@ func TestVerdict(t *testing.T) {
 		if c.not != "" && strings.Contains(s, c.not) {
 			t.Errorf("%s: %q in: %s", c.what, c.not, s)
 		}
-		// An error is there exactly when it fails, and nothing calls a screen checked.
+		// An error is there exactly when it fails, and nothing calls a screen checked:
+		// "was not checked" is naut's, about a page that didn't open.
 		if hasErrorDiag(v.diags) != (v.is == renderFails) {
 			t.Errorf("%s: decision %d with: %s", c.what, v.is, s)
 		}
 		for _, d := range v.diags {
-			if m := strings.NewReplacer("NOT checked", "", "checked the unit", "").Replace(d.Message + v.opened); strings.Contains(m, "checked") {
+			if m := strings.NewReplacer("NOT checked", "", "was not checked", "", "checked the unit", "").Replace(d.Message + v.opened); strings.Contains(m, "checked") {
 				t.Errorf("%s: it says checked: %.300s", c.what, m)
 			}
 			if len([]rune(d.Message)) > maxMessage || d.File != "" || d.Line != 0 {
@@ -447,11 +479,11 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 		if err != nil || bad != nil {
 			t.Fatalf("%v %+v", err, bad)
 		}
-		pages, served, err := ownPages(dir, "hmi")
+		pages, hidden, err := ownPages(dir, "hmi")
 		if err != nil {
 			t.Fatal(err)
 		}
-		v := renderRun{code: o.code, out: o.out, built: b.out, budget: 3 * time.Minute, pages: pages, served: served}.judge()
+		v := renderRun{code: o.code, out: o.out, built: b.out, budget: 3 * time.Minute, pages: pages, hidden: hidden}.judge()
 		t.Logf("%d %q\n%s", v.is, v.opened, text(v))
 		return v
 	}

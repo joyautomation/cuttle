@@ -54,7 +54,10 @@ func (g *Gate) render(ctx context.Context, unit, dir string, wrap func(...string
 }
 
 // ErrOldNaut: this naut doesn't notice a page that throws in a folder whose name
-// has a space, or doesn't say what it opened.
+// has a space, or doesn't say what it opened, or not which rules a unit has switched
+// off, or lets one page's service worker answer for the next. One that says which
+// rules also tells when its own server answers at a page's address: both came with
+// the same commit.
 var ErrOldNaut = errors.New("this naut is too old: it can call a screen fine that it never opened")
 
 // CheckBrowser opens the gate's own two pages in the browser and looks at
@@ -110,7 +113,7 @@ func (g *Gate) checkBrowser(ctx context.Context) (spoiled bool, err error) {
 		}
 	}
 	switch {
-	case res.Render == nil:
+	case res.Render == nil, res.Silenced == nil:
 		return false, ErrOldNaut
 	case *res.Render != "done":
 		why := ""
