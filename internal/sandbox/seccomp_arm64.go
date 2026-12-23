@@ -9,7 +9,7 @@ var sysAbsent = []string{"iopl", "ioperm", "uselib", "_sysctl"}
 
 // sysnum maps the filter's syscall names to this architecture's numbers.
 //
-// arm64 is compile-checked only: no arm64 runner runs the sandbox tests.
+// CI runs the sandbox tests on arm64 too, on an arm64 machine (job "arm64").
 var sysnum = map[string]uint32{
 	"ioctl":             unix.SYS_IOCTL,
 	"socket":            unix.SYS_SOCKET,

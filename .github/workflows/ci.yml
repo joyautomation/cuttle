@@ -22,7 +22,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # The Go that release.yml builds with, here and in every job below:
+          # the newest patch of a release line that still gets security fixes.
+          # go.mod's go line is only the oldest that builds Cuttle.
+          go-version: '1.27.x'
+          check-latest: true
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go build ./...
       - run: go vet ./...
@@ -30,6 +34,8 @@ jobs:
       - run: for os in darwin windows; do GOOS=$os CGO_ENABLED=0 go build -o /dev/null ./cmd/cuttle-mcp || exit 1; done
       # The weekly look at the browser's pin, with a stand-in for gh and curl.
       - run: bash .github/browser-pin-watch-test.sh
+      # The release's publishing script, with a stand-in for gh.
+      - run: bash .github/release-test.sh
       - run: git --version
       # The sandbox tests run under real bubblewrap and fail, not
       # skip, in CI. Ubuntu 24.04 blocks unprivileged user namespaces
@@ -58,7 +64,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27.x'
+          check-latest: true
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/test-machine.sh
@@ -71,10 +78,52 @@ jobs:
           set -o pipefail
           go test -race -v -timeout 25m -run "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
+  # arm64, on real hardware: the sandbox with the escape tests, the packer, the
+  # git walls and the command. Its seccomp filter has its own call numbers.
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      PACKAGES: ./internal/sandbox ./internal/treetar ./internal/gitws ./cmd/cuttle
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: go vet ./...
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bwrap --version
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: bash .github/arm64-chrome.sh
+      - run: bash .github/test-machine.sh
+      # As the go and chrome jobs do, in that order: first without the gate's
+      # browser, then the tests that need it.
+      - run: |
+          set -o pipefail
+          go test -race -v -timeout 25m -skip "$CHROME_TESTS" $PACKAGES 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
+      - run: |
+          go run ./cmd/cuttle gate-browser install
+          echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
+      - run: |
+          set -o pipefail
+          go test -race -v -timeout 25m -run "$CHROME_TESTS" $PACKAGES 2>&1 | tee "$RUNNER_TEMP/chrome-tests.log"
+          bash .github/test-skips.sh "$RUNNER_TEMP/chrome-tests.log"
   # The tests that need the claude CLI or apport. No secret: a stand-in answers
   # for the model's API, and walls.sh shuts the way to the real one.
   walls:
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.runner == 'ubuntu-24.04' && 'walls' || 'walls-arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +131,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27.x'
+          check-latest: true
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap apport
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/test-machine.sh
@@ -99,16 +149,28 @@ jobs:
   # go job turns it off). Without the setup Cuttle says what to do; after it
   # the gate runs a unit and the escape tests pass.
   ubuntu-limit:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    name: ${{ matrix.runner == 'ubuntu-24.04' && 'ubuntu-limit' || 'ubuntu-limit-arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27.x'
+          check-latest: true
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - if: runner.arch == 'ARM64'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: runner.arch == 'ARM64'
+        run: bash .github/arm64-chrome.sh
       - run: bash .github/test-machine.sh
       - run: go build -o "$RUNNER_TEMP/cuttle" ./cmd/cuttle
       # The gate's own browser, installed as a person does, for the tests of the
@@ -193,7 +255,8 @@ jobs:
       - if: steps.has.outputs.yes
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27.x'
+          check-latest: true
       - if: steps.has.outputs.yes
         working-directory: overlay
         run: npm run build && npm run build:diagram
