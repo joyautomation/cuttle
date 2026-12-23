@@ -34,6 +34,8 @@ describe('fixtures match the overlay types', () => {
 		expect(l.map((r) => r.remote_wait)).toEqual([undefined, undefined, undefined, 'ci']);
 		expect(fx<Detail>('detail_waiting').can).toEqual(['drop']);
 		expect(fx<Detail>('detail_remote').can).toEqual(['stop-ci']);
+		expect(fx<Detail>('detail_gating').can).toEqual(['stop-checks']);
+		expect(fx<Detail>('detail_withdrawn').decision!.withdrawn).toBe('before it was merged; approved by admin (round 1)');
 		expect(fx<Detail>('detail_remote').remote!.phase).toBe('waiting');
 	});
 	it('a working round has no ended_at or final', () => {

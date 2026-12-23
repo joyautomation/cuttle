@@ -280,7 +280,7 @@ func (w *memWS) Merged(ctx context.Context, id string) (string, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for c := w.main; c != ""; c = w.commits[c].parent {
-		if trailer(w.commits[c], "Cuttle-Request") == id && w.commits[c].message != "rejected" {
+		if trailer(w.commits[c], "Cuttle-Request") == id {
 			if trailer(w.commits[c], "Cuttle-Approved-By") != "" {
 				return c, true, nil
 			}
@@ -350,7 +350,7 @@ func (w *memWS) Record(ctx context.Context, m MergeSpec) (string, error) {
 	}
 	files := clone(w.commits[w.main].files)
 	files[".cuttle/requests/"+m.ID+".md"] = string(m.Record)
-	w.main = w.put(m.Onto, files, "rejected", m.Trailers)
+	w.main = w.put(m.Onto, files, m.Message, m.Trailers)
 	return w.main, nil
 }
 

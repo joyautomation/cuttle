@@ -312,7 +312,7 @@ func TestApplyViewDropsErrors(t *testing.T) {
 // A ref is checked again where it becomes commit text: a bad one stops the
 // merge, so no trailer is written from it.
 func TestMergeTrailersRecheck(t *testing.T) {
-	r := store.Request{ID: "r-1", Decision: &store.Decision{By: "admin"}, Refs: refs(gap)}
+	r := store.Request{ID: "r-1", Decision: &store.Decision{Kind: store.Approve, By: "admin"}, Refs: refs(gap)}
 	tr, err := mergeTrailers(r)
 	if err != nil || len(tr) != 3 || tr[2] != [2]string{"Cuttle-Ref", "reef-gap:" + gap.ID} {
 		t.Errorf("%v %v", tr, err)

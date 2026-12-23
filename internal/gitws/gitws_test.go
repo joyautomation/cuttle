@@ -374,9 +374,9 @@ func TestRebaseRevertMerge(t *testing.T) {
 		".cuttle/requests/" + id1 + ".md": "rec1\n", ".cuttle/requests/r-20261210-0004.md": "r4",
 	})
 
-	// A rejection's record is on main, but it isn't a merge.
-	rec, err := r.Record(ctx, builder.MergeSpec{ID: id3, Onto: m4, Record: []byte("rejected\n"), Message: "Rejected: x",
-		Trailers: [][2]string{{"Cuttle-Request", id3}}})
+	// The record of a rejection or a withdrawal is on main, but it isn't a merge.
+	rec, err := r.Record(ctx, builder.MergeSpec{ID: id3, Onto: m4, Record: []byte("rejected\n"), Message: "Withdrawn: x",
+		Trailers: [][2]string{{"Cuttle-Request", id3}, {"Cuttle-Rejected-By", "ana"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -126,6 +126,8 @@ type decision struct {
 	At     time.Time          `json:"at"`
 	Round  int                `json:"round"`
 	Reason *words             `json:"reason,omitempty"`
+	// Withdrawn says where a request was when a person withdrew it.
+	Withdrawn *words `json:"withdrawn,omitempty"`
 }
 
 // question is one of the latest round's, by the number answer_questions
@@ -290,7 +292,7 @@ func viewRequest(d api.Detail) requestView {
 	v.FailedReason = rm.fit(rm.quote(byCuttle, d.FailedReason, 1000))
 	if x := d.Decision; x != nil {
 		w := rm.quote(x.By, x.Reason, 1000)
-		if k := keep(rm, []decision{{Kind: x.Kind, By: name(x.By), At: x.At, Round: x.Round, Reason: w}}); len(k) > 0 {
+		if k := keep(rm, []decision{{Kind: x.Kind, By: name(x.By), At: x.At, Round: x.Round, Reason: w, Withdrawn: rm.quote(byCuttle, x.Withdrawn, 300)}}); len(k) > 0 {
 			v.Decision = &k[0]
 		}
 	}

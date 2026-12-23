@@ -15,9 +15,9 @@ describe('client', () => {
 	it('pickup carries the text, stop the wait it means, drop nothing', async () => {
 		const f = vi.fn(async () => ok({}));
 		const c = makeClient('http://front', f as never);
-		await c.pickup('r/1', 'mine'); await c.stop('r1', 'push'); await c.drop('r1');
+		await c.pickup('r/1', 'mine'); await c.stop('r1', 'push'); await c.withdraw('r1', 'merge', 2, 'no'); await c.drop('r1');
 		const calls = (f.mock.calls as unknown as [string, RequestInit][]).map(([u, i]) => [u.replace('http://front/_cuttle/api/requests/', ''), i.method, i.body]);
-		expect(calls).toEqual([['r%2F1/pickup', 'POST', '{"text":"mine"}'], ['r1/stop', 'POST', '{"phase":"push"}'], ['r1/drop', 'POST', undefined]]);
+		expect(calls).toEqual([['r%2F1/pickup', 'POST', '{"text":"mine"}'], ['r1/stop', 'POST', '{"phase":"push"}'], ['r1/stop', 'POST', '{"phase":"merge","round":2,"reason":"no"}'], ['r1/drop', 'POST', undefined]]);
 	});
 	it('puts the crop in its own part', async () => {
 		const f = vi.fn(async () => ok({ id: 'r1' }));

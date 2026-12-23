@@ -160,6 +160,20 @@ export const STOPS = [
 	{ can: 'stop-push', phase: 'push', label: 'Stop the push', what: 'The request ends without being applied. The change stays on Cuttle\'s main and goes out with the next approval, unless you revert it.' },
 ] as const;
 
+/** The withdrawal the card offers, with the round it is about: the one in its checks, or the one that was approved. */
+export function withdrawal(d: Detail): { phase: 'checks' | 'merge'; round: number; what: string } | undefined {
+	if (d.can?.includes('stop-checks')) return { phase: 'checks', round: d.round, what: 'The checks stop and the request ends. Nothing has changed on main.' };
+	if (d.can?.includes('stop-merge') && d.decision) return { phase: 'merge', round: d.decision.round, what: 'It isn\'t merged, and the request ends. Nothing has changed on main.' };
+	return undefined;
+}
+
+/** Who ended a request, and at which point. */
+export function endedText(d: Detail): string | undefined {
+	const x = d.decision;
+	if (d.state !== 'rejected' || !x) return undefined;
+	return x.withdrawn ? `Withdrawn by ${clean(x.by)} ${sentence(x.withdrawn)}` : `Rejected by ${clean(x.by)}.`;
+}
+
 /** Who did something: "admin", or "admin, via agent (laptop)" for what their agent did. */
 export const byVia = (by: string, via?: string): string => (via ? `${clean(by)}, via agent (${clean(via)})` : clean(by));
 

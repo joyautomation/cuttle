@@ -577,6 +577,10 @@ func Record(r store.Request) []byte {
 			fmt.Fprintf(&b, "- %s (round %d): %s\n", byVia(c.By, c.Via), c.Round, quoteVia(c.Text, c.Via, "  > "))
 		}
 	}
+	if d := r.Decision; d != nil && d.Withdrawn != "" {
+		// Only a withdrawal has this: an approval's record must keep its bytes (Land).
+		fmt.Fprintf(&b, "\n## Withdrawn\n\nBy %s, %s.\n", oneLine(d.By), d.Withdrawn)
+	}
 	return []byte(b.String())
 }
 

@@ -442,6 +442,9 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			return nil
 		}))
 	case store.Rejected:
+		if r.State != store.Rejected {
+			break // a person ended it during that step: its record is the next one
+		}
 		// Already terminal; the record waits for a restart.
 		b.mu.Lock()
 		b.skip[r.ID] = true
@@ -713,6 +716,10 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	r, err := b.Store.Get(id)
 	if err != nil {
 		return err
+	}
+	if r.State != store.Gating {
+		// A person withdrew it before the gate began: nothing is left to check.
+		return &store.WrongStateError{State: r.State, Why: "not in its checks"}
 	}
 	l := r.Latest()
 	if l == nil || l.Commit == "" {
@@ -1095,6 +1102,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		}
 		if rp.Conflict != "" {
 			_, err := b.Store.Transition(r.ID, store.Queued, store.From(store.Approved, func(x *store.Request) error {
+				if err := stillApproved(*x, r); err != nil {
+					return err
+				}
 				x.NextRound, x.Conflict, x.Decision = store.RoundRebase, rp.Conflict, nil
 				x.ConflictBase = x.Base
 				return nil
@@ -1146,8 +1156,8 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 			return err
 		}
 		gated := func(x *store.Request) error {
-			if !sameWork(*x, was) {
-				return &store.WrongStateError{State: x.State, Why: "the request moved on while its checks ran"}
+			if err := stillApproved(*x, was); err != nil {
+				return err
 			}
 			rebase(x)
 			x.Latest().Gate = g.steps
@@ -1182,6 +1192,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				b.startTwin(ctx, *twin)
 			}
 			_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, func(x *store.Request) error {
+				if err := stillApproved(*x, r); err != nil {
+					return err
+				}
 				x.Decision = nil
 				if len(units) > 0 {
 					x.Flags = addFlag(x.Flags, screensUnseen(units))
@@ -1207,11 +1220,36 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	if r.Remote != nil && (r.Remote.Phase == store.RemoteStaged || r.Remote.Phase == store.RemoteWaiting) {
 		return fmt.Errorf("builder: %s: out for CI, and remote mode is off", r.ID)
 	}
+	if err := b.merge(ctx, r, spec); err != nil {
+		return err
+	}
+	return b.apply(ctx, r.ID)
+}
+
+// merge puts the approved r on main and moves it to applying. The two are one step
+// against a person's withdrawal, which takes the same lock: main never holds a change
+// whose request was withdrawn. r is read again under it.
+//
+// r's twin ends before the lock: that can take 40 s, and a click on any other request
+// would wait for it. A merge that is then refused or fails doesn't need it back: r was
+// withdrawn, or is tried again, and only new checks, which start a twin of their own,
+// lead from here to a review.
+func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) error {
+	b.stopTwin(r.ID)
+	b.landMu.Lock()
+	defer b.landMu.Unlock()
+	cur, err := b.Store.Get(r.ID)
+	if err != nil {
+		return err
+	}
+	if err := stillApproved(cur, r); err != nil {
+		return err
+	}
 	m, err := b.WS.Merge(ctx, spec)
 	if err != nil {
 		return err
 	}
-	return b.toApplying(ctx, r.ID, m)
+	return b.markApplying(r.ID, m)
 }
 
 // mergeTrailers are the merge's trailers: the request, its approver, and
@@ -1222,6 +1260,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 func mergeTrailers(r store.Request) ([][2]string, error) {
 	if err := store.ValidRefs(r.Refs); err != nil {
 		return nil, fmt.Errorf("builder: %s: refs: %w", r.ID, err)
+	}
+	if r.Decision == nil || r.Decision.Kind != store.Approve {
+		return nil, fmt.Errorf("builder: %s: no approval to name in the merge", r.ID)
 	}
 	t := [][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Approved-By", oneLine(r.Decision.By)}}
 	for _, ref := range r.Refs {
@@ -1365,8 +1406,12 @@ func (b *Builder) recordRejection(ctx context.Context, r store.Request) error {
 	if err != nil {
 		return err
 	}
+	what := "Rejected"
+	if r.Decision.Withdrawn != "" {
+		what = "Withdrawn" // no trailer names who had approved it: Merged takes that for a merge
+	}
 	c, err := b.WS.Record(ctx, MergeSpec{ID: r.ID, Onto: head, Record: Record(r),
-		Message: fmt.Sprintf("Rejected: %s (request %s)", oneLine(r.Title), r.ID), Trailers: trailers})
+		Message: fmt.Sprintf("%s: %s (request %s)", what, oneLine(r.Title), r.ID), Trailers: trailers})
 	if err != nil {
 		return err
 	}

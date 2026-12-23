@@ -864,10 +864,11 @@ func (s *Service) Reject(ctx context.Context, c api.Caller, id string, b api.Rej
 	}))
 }
 
-// Stop implements api.Service: a person ends a wait on the remote. It is a
-// decision like Reject: the front's session and a person, nothing else.
+// Stop implements api.Service: a person ends a wait on the remote, or withdraws a
+// request that is checked or approved. It is a decision like Reject: the front's
+// session and a person, nothing else.
 func (s *Service) Stop(ctx context.Context, c api.Caller, id string, b api.StopBody) (api.Detail, error) {
-	if err := only(c, authz.Front); err != nil {
+	if err := only(c, onCard...); err != nil {
 		return api.Detail{}, err
 	}
 	if err := person(c); err != nil {
@@ -876,12 +877,19 @@ func (s *Service) Stop(ctx context.Context, c api.Caller, id string, b api.StopB
 	if !store.ValidID(id) {
 		return api.Detail{}, store.ErrNotFound
 	}
-	if b.Phase != api.StopCI && b.Phase != api.StopPush {
-		return api.Detail{}, verr("phase is \"ci\" or \"push\": the wait the card showed")
+	switch b.Phase {
+	case api.StopCI, api.StopPush, api.StopChecks, api.StopMerge:
+	default:
+		return api.Detail{}, verr("phase is \"ci\", \"push\", \"checks\" or \"merge\": what the card showed")
 	}
-	// Anyone may stop a picked-up request's wait, its requester too: the
-	// wait holds main, which everyone shares.
-	r, err := s.Builder.Stop(ctx, id, c.User, b.Phase)
+	// The second wall, as act is for Approve and Reject.
+	if err := only(c, decides...); err != nil {
+		return api.Detail{}, err
+	}
+	b.Reason = cleanText(b.Reason, maxReasonText, true)
+	// Anyone may stop a picked-up request's wait or withdraw it, its requester too:
+	// the wait holds main, which everyone shares, and a withdrawal is a reject.
+	r, err := s.Builder.Stop(ctx, id, c.User, b)
 	if err != nil {
 		return api.Detail{}, err
 	}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { canApprove, diffLines, gateByReq, remoteText, runnerText, safeHref, sortFlags } from './card';
+import { canApprove, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
@@ -261,5 +261,20 @@ describe('titleCut', () => {
 		expect(titleCut('Trip P-2', 'Trip P-2')).toBe(false);
 		expect(titleCut('Other', 'Trip P-2 on high')).toBe(false);
 		expect(titleCut('', '')).toBe(false);
+	});
+});
+
+describe('withdrawal', () => {
+	it('names the round in its checks, or the one that was approved', () => {
+		expect(withdrawal({ ...fx('detail_gating'), round: 3 })).toMatchObject({ phase: 'checks', round: 3 });
+		// a rebase added a round since the approval
+		expect(withdrawal({ ...fx('detail_remote'), can: ['stop-merge'], round: 2 })).toMatchObject({ phase: 'merge', round: 1 });
+		expect(withdrawal(fx('detail_remote'))).toBeUndefined();
+		expect(withdrawal(fx('detail_review'))).toBeUndefined();
+	});
+	it('the card says who ended a request, and where it was', () => {
+		expect(endedText(fx('detail_withdrawn'))).toBe('Withdrawn by ana before it was merged; approved by admin (round 1).');
+		expect(endedText(fx('detail_rejected'))).toBe('Rejected by admin.');
+		expect(endedText(fx('detail_remote'))).toBeUndefined();
 	});
 });

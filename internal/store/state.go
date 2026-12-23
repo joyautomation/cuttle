@@ -50,10 +50,11 @@ var transitions = map[State][]State{
 		Rejected, // the person gave up instead
 	},
 	Gating: {
-		Working, // the gate failed and round < 3, and the round's lease is live: the same runner goes on
-		Queued,  // the gate failed and round < 3, and the lease is gone: the gate-fix round waits for any runner
-		Review,  // the gate passed, or failed on the last round
-		Failed,  // the gate itself could not run
+		Working,  // the gate failed and round < 3, and the round's lease is live: the same runner goes on
+		Queued,   // the gate failed and round < 3, and the lease is gone: the gate-fix round waits for any runner
+		Review,   // the gate passed, or failed on the last round
+		Failed,   // the gate itself could not run
+		Rejected, // withdrawn while it was checked
 	},
 	Review: {
 		Queued,   // a comment: the next round on the same branch
@@ -64,6 +65,7 @@ var transitions = map[State][]State{
 		Applying, // rebased if needed, re-gated, merged
 		Queued,   // the rebase conflicted: the conflict is the next brief (review held no slot)
 		Review,   // the re-gate after the rebase failed
+		Rejected, // withdrawn before it was merged
 		Failed,
 	},
 	Applying: {
