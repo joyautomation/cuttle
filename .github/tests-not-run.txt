@@ -1,0 +1,28 @@
+# The Go tests that a job of CI may skip, and why. Each job prints those it
+# skipped (.github/test-skips.sh); a test that skips and has no line here fails
+# the job. A line is a test's name, a colon, and why; it covers the subtests.
+#
+# NO JOB RUNS THESE: they need the claude CLI, and these jobs don't install it.
+# They need no login: a stand-in answers for the API. Run them by hand, on a
+# machine with claude and naut on PATH.
+TestLiveCLI: needs the claude CLI
+TestLiveCLIModels: needs the claude CLI
+TestLiveCLINoNonStreamFallback: needs the claude CLI
+TestLiveCLIOverBudget: needs the claude CLI
+TestLiveCLISubscription: a wall; needs an allowed version of the claude CLI
+TestLiveCLITreeConfigIgnored: a wall; needs the claude CLI
+TestLiveCLIWritesOnlyInTheTree: a wall; needs the claude CLI
+TestRealCLICrash: a wall; needs the claude CLI
+#
+# NO JOB RUNS THIS ONE EITHER: it needs a machine whose core dumps go to apport,
+# as on a plain Ubuntu. GitHub's runner sends them to systemd-coredump.
+TestCoreDumpHandler: a wall; needs core dumps that go to apport
+#
+# Run by another job, which fails if they don't pass there.
+TestDiagramFrameInBrowser: run by the overlay job
+TestRefreshWithAWorkerInBrowser: run by the overlay job
+TestGateRunsAUnitWithTheLimitOn: run by the ubuntu-limit job
+#
+# Not tests of their own: another test starts them.
+TestFakeNautProcess: a helper process of TestServiceEndToEnd
+TestHelperInside: a helper of TestAProcessOutsideIsOutOfReach

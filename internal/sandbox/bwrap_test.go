@@ -837,12 +837,19 @@ func (l *lockedBuf) String() string {
 	return l.b.String()
 }
 
-// Real naut in the gate and twin profiles, when naut is installed (not in
-// CI): naut check passes, and naut run answers through an In forward.
+// Real naut (CUTTLE_TEST_NAUT, or one on PATH) in the gate and twin profiles:
+// naut check passes, and naut run answers through an In forward.
 func TestBwrapNaut(t *testing.T) {
-	naut, err := exec.LookPath("naut")
+	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	if naut == "" {
+		naut, _ = exec.LookPath("naut")
+	}
+	if naut == "" {
+		skipOrFail(t, "CUTTLE_TEST_NAUT is not set and no naut is on PATH")
+	}
+	naut, err := filepath.EvalSymlinks(naut)
 	if err != nil {
-		t.Skip("no naut")
+		t.Fatal(err)
 	}
 	b := newTB(t)
 	b.Tools["naut"] = naut

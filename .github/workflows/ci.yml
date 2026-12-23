@@ -41,7 +41,13 @@ jobs:
       - run: bash .github/test-machine.sh
       # Without the gate's browser: a test that needs it and hasn't the name that
       # $CHROME_TESTS asks for fails here. So each one runs in one of the two jobs.
-      - run: go test -race -skip "$CHROME_TESTS" ./...
+      - run: bash .github/test-skips-test.sh
+      # -v and test-skips.sh: a test that skips without a line in
+      # .github/tests-not-run.txt fails the job.
+      - run: |
+          set -o pipefail
+          go test -race -v -skip "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
   # The tests that start the gate's own browser, installed as a person does.
   chrome:
     runs-on: ubuntu-24.04
@@ -61,7 +67,10 @@ jobs:
           echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
       # internal/gate alone can need more than the 10 minutes that go gives a package.
       # -v: which of them ran, how long each took, and what a skipped one says.
-      - run: go test -race -v -timeout 25m -run "$CHROME_TESTS" ./...
+      - run: |
+          set -o pipefail
+          go test -race -v -timeout 25m -run "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
   # A customer's Ubuntu 24.04: its limit on user namespaces stays ON here (the
   # go job turns it off). Without the setup Cuttle says what to do; after it
   # the gate runs a unit and the escape tests pass.
