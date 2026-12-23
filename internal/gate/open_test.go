@@ -405,7 +405,8 @@ func TestNautsTime(t *testing.T) {
 }
 
 // All of the gate on real units, with the real naut and browser: what stands on
-// the card of each.
+// the card of each. No limit on memory holds in this package (internal/testns), so
+// the unit that uses it up is in internal/scopetest.
 func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 	naut, examples := realNaut(t)
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
@@ -425,14 +426,6 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 	hangs := realUnits()["page"]
 	hangs[page] = "<script>for (;;) {}</script>\n<h1>x</h1>\n"
 	writeUnit(t, filepath.Join(exp, "units/hangs"), hangs)
-	// Its memory is that of the scope, which only GitHub's runner is known to have: elsewhere
-	// it is the machine's, also on a builder that sets CI.
-	inCI := os.Getenv("GITHUB_ACTIONS") != ""
-	if inCI {
-		eats := realUnits()["page"]
-		eats[page] = "<script>\n\tconst all = [];\n\tfor (;;) all.push(new Uint8Array(1 << 26).fill(1));\n</script>\n<h1>x</h1>\n"
-		writeUnit(t, filepath.Join(exp, "units/eats"), eats)
-	}
 	drawnUnit(t, examples, filepath.Join(exp, "units/drawn"))
 	units := map[string]map[string]string{}
 	ents, _ := os.ReadDir(filepath.Join(exp, "units"))
@@ -451,15 +444,11 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 		{"param", false, true, []string{otherOpened, `"/[id]" (its address has a variable part`}},
 		{"throws", false, false, []string{"boom", inBrowser}},
 		{"hangs", false, false, []string{renderFailed, "a hang or a crash"}},
-		{"eats", false, false, []string{"used up the memory", "It was tried twice"}},
 		{"lift", false, true, []string{otherOpened, "they reported that they got no WebGL"}},
 		{"drawn", false, true, []string{otherOpened, `"/assets/[id]" (its address has a variable part`}},
 		{"none", false, true, nil},
 	} {
 		t.Run(fmt.Sprintf("%s, revert %v", c.unit, c.revert), func(t *testing.T) {
-			if c.unit == "eats" && !inCI {
-				t.Skip("only in CI: without a real scope this page takes all of the machine's memory")
-			}
 			t.Parallel()
 			g := &Gate{Naut: naut, Scratch: filepath.Join(root, "gate", c.unit+fmt.Sprint(c.revert)), Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true}}
 			g.Browser = &Browser{Runner: &sandbox.Bwrap{Roots: []string{g.Scratch}, Refuse: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true, Browser: shell},

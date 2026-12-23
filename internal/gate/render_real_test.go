@@ -53,6 +53,7 @@ func realUnits() map[string]map[string]string {
 		"pre":    unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n"}),
 		"nested": unit("", map[string]string{"sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
 		"hides":  unit(app, map[string]string{page: "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
+		"number": unit("server: { hmi: 1e3 }\n", map[string]string{"1e3/src/routes/+page.svelte": "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
 		"stale":  unit("server: { hmi: hmi/build }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
 		"slash":  unit("server: { hmi: hmi/build/ }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
 		"deep":   unit("server: { hmi: hmi/build/client }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/client/index.html": "<h1>old</h1>\n"}),
@@ -194,6 +195,7 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		"nested":      {ok: true, say: `"sub" (it belongs to another project`},
 		"plant":       {ok: true, say: "from the plant model"},
 		"hides":       {say: `the finished screen in ".naut/hmi"`},
+		"number":      {say: `the finished screen in ".naut/hmi" and not the app in "1e3"`},
 		"stale":       {say: `the finished screen in "hmi/build"`},
 		"slash":       {say: `the finished screen in "hmi/build"`},
 		"deep":        {say: `the finished screen in "hmi/build/client" and not the app in "hmi"`},
@@ -246,4 +248,26 @@ func TestRealNautScreensWithABrowser(t *testing.T) {
 		first = false
 	}}
 	runReal(t, g, exp, map[string]realWant{"page": {say: "not on the gate's own test page"}})
+}
+
+// server.hmi is the folder that naut takes it for: the text, also of a number.
+func TestScreenFolder(t *testing.T) {
+	for hmi, folder := range map[string]string{"web": "web", "123": "123", `"123"`: "123", "0x7b": "0x7b", "1e3": "1e3", "1.50": "1.50", "~": "", "[web]": ""} {
+		dir := t.TempDir()
+		files := map[string]string{"nautilus.yaml": realManifest + "server: { hmi: " + hmi + " }\n"}
+		if folder != "" {
+			files[folder+"/src/routes/+page.svelte"] = "x"
+		}
+		writeUnit(t, dir, files)
+		own, what := "", ""
+		if folder != "" {
+			own, what = name(folder), "the app in "+name(folder)
+		}
+		if got := ownScreen(dir); got != own {
+			t.Errorf("server.hmi %s: its own screen is %q, want %q", hmi, got, own)
+		}
+		if got, _, _ := hidesSource(dir, builtHMI); got != what {
+			t.Errorf("server.hmi %s: hidden is %q, want %q", hmi, got, what)
+		}
+	}
 }

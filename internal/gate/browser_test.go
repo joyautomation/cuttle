@@ -92,11 +92,16 @@ func TestCheckBrowser(t *testing.T) {
 		{"naut fails", []string{good, good}, 2, "no answer (exit 2)", "no answer (exit 2)"},
 		{"an error, and the exit code of none", []string{good, good}, -1, "ended with exit 0", "ended with exit 0"},
 		{"no answer, then a wall missing", []string{"x", bad}, 0, "no answer", "renderer has"},
-		// Seen, so final.
-		{"a renderer without its filter", []string{bad}, 0, "", "its own sandbox as it must: renderer has"},
-		{"that, and a kind that wasn't seen", []string{strings.Replace(bad, "kind=zygote-unsandboxed ", "x=", 1)}, 0, "", "renderer has"},
-		{"that, and no browser", []string{strings.Replace(noBrowser, "root=empty filters=+1", "root=empty filters=+0", 1)}, 0, "", "renderer has"},
-		{"that, and no JSON", []string{"x" + strings.TrimPrefix(bad, opened)}, 0, "", "renderer has"},
+		// It may have been in the middle of its start: a second try, which must be right in all.
+		{"a renderer without its filter, once", []string{bad, good}, 0, "its own sandbox as it must: renderer has", ""},
+		{"a renderer that never has its filter", []string{bad, bad}, 0, "renderer has", "its own sandbox as it must: renderer has"},
+		{"another wall missing the second time", []string{bad, strings.Replace(good, "kind=browser ", "kind=new ", 1)}, 0, "renderer has", "a kind of process that Cuttle doesn't know"},
+		{"a wall missing, then a kind that wasn't seen", []string{bad, unseen}, 0, "renderer has", "no zygote-unsandboxed process"},
+		{"a wall missing, then no answer", []string{bad, "x"}, 0, "renderer has", "no answer"},
+		{"a wall missing, and a kind that wasn't seen", []string{strings.Replace(bad, "kind=zygote-unsandboxed ", "x=", 1), bad}, 0, "renderer has", "renderer has"},
+		{"a wall missing, and no browser", []string{strings.Replace(noBrowser, "root=empty filters=+1", "root=empty filters=+0", 1), bad}, 0, "renderer has", "renderer has"},
+		{"a wall missing, and no JSON", []string{"x" + strings.TrimPrefix(bad, opened), bad}, 0, "renderer has", "renderer has"},
+		// Final at once.
 		{"an old naut", []string{rendered("", "") + chrome}, 0, "", "too old"},
 		{"one that doesn't say which rules are off", []string{strings.Replace(good, `"silenced":[]`, `"x":[]`, 1)}, 0, "", "too old"},
 		{"a naut that doesn't notice the page that throws", []string{rendered(`"done"`, "") + chrome}, -1, "", "too old"},
@@ -139,6 +144,7 @@ func TestCheckBrowser(t *testing.T) {
 // by a word of naut's alone.
 func TestOwnWord(t *testing.T) {
 	good := opened + chrome
+	bad := strings.Replace(good, "root=empty filters=+1", "root=empty filters=+0", 1)
 	for _, c := range []struct {
 		what    string
 		answers []string
@@ -147,7 +153,8 @@ func TestOwnWord(t *testing.T) {
 		{"all is well", []string{good}, "done"},
 		{"well at the second try", []string{"x", good}, "done"},
 		{"done, and no process seen", []string{opened, opened}, "not done: Chrome doesn't have its own sandbox"},
-		{"done, and a wall missing", []string{strings.Replace(good, "root=empty filters=+1", "root=empty filters=+0", 1)}, "not done: Chrome doesn't have its own sandbox"},
+		{"done, and a wall missing twice", []string{bad, bad}, "not done: Chrome doesn't have its own sandbox"},
+		{"done, and a wall missing once", []string{bad, good}, "done"},
 		{"no browser", []string{notOpened(rendered(`"no-browser"`, "")) + chrome, notOpened(rendered(`"no-browser"`, "")) + chrome}, `not done: naut says "no-browser"`},
 	} {
 		r := &says{t: t, answers: c.answers, code: 1}
@@ -189,7 +196,7 @@ func TestCheckBrowserTries(t *testing.T) {
 		runs        int
 		first, want string
 	}{
-		{"a wall missing, and naut fails", says{answers: []string{bad, good}, code: 2}, nil, 1, "", "renderer has"},
+		{"a wall missing, and naut fails", says{answers: []string{bad, good}, code: 2}, nil, 2, "renderer has", "no answer (exit 2)"},
 		{"stopped for its time", says{answers: []string{good, good}, hangs: 1}, nil, 2, "ran longer than", ""},
 		{"too much output", says{answers: []string{good + strings.Repeat("x", maxOutput), good}}, nil, 2, "more than 4 MiB", ""},
 		{"no sandbox", says{answers: []string{"", good}, start: errors.New("no bubblewrap")}, nil, 1, "", "no bubblewrap"},

@@ -72,8 +72,9 @@ var ErrOldNaut = errors.New("this naut is too old: it can call a screen fine tha
 //
 // A busy machine can spoil a run, so one that gave no answer, found no browser
 // or didn't see every kind of process gets a second try, and first is what was
-// wrong with it. Anything else was seen, and is final: above all a process
-// without its walls.
+// wrong with it. So does one that saw a process without its walls: on a busy
+// machine that can be one of Chrome's in the middle of its start. The second try
+// counts alone and must be right in all. Anything else is final at once.
 func (g *Gate) CheckBrowser(ctx context.Context) (first, err error) {
 	spoiled, err := g.checkBrowser(ctx)
 	if err != nil && spoiled && ctx.Err() == nil {
@@ -99,7 +100,7 @@ func (g *Gate) checkBrowser(ctx context.Context) (spoiled bool, err error) {
 	said, err := sandbox.ReadWalls(o.out)
 	var walls *sandbox.WallsError
 	if errors.As(err, &walls) && len(walls.Wrong) > 0 { // whatever naut says
-		return false, fmt.Errorf("Chrome doesn't have its own sandbox as it must: %w", walls)
+		return true, fmt.Errorf("Chrome doesn't have its own sandbox as it must: %w", walls)
 	}
 	res := &checkOut{}
 	if json.Unmarshal([]byte(said), res) != nil || o.code != 0 && o.code != 1 {

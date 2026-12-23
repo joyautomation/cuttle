@@ -232,6 +232,24 @@ func serverHMI(udir string) (any, error) {
 	return m.Server.HMI, err
 }
 
+// screenFolder is the folder that server.hmi names, "" for none, as naut reads it:
+// the text that stands there, also of a number (1e3 is no 1000).
+func screenFolder(udir string) string {
+	data, err := os.ReadFile(filepath.Join(udir, "nautilus.yaml"))
+	if err != nil {
+		return ""
+	}
+	var m struct {
+		Server struct {
+			HMI string `yaml:"hmi"`
+		} `yaml:"server"`
+	}
+	if yaml.Unmarshal(data, &m) != nil {
+		return ""
+	}
+	return m.Server.HMI
+}
+
 // plantFile is the plant model that the unit's manifest names, "" for none.
 func plantFile(udir string) string {
 	m, _ := readScreenKeys(udir)
