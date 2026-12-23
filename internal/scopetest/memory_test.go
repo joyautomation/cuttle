@@ -24,39 +24,14 @@ func TestRealNautMemoryWithChrome(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") == "" {
 		t.Skip("only on GitHub's runner: it fills the memory of a scope, and nobody works on that machine")
 	}
-	env := func(name string) string {
-		p, err := filepath.EvalSymlinks(os.Getenv(name))
-		if err != nil || p == "" {
-			t.Fatalf("%s: %q %v", name, p, err)
-		}
-		return p
-	}
-	naut, shell := env("CUTTLE_TEST_NAUT"), env("CUTTLE_TEST_SHELL")
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	exp := filepath.Join(root, "export")
-	write := func(name, body string) {
-		p := filepath.Join(exp, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("system.yaml", "version: 1\ninstances: [{name: a}]\nassign: [{unit: eats, on: a}, {unit: page, on: a}]\n")
-	for unit, script := range map[string]string{
-		"page": "",
-		// It stops by itself at 3 GiB. So a limit that isn't there makes this test
-		// red and doesn't take the machine's memory.
-		"eats": "<script>\n\tconst all = [];\n\tfor (let i = 0; i < 48; i++) all.push(new Uint8Array(1 << 26).fill(1));\n</script>\n",
-	} {
-		write("units/"+unit+"/nautilus.yaml", "name: u\ntasks:\n  - { program: main.st, scan: 100ms }\nserver: { hmi: hmi }\n")
-		write("units/"+unit+"/main.st", "PROGRAM Main\nVAR x : BOOL; END_VAR\nx := TRUE;\nEND_PROGRAM\n")
-		write("units/"+unit+"/hmi/src/routes/+page.svelte", script+"<h1>x</h1>\n")
-	}
+	writeUnit(t, root, "page", "")
+	// It stops by itself at 3 GiB. So a limit that isn't there makes this test
+	// red and doesn't take the machine's memory.
+	writeUnit(t, root, "eats", "<script>\n\tconst all = [];\n\tfor (let i = 0; i < 48; i++) all.push(new Uint8Array(1 << 26).fill(1));\n</script>\n")
 
 	for _, c := range []struct {
 		unit string
@@ -67,13 +42,11 @@ func TestRealNautMemoryWithChrome(t *testing.T) {
 		{"eats", false, []string{"used up the memory", "It was tried twice, and the gate's own page did open"}},
 	} {
 		t.Run(c.unit, func(t *testing.T) {
-			g := &gate.Gate{Naut: naut, Scratch: filepath.Join(root, "gate", c.unit), Logf: t.Logf,
-				Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true}}
+			g := realGate(root, filepath.Join(root, "gate", c.unit), true)
+			g.Logf = t.Logf
 			if err := os.MkdirAll(g.Scratch, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			g.Browser = &gate.Browser{MayRender: func() error { return nil },
-				Runner: &sandbox.Bwrap{Roots: []string{g.Scratch}, Refuse: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true, Browser: shell}}
 			g.Browser.Look = func(ctx context.Context) error {
 				first, err := g.CheckBrowser(ctx)
 				t.Logf("a look at the browser: first %v, then %v", first, err)
@@ -81,7 +54,7 @@ func TestRealNautMemoryWithChrome(t *testing.T) {
 			}
 			limits := watchScopes()
 			from := time.Now()
-			st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{c.unit}, Changed: []string{"units/" + c.unit + "/x"}})
+			st, err := g.Run(context.Background(), builder.GateSpec{Dir: filepath.Join(root, "export"), Units: []string{c.unit}, Changed: []string{"units/" + c.unit + "/x"}})
 			seen := limits()
 			if err != nil {
 				t.Fatal(err)
@@ -143,4 +116,47 @@ func watchScopes() (limits func() map[string]string) {
 		}
 	}()
 	return func() map[string]string { close(stop); return <-done }
+}
+
+// writeUnit puts a unit of one page into root's export, and into its system.yaml.
+func writeUnit(t *testing.T, root, unit, script string) {
+	t.Helper()
+	exp := filepath.Join(root, "export")
+	for name, body := range map[string]string{
+		"nautilus.yaml":               "name: u\ntasks:\n  - { program: main.st, scan: 100ms }\nserver: { hmi: hmi }\n",
+		"main.st":                     "PROGRAM Main\nVAR x : BOOL; END_VAR\nx := TRUE;\nEND_PROGRAM\n",
+		"hmi/src/routes/+page.svelte": script + "<h1>x</h1>\n",
+	} {
+		p := filepath.Join(exp, "units", unit, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	units, err := os.ReadDir(filepath.Join(exp, "units"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var on []string
+	for _, u := range units {
+		on = append(on, "{unit: "+u.Name()+", on: a}")
+	}
+	system := "version: 1\ninstances: [{name: a}]\nassign: [" + strings.Join(on, ", ") + "]\n"
+	if err := os.WriteFile(filepath.Join(exp, "system.yaml"), []byte(system), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// realGate has the real naut and browser, and works in scratch. A name in the
+// environment that leads nowhere fails its first run.
+func realGate(root, scratch string, scope bool) *gate.Gate {
+	naut, _ := filepath.EvalSymlinks(os.Getenv("CUTTLE_TEST_NAUT"))
+	shell, _ := filepath.EvalSymlinks(os.Getenv("CUTTLE_TEST_SHELL"))
+	tools := map[string]string{"naut": naut}
+	return &gate.Gate{Naut: naut, Scratch: scratch,
+		Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: tools, Scope: scope, UnscopedForTests: !scope},
+		Browser: &gate.Browser{MayRender: func() error { return nil },
+			Runner: &sandbox.Bwrap{Roots: []string{scratch}, Refuse: []string{root}, Tools: tools, Scope: scope, UnscopedForTests: !scope, Browser: shell}}}
 }

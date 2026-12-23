@@ -329,7 +329,14 @@ func viewRequest(d api.Detail) requestView {
 		var gate []gateView
 		for _, g := range l.Gate {
 			x := gateView{Unit: name(g.Unit), Step: g.Step, OK: g.OK}
-			for _, e := range first(rm, g.Diagnostics, maxDiagnostics) {
+			ds := g.Diagnostics
+			if g.Step == store.StepScreens && len(ds) > maxDiagnostics {
+				// What was NOT checked stands last, and must not be what is cut.
+				finding := func(d store.Diagnostic) bool { return d.ID != builder.ScreensNotChecked }
+				notice := func(d store.Diagnostic) bool { return !finding(d) }
+				ds = append(slices.DeleteFunc(slices.Clone(ds), finding), slices.DeleteFunc(slices.Clone(ds), notice)...)
+			}
+			for _, e := range first(rm, ds, maxDiagnostics) {
 				by, most := "naut", 500
 				if g.Step == store.StepScreens {
 					most = maxScreens

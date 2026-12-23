@@ -470,16 +470,22 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	b.mu.Unlock()
 }
 
-// pick chooses the loop's next job, in this order: a request mid-way
-// (working, gating or applying), an approval, a rejection to record, a
-// queued request no runner runs (a revert, or one whose cap is spent).
+// pick chooses the loop's next job, in this order: a merge to apply, an
+// approval or a revert (the one that waits longest), a request mid-way
+// (working or gating), a rejection to record, a queued request no runner runs
+// and no revert (one whose cap is spent).
+//
+// What a person decided comes before a round to gate: a request whose checks
+// keep failing goes from gate to round to gate, and an approval would wait for
+// all of them. So it waits for the gate run or the round that is under way. The
+// round that waits meanwhile keeps its tree, also when its lease ends.
 //
 // A queued request whose next round needs an agent is passed over: takes
 // serve those (tryTake). A leased round in working with no end saved is
 // its runner's: while one is out (the slot), pick returns nothing else,
 // as approvals waited behind the in-process agent before leases.
 func (b *Builder) pick(all []store.Request) *store.Request {
-	var stranded, approved, rejected, reentry, fresh []store.Request
+	var applying, stranded, approved, reverts, rejected, reentry, fresh []store.Request
 	held := false
 	for _, r := range all {
 		switch {
@@ -488,7 +494,9 @@ func (b *Builder) pick(all []store.Request) *store.Request {
 		case r.State == store.Applying && b.pushWaits(r):
 			// A merged request whose push of main waits to retry: it still
 			// holds main (below), but isn't a job until it is due.
-		case r.State == store.Working || r.State == store.Gating || r.State == store.Applying:
+		case r.State == store.Applying:
+			applying = append(applying, r)
+		case r.State == store.Working || r.State == store.Gating:
 			stranded = append(stranded, r)
 		case r.State == store.Approved:
 			approved = append(approved, r)
@@ -496,6 +504,8 @@ func (b *Builder) pick(all []store.Request) *store.Request {
 			rejected = append(rejected, r)
 		case r.State == store.Queued && needsAgent(r) && b.capLeft(r) >= float64(runnerapi.MinLeaseMicro)/1e6:
 			// a runner's: tryTake
+		case r.State == store.Queued && r.RevertOf != "":
+			reverts = append(reverts, r)
 		case r.State == store.Queued && len(r.Rounds) > 0:
 			reentry = append(reentry, r)
 		case r.State == store.Queued:
@@ -514,9 +524,9 @@ func (b *Builder) pick(all []store.Request) *store.Request {
 			rejected = nil
 		}
 	}
-	lists := [][]store.Request{stranded, approved, rejected, reentry, fresh}
+	lists := [][]store.Request{applying, append(approved, reverts...), stranded, rejected, reentry, fresh}
 	if held {
-		lists = lists[:1]
+		lists = [][]store.Request{applying, stranded}
 	}
 	for _, l := range lists {
 		if len(l) == 0 {
@@ -915,7 +925,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 		for _, f := range fl {
 			switch f.Kind {
 			case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget,
-				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagNoChange,
+				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange,
 				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged:
 				continue
 			}
@@ -1194,17 +1204,25 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 			return err
 		}
 	}
-	if l := r.Latest(); l.Kind == store.RoundRebase && r.Decision.Round != l.N && flagged(r.Flags, store.FlagRebaseMoved) {
+	if l := r.Latest(); l.Kind == store.RoundRebase && r.Decision.Round != l.N {
 		// The reviewer approved another change than the one that would
-		// merge: they look again, and approving this round merges it.
-		if twin != nil {
-			b.startTwin(ctx, *twin)
+		// merge, or wasn't told what the gate says of its screens now: they
+		// look again, and approving this round merges it. Both are read from
+		// what is saved, so a restart after the gate changes nothing.
+		units := unseenNotices(gateSeen(r), l.Gate)
+		if len(units) > 0 || flagged(r.Flags, store.FlagRebaseMoved) {
+			if twin != nil {
+				b.startTwin(ctx, *twin)
+			}
+			_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, func(x *store.Request) error {
+				x.Decision = nil
+				if len(units) > 0 {
+					x.Flags = addFlag(x.Flags, screensUnseen(units))
+				}
+				return nil
+			}))
+			return err
 		}
-		_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, func(x *store.Request) error {
-			x.Decision = nil
-			return nil
-		}))
-		return err
 	}
 	l := r.Latest()
 	trailers, err := mergeTrailers(r)

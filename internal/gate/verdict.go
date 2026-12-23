@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -101,7 +102,7 @@ const (
 	renderWarn   = "hmi/render-warning"
 	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
 	renderOther  = "hmi/other"          // naut has no such ID
-	ruleOff      = "cuttle/rule-off"    // the gate's own words about a rule that the unit switches off
+	ruleOff      = builder.RuleOff      // the gate's own words about a rule that the unit switches off
 )
 
 // judge decides. It reads nothing but r.

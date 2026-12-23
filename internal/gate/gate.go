@@ -198,10 +198,11 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 		return nil, err
 	}
 	for i, f := range toOpen {
-		// The check said that nobody looked at the screens. The unit's step for
-		// them says now what became of that, so the card has it once.
+		// The check said that nobody looked at the screens, and naut that it had no
+		// browser. The unit's step for them says now what became of that, so the card
+		// has it once.
 		c := &steps[f.check]
-		c.Diagnostics = slices.DeleteFunc(c.Diagnostics, func(d store.Diagnostic) bool { return d.ID == ScreensNotChecked })
+		c.Diagnostics = slices.DeleteFunc(c.Diagnostics, func(d store.Diagnostic) bool { return d.ID == ScreensNotChecked || d.ID == notRendered })
 		steps = append(steps, opened[i])
 	}
 	// A suite file the change deletes or renames away fails, whatever else

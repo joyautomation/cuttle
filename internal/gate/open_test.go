@@ -136,8 +136,10 @@ func TestOpenScreens(t *testing.T) {
 			if allOK(st) != c.ok || o.looks != 1+len(c.looks) {
 				t.Errorf("the gate passes: %v, after %d looks", allOK(st), o.looks)
 			}
-			if d := findDiag(only(st, store.StepCheck)[0], ScreensNotChecked); d != nil {
-				t.Errorf("the check still says: %s", d.Message)
+			for _, id := range []string{ScreensNotChecked, notRendered} {
+				if d := findDiag(only(st, store.StepCheck)[0], id); d != nil {
+					t.Errorf("the check still says: %s", d.Message)
+				}
 			}
 			if s != nil && strings.Contains(stepText(s), "that no finding here names count as NOT checked.") == c.ok {
 				t.Errorf("what no finding names: %s", stepText(s))
@@ -255,11 +257,11 @@ func TestWhoIsOpened(t *testing.T) {
 			t.Errorf("%s: %s, %d looks", what, stepText(s), o.looks)
 		}
 	}
-	// Without a browser the check's own notice stays.
+	// Without a browser the check's own notice stays, and naut's line.
 	o := newOpener(t, map[string]map[string]string{"u": screenUnit("")})
 	o.g.Browser = nil
 	st := o.run(t, builder.GateSpec{})
-	if findDiag(only(st, store.StepCheck)[0], ScreensNotChecked) == nil || steps(st, store.StepScreens, "u") != nil {
+	if c := only(st, store.StepCheck)[0]; findDiag(c, ScreensNotChecked) == nil || findDiag(c, notRendered) == nil || steps(st, store.StepScreens, "u") != nil {
 		t.Errorf("%+v", st)
 	}
 }
@@ -314,7 +316,7 @@ func TestSeveralUnits(t *testing.T) {
 	var order []string
 	for _, s := range only(o.run(t, spec), store.StepScreens) {
 		order = append(order, fmt.Sprintf("%s %v", s.Unit, findDiag(s, ScreensOpened) != nil))
-		if s.Unit == "c" && !strings.Contains(stepText(&s), "has worked 12m0s for this request already, on other units, and it may work 15m0s") {
+		if s.Unit == "c" && !strings.Contains(stepText(&s), "a unit can need 5 minutes of the browser, and less than that is left of the 15 that one request gets") {
 			t.Errorf("%s", stepText(&s))
 		}
 	}
@@ -473,8 +475,10 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 					t.Errorf("no %q", w)
 				}
 			}
-			if d := findDiag(only(st, store.StepCheck)[0], ScreensNotChecked); s != nil && d != nil {
-				t.Errorf("the check still says: %s", d.Message)
+			for _, d := range only(st, store.StepCheck)[0].Diagnostics {
+				if s != nil && (d.ID == ScreensNotChecked || d.ID == notRendered || strings.Contains(d.Message, "not rendered") || strings.Contains(d.Message, "no Chrome")) {
+					t.Errorf("the check still says: %s: %s", d.ID, d.Message)
+				}
 			}
 			if ents, _ := os.ReadDir(g.Scratch); len(ents) != 0 {
 				t.Errorf("%d folders left", len(ents))

@@ -339,6 +339,21 @@ func TestScreensAreWhole(t *testing.T) {
 	}
 }
 
+// Of many findings the last ones are cut, and never what was NOT checked.
+func TestNotCheckedIsNeverCut(t *testing.T) {
+	d := aDetail()
+	var many []store.Diagnostic
+	for range 20 {
+		many = append(many, store.Diagnostic{Severity: store.SevError, ID: "hmi/render-error", Message: "boom"})
+	}
+	many = append(many, store.Diagnostic{Severity: store.SevWarning, ID: "cuttle/screens-not-checked", Message: "the rest"})
+	d.Rounds[1].Gate = []store.GateStep{{Unit: "lift", Step: store.StepScreens, Diagnostics: many}}
+	v := viewRequest(d)
+	if m := v.Gate[0].Diagnostics; len(m) != maxDiagnostics || m[0].Message.Text != "the rest" || m[1].Message.Text != "boom" || !v.Truncated || many[0].Message != "boom" {
+		t.Errorf("%d lines, first %+v, truncated %v", len(m), m[0].Message, v.Truncated)
+	}
+}
+
 func TestGetRequest(t *testing.T) {
 	e := setup(t)
 	cs := e.connect("laptop")

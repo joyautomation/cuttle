@@ -189,12 +189,12 @@ func hasHMI(udir string) bool { return screenFile(udir) != "" }
 // answer is yes: the build is the safer thing to run, and it fails if there is
 // nothing to build.
 func screenFile(udir string) string {
-	hmi, err := serverHMI(udir)
+	m, err := readScreenKeys(udir)
 	if err != nil {
 		return "nautilus.yaml, which cuttle can't read"
 	}
-	if hmi != nil && hmi != "" { // first: with it naut looks for nothing else
-		return "server.hmi in nautilus.yaml, " + name(fmt.Sprint(hmi))
+	if hmi := m.Server.HMI; hmi != "" { // first: with it naut looks for nothing else
+		return "server.hmi in nautilus.yaml, " + name(hmi)
 	}
 	if fi, err := os.Lstat(filepath.Join(udir, "hmi")); err == nil && fi.IsDir() {
 		return "hmi/"
@@ -209,12 +209,14 @@ func screenFile(udir string) string {
 }
 
 // screenKeys are the keys of a unit's manifest that name what its screen comes
-// from.
+// from: all that this package reads of a manifest. Both are strings, as in naut's
+// own struct, so a number or a boolean there is the text that stands there (1e3 is
+// no 1000, and true is a file name). Never read one as any.
 type screenKeys struct {
 	Server struct {
-		HMI any `yaml:"hmi"`
+		HMI string `yaml:"hmi"`
 	} `yaml:"server"`
-	Plant any `yaml:"plant"`
+	Plant string `yaml:"plant"`
 }
 
 func readScreenKeys(udir string) (m screenKeys, err error) {
@@ -226,35 +228,16 @@ func readScreenKeys(udir string) (m screenKeys, err error) {
 	return m, err
 }
 
-// serverHMI is server.hmi of the unit's manifest, nil when it isn't there.
-func serverHMI(udir string) (any, error) {
-	m, err := readScreenKeys(udir)
-	return m.Server.HMI, err
-}
-
-// screenFolder is the folder that server.hmi names, "" for none, as naut reads it:
-// the text that stands there, also of a number (1e3 is no 1000).
+// screenFolder is the folder that server.hmi names, "" for none.
 func screenFolder(udir string) string {
-	data, err := os.ReadFile(filepath.Join(udir, "nautilus.yaml"))
-	if err != nil {
-		return ""
-	}
-	var m struct {
-		Server struct {
-			HMI string `yaml:"hmi"`
-		} `yaml:"server"`
-	}
-	if yaml.Unmarshal(data, &m) != nil {
-		return ""
-	}
+	m, _ := readScreenKeys(udir)
 	return m.Server.HMI
 }
 
 // plantFile is the plant model that the unit's manifest names, "" for none.
 func plantFile(udir string) string {
 	m, _ := readScreenKeys(udir)
-	f, _ := m.Plant.(string)
-	return f
+	return m.Plant
 }
 
 // isProject: dir, a folder of the unit, is a project of its own.

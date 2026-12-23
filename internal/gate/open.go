@@ -85,7 +85,7 @@ func (f firstRun) unopened(why string) verdict {
 // open opens the screens of one unit. err is ctx's alone.
 func (g *Gate) open(ctx context.Context, f firstRun, changed []string, spent *renderTime) (v verdict, err error) {
 	if !spent.enough(g.timeout()) {
-		return f.unopened(fmt.Sprintf("the browser has worked %s for this request already, on other units, and it may work %s", spent.used.Round(time.Second), requestTime)), nil
+		return f.unopened(fmt.Sprintf("a unit can need %d minutes of the browser, and less than that is left of the %d that one request gets", int(g.timeout().Minutes()), int(requestTime.Minutes()))), nil
 	}
 	why, err := g.withBrowser(context.WithValue(ctx, spentKey{}, spent), func(ctx context.Context) error {
 		v, err = g.opened(ctx, f, changed, spent)

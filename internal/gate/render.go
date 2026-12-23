@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -23,11 +24,11 @@ import (
 
 // ScreensNotChecked is the ID of the notice. The review card looks for it
 // (overlay/src/card.ts).
-const ScreensNotChecked = "cuttle/screens-not-checked"
+const ScreensNotChecked = builder.ScreensNotChecked
 
 // ScreensOpened is the ID of the line that says that screens were opened. The
 // review card looks for that too.
-const ScreensOpened = "cuttle/screens-opened"
+const ScreensOpened = builder.ScreensOpened
 
 const screensFailed = "cuttle/screens"
 
