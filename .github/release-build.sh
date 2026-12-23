@@ -57,5 +57,15 @@ for target in $mcp_only; do
     tar -C "$d" --owner=0 --group=0 -czf "$out/cuttle-mcp_${name}_$target.tar.gz" "$(exe $target)" $docs
   fi
 done
+# Only the Linux archives are unpacked and run later: what the others hold is
+# looked at here.
+for f in "$out"/cuttle-mcp_*; do
+  case $f in
+    *.zip) held=$(unzip -Z1 "$f") exe=cuttle-mcp.exe ;;
+    *) held=$(tar -tzf "$f") exe=cuttle-mcp ;;
+  esac
+  [ "$(LC_ALL=C sort <<<"$held" | paste -sd' ')" = "LICENSE NOTICE THIRD_PARTY_LICENSES $exe" ] ||
+    die "$f holds: $held"
+done
 (cd "$out" && sha256sum -- *.tar.gz *.zip >SHA256SUMS)
 cat "$out/SHA256SUMS"

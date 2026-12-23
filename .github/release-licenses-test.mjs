@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { allowedExpression, classify, goModule, npmPackages, render } from './release-licenses.mjs';
+import { allowedExpression, classify, goModule, goModules, granted, npmPackages, render } from './release-licenses.mjs';
 
 const top = mkdtempSync(join(tmpdir(), 'licenses-'));
 after(() => rmSync(top, { recursive: true, force: true }));
@@ -81,6 +81,35 @@ test('a Go module without a license text, or with one that is not allowed or not
 	}
 });
 
+test('terms beside an allowed license are not overlooked', () => {
+	const added = ['Documentation is licensed under CC-BY-4.0.', 'All advertising materials mentioning X', 'for non-commercial use only', 'This is free and unencumbered software'];
+	for (const more of added) {
+		const root = files({ LICENSE: `${MIT}. ${more}` });
+		assert.throws(() => goModule('m', 'v1', root, []), /isn't allowed/, more);
+	}
+	// The one module that may have Creative Commons, and nothing else with it.
+	const sdk = files({ LICENSE: `${MIT}. Documentation: CC-BY-4.0.` });
+	assert.equal(goModule('github.com/modelcontextprotocol/go-sdk', 'v1', sdk, []).license, 'MIT');
+	const gpl = files({ LICENSE: `${MIT}. GNU General Public License` });
+	assert.throws(() => goModule('github.com/modelcontextprotocol/go-sdk', 'v1', gpl, []), /isn't allowed/);
+});
+
+test("the modules that the binaries hold, as go tells them", () => {
+	const root = files({ LICENSE: MIT, 'p/p.go': '' });
+	const version = (...more) => ['x: go1.25', '\tpath\tex.com/c/cmd/c', '\tmod\tex.com/c\t(devel)', ...more, '\tbuild\tGOOS=linux', '\tbuild\tGOARCH=arm64'].join('\n');
+	const run = (info, listed) => (args, env) => {
+		if (args[0] === 'version') return info;
+		assert.deepEqual([args.at(-1), env.GOOS, env.GOARCH, env.CGO_ENABLED], ['ex.com/c/cmd/c', 'linux', 'arm64', '0']);
+		return listed;
+	};
+	const listed = `ex.com/m v1\t${root}\t${root}/p\n/usr/go/src/fmt\n`;
+	const dep = '\tdep\tex.com/m\tv1\th1:x';
+	assert.deepEqual(names(goModules(['b'], run(version(dep), listed))), ['Go module ex.com/m v1']);
+	assert.throws(() => goModules(['b'], run(version(dep, '\tdep\tex.com/n\tv2\th1:y'), listed)), /go list doesn't name: ex.com\/n v2/);
+	assert.throws(() => goModules(['b'], run(version(dep, '\t=>\t./n\t(devel)'), listed)), /replaced module/);
+	assert.throws(() => goModules(['b'], run('x: go1.25', listed)), /doesn't say what it was built from/);
+});
+
 test('expressions and wordings', () => {
 	assert.ok(allowedExpression('(MPL-2.0 OR Apache-2.0)'));
 	assert.ok(!allowedExpression('MPL-2.0'));
@@ -94,4 +123,9 @@ test('the file lists every entry once, with its texts', () => {
 	assert.match(out, /- a \(ISC\)\n- b \(MIT\)\n\n/);
 	assert.equal(out.split('text of b').length, 2);
 	assert.ok(out.includes('--- COPYING ---\n\ntext of a\n'));
+});
+
+// What Go, Nautilus and copied code go through.
+test('a notice alone is no license', () => {
+	assert.throws(() => granted('Go', [{ name: 'PATENTS', license: false, text: MIT }]), /has no license text/);
 });

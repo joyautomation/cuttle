@@ -22,6 +22,13 @@ const COPIES = {
 	},
 };
 
+// A module whose license file also has terms that aren't allowed, for a part
+// that isn't in a binary.
+const EXCEPTIONS = {
+	// Its documentation is under CC-BY-4.0; its code is Apache-2.0 and MIT.
+	'github.com/modelcontextprotocol/go-sdk': ['Creative Commons'],
+};
+
 const LICENSE_FILE = /^(licen[sc]e|copying)/i;
 const NOTICE_FILE = /^(notice|patents|third.?party)/i;
 
@@ -52,9 +59,39 @@ export function classify(text) {
 	if (/Redistribution and use in source and binary forms/i.test(t)) {
 		found.push(/Neither the name|names? of (its|the) (contributors|authors)|may not be used to endorse/i.test(t) ? 'BSD-3-Clause' : 'BSD-2-Clause');
 	}
-	const no = t.match(/GNU (Affero |Lesser |Library )?General Public License|Mozilla Public License|Server Side Public License|Business Source License|Commons Clause|Eclipse Public License/i);
-	if (no) found.push(no[0]);
+	for (const [name, wording] of REFUSED) if (wording.test(t)) found.push(name);
 	return found;
+}
+
+// Terms to know again, so that a file that grants one license and adds another
+// isn't taken for the first alone.
+const REFUSED = [
+	['GNU General Public License', /GNU (Affero |Lesser |Library )?General Public License/i],
+	['Mozilla Public License', /Mozilla Public License/i],
+	['Eclipse Public License', /Eclipse Public License/i],
+	['Server Side Public License', /Server Side Public License/i],
+	['Business Source License', /Business Source License/i],
+	['Commons Clause', /Commons Clause/i],
+	['Creative Commons', /Creative Commons|\bCC[- ]BY\b/i],
+	['BSD advertising clause', /All advertising materials/i],
+	['Unlicense', /free and unencumbered software/i],
+	['non-commercial terms', /non-?commercial/i],
+];
+
+// The licenses that the license files among these grant, each of them allowed.
+export function granted(what, files, excepted = []) {
+	const licenses = new Set();
+	const licensed = files.filter((f) => f.license);
+	if (!licensed.length) throw new Error(`${what} has no license text`);
+	for (const f of licensed) {
+		const found = classify(f.text).filter((l) => !excepted.includes(l));
+		if (!found.length) throw new Error(`${what}: ${f.name} is no license that is known here`);
+		for (const l of found) {
+			if (!ALLOWED.includes(l)) throw new Error(`${what}: ${f.name} has ${l}, which isn't allowed (${ALLOWED.join(', ')})`);
+			licenses.add(l);
+		}
+	}
+	return [...licenses].sort().join(', ');
 }
 
 // The npm packages in a bundle: ids are the build's modules (bundledList.ts),
@@ -114,16 +151,7 @@ export function goModule(path, version, root, dirs) {
 	}
 	const files = [...folders].sort().flatMap((dir) => texts(dir).map((f) => ({ ...f, name: join(relative(root, dir), f.name) })));
 	if (!files.some((f) => f.license && !f.name.includes('/'))) throw new Error(`${what} has no license text`);
-	const licenses = new Set();
-	for (const f of files.filter((f) => f.license)) {
-		const found = classify(f.text);
-		if (!found.length) throw new Error(`${what}: ${f.name} is no license that is known here`);
-		for (const l of found) {
-			if (!ALLOWED.includes(l)) throw new Error(`${what}: ${f.name} has ${l}, which isn't allowed (${ALLOWED.join(', ')})`);
-			licenses.add(l);
-		}
-	}
-	return { what, license: [...licenses].sort().join(', '), files };
+	return { what, license: granted(what, files, EXCEPTIONS[path]), files };
 }
 
 export function render(entries) {
@@ -141,10 +169,10 @@ export function render(entries) {
 const go = (args, env) => execFileSync('go', args, { encoding: 'utf8', env: { ...process.env, ...env }, maxBuffer: 64 << 20 });
 
 // The modules that are in the built binaries, as the binaries themselves say.
-function goModules(binaries) {
+export function goModules(binaries, run = go) {
 	const modules = new Map();
 	for (const binary of binaries) {
-		const info = go(['version', '-m', binary]).split('\n').map((l) => l.trim().split(/\s+/));
+		const info = run(['version', '-m', binary]).split('\n').map((l) => l.trim().split(/\s+/));
 		const setting = (name) => info.find((f) => f[0] === 'build' && f[1]?.startsWith(name + '='))?.[1].slice(name.length + 1);
 		const main = info.find((f) => f[0] === 'path')?.[1];
 		const env = { GOOS: setting('GOOS'), GOARCH: setting('GOARCH'), CGO_ENABLED: '0' };
@@ -153,7 +181,7 @@ function goModules(binaries) {
 		const linked = info.filter((f) => f[0] === 'dep').map((f) => `${f[1]} ${f[2]}`);
 		const format = '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}\t{{end}}{{end}}{{.Dir}}';
 		const seen = new Set();
-		for (const l of go(['list', '-deps', '-f', format, main], env).split('\n')) {
+		for (const l of run(['list', '-deps', '-f', format, main], env).split('\n')) {
 			const [key, root, dir] = l.split('\t');
 			if (!dir) continue;
 			seen.add(key);
@@ -181,19 +209,18 @@ function main(out, binaries) {
 
 	const goroot = go(['env', 'GOROOT']).trim();
 	const goFiles = texts(goroot);
-	if (!goFiles.some((f) => f.license)) throw new Error(`Go has no license text in ${goroot}`);
-	entries.push({ what: `Go ${go(['env', 'GOVERSION']).trim().slice(2)} (runtime and standard library)`, license: 'BSD-3-Clause', files: goFiles });
+	const goName = `Go ${go(['env', 'GOVERSION']).trim().slice(2)} (runtime and standard library)`;
+	entries.push({ what: goName, license: granted(goName, goFiles), files: goFiles });
 
 	const nautilus = texts(tree);
-	if (!nautilus.some((f) => f.license)) throw new Error(`Nautilus has no license text in ${tree}`);
-	entries.push({ what: `Nautilus ${pin.slice(0, 9)} (the diagram viewer)`, license: 'Apache-2.0', files: nautilus });
+	const nautilusName = `Nautilus ${pin.slice(0, 9)} (the diagram viewer)`;
+	entries.push({ what: nautilusName, license: granted(nautilusName, nautilus), files: nautilus });
 
 	// Code copied into our own source, each with its license beside it.
 	for (const name of readdirSync(join(overlay, 'src')).filter((n) => n.endsWith('-LICENSE')).sort()) {
-		const text = readFileSync(join(overlay, 'src', name), 'utf8');
-		const found = classify(text);
-		if (!found.length || !found.every((l) => ALLOWED.includes(l))) throw new Error(`overlay/src/${name} is no allowed license`);
-		entries.push({ what: `${name.replace(/-LICENSE$/, '').toLowerCase()} (copied into the overlay)`, license: found.join(', '), files: [{ name, text }] });
+		const files = [{ name, license: true, text: readFileSync(join(overlay, 'src', name), 'utf8') }];
+		const what = `${name.replace(/-LICENSE$/, '').toLowerCase()} (copied into the overlay)`;
+		entries.push({ what, license: granted(what, files), files });
 	}
 
 	writeFileSync(out, render(entries));
