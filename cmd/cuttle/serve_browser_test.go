@@ -130,7 +130,7 @@ func TestMayRender(t *testing.T) {
 		{"all is well", func(*gateBrowser) {}, "", "works"},
 		{"just enough memory", func(b *gateBrowser) { b.free = func() (int64, error) { return need, nil } }, "", "works"},
 		{"too little", func(b *gateBrowser) { b.free = func() (int64, error) { return need - 1, nil } }, "too little memory free: 2047 MiB, and opening screens can take 2048", "isn't used now: this machine has too little memory"},
-		{"nobody can tell", func(b *gateBrowser) { b.free = func() (int64, error) { return 0, errors.New("x") } }, "can't tell how much memory is free", "can't tell"},
+		{"nobody can tell", func(b *gateBrowser) { b.free = func() (int64, error) { return 0, errors.New("x") } }, "can't tell how much memory is free: x", "WARNING: the gate's browser isn't used now: can't tell how much memory is free: x. What to do: let the user"},
 		{"an old copy", func(b *gateBrowser) { b.copy = func() string { return "differs" } }, "copy of bubblewrap isn't known to be up to date", "WARNING: the gate's browser isn't used: Cuttle's copy"},
 	} {
 		b := okBrowser(testPin(t), 1)
@@ -139,9 +139,42 @@ func TestMayRender(t *testing.T) {
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", c.what, err)
 		}
-		if l := b.line(nil, err); !strings.Contains(l, c.line) || strings.Contains(l, installBrowser) && errors.Is(err, errNoMemory) {
+		if l := b.line(nil, err); !strings.Contains(l, c.line) || strings.Contains(l, installBrowser) || strings.Contains(l, "doesn't work") {
 			t.Errorf("%s: %s", c.what, l)
 		}
+	}
+}
+
+// Serve's own look marks what mayRender says as a reason that may be gone at the
+// next render, or the gate would keep it for ten minutes. The browser here is a
+// folder that passes for an installed one, and nothing of it is started.
+func TestALookKeepsNoRefusal(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir) // folders above it aren't looked at
+	os.Chmod(dir, 0o755)
+	b := okBrowser(testPin(t), 1)
+	b.dir, b.zipSum = filepath.Join(dir, "b"), "0"
+	b.sandbox = func() *sandbox.Bwrap { return &sandbox.Bwrap{Bwrap: "/no/bwrap", Browser: b.dir} }
+	b.log = func(string) {}
+	b.forG = &gate.Browser{Runner: b, MayRender: b.mayRender, Now: b.now}
+	os.Mkdir(b.dir, 0o755)
+	os.WriteFile(filepath.Join(b.dir, sandbox.BrowserLauncher), []byte(sandbox.BrowserLauncherText), 0o755)
+	os.WriteFile(filepath.Join(b.dir, "files.sha256"), []byte("zip 0\n"), 0o644)
+	for _, p := range []string{b.dir, filepath.Join(b.dir, sandbox.BrowserLauncher), filepath.Join(b.dir, "files.sha256")} {
+		os.Chmod(p, 0o755) // whatever the umask
+	}
+	relist(t, b.dir)
+	b.lookWith(&gate.Gate{Scratch: filepath.Join(dir, "gate"), Browser: b.forG})
+	b.free = func() (int64, error) { return 0, nil }
+	if err := b.forG.LookNow(context.Background()); !errors.Is(err, errNoMemory) || !gate.IsNotNow(err) {
+		t.Errorf("little memory: %v, not now: %v", err, gate.IsNotNow(err))
+	}
+	b.free = func() (int64, error) { return 1 << 40, nil }
+	if err := b.forG.LookNow(context.Background()); err == nil || gate.IsNotNow(err) {
+		t.Errorf("a browser that doesn't start: %v, not now: %v", err, gate.IsNotNow(err))
 	}
 }
 

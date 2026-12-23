@@ -92,6 +92,7 @@ func (b *gateBrowser) lookWith(g *gate.Gate) {
 var (
 	errOldCopy  = errors.New("Cuttle's copy of bubblewrap isn't known to be up to date")
 	errNoMemory = errors.New("this machine has too little memory free")
+	errMemory   = errors.New("can't tell how much memory is free")
 )
 
 // mayRender is asked before every render: what can change while the browser
@@ -107,7 +108,7 @@ func (b *gateBrowser) mayRender() error {
 	need := sandbox.RenderMemory()
 	switch free, err := b.free(); {
 	case err != nil:
-		return fmt.Errorf("can't tell how much memory is free: %w", err)
+		return fmt.Errorf("%w: %w", errMemory, err)
 	case free < need:
 		return fmt.Errorf("%w: %d MiB, and opening screens can take %d", errNoMemory, free>>20, need>>20)
 	}
@@ -214,6 +215,8 @@ func (b *gateBrowser) verdict(err error) string {
 		return "WARNING: the gate's browser isn't used: " + why + "."
 	case errors.Is(err, errNoMemory):
 		return "WARNING: the gate's browser isn't used now: " + why + ". What to do: give this machine more memory, or run less on it."
+	case errors.Is(err, errMemory):
+		return "WARNING: the gate's browser isn't used now: " + why + ". What to do: let the user that runs cuttle serve read /proc/meminfo, which must have a line MemAvailable."
 	case errors.Is(err, gatebrowser.ErrTooOld):
 		do = "update Cuttle, run `" + installBrowser + "`" + thenRestart
 	case errors.Is(err, gatebrowser.ErrClock):

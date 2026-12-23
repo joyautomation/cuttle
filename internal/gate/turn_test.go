@@ -273,6 +273,20 @@ func TestCopyUnit(t *testing.T) {
 	if got, want := list(dir), list(udir); !slices.Equal(got, want) || len(got) < 10 {
 		t.Errorf("the copy:\n%q\nwant\n%q", got, want)
 	}
+	// Nobody else reads it, whatever the unit's own modes are.
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		want := os.FileMode(0o600)
+		if d.IsDir() {
+			want = os.ModeDir | 0o700
+		}
+		if fi, err := d.Info(); err != nil || fi.Mode() != want {
+			t.Errorf("%s: %v %v, want %v", p, fi.Mode(), err, want)
+		}
+		return nil
+	})
 	os.RemoveAll(dir)
 
 	// Nothing that isn't the unit's own comes along, and a refused copy leaves nothing.
@@ -314,6 +328,27 @@ func TestCopyUnit(t *testing.T) {
 			t.Errorf("%d bytes, %d files: %v, %d left", c.bytes, c.files, err, left())
 		}
 		os.RemoveAll(dir)
+	}
+}
+
+// Of a file that is larger than what is left, one byte more is read and no other.
+func TestCopyFileStops(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "x"), make([]byte, 1000), 0o644)
+	from, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	to, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer to.Close()
+	n, err := copyFile(from, to, "x", 10)
+	fi, serr := to.Stat("x")
+	if err != nil || serr != nil || n != 11 || fi.Size() != 11 {
+		t.Errorf("%d bytes, %v %v", n, err, serr)
 	}
 }
 
