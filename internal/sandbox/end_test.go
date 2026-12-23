@@ -169,21 +169,27 @@ func (slowScope) Start(_ context.Context, sp Spec) (Handle, error) {
 	return madeUpScope{gone: func() bool { return false }}, nil
 }
 
-// A run whose scope was never seen is told, once for all of them.
+// A run whose scope was never seen is told, once for all of them, and not when it was
+// too short to be looked at.
 func TestAnUnseenScopeIsLoggedOnce(t *testing.T) {
 	unseenOnce = sync.Once{}
 	defer func() { unseenOnce = sync.Once{} }()
 	var log []string
 	logf := func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
-	ended := make(chan struct{})
-	close(ended)
-	for _, b := range []*Bwrap{{}, {Logf: logf}, {Logf: logf}} {
-		// This test's own process: it is in no scope of that name.
-		h := &bwrapHandle{cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, unit: "cuttle-gate-none", done: ended}
-		h.findScope(func() { b.logUnseen(h) })
-		if !h.Gone() {
-			t.Error("it isn't gone")
-		}
+	for i, c := range []struct {
+		b    *Bwrap
+		took time.Duration
+		want int // lines so far
+	}{{&Bwrap{Logf: logf}, scopeSoon / 2, 0}, {&Bwrap{}, 2 * scopeSoon, 0}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}} {
+		synctest.Test(t, func(t *testing.T) {
+			// This test's own process: it is in no scope of that name.
+			h := &bwrapHandle{cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, unit: "cuttle-gate-none", watchStop: make(chan struct{})}
+			time.AfterFunc(c.took, func() { close(h.watchStop) })
+			h.findScope(func() { c.b.logUnseen(h) })
+			if len(log) != c.want {
+				t.Errorf("run %d, the log: %q", i, log)
+			}
+		})
 	}
 	if len(log) != 1 || !strings.Contains(log[0], "cuttle-gate-none.scope") {
 		t.Errorf("the log: %q", log)

@@ -100,7 +100,7 @@ func (h *bwrapHandle) String() string {
 // gone when bubblewrap has ended and nobody holds its output. So is one whose scope
 // findScope never saw, but there that is a guess: it ended too soon to be looked at,
 // or this machine doesn't show where its scope is, and then a process in it can be
-// left. findScope logs that.
+// left. findScope tells the second.
 func (h *bwrapHandle) Gone() bool {
 	h.mu.Lock()
 	dir := h.scopeDir
@@ -132,8 +132,8 @@ func noneIn(dir string) bool {
 
 // findScope keeps where the kernel has the sandbox's scope. systemd-run moves itself
 // there, some time after its start, and then becomes bubblewrap. It looks often at
-// first, so as not to miss a short run. unseen is called when the run has ended and
-// its scope was never seen.
+// first, so as not to miss a short run. unseen is called when bubblewrap has ended
+// and its scope was never seen, though it was there for longer than scopeSoon.
 func (h *bwrapHandle) findScope(unseen func()) {
 	from, wait := time.Now(), 5*time.Millisecond
 	for {
@@ -144,16 +144,22 @@ func (h *bwrapHandle) findScope(unseen func()) {
 			return
 		}
 		select {
-		case <-h.done:
-			unseen()
+		case <-h.watchStop:
+			if time.Since(from) > scopeSoon {
+				unseen()
+			}
 			return
 		case <-time.After(wait):
 		}
-		if time.Since(from) > time.Second {
+		if time.Since(from) > scopeSoon {
 			wait = time.Second
 		}
 	}
 }
+
+// scopeSoon is when a sandbox's scope has long been there. A run that ends sooner can
+// be missed on a machine where nothing is wrong.
+const scopeSoon = time.Second
 
 // unseenOnce: one line for each start of Cuttle, whichever Bwrap ran the sandbox.
 var unseenOnce sync.Once
