@@ -459,7 +459,8 @@ func TestAPersonStopsWhatIsPutBack(t *testing.T) {
 	e.b.Store = &updStore{Store: e.st, before: func() {
 		_, err := e.st.Transition(e.h, store.Review, nil)
 		e.ok(err)
-		l := e.get(e.h).Latest()
+		was := e.get(e.h)
+		l := was.Latest()
 		_, err = e.st.Transition(e.h, store.Approved, store.Approval("ben", time.Now(), l.N, l.Commit, l.Tree))
 		e.ok(err)
 	}}
