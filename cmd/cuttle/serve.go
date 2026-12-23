@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,7 +51,8 @@ func runServe(args []string) int {
 	roundTimeout := fs.Duration("round-timeout", builder.DefaultTimeout, "a round's timeout; its lease's deadline is this plus 5 min")
 	lo := fs.Int("port-lo", 18100, "first pool port")
 	hi := fs.Int("port-hi", 18199, "last pool port")
-	runnerAddrFlag := fs.String("runner-addr", "", "the runners' own listen address when --addr is not loopback: a loopback IP, default 127.0.0.1 and the front's port; it serves the runner API only")
+	runnerAddrFlag := fs.String("runner-addr", "", "the runners' own listen address, a loopback IP and a port: it serves the runner API only, and the front then doesn't. Always there when --addr is not loopback (default 127.0.0.1 and the front's port)")
+	runnerOriginFlag := fs.String("runner-origin", "", "the https://host[:port] runners on other machines use: a proxy there ends TLS and passes on to --runner-addr")
 	unitSignIn := fs.String("unit-sign-in", "changes", "what needs a Cuttle sign-in on a unit's port: changes (the program and the configuration) or all (reading too)")
 	rf := addRemoteFlags(fs)
 	// The agent runs on a runner now: its flags moved to cuttle
@@ -91,8 +93,13 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve: --addr must be a loopback or a local interface address, not 0.0.0.0 or ::")
 		return 2
 	}
-	// A runner's server must be loopback: when the front is not, runners get a listener of their own.
+	// The runners' own listener: when asked for, and always when the front is not on loopback.
 	runnerAddr, err := runnerListenAddr(*addr, *runnerAddrFlag)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
+	runnerOrigin, err := checkRunnerOrigin(*runnerOriginFlag, runnerAddr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
@@ -319,6 +326,11 @@ func runServe(args []string) int {
 		}()
 	}
 
+	runnerAPI := (&front.Runner{Server: svc.Builder, Lookup: lookup(tokens), Logf: tokens.Logf}).Handler()
+	onFront := front.RunnerLocal(runnerAPI)
+	if runnerAddr != "" {
+		onFront = front.RunnerElsewhere()
+	}
 	f := &front.Front{
 		Service: svc, Token: token, User: "admin",
 		Origins: inst.Origins, Instance: func(ctx context.Context) api.InstanceStatus {
@@ -327,7 +339,7 @@ func runServe(args []string) int {
 			return svc.WithRunners(st)
 		}, Assets: front.AssetHandler(overlay.Dist()),
 		SpoolDir: filepath.Join(*state, "spool"), Secure: strings.HasPrefix(frontOrigin, "https://"),
-		Runner: (&front.Runner{Server: svc.Builder, Lookup: lookup(tokens)}).Handler(),
+		Runner: onFront,
 		ServiceAPI: (&front.ServiceAPI{Intake: svc, Lookup: serviceLookup(svcTokens),
 			SpoolDir: filepath.Join(*state, "spool")}).Handler(),
 	}
@@ -341,7 +353,7 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 1
 	}
-	// The runners' own listener, when the front is not on loopback: the runner API and nothing else.
+	// The runners' own listener: the runner API and nothing else.
 	var rsrv *http.Server
 	var rln net.Listener
 	var runnerFailed atomic.Bool // the runners' listener failed after it came up: serve ends, as for the front's
@@ -352,7 +364,7 @@ func runServe(args []string) int {
 			fmt.Fprintf(os.Stderr, "cuttle serve: the runners' address %s: %v (give another with --runner-addr)\n", runnerAddr, err)
 			return 1
 		}
-		rsrv = &http.Server{Handler: front.RunnerOnly(f.Runner, runnerAddr), ReadHeaderTimeout: 10 * time.Second,
+		rsrv = &http.Server{Handler: front.RunnerOnly(runnerAPI, runnerAddr, runnerOrigin), ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
 		go func() { <-ctx.Done(); rsrv.Close() }()
 		go func() {
@@ -362,8 +374,8 @@ func runServe(args []string) int {
 				stop()
 			}
 		}()
-		fmt.Fprintf(os.Stderr, "cuttle serve: runners: --server http://%s (the runner API only)\n", runnerAddr)
 	}
+	fmt.Fprintln(os.Stderr, "cuttle serve:", runnersLine(*addr, runnerAddr, runnerOrigin))
 	var refresh sync.WaitGroup
 	refresh.Add(1)
 	go func() {
@@ -434,20 +446,62 @@ func localAddr(ip net.IP) bool {
 	return false
 }
 
-// runnerListenAddr is the address of the runners' own listener: empty when the front is on loopback
-// (runners use it), else flag, or 127.0.0.1 and the front's port. It must be a loopback IP and not the front's.
+// runnersLine says at start where runners connect, and which flags change that: a runner that used an
+// address the runner API is not on finds the way here.
+func runnersLine(addr, runnerAddr, runnerOrigin string) string {
+	switch {
+	case runnerAddr == "":
+		return "runners: --server http://" + addr + ", on this machine only; for runners on other machines give --runner-addr and --runner-origin"
+	case runnerOrigin == "":
+		return "runners: --server http://" + runnerAddr + " (--runner-addr), on this machine only, and not the front's address; for runners on other machines give --runner-origin"
+	}
+	return "runners: --server " + runnerOrigin + " (--runner-origin), or on this machine http://" + runnerAddr + " (--runner-addr); not the front's address"
+}
+
+// dnsName is a host name as a URL has it, in plain letters.
+var dnsName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
+// checkRunnerOrigin checks --runner-origin: https://host[:port] and nothing more, and only with a
+// runners' listener for the proxy to pass on to. It returns it without a closing slash.
+func checkRunnerOrigin(s, runnerAddr string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	bad := errors.New("--runner-origin must be https://host[:port]")
+	s = strings.TrimSuffix(s, "/")
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.User != nil || s != "https://"+u.Host {
+		return "", bad
+	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil && !dnsName.MatchString(u.Hostname()) || ip != nil && ip.IsUnspecified() {
+		return "", bad
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != p {
+			return "", bad
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return "", bad
+	}
+	if runnerAddr == "" {
+		return "", errors.New("--runner-origin needs --runner-addr, the address its proxy passes on to: the front's runner API is only for this machine")
+	}
+	return s, nil
+}
+
+// runnerListenAddr is the address of the runners' own listener: flag; without it none when the front is
+// on loopback (runners use it), else 127.0.0.1 and the front's port. It must be a loopback IP and not the front's.
 func runnerListenAddr(addr, flagVal string) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return "", err
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if flagVal != "" {
-			return "", errors.New("--runner-addr is for a --addr that is not loopback: runners use the front")
-		}
-		return "", nil
-	}
+	ip := net.ParseIP(host)
 	if flagVal == "" {
+		if ip != nil && ip.IsLoopback() {
+			return "", nil
+		}
 		n, err := strconv.Atoi(port)
 		if err != nil {
 			return "", err
@@ -458,13 +512,17 @@ func runnerListenAddr(addr, flagVal string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("--runner-addr: %w", err)
 	}
-	if ip := net.ParseIP(h); ip == nil || !ip.IsLoopback() {
+	rip := net.ParseIP(h)
+	if rip == nil || !rip.IsLoopback() {
 		return "", errors.New("--runner-addr must be a loopback IP and a port (127.0.0.1:8081)")
 	}
 	portN, err := strconv.Atoi(p)
 	if err != nil || portN < 1 || portN > 65535 {
 		return "", errors.New("--runner-addr: the port must be 1 to 65535")
 	}
+	if n, err := strconv.Atoi(port); err == nil && n == portN && rip.Equal(ip) {
+		return "", errors.New("--runner-addr must not be the front's own address (--addr)")
+	}
 	// The plain form (127.0.0.1:08081 is port 8081, and a client's Host says 8081): Host is compared as text.
-	return net.JoinHostPort(net.ParseIP(h).String(), strconv.Itoa(portN)), nil
+	return net.JoinHostPort(rip.String(), strconv.Itoa(portN)), nil
 }

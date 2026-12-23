@@ -44,12 +44,15 @@ type Times struct {
 	Sweep     time.Duration // the loop sweeps leases this often
 	Supersede time.Duration // another process's take supersedes a lease silent this long
 	Answer    time.Duration // a take claimed as its poll ends gets this much longer
+
+	UploadIdle time.Duration // an upload that sends nothing for this long is given up
 }
 
 // DefaultTimes are runnerapi's.
 func DefaultTimes() Times {
 	return Times{Heartbeat: runnerapi.HeartbeatEvery, TTL: runnerapi.LeaseTTL, Slack: runnerapi.DeadlineSlack,
-		Sweep: runnerapi.SweepEvery, Supersede: runnerapi.SupersedeAfter, Answer: runnerapi.AnswerSlack}
+		Sweep: runnerapi.SweepEvery, Supersede: runnerapi.SupersedeAfter, Answer: runnerapi.AnswerSlack,
+		UploadIdle: runnerapi.UploadIdle}
 }
 
 // Tokens is what the builder asks of the runner token registry: whether a
@@ -71,6 +74,9 @@ type waiter struct {
 	done    chan *runnerapi.Lease // buffered: the loop never blocks on it
 	claimed bool                  // the loop is starting a round for it
 	gone    bool                  // the poll ended: a lease made for it is rolled back
+	left    bool                  // gone because the runner hung up, not because Cuttle was slow
+	retired bool                  // gone because its process took again
+	again   chan struct{}         // closed when it is retired
 }
 
 // runnerState is what GET /instance shows of a runner: from its token, and
@@ -83,7 +89,10 @@ type runnerState struct {
 	polled  time.Time
 	blocked string
 	budget  *runnerapi.Budget
-	leases  int // the lease shape its last take said it reads
+	process string    // its last take's
+	swapped time.Time // when a take last came from another process while this one was heard
+	swapLog time.Time // when that was last logged
+	leases  int       // the lease shape its last take said it reads
 	// freed is when the loop saw its last lease had ended; zero once it
 	// polls again. left: it gave a lease back since its last poll, so it is
 	// stopping, or couldn't start the round. See hold.
@@ -103,6 +112,7 @@ type leases struct {
 	seen      map[string]time.Time        // lease id → its last take or heartbeat
 	index     map[string]string           // lease id → request id, kept after the lease ends
 	holder    map[string]string           // lease id → the token id that took it (this process's leases)
+	unheard   map[string]bool             // lease id → no call was made on it yet
 	cut       map[string]runnerapi.Reason // lease id → why it was lost
 	uploading map[string]bool
 	runners   map[string]*runnerState // token id →
@@ -119,7 +129,7 @@ func (b *Builder) linit() {
 		return
 	}
 	b.l.seen, b.l.index, b.l.cut = map[string]time.Time{}, map[string]string{}, map[string]runnerapi.Reason{}
-	b.l.holder = map[string]string{}
+	b.l.holder, b.l.unheard = map[string]string{}, map[string]bool{}
 	b.l.uploading, b.l.runners = map[string]bool{}, map[string]*runnerState{}
 	b.l.events, b.l.dropped = map[string]int{}, map[string]int{}
 	b.l.holds = map[string]time.Time{}
@@ -259,6 +269,7 @@ func (b *Builder) endLease(id, leaseID string, reason runnerapi.Reason, started 
 				b.l.cut[leaseID] = reason
 			}
 			delete(b.l.seen, leaseID)
+			delete(b.l.unheard, leaseID)
 			b.l.mu.Unlock()
 			if d.to == store.Failed {
 				os.RemoveAll(filepath.Join(b.State, "agent", id)) // terminal
@@ -330,6 +341,48 @@ func (b *Builder) dropTake(id, leaseID string) error {
 	return err
 }
 
+// undoLostTake ends a lease whose take's answer the runner never got: it
+// hung up, or took again, with no call made on the lease. The take is undone
+// as in dropTake, since the link lost it and not the agent, but only
+// runnerapi.UndoneTakesMax times since the last accepted upload. After that,
+// or once any call was made on the lease, it is a release like any other.
+// The old lease is over either way: its id is never held again.
+func (b *Builder) undoLostTake(id, leaseID string) error {
+	undone := false
+	_, err := b.Store.Transition(id, store.Queued, store.From(store.Working, func(x *store.Request) error {
+		undone = false
+		if x.Lease == nil || x.Lease.ID != leaseID {
+			return errNoChange
+		}
+		b.l.mu.Lock()
+		unheard := b.l.unheard[leaseID]
+		b.l.mu.Unlock()
+		xl := x.Latest()
+		if !unheard || x.Lease.ContextFetched != nil || x.UndoneTakes >= runnerapi.UndoneTakesMax ||
+			xl == nil || xl.N != x.Lease.Round || endSaved(xl) {
+			return errNoChange
+		}
+		undoTake(x)
+		x.UndoneTakes++
+		undone = true
+		return nil
+	}))
+	var wrong *store.WrongStateError
+	if err != nil && !errors.Is(err, errNoChange) && !errors.As(err, &wrong) {
+		return err
+	}
+	if err != nil || !undone {
+		return b.endLease(id, leaseID, runnerapi.ReasonReleased, nil) // nothing, if the lease is over
+	}
+	b.l.mu.Lock()
+	b.l.cut[leaseID] = runnerapi.ReasonReleased
+	delete(b.l.seen, leaseID)
+	delete(b.l.unheard, leaseID)
+	b.l.mu.Unlock()
+	b.Wake()
+	return nil
+}
+
 // find returns the request that holds lease, if one does now.
 func (b *Builder) find(lease string) (store.Request, bool, error) {
 	b.l.mu.Lock()
@@ -370,6 +423,9 @@ func (b *Builder) held(c runnerapi.Caller, lease string) (store.Request, error) 
 	if r.Lease.Token != c.TokenID {
 		return store.Request{}, lost(runnerapi.ReasonSuperseded)
 	}
+	b.l.mu.Lock()
+	delete(b.l.unheard, lease) // the runner has it
+	b.l.mu.Unlock()
 	if why, gone := b.lapse(r.Lease, b.Now()); gone {
 		if err := b.endLease(r.ID, lease, why, nil); err != nil {
 			return store.Request{}, err
@@ -394,6 +450,16 @@ func (b *Builder) noteRunner(c runnerapi.Caller, take *runnerapi.TakeBody, budge
 	if s == nil {
 		s = &runnerState{}
 		b.l.runners[c.TokenID] = s
+	}
+	if take != nil {
+		if s.process != "" && s.process != take.Process && now.Sub(s.seen) < runnerapi.TwoProgramsWithin {
+			s.swapped = now
+			if s.swapLog.IsZero() || now.Sub(s.swapLog) >= time.Minute {
+				s.swapLog = now
+				b.Logf("builder: two programs use runner %s's token, or it restarted; if it didn't, revoke the token (cuttle runner-token revoke)", c.Name)
+			}
+		}
+		s.process = take.Process
 	}
 	s.name, s.auth, s.seen = c.Name, c.Auth, now
 	if budget != nil {
@@ -435,7 +501,11 @@ func (b *Builder) Take(ctx context.Context, c runnerapi.Caller, body runnerapi.T
 		return nil, &runnerapi.Error{Code: runnerapi.CodeVersionMismatch, Message: "the runner's naut isn't Cuttle's version", Want: b.NautVersion}
 	}
 	b.block(c, "")
-	// One lease per token.
+	// This process's older polls end first, so none of them is given a
+	// lease after this. Then one lease per token.
+	b.l.mu.Lock()
+	b.retire(c, body.Process)
+	b.l.mu.Unlock()
 	if err := b.oneLease(c, body.Process); err != nil {
 		return nil, err
 	}
@@ -452,8 +522,9 @@ func (b *Builder) Take(ctx context.Context, c runnerapi.Caller, body runnerapi.T
 		}
 		return nil, nil
 	}
-	w := &waiter{c: c, body: body, since: b.Now(), done: make(chan *runnerapi.Lease, 1)}
+	w := &waiter{c: c, body: body, since: b.Now(), done: make(chan *runnerapi.Lease, 1), again: make(chan struct{})}
 	b.l.mu.Lock()
+	b.retire(c, body.Process) // one that came in meanwhile
 	b.l.waiters = append(b.l.waiters, w)
 	if s := b.l.runners[c.TokenID]; s != nil {
 		s.freed, s.left = time.Time{}, false
@@ -463,14 +534,15 @@ func (b *Builder) Take(ctx context.Context, c runnerapi.Caller, body runnerapi.T
 	defer b.unwait(w)
 	select {
 	case l := <-w.done:
-		return l, nil
+		return b.give(ctx, w, l)
+	case <-w.again:
 	case <-ctx.Done():
 	case <-timer.C:
 	}
 	// The poll is over. A round the loop is starting for it gets the
 	// answer slack, then is given up.
 	b.l.mu.Lock()
-	claimed := w.claimed
+	claimed := w.claimed && !w.retired
 	if !claimed {
 		w.gone = true
 	}
@@ -483,28 +555,50 @@ func (b *Builder) Take(ctx context.Context, c runnerapi.Caller, body runnerapi.T
 		}
 		select {
 		case l := <-w.done:
-			return l, nil
+			return b.give(ctx, w, l)
+		case <-w.again:
 		case <-ctx.Done():
 		case <-slack.C:
 		}
 	}
 	b.l.mu.Lock()
-	w.gone = true
+	w.gone, w.left = true, ctx.Err() != nil
 	b.l.mu.Unlock()
 	select {
 	case l := <-w.done:
 		// It came as the poll ended: still a good answer if the client is
 		// there.
-		if ctx.Err() == nil {
-			return l, nil
-		}
-		b.l.mu.Lock()
-		id := b.l.index[l.Lease]
-		b.l.mu.Unlock()
-		b.dropTake(id, l.Lease)
+		return b.give(ctx, w, l)
 	default:
 	}
 	return nil, nil
+}
+
+// give answers w's poll with l, unless the runner is no longer there for it:
+// it hung up, or took again. Then the take is undone.
+func (b *Builder) give(ctx context.Context, w *waiter, l *runnerapi.Lease) (*runnerapi.Lease, error) {
+	if l == nil {
+		return nil, nil
+	}
+	b.l.mu.Lock()
+	id, retired := b.l.index[l.Lease], w.retired
+	b.l.mu.Unlock()
+	if !retired && ctx.Err() == nil {
+		return l, nil
+	}
+	return nil, b.undoLostTake(id, l.Lease)
+}
+
+// retire ends the polls that process of c's token has waiting: it takes
+// again, so nobody reads their answers. None is given a lease from here on,
+// and one the loop is making for one is undone (tryTake). b.l.mu is held.
+func (b *Builder) retire(c runnerapi.Caller, process string) {
+	for _, w := range b.l.waiters {
+		if w.c.TokenID == c.TokenID && w.body.Process == process && !w.retired {
+			w.gone, w.retired = true, true
+			close(w.again)
+		}
+	}
 }
 
 func (b *Builder) unwait(w *waiter) {
@@ -537,8 +631,8 @@ func (b *Builder) oneLease(c runnerapi.Caller, process string) error {
 			continue
 		}
 		if l.Process == process {
-			// The runner lost track of it.
-			if err := b.endLease(r.ID, l.ID, runnerapi.ReasonReleased, nil); err != nil {
+			// The runner lost track of it, or never heard of it.
+			if err := b.undoLostTake(r.ID, l.ID); err != nil {
 				return err
 			}
 			continue
@@ -638,11 +732,14 @@ func (b *Builder) tryTake(ctx context.Context, all []store.Request) (bool, error
 		return true, err
 	}
 	b.l.mu.Lock()
-	gone := w.gone
+	gone, lost := w.gone, w.left || w.retired
 	if !gone {
 		w.done <- lease
 	}
 	b.l.mu.Unlock()
+	if gone && lost {
+		return true, b.undoLostTake(r.ID, lease.Lease)
+	}
 	if gone {
 		return true, b.dropTake(r.ID, lease.Lease)
 	}
@@ -927,6 +1024,9 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 	leaseID := newLeaseID()
 	id := r.ID
 	var conflict, oldBase, oldCommit string
+	b.l.mu.Lock()
+	b.l.unheard[leaseID] = true // before the lease is saved: a take can find it at once
+	b.l.mu.Unlock()
 	r, err = b.Store.Transition(id, store.Working, store.From(store.Queued, func(x *store.Request) error {
 		// Checked again under the request's lock: a lease that breaks the owner rules
 		// is never made, nor one for a token revoked during the poll, or
@@ -958,6 +1058,9 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 		return nil
 	}))
 	if err != nil {
+		b.l.mu.Lock()
+		delete(b.l.unheard, leaseID)
+		b.l.mu.Unlock()
 		var wrong *store.WrongStateError
 		if errors.As(err, &wrong) {
 			return nil, nil // withdrawn meanwhile
@@ -1272,7 +1375,10 @@ func (b *Builder) Context(ctx context.Context, c runnerapi.Caller, lease string,
 			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, errNoChange) {
+		if errors.Is(err, errNoChange) {
+			err = lost(runnerapi.ReasonLapsed) // it ended since held looked
+		}
+		if err != nil {
 			f.Close()
 			return runnerapi.ContextFile{}, err
 		}
@@ -1349,6 +1455,41 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// idleReader reads an upload's body until end, and gives up on one that
+// sends nothing for idle: a link that went silent is no cut connection, and
+// nothing else would tell.
+type idleReader struct {
+	r    io.Reader
+	set  func(time.Time) error
+	now  func() time.Time
+	idle time.Duration
+	end  time.Time // zero: none
+}
+
+func (i *idleReader) Read(p []byte) (int, error) {
+	d := i.now().Add(i.idle)
+	if !i.end.IsZero() && i.end.Before(d) {
+		d = i.end
+	}
+	i.set(d)
+	n, err := i.r.Read(p)
+	if err == io.EOF {
+		// The body is in. The server reads on for the next request, and a
+		// read that ends early there would cancel this one.
+		i.set(i.end)
+	}
+	return n, err
+}
+
+// untilIdle is body's reader with both bounds, where the connection can
+// take one.
+func (b *Builder) untilIdle(body runnerapi.UploadBody, end time.Time) io.Reader {
+	if body.SetDeadline == nil {
+		return body.R
+	}
+	return &idleReader{r: body.R, set: body.SetDeadline, now: b.Now, idle: b.Times.UploadIdle, end: end}
+}
+
 // Upload takes round n's tree and result.
 func (b *Builder) Upload(ctx context.Context, c runnerapi.Caller, lease string, n int, body runnerapi.UploadBody) (runnerapi.UploadAnswer, error) {
 	b.init()
@@ -1392,9 +1533,7 @@ func (b *Builder) Upload(ctx context.Context, c runnerapi.Caller, lease string, 
 		b.moveDeadline(r.ID, lease, b.Now().Sub(start))
 		return runnerapi.UploadAnswer{}, apiErr(runnerapi.CodeNoSpace, "Cuttle's disk is nearly full")
 	}
-	if body.SetDeadline != nil && !r.Lease.Deadline.IsZero() {
-		body.SetDeadline(r.Lease.Deadline)
-	}
+	body.R = b.untilIdle(body, r.Lease.Deadline)
 	dir := filepath.Join(rd, "upload-"+randHex(8))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return runnerapi.UploadAnswer{}, err
@@ -1482,7 +1621,7 @@ func (b *Builder) Upload(ctx context.Context, c runnerapi.Caller, lease string, 
 			l.TimedOut, l.TimedOutBy = true, "runner"
 		}
 		x.Lease.Deadline = time.Time{} // the gate's time doesn't count
-		x.Interrupted, x.UncountedCuts, x.LastCut = 0, 0, nil
+		x.Interrupted, x.UncountedCuts, x.UndoneTakes, x.LastCut = 0, 0, 0, nil
 		// Conflict and ConflictBase stay until a round commits (toGating):
 		// a round that only asks questions hasn't resolved anything, and
 		// the kept commit is still built on ConflictBase.
@@ -1601,9 +1740,7 @@ func (b *Builder) retried(c runnerapi.Caller, lease string, n int, body runnerap
 		delete(b.l.uploading, key)
 		b.l.mu.Unlock()
 	}()
-	if body.SetDeadline != nil {
-		body.SetDeadline(b.Now().Add(RetryReadMax))
-	}
+	body.R = b.untilIdle(body, b.Now().Add(RetryReadMax))
 	h := sha256.New()
 	if _, err := io.Copy(h, io.LimitReader(body.R, runnerapi.StreamMax+1)); err != nil {
 		return runnerapi.UploadAnswer{}, apiErr(runnerapi.CodeIncomplete, "the body was cut off"), true
@@ -1672,6 +1809,10 @@ func readRefused(rd string) ([]Refusal, error) {
 	return out, nil
 }
 
+// twoProgramsShown is how long /instance shows that two programs used one
+// token.
+const twoProgramsShown = 10 * time.Minute
+
 // Runners is GET /instance's runners[]: from the runners' takes and
 // heartbeats, and the leases held now. Everything but name, auth and
 // blocked is runner says.
@@ -1691,7 +1832,8 @@ func (b *Builder) Runners() []api.RunnerStatus {
 	for id, s := range b.l.runners {
 		x := api.RunnerStatus{Name: s.name, Auth: string(s.auth), Agent: s.info.Agent, Model: s.info.Model,
 			Version: s.info.Version, SeenAt: s.seen.UTC(), Polling: now.Sub(s.polled) < b.Times.TTL,
-			Blocked: s.blocked, Lease: held[id]}
+			Blocked: s.blocked, Lease: held[id],
+			TwoPrograms: !s.swapped.IsZero() && now.Sub(s.swapped) < twoProgramsShown}
 		if s.budget != nil {
 			bb := *s.budget
 			x.Budget = &bb
