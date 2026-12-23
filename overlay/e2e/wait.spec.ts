@@ -116,6 +116,22 @@ test('why it waits is read again by itself, and a half typed text stays', async 
 	await expect(words).toHaveCount(0);
 });
 
+test('an approval and a revert say whose end they wait for, and the line goes by itself', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.clock.install();
+	await page.goto(fake.front + '/_cuttle/#/requests/r-turn');
+	const card = page.locator('article.card'), line = card.getByLabel('Runner', { exact: true });
+	await expect(line).toHaveText('waiting for the checks of r-1 to end. Opening screens in a browser is part of them, which can take some minutes.');
+	await expect(card.getByLabel('Remote')).toHaveCount(0);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	delete fake.details['r-turn'].waiting; // its turn: still approved, and no event says so
+	await page.clock.runFor(21_000);
+	await expect(line).toHaveCount(0);
+	await page.goto(fake.front + '/_cuttle/#/requests/r-revturn');
+	await expect(line).toHaveText('waiting for the runner that works on r-1 to end its round.');
+	await expect(card.getByLabel('Pick up')).toHaveCount(0);
+});
+
 test('the panel on a unit page says whose a request is and what it waits for', async ({ page }) => {
 	await page.goto(fake.unit);
 	await page.getByRole('button', { name: 'Requests', exact: true }).click();

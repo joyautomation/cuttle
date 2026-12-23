@@ -391,6 +391,12 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 	hangs := realUnits()["page"]
 	hangs[page] = "<script>for (;;) {}</script>\n<h1>x</h1>\n"
 	writeUnit(t, filepath.Join(exp, "units/hangs"), hangs)
+	// Its memory is that of the scope, which only CI has: elsewhere it is the machine's.
+	if os.Getenv("CI") != "" {
+		eats := realUnits()["page"]
+		eats[page] = "<script>\n\tconst all = [];\n\tfor (;;) all.push(new Uint8Array(1 << 26).fill(1));\n</script>\n<h1>x</h1>\n"
+		writeUnit(t, filepath.Join(exp, "units/eats"), eats)
+	}
 	drawnUnit(t, examples, filepath.Join(exp, "units/drawn"))
 	units := map[string]map[string]string{}
 	ents, _ := os.ReadDir(filepath.Join(exp, "units"))
@@ -409,11 +415,15 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 		{"param", false, true, []string{otherOpened, `"/[id]" (its address has a variable part`}},
 		{"throws", false, false, []string{"boom", inBrowser}},
 		{"hangs", false, false, []string{renderFailed, "a hang or a crash"}},
+		{"eats", false, false, []string{"used up the memory", "It was tried twice"}},
 		{"lift", false, true, []string{otherOpened, "they reported that they got no WebGL"}},
 		{"drawn", false, true, []string{otherOpened, `"/assets/[id]" (its address has a variable part`}},
 		{"none", false, true, nil},
 	} {
 		t.Run(fmt.Sprintf("%s, revert %v", c.unit, c.revert), func(t *testing.T) {
+			if c.unit == "eats" && os.Getenv("CI") == "" {
+				t.Skip("only in CI: without a real scope this page takes all of the machine's memory")
+			}
 			t.Parallel()
 			g := &Gate{Naut: naut, Scratch: filepath.Join(root, "gate", c.unit+fmt.Sprint(c.revert)), Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true}}
 			g.Browser = &Browser{Runner: &sandbox.Bwrap{Roots: []string{g.Scratch}, Refuse: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true, Browser: shell},

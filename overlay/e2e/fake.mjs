@@ -111,6 +111,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-shared', waits, { title: 'Shared by bob', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: ['pickup'], waiting: { why: 'runner', text: 'waiting for a runner' } });
 	add('r-wordsci', ci, { title: 'Long words', can: ['stop-ci', 'pickup', 'drop'], by: W('by'), picked_by: W('picker'), remote: { ...ci.remote, detail: W('cidetail'), url: 'javascript:alert(1)' } });
 	add('r-wordswait', waits, { title: 'Long words', can: ['pickup', 'drop'], by: W('by'), picked_by: W('picker'), waiting: { why: 'labels', text: 'needs ' + W('label') } });
+	// An approval without a remote and a revert, which wait for Cuttle's turn: no runner takes them.
+	const checks = { why: 'checks', text: 'waiting for the checks of r-1 to end. Opening screens in a browser is part of them, which can take some minutes' };
+	add('r-turn', ci, { can: undefined, remote: undefined, waiting: checks });
+	add('r-revturn', waits, { title: 'Revert: Seal-in rung', revert_of: 'r-applied', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: undefined, waiting: { why: 'round', text: 'waiting for the runner that works on r-1 to end its round' } });
 	const ACTS = {
 		stop: (d, b) => b.phase === 'ci'
 			? Object.assign(d, { state: 'review', can: undefined, decision: undefined, flags: [{ kind: 'ci-failed', severity: 'red', detail: 'stopped by admin while CI ran' }], remote: { phase: 'failed', branch: 'b', detail: 'stopped by admin' } })
