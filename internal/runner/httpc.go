@@ -19,7 +19,8 @@ import (
 
 // sendBuffer is how much of an upload the system may hold on to: what is in
 // there counts as moved, so with megabytes of it the end of an upload over a
-// slow link would look silent. It still fills a fast link.
+// slow link would look silent. It bounds the speed over a long way, to a few
+// MB/s at 100 ms: enough for an upload.
 const sendBuffer = 256 << 10
 
 func newHTTPClient() *http.Client {

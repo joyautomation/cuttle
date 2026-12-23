@@ -404,8 +404,7 @@ func (l *lease) runRound(n int, dir string) error {
 		l.lose(why)
 		return errLost
 	}
-	err = l.retry(ctx, "upload", func() error { return r.Client.Upload(ctx, l.id, n, archive, true) },
-		runnerapi.CodeIncomplete, runnerapi.CodeNoSpace, runnerapi.CodeUploadInProgress)
+	err, refused := l.upload(ctx, n, archive)
 	var a *APIError
 	switch {
 	case err == nil:
@@ -414,15 +413,42 @@ func (l *lease) runRound(n int, dir string) error {
 	case errors.As(err, &a) && (a.RoundEnded || a.Code == runnerapi.CodeAlreadyUploaded || a.Code == runnerapi.CodeStaleRound):
 		r.logf("runner: lease %s round %d: the upload was refused for good: %v", l.id, n, err)
 		return nil
-	case a != nil && a.foreign():
-		return l.refusedOnTheWay(n, archive, a)
+	case refused != nil && (a == refused || errors.Is(err, errDeadline)):
+		return l.refusedOnTheWay(n, archive, refused)
 	default:
 		return err
 	}
 }
 
+// upload sends round n's archive until Cuttle has it or refuses it. What
+// something in between refuses may pass, so that is tried again too, for
+// RefusedFor on end; only a 413 won't change for the same bytes. refused is
+// that refusal, when it was the last answer.
+func (l *lease) upload(ctx context.Context, n int, archive string) (err error, refused *APIError) {
+	var since time.Time // the first refusal of those on end
+	err = l.retry(ctx, "upload", func() error {
+		err := l.r.Client.Upload(ctx, l.id, n, archive, true)
+		var a *APIError
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return err // cut short: it says nothing new
+		case !errors.As(err, &a) || !a.foreign():
+			refused = nil
+			return err
+		case refused == nil:
+			since = time.Now()
+		}
+		refused = a
+		if a.Status == http.StatusRequestEntityTooLarge || time.Since(since) >= l.r.Times.RefusedFor {
+			return a
+		}
+		return &NetError{Err: a}
+	}, runnerapi.CodeIncomplete, runnerapi.CodeNoSpace, runnerapi.CodeUploadInProgress)
+	return err, refused
+}
+
 // refusedOnTheWay ends a round whose upload something between here and
-// Cuttle refuses. Its work is lost, and the next round's would be too, after
+// Cuttle keeps refusing. Its work is lost, and the next round's would be too, after
 // the agent was paid for it: the runner gives the round back and stops.
 func (l *lease) refusedOnTheWay(n int, archive string, a *APIError) error {
 	why := fmt.Sprintf("something between this machine and Cuttle refused the upload (%s), not Cuttle itself", a.Message)

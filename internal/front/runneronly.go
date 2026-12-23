@@ -14,7 +14,8 @@ import (
 // nothing else. No front, login, session, MCP, service API or unit; every other path is 404.
 // Host must be hostport, or the host of origin (https://host[:port], "" for none), which is
 // what a proxy in front of the listener passes on, or localhost with hostport's port, as a
-// runner on this machine may say: a DNS name that merely points here is refused. A request with an Origin header is refused, besides the checks the runner API has.
+// runner on this machine may say: a DNS name that merely points here is refused. A request
+// with an Origin header is refused, besides the checks the runner API has.
 func RunnerOnly(runner http.Handler, hostport, origin string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(runnerapi.Prefix, runner)

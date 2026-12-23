@@ -624,11 +624,107 @@ func TestProxyAnswersTriedAgain(t *testing.T) {
 	}
 }
 
-// Something in between refuses the upload for good: the round is given back
-// as started, once, and the runner stops before it pays for another.
-func TestUploadRefusedOnTheWay(t *testing.T) {
-	for st, want := range map[int]string{413: "refuses uploads of this size", 403: "403 Forbidden"} {
+// refusing puts something in front of h's server that answers the i-th
+// upload with status(i), or passes it on for 0. It counts the uploads.
+func (h *harness) refusing(t *testing.T, status func(i int) int) *atomic.Int32 {
+	t.Helper()
+	oneLease(t, h.srv, map[string]string{"b.st": "b"})
+	h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+		s := runnerapi.StatusWorking
+		if b.Phase == runnerapi.PhaseWaiting {
+			s = runnerapi.StatusEnded
+		}
+		return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: s, Deadline: time.Now().Add(time.Hour)}
+	}
+	puts := &atomic.Int32{}
+	h.through(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			if st := status(int(puts.Add(1))); st != 0 {
+				w.Header().Set("Location", "/sign-in")
+				http.Error(w, "the proxy's own page", st)
+				return
+			}
+		}
+		h.srv.ServeHTTP(w, r)
+	})
+	return puts
+}
+
+// Something in between refuses the upload once, as while a proxy reloads: the
+// round is saved all the same, and the runner goes on.
+func TestUploadRefusedOnce(t *testing.T) {
+	t.Parallel()
+	if d := (Times{}).withDefaults().RefusedFor; d != 2*time.Minute {
+		t.Errorf("refusals are waited out for %v", d)
+	}
+	for _, st := range []int{302, 401, 403, 404, 507} {
 		h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+		puts := h.refusing(t, func(i int) int {
+			if i == 1 {
+				return st
+			}
+			return 0
+		})
+		if err := h.run(t, func() bool { return h.logged("ended") && len(h.srv.takes) > 1 }); err != nil {
+			t.Fatalf("%d: %v", st, err)
+		}
+		if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 || puts.Load() != 2 {
+			t.Errorf("%d: %d uploads of %d, releases %+v", st, len(h.srv.uploads), puts.Load(), h.srv.releases)
+		}
+	}
+}
+
+// Only refusals on end count toward giving up: a link that fails in between
+// says that things are changing.
+func TestUploadRefusedNowAndThen(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+	h.runner.Times.RefusedFor = 30 * time.Millisecond
+	h.runner.Times.BackoffLo, h.runner.Times.BackoffHi = 40*time.Millisecond, 40*time.Millisecond
+	h.refusing(t, func(i int) int {
+		switch {
+		case i > 6:
+			return 0
+		case i%2 == 1:
+			return 403
+		}
+		return 502
+	})
+	if err := h.run(t, func() bool { return h.logged("ended") }); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 {
+		t.Errorf("%d uploads, releases %+v", len(h.srv.uploads), h.srv.releases)
+	}
+}
+
+// The deadline comes before the refusals have lasted long enough: the round is
+// given back for what refused it, and the runner stops.
+func TestUploadRefusedUntilTheDeadline(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+	puts := h.refusing(t, func(int) int { return 403 })
+	end := time.Now().Add(1500 * time.Millisecond)
+	h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+		return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: runnerapi.StatusWorking, Deadline: end}
+	}
+	var stop *ErrStopTaking
+	if err := h.run(t, func() bool { return false }); !errors.As(err, &stop) || !strings.Contains(stop.Why, "403 Forbidden") {
+		t.Fatalf("got %v", err)
+	}
+	if len(h.srv.releases) != 1 || !h.srv.releases[0].Started || puts.Load() < 2 || len(h.srv.takes) != 1 {
+		t.Errorf("releases %+v, %d uploads, %d takes", h.srv.releases, puts.Load(), len(h.srv.takes))
+	}
+}
+
+// Something in between refuses the upload for good: the round is given back
+// as started, once, and the runner stops before it pays for another. A 413
+// is for good at once.
+func TestUploadRefusedOnTheWay(t *testing.T) {
+	for st, want := range map[int]string{413: "refuses uploads of this size", 302: "302 Found", 401: "401 Unauthorized",
+		403: "403 Forbidden", 404: "404 Not Found", 507: "507 Insufficient Storage"} {
+		h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+		h.runner.Times.RefusedFor = 100 * time.Millisecond
 		oneLease(t, h.srv, map[string]string{"b.st": "b"})
 		var puts atomic.Int32
 		h.through(t, func(w http.ResponseWriter, r *http.Request) {
@@ -647,7 +743,7 @@ func TestUploadRefusedOnTheWay(t *testing.T) {
 		if len(h.srv.releases) != 1 || !h.srv.releases[0].Started || !strings.Contains(h.srv.releases[0].Reason, want) {
 			t.Errorf("%d: releases %+v", st, h.srv.releases)
 		}
-		if puts.Load() != 1 || len(h.srv.takes) != 1 {
+		if (puts.Load() == 1) != (st == 413) || len(h.srv.takes) != 1 {
 			t.Errorf("%d: %d uploads, %d takes", st, puts.Load(), len(h.srv.takes))
 		}
 	}

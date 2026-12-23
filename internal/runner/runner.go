@@ -27,6 +27,7 @@ type Times struct {
 	BackoffLo   time.Duration // first retry after a network error; default runnerapi.RetryMin
 	BackoffHi   time.Duration // the longest wait between retries; default runnerapi.RetryMax
 	EventsEvery time.Duration // how often events are sent; default 1 s
+	RefusedFor  time.Duration // how long an upload that a proxy refuses is tried again; default refusedFor
 	WaitS       int           // the take's long poll; default runnerapi.WaitDefault
 }
 
@@ -40,11 +41,18 @@ func (t Times) withDefaults() Times {
 	if t.EventsEvery == 0 {
 		t.EventsEvery = time.Second
 	}
+	if t.RefusedFor == 0 {
+		t.RefusedFor = refusedFor
+	}
 	if t.WaitS == 0 {
 		t.WaitS = runnerapi.WaitDefault
 	}
 	return t
 }
+
+// refusedFor outlasts a proxy that reloads or a sign-in page in front. The
+// round is paid for, and sending it again costs nothing.
+const refusedFor = 2 * time.Minute
 
 // Runner is one runner process.
 type Runner struct {
