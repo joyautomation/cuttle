@@ -450,6 +450,9 @@ func apportLog(n int) ([]string, int) {
 func TestCoreDumpHandler(t *testing.T) {
 	pat, _ := os.ReadFile("/proc/sys/kernel/core_pattern")
 	if !strings.HasPrefix(string(pat), "|/usr/share/apport/apport ") {
+		if os.Getenv("CUTTLE_REQUIRE_APPORT") != "" {
+			t.Fatalf("this job must run this test, not skip it: core_pattern doesn't pipe to apport: %q", pat)
+		}
 		t.Skipf("core_pattern doesn't pipe to apport: %q", pat)
 	}
 	b := newTB(t)
@@ -651,6 +654,9 @@ func cliPID(marker string) int {
 func TestRealCLICrash(t *testing.T) {
 	cli, err := exec.LookPath("claude")
 	if err != nil {
+		if os.Getenv("CUTTLE_REQUIRE_CLAUDE") != "" {
+			t.Fatal("this job must run this test, not skip it: no claude CLI")
+		}
 		t.Skip("no claude CLI")
 	}
 	cli, _ = filepath.EvalSymlinks(cli)

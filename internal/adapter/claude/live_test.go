@@ -188,15 +188,15 @@ type live struct {
 // runLive runs the installed claude CLI in the real agent sandbox against
 // a stub upstream behind the real model proxy: no tokens. It checks the
 // flags, the env and the stream parsing on the real CLI. It skips
-// where claude or bwrap is missing (CI has no claude).
+// where claude or bwrap is missing, and fails there in the job that must run it.
 func runLive(t *testing.T, st *stub, budget float64, plant ...map[string]string) *live {
 	t.Helper()
 	cli, err := exec.LookPath("claude")
 	if err != nil {
-		t.Skip("no claude CLI")
+		missing(t, "no claude CLI")
 	}
 	if exec.Command("bwrap", "--version").Run() != nil {
-		t.Skip("no bwrap")
+		missing(t, "no bwrap")
 	}
 	t.Setenv("ANTHROPIC_API_KEY", testKey) // on the host only
 	up := httptest.NewTLSServer(st)
@@ -527,10 +527,20 @@ func TestLiveCLIWritesOnlyInTheTree(t *testing.T) {
 	}
 }
 
+// missing skips a test of the real CLI, and fails it where the job says that
+// it has what the test needs (CUTTLE_REQUIRE_CLAUDE).
+func missing(t *testing.T, what string) {
+	t.Helper()
+	if os.Getenv("CUTTLE_REQUIRE_CLAUDE") != "" {
+		t.Fatal("this job must run this test, not skip it: " + what)
+	}
+	t.Skip(what)
+}
+
 // needNaut skips a test whose refusals would look the same without naut.
 func needNaut(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("naut"); err != nil {
-		t.Skip("no naut")
+		missing(t, "no naut")
 	}
 }

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# The tests that need the claude CLI or apport, on GitHub's runner only: it
+# shuts the runner's way to the model's API and changes its core_pattern.
+# Every one of them must pass: a skip fails the job.
+set -euo pipefail
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "walls.sh changes the machine: GitHub's runner only" >&2; exit 2; }
+command -v claude >/dev/null && command -v naut >/dev/null || { echo "claude and naut must be on PATH" >&2; exit 1; }
+log=$RUNNER_TEMP/walls.log
+die() { echo "walls: $*" >&2; exit 1; }
+
+# No secret is here, and the tests answer for the API themselves. So that none
+# of them can reach the real one anyway, its addresses are refused and its name
+# leads to this machine.
+ips=$(getent ahosts api.anthropic.com | awk '{print $1}' | sort -u)
+[ -n "$ips" ] || die "api.anthropic.com has no address to shut"
+for ip in $ips 160.79.104.0/23 2607:6bc0::/48; do
+  case $ip in *:*) t=ip6tables ;; *) t=iptables ;; esac
+  sudo "$t" -I OUTPUT -d "$ip" -j REJECT
+done
+printf '127.0.0.1 api.anthropic.com\n::1 api.anthropic.com\n' | sudo tee -a /etc/hosts >/dev/null
+# Without -f, any answer at all is curl's success.
+! curl -sS -o /dev/null --max-time 10 https://api.anthropic.com || die "api.anthropic.com still answers by name"
+for ip in $ips; do
+  ! curl -sS -o /dev/null --max-time 10 --resolve "api.anthropic.com:443:$ip" https://api.anthropic.com || die "api.anthropic.com still answers at $ip"
+done
+
+# passed <test>...: nothing was skipped, and each of these passed.
+passed() {
+  ! grep -E -- '--- SKIP: ' "$log" || die "a test was skipped"
+  local t
+  for t; do
+    grep -qE -- "--- PASS: $t " "$log" || die "$t didn't pass here"
+  done
+}
+
+CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^(TestLiveCLI.*|TestRealCLICrash)$' \
+  ./internal/adapter/claude ./internal/sandbox 2>&1 | tee "$log"
+passed TestLiveCLI TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
+  TestLiveCLITreeConfigIgnored TestLiveCLIWritesOnlyInTheTree TestRealCLICrash
+
+# Core dumps go to apport, as on a plain Ubuntu, for this one test.
+old=$(cat /proc/sys/kernel/core_pattern)
+restore() { sudo sysctl -qw "kernel.core_pattern=$old"; }
+trap restore EXIT
+sudo touch /var/log/apport.log
+sudo chmod 0644 /var/log/apport.log
+sudo sysctl -w 'kernel.core_pattern=|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E'
+CUTTLE_REQUIRE_APPORT=1 go test -race -v -count=1 -timeout 10m -run '^TestCoreDumpHandler$' ./internal/sandbox 2>&1 | tee "$log"
+passed TestCoreDumpHandler
+# The test reads apport's log: with apport never called it would prove little.
+grep -q 'called for' /var/log/apport.log || { cat /var/log/apport.log; die "apport was never called"; }
+restore
+trap - EXIT
+[ "$(cat /proc/sys/kernel/core_pattern)" = "$old" ] || die "core_pattern wasn't put back"

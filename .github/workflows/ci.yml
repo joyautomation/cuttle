@@ -71,6 +71,30 @@ jobs:
           set -o pipefail
           go test -race -v -timeout 25m -run "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
+  # The tests that need the claude CLI or apport. No secret: a stand-in answers
+  # for the model's API, and walls.sh shuts the way to the real one.
+  walls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap apport
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: bash .github/test-machine.sh
+      - run: mkdir "$RUNNER_TEMP/bin" && cp "$CUTTLE_TEST_NAUT" "$RUNNER_TEMP/bin/naut" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The claude CLI, by the line of the README that installs it for the readme job.
+      - shell: bash
+        run: |
+          v=$(sed -nE 's#^curl -fsSL https://claude\.ai/install\.sh \| bash -s ([0-9.]+)$#\1#p' README.md)
+          test -n "$v"
+          curl -fsSL https://claude.ai/install.sh | bash -s "$v"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: bash .github/walls.sh
   # A customer's Ubuntu 24.04: its limit on user namespaces stays ON here (the
   # go job turns it off). Without the setup Cuttle says what to do; after it
   # the gate runs a unit and the escape tests pass.
