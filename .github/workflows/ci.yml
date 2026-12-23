@@ -57,7 +57,8 @@ jobs:
       - run: |
           go run ./cmd/cuttle gate-browser install
           echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
-      - run: go test -race -run "$CHROME_TESTS" ./...
+      # internal/gate alone needs more than half of the 10 minutes that go gives a package.
+      - run: go test -race -timeout 20m -run "$CHROME_TESTS" ./...
   # A customer's Ubuntu 24.04: its limit on user namespaces stays ON here (the
   # go job turns it off). Without the setup Cuttle says what to do; after it
   # the gate runs a unit and the escape tests pass.

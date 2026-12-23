@@ -2,6 +2,7 @@ package gate
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -9,11 +10,40 @@ import (
 	"syscall"
 )
 
+// unitPages lists the pages of the unit's screens by the names that naut gives
+// them, of naut's own app too when that is what it built. Which app that was, naut
+// says itself: the gate could read the manifest another way than naut does. built
+// is all that naut hmi build printed. No page of the unit's has run then, so it can
+// be believed. hidden is as in ownPages: naut's own app has none.
+func unitPages(udir, built string) (pages, hidden []string, err error) {
+	src, _, _, ok := builtLine(built)
+	if !ok {
+		return nil, nil, errors.New("the gate can't tell which screens naut built for the unit")
+	}
+	if src == mimicPages || src == plantPages {
+		if pages, ok = builtPages(built); !ok {
+			return nil, nil, errors.New("the gate can't tell which pages naut made for the unit")
+		}
+		return pages, nil, nil
+	}
+	app, ok := strings.CutSuffix(src, "/")
+	if !ok || !fs.ValidPath(app) || !isApp(udir, app) {
+		return nil, nil, fmt.Errorf("naut built screens from %s, and the gate finds no app there", name(src))
+	}
+	return ownPages(udir, app)
+}
+
+// What naut says that it built when it is an app of its own. One of the unit's is a
+// folder, with a slash at the end.
+const (
+	mimicPages = "the project's mimics"
+	plantPages = "the plant model's pages"
+)
+
 // ownPages lists the pages of the unit's own app by the names that naut gives
 // them, and which of them no browser opens, because a file answers at their
 // address. naut tells that by what the file says of itself, and the file is the
-// unit's own: it can say that it is the page. app is the app's folder in the
-// unit, as appDir has it.
+// unit's own: it can say that it is the page. app is the app's folder in the unit.
 func ownPages(udir, app string) (pages, hidden []string, err error) {
 	unit, err := os.OpenRoot(udir)
 	if err != nil {

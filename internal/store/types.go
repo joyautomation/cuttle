@@ -296,6 +296,7 @@ const (
 	StepCheck       GateStepName = "check"        // naut check
 	StepTest        GateStepName = "test"         // naut test
 	StepHMIBuild    GateStepName = "hmi-build"    // naut hmi build
+	StepScreens     GateStepName = "screens"      // the screens, opened in a browser
 	StepCuttleCheck GateStepName = "cuttle-check" // the system rules; Unit is ""
 )
 

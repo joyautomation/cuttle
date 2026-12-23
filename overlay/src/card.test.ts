@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { canApprove, diffLines, gateByReq, remoteText, runnerText, safeHref, sortFlags } from './card';
-import { screensNotChecked } from './card';
+import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -37,7 +37,7 @@ describe('gateByReq', () => {
 		const rows = gateByReq(fx('detail_review').rounds.at(-1)!.gate);
 		expect(rows.map((r) => r.req)).toEqual(['REQ-003', 'REQ-014', '']);
 		expect(rows[0].diagnostics[0].id).toBe('hmi/wide-on-phone');
-		expect(rows[1].results).toEqual([{ unit: 'lift-station', step: 'test', ok: true }]);
+		expect(rows[1].results).toEqual([{ unit: 'lift-station', step: 'test', ok: true, text: 'test: passed' }]);
 	});
 });
 
@@ -50,14 +50,48 @@ describe('screens nobody looked at', () => {
 		return r;
 	};
 	it('are named for the person who approves', () => {
-		expect(screensNotChecked(seen(true))).toEqual([{ unit: 'booster', message }]);
-		expect(screensNotChecked(fx('detail_review').rounds.at(-1))).toEqual([]);
-		expect(screensNotChecked(undefined)).toEqual([]);
+		expect(screenNotices(seen(true))).toEqual([{ unit: 'booster', message }]);
+		expect(screenNotices(fx('detail_review').rounds.at(-1))).toEqual([]);
+		expect(screenNotices(undefined)).toEqual([]);
 	});
 	it('take the tick from their check, and only from that', () => {
 		const all = gateByReq(seen(true).gate).flatMap((r) => r.results);
-		expect(all.filter((x) => x.blind)).toEqual([{ unit: 'booster', step: 'check', ok: true, blind: true }]);
+		expect(all.filter((x) => x.blind)).toEqual([{ unit: 'booster', step: 'check', ok: true, blind: true, text: 'check, but not the screens' }]);
 		expect(gateByReq(seen(false).gate).flatMap((r) => r.results).filter((x) => x.blind)).toEqual([]);
+	});
+});
+
+describe('the step that opens screens', () => {
+	const note = (message: string) => ({ severity: 'warning' as const, id: 'cuttle/screens-not-checked', message });
+	const opened = { severity: 'info' as const, id: 'cuttle/screens-opened', message: 'All screens were opened.' };
+	const off = { severity: 'warning' as const, id: 'cuttle/rule-off', message: 'These screens asked for another address.' };
+	const step = (name: string, ok: boolean, ...diagnostics: { severity: 'warning' | 'info'; id: string; message: string }[]) => {
+		const { text, blind } = gateByReq([{ unit: 'lift', step: name, ok, req_ids: [], diagnostics }])[0].results[0];
+		return [text, !!blind];
+	};
+	it('never says that a screen was checked or passed', () => {
+		expect(step('screens', true, opened)).toEqual(['screens: opened in a browser', false]);
+		expect(step('screens', true, note('a'), opened)).toEqual(['screens: only some opened', true]);
+		expect(step('screens', true, note('a'))).toEqual(['screens: NOT opened', true]);
+		expect(step('screens', true)).toEqual(['screens: NOT opened', true]);
+		expect(step('screens', true, { severity: 'info', id: 'cuttle/truncated', message: '3 more findings not shown' })).toEqual(['screens: NOT opened', true]);
+		expect(step('screens', true, opened, off)).toEqual(['screens: opened in a browser', false]);
+		expect(step('screens', false, opened)).toEqual(['screens: FAILED', false]);
+	});
+	it('names its unit on every line, since a card has many', () => {
+		const about = (name: string) => gateByReq([{ unit: 'lift', step: name, ok: true, req_ids: [], diagnostics: [opened] }])[0].diagnostics[0].about;
+		expect(about('screens')).toBe('lift');
+		expect(about('check')).toBeUndefined();
+	});
+	it('stands beside the build', () => {
+		expect(step('hmi-build', true)).toEqual(['screens build: passed', false]);
+		expect(step('hmi-build', false)).toEqual(['screens build: FAILED', false]);
+		expect(step('check', true)).toEqual(['check: passed', false]);
+	});
+	it('names every notice for the person who approves', () => {
+		const r = fx('detail_review').rounds.at(-1)!;
+		r.gate.push({ unit: 'lift', step: 'screens', ok: true, req_ids: [], diagnostics: [note('a'), note('b'), opened, off] });
+		expect(screenNotices(r)).toEqual([{ unit: 'lift', message: 'a' }, { unit: 'lift', message: 'b' }, { unit: 'lift', message: off.message }]);
 	});
 });
 

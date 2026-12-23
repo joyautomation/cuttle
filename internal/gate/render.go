@@ -25,6 +25,10 @@ import (
 // (overlay/src/card.ts).
 const ScreensNotChecked = "cuttle/screens-not-checked"
 
+// ScreensOpened is the ID of the line that says that screens were opened. The
+// review card looks for that too.
+const ScreensOpened = "cuttle/screens-opened"
+
 const screensFailed = "cuttle/screens"
 
 // skipped is one screen naut check did not open.

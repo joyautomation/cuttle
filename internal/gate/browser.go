@@ -42,6 +42,11 @@ func (g *Gate) render(ctx context.Context, unit, dir string, wrap func(...string
 	if g.Browser == nil || g.Browser.Runner == nil || g.Browser.MayRender == nil {
 		return nil, nil, errors.New("gate: there is no browser")
 	}
+	ctx, release, err := g.Browser.turn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
 	if err := g.Browser.MayRender(); err != nil {
 		return nil, nil, NotNow(err)
 	}

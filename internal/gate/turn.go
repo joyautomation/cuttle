@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/sandbox"
@@ -46,41 +47,53 @@ func (b *Browser) now() time.Time {
 	return time.Now()
 }
 
+// held is one turn with a browser, and stands in the context of whoever has it.
+type held struct {
+	b    *Browser
+	done atomic.Bool
+}
+
+type heldKey struct{}
+
 // turn waits until no one else uses the browser: a render may take as much
-// memory as the check before it said is free. release may be called twice.
-func (b *Browser) turn(ctx context.Context) (release func(), err error) {
+// memory as the check before it said is free. What needs the browser calls it, all
+// the way down: mine is a context that has the turn, and with one there is nothing
+// to wait for or to give back. release may be called twice.
+func (b *Browser) turn(ctx context.Context) (mine context.Context, release func(), err error) {
 	b.once.Do(func() { b.busy = make(chan struct{}, 1) })
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if h, _ := ctx.Value(heldKey{}).(*held); h != nil && h.b == b && !h.done.Load() {
+		return ctx, func() {}, nil
 	}
 	select {
 	case b.busy <- struct{}{}:
-		done := false
-		return func() {
-			if !done {
-				done = true
+		h := &held{b: b}
+		return context.WithValue(ctx, heldKey{}, h), func() {
+			if h.done.CompareAndSwap(false, true) {
 				<-b.busy
 			}
 		}, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 }
 
 // LookNow looks at the browser whatever is known of it, for serve's start.
 func (b *Browser) LookNow(ctx context.Context) error {
-	release, err := b.turn(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
 	return b.look(ctx)
 }
 
 // look asks Look and keeps the answer, unless the look was cut short or
-// something else than the browser was in the way. The caller has the turn.
+// something else than the browser was in the way.
 func (b *Browser) look(ctx context.Context) error {
-	err := b.Look(ctx)
+	ctx, release, err := b.turn(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = b.Look(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -107,14 +120,14 @@ func (b *Browser) ready(ctx context.Context) error {
 }
 
 // withBrowser waits for the browser, sees to it that it was looked at, and runs
-// do. why says that there can be no render now: then do didn't run, and the unit
-// isn't at fault. err is do's, or ctx's.
-func (g *Gate) withBrowser(ctx context.Context, do func() error) (why, err error) {
+// do, whose context has the browser. why says that there can be no render now: then
+// do didn't run, and the unit isn't at fault. err is do's, or ctx's.
+func (g *Gate) withBrowser(ctx context.Context, do func(context.Context) error) (why, err error) {
 	b := g.Browser
 	if b == nil || b.Runner == nil || b.MayRender == nil || b.Look == nil {
 		return errors.New("the gate has no browser"), nil
 	}
-	release, err := b.turn(ctx)
+	ctx, release, err := b.turn(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +139,7 @@ func (g *Gate) withBrowser(ctx context.Context, do func() error) (why, err error
 	if why != nil {
 		return why, nil
 	}
-	return nil, do()
+	return nil, do(ctx)
 }
 
 // renderTime is what the browser has worked for one request. Waiting for it, and
@@ -138,12 +151,44 @@ type renderTime struct{ used time.Duration }
 // and the gate's own page, isn't refused later: without them there is no verdict.
 func (t *renderTime) enough(one time.Duration) bool { return t.used+one <= requestTime }
 
-// renderUnit opens the screens of the unit in dir and says how that ended. why
-// is a fault of the machine: there is nothing to judge. The caller has the
-// browser (withBrowser).
-func (g *Gate) renderUnit(ctx context.Context, unit, dir string, t *renderTime) (r renderRun, why, err error) {
+// ownWord opens the gate's own page in a run of its own, for a verdict that asks
+// for it: "done" when it opens as it must in a browser with all its walls, else what
+// was wrong. It is the look that serve starts with, and its answer is kept: after a
+// bad one no other unit is opened in this browser. Like every look it doesn't count as the request's time.
+func (g *Gate) ownWord(ctx context.Context) (string, error) {
+	err := g.Browser.look(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
+		return "not done: " + err.Error(), nil
+	}
+	return "done", nil
+}
+
+// renderUnit opens the screens of the unit in the copy and says how that ended.
+// why is a fault of the machine: there is nothing to judge. The browser is looked
+// at again after one, or every unit after this one would meet it too. Whoever has
+// the browser for several units is asked before each: what became known since, by
+// ownWord too, counts for the next one.
+func (g *Gate) renderUnit(ctx context.Context, unit string, c unitCopy, t *renderTime) (r renderRun, why, err error) {
+	if g.Browser == nil || g.Browser.MayRender == nil || g.Browser.Look == nil || c.dir == "" {
+		return r, errors.New("gate: a render without a browser or a copy"), nil
+	}
+	ctx, release, err := g.Browser.turn(ctx)
+	if err != nil {
+		return r, nil, err
+	}
+	defer release()
+	why = g.Browser.ready(ctx)
+	if ctx.Err() != nil {
+		return r, nil, ctx.Err()
+	}
+	if why != nil {
+		return r, why, nil
+	}
 	from := g.Browser.now()
-	o, bad, err := g.render(ctx, unit, dir, nil)
+	o, bad, err := g.render(ctx, unit, c.dir, nil)
 	t.used += max(0, g.Browser.now().Sub(from))
 	switch {
 	case ctx.Err() != nil:
@@ -153,6 +198,9 @@ func (g *Gate) renderUnit(ctx context.Context, unit, dir string, t *renderTime) 
 	case errors.Is(err, sandbox.ErrScopeKilled): // by whom, nobody can say: it gave no answer
 		return renderRun{end: endAnswer, code: 137}, nil, nil
 	case err != nil:
+		if !IsNotNow(err) {
+			g.Browser.looked = time.Time{}
+		}
 		return r, err, nil
 	case bad != nil && bad.Diagnostics[0].ID == timeoutID:
 		return renderRun{end: endTime}, nil, nil

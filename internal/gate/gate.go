@@ -295,7 +295,7 @@ func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepN
 	if err != nil {
 		return nil, nil, err
 	}
-	defer os.RemoveAll(scratch)
+	defer removeAll(scratch)
 
 	return g.finish(ctx, g.Runner, sandbox.Spec{
 		Profile:   sandbox.Gate,

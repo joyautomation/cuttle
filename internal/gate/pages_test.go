@@ -90,6 +90,66 @@ func TestOwnPages(t *testing.T) {
 	}
 }
 
+func TestUnitPages(t *testing.T) {
+	unit := func(manifest string, files map[string]string, pages ...string) string {
+		dir := t.TempDir()
+		all := map[string]string{"nautilus.yaml": realManifest + manifest}
+		for f, body := range files {
+			all[f] = body
+		}
+		writeUnit(t, dir, all, pages...)
+		return dir
+	}
+	const line = "warning: x\nbuilt the project's mimics: 3 pages (/ /log /assets/[id]), 0 errors, 1 warning, 4 Svelte files compiled, in 1s\n"
+	mimic := map[string]string{"pump.mimic.json": "{}"}
+	for _, c := range []struct {
+		what, dir, built string
+		want             []string // nil: an error
+	}{
+		{"an app of its own", unit("server: { hmi: hmi }\n", nil, "/a", "/b"), "built hmi/: 2 pages (/a /b), 0 errors\n", []string{"/a", "/b"}},
+		{"its finished files", unit("server: { hmi: hmi/build }\n", nil, "/a"), "built hmi/: 1 page (/a), 0 errors\n", []string{"/a"}},
+		{"naut's own app", unit("", mimic), line, []string{"/", "/log", "/assets/[id]"}},
+		{"from the plant model", unit("", nil), strings.Replace(line, "the project's mimics", "the plant model's pages", 1), []string{"/", "/log", "/assets/[id]"}},
+		{"beside a folder that isn't an app", unit("", map[string]string{"pump.mimic.json": "{}", "src/x": "", "hmi/x": ""}), line, []string{"/", "/log", "/assets/[id]"}},
+		{"no line", unit("", mimic), "", nil},
+		{"fewer names than pages", unit("", mimic), strings.Replace(line, "3 pages", "4 pages", 1), nil},
+		{"more names", unit("", mimic), strings.Replace(line, "3 pages", "2 pages", 1), nil},
+		{"an empty name", unit("", mimic), strings.Replace(line, "/ /log", "/ ", 1), nil},
+		{"no end", unit("", mimic), strings.Replace(line, "), ", ") ", 1), nil},
+		{"cut off in the names", unit("", mimic), "built the project's mimics: 1 page (/", nil},
+		{"the mark twice", unit("", mimic), line + line, nil},
+		{"a number for the folder", unit("server: { hmi: 123 }\n", map[string]string{"123/src/routes/x.html/+page.svelte": "x", "123/static/x.html": "x"}), "built 123/: 1 page (/x.html), 0 errors\n", []string{"/x.html"}},
+		{"a folder hmi that naut doesn't build", unit("", mimic, "/unused"), line, []string{"/", "/log", "/assets/[id]"}},
+		{"an app that isn't there", unit("server: { hmi: 0x7b }\n", mimic, "/a"), "built 123/: 1 page (/), 0 errors\n", nil},
+		{"an app outside the unit", unit("", mimic, "/a"), "built ../hmi/: 1 page (/), 0 errors\n", nil},
+		{"a folder called like naut's own", unit("", map[string]string{"the project's mimics/src/routes/a/+page.svelte": "x"}), "built the project's mimics/: 1 page (/b), 0 errors\n", []string{"/a"}},
+		{"an app without its slash", unit("", mimic, "/a"), "built hmi: 1 page (/a), 0 errors\n", nil},
+		{"words that naut doesn't use", unit("", mimic), strings.Replace(line, "the project's mimics", "something", 1), nil},
+	} {
+		if got, hidden, err := unitPages(c.dir, c.built); !slices.Equal(got, c.want) && c.want != nil || (err != nil) != (c.want == nil) {
+			t.Errorf("%s: %q, %v", c.what, got, err)
+		} else if strings.HasPrefix(c.what, "an app ") && err != nil && !strings.Contains(err.Error(), "the gate finds no app there") {
+			t.Errorf("%s: %v", c.what, err)
+		} else if want := []string{"/x.html"}; slices.Equal(got, want) && !slices.Equal(hidden, want) {
+			t.Errorf("%s: a file answers for a page, and hidden is %q", c.what, hidden)
+		}
+	}
+}
+
+// The words by which the gate knows naut's own app are the pinned naut's.
+func TestRealNautNamesItsOwnApp(t *testing.T) {
+	_, examples := realNaut(t)
+	b, err := os.ReadFile(filepath.Join(examples, "../cmd/naut/hmi.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{`return proj.HMIApp + "/"`, fmt.Sprintf("return %q", mimicPages), fmt.Sprintf("return %q", plantPages)} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("naut has no %s", w)
+		}
+	}
+}
+
 // renderReal opens a unit's screens with the real naut and browser.
 func renderReal(t *testing.T) func(t *testing.T, name string, files map[string]string, pages ...string) (*checkOut, verdict) {
 	naut, _ := realNaut(t)

@@ -43,14 +43,14 @@ type renderRun struct {
 	// budget is how long naut may take for all pages together.
 	budget time.Duration
 	// asked says that the gate's own page was opened since, in a run of its
-	// own, and own is naut's word on it, "" when that run gave none: never
+	// own, and own is what ownWord said: "done", or what was wrong. Never
 	// something from this unit's run. The verdict asks for it with askOwn.
 	asked bool
 	own   string
 	// before are the screens that the check without a browser left out.
 	before []skipped
 	// pages are all pages of the unit's own app, and hidden those that no browser
-	// opens, whatever naut says of them: both from ownPages.
+	// opens, whatever naut says of them: both from unitPages.
 	pages, hidden []string
 	// changed are the pages that the request changes.
 	changed map[string]bool
@@ -75,14 +75,23 @@ type verdict struct {
 }
 
 const (
-	allOpened   = "All screens were opened in a browser without 3D, and none threw an error"
-	otherOpened = "The other screens were opened in a browser without 3D, and none threw an error"
+	allOpened   = "All screens were opened in a browser without 3D, and naut saw no error"
+	otherOpened = "The other screens were opened in a browser without 3D, and naut saw no error"
+
+	// after either: a render can be fooled by the pages that it opens
+	notProof = ". This does not show that a screen is right."
+
+	notEither = "NOT checked either: "
+
+	// before what naut found, since a page can put its own words in that
+	inBrowser = "in the browser run, by naut or a page: "
 
 	noWebGL = "The gate's browser has no WebGL. A 3D page must use naut's 3D kit, or show something else without WebGL"
 
 	maxFindings  = 20      // of a render's, on the card and for the agent alike
 	maxFinding   = 300     // characters
-	maxLeftOut   = 1000    // pages in a notice
+	maxLeftOut   = 1000    // pages that can be left out
+	maxLines     = 3       // messages for one list of names: about 100 of common length
 	maxPages     = 100_000 // that a unit can have: far more than any does, and far too few for a sum to overflow
 	slowPage     = 15 * time.Second
 	webGLText    = "Error creating WebGL context" // three.js says so, which naut packs
@@ -297,7 +306,7 @@ func quiet(silent []silenced, has map[string]bool, no3D map[string]int) (out []s
 			asked = append(asked, name(s.Page))
 		}
 	}
-	return notices(ruleOff, lines("These screens asked for another address, which naut refused. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: ", asked)), ""
+	return notices(ruleOff, lines("These screens asked for another address, which naut refused. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: ", "These screens did so too: ", asked)), ""
 }
 
 // leftOutWhy names a screen that naut left out, and why.
@@ -315,8 +324,6 @@ func (r renderRun) noBrowser(known []string) verdict {
 	switch {
 	case !r.asked:
 		return verdict{is: askOwn}
-	case r.own == "no-browser":
-		return noneOpened("the gate has no browser that can open them", known)
 	case r.own != "done":
 		return noneOpened(fmt.Sprintf("no browser opened them, and none opens the gate's own page either, which gave %q. The fault is most likely in this machine or its browser, not in the unit", cut(r.own)), known)
 	case !r.repeat:
@@ -349,9 +356,27 @@ func (r renderRun) noWord(how, why string) verdict {
 func noneOpened(why string, known []string) verdict {
 	msg := []string{unseen([]string{why}, nil)}
 	if len(known) > 0 {
-		msg = lines(msg[0]+" These were NOT checked either: ", known)
+		msg = lines(msg[0]+" These were NOT checked either: ", notEither, known)
 	}
 	return verdict{is: renderPasses, diags: notices(ScreensNotChecked, msg)}
+}
+
+// step is the verdict as a step of the gate, for the card and the agent. Only a
+// pass is one: a verdict that asks for more must not get here.
+func (v verdict) step(unit string) store.GateStep {
+	s := store.GateStep{Unit: unit, Step: store.StepScreens, OK: v.is == renderPasses, ReqIDs: []string{}, Diagnostics: slices.Clone(v.diags)}
+	if s.OK && v.opened != "" {
+		n := 0 // after the notice, which says which screens it isn't about
+		for n < len(s.Diagnostics) && s.Diagnostics[n].ID == ScreensNotChecked {
+			n++
+		}
+		s.Diagnostics = slices.Insert(s.Diagnostics, n, store.Diagnostic{Severity: store.SevInfo, ID: ScreensOpened, Message: v.opened + notProof})
+	}
+	if s.OK && len(s.Diagnostics) == 0 || !s.OK && !hasErrorDiag(s.Diagnostics) {
+		s.OK = false
+		s.Diagnostics = append(s.Diagnostics, fails("the gate has no verdict on the screens, which is a fault in Cuttle").diags...)
+	}
+	return s
 }
 
 func fails(why string) verdict {
@@ -367,7 +392,7 @@ func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
 		for _, p := range late {
 			q = append(q, name(p))
 		}
-		out = lines(fmt.Sprintf("%s NOT opened, the time ran out. The unit's own order of its pages decides which: ", count(n, "screen was", "screens were")), q)
+		out = lines(fmt.Sprintf("%s NOT opened, the time ran out. The unit's own order of its pages decides which: ", count(n, "screen was", "screens were")), notEither, q)
 	}
 	var threeD []string
 	for p, others := range no3D {
@@ -378,8 +403,8 @@ func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
 		threeD = append(threeD, s)
 	}
 	slices.Sort(threeD)
-	out = append(out, lines("These screens were NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: ", threeD)...)
-	return append(out, lines("These screens were NOT checked: ", known)...)
+	out = append(out, lines("These screens were NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: ", notEither, threeD)...)
+	return append(out, lines("These screens were NOT checked: ", notEither, known)...)
 }
 
 func notices(id string, msgs []string) (out []store.Diagnostic) {
@@ -403,18 +428,24 @@ func count(n int, one, more string) string {
 	return fmt.Sprintf("%d %s", n, more)
 }
 
-// lines puts all items into as many messages as they need, each with room for
-// what a message may hold. None without items.
-func lines(first string, items []string) (out []string) {
+// lines puts the items into as many messages as they need, at most maxLines, and
+// says how many more there are. next begins every message but the first. None
+// without items.
+func lines(first, next string, items []string) (out []string) {
 	head := first
 	for len(items) > 0 {
-		n, room := 1, maxMessage-len([]rune(head))-len([]rune(items[0]))-1
+		const more = len("; and 1000 more.")
+		n, room := 1, maxMessage-len([]rune(head))-len([]rune(items[0]))-more
 		for n < len(items) && len([]rune(items[n]))+2 <= room {
 			room -= len([]rune(items[n])) + 2
 			n++
 		}
-		out = append(out, head+strings.Join(items[:n], "; ")+".")
-		items, head = items[n:], "NOT checked either: "
+		msg := head + strings.Join(items[:n], "; ")
+		items, head = items[n:], next
+		if len(out) == maxLines-1 && len(items) > 0 {
+			return append(out, fmt.Sprintf("%s; and %d more.", msg, len(items)))
+		}
+		out = append(out, msg+".")
 	}
 	return out
 }
@@ -422,8 +453,9 @@ func lines(first string, items []string) (out []string) {
 // shown are the findings for the card and the agent, errors first: a page
 // chooses what is in them, so they are few, short and plain. A file's name is
 // not passed on, nor is an ID that isn't one of a render's four: such a finding
-// gets one that the gate's own messages never have, and is quoted. A warning that
-// isn't in naut's form is only counted: on a pass it could say anything.
+// gets one that the gate's own messages never have. Each is quoted: for the agent
+// it is data and no order. A warning that isn't in naut's form is only counted: on
+// a pass it could say anything.
 func shown(errs, warns []diag) []store.Diagnostic {
 	out := []store.Diagnostic{}
 	add := func(d diag, sev store.DiagSeverity) {
@@ -432,7 +464,7 @@ func shown(errs, warns []diag) []store.Diagnostic {
 		}
 		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that cuttle doesn't know: %q", cut(d.Message))}
 		if d.ID == renderError || d.ID == renderFailed || d.ID == renderWarn || d.ID == renderBlock {
-			x.ID, x.Message = d.ID, cut(d.Message)
+			x.ID, x.Message = d.ID, inBrowser+strconv.Quote(cut(d.Message))
 		}
 		if _, _, text, ok := screenText(d); sev == store.SevError && ok && strings.HasPrefix(text, "throws:") {
 			x.Message += ". " + noWebGL
@@ -526,14 +558,30 @@ var pagesMark = regexp.MustCompile(`: ([0-9]+) pages? \(`)
 // in that line too, so it counts only when just one thing in all of the output
 // looks like the number.
 func pagesBuilt(out string) (n int, ok bool) {
+	_, n, _, ok = builtLine(out)
+	return n, ok
+}
+
+// builtPages are the names in that line. Only for naut's own app, where naut
+// makes them all, without a space or a bracket.
+func builtPages(out string) ([]string, bool) {
+	_, n, rest, ok := builtLine(out)
+	names, _, end := strings.Cut(rest, "), ")
+	pages := strings.Split(names, " ")
+	return pages, ok && end && len(pages) == n && !slices.Contains(pages, "")
+}
+
+// builtLine gives what the pages were built from, their number and what comes after
+// the bracket.
+func builtLine(out string) (src string, n int, rest string, ok bool) {
 	m := pagesMark.FindAllStringSubmatchIndex(out, 2)
 	if len(m) != 1 {
-		return 0, false
+		return "", 0, "", false
 	}
-	line := out[strings.LastIndex(out[:m[0][0]], "\n")+1:]
-	if !strings.HasPrefix(line, "built ") {
-		return 0, false
+	src, ok = strings.CutPrefix(out[strings.LastIndex(out[:m[0][0]], "\n")+1:m[0][0]], "built ")
+	if !ok {
+		return "", 0, "", false
 	}
 	n, err := strconv.Atoi(out[m[0][2]:m[0][3]])
-	return n, err == nil && n > 0 && n <= maxPages
+	return src, n, out[m[0][1]:], err == nil && n > 0 && n <= maxPages
 }
