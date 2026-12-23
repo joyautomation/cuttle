@@ -285,6 +285,7 @@ func TestRetakeWhileTheRoundStarts(t *testing.T) {
 			if r := soon(t, "the older poll", old); r.l != nil || r.err != nil {
 				t.Fatalf("the older poll got %+v %v", r.l, r.err)
 			}
+			e.waiting(1) // the new one
 			close(ws.let)
 			if err := <-stepped; err != nil {
 				t.Fatal(err)
@@ -301,6 +302,71 @@ func TestRetakeWhileTheRoundStarts(t *testing.T) {
 				t.Fatalf("the new poll: %+v %v", r.l, r.err)
 			}
 			e.deadLease(id, &runnerapi.Lease{Lease: l1.ID, Round: l1.Round})
+		})
+	}
+}
+
+// claimedWS stops the loop once, after it chose a poll for a round and before
+// the round's lease is saved.
+type claimedWS struct {
+	*memWS
+	b       *Builder
+	once    sync.Once
+	entered chan struct{}
+	let     chan struct{}
+}
+
+func (w *claimedWS) Head(ctx context.Context) (string, error) {
+	w.b.l.mu.Lock()
+	claimed := false
+	for _, x := range w.b.l.waiters {
+		claimed = claimed || x.claimed
+	}
+	w.b.l.mu.Unlock()
+	if claimed {
+		w.once.Do(func() {
+			close(w.entered)
+			<-w.let
+		})
+	}
+	return w.memWS.Head(ctx)
+}
+
+// The same a moment earlier: the new take finds no lease to undo, since none
+// is saved yet. The one then made for the older poll must count all the same.
+func TestRetakeBeforeTheLeaseIsSaved(t *testing.T) {
+	for _, tc := range []struct{ before, undone, uncounted int }{{0, 1, 0}, {runnerapi.UndoneTakesMax, runnerapi.UndoneTakesMax, 1}} {
+		t.Run(fmt.Sprint(tc.before), func(t *testing.T) {
+			e := setup(t, editLift)
+			ws := &claimedWS{memWS: e.ws, b: e.b, entered: make(chan struct{}), let: make(chan struct{})}
+			e.b.WS = ws
+			id := e.create("x", "lift")
+			e.st.Update(id, func(x *store.Request) error { x.UndoneTakes = tc.before; return nil })
+			old := e.poll(e.ctx, e.run.process, 50, 1)
+			stepped := make(chan error, 1)
+			go func() { _, err := e.b.Step(e.ctx); stepped <- err }()
+			<-ws.entered
+			if r := e.want(id, store.Queued); r.Lease != nil {
+				t.Fatalf("a lease already: %+v", r.Lease)
+			}
+			now := e.poll(e.ctx, e.run.process, 50, 1)
+			if r := soon(t, "the older poll", old); r.l != nil || r.err != nil {
+				t.Fatalf("the older poll got %+v %v", r.l, r.err)
+			}
+			e.waiting(1) // the new one
+			close(ws.let)
+			if err := <-stepped; err != nil {
+				t.Fatal(err)
+			}
+			if r := e.want(id, store.Queued); r.Lease != nil || len(r.Rounds) != 0 || r.UndoneTakes != tc.undone || r.UncountedCuts != tc.uncounted {
+				t.Fatalf("lease %+v rounds %d undone %d uncounted %d", r.Lease, len(r.Rounds), r.UndoneTakes, r.UncountedCuts)
+			}
+			if _, err := e.b.Step(e.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if r := soon(t, "the new poll", now); r.l == nil || r.l.Request != id {
+				t.Fatalf("the new poll: %+v %v", r.l, r.err)
+			}
 		})
 	}
 }
