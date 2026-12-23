@@ -103,8 +103,10 @@ limit_on
 step "the gate runs a unit, and the escape tests pass"
 CUTTLE_TEST_UBUNTU_LIMIT=1 go test -count=1 -v ./internal/ubuntutest | tee "$T/gate"
 has "$T/gate" "--- PASS: TestGateRunsAUnitWithTheLimitOn"
+bash "$(dirname "$0")/test-skips.sh" "$T/gate"
 go test -count=1 -race -v ./internal/sandbox >"$T/escape" || { cat "$T/escape"; die "the escape tests"; }
 grep -E '^(---|ok)' "$T/escape"
+bash "$(dirname "$0")/test-skips.sh" "$T/escape"
 has "$T/escape" "--- PASS: TestBwrapHardening"
 for t in Refusals FilterWithChrome ShowsWithChrome RealNaut{ProcessKinds,Reach,OnlyThere,LiftStation}WithChrome; do
   has "$T/escape" "--- PASS: TestRender$t "

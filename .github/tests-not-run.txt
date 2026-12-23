@@ -1,0 +1,23 @@
+# The Go tests that a job of CI may skip, and why. Each job prints those it
+# skipped (.github/test-skips.sh); a test that skips and has no line here fails
+# the job. A line is a test's name, a colon, and why; it covers the subtests.
+#
+# NO JOB RUNS THESE: they need the claude CLI and a login, and this public
+# repository's CI has no secret. Some of them test walls. Run them by hand.
+TestLiveCLI: needs the claude CLI and a login
+TestLiveCLIModels: needs the claude CLI and a login
+TestLiveCLINoNonStreamFallback: needs the claude CLI and a login
+TestLiveCLIOverBudget: needs the claude CLI and a login
+TestLiveCLISubscription: needs the claude CLI and a login
+TestLiveCLITreeConfigIgnored: needs the claude CLI and a login
+TestLiveCLIWritesOnlyInTheTree: a wall; needs the claude CLI and a login
+TestRealCLICrash: a wall; needs the claude CLI
+#
+# Run by another job, which fails if they don't pass there.
+TestDiagramFrameInBrowser: run by the overlay job
+TestRefreshWithAWorkerInBrowser: run by the overlay job
+TestGateRunsAUnitWithTheLimitOn: run by the ubuntu-limit job
+#
+# Not tests of their own: another test starts them.
+TestFakeNautProcess: a helper process of TestServiceEndToEnd
+TestHelperInside: a helper of TestAProcessOutsideIsOutOfReach

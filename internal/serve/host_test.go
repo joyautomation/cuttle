@@ -17,6 +17,23 @@ import (
 )
 
 // copyExport "exports" by copying a directory: the system repo's tree.
+// liftSystem is a system tree with one unit, a copy of the example at src.
+func liftSystem(t *testing.T, src string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "units"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cp", "-a", src, filepath.Join(dir, "units", "lift-station")).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	system := "version: 1\ninstances: [{name: dev-1}]\nassign: [{unit: lift-station, on: dev-1}]\n"
+	if err := os.WriteFile(filepath.Join(dir, "system.yaml"), []byte(system), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func copyExport(src string) ExportFunc {
 	return func(_ context.Context, _ string, dir string) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -26,12 +43,19 @@ func copyExport(src string) ExportFunc {
 	}
 }
 
-// The real-naut test needs a naut binary and a system tree with
-// units/lift-station and system.yaml: CUTTLE_TEST_NAUT, CUTTLE_TEST_SYSTEM.
+// The real-naut test needs a naut binary (CUTTLE_TEST_NAUT) and a system tree
+// with units/lift-station and system.yaml: CUTTLE_TEST_SYSTEM, or one made of
+// the example in CUTTLE_TEST_NAUT_SRC.
 func TestNautHostRestartKeepsRetainAndTracksPort(t *testing.T) {
 	naut, sys := os.Getenv("CUTTLE_TEST_NAUT"), os.Getenv("CUTTLE_TEST_SYSTEM")
+	if src := os.Getenv("CUTTLE_TEST_NAUT_SRC"); sys == "" && src != "" {
+		sys = liftSystem(t, filepath.Join(src, "examples", "lift-station"))
+	}
 	if naut == "" || sys == "" {
-		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_SYSTEM to run against a real naut")
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT or CUTTLE_TEST_NAUT_SRC is not set")
+		}
+		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC to run against a real naut")
 	}
 	pool, _ := NewPool(18400, 18450)
 	sup := NewSupervisor(pool)

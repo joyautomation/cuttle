@@ -13,12 +13,21 @@ import (
 )
 
 // TestLiveGate runs the real gate in the real bwrap sandbox on a project.
-// LIVE_SRC is a unit directory (e.g. nautilus examples/lift-station), LIVE_NAUT
-// a naut built from nautilus main (it needs check --json). Not run in CI.
+// LIVE_SRC is a unit directory and LIVE_NAUT a naut; without them it takes
+// examples/lift-station of CUTTLE_TEST_NAUT_SRC and CUTTLE_TEST_NAUT.
 func TestLiveGate(t *testing.T) {
-	src := os.Getenv("LIVE_SRC")
-	if src == "" {
-		t.Skip()
+	src, naut := os.Getenv("LIVE_SRC"), os.Getenv("LIVE_NAUT")
+	if at := os.Getenv("CUTTLE_TEST_NAUT_SRC"); src == "" && at != "" {
+		src = filepath.Join(at, "examples", "lift-station")
+	}
+	if naut == "" {
+		naut = os.Getenv("CUTTLE_TEST_NAUT")
+	}
+	if src == "" || naut == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT or CUTTLE_TEST_NAUT_SRC is not set")
+		}
+		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC to run the gate on a real unit")
 	}
 	root := t.TempDir()
 	exp := filepath.Join(root, "export")
@@ -27,7 +36,6 @@ func TestLiveGate(t *testing.T) {
 		t.Fatal(string(out))
 	}
 	os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"), 0o644)
-	naut := os.Getenv("LIVE_NAUT")
 	g := &Gate{Naut: naut, Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true}, Scratch: filepath.Join(root, "scratch"), Timeout: 3 * time.Minute}
 	st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"lift"}, Changed: []string{"units/lift/sim.st", "system.yaml"}})
 	if err != nil {
