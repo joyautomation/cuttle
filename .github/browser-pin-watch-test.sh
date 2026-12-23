@@ -51,7 +51,7 @@ PIN
 # list <version> [jq filter]: Google's list with that stable version.
 list() {
   jq -n --arg v "$1" --arg a "$(address "$1" linux64)" --arg b "$(address "$1" linux-arm64)" '
-    {channels: {Stable: {version: $v, downloads: {"chrome-headless-shell": [
+    {timestamp: "2026-02-08T21:09:33.065Z", channels: {Stable: {version: $v, downloads: {"chrome-headless-shell": [
       {platform: "linux64", url: $a}, {platform: "linux-arm64", url: $b}, {platform: "win64", url: "x"}]}}}}' |
     jq "${2:-.}"
 }
@@ -77,7 +77,7 @@ run() {
   : >"$CASE/writes"
   status=0
   PATH="$top/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID= TODAY="${TODAY:-2026-02-09}" \
-    bash "$here/browser-pin-watch.sh" "$CASE/list.json" "$top/pin.json" >"$CASE/out" 2>&1 || status=$?
+    bash "$here/browser-pin-watch.sh" "$CASE/list.json" "${PIN:-$top/pin.json}" >"$CASE/out" 2>&1 || status=$?
 }
 # writes <line>...: exactly these were asked of gh, in this order.
 writes() {
@@ -108,7 +108,8 @@ says "linux64 $(sum $new linux64) ($(address $new linux64 | tr -d '\n' | wc -c) 
 says "linux-arm64 $(sum $new linux-arm64) ("
 says "computed by CI; put them in only if a machine of your own computes the same"
 says "filter=version%3D$new"
-says ".github/browser-pin.sh \"\$(mktemp -d)\""
+says "\`bash .github/browser-pin.sh \"\$(mktemp -d)\"\`"
+says "Don't rename this issue"
 
 # Numbers, not letters: .100 is newer than .50, and 99 is older than 100.
 run newer-by-number "$(list 100.0.2000.100)"
@@ -124,8 +125,9 @@ passed; writes ""
 [ ! -e "$CASE/fetched" ] || bad "it fetched"
 run same-with-issue "$(list $pinned)" "$(issue 7 open)"
 passed; writes "$(close 7 $pinned)"
-run older "$(list 99.0.9999.99)" "$(issue 7 open)"
-passed; writes "$(close 7 99.0.9999.99)"
+# The pin is 30 days old on the day of these cases, and the list 14 at most.
+run same-list-14-days "$(list $pinned '.timestamp = "2026-01-26T00:00:00Z"')" "$(issue 7 open)"
+passed; writes "$(close 7 $pinned)"
 run same-closed-issue "$(list $pinned)" "$(issue 7 closed)"
 passed; writes ""
 
@@ -173,6 +175,23 @@ odd broken "$(list $new | head -c 100)"
 odd empty ""
 odd two-documents "$(list $new)$(list $new)"
 odd not-the-list '{"message": "Not Found"}'
+
+# A list that may be stale: red, and the open issue stays.
+odd older "$(list 99.0.9999.99)"
+TODAY=2026-02-10 odd same-pin-31-days "$(list $pinned '.timestamp = "2026-02-10T00:00:00Z"')"
+TODAY=2026-05-01 odd older-gate-stopped "$(list 99.0.1.1)"
+odd same-list-15-days "$(list $pinned '.timestamp = "2026-01-25T23:59:59Z"')"
+odd same-no-timestamp "$(list $pinned 'del(.timestamp)')"
+odd same-timestamp-number "$(list $pinned '.timestamp = 1770000000')"
+odd same-timestamp-words "$(list $pinned '.timestamp = "yesterday"')"
+odd same-timestamp-no-date "$(list $pinned '.timestamp = "2026-13-40T00:00:00Z"')"
+
+# An odd pin.
+for c in 'version|.version = "100.0.2000"' 'version-newline|.version += "\n"' 'date-words|.released = "yesterday"' \
+  'date-none|del(.released)' 'date-no-day|.released = "2026-02-30"'; do
+  jq "${c#*|}" "$top/pin.json" >"$top/odd-pin.json"
+  PIN="$top/odd-pin.json" odd "pin-${c%%|*}" "$(list $new)"
+done
 
 CURL_FAILS=linux-arm64 run fetch-fails "$(list $new)" "$(issue 7 open)"
 red

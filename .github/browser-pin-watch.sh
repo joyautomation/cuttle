@@ -3,10 +3,11 @@
 # stable channel? <list> is a copy of Chrome for Testing's
 # last-known-good-versions-with-downloads.json. It keeps one issue in
 # $GITHUB_REPOSITORY, through gh: opened or updated while stable is newer than
-# the pin, closed when it isn't.
+# the pin, closed when the pin is current.
 #
 # The list comes from outside, so anything in it that looks odd ends the script
-# before gh writes anything. It never changes the pin: a person does.
+# before gh writes anything. So does a list that may be stale: it must not pass
+# for "the pin is current". It never changes the pin: a person does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 list=$1
@@ -46,7 +47,25 @@ jq -e --arg v "$new" '
         == ["https://storage.googleapis.com/chrome-for-testing-public/\($v)/\($p)/chrome-headless-shell-\($p).zip"])
 ' "$list" >/dev/null || fail "the list's downloads of $new are not the two that were expected"
 
-newer=$(jq -n --arg a "$new" --arg b "$old" '($a | split(".") | map(tonumber)) > ($b | split(".") | map(tonumber))')
+# 1 when stable is newer than the pin, 0 when it is the same, -1 when older.
+cmp=$(jq -n --arg a "$new" --arg b "$old" '($a | split(".") | map(tonumber)) as $a | ($b | split(".") | map(tonumber)) as $b
+  | if $a > $b then 1 elif $a == $b then 0 else -1 end')
+
+today=${TODAY:-$(date -u +%F)}
+now=$(date -u -d "$today" +%s)
+from=$(date -u -d "$released" +%s) || fail "the pin's date is no date"
+age=$(((now - from) / 86400))
+
+# Chrome's stable moves every week or two. So an older stable, or the same one
+# beside an old pin or from an old list, says that the list is wrong.
+[ "$cmp" != -1 ] || fail "the list's stable is $new, older than the pin's $old"
+if [ "$cmp" = 0 ]; then
+  [ "$age" -le 30 ] || fail "stable is still the pin's $old after $age days: is the list still kept up?"
+  stamp=$(jq -r '.timestamp | if type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z\\z") then .[0:10] else error("no time") end' "$list") || fail "the list has no timestamp that can be read"
+  made=$(date -u -d "$stamp" +%s) || fail "the list's timestamp is no date"
+  old_list=$(((now - made) / 86400))
+  [ "$old_list" -le 14 ] || fail "the list is $old_list days old"
+fi
 
 # The job's own issues with that title. Anybody can open an issue with the same
 # title, so who opened it counts.
@@ -55,7 +74,7 @@ mine=$(jq -s --arg t "$title" --arg bot "$bot" '
   [.[][] | select(.title == $t and .user.login == $bot and (has("pull_request") | not))] | sort_by(.number)' "$tmp/issues")
 open=$(jq -r '.[] | select(.state == "open") | .number' <<<"$mine")
 
-if [ "$newer" != true ]; then
+if [ "$cmp" = 0 ]; then
   echo "the pin is at $old and Chrome's stable is $new: nothing to do"
   for n in $open; do
     gh issue close "$n" --repo "$repo" --comment "The pin is at $old and Chrome's stable is $new: nothing to do."
@@ -76,9 +95,6 @@ for p in linux64 linux-arm64; do
   sums+="$p $sum ($size bytes)"$'\n'
 done
 
-today=${TODAY:-$(date -u +%F)}
-from=$(date -u -d "$released" +%s)
-age=$((($(date -u -d "$today" +%s) - from) / 86400))
 stops=$(date -u -d "@$((from + stop * 86400))" +%F)
 if [ "$age" -ge "$stop" ]; then
   state="**The gate has stopped opening screens**, on $stops."
@@ -91,13 +107,13 @@ Chrome's stable channel is at **$new**. The gate's browser pin is at **$old**, r
 
 $state
 
-This issue is written by a weekly job. It changes nothing: the pin is changed by a pull request.
+This issue is written by a weekly job. It changes nothing: the pin is changed by a pull request. Don't rename this issue: the job finds it by its title.
 
 ## The pull request
 
 1. In \`internal/gatebrowser/pin.json\` set \`version\` to \`$new\`, put \`$new\` in place of \`$old\` in both \`url\`s, and set both \`sha256\` to \`""\`.
 2. Set \`released\` to the day Google released $new, not today: the earliest \`startTime\` in <https://versionhistory.googleapis.com/v1/chrome/platforms/linux/channels/stable/versions/all/releases?filter=version%3D$new>, or the day of its post on <https://chromereleases.googleblog.com/>.
-3. On a machine of your own run \`.github/browser-pin.sh "\$(mktemp -d)"\`. With the checksums empty it prints both and fails.
+3. On a machine of your own run \`bash .github/browser-pin.sh "\$(mktemp -d)"\`. With the checksums empty it prints both and fails.
 4. These were computed by CI; put them in only if a machine of your own computes the same:
 
 \`\`\`
