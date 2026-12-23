@@ -145,7 +145,7 @@ func TestVerdict(t *testing.T) {
 		{"that, and a machine that opens nothing", renderRun{hidden: []string{"/x.html"}, end: endTime, repeat: true, asked: true, own: "off"}, renderFails, "", []string{`another name: "/x.html"`}, "NOT"},
 		{"1000 of them", renderRun{hidden: pageNames(1000), out: said("done", nil)}, renderFails, "", []string{`"/p0"; "/p1"; `, " more"}, "/p999"},
 		// Rules that the unit switches off, and names that it doesn't have.
-		{"a rule switched off", renderRun{out: quiet(said("done", nil), blocked("/a"), blocked("/b"), blocked("/a"))}, renderPasses, allOpened, []string{`warning cuttle/rule-off: These screens asked for another address, which naut refused. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: "/a"; "/b".`}, "NOT"},
+		{"a rule switched off", renderRun{out: quiet(said("done", nil), blocked("/a"), blocked("/b"), blocked("/a"))}, renderPasses, allOpened, []string{`warning cuttle/rule-off: These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: "/a"; "/b".`}, "NOT"},
 		{"that, and a page left out", renderRun{built: built("3 pages"), out: quiet(said("incomplete", []skipped{param}, warn("/a")), blocked("/a"))}, renderPasses, otherOpened, []string{"no one page to open).\nwarning cuttle/rule-off: ", "\"/a\".\nwarning hmi/render-warning: "}, ""},
 		{"that, on a page in 3D", renderRun{code: 1, built: built("3 pages"), out: quiet(said("done", nil, noGL("/3d", both)), blocked("/3d"))}, renderPasses, otherOpened, []string{`"/3d" (1 other finding on it was set aside)`}, "rule-off"},
 		{"that, on a page that the unit doesn't have", renderRun{pages: []string{"/a"}, out: quiet(said("done", nil), blocked("/all is well"))}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
@@ -504,6 +504,24 @@ func TestVerdictOnALongList(t *testing.T) {
 // The pinned naut and the pinned browser on two small units, and on naut's own lift-station, which has
 // one page in 3D: that one is on the notice. With an error in another page it
 // fails.
+// drawnUnit is lift-station without an app of its own, but with a drawing and a plant
+// model: naut makes the pages, two of them with a variable part that no folder of the
+// unit has.
+func drawnUnit(t *testing.T, examples, dir string) {
+	t.Helper()
+	if out, err := exec.Command("cp", "-r", filepath.Join(examples, "lift-station"), dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	os.RemoveAll(filepath.Join(dir, "hmi", "src", "routes")) // the drawing uses what is beside it
+	os.Remove(filepath.Join(dir, "lift-station.scene.json")) // and this what was in the app
+	m := filepath.Join(dir, "nautilus.yaml")
+	b, err := os.ReadFile(m)
+	if err != nil || !strings.Contains(string(b), "\n  hmi: hmi/build\n") {
+		t.Fatalf("%v: %s", err, b)
+	}
+	os.WriteFile(m, []byte(strings.Replace(string(b), "\n  hmi: hmi/build\n", "\n", 1)), 0o644)
+}
+
 func TestRealNautVerdictWithChrome(t *testing.T) {
 	naut, examples := realNaut(t)
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
@@ -560,22 +578,10 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 			}
 		})
 	}
-	// Without an app of its own, but with a drawing and a plant model: naut makes the
-	// pages, two of them with a variable part that no folder of the unit has.
 	t.Run("naut's own app", func(t *testing.T) {
 		t.Parallel()
 		dir := filepath.Join(root, "drawn")
-		if out, err := exec.Command("cp", "-r", filepath.Join(examples, "lift-station"), dir).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-		os.RemoveAll(filepath.Join(dir, "hmi", "src", "routes")) // the drawing uses what is beside it
-		os.Remove(filepath.Join(dir, "lift-station.scene.json")) // and this what was in the app
-		m := filepath.Join(dir, "nautilus.yaml")
-		b, err := os.ReadFile(m)
-		if err != nil || !strings.Contains(string(b), "\n  hmi: hmi/build\n") {
-			t.Fatalf("%v: %s", err, b)
-		}
-		os.WriteFile(m, []byte(strings.Replace(string(b), "\n  hmi: hmi/build\n", "\n", 1)), 0o644)
+		drawnUnit(t, examples, dir)
 		v := judge(t, dir)
 		if v.is != renderPasses || v.opened != otherOpened || !strings.Contains(text(v), `"/assets/[id]" (its address has a variable part`) || !strings.Contains(text(v), `"/areas/[id]" (`) {
 			t.Errorf("%+v", v)

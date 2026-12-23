@@ -6,7 +6,8 @@
 //
 // The user's systemd is hidden too: a pid from in here would name another
 // process out there. Stand-ins for systemd-run and systemctl run the command
-// without a scope.
+// without a scope, and so WITHOUT its limits on memory, CPU and processes. A test
+// of a limit belongs elsewhere: internal/sandbox, internal/scopetest.
 package testns
 
 import (

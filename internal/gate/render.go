@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -23,11 +24,11 @@ import (
 
 // ScreensNotChecked is the ID of the notice. The review card looks for it
 // (overlay/src/card.ts).
-const ScreensNotChecked = "cuttle/screens-not-checked"
+const ScreensNotChecked = builder.ScreensNotChecked
 
 // ScreensOpened is the ID of the line that says that screens were opened. The
 // review card looks for that too.
-const ScreensOpened = "cuttle/screens-opened"
+const ScreensOpened = builder.ScreensOpened
 
 const screensFailed = "cuttle/screens"
 
@@ -194,8 +195,7 @@ func list(s []string, room int) string {
 // that source, and nobody would see it run. With none, others are the folders
 // of apps that naut wouldn't build either.
 func hidesSource(udir, page string) (what, fix string, others []string) {
-	hmi, _ := serverHMI(udir)
-	key, _ := hmi.(string)
+	key := screenFolder(udir)
 	app, inNaut := appDir(udir, key), page == builtHMI
 	switch mimic, plant := findMimic(udir), plantFile(udir); {
 	case app != "":
@@ -221,8 +221,7 @@ func hidesSource(udir, page string) (what, fix string, others []string) {
 // ownScreen names the unit's own source of a screen, an app or a mimic, "" when
 // it has none (naut makes pages from a plant model then).
 func ownScreen(udir string) string {
-	hmi, _ := serverHMI(udir)
-	key, _ := hmi.(string)
+	key := screenFolder(udir)
 	if app := appDir(udir, key); app != "" {
 		return name(app)
 	}

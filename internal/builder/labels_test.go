@@ -706,3 +706,47 @@ func TestLabelsGitFailure(t *testing.T) {
 		t.Errorf("after it: %+v %v", m, err)
 	}
 }
+
+// An approval and a revert wait for one thing at a time, and the card says which.
+func TestWaitingTurn(t *testing.T) {
+	round := func(kind store.RoundKind, gated bool) []store.Round {
+		r := store.Round{N: 1, Kind: kind}
+		if gated {
+			r.Gate = []store.GateStep{{OK: true}}
+		}
+		return []store.Round{r}
+	}
+	gating := store.Request{ID: "g", State: store.Gating}
+	working := store.Request{ID: "w", State: store.Working, Lease: &store.Lease{}, Rounds: round(store.RoundFirst, false)}
+	again := store.Request{ID: "a", State: store.Approved, Rounds: round(store.RoundRebase, false)}
+	approved := store.Request{ID: "me", State: store.Approved, Rounds: round(store.RoundFirst, true)}
+	revert := store.Request{ID: "me", State: store.Queued, RevertOf: "x"}
+	remote := approved
+	remote.Remote = &store.RemoteGate{}
+	for _, c := range []struct {
+		what   string
+		r      store.Request
+		others []store.Request
+		why    string
+		text   string
+	}{
+		{"an approval, checks", approved, []store.Request{working, gating}, api.WaitChecks, "the checks of g to end"},
+		{"an approval, another's checks", approved, []store.Request{again}, api.WaitChecks, "the checks of a to end"},
+		{"an approval, a round", approved, []store.Request{working}, api.WaitRound, "works on w"},
+		{"an approval, nothing", approved, nil, "", ""},
+		{"an approval, its own checks", again, []store.Request{gating}, api.WaitChecks, "main moved"},
+		{"an approval, checked again already", store.Request{ID: "me", State: store.Approved, Rounds: round(store.RoundRebase, true)}, nil, "", ""},
+		{"a revert", revert, []store.Request{gating}, api.WaitChecks, "the checks of g to end"},
+		{"on its way through a remote", remote, []store.Request{gating}, "", ""},
+		{"a request for an agent", store.Request{ID: "me", State: store.Queued}, []store.Request{gating}, "", ""},
+		{"in review", store.Request{ID: "me", State: store.Review}, []store.Request{gating}, "", ""},
+	} {
+		w := waitingTurn(append(c.others, c.r), c.r)
+		if w == nil {
+			w = &api.Waiting{}
+		}
+		if w.Why != c.why || !strings.Contains(w.Text, c.text) {
+			t.Errorf("%s: %+v", c.what, w)
+		}
+	}
+}

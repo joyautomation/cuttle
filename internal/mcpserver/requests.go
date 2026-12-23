@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -160,6 +161,9 @@ const (
 const (
 	maxPaths       = 20
 	maxDiagnostics = 10
+	// maxScreens shows a line about screens whole: it names pages, and how many
+	// more there are stands at its end.
+	maxScreens = 2100
 )
 
 // maxQuestion shows a question whole: the builder keeps at most 2000 bytes of
@@ -325,8 +329,22 @@ func viewRequest(d api.Detail) requestView {
 		var gate []gateView
 		for _, g := range l.Gate {
 			x := gateView{Unit: name(g.Unit), Step: g.Step, OK: g.OK}
-			for _, e := range first(rm, g.Diagnostics, maxDiagnostics) {
-				x.Diagnostics = append(x.Diagnostics, diagnostic{Severity: e.Severity, File: name(e.File), Line: e.Line, Message: rm.quote("naut", e.Message, 500)})
+			ds := g.Diagnostics
+			if g.Step == store.StepScreens && len(ds) > maxDiagnostics {
+				// What was NOT checked stands last, and must not be what is cut.
+				finding := func(d store.Diagnostic) bool { return d.ID != builder.ScreensNotChecked }
+				notice := func(d store.Diagnostic) bool { return !finding(d) }
+				ds = append(slices.DeleteFunc(slices.Clone(ds), finding), slices.DeleteFunc(slices.Clone(ds), notice)...)
+			}
+			for _, e := range first(rm, ds, maxDiagnostics) {
+				by, most := "naut", 500
+				if g.Step == store.StepScreens {
+					most = maxScreens
+					if strings.HasPrefix(e.ID, "cuttle/") {
+						by = byCuttle
+					}
+				}
+				x.Diagnostics = append(x.Diagnostics, diagnostic{Severity: e.Severity, File: name(e.File), Line: e.Line, Message: rm.quote(by, e.Message, most)})
 			}
 			gate = append(gate, x)
 		}

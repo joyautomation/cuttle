@@ -93,7 +93,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	const line = (which) => ({ severity: 'info', id: 'cuttle/screens-opened', message: `${which} screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.` });
 	const note = (message) => ({ severity: 'warning', id: 'cuttle/screens-not-checked', message });
 	opened.rounds.at(-1).gate.push(
-		step('booster', true, line('All'), { severity: 'warning', id: 'cuttle/rule-off', message: 'These screens asked for another address, which naut refused. The unit switches naut\'s warning about that off (check: disable: in nautilus.yaml), so naut doesn\'t say which address: "/a".' }, { severity: 'warning', id: 'hmi/render-warning', message: `in the browser run, by naut or a page: "hmi: screen /a (phone): <b>${'x'.repeat(200)}</b>"` }),
+		step('booster', true, line('All'), { severity: 'warning', id: 'cuttle/rule-off', message: 'These screens asked for another address and didn\'t get it. The unit switches naut\'s warning about that off (check: disable: in nautilus.yaml), so naut doesn\'t say which address: "/a".' }, { severity: 'warning', id: 'hmi/render-warning', message: `in the browser run, by naut or a page: "hmi: screen /a (phone): <b>${'x'.repeat(200)}</b>"` }),
 		step('well-site', true, note(`These screens were NOT checked: "/${'long'.repeat(20)}" (its address has a variable part, so there is no one page to open).`), line('The other')),
 		step('epic', true, note("The unit's own screens were NOT checked: the gate has no browser that can open them.")),
 		step('rig', false, { severity: 'error', id: 'hmi/render-error', message: 'in the browser run, by naut or a page: "hmi: screen / (phone): throws: Error: boom". The gate\'s browser has no WebGL.' }));
@@ -111,6 +111,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-shared', waits, { title: 'Shared by bob', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: ['pickup'], waiting: { why: 'runner', text: 'waiting for a runner' } });
 	add('r-wordsci', ci, { title: 'Long words', can: ['stop-ci', 'pickup', 'drop'], by: W('by'), picked_by: W('picker'), remote: { ...ci.remote, detail: W('cidetail'), url: 'javascript:alert(1)' } });
 	add('r-wordswait', waits, { title: 'Long words', can: ['pickup', 'drop'], by: W('by'), picked_by: W('picker'), waiting: { why: 'labels', text: 'needs ' + W('label') } });
+	// An approval without a remote and a revert, which wait for Cuttle's turn: no runner takes them.
+	const checks = { why: 'checks', text: 'waiting for the checks of r-1 to end. Opening screens in a browser is part of them, which can take some minutes' };
+	add('r-turn', ci, { can: undefined, remote: undefined, waiting: checks });
+	add('r-revturn', waits, { title: 'Revert: Seal-in rung', revert_of: 'r-applied', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: undefined, waiting: { why: 'round', text: 'waiting for the runner that works on r-1 to end its round' } });
 	const ACTS = {
 		stop: (d, b) => b.phase === 'ci'
 			? Object.assign(d, { state: 'review', can: undefined, decision: undefined, flags: [{ kind: 'ci-failed', severity: 'red', detail: 'stopped by admin while CI ran' }], remote: { phase: 'failed', branch: 'b', detail: 'stopped by admin' } })

@@ -53,6 +53,7 @@ func realUnits() map[string]map[string]string {
 		"pre":    unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n"}),
 		"nested": unit("", map[string]string{"sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
 		"hides":  unit(app, map[string]string{page: "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
+		"number": unit("server: { hmi: 1e3 }\n", map[string]string{"1e3/src/routes/+page.svelte": "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
 		"stale":  unit("server: { hmi: hmi/build }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
 		"slash":  unit("server: { hmi: hmi/build/ }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
 		"deep":   unit("server: { hmi: hmi/build/client }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/client/index.html": "<h1>old</h1>\n"}),
@@ -99,7 +100,7 @@ func realExport(t *testing.T, examples string) (root, exp string) {
 	// Nothing but the plant model to make a screen from: as it is, beside a
 	// nested project with a screen, under another name, and under a finished
 	// screen.
-	for _, u := range []string{"plant", "plantnested", "model", "modelweb"} {
+	for _, u := range []string{"plant", "plantnested", "model", "modelweb", "modelbuilt", "web123", "web1e3", "webtrue", "built123", "built1e3", "builttrue"} {
 		dir := lift(u)
 		os.RemoveAll(filepath.Join(dir, "hmi"))
 		for _, pat := range []string{"*.mimic.json", "*.scene.json"} {
@@ -109,15 +110,25 @@ func realExport(t *testing.T, examples string) (root, exp string) {
 			}
 		}
 		m, hmi := filepath.Join(dir, "nautilus.yaml"), "\n"
-		if u == "modelweb" {
+		plant := "model.yaml" // or a name that YAML reads as something else than text
+		for _, p := range []string{"123", "1e3", "true"} {
+			if strings.HasSuffix(u, p) {
+				plant = p
+			}
+		}
+		if strings.HasPrefix(u, "built") || u == "modelbuilt" {
+			os.MkdirAll(filepath.Join(dir, builtHMI), 0o755)
+			os.WriteFile(filepath.Join(dir, builtHMI, "index.html"), []byte("<h1>x</h1>\n"), 0o644)
+		}
+		if u == "modelweb" || strings.HasPrefix(u, "web") {
 			hmi = "\n  hmi: web\n"
 			os.Mkdir(filepath.Join(dir, "web"), 0o755)
 			os.WriteFile(filepath.Join(dir, "web", "index.html"), []byte("<h1>x</h1>\n"), 0o644)
 		}
 		edit(m, "\n  hmi: hmi/build\n", hmi)
-		if strings.HasPrefix(u, "model") {
-			edit(m, "\nplant: plant.yaml\n", "\nplant: model.yaml\n")
-			os.Rename(filepath.Join(dir, "plant.yaml"), filepath.Join(dir, "model.yaml"))
+		if !strings.HasPrefix(u, "plant") {
+			edit(m, "\nplant: plant.yaml\n", "\nplant: "+plant+"\n")
+			os.Rename(filepath.Join(dir, "plant.yaml"), filepath.Join(dir, plant))
 		}
 		if u == "plantnested" {
 			if out, err := exec.Command("cp", "-r", filepath.Join(exp, "units", "page"), filepath.Join(dir, "sub")).CombinedOutput(); err != nil {
@@ -194,6 +205,7 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		"nested":      {ok: true, say: `"sub" (it belongs to another project`},
 		"plant":       {ok: true, say: "from the plant model"},
 		"hides":       {say: `the finished screen in ".naut/hmi"`},
+		"number":      {say: `the finished screen in ".naut/hmi" and not the app in "1e3"`},
 		"stale":       {say: `the finished screen in "hmi/build"`},
 		"slash":       {say: `the finished screen in "hmi/build"`},
 		"deep":        {say: `the finished screen in "hmi/build/client" and not the app in "hmi"`},
@@ -202,7 +214,14 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		"both":        {ok: true, say: `doesn't open it. These were NOT checked either: "sub" (`},
 		"plantnested": {ok: true, say: `its own pages. These were NOT checked either: "sub" (`},
 		"model":       {ok: true, say: "from the plant model"},
-		"modelweb":    {say: `from the plant model "model.yaml"`},
+		"modelweb":    {say: `the finished screen in "web" and not the pages it makes from the plant model "model.yaml"`},
+		"web123":      {say: `the finished screen in "web" and not the pages it makes from the plant model "123"`},
+		"web1e3":      {say: `the finished screen in "web" and not the pages it makes from the plant model "1e3"`},
+		"webtrue":     {say: `the finished screen in "web" and not the pages it makes from the plant model "true"`},
+		"modelbuilt":  {say: `the finished screen in ".naut/hmi" and not the pages it makes from the plant model "model.yaml"`},
+		"built123":    {say: `the finished screen in ".naut/hmi" and not the pages it makes from the plant model "123"`},
+		"built1e3":    {say: `the finished screen in ".naut/hmi" and not the pages it makes from the plant model "1e3"`},
+		"builttrue":   {say: `the finished screen in ".naut/hmi" and not the pages it makes from the plant model "true"`},
 		"none":        {ok: true},
 		// before any screen is opened
 		"file":   {say: "screen /x.html: its address is also a file of the build (x.html"},
@@ -246,4 +265,33 @@ func TestRealNautScreensWithABrowser(t *testing.T) {
 		first = false
 	}}
 	runReal(t, g, exp, map[string]realWant{"page": {say: "not on the gate's own test page"}})
+}
+
+// server.hmi and plant are what naut takes them for: the text, also of a number.
+func TestScreenFolder(t *testing.T) {
+	for plant, want := range map[string]string{"plant.yaml": "plant.yaml", "123": "123", "0x7b": "0x7b", "1e3": "1e3", "true": "true", "2026-01-02": "2026-01-02", "~": "", "[a]": ""} {
+		dir := t.TempDir()
+		writeUnit(t, dir, map[string]string{"nautilus.yaml": realManifest + "plant: " + plant + "\n"})
+		if got := plantFile(dir); got != want {
+			t.Errorf("plant %s: %q, want %q", plant, got, want)
+		}
+	}
+	for hmi, folder := range map[string]string{"web": "web", "123": "123", `"123"`: "123", "0x7b": "0x7b", "1e3": "1e3", "1.50": "1.50", "~": "", "[web]": ""} {
+		dir := t.TempDir()
+		files := map[string]string{"nautilus.yaml": realManifest + "server: { hmi: " + hmi + " }\n"}
+		if folder != "" {
+			files[folder+"/src/routes/+page.svelte"] = "x"
+		}
+		writeUnit(t, dir, files)
+		own, what := "", ""
+		if folder != "" {
+			own, what = name(folder), "the app in "+name(folder)
+		}
+		if got := ownScreen(dir); got != own {
+			t.Errorf("server.hmi %s: its own screen is %q, want %q", hmi, got, own)
+		}
+		if got, _, _ := hidesSource(dir, builtHMI); got != what {
+			t.Errorf("server.hmi %s: hidden is %q, want %q", hmi, got, what)
+		}
+	}
 }

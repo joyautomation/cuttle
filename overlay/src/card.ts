@@ -39,10 +39,14 @@ const blind = (g: GateResult): boolean => notices(g).length > 0 || (g.step === '
 const RULE_OFF = 'cuttle/rule-off';
 /** What the person who approves must know of the screens, per unit: what was not looked at, and what the unit keeps naut from saying. */
 export const screenNotices = (r: Round | undefined): { unit: string; message: string }[] =>
-	(r?.gate ?? []).flatMap((g) => g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF).map((n) => ({ unit: g.unit, message: n.message })));
+	(r?.gate ?? []).flatMap((g) => [
+		...g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF).map((n) => ({ unit: g.unit, message: n.message })),
+		// The gate always gives a reason. Should it not, the person still learns that nobody looked.
+		...(g.ok && blind(g) && !notices(g).length ? [{ unit: g.unit, message: "The unit's own screens were NOT checked, and the gate gave no reason." }] : []),
+	]);
 
-/** blind: the step passed without a look at all of the unit's screens, so it gets no tick. text is the step and how it went, not cleaned. about is the unit that a line of the screens step is about. */
-export interface ReqRow { req: string; results: { unit: string; step: string; ok: boolean; blind?: true; text: string }[]; diagnostics: (Diagnostic & { about?: string })[] }
+/** blind: the step passed without a look at all of the unit's screens, so it gets no tick. seen: its screens were opened, which says nothing of whether they are right, so no tick either. text is the step and how it went, not cleaned. about is the unit that a line of the screens step is about. */
+export interface ReqRow { req: string; results: { unit: string; step: string; ok: boolean; blind?: true; seen?: true; text: string }[]; diagnostics: (Diagnostic & { about?: string })[] }
 /** The words for a step. Of a screen it never says "checked" or "passed": it was opened, and nobody knows whether it is right. */
 function stepText(g: GateResult): string {
 	const step = g.step === 'hmi-build' ? 'screens build' : g.step;
@@ -59,7 +63,7 @@ export function gateByReq(gate: GateResult[]): ReqRow[] {
 		if (reqs.size === 0) reqs.add('');
 		for (const q of reqs) {
 			const r = row(q);
-			r.results.push({ unit: g.unit, step: g.step, ok: g.ok, text: stepText(g), ...(g.ok && blind(g) ? { blind: true as const } : {}) });
+			r.results.push({ unit: g.unit, step: g.step, ok: g.ok, text: stepText(g), ...(!g.ok ? {} : blind(g) ? { blind: true as const } : g.step === 'screens' ? { seen: true as const } : {}) });
 			const its = g.diagnostics.filter((x) => (x.req_id ?? '') === q);
 			r.diagnostics.push(...(g.step === 'screens' ? its.map((x) => ({ ...x, about: g.unit })) : its));
 		}
@@ -121,7 +125,8 @@ export function runnerText(d: Detail): string | undefined {
 		if (r?.ended_at) return `${clean(d.lease.runner)} finished round ${d.lease.round}; ingesting.`;
 		return `${clean(d.lease.runner)} is working on round ${d.lease.round}.`;
 	}
-	if (d.state !== 'queued' || d.revert_of) return undefined;
+	if (d.state === 'approved' || (d.state === 'queued' && d.revert_of)) return d.waiting && sentence(d.waiting.text);
+	if (d.state !== 'queued') return undefined;
 	let lost = '';
 	if (d.last_cut) {
 		const c = d.last_cut;

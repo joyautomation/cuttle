@@ -129,6 +129,9 @@ type GateSpec struct {
 	Dir       string   // the export, read-only
 	Units     []string // the units the change touches
 	Changed   []string // every path the change touches; empty for an empty change
+	// Revert: a person asked to go back to an older state. Its units are checked
+	// as always, but their screens aren't opened: that could take long.
+	Revert bool
 }
 
 // Gate runs the gate in its sandbox.

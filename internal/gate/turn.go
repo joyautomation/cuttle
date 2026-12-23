@@ -3,13 +3,15 @@ package gate
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
-// Who may open screens, and when. Nothing here is called for a unit yet.
+// Who may open screens, and when. open.go has the units.
 
 const (
 	// requestTime is how long the browser may work for one request.
@@ -49,8 +51,9 @@ func (b *Browser) now() time.Time {
 
 // held is one turn with a browser, and stands in the context of whoever has it.
 type held struct {
-	b    *Browser
-	done atomic.Bool
+	b       *Browser
+	done    atomic.Bool
+	renders atomic.Bool // a unit's screens are open
 }
 
 type heldKey struct{}
@@ -85,15 +88,24 @@ func (b *Browser) LookNow(ctx context.Context) error {
 	return b.look(ctx)
 }
 
+var errNoBrowser = errors.New("the gate has no browser")
+
 // look asks Look and keeps the answer, unless the look was cut short or
 // something else than the browser was in the way.
 func (b *Browser) look(ctx context.Context) error {
+	if b == nil || b.Look == nil {
+		return errNoBrowser
+	}
 	ctx, release, err := b.turn(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
+	from := b.now()
 	err = b.Look(ctx)
+	if t, _ := ctx.Value(spentKey{}).(*renderTime); t != nil {
+		t.used += max(0, b.now().Sub(from))
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -121,11 +133,12 @@ func (b *Browser) ready(ctx context.Context) error {
 
 // withBrowser waits for the browser, sees to it that it was looked at, and runs
 // do, whose context has the browser. why says that there can be no render now: then
-// do didn't run, and the unit isn't at fault. err is do's, or ctx's.
+// do didn't run, and the unit isn't at fault. err is do's, or ctx's. The turn is one
+// for all that do starts, so it opens one unit after the other.
 func (g *Gate) withBrowser(ctx context.Context, do func(context.Context) error) (why, err error) {
 	b := g.Browser
 	if b == nil || b.Runner == nil || b.MayRender == nil || b.Look == nil {
-		return errors.New("the gate has no browser"), nil
+		return errNoBrowser, nil
 	}
 	ctx, release, err := b.turn(ctx)
 	if err != nil {
@@ -142,9 +155,13 @@ func (g *Gate) withBrowser(ctx context.Context, do func(context.Context) error) 
 	return nil, do(ctx)
 }
 
-// renderTime is what the browser has worked for one request. Waiting for it, and
-// looking at it, don't count.
+// renderTime is what the browser has worked for one request, looks at it that the
+// request needed included: else a machine on which each look is slow would have no
+// limit. Waiting for the browser doesn't count.
 type renderTime struct{ used time.Duration }
+
+// spentKey is where a context has the renderTime that a look is counted in.
+type spentKey struct{}
 
 // enough says whether another unit's screens can be opened: a render that takes
 // all the time it may must still fit. What a unit's render leads to, its repeat
@@ -154,7 +171,7 @@ func (t *renderTime) enough(one time.Duration) bool { return t.used+one <= reque
 // ownWord opens the gate's own page in a run of its own, for a verdict that asks
 // for it: "done" when it opens as it must in a browser with all its walls, else what
 // was wrong. It is the look that serve starts with, and its answer is kept: after a
-// bad one no other unit is opened in this browser. Like every look it doesn't count as the request's time.
+// bad one no other unit is opened in this browser.
 func (g *Gate) ownWord(ctx context.Context) (string, error) {
 	err := g.Browser.look(ctx)
 	switch {
@@ -172,14 +189,22 @@ func (g *Gate) ownWord(ctx context.Context) (string, error) {
 // the browser for several units is asked before each: what became known since, by
 // ownWord too, counts for the next one.
 func (g *Gate) renderUnit(ctx context.Context, unit string, c unitCopy, t *renderTime) (r renderRun, why, err error) {
-	if g.Browser == nil || g.Browser.MayRender == nil || g.Browser.Look == nil || c.dir == "" {
-		return r, errors.New("gate: a render without a browser or a copy"), nil
+	if g.Browser == nil || g.Browser.MayRender == nil || g.Browser.Look == nil {
+		return r, errNoBrowser, nil
+	}
+	if filepath.Dir(c.dir) != filepath.Clean(g.Scratch) || !strings.HasPrefix(filepath.Base(c.dir), copyPrefix) {
+		return r, errors.New("gate: a render of something else than a copy of a unit"), nil
 	}
 	ctx, release, err := g.Browser.turn(ctx)
 	if err != nil {
 		return r, nil, err
 	}
 	defer release()
+	h := ctx.Value(heldKey{}).(*held)
+	if !h.renders.CompareAndSwap(false, true) {
+		return r, errors.New("gate: two renders at once in one turn"), nil
+	}
+	defer h.renders.Store(false)
 	why = g.Browser.ready(ctx)
 	if ctx.Err() != nil {
 		return r, nil, ctx.Err()

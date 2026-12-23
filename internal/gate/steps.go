@@ -189,12 +189,12 @@ func hasHMI(udir string) bool { return screenFile(udir) != "" }
 // answer is yes: the build is the safer thing to run, and it fails if there is
 // nothing to build.
 func screenFile(udir string) string {
-	hmi, err := serverHMI(udir)
+	m, err := readScreenKeys(udir)
 	if err != nil {
 		return "nautilus.yaml, which cuttle can't read"
 	}
-	if hmi != nil && hmi != "" { // first: with it naut looks for nothing else
-		return "server.hmi in nautilus.yaml, " + name(fmt.Sprint(hmi))
+	if hmi := m.Server.HMI; hmi != "" { // first: with it naut looks for nothing else
+		return "server.hmi in nautilus.yaml, " + name(hmi)
 	}
 	if fi, err := os.Lstat(filepath.Join(udir, "hmi")); err == nil && fi.IsDir() {
 		return "hmi/"
@@ -209,12 +209,14 @@ func screenFile(udir string) string {
 }
 
 // screenKeys are the keys of a unit's manifest that name what its screen comes
-// from.
+// from: all that this package reads of a manifest. Both are strings, as in naut's
+// own struct, so a number or a boolean there is the text that stands there (1e3 is
+// no 1000, and true is a file name). Never read one as any.
 type screenKeys struct {
 	Server struct {
-		HMI any `yaml:"hmi"`
+		HMI string `yaml:"hmi"`
 	} `yaml:"server"`
-	Plant any `yaml:"plant"`
+	Plant string `yaml:"plant"`
 }
 
 func readScreenKeys(udir string) (m screenKeys, err error) {
@@ -226,17 +228,16 @@ func readScreenKeys(udir string) (m screenKeys, err error) {
 	return m, err
 }
 
-// serverHMI is server.hmi of the unit's manifest, nil when it isn't there.
-func serverHMI(udir string) (any, error) {
-	m, err := readScreenKeys(udir)
-	return m.Server.HMI, err
+// screenFolder is the folder that server.hmi names, "" for none.
+func screenFolder(udir string) string {
+	m, _ := readScreenKeys(udir)
+	return m.Server.HMI
 }
 
 // plantFile is the plant model that the unit's manifest names, "" for none.
 func plantFile(udir string) string {
 	m, _ := readScreenKeys(udir)
-	f, _ := m.Plant.(string)
-	return f
+	return m.Plant
 }
 
 // isProject: dir, a folder of the unit, is a project of its own.
@@ -277,25 +278,25 @@ func findMimic(udir string) string {
 
 // hmiStep runs naut hmi build (no npm, no network: it builds in process).
 // It has no JSON form yet: exit status decides, and the lines it prints are
-// the diagnostics.
-func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (store.GateStep, error) {
-	step := store.GateStep{Unit: unit, Step: store.StepHMIBuild, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+// the diagnostics. built is all that it printed on stdout, unread.
+func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (step store.GateStep, built string, err error) {
+	step = store.GateStep{Unit: unit, Step: store.StepHMIBuild, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	o, bad, err := g.exec(ctx, unit, udir, store.StepHMIBuild, "hmi", "build", ".")
 	if err != nil {
-		return step, err
+		return step, "", err
 	}
 	if bad != nil {
-		return *bad, nil
+		return *bad, "", nil
 	}
 	lines := strings.Split(strings.TrimSpace(o.out+"\n"+o.stderr), "\n")
-	built := false
+	done := false
 	for _, l := range lines {
 		l = strings.TrimSpace(clip(l, 500))
 		if l == "" {
 			continue
 		}
 		if strings.HasPrefix(l, "built ") {
-			built = true
+			done = true
 		}
 		sev := store.SevInfo
 		switch {
@@ -308,12 +309,12 @@ func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (store.GateStep, 
 			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: sev, ID: "naut/hmi-build", Message: l})
 		}
 	}
-	step.OK = o.code == 0 && built
+	step.OK = o.code == 0 && done
 	if !step.OK && !hasErrorDiag(step.Diagnostics) {
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
 			Message: fmt.Sprintf("naut hmi build did not report a build (exit %d)%s", o.code, o.detail)})
 	}
-	return step, nil
+	return step, o.out, nil
 }
 
 // systemStep runs cuttle check (internal/system) on the export.

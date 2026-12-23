@@ -88,6 +88,22 @@ describe('the step that opens screens', () => {
 		expect(step('hmi-build', false)).toEqual(['screens build: FAILED', false]);
 		expect(step('check', true)).toEqual(['check: passed', false]);
 	});
+	it('gets no tick, for nobody knows whether a screen is right', () => {
+		const row = (ok: boolean, ...diagnostics: { severity: 'warning' | 'info'; id: string; message: string }[]) => {
+			const { blind, seen } = gateByReq([{ unit: 'lift', step: 'screens', ok, req_ids: [], diagnostics }])[0].results[0];
+			return [!!blind, !!seen];
+		};
+		expect(row(true, opened)).toEqual([false, true]);
+		expect(row(true, note('a'), opened)).toEqual([true, false]);
+		expect(row(false, opened)).toEqual([false, false]);
+		expect(gateByReq([{ unit: 'lift', step: 'check', ok: true, req_ids: [], diagnostics: [] }])[0].results[0].seen).toBeUndefined();
+	});
+	it('says at Approve that nobody looked, also when the gate gave no reason', () => {
+		const at = (ok: boolean, step: string) => { const r = fx('detail_review').rounds.at(-1)!; r.gate.push({ unit: 'lift', step, ok, req_ids: [], diagnostics: [] }); return screenNotices(r); };
+		expect(at(true, 'screens')).toEqual([{ unit: 'lift', message: "The unit's own screens were NOT checked, and the gate gave no reason." }]);
+		expect(at(false, 'screens')).toEqual([]);
+		expect(at(true, 'check')).toEqual([]);
+	});
 	it('names every notice for the person who approves', () => {
 		const r = fx('detail_review').rounds.at(-1)!;
 		r.gate.push({ unit: 'lift', step: 'screens', ok: true, req_ids: [], diagnostics: [note('a'), note('b'), opened, off] });
@@ -169,6 +185,13 @@ describe('runnerText', () => {
 		expect(runnerText({ ...d, waiting })).toBe('dev-box took round 2 but never started it; waiting for a runner.');
 		d.last_cut = { runner: 'dev-box', round: 2, cut: 'revoked', counted: true, started: true, at: 'x' };
 		expect(runnerText(d)).toBe('dev-box had its token revoked on round 2; it will run again.');
+	});
+	it('an approval and a revert say what they wait for', () => {
+		const waiting = { why: 'checks', text: 'waiting for the checks of r-1 to end' };
+		expect(runnerText({ ...queued(), state: 'approved', waiting })).toBe('waiting for the checks of r-1 to end.');
+		expect(runnerText({ ...queued(), revert_of: 'r-0', waiting })).toBe('waiting for the checks of r-1 to end.');
+		expect(runnerText({ ...queued(), state: 'approved' })).toBeUndefined();
+		expect(runnerText({ ...queued(), revert_of: 'r-0' })).toBeUndefined();
 	});
 	it('the fixture carries a last cut', () => {
 		expect(runnerText(fx('detail_queued'))).toBe('dana-laptop took round 2 but never started it; it will run again.');

@@ -50,27 +50,27 @@ func TestGateBrowserLine(t *testing.T) {
 		want []string
 		not  string
 	}{
-		{"works", 59, nil, false, []string{"browser works (Chrome " + pin.Version + ")"}, "What to do"},
+		{"works", 59, nil, false, []string{"browser works (Chrome " + pin.Version + ").", "are opened in it"}, "What to do"},
 		{"works, but old", 60, nil, true, []string{"works, but it is 60 days old", "stops using it at 90", "update Cuttle"}, ""},
-		{"not installed", 10, gatebrowser.ErrNotInstalled, false, []string{"is not installed", "`cuttle gate-browser install`, and restart"}, ""},
+		{"not installed", 10, gatebrowser.ErrNotInstalled, false, []string{"is not installed", "`cuttle gate-browser install`. No restart is needed"}, "restart cuttle"},
 		{"not installed, and old", 90, gatebrowser.ErrNotInstalled, false, []string{"has no browser", "update Cuttle"}, ""},
 		{"too old", 90, pin.MayRender(on(pin, 90)()), true, []string{"too old", "90 days ago", "update Cuttle"}, ""},
 		{"the clock", -1, pin.MayRender(on(pin, -1)()), true, []string{"clock is wrong", "set the clock"}, "update"},
 		{"changed", 1, errors.New(b.dir + "/x has changed"), true, []string{"x has changed.", "run `cuttle gate-browser install`"}, ""},
 		{"an old naut", 1, errRender{gate.ErrOldNaut}, true, []string{"this naut is too old", "never opened. What to do: install a naut, " + gate.NeedsNaut + ", and restart"}, "gate-browser install"},
-		{"another version's launcher", 1, fmt.Errorf("sandbox: %w", sandbox.ErrLauncher), true, []string{"another version of Cuttle", "run `cuttle gate-browser install` again, and restart"}, "new one"},
-		{"others above", 1, fmt.Errorf("sandbox: %w", &sandbox.OthersCanWriteError{Paths: []string{"/h/.local"}}), true, []string{"others can write to /h/.local. What", "run `chmod go-w /h/.local`, and restart"}, "gate-browser install"},
+		{"another version's launcher", 1, fmt.Errorf("sandbox: %w", sandbox.ErrLauncher), true, []string{"another version of Cuttle", "run `cuttle gate-browser install` again. No restart"}, "new one"},
+		{"others above", 1, fmt.Errorf("sandbox: %w", &sandbox.OthersCanWriteError{Paths: []string{"/h/.local"}}), true, []string{"others can write to /h/.local. What", "run `chmod go-w /h/.local`. No restart"}, "gate-browser install"},
 		{"others above, two spaces", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/my  docs/.local"}}, true, []string{"run `chmod go-w '/h/my  docs/.local'`"}, "gate-browser install"},
 		{"others above, an odd name", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/\x1b[2J\t/.local"}}, true, []string{"/h/[2J/.local", "There is no command here"}, "`chmod"},
 		{"others above, not UTF-8", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/\xff/.local"}}, true, []string{"There is no command here"}, "`chmod"},
 		{"an odd name in it", 1, &sandbox.OthersCanWriteError{Paths: []string{b.dir + "/a\x1b[2J"}}, true, []string{b.dir + "/a[2J."}, "chmod"},
 		{"an odd name that changed", 1, errors.New(b.dir + "/\x1b[2J\u202e\a has changed"), true, []string{"/[2J has changed"}, ""},
-		{"a sandbox that doesn't start", 1, errRender{errors.New("sandbox: bubblewrap: no such file")}, true, []string{"restart cuttle serve to try again", "report it"}, "gate-browser install"},
+		{"a sandbox that doesn't start", 1, errRender{errors.New("sandbox: bubblewrap: no such file")}, true, []string{"tries again by itself", "report it"}, "gate-browser install"},
 		{"others in it", 1, many, true, []string{"others can write to " + b.dir + " and ", "/b and 2 more.", "run `cuttle gate-browser install`"}, "chmod"},
 		{"another user above", 1, &sandbox.AnotherUserError{Path: "/h/.local"}, true, []string{"/h/.local belongs to another user", "find out why"}, "gate-browser install"},
 		{"another user in it", 1, &sandbox.AnotherUserError{Path: b.dir + "/x"}, true, []string{"belongs to another user", "gate-browser install"}, ""},
 		{"libraries", 1, &sandbox.MissingLibrariesError{Libs: []string{"libnss3.so", "libnssutil3.so", "libasound.so.2"}}, true, []string{"libnss3.so, libnssutil3.so, libasound.so.2", "`sudo apt-get install libnss3 libasound2t64`"}, ""},
-		{"a library nobody knows", 1, &sandbox.MissingLibrariesError{Libs: []string{"libnss3.so", "libx.so"}}, true, []string{"libx.so", "install them, and"}, "apt-get"},
+		{"a library nobody knows", 1, &sandbox.MissingLibrariesError{Libs: []string{"libnss3.so", "libx.so"}}, true, []string{"libx.so", "install them. No restart"}, "apt-get"},
 		{"no namespaces", 1, sandbox.ErrNoNested, true, []string{"user namespaces"}, "gate-browser install"},
 		{"anything else", 1, errRender{errors.New("naut\nsays  x")}, true, []string{"naut says x.", "report it"}, "gate-browser install"},
 	} {
@@ -90,7 +90,7 @@ func TestGateBrowserLine(t *testing.T) {
 	}
 	b.now = on(pin, 1)
 	l := b.line(errors.New("naut\nsaid\x1b  x"), nil)
-	if !strings.HasPrefix(l, "the gate's browser works") || !strings.HasSuffix(l, "). The first of two tries failed: naut said x.") {
+	if !strings.HasPrefix(l, "the gate's browser works") || !strings.HasSuffix(l, " opened in it. The first of two tries failed: naut said x.") {
 		t.Errorf("a first try that failed: %s", l)
 	}
 }
@@ -342,7 +342,7 @@ func TestServesGateBrowserRealNautWithChrome(t *testing.T) {
 	if len(log) != 3 || !strings.Contains(log[0], "is not installed") || !strings.Contains(log[2], "browser works") {
 		t.Errorf("one serve said %q", log)
 	}
-	want("no bubblewrap", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "/no/bwrap", "restart cuttle serve to try again")
+	want("no bubblewrap", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "/no/bwrap", "tries again by itself")
 	want("60 days", line(60, nil), "WARNING: the gate's browser works, but it is 60 days old")
 	// Nothing is started then: this bubblewrap doesn't exist, and the line doesn't say so.
 	want("90 days", line(90, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "too old", "What to do: update Cuttle")

@@ -369,6 +369,7 @@ const (
 	FlagCaseCollision  FlagKind = "case-collision"  // the change touches paths that a Mac or Windows disk takes for one
 	FlagSkipped        FlagKind = "skipped"         // ingest left out a built binary (known tool output is left out silently)
 	FlagRebaseMoved    FlagKind = "rebase-moved"    // the rebase onto main changed what the reviewer saw: look again
+	FlagScreensUnseen  FlagKind = "screens-unseen"  // the checks after the rebase say something of the screens that the reviewer wasn't told: look again
 	FlagCIFailed       FlagKind = "ci-failed"       // the remote's CI failed, or never answered
 	FlagRemoteRefused  FlagKind = "remote-refused"  // the remote refused the push or the credential
 	FlagRemoteDiverged FlagKind = "remote-diverged" // the remote's main holds commits Cuttle's doesn't

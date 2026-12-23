@@ -239,7 +239,7 @@ func TestRenderUnit(t *testing.T) {
 			g.Timeout = 50 * time.Millisecond
 		}
 		spent := &renderTime{used: time.Minute}
-		got, why, err := g.renderUnit(context.Background(), "u", unitCopy{t.TempDir()}, spent)
+		got, why, err := g.renderUnit(context.Background(), "u", aCopy(t, g), spent)
 		if err != nil || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", c.want) || (why == nil) != (c.why == "") || why != nil && !strings.Contains(why.Error(), c.why) {
 			t.Errorf("%s: %+v %v %v", c.what, got, why, err)
 		}
@@ -253,7 +253,7 @@ func TestRenderUnit(t *testing.T) {
 	a := newAsked()
 	a.may, a.looked = errors.New("too old by now"), a.at
 	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
-	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{t.TempDir()}, &renderTime{}); !errors.Is(why, a.may) || err != nil || a.looked.IsZero() {
+	if _, why, err := g.renderUnit(context.Background(), "u", aCopy(t, g), &renderTime{}); !errors.Is(why, a.may) || err != nil || a.looked.IsZero() {
 		t.Errorf("%v %v, looked at %v", why, err, a.looked)
 	}
 	// Or it is so only when the render starts, after it was asked.
@@ -264,12 +264,19 @@ func TestRenderUnit(t *testing.T) {
 		}
 		return nil
 	}
-	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{t.TempDir()}, &renderTime{}); !errors.Is(why, a.may) || err != nil || a.looked.IsZero() || asks != 2 {
+	if _, why, err := g.renderUnit(context.Background(), "u", aCopy(t, g), &renderTime{}); !errors.Is(why, a.may) || err != nil || a.looked.IsZero() || asks != 2 {
 		t.Errorf("%v %v, looked at %v, asked %d times", why, err, a.looked, asks)
 	}
 	a.may, a.Runner = nil, ends{out: "{}"}
-	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{}, &renderTime{}); why == nil || err != nil {
-		t.Errorf("no copy: %v %v", why, err)
+	for _, dir := range []string{"", t.TempDir(), filepath.Join(t.TempDir(), "unit-1"), g.Scratch, filepath.Join(g.Scratch, "gate-1"), filepath.Join(g.Scratch, "unit-1/x"), filepath.Join(g.Scratch, "unit-1/..")} {
+		if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{dir}, &renderTime{}); why == nil || !strings.Contains(why.Error(), "than a copy") || err != nil {
+			t.Errorf("%q is no copy: %v %v", dir, why, err)
+		}
+	}
+	for what, b := range map[string]*Browser{"none": nil, "no look": {MayRender: func() error { return nil }}} {
+		if say, err := (&Gate{Browser: b}).ownWord(context.Background()); say != "not done: the gate has no browser" || err != nil {
+			t.Errorf("%s: %q %v", what, say, err)
+		}
 	}
 	if _, why, err := (&Gate{}).renderUnit(context.Background(), "u", unitCopy{"/x"}, &renderTime{}); why == nil || err != nil {
 		t.Errorf("no browser: %v %v", why, err)
@@ -278,8 +285,46 @@ func TestRenderUnit(t *testing.T) {
 	a = newAsked()
 	a.Runner = ends{took: stop, err: sandbox.ErrOOM}
 	g.Browser = a.Browser
-	if _, why, err := g.renderUnit(ctx, "u", unitCopy{t.TempDir()}, &renderTime{}); why != nil || err != context.Canceled {
+	if _, why, err := g.renderUnit(ctx, "u", aCopy(t, g), &renderTime{}); why != nil || err != context.Canceled {
 		t.Errorf("serve stops: %v %v", why, err)
+	}
+}
+
+// aCopy is an empty unit where copyUnit puts one.
+func aCopy(t *testing.T, g *Gate) unitCopy {
+	t.Helper()
+	dir, err := os.MkdirTemp(g.Scratch, copyPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unitCopy{dir}
+}
+
+// Two renders at once in one turn would each take the memory that was free for one.
+func TestOneRenderInATurn(t *testing.T) {
+	a := newAsked()
+	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
+	var second error
+	a.Runner = ends{out: "{}"}
+	if why, err := g.withBrowser(context.Background(), func(ctx context.Context) error {
+		one := true
+		a.Runner = ends{out: "{}", took: func() {
+			if one {
+				one = false
+				_, second, _ = g.renderUnit(ctx, "u", aCopy(t, g), &renderTime{})
+			}
+		}}
+		for range 2 { // one after the other is fine
+			if _, why, err := g.renderUnit(ctx, "u", aCopy(t, g), &renderTime{}); why != nil || err != nil {
+				t.Errorf("%v %v", why, err)
+			}
+		}
+		return nil
+	}); why != nil || err != nil {
+		t.Error(why, err)
+	}
+	if second == nil || !strings.Contains(second.Error(), "two renders at once") {
+		t.Errorf("the second one: %v", second)
 	}
 }
 
@@ -302,7 +347,7 @@ func TestTheNextUnitInOneTurn(t *testing.T) {
 		"no sandbox": {func(t *testing.T, a *asked, g *Gate, ctx context.Context) {
 			was := a.Runner
 			a.Runner = ends{no: errors.New("no bubblewrap")}
-			if _, why, err := g.renderUnit(ctx, "first", unitCopy{t.TempDir()}, &renderTime{}); why == nil || err != nil {
+			if _, why, err := g.renderUnit(ctx, "first", aCopy(t, g), &renderTime{}); why == nil || err != nil {
 				t.Errorf("%v %v", why, err)
 			}
 			a.Runner = was
@@ -310,7 +355,7 @@ func TestTheNextUnitInOneTurn(t *testing.T) {
 		"no sandbox, and then a bad look": {func(t *testing.T, a *asked, g *Gate, ctx context.Context) {
 			was := a.Runner
 			a.Runner = ends{no: errors.New("no bubblewrap")}
-			g.renderUnit(ctx, "first", unitCopy{t.TempDir()}, &renderTime{})
+			g.renderUnit(ctx, "first", aCopy(t, g), &renderTime{})
 			a.Runner, a.says = was, broken
 		}, 1, broken.Error()},
 	} {
@@ -324,7 +369,7 @@ func TestTheNextUnitInOneTurn(t *testing.T) {
 			why, err := g.withBrowser(ctx, func(ctx context.Context) error {
 				c.first(t, a, g, ctx)
 				before, spent := a.looks, renderTime{}
-				_, why, err := g.renderUnit(ctx, "next", unitCopy{t.TempDir()}, &spent)
+				_, why, err := g.renderUnit(ctx, "next", aCopy(t, g), &spent)
 				if (why == nil) != (c.why == "") || why != nil && why.Error() != c.why || a.looks-before != c.looks {
 					t.Errorf("%v, after %d looks", why, a.looks-before)
 				}
@@ -342,7 +387,8 @@ func TestTheNextUnitInOneTurn(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	a := newAsked()
 	a.during = stop
-	if _, why, err := (&Gate{Scratch: t.TempDir(), Browser: a.Browser}).renderUnit(ctx, "u", unitCopy{t.TempDir()}, &renderTime{}); why != nil || err != context.Canceled {
+	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
+	if _, why, err := g.renderUnit(ctx, "u", aCopy(t, g), &renderTime{}); why != nil || err != context.Canceled {
 		t.Errorf("serve stops: %v %v", why, err)
 	}
 }
@@ -354,9 +400,9 @@ func TestNoWallsFromAUnit(t *testing.T) {
 	a := newAsked()
 	a.Runner = r
 	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
-	dir := t.TempDir()
-	writeUnit(t, dir, nil, "")
-	got, why, err := g.renderUnit(context.Background(), "u", unitCopy{dir}, &renderTime{})
+	c := aCopy(t, g)
+	writeUnit(t, c.dir, nil, "")
+	got, why, err := g.renderUnit(context.Background(), "u", c, &renderTime{})
 	if why != nil || err != nil {
 		t.Fatal(why, err)
 	}
@@ -643,8 +689,8 @@ func TestRealNautOpensACopyWithChrome(t *testing.T) {
 	g.Browser.Look = func(ctx context.Context) error { _, err := g.CheckBrowser(ctx); return err }
 	var spent renderTime
 	why, err := g.withBrowser(context.Background(), func(ctx context.Context) error {
-		if _, why, err := g.renderUnit(ctx, "u", unitCopy{udir}, &spent); err != nil || why == nil || !strings.Contains(why.Error(), "bind /work") {
-			t.Errorf("the export itself: %v %v", why, err)
+		if _, bad, err := g.render(ctx, "u", udir, nil); err == nil || bad != nil || !strings.Contains(err.Error(), "bind /work") {
+			t.Errorf("the export itself: %v %v", bad, err)
 		}
 		c, err := g.copyUnit(ctx, udir)
 		if err != nil {

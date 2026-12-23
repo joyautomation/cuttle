@@ -7,6 +7,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/budget"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -409,6 +410,11 @@ func TestRebaseClean(t *testing.T) {
 	if e.ws.file(r.Merge, "units/overview/hmi/src/page.svelte") != "<div>new</div>\n" || !strings.Contains(e.ws.file(r.Merge, "units/lift/programs/main.st"), "trip") {
 		t.Error("merge lost a change")
 	}
+	for _, g := range e.gate.runs { // an agent's round and a rebase of an ordinary request
+		if g.Revert {
+			t.Errorf("the gate took round %d for a revert", g.Round)
+		}
+	}
 }
 
 // A rebase that changes what the reviewer saw goes back to review; the
@@ -620,9 +626,18 @@ func TestRevertRunsNoAgent(t *testing.T) {
 	if l.Kind != store.RoundRevert || l.Agent != CuttleAgent || len(l.Gate) == 0 {
 		t.Fatalf("round %+v", l)
 	}
+	e.ws.commitOnMain(map[string]string{"units/overview/hmi/src/page.svelte": "<div>new</div>\n"})
 	e.approve(rv.ID)
 	e.step()
 	r = e.want(rv.ID, store.Applied)
+	// The gate is told, for the rebase of the revert too, and not for what it reverts.
+	var told []string
+	for _, g := range e.gate.runs {
+		told = append(told, fmt.Sprintf("%s %d %v", g.RequestID, g.Round, g.Revert))
+	}
+	if want := []string{id + " 1 false", rv.ID + " 1 true", rv.ID + " 2 true"}; !slices.Equal(told, want) {
+		t.Errorf("the gate was told %q, want %q", told, want)
+	}
 	if got := e.ws.file(r.Merge, "units/lift/programs/main.st"); got != baseRepo["units/lift/programs/main.st"] {
 		t.Errorf("main.st after revert: %q", got)
 	}

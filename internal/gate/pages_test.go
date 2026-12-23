@@ -358,9 +358,10 @@ func TestRealNautWorkerWithChrome(t *testing.T) {
 	}
 }
 
-// Two ways in which no page of a unit runs, whatever is in it: a page at the name
-// that naut's build gives an imported picture, which its content alone decides, and
-// an app.html of the unit's own that doesn't start the app.
+// Two ways in which a browser that goes to a page's address doesn't get the page: it
+// has the name that naut's build gives an imported picture, which its content alone
+// decides (a link inside the app still opens the page), or the unit has an app.html of
+// its own that doesn't start the app.
 func TestRealNautNeverStartedWithChrome(t *testing.T) {
 	const picture = "/_app/logo-OXKLHAZT.png"
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItiNKMZ1Qi+hcEKLNXzWgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELgui/wEPZWzwqQAAAABJRU5ErkJggg==") // 64 x 64, one color
