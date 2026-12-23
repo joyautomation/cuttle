@@ -131,6 +131,8 @@ func (b *gateBrowser) verdict(err error) string {
 		} else {
 			do = "ask whoever runs this machine: something on it, or the container that Cuttle is in, forbids them."
 		}
+	case errors.Is(err, sandbox.ErrLauncher):
+		do = "run `" + installBrowser + "` again" + thenRestart
 	case errors.As(err, &open) && above(open.Paths[0]):
 		// The command isn't put on one line like the rest: that would change a
 		// path with two spaces in it.

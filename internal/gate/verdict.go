@@ -87,7 +87,8 @@ const (
 	renderError  = "hmi/render-error"
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
-	renderOther  = "hmi/other" // naut has no such ID
+	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address, and naut refused
+	renderOther  = "hmi/other"          // naut has no such ID
 )
 
 // judge decides. It reads nothing but r.
@@ -115,7 +116,7 @@ func (r renderRun) judge() verdict {
 	for _, d := range *res.Diagnostics {
 		switch d.Severity {
 		case "warning":
-			if d.ID == renderWarn { // the check has said the others already
+			if d.ID == renderWarn || d.ID == renderBlock { // the check has said the others already
 				warns = append(warns, d)
 			}
 		case "info":
@@ -145,7 +146,7 @@ func (r renderRun) judge() verdict {
 		}
 	}
 	aside := func(d diag) bool {
-		if d.ID != renderError && d.ID != renderWarn {
+		if d.ID != renderError && d.ID != renderWarn && d.ID != renderBlock {
 			return false
 		}
 		route, _, _, ok := screenText(d)
@@ -361,7 +362,7 @@ func lines(first string, items []string) (out []string) {
 
 // shown are the findings for the card and the agent, errors first: a page
 // chooses what is in them, so they are few, short and plain. A file's name is
-// not passed on, nor is an ID that isn't one of a render's three: such a finding
+// not passed on, nor is an ID that isn't one of a render's four: such a finding
 // gets one that the gate's own messages never have, and is quoted.
 func shown(errs, warns []diag) []store.Diagnostic {
 	out := []store.Diagnostic{}
@@ -370,7 +371,7 @@ func shown(errs, warns []diag) []store.Diagnostic {
 			return
 		}
 		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that cuttle doesn't know: %q", cut(d.Message))}
-		if d.ID == renderError || d.ID == renderFailed || d.ID == renderWarn {
+		if d.ID == renderError || d.ID == renderFailed || d.ID == renderWarn || d.ID == renderBlock {
 			x.ID, x.Message = d.ID, cut(d.Message)
 		}
 		if _, _, text, ok := screenText(d); sev == store.SevError && ok && strings.HasPrefix(text, "throws:") {

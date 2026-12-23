@@ -660,6 +660,63 @@ func TestInstallReplacesWhatARenderRefuses(t *testing.T) {
 	}
 }
 
+// The browser of a Cuttle with another launcher gets this one's, in place and
+// without the zip. With a fault beside it, it is installed anew.
+func TestInstallRepairsTheLauncher(t *testing.T) {
+	home(t)
+	defer syscall.Umask(syscall.Umask(0o077))
+	z := makeZip(t, good...)
+	in, from := installer(t, z), zipFile(t, z)
+	dir, err := in.Install(context.Background(), from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := tree(t, in.Root)
+	const text = "#!/bin/sh\nexec " + sandbox.BrowserDir + "/chrome-headless-shell --gpu-sandbox-start-early \"$@\"\n" // the first launcher
+	old := func() {
+		t.Helper()
+		os.WriteFile(dir+"/launch", []byte(text), 0o755)
+		l, _ := os.ReadFile(dir + "/files.sha256")
+		os.WriteFile(dir+"/files.sha256", []byte(strings.Replace(string(l), sum([]byte(sandbox.BrowserLauncherText)), sum([]byte(text)), 1)), 0o644)
+		if err := checkFiles(dir, sum(z)); err != nil {
+			t.Fatal(err)
+		}
+		if err := Check(dir, sum(z)); !errors.Is(err, sandbox.ErrLauncher) {
+			t.Fatalf("an old launcher: %v", err)
+		}
+	}
+	old()
+	before, _ := os.Stat(dir + "/libEGL.so")
+	if _, err := in.Install(context.Background(), "/no/such.zip"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(dir + "/libEGL.so")
+	if err := Check(dir, sum(z)); err != nil || !os.SameFile(before, after) {
+		t.Errorf("%v; the same files: %v", err, os.SameFile(before, after))
+	}
+	if got := tree(t, in.Root); !slices.Equal(got, fresh) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(fresh, "\n"))
+	}
+
+	for what, change := range map[string]func(){
+		"a changed file": func() { os.WriteFile(dir+"/libEGL.so", []byte("b library"), 0o644) },
+		"another download": func() {
+			l, _ := os.ReadFile(dir + "/files.sha256")
+			os.WriteFile(dir+"/files.sha256", append([]byte("zip 0"), l[5:]...), 0o644)
+		},
+		"a launcher that isn't on its list": func() { os.WriteFile(dir+"/launch", []byte("#!/bin/sh\n"), 0o755) },
+	} {
+		old()
+		change()
+		if _, err := in.Install(context.Background(), "/no/such.zip"); err == nil {
+			t.Errorf("%s: repaired without the zip", what)
+		}
+		if _, err := in.Install(context.Background(), from); err != nil || Check(dir, sum(z)) != nil {
+			t.Errorf("%s: %v, %v", what, err, Check(dir, sum(z)))
+		}
+	}
+}
+
 func TestCheckFiles(t *testing.T) {
 	home(t)
 	z := makeZip(t, good...)

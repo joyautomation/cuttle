@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -142,10 +145,43 @@ func nautSays(t *testing.T, out string) (render string, messages []string) {
 
 func TestBrowserLauncherText(t *testing.T) {
 	const want = `#!/bin/sh
+for a; do
+	shift
+	case $a in
+	-enable-unsafe-swiftshader | -enable-unsafe-swiftshader=* | --enable-unsafe-swiftshader | --enable-unsafe-swiftshader=*) ;;
+	*) set -- "$@" "$a" ;;
+	esac
+done
 exec /opt/cuttle/browser/chrome-headless-shell --gpu-sandbox-start-early "$@"
 `
 	if BrowserLauncherText != want {
 		t.Errorf("the launcher is\n%s", BrowserLauncherText)
+	}
+}
+
+// The launcher takes one flag of naut's out, and passes on all else.
+func TestBrowserLauncherArguments(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "chrome-headless-shell"), []byte("#!/bin/sh\nprintf '%s\\0' \"$@\"\n"), 0o755)
+	launch := filepath.Join(dir, BrowserLauncher)
+	os.WriteFile(launch, []byte(strings.Replace(BrowserLauncherText, BrowserDir, dir, 1)), 0o755)
+	const flag = "--enable-unsafe-swiftshader"
+	keep := []string{"--headless=new", "", "a b", "*", "$HOME", "--x=" + flag, flag + "2", "two\nlines", "-e", "", "it's", `\n`, "--", "about:blank"}
+	given := []string{flag, flag + "=1", flag[1:]}
+	for i, a := range keep {
+		given = append(given, a)
+		if i%3 == 0 {
+			given = append(given, flag, flag+"=", flag[1:]+"=x y")
+		}
+	}
+	for _, c := range []struct{ given, want []string }{{given, keep}, {nil, nil}, {[]string{flag}, nil}} {
+		c2 := exec.Command(launch, c.given...)
+		c2.Dir = "/" // where a * would find something
+		out, err := c2.Output()
+		got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+		if want := append([]string{"--gpu-sandbox-start-early"}, c.want...); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %v\n%q\nwant\n%q", c.given, err, got, want)
+		}
 	}
 }
 
@@ -260,9 +296,9 @@ func TestRenderRefusals(t *testing.T) {
 	t.Setenv("HOME", above)
 
 	write(BrowserLauncherText + "\n")
-	refused("a longer launcher", "the text it must", ok, Spec{Profile: Render})
+	refused("a longer launcher", "isn't this Cuttle's", ok, Spec{Profile: Render})
 	write(strings.Replace(BrowserLauncherText, "--gpu-sandbox-start-early", "--no-sandbox", 1))
-	refused("another launcher", "the text it must", ok, Spec{Profile: Render})
+	refused("another launcher", "isn't this Cuttle's", ok, Spec{Profile: Render})
 	os.Rename(launcher, filepath.Join(dir, "real"))
 	refused("no launcher", BrowserLauncher, ok, Spec{Profile: Render})
 	write(BrowserLauncherText)
@@ -560,9 +596,22 @@ func TestRenderRealNautProcessKinds(t *testing.T) {
 
 // What a page's own script reaches: naut's server, and nothing else. The page
 // is told the address of Chrome's DevTools, which it would have to find, and is
-// refused all the same.
+// refused all the same. naut has a block of its own for other addresses, which
+// is lifted here: what refuses then is ours. The test itself listens on the
+// machine's own 127.0.0.1, which a page would reach if the network were shared.
 func TestRenderRealNautReach(t *testing.T) {
 	b := newRTB(t)
+	var asked atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}))
+	defer host.Close()
+	if resp, err := http.Get(host.URL); err != nil || asked.Swap(0) != 1 {
+		t.Fatalf("the control: %v", err)
+	} else {
+		resp.Body.Close()
+	}
 	unit := hmiUnit(t, b.dir(t, "unit"), `
   const { real, held } = window;
   const t = (p) => Promise.race([p.then((r) => 'REACHED ' + r, () => 'no'), new Promise((r) => real(() => r('no'), 3000))]);
@@ -576,6 +625,7 @@ func TestRenderRealNautReach(t *testing.T) {
     say('new', await t(fetch('http://' + dev + '/json/new?file:///etc/passwd', { method: 'PUT' }).then((r) => r.status)));
     say('ws', await t(new Promise((ok, no) => { const w = new WebSocket('ws://' + dev + path); w.onopen = ok; w.onerror = no })));
     say('file', await t(fetch('file:///etc/passwd').then((r) => r.text())));
+    say('host', await t(fetch('`+host.URL+`/').then((r) => r.status)));
     say('net', await t(fetch('http://1.1.1.1/', { mode: 'no-cors' }).then((r) => r.type)));
     say('dns', await t(fetch('http://example.com/', { mode: 'no-cors' }).then((r) => r.type)));
     console.error(new Error('reach ' + out.join(' ') + ' end'));
@@ -595,11 +645,14 @@ func TestRenderRealNautReach(t *testing.T) {
 	if err := os.WriteFile(html, []byte(strings.Replace(string(page), "<head>", hold, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := b.render(t, unit, append([]string{"render-watch"}, nautCheck...)...)
+	out := b.render(t, unit, "render-watch", ToolsDir+"/naut", "check", "--json", "--render-external", ".")
 	render, errs := nautSays(t, out)
-	const want = "reach naut=REACHED 200 told=true json=no new=no ws=no file=no net=no dns=no end"
+	const want = "reach naut=REACHED 200 told=true json=no new=no ws=no file=no host=no net=no dns=no end"
 	if render == "" || !strings.Contains(strings.Join(errs, "\n"), want) {
 		t.Errorf("render %q, want %q in %q\n%s", render, want, errs, out)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the machine's own 127.0.0.1 was asked %d times", n)
 	}
 }
 

@@ -131,6 +131,21 @@ func TestWatchSeesOnlyTheRender(t *testing.T) {
 	}
 }
 
+// A process that was there for a moment at the start, without a wall, is in the
+// report at the end.
+func TestWatchKeepsAShortLife(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const script = `(exec -a /x/chrome-headless-shell bash -c 'sleep 0.1; :' --type=gpu-process) & sleep 1`
+	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
+	c.Args[0] = HelperName
+	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "kind=gpu-process ") || !strings.Contains(string(out), " filters=+0 ") {
+		t.Errorf("%v %s", err, out)
+	}
+}
+
 // What the watcher makes of a /proc that it can't read all of: never a wall
 // that must be there.
 func TestWhatCantBeReadIsNoWall(t *testing.T) {

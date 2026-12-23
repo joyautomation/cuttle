@@ -70,7 +70,8 @@ func (in *Installer) Install(ctx context.Context, from string) (dir string, err 
 		return "", err
 	}
 	defer func() { unlock(err != nil) }()
-	if Check(dir, dl.SHA256) == nil {
+	have := Check(dir, dl.SHA256)
+	if have == nil {
 		in.logf("%s is installed already", dir)
 		return dir, nil
 	}
@@ -90,6 +91,15 @@ func (in *Installer) Install(ctx context.Context, from string) (dir string, err 
 	}
 	defer os.RemoveAll(stage) // gone by then when all went well
 
+	// Another version of Cuttle's, and else as it was installed: the zip isn't
+	// needed again. (Check looks at the launcher after the owners and modes.)
+	if errors.Is(have, sandbox.ErrLauncher) && checkFiles(dir, dl.SHA256) == nil {
+		in.logf("the browser is there, and gets this Cuttle's launcher")
+		if err := relaunch(stage, dir); err != nil {
+			return "", err
+		}
+		return dir, Check(dir, dl.SHA256)
+	}
 	zip, size, err := in.fetch(ctx, dl, from, stage, lim.ZipBytes)
 	if err != nil {
 		return "", err
@@ -277,6 +287,39 @@ func (in *Installer) get(ctx context.Context, url string) (io.ReadCloser, error)
 		return nil, fmt.Errorf("the download failed: %s answered %s", url, resp.Status)
 	}
 	return resp.Body, nil
+}
+
+// relaunch gives the browser in dir this Cuttle's launcher, and its list the hash
+// of it. Cut off in between, the two don't fit, and the next install starts anew.
+func relaunch(stage, dir string) error {
+	list, err := os.ReadFile(filepath.Join(dir, listFile))
+	if err != nil {
+		return err
+	}
+	var out strings.Builder
+	for l := range strings.Lines(string(list)) {
+		if strings.HasSuffix(l, "  "+sandbox.BrowserLauncher+"\n") {
+			h := sha256.Sum256([]byte(sandbox.BrowserLauncherText))
+			l = hex.EncodeToString(h[:]) + "  " + sandbox.BrowserLauncher + "\n"
+		}
+		out.WriteString(l)
+	}
+	for _, f := range []struct {
+		name, text string
+		mode       fs.FileMode
+	}{{sandbox.BrowserLauncher, sandbox.BrowserLauncherText, 0o755}, {listFile, out.String(), 0o644}} {
+		p := filepath.Join(stage, f.name)
+		if err := os.WriteFile(p, []byte(f.text), 0o600); err != nil {
+			return err
+		}
+		if err := os.Chmod(p, f.mode); err != nil { // whatever the umask
+			return err
+		}
+		if err := os.Rename(p, filepath.Join(dir, f.name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // swap puts stage at dir. A folder that is there already is one that
