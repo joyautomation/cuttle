@@ -32,6 +32,8 @@ export interface Client {
 	drop(id: string): Promise<Detail>;
 	/** Ends a wait on the remote. phase is the wait the person saw. */
 	stop(id: string, phase: 'ci' | 'push'): Promise<Detail>;
+	/** Ends a request that is in its checks, or approved and not merged. round is the one the card showed: in its checks, or approved. */
+	withdraw(id: string, phase: 'checks' | 'merge', round: number, reason: string): Promise<Detail>;
 	instance(): Promise<InstanceEvent>;
 	/** The model of what the unit's task runs (Show logic). From a unit's page the unit is the page's own. */
 	logicDiagram(task: string, signal?: AbortSignal): Promise<LogicDiagramResponse>;
@@ -78,6 +80,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		pickup: (id, text) => call(`/requests/${enc(id)}/pickup`, json('POST', { text })),
 		drop: (id) => call(`/requests/${enc(id)}/drop`, { method: 'POST' }),
 		stop: (id, phase) => call(`/requests/${enc(id)}/stop`, json('POST', { phase })),
+		withdraw: (id, phase, round, reason) => call(`/requests/${enc(id)}/stop`, json('POST', { phase, round, reason })),
 		instance: () => call('/instance'),
 		logicDiagram: (task, signal) => call(`/logic/diagram?task=${enc(task)}`, { signal }),
 		diagram: (id, path, signal) => call(`/requests/${enc(id)}/diagram?path=${enc(path)}`, { signal }),

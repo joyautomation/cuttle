@@ -65,7 +65,10 @@ export interface LogicDiagramResponse {
 }
 export interface Diff { screens: FileDiff[]; logic: FileDiff[]; tests: FileDiff[]; config: FileDiff[]; system: FileDiff[] }
 export interface Twin { unit: string; url: string }
-export interface Decision { kind: string; by: string; at: string; round: number; commit: string; tree: string; reason?: string }
+export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
+	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Cuttle's words */
+	withdrawn?: string;
+}
 
 export interface UnitApply {
 	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
@@ -114,7 +117,7 @@ export interface Detail {
 	/** the wait on the remote's CI, and how it ended; absent without a remote */
 	remote?: RemoteGate;
 	/** what the person reading may do now; the server checks again. The card has no other way to know who reads it. */
-	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | string)[];
+	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | string)[];
 }
 /** failed: CI failed, the remote refused, or (while approved) it waits behind another request. detail and url are
  * the remote's words, capped. */

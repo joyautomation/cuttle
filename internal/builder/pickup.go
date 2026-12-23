@@ -125,7 +125,7 @@ func mayDrop(c api.Caller, r *store.Request) error {
 // themselves make, so a button can't disagree with them, but for one case:
 // a crash between Land and the store write leaves a request approved with
 // its commit already on main. Stop asks git for that and answers "moved
-// on"; can doesn't, as it runs for every card read, so stop-ci is offered
+// on"; can doesn't, as it runs for every card read, so stop-ci or stop-merge is offered
 // until the builder has caught up. The click then changes nothing.
 func (s *Service) can(c api.Caller, r store.Request) []string {
 	if only(c, authz.Front) != nil || person(c) != nil {
@@ -143,6 +143,12 @@ func (s *Service) can(c api.Caller, r store.Request) []string {
 		out = append(out, api.CanStopCI)
 	case api.StopPush:
 		out = append(out, api.CanStopPush)
+	}
+	switch withdrawPhase(r) {
+	case api.StopChecks:
+		out = append(out, api.CanStopChecks)
+	case api.StopMerge:
+		out = append(out, api.CanStopMerge)
 	}
 	return out
 }

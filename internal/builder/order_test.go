@@ -483,7 +483,7 @@ func TestASecondStopAfterStopThePush(t *testing.T) {
 	e.one()
 	e.want(h, store.Applying)
 	e.stopped(x, func() {
-		if _, err := e.b.Stop(e.ctx, h, "ana", api.StopPush); err != nil {
+		if _, err := e.b.Stop(e.ctx, h, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
 			t.Error(err)
 		}
 		e.b.Wake()
@@ -807,7 +807,7 @@ func TestAPersonEndsItDuringAStep(t *testing.T) {
 	e.ok(e.approve(x))
 	e.one() // staged
 	e.b.Remote = pushHook{fr, func() {
-		if _, err := e.b.Stop(e.ctx, x, "ana", api.StopCI); err != nil {
+		if _, err := e.b.Stop(e.ctx, x, "ana", api.StopBody{Phase: api.StopCI}); err != nil {
 			t.Error(err)
 		}
 	}}

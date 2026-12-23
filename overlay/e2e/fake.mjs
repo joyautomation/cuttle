@@ -115,8 +115,16 @@ export function start(frontPort, unitPort, opts = {}) {
 	const checks = { why: 'checks', text: 'waiting for the checks of r-1 to end. Opening screens in a browser is part of them, which can take some minutes' };
 	add('r-turn', ci, { can: undefined, remote: undefined, waiting: checks });
 	add('r-revturn', waits, { title: 'Revert: Seal-in rung', revert_of: 'r-applied', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: undefined, waiting: { why: 'round', text: 'waiting for the runner that works on r-1 to end its round' } });
+	add('r-gating', fixture('detail_gating'));
+	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
+	add('r-withdrawn', fixture('detail_withdrawn'));
+	add('r-rejected', fixture('detail_rejected'));
+	add('r-wordsgone', fixture('detail_withdrawn'), { title: 'Long words', decision: { kind: 'reject', by: W('by'), at: '', round: 1, reason: W('reason'), withdrawn: 'before it was merged; approved by ' + W('approver') + ' (round 1)' } });
+	const withdrawn = { checks: 'while round 1 was being checked', merge: 'before it was merged; approved by admin (round 1)' };
 	const ACTS = {
-		stop: (d, b) => b.phase === 'ci'
+		stop: (d, b) => withdrawn[b.phase]
+			? Object.assign(d, { state: 'rejected', can: undefined, waiting: undefined, decision: { kind: 'reject', by: 'admin', at: '', round: 1, reason: b.reason, withdrawn: withdrawn[b.phase] } })
+			: b.phase === 'ci'
 			? Object.assign(d, { state: 'review', can: undefined, decision: undefined, flags: [{ kind: 'ci-failed', severity: 'red', detail: 'stopped by admin while CI ran' }], remote: { phase: 'failed', branch: 'b', detail: 'stopped by admin' } })
 			: Object.assign(d, { state: 'apply-failed', can: undefined, apply: { commit: d.merge, ok: false, units: [] }, remote: { ...d.remote, detail: 'merged here, not pushed: stopped by admin (last error: dial tcp: i/o timeout). The change stays on main and goes out with the next approval unless it is reverted' } }),
 		pickup: (d, b) => Object.assign(d, { picked_by: 'admin', pickup_text: b.text, can: ['drop'], waiting: { why: 'your_runner', text: 'waiting for your runner: you have none', owner: 'admin' } }),

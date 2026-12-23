@@ -110,7 +110,7 @@ func TestCanStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.step()
-	check("approved behind the holder", b, "", "")
+	check("approved behind the holder", b, api.CanStopMerge, "")
 	for i := 0; i < 5 && e.get(a).State != store.Applying; i++ {
 		ck.add(11 * time.Second)
 		e.step()

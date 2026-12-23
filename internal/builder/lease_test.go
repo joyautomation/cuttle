@@ -1367,10 +1367,8 @@ func TestNoTreeRequeueIsBounded(t *testing.T) {
 // The guards (from the old daily_test): nothing is gated,
 // or sent to review, without a commit.
 func TestGateRefusesARoundWithNoCommit(t *testing.T) {
-	e := setup(t, editLift)
-	id := e.create("x", "lift")
-	e.step()
-	e.want(id, store.Review)
+	e := orderSetup(t)
+	id := e.checked(lift("x"))
 	if _, err := e.st.Update(id, func(x *store.Request) error { x.Latest().Commit = ""; return nil }); err != nil {
 		t.Fatal(err)
 	}

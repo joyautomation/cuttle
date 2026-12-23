@@ -150,10 +150,12 @@ type Detail struct {
 
 // Detail.Can.
 const (
-	CanPickup   = "pickup"    // POST /requests/{id}/pickup
-	CanDrop     = "drop"      // POST /requests/{id}/drop
-	CanStopCI   = "stop-ci"   // POST /requests/{id}/stop, phase StopCI
-	CanStopPush = "stop-push" // the same, phase StopPush
+	CanPickup     = "pickup"      // POST /requests/{id}/pickup
+	CanDrop       = "drop"        // POST /requests/{id}/drop
+	CanStopCI     = "stop-ci"     // POST /requests/{id}/stop, phase StopCI
+	CanStopPush   = "stop-push"   // the same, phase StopPush
+	CanStopChecks = "stop-checks" // the same, phase StopChecks
+	CanStopMerge  = "stop-merge"  // the same, phase StopMerge
 )
 
 // Waiting.Why.
@@ -308,17 +310,25 @@ type RejectBody struct {
 	Reason string `json:"reason"`
 }
 
-// StopBody is POST /requests/{id}/stop. Phase names the wait the person
+// StopBody is POST /requests/{id}/stop. Phase names what the person
 // saw and meant: StopCI (approved, waiting for CI) or StopPush (merged, its
-// push of main pending). A request that has moved on is wrong_state and
-// nothing changes.
+// push of main pending) end a wait on the remote. StopChecks (in its checks) and
+// StopMerge (approved, not merged and not out for CI) withdraw the request: it ends
+// as rejected. A request that has moved on is wrong_state and nothing changes.
 type StopBody struct {
 	Phase string `json:"phase"`
+	// Round, for a withdrawal, is the round the card showed: the one in its
+	// checks, or the one that was approved (decision.round).
+	Round int `json:"round,omitempty"`
+	// Reason, for a withdrawal, is why. It may be empty.
+	Reason string `json:"reason,omitempty"`
 }
 
 const (
-	StopCI   = "ci"
-	StopPush = "push"
+	StopCI     = "ci"
+	StopPush   = "push"
+	StopChecks = "checks"
+	StopMerge  = "merge"
 )
 
 // UnitStatus is one unit in GET /instance.

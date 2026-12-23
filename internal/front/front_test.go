@@ -223,6 +223,9 @@ func TestOriginRulesReachService(t *testing.T) {
 	if r := post("/_cuttle/api/requests/r1/stop", frontO, `{"phase":"push"}`); r.StatusCode != 200 || svc.stopped.Phase != "push" {
 		t.Fatalf("front stop: %d %+v", r.StatusCode, svc.stopped)
 	}
+	if r := post("/_cuttle/api/requests/r1/stop", frontO, `{"phase":"checks","round":2,"reason":"no"}`); r.StatusCode != 200 || svc.stopped != (api.StopBody{Phase: "checks", Round: 2, Reason: "no"}) {
+		t.Fatalf("a withdrawal: %d %+v", r.StatusCode, svc.stopped)
+	}
 	// The share route: the front only.
 	for _, o := range []string{twinO, unitO, ""} {
 		if r := post("/_cuttle/api/requests/r1/share", o, ""); r.StatusCode != 403 {

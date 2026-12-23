@@ -86,7 +86,7 @@ func TestAgentCallsOnlyItsMethods(t *testing.T) {
 	}
 }
 
-// Approve and Reject have two walls, their own and act's. Each holds with the
+// Approve, Reject and Stop have two walls, their own and act's. Each holds with the
 // other one open, at its own call.
 func TestEachWallOfADecisionHoldsAlone(t *testing.T) {
 	e, s := svcSetup(t, editLift)
@@ -101,6 +101,10 @@ func TestEachWallOfADecisionHoldsAlone(t *testing.T) {
 		},
 		"Reject": func(c api.Caller) error {
 			_, err := s.Reject(e.ctx, c, res.ID, api.RejectBody{Reason: "no"})
+			return err
+		},
+		"Stop": func(c api.Caller) error {
+			_, err := s.Stop(e.ctx, c, res.ID, api.StopBody{Phase: api.StopChecks, Round: 1})
 			return err
 		},
 	}

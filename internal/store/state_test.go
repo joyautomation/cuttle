@@ -8,9 +8,9 @@ var allowed = map[[2]State]bool{
 	{Queued, Working}: true, {Queued, Rejected}: true, {Queued, Failed}: true,
 	{Working, Queued}: true, {Working, Questions}: true, {Working, Gating}: true, {Working, Failed}: true,
 	{Questions, Queued}: true, {Questions, Rejected}: true,
-	{Gating, Working}: true, {Gating, Queued}: true, {Gating, Review}: true, {Gating, Failed}: true,
+	{Gating, Working}: true, {Gating, Queued}: true, {Gating, Review}: true, {Gating, Failed}: true, {Gating, Rejected}: true,
 	{Review, Queued}: true, {Review, Approved}: true, {Review, Rejected}: true,
-	{Approved, Applying}: true, {Approved, Queued}: true, {Approved, Review}: true, {Approved, Failed}: true,
+	{Approved, Applying}: true, {Approved, Queued}: true, {Approved, Review}: true, {Approved, Failed}: true, {Approved, Rejected}: true,
 	{Applying, Applied}: true, {Applying, ApplyFailed}: true,
 }
 

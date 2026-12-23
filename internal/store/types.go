@@ -421,4 +421,7 @@ type Decision struct {
 	Commit string       `json:"commit,omitempty"`
 	Tree   string       `json:"tree,omitempty"`
 	Reason string       `json:"reason,omitempty"` // a rejection's reason
+	// Withdrawn is set on a rejection that ended a request on its way to main: where it
+	// was, and who had approved it. The text is Cuttle's: "while round 2 was being checked".
+	Withdrawn string `json:"withdrawn,omitempty"`
 }

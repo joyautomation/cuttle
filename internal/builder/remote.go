@@ -241,8 +241,8 @@ func (b *Builder) dropStaged(ctx context.Context, r store.Request) (store.Reques
 		}
 	}
 	return b.Store.Update(r.ID, func(x *store.Request) error {
-		if x.State != store.Approved {
-			return &store.WrongStateError{State: x.State, Why: "not approved"}
+		if err := stillApproved(*x, r); err != nil {
+			return err
 		}
 		x.Remote = nil
 		return nil
@@ -284,8 +284,8 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 			return err
 		}
 		_, err = b.Store.Update(r.ID, func(x *store.Request) error {
-			if x.State != store.Approved {
-				return &store.WrongStateError{State: x.State, Why: "not approved"}
+			if err := stillApproved(*x, r); err != nil {
+				return err
 			}
 			clearRemoteFlags(x)
 			x.Remote = &store.RemoteGate{Phase: store.RemoteStaged, Branch: remoteBranch(r.ID), Onto: head, Staged: staged}
@@ -300,8 +300,11 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 		}
 		now := b.now().UTC()
 		_, err := b.Store.Update(r.ID, func(x *store.Request) error {
-			if x.State != store.Approved || x.Remote == nil {
-				return &store.WrongStateError{State: x.State, Why: "not approved"}
+			if err := stillApproved(*x, r); err != nil {
+				return err
+			}
+			if x.Remote == nil || x.Remote.Staged != rg.Staged {
+				return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
 			}
 			x.Remote.Phase, x.Remote.PushedAt = store.RemoteWaiting, &now
 			return nil
@@ -358,7 +361,7 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 			b.landMu.Unlock()
 			return gerr
 		}
-		if cur.State != store.Approved || cur.Remote == nil || cur.Remote.Staged != rg.Staged {
+		if stillApproved(cur, r) != nil || cur.Remote == nil || cur.Remote.Staged != rg.Staged {
 			b.landMu.Unlock()
 			b.clearDue(r.ID)
 			return nil // stopped meanwhile
@@ -384,8 +387,11 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		return b.ciFailed(ctx, r, fmt.Sprintf("CI didn't finish within %s", b.RemoteTimes.Timeout), res.URL)
 	}
 	_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
-		if x.State != store.Approved || x.Remote == nil {
-			return &store.WrongStateError{State: x.State, Why: "not approved"}
+		if err := stillApproved(*x, r); err != nil {
+			return err
+		}
+		if x.Remote == nil || x.Remote.Staged != rg.Staged {
+			return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
 		}
 		x.Remote.CheckedAt = &now
 		x.Remote.Detail, x.Remote.URL = shortText(res.Detail), safeURL(res.URL)
@@ -406,7 +412,12 @@ func (b *Builder) backToReview(ctx context.Context, r store.Request, kind store.
 	if err := b.Remote.DeleteBranch(ctx, r.ID); err != nil {
 		b.Logf("builder: %s: deleting the remote branch: %v", r.ID, err)
 	}
-	_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, sendBack(r.ID, kind, flagText, detail, url)))
+	_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, func(x *store.Request) error {
+		if err := stillApproved(*x, r); err != nil {
+			return err
+		}
+		return sendBack(r.ID, kind, flagText, detail, url)(x)
+	}))
 	if err == nil {
 		if derr := b.WS.DropStage(ctx, r.ID); derr != nil {
 			b.Logf("builder: %s: dropping the staged ref: %v", r.ID, derr)
@@ -425,15 +436,18 @@ func sendBack(id string, kind store.FlagKind, flagText, detail, url string) func
 	}
 }
 
-// Stop is a person's stop of a request that holds main (the Service has
-// checked who). phase is the wait the person saw: "ci" or "push". A request
-// that has moved on (green and landed, pushed, applied) is wrong_state and
-// nothing changes. A CI wait goes back to review, as a failed CI does: its
+// Stop is a person's stop of a request that holds main, or their withdrawal of one
+// that doesn't (withdraw); the Service has checked who. For a stop, s.Phase is the
+// wait the person saw: "ci" or "push". A request that has moved on (green and landed,
+// pushed, applied) is wrong_state and nothing changes. A CI wait goes back to review, as a failed CI does: its
 // decision is cleared, so it must be approved again. A merged request whose
 // push of main is pending ends as apply-failed, with the last reason; main
 // keeps the commit, as for a refused push. It runs under the same lock as
 // Land and the push of main, so the stop and the move never interleave.
-func (b *Builder) Stop(ctx context.Context, id, by, phase string) (store.Request, error) {
+func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (store.Request, error) {
+	if s.Phase == api.StopChecks || s.Phase == api.StopMerge {
+		return b.withdraw(ctx, id, by, s)
+	}
 	if b.Remote == nil {
 		return store.Request{}, &store.WrongStateError{Why: "no remote wait to stop"}
 	}
@@ -445,7 +459,7 @@ func (b *Builder) Stop(ctx context.Context, id, by, phase string) (store.Request
 		return store.Request{}, err
 	}
 	moved := &store.WrongStateError{State: cur.State, Why: "the request has moved on from the wait the stop meant"}
-	if !holdsMain(cur) || (phase == "ci") != (cur.State == store.Approved) {
+	if !holdsMain(cur) || (s.Phase == api.StopCI) != (cur.State == store.Approved) {
 		b.landMu.Unlock()
 		return store.Request{}, moved
 	}

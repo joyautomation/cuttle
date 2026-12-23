@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { titleCut, byVia, canApprove, canRevert, clip, diffLines, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, STOPS } from './card';
+	import { titleCut, byVia, canApprove, canRevert, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, STOPS, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -64,6 +64,8 @@
 	const runnerLine = $derived(d ? runnerText(d) : undefined);
 	const remoteLine = $derived(d ? remoteText(d) : undefined);
 	const stop = $derived(STOPS.find((s) => d?.can?.includes(s.can)));
+	const withdraw = $derived(d ? withdrawal(d) : undefined);
+	const endedLine = $derived(d ? endedText(d) : undefined);
 	const events = $derived(mergeEvents(fetched, live));
 
 	async function act(f: () => Promise<Detail | { id: string }>) {
@@ -145,6 +147,9 @@
 	{#if msg}<p class="err" role="alert">{msg}</p>{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
+	{#if endedLine}
+		<section aria-label="How it ended"><p class="notice">{endedLine}</p>{#if d.decision?.reason}<Prose text={d.decision.reason} />{/if}</section>
+	{/if}
 	{#if d.refs?.length}
 		<p class="refs" aria-label="Filed for">Filed by {clean(d.service || d.by)} for {#each d.refs as r, i}{i ? ', ' : ''}<code>{clean(r.kind)}:{clean(r.id)}</code>{/each}</p>
 	{:else if d.via}
@@ -291,6 +296,13 @@
 	{#if runnerLine}<p class="notice" aria-label="Runner">{runnerLine}</p>{/if}
 	{#if d.interrupted}<p class="notice">{d.interrupted} {d.interrupted === 1 ? 'round was' : 'rounds were'} cut off; at 3 the request fails.</p>{/if}
 
+	{#if withdraw}
+		<section class="actions" aria-label="Withdraw">
+			<textarea rows="1" aria-label="Reason to withdraw" placeholder="Reason to withdraw (optional)" bind:value={draft.withdraw}></textarea>
+			<button class="reject" disabled={busy || settling} onclick={() => act(() => client.withdraw(d!.id, withdraw.phase, withdraw.round, draft.withdraw).then((r) => ((draft.withdraw = ''), r)))}>Withdraw</button>
+			<small>{withdraw.what}</small>
+		</section>
+	{/if}
 	{#if d.state === 'review'}
 		<section class="actions" aria-label="Decide">
 			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
