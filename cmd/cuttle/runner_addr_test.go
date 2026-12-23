@@ -220,8 +220,12 @@ func TestServeRunnerListener(t *testing.T) {
 	if st := get(http.MethodPost, take, "", nil); st != http.StatusUnauthorized {
 		t.Errorf("take without a token: %d, want 401", st)
 	}
+	// a runner on this machine may say localhost, with the listener's port
+	if st := get(http.MethodPost, take, "localhost:"+port, nil); st != http.StatusUnauthorized {
+		t.Errorf("take as localhost without a token: %d, want 401", st)
+	}
 	// DNS rebinding and browsers
-	for _, h := range []string{"evil.example:" + port, "localhost:" + port, ra + ".evil.example", "127.0.0.1", ip + ":" + port} {
+	for _, h := range []string{"evil.example:" + port, "localhost", "localhost:1", ra + ".evil.example", "127.0.0.1", ip + ":" + port} {
 		if st := get(http.MethodPost, take, h, nil); st != http.StatusMisdirectedRequest {
 			t.Errorf("Host %q: %d, want 421", h, st)
 		}
