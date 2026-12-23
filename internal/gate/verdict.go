@@ -114,7 +114,7 @@ func (r renderRun) judge() verdict {
 	for _, p := range r.hidden {
 		names = append(names, name(p))
 	}
-	f := fails("The gate can't tell these screens from a file at their address: one in static/, or any under " + builtFiles + ", where naut puts what it builds. A browser that goes there gets the file. Give the screen's folder another name: " + list(names, listRoom))
+	f := fails("The gate can't tell these screens from a file at their address in static/. A browser that goes there gets the file. Give the screen's folder another name: " + list(names, listRoom))
 	for _, d := range v.diags { // the rest of what is wrong, and nothing that sounds like a pass
 		if d.Severity == store.SevError {
 			f.diags = append(f.diags, d)

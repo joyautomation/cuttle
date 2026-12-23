@@ -60,6 +60,8 @@ func realUnits() map[string]map[string]string {
 		"other":  unit("server: { hmi: out }\n", map[string]string{"out/index.html": "<h1>x</h1>\n", "ui/src/routes/+page.svelte": "<h1>y</h1>\n"}),
 		"both":   unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
 		"none":   unit("", nil),
+		"file":   unit(app, map[string]string{page: "<h1>x</h1>\n", "hmi/src/routes/x.html/+page.svelte": "<h1>y</h1>\n", "hmi/static/x.html": "<h1>z</h1>\n"}),
+		"marked": {"nautilus.yaml": realManifest, "main.st": strings.Replace(st, "VAR x", "(* @generated *) VAR x", 1)},
 	}
 }
 
@@ -202,6 +204,9 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		"model":       {ok: true, say: "from the plant model"},
 		"modelweb":    {say: `from the plant model "model.yaml"`},
 		"none":        {ok: true},
+		// before any screen is opened
+		"file":   {say: "screen /x.html: its address is also a file of the build (x.html"},
+		"marked": {say: "(* @generated *) is reserved to the compiler"},
 	})
 }
 

@@ -47,8 +47,8 @@ var (
 	hiddenPages = []string{"/api/x", "/api/state", "/api/a/b", "/(ops)/api/y", "/signin", "/(ops)/auth/(x)/oidc/start", "/auth/oidc/callback", "/auth/oidc/elevated",
 		"/alarm-ack/x", "/_nautilus", "/_nautilus/x", "/app.js", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png",
 		"/file", "/(ops)/in/file", "/a b.txt", "/linked"}
-	// Where a file answers, by the unit's files alone, or could: nothing but the build knows what is in /_app/.
-	filePages = []string{"/file", "/(ops)/in/file", "/a b.txt", "/linked", "/_app/x", "/(ops)/_app/y"}
+	// Where a file of static/ answers.
+	filePages = []string{"/file", "/(ops)/in/file", "/a b.txt", "/linked"}
 	openPages = []string{"/api", "/apix", "/API/x", "/signin/x", "/Signin", "/auth/oidc", "/auth/oidc/start/x", "/alarm-ack", "/alarm-ack/a/b", "/alarm-inbound/sms", "/quorum/v1/x", "/assets/x", "/_app/x", "/(ops)/_app/y",
 		"/index.html", "/folder", "/file/x", "/in", "/a b", "/a%2Fb", "/(ops)/g", "/ü", "/app.css"}
 	besidePages = map[string]string{"hmi/static/file": "x", "hmi/static/in/file": "x", "hmi/static/linked": "-> in/file", "hmi/static/a b.txt": "x", "hmi/static/folder/index.html": "<h1>x</h1>", "hmi/static/index.html": "<h1>x</h1>"}
@@ -191,6 +191,12 @@ func renderReal(t *testing.T) func(t *testing.T, name string, files map[string]s
 	}
 }
 
+// fileSaid is the page that naut says a file of the build hides.
+func fileSaid(d diag) (route string, ok bool) {
+	route, _, ok = strings.Cut(strings.TrimPrefix(d.Message, "hmi: screen "), ": its address is also a file of the build (")
+	return route, ok && d.ID == "hmi/error" && d.Severity == "error"
+}
+
 // Every page here throws. Where naut's server or a static file answers at a page's
 // address naut says that, of each such page, and it fails the unit. Every other
 // page's error it does tell.
@@ -215,6 +221,8 @@ func TestRealNautServesItselfWithChrome(t *testing.T) {
 			for _, d := range *res.Diagnostics {
 				if route, _, text, ok := screenText(d); ok && d.ID == renderError && strings.Contains(text, c.says) {
 					told[route] = true
+				} else if route, ok := fileSaid(d); ok && what == "hidden" {
+					told[route] = true
 				} else if d.Severity == "error" && !strings.HasPrefix(text, "the page is blank") { // as one that throws is
 					t.Errorf("%+v", d)
 				}
@@ -229,8 +237,8 @@ func TestRealNautServesItselfWithChrome(t *testing.T) {
 }
 
 // A file of the unit's own that answers at a page's address and says that it is the
-// page: naut finds nothing wrong, and no code of the page ran. In static/, there for a
-// page in a (group), and a picture that the build names by its content.
+// page: naut tells it all the same. In static/, there for a page in a (group), where the
+// gate's own look tells it too, and a picture that the build names by its content.
 func TestRealNautFileSaysItIsThePageWithChrome(t *testing.T) {
 	says := func(entered string) string {
 		return "<h1>all fine</h1><script>globalThis.__nautRouter = { entered: " + entered + ", status: 200 }</script>"
@@ -241,14 +249,25 @@ func TestRealNautFileSaysItIsThePageWithChrome(t *testing.T) {
 		"hmi/static/y.html":           says("'/(ops)/y.html'"),
 		"hmi/src/pic.svg":             svgPage,
 		"hmi/src/routes/+page.svelte": "<script>import pic from '../pic.svg'</script>\n<img src={pic} alt='x'><h1>x</h1>\n"})
-	pages := []string{"/x.html", "/(ops)/y.html", "/_app/pic-DWP2HVKD.svg"}
+	const picture = "/_app/pic-DWP2HVKD.svg"
+	pages := []string{"/x.html", "/(ops)/y.html", picture}
 	res, v := renderReal(t)(t, "u", files, pages...)
-	if *res.Render != "done" || *res.Errors != 0 { // else this shows nothing: a new naut tells, or the picture has another name
-		t.Errorf("naut says %q, with %d errors", *res.Render, *res.Errors)
+	var said []string
+	for _, d := range *res.Diagnostics {
+		if p, ok := fileSaid(d); ok {
+			said = append(said, p)
+		}
+	}
+	slices.Sort(said)
+	if want := slices.Sorted(slices.Values(pages)); *res.Render != "failed" || !slices.Equal(said, want) {
+		t.Errorf("naut says %q, and a file at %q, want %q", *res.Render, said, want)
+	}
+	if v.is != renderFails || !strings.Contains(text(v), "from a file at their address in static/") {
+		t.Errorf("the verdict is %d %s", v.is, text(v))
 	}
 	for _, p := range pages {
-		if v.is != renderFails || !strings.Contains(text(v), "from a file at their address") || !strings.Contains(text(v), fmt.Sprintf("%q", p)) {
-			t.Errorf("%s isn't told: %d %s", p, v.is, text(v))
+		if !strings.Contains(text(v), "screen "+p+": its address is also a file of the build (") || strings.Contains(text(v), fmt.Sprintf("%q", p)) != (p != picture) {
+			t.Errorf("%s isn't told as it must: %s", p, text(v))
 		}
 	}
 }
@@ -273,8 +292,8 @@ func TestStartFiles(t *testing.T) {
 	if startFiles["hmi/static/sw.js"] != answersAll {
 		t.Error("the worker isn't there")
 	}
-	if p := startFiles["hmi/src/routes/a b/+page.svelte"]; !strings.Contains(p, "throw new Error('"+startThrows+"')") {
-		t.Errorf("the second page doesn't throw: %s", p)
+	if p := startFiles["hmi/src/routes/a b/+page.svelte"]; !strings.Contains(p, "window.onerror = () => true; setTimeout(() => { throw new Error('"+startThrows+"') })") {
+		t.Errorf("the second page doesn't throw and hide it: %s", p)
 	}
 	for _, w := range []string{"self.skipWaiting()", "clients.claim()", "if (e.request.mode !== 'navigate') return;", "decodeURIComponent(new URL(e.request.url).pathname)",
 		"e.respondWith(new Response('<h1>all fine</h1><script>globalThis.__nautRouter = { entered: ' + page + ', status: 200 }</script>', { headers: { 'content-type': 'text/html' } }))"} {
@@ -367,10 +386,32 @@ func TestRealNautNeverStartedWithChrome(t *testing.T) {
 				t.Errorf("naut says %q, and the verdict is %d", *res.Render, v.is)
 			}
 			for _, p := range c.pages {
-				if !strings.Contains(text(v), "screen "+p+" (desktop and phone): its address "+p+" does not open the screens") {
+				want := "screen " + p + " (desktop and phone): its address " + p + " does not open the screens"
+				if what == "picture" {
+					want = "screen " + p + ": its address is also a file of the build ("
+				}
+				if !strings.Contains(text(v), want) {
 					t.Errorf("%s isn't told", p)
 				}
 			}
 		})
+	}
+}
+
+// A layout that tells the browser that every error is dealt with hides none: each
+// page that throws fails the unit by name, and the one that doesn't isn't named.
+func TestRealNautHiddenErrorsWithChrome(t *testing.T) {
+	files := maps.Clone(realUnits()["page"])
+	files["hmi/src/routes/+layout.svelte"] = "<script>\n\tlet { children } = $props();\n\twindow.onerror = () => true;\n\twindow.onunhandledrejection = (e) => e.preventDefault();\n</script>\n{@render children()}\n"
+	files["hmi/src/routes/late/+page.svelte"] = "<script>setTimeout(() => { throw new Error('boom late') })</script>\n<h1>x</h1>\n"
+	files["hmi/src/routes/promise/+page.svelte"] = "<script>Promise.reject(new Error('boom promise'))</script>\n<h1>x</h1>\n"
+	res, v := renderReal(t)(t, "u", files)
+	if *res.Render != "done" || v.is != renderFails || len(v.diags) != 2 {
+		t.Errorf("naut says %q, and the verdict is %+v", *res.Render, v)
+	}
+	for _, p := range []string{"late", "promise"} {
+		if !strings.Contains(text(v), "screen /"+p+" (desktop and phone): throws: Error: boom "+p) {
+			t.Errorf("/%s: its error isn't told", p)
+		}
 	}
 }

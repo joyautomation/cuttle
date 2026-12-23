@@ -53,10 +53,10 @@ var skipWords = map[string]string{
 }
 
 // NeedsNaut is the oldest naut that says whether it looked at the screens, tells
-// when a page's address opened something else, also something of its own server's,
-// names the rules that a unit has switched off, and lets no page's service worker
-// answer for another.
-const NeedsNaut = "one built from Nautilus 4a864f6eb or newer"
+// when a page's address opened something else, also something of its own server's
+// or a file, names the rules that a unit has switched off, lets no page's service
+// worker answer for another, and tells an error that a page hides from the browser.
+const NeedsNaut = "one built from Nautilus d2cce04ae or newer"
 
 // notRendered is the ID of naut's line that it didn't open the screens of the
 // unit itself, whatever "render" says.
@@ -294,14 +294,16 @@ var probeFiles = map[string]string{
 }
 
 // startFiles are the start check's project: the gate's own page, and one that
-// throws, in a folder whose name has a space. A naut that doesn't find that page
-// says that it was fine, and would say so of a unit's. So does one that lets the
-// first page's service worker answer for the second (joyautomation/nautilus#2111).
+// throws, in a folder whose name has a space, and hides that from the browser. A
+// naut that doesn't find that page says that it was fine, and would say so of a
+// unit's. So does one that lets the first page's service worker answer for the
+// second (joyautomation/nautilus#2111), or goes by what the browser reports
+// (joyautomation/nautilus#2119).
 var startFiles = func() map[string]string {
 	files := maps.Clone(probeFiles)
 	files["hmi/src/routes/+page.svelte"] += "<script>navigator.serviceWorker.register('/sw.js')</script>\n"
 	files["hmi/static/sw.js"] = answersAll
-	files["hmi/src/routes/a b/+page.svelte"] = "<script>throw new Error('" + startThrows + "')</script>\n"
+	files["hmi/src/routes/a b/+page.svelte"] = "<script>window.onerror = () => true; setTimeout(() => { throw new Error('" + startThrows + "') })</script>\n"
 	return files
 }()
 
