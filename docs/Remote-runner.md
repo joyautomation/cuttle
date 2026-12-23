@@ -1,0 +1,214 @@
+# A runner on another machine
+
+`cuttle runner` can work on another Linux machine than Cuttle. It calls Cuttle over https, takes a
+request, runs the agent in its own sandbox, and sends the changed files back. Cuttle never calls the runner.
+
+Cuttle has no https of its own: a proxy on the Cuttle host does that part. This page has two ways,
+[Tailscale](#1a-with-tailscale) and [Caddy with its own CA](#1b-without-tailscale-caddy), which needs no internet.
+
+## Read this first
+
+- **What crosses the link:** the text and attachments of a request, live values of the plant, and the
+  units' files; back come the agent's output and the changed files. So the runner takes only https with a
+  valid certificate, TLS 1.3 or later. No option turns that off. Plain http works only to the runner's own machine.
+- **Whoever holds a runner's token** can, from anywhere that reaches the address: take the requests that this
+  runner may take and read their files, send back changes of their own under this runner's name, and hold up or
+  use up requests. Cuttle checks those changes in its sandbox like any other, and a person still approves each one.
+- **They can't** approve, reject, answer, comment or revert, sign in, or use the API for agents (MCP).
+- **A runner token doesn't expire.** It works until you [revoke it](#stop-a-runner). Make one for each machine.
+
+## 1. Give the runners an address (on the Cuttle host)
+
+Start `cuttle serve` with two more options:
+
+```sh
+cuttle serve ... --addr 127.0.0.1:8080 --runner-addr 127.0.0.1:8081 --runner-origin https://<name>:8443
+```
+
+- `--runner-addr` opens a second address on this machine that serves runners and nothing else: no sign-in page, no
+  plant screens, no API for agents. The proxy passes on to this one. The front page's address then no longer takes
+  runners, so a runner on the Cuttle host itself uses `http://127.0.0.1:8081` from now on.
+- `--runner-origin` is the address that runners on other machines use, exactly as they will type it.
+
+**With any proxy in front of the front page, set `--runner-addr`**, also if you have no remote runner. Without it
+the front page's address takes runners too, meant for this machine only. A proxy that hides that it is one, as nginx
+does unless told otherwise, looks like this machine, and then only the token guards the runners' part.
+
+Serve's log says where runners connect, in a line that starts with `runners: --server`.
+
+### 1a. With Tailscale
+
+Turn on https certificates for your tailnet in Tailscale's admin console. `<name>` is the host's full name there, such as
+`cuttle.example.ts.net`; note that it then stands in the public logs of certificates.
+
+```sh
+tailscale serve --bg --https=8443 8081
+tailscale serve status
+```
+
+Allow port 8443 of this host only to the runners' machines, in your tailnet's access rules.
+
+### 1b. Without Tailscale: Caddy
+
+Ubuntu has it: `sudo apt install caddy`. `<name>` is the host's IP address or name in the plant's network, such as `10.0.0.5`. This is the whole
+`/etc/caddy/Caddyfile`, if Caddy does nothing else here:
+
+```
+{
+	skip_install_trust
+	auto_https disable_redirects
+}
+https://10.0.0.5:8443 {
+	bind 10.0.0.5
+	tls internal
+	reverse_proxy 127.0.0.1:8081
+}
+```
+
+`tls internal` makes Caddy its own certificate authority (CA). `disable_redirects` keeps port 80 closed. `bind` takes
+the host's own IP address in the plant's network, also if `<name>` is a name: Caddy then listens on that one only. Load it, and
+copy out the CA's certificate, which the runners will need:
+
+```sh
+sudo systemctl reload caddy
+sudo cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt > ~/root.crt
+```
+
+Take `root.crt` only. The file `root.key` beside it can make certificates that your runners trust: it stays where it is.
+
+Let the host's firewall open port 8443 to the runners' machines only. With `ufw`, first look whether it is on:
+
+```sh
+sudo ufw status
+```
+
+It must say `active`. Ubuntu comes with `ufw` off, and then a rule does nothing: the port is open to the whole network. If it
+says `inactive`, allow ssh first, or you lock yourself out, and then turn it on. `ufw` then refuses every connection from outside
+that no rule allows, so also allow whatever else others reach on this host:
+
+```sh
+sudo ufw allow OpenSSH     # or your own ssh port: sudo ufw allow <port>/tcp
+sudo ufw enable
+```
+
+Then, for each runner's machine:
+
+```sh
+sudo ufw allow from <runner's IP address> to any port 8443 proto tcp
+```
+
+**If your plant has a CA already,** give the proxy a certificate from it and use that CA's certificate as `root.crt`.
+
+**Another proxy** must pass on the name it was called by (`Host`), speak TLS 1.3, let an answer take 40 seconds, and take
+uploads of 320 MiB. nginx refuses more than 1 MiB unless told otherwise. Don't use a service that ends https on a
+machine that isn't yours: it reads the token and the files.
+
+## 2. Make a token (on the Cuttle host)
+
+As the user that runs `cuttle serve`, with that serve's state directory:
+
+```sh
+cuttle runner-token add --state <serve's state directory> --name shop-pc --out shop-pc.token
+```
+
+This makes a token for a runner with an Anthropic API key. For a runner on your own Claude subscription, add
+`--auth subscription`; it then takes only its owner's requests. Step 4 has a command for each. The
+token is only in that file and is printed nowhere.
+
+## 3. Set up the runner's machine
+
+It needs what the Cuttle host needs: Linux, tested on Ubuntu 24.04, with the
+[sandbox set up](Ubuntu-setup.md); not a container. Put there:
+
+- `cuttle` and `naut`, built as in the [README](../README.md). **`naut` must be the very version that Cuttle runs**;
+- the `claude` program of the version that the README names;
+- the token, and with Caddy its `root.crt`. Copy both with `scp`, not through a chat:
+
+```sh
+mkdir -p ~/.config/cuttle
+scp <user>@<cuttle host>:<path>/shop-pc.token ~/.config/cuttle/runner-token
+scp <user>@<cuttle host>:root.crt ~/.config/cuttle/root.crt
+chmod 600 ~/.config/cuttle/runner-token
+chmod 644 ~/.config/cuttle/root.crt
+```
+
+`root.crt` is no secret, but it must arrive unchanged: whoever can swap it can pose as your Cuttle. Keep it in a folder
+that only you can write. Compare what `sha256sum` says on both machines. Then delete the token's file on the Cuttle host.
+
+## 4. Start it
+
+With an Anthropic API key, for a token made as in step 2:
+
+```sh
+cuttle runner --server https://<name>:8443 --server-ca ~/.config/cuttle/root.crt --token-file ~/.config/cuttle/runner-token \
+  --naut <naut> --claude <claude> --claude-version <its version> --anthropic-key-file <file>
+```
+
+On your own Claude subscription, for a token made with `--auth subscription`:
+
+```sh
+cuttle runner --server https://<name>:8443 --server-ca ~/.config/cuttle/root.crt --token-file ~/.config/cuttle/runner-token \
+  --naut <naut> --claude <claude> --claude-token-file <file>
+```
+
+With Tailscale leave `--server-ca` out. With it, only that CA counts for this address, and none of the CAs that
+the machine trusts otherwise. The file with the key or the Claude token must be yours, with mode 0600;
+the README's step 6 makes the Claude token. The log should say
+`taking from https://<name>:8443`, and no line with `retrying` after it.
+
+If a supervisor such as systemd starts it, let it start again after an end, but not after exit code 3 (another `naut`
+version) or 4 (the runner stopped taking requests): these want a person. So does a runner that ends with `unauthenticated` (exit
+code 1, like other errors): its token is revoked or wrong, and starting it again won't help.
+
+## If it doesn't work
+
+| What the runner says | What to do |
+|---|---|
+| "from a CA that isn't trusted here" | Give `--server-ca` with the CA of the proxy. If you did, `root.crt` is not this proxy's. |
+| "the certificate is not for ..." | Use the name or address that the proxy's certificate has. |
+| "has expired or is not yet valid" | Look at the clock of the runner's machine first, then the host's. Caddy's own certificates live only 12 hours, so a clock that is behind fails right after each renewal. |
+| "doesn't speak TLS 1.3" | The proxy is too old, or set to an older version. |
+| "doesn't speak https on this port" | The port is wrong: it should be the proxy's. |
+| "plain http is only for this machine" | Use https, for a tailnet address too. |
+| "must be yours or root's, and no other user may write to it" | Run `chmod 644` on `root.crt`. |
+| "holds something else than certificates" | You may have copied a key. Take the certificate only, and if it was the CA's key, make a new CA. |
+| "the runners' address doesn't go by this name" | `--runner-origin` is not what the runner has as `--server`, or the proxy doesn't pass on the name. |
+| "the runner API isn't on this address" | The proxy passes on to the front page's address, not to `--runner-addr`. |
+| "unauthenticated" | The token was revoked, or is another Cuttle's. |
+| `runner.auth "subscription" is not the token's "api-key"`, or the other way round | The token and the Claude option don't fit together. Make a token of the other kind (step 2), or use the other command of step 4. |
+| exit code 3 | Cuttle runs another version of `naut`. Install that one here. |
+
+## What to expect
+
+- **An upgrade of Cuttle's `naut` stops every remote runner** at its next call, until someone installs that version there.
+- **A link that is down for more than 60 seconds ends the round.** Cuttle gives the request to a runner again, and the
+  agent's work so far is lost. After three rounds cut like this the request fails. Shorter gaps cost nothing, and
+  an upload that breaks is sent again.
+- **What a proxy answers on its own counts.** If it refuses (a redirect, 401, 403, 404) when the runner asks for work, the
+  runner exits; when it fetches a request's files, the round goes back unstarted; and a part of the agent's output
+  that it refuses is missing on the card. If it refuses the finished files for 2 minutes, or once because of their size (413), the
+  runner stops, and that work is lost.
+- **On a very slow link behind something that takes in megabytes at once,** such as an ssh tunnel, the end of an upload can
+  look like a dead link. The runner sends it again until Cuttle says that it has it.
+- **The clocks may differ,** as far as the certificate allows: the runner keeps a round's deadline by Cuttle's clock, which it
+  reads from the answers. A proxy that puts its own time in them must have the right time, or it can shorten a round.
+
+## Stop a runner
+
+```sh
+cuttle runner-token list --state <serve's state directory>
+cuttle runner-token revoke --state <serve's state directory> --name shop-pc
+```
+
+It works at once: the next call is refused, a round under way ends within seconds, and nothing more is taken from it. **Do it
+as soon as a machine or a token file is lost.** If someone else may have used the token, look at the requests that this
+runner worked on. When two programs use one token, serve's log says so, and that can also be a runner that was started again.
+
+To renew a token, revoke it, make a new one, and start the runner with the new file.
+
+## What was tested
+
+Two virtual machines with Ubuntu 24.04.5, Cuttle behind Ubuntu's Caddy 2.6.2 on one, as in 1b, and `cuttle runner` on the other, with a
+script in place of Claude: without `--server-ca` the runner was refused; and an upload of 42 MB over a slow link that was cut for
+12 seconds was sent again and accepted, and its request got to its review. The `bind` line was tried afterwards, with the same Caddy but without
+a runner. Not tested: `tailscale serve`, a plant's own CA, nginx, `ufw` in use, and a runner with Claude on another machine.

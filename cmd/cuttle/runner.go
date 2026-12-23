@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -64,7 +65,8 @@ type runnerOpts struct {
 
 func runRunner(args []string) int {
 	fs := flag.NewFlagSet("runner", flag.ExitOnError)
-	server := fs.String("server", "", "the Cuttle front's origin, e.g. http://127.0.0.1:8080 (phase 1: http on loopback only)")
+	server := fs.String("server", "", "Cuttle's address for runners, as its log names it at start: https://host[:port], or http://127.0.0.1:8080 on the same machine (plain http goes nowhere else)")
+	serverCA := fs.String("server-ca", "", "a file with the CA certificate (PEM) that --server's https certificate must come from, in place of the system's CAs (yours or root's, writable by no other)")
 	tokenFile := fs.String("token-file", "", "the runner token file from `cuttle runner-token add` (ours, mode 0600)")
 	home, _ := os.UserHomeDir()
 	state := fs.String("state", filepath.Join(home, ".local", "state", "cuttle-runner"), "the runner's state dir: its lock, its ledger and the round dirs")
@@ -100,9 +102,22 @@ func runRunner(args []string) int {
 	if *server == "" || *tokenFile == "" {
 		return fail(2, "--server and --token-file are required")
 	}
-	u, err := runner.CheckServer(*server)
+	u, err := runner.CheckRunnerServer(*server)
 	if err != nil {
 		return fail(2, "%v", err)
+	}
+	// Given at all, not given with a value: an empty one, from a variable
+	// that isn't set, must not fall back to the system's CAs.
+	var roots *x509.CertPool
+	caGiven := false
+	fs.Visit(func(f *flag.Flag) { caGiven = caGiven || f.Name == "server-ca" })
+	if caGiven {
+		if u.Scheme != "https" {
+			return fail(2, "--server-ca is for an https --server only")
+		}
+		if roots, err = runner.ReadCAFile(*serverCA); err != nil {
+			return fail(2, "%v", err)
+		}
 	}
 	if err := checkBudgetFlags(*dailyBudget, *roundBudget); err != nil {
 		return fail(2, "%v", err)
@@ -128,7 +143,7 @@ func runRunner(args []string) int {
 	if err != nil {
 		return fail(1, "%v", err)
 	}
-	r.Client = runner.NewClient(u, token)
+	r.Client = runner.NewClient(u, token, roots)
 	if w := sandbox.CopyWarning(); w != "" {
 		lg.Printf("cuttle runner: WARNING: %s", w)
 	}

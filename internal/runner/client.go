@@ -9,6 +9,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,9 +208,10 @@ func (r *waitingReader) Read(p []byte) (int, error) {
 	return r.r.Read(p)
 }
 
-// NewClient returns a client with the runner's HTTP rules.
-func NewClient(server *url.URL, token string) *Client {
-	return &Client{Server: server, Token: token, HTTP: newHTTPClient()}
+// NewClient returns a client with the runner's HTTP rules. Over https it
+// trusts the CAs in roots, or the system's when roots is nil.
+func NewClient(server *url.URL, token string, roots *x509.CertPool) *Client {
+	return &Client{Server: server, Token: token, HTTP: newHTTPClient(roots)}
 }
 
 func (c *Client) url(path string) string {

@@ -41,6 +41,6 @@ func runDevRunner(ctx context.Context, d devRunner) error {
 	if err != nil {
 		return fmt.Errorf("dev runner: %w", err)
 	}
-	r.Client = runner.NewClient(u, d.Token)
+	r.Client = runner.NewClient(u, d.Token, nil)
 	return r.Run(ctx)
 }

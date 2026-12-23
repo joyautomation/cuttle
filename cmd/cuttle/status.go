@@ -12,7 +12,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"text/tabwriter"
@@ -31,14 +30,14 @@ func init() {
 
 // newStatusClient is status's own client, not http.DefaultClient: it takes
 // no proxy from the environment (the bearer goes only to --server, as the
-// runner's client, internal/runner/httpc.go), refuses every redirect, and
-// gives up on a slow server.
+// runner's client, internal/runner/httpc.go), connects to this machine only,
+// refuses every redirect, and gives up on a slow server.
 func newStatusClient() *http.Client {
 	return &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
-			Proxy:                 nil, // never HTTP_PROXY and friends
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			Proxy:                 nil,                              // never HTTP_PROXY and friends
+			DialContext:           runner.LocalDialer().DialContext, // localhost is only a name
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 20 * time.Second,
 			MaxIdleConns:          1,
