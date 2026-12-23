@@ -311,6 +311,9 @@ type GateStep struct {
 	OK          bool         `json:"ok"`
 	ReqIDs      []string     `json:"req_ids"` // the requirement IDs the step's tests cite
 	Diagnostics []Diagnostic `json:"diagnostics"`
+	// Finished is set on a failed step whose run came to its own end, gave a whole
+	// answer, and has every error of it among the diagnostics.
+	Finished bool `json:"finished,omitempty"`
 }
 
 // DiagSeverity is a diagnostic's severity.

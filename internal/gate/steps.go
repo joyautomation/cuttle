@@ -75,9 +75,13 @@ type testEvent struct {
 	Status string `json:"status"`
 }
 
+// maxFailed is how many failed cases of a unit the card lists.
+const maxFailed = 50
+
 // testStep runs naut test on one unit. changed is every path the change
-// touches; export is the export root.
-func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed []string) (store.GateStep, error) {
+// touches; export is the export root. A revert may take suites away: Cuttle makes its
+// content, and it is what was there before.
+func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed []string, revert bool) (store.GateStep, error) {
 	step := store.GateStep{Unit: unit, Step: store.StepTest, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	add := func(sev store.DiagSeverity, id, msg string) {
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: sev, ID: id, Message: msg})
@@ -90,7 +94,7 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 	// failing test green. A path that was a suite and is not there now fails,
 	// whether or not other suites remain.
 	for _, p := range changed {
-		if !isSuitePath(unit, p) {
+		if revert || !isSuitePath(unit, p) {
 			continue
 		}
 		if fi, err := os.Lstat(filepath.Join(export, filepath.FromSlash(path.Clean(p)))); err != nil || !fi.Mode().IsRegular() {
@@ -117,6 +121,7 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 	}
 	seen := map[string]int{}
 	n, failed := 0, 0
+	saysFailed, others := 0, 0 // cases that naut says failed and that are listed; any other that didn't pass
 	dec := json.NewDecoder(bytes.NewReader([]byte(o.out)))
 	var parseErr error
 	for dec.More() {
@@ -139,7 +144,12 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 		seen[path.Clean(ev.Suite)]++
 		if ev.Status != "passed" || ev.Passed == nil || !*ev.Passed {
 			failed++
-			if failed <= 50 {
+			if ev.Status == "failed" && ev.Passed != nil && !*ev.Passed && failed <= maxFailed {
+				saysFailed++
+			} else {
+				others++
+			}
+			if failed <= maxFailed {
 				add(store.SevError, "cuttle/test-failed", clip(fmt.Sprintf("%s: %s: %s", ev.Suite, ev.Name, orStr(ev.Status, "no status")), 500))
 			}
 		}
@@ -169,6 +179,8 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean", Message: fmt.Sprintf("naut test exited %d%s", o.code, o.detail)})
 		}
 	}
+	// naut test ends with 1 after failed tests; a crash and a wrong call end with 2.
+	step.Finished = !step.OK && o.code == 1 && saysFailed > 0 && others == 0
 	return step, nil
 }
 
@@ -324,7 +336,7 @@ func systemStep(export string) (step store.GateStep, err error) {
 	// the agent can read, not a crash of the builder.
 	defer func() {
 		if r := recover(); r != nil {
-			step.OK = false
+			step.OK, step.Finished = false, false
 			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/check-panic", Message: clip(fmt.Sprint("cuttle check panicked: ", r), 300)})
 			err = nil
 		}
@@ -341,5 +353,6 @@ func systemStep(export string) (step store.GateStep, err error) {
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: sev, ID: f.ID, File: clip(f.File, 500), Message: clip(f.Message, maxMessage)})
 	}
 	step.OK = system.Errors(fs) == 0
+	step.Finished = !step.OK // more findings than it lists are an error of their own
 	return step, nil
 }

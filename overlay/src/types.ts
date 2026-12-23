@@ -20,6 +20,7 @@ export interface Diagnostic {
 }
 export interface GateResult {
 	unit: string; step: string; ok: boolean; req_ids: string[]; diagnostics: Diagnostic[];
+	finished?: boolean; // of a failed step: it ran to its end, and every error is listed
 }
 export interface Final {
 	summary: string; assumptions: string[]; overrides: string[]; units_changed: string[];

@@ -40,7 +40,9 @@ const (
 // builder.Gate.
 //
 // Per touched unit: naut check, then (if it passed) naut test, then (if the
-// test passed and the unit has an operator screen) naut hmi build. A change
+// test passed and the unit has an operator screen) naut hmi build. A revert goes on
+// after a failure that a person could override (store.CanOverride), so that they know
+// whether the unit still builds. A change
 // to system.yaml runs all of these on every assigned unit. Then the screens of
 // the units that passed are opened in the browser (open.go). Then cuttle check
 // on the whole system, in this process. An empty change gets one passing step
@@ -124,7 +126,8 @@ type checkOut struct {
 }
 
 // checkArgs is the whole command line of a check. Nothing of the unit goes
-// into it: the render stays on.
+// into it: the render stays on. The IDs that store.CanOverride lets through were
+// judged for these arguments: with others naut gives some another severity.
 var checkArgs = []string{"check", "--json", "."}
 
 type diag struct {
@@ -202,23 +205,23 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/unit-not-a-directory", Message: "units/" + u + " is not a plain directory"}}})
 			continue
 		}
-		step, said, err := g.check(ctx, u, udir, browser)
+		step, said, err := g.check(ctx, u, udir, spec.Revert, browser)
 		if err != nil {
 			return nil, err
 		}
 		checked[u] = true
 		steps = append(steps, step)
 		at := len(steps) - 1
-		if !step.OK {
+		if !goesOn(step, spec.Revert) {
 			continue // test and hmi build on a unit that does not check say nothing new
 		}
-		ts, err := g.testStep(ctx, u, udir, spec.Dir, spec.Changed)
+		ts, err := g.testStep(ctx, u, udir, spec.Dir, spec.Changed, spec.Revert)
 		if err != nil {
 			return nil, err
 		}
 		steps = append(steps, ts)
 		if hasHMI(udir) && !said.prebuilt() { // naut hmi build refuses a screen built elsewhere
-			if !ts.OK {
+			if !goesOn(ts, spec.Revert) {
 				steps = append(steps, store.GateStep{Unit: u, Step: store.StepHMIBuild, OK: false, ReqIDs: []string{},
 					Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/skipped", Message: "naut hmi build was skipped because naut test failed"}}})
 				continue
@@ -247,8 +250,9 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 	}
 	// A suite file the change deletes or renames away fails, whatever else
 	// the change touches: a removed unit's suites included. Removing a unit
-	// that has tests is a phase-1 limit (a person commits it directly).
-	{
+	// that has tests is a phase-1 limit (a person commits it directly). A revert
+	// may: it takes away what the reverted change added.
+	if !spec.Revert {
 		gone := map[string][]string{}
 		var order []string
 		for _, p := range spec.Changed {
@@ -319,6 +323,9 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 	}
 	return steps, nil
 }
+
+// goesOn says whether the unit's next step runs after this one.
+func goesOn(s store.GateStep, revert bool) bool { return s.OK || revert && s.CanOverride() }
 
 func unitPresent(export, u string) bool {
 	_, err := os.Lstat(filepath.Join(export, "units", u))
@@ -443,7 +450,7 @@ func (s checkSaid) prebuilt() bool {
 }
 
 // check runs naut check on one unit.
-func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (step store.GateStep, said checkSaid, err error) {
+func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browser *probe) (step store.GateStep, said checkSaid, err error) {
 	step = store.GateStep{Unit: unit, Step: store.StepCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	fail := func(id, msg string) (store.GateStep, checkSaid, error) {
 		step.OK = false
@@ -473,7 +480,7 @@ func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (st
 	if *res.Files == 0 {
 		return fail("cuttle/nothing-checked", "naut check compiled no files in this unit"+detail)
 	}
-	hasErr := *res.Errors != 0
+	hasErr, listed := *res.Errors != 0, 0
 	diags := make([]store.Diagnostic, 0, len(*res.Diagnostics))
 	for _, d := range *res.Diagnostics {
 		sev := store.DiagSeverity(d.Severity)
@@ -482,12 +489,21 @@ func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (st
 		default:
 			sev = store.SevError // an unknown severity is never read as harmless
 		}
-		hasErr = hasErr || sev == store.SevError
+		if sev == store.SevError {
+			hasErr = true
+			listed++
+		}
 		diags = append(diags, store.Diagnostic{
 			Severity: sev, ID: clip(d.ID, 200), File: clip(d.File, 500), Line: d.Line, Message: clip(d.Message, maxMessage),
 		})
 	}
-	if !hasErr { // with errors the step fails as it is, and naut may have stopped before the screens
+	step.Diagnostics = diags
+	// naut check ends with 1 after errors; a crash and a wrong call end with 2.
+	step.Finished = hasErr && o.code == 1 && listed == *res.Errors && (res.Complete == nil || *res.Complete)
+	// With errors the step fails as it is, and naut may have stopped before the screens.
+	// It didn't if a revert goes on: what is wrong with its screens must be said then,
+	// or an override of the errors would take it along unseen.
+	if !hasErr || goesOn(step, revert) {
 		notice, problem, err := g.screens(ctx, udir, &res, browser)
 		if err != nil {
 			return step, said, err
@@ -505,9 +521,12 @@ func (g *Gate) check(ctx context.Context, unit, udir string, browser *probe) (st
 	sort.SliceStable(diags, func(i, j int) bool { return rank[diags[i].Severity] < rank[diags[j].Severity] })
 	if len(diags) > maxDiags {
 		more := len(diags) - maxDiags
+		if diags[maxDiags].Severity == store.SevError {
+			step.Finished = false // an error isn't listed: one of naut's, or the gate's own
+		}
 		diags = append(diags[:maxDiags], store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more diagnostics not shown", more)})
 	}
-	step.Diagnostics = append(step.Diagnostics, diags...)
+	step.Diagnostics = diags
 	// Pass only if every signal agrees: exit 0, no errors, and ok and
 	// complete not false (an incomplete check proves nothing).
 	step.OK = o.code == 0 && !hasErr && (res.OK == nil || *res.OK) && (res.Complete == nil || *res.Complete)

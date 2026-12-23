@@ -67,6 +67,9 @@ const (
 	IDRemote      = "cuttle/remote-unresolved"
 	IDRemoteMany  = "cuttle/remote-ambiguous"
 	IDRemoteOther = "cuttle/remote-unsupported"
+	// IDImport is an import that can't be looked at: it names no group or no file
+	// inside the unit, or its file can't be read or used.
+	IDImport = "cuttle/import-manifest"
 	// IDUnownedInput is a warning: a tag declared role: input in a unit
 	// whose nautilus.yaml has only the memory driver. Nothing owns the tag,
 	// so naut check and naut test pass but naut run faults "undefined tag".
@@ -589,13 +592,13 @@ func (c *checker) sparkImport(u, dir, file string, d *yaml.Node, info *unitInfo)
 	}
 	rel := scalar(get(d, "manifest"))
 	if rel == "" || badPath(rel) || len(groups) == 0 {
-		c.add(u, file, IDRemote, "a sparkplug-host import needs a group and a manifest file inside the unit")
+		c.add(u, file, IDImport, "a sparkplug-host import needs a group and a manifest file inside the unit")
 		return
 	}
 	p := path.Join(dir, rel)
 	root, err := c.loadNode(u, p, true)
 	if err != nil {
-		c.add(u, p, IDRemote, "the import manifest cannot be used: %v", clipText(err.Error(), 200))
+		c.add(u, p, IDImport, "the import manifest cannot be used: %v", clipText(err.Error(), 200))
 		return
 	}
 	var man struct {
