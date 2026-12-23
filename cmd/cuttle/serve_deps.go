@@ -200,7 +200,8 @@ func newSandbox(ctx context.Context, state, naut string) (*sandboxSet, error) {
 			return nil, err
 		}
 	}
-	r := &sandbox.Bwrap{Tools: tools, Roots: roots, Refuse: []string{state}, Scope: true}
+	r := &sandbox.Bwrap{Tools: tools, Roots: roots, Refuse: []string{state}, Scope: true,
+		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, "cuttle serve: "+f+"\n", a...) }}
 	if err := r.Check(ctx); err != nil {
 		return nil, fmt.Errorf("the sandbox can't run on this host: %w", err)
 	}

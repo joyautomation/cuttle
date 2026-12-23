@@ -349,18 +349,38 @@ var whyTime = 30 * time.Second
 
 const whyOutput = 64 << 10
 
-// tryRender runs a command in a Render sandbox for at most limit, and returns
-// the start of what it printed.
-func (b *Bwrap) tryRender(ctx context.Context, limit time.Duration, argv ...string) (string, error) {
+// tryRender runs a command in a Render sandbox of r's for at most limit, and
+// returns the start of what it printed. A run that is out of time, or that ctx
+// stops, is waited for as long as End does. left gets what remains of any run.
+func tryRender(ctx context.Context, r Runner, left func(*Left), limit time.Duration, argv ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	lctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	out := head{max: whyOutput}
-	h, err := b.Start(lctx, Spec{Profile: Render, Argv: argv, Stdout: &out})
+	h, err := r.Start(lctx, Spec{Profile: Render, Argv: argv, Stdout: &out})
 	if err != nil {
 		return "", err
 	}
-	_, err = h.Wait()
-	if lctx.Err() != nil {
+	ch := make(chan error, 1)
+	go func() { _, err := h.Wait(); ch <- err }()
+	var l *Left
+	select {
+	case err = <-ch:
+		l = Rest(h)
+	case <-lctx.Done():
+		// From here on neither h nor out may be waited for or read: what is left may
+		// hold them.
+		l, _ = End(h, DefaultGrace, StopLimit)
+	}
+	if l != nil {
+		left(l)
+	}
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case lctx.Err() != nil:
 		return "", fmt.Errorf("sandbox: %s ran longer than %s", argv[0], limit)
 	}
 	return string(out.b), err
@@ -379,17 +399,22 @@ func (h *head) Write(p []byte) (int, error) {
 
 // WhyNoBrowser looks for the reason that the browser doesn't start: a
 // MissingLibrariesError, ErrNoNested, or nil when it is neither. Any other error
-// is about the search and not the reason.
-func (b *Bwrap) WhyNoBrowser(ctx context.Context) error {
+// is about the search and not the reason. left gets what remains of a run of the
+// search that ended or was stopped.
+func (b *Bwrap) WhyNoBrowser(ctx context.Context, left func(*Left)) error {
+	return whyNoBrowser(ctx, b, left)
+}
+
+func whyNoBrowser(ctx context.Context, r Runner, left func(*Left)) error {
 	// The loader lists what the program needs and doesn't start it.
-	out, err := b.tryRender(ctx, whyTime, "/usr/bin/env", "LD_TRACE_LOADED_OBJECTS=1", BrowserDir+"/chrome-headless-shell")
+	out, err := tryRender(ctx, r, left, whyTime, "/usr/bin/env", "LD_TRACE_LOADED_OBJECTS=1", BrowserDir+"/chrome-headless-shell")
 	if err != nil {
 		return err
 	}
 	if libs := missingLibs(out); libs != nil {
 		return &MissingLibrariesError{Libs: libs}
 	}
-	out, err = b.tryRender(ctx, whyTime, helperPath, nestedArg)
+	out, err = tryRender(ctx, r, left, whyTime, helperPath, nestedArg)
 	if err != nil {
 		return err
 	}

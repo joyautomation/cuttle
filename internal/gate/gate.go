@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -60,6 +61,36 @@ type Gate struct {
 	// Logf gets what a card doesn't say: why no screens could be opened, with
 	// the paths of this machine. May be nil.
 	Logf func(format string, a ...any)
+
+	left atomic.Int32 // the runs that Keep counts
+}
+
+// Idle says that nothing of an earlier run is alive any more, as far as this gate
+// knows. While it is false, another run adds to what is left: up to 2 GiB each. What
+// is left can't change another run's verdict: it has the export to read, a folder of
+// its own to write, and no network. This is kept in memory only: a new serve
+// starts idle, whatever the last one left.
+func (g *Gate) Idle() bool { return g.left.Load() == 0 }
+
+// Keep counts what is left of a run until it is gone, a run for this gate that
+// something else started included. what names the run in the log. l may be nil.
+func (g *Gate) Keep(l *sandbox.Left, what string) {
+	if l == nil {
+		return
+	}
+	g.left.Add(1)
+	logf := g.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	logf("gate: %s: something of %s is still alive. The gate goes on without its end", what, l)
+	go func() {
+		for !l.Gone() {
+			time.Sleep(time.Second)
+		}
+		g.left.Add(-1)
+		logf("gate: %s: %s has ended", what, l)
+	}()
 }
 
 var _ builder.Gate = (*Gate)(nil)
@@ -335,7 +366,8 @@ func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepN
 }
 
 // finish starts the spec, which runs `naut <args>`, and waits for its end. The
-// result is exec's.
+// result is exec's. A run that is stopped, by ctx or for its time, holds it up for
+// DefaultGrace and StopLimit at most: what is left then is Keep's.
 func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, unit string, name store.GateStepName, args []string) (*outcome, *store.GateStep, error) {
 	step := store.GateStep{Unit: unit, Step: name, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	fail := func(id, msg string) (*outcome, *store.GateStep, error) {
@@ -362,9 +394,12 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 	var w waited
 	select {
 	case w = <-ch:
+		g.Keep(sandbox.Rest(h), "naut "+args[0])
 	case <-cctx.Done():
-		h.Stop(sandbox.DefaultGrace)
-		w = <-ch
+		// From here on neither h nor out and errb may be waited for or read: what is
+		// left may hold them.
+		l, _ := sandbox.End(h, sandbox.DefaultGrace, sandbox.StopLimit)
+		g.Keep(l, "naut "+args[0])
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err() // the builder is shutting down: not a verdict
 		}
