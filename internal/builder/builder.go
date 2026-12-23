@@ -158,7 +158,8 @@ func (b *Builder) init() {
 		}
 		d := DefaultTimes()
 		for _, x := range []struct{ v, def *time.Duration }{{&b.Times.Heartbeat, &d.Heartbeat}, {&b.Times.TTL, &d.TTL},
-			{&b.Times.Slack, &d.Slack}, {&b.Times.Sweep, &d.Sweep}, {&b.Times.Supersede, &d.Supersede}, {&b.Times.Answer, &d.Answer}} {
+			{&b.Times.Slack, &d.Slack}, {&b.Times.Sweep, &d.Sweep}, {&b.Times.Supersede, &d.Supersede}, {&b.Times.Answer, &d.Answer},
+			{&b.Times.UploadIdle, &d.UploadIdle}} {
 			if *x.v == 0 {
 				*x.v = *x.def
 			}

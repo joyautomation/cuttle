@@ -85,6 +85,10 @@ type Request struct {
 	// false). At 5 the request fails. Both counts reset when an upload is
 	// accepted.
 	UncountedCuts int `json:"uncounted_cuts,omitempty"`
+	// UndoneTakes counts takes undone because their answer never reached the
+	// runner (it took again without one call on the lease). They are no cuts
+	// until there are runnerapi.UndoneTakesMax. Reset with the two above.
+	UndoneTakes int `json:"undone_takes,omitempty"`
 	// Lease is the runner's hold on the request's round, from the take
 	// until the request leaves working and gating. Nil when no
 	// runner holds it.

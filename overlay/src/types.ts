@@ -106,6 +106,8 @@ export interface Detail {
 	last_cut?: LastCut;
 	/** rounds a runner took and lost before starting; the request fails at 5 */
 	uncounted_cuts?: number;
+	/** takes whose answer the runner never got; from the fourth on they are uncounted cuts */
+	undone_takes?: number;
 	conflict_base?: string;
 	/** why a queued request has no runner to take it; absent when one is connected */
 	waiting?: Waiting;
@@ -160,6 +162,8 @@ export interface RunnerBudget {
 export interface RunnerStatus {
 	name: string; auth: string; agent: string; model: string; version: string; seen_at: string; polling: boolean;
 	blocked?: string; lease?: { request: string; round: number }; budget?: RunnerBudget;
+	/** its runner restarted in the last 10 minutes, or two programs hold its token */
+	two_programs?: boolean;
 }
 export interface InstanceEvent { instance: string; units: UnitStatus[]; runners: RunnerStatus[]; stub?: boolean }
 export interface EventsResponse { round: number; events: AgentEvent[] }

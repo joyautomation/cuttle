@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/runnerapi"
@@ -24,6 +26,11 @@ type Runner struct {
 	// unknown or revoked token, or a token file that can't be trusted.
 	Lookup func(bearer string) (runnerapi.Caller, error)
 	Logf   func(format string, args ...any)
+
+	mu       sync.Mutex
+	refused  int       // calls without a good token since the last line about them
+	toldAt   time.Time // when that line was logged
+	nowTests func() time.Time
 }
 
 // Handler returns the runner API's handler tree.
@@ -70,16 +77,46 @@ func (h *Runner) logf(format string, args ...any) {
 	log.Printf(format, args...)
 }
 
+// tellRefused logs calls without a good token: at most one line a minute,
+// with how many there were. The token is never in it. Behind a proxy the
+// peer is the proxy, so the address is the one the proxy says, if that is
+// one.
+func (h *Runner) tellRefused(r *http.Request) {
+	now := time.Now()
+	if h.nowTests != nil {
+		now = h.nowTests()
+	}
+	h.mu.Lock()
+	h.refused++
+	n := h.refused
+	tell := h.toldAt.IsZero() || now.Sub(h.toldAt) >= time.Minute
+	if tell {
+		h.refused, h.toldAt = 0, now
+	}
+	h.mu.Unlock()
+	if !tell {
+		return
+	}
+	from := "from " + clientIP(r)
+	fwd := r.Header.Get("X-Forwarded-For")
+	if ip := net.ParseIP(strings.TrimSpace(fwd[strings.LastIndex(fwd, ",")+1:])); ip != nil {
+		from += " (the proxy says for " + ip.String() + ")"
+	}
+	h.logf("cuttle runner api: %d calls without a good runner token since the last line like this, the latest %s", n, from)
+}
+
 // caller checks the bearer. Failures answer 401 and say nothing more.
 func (h *Runner) caller(w http.ResponseWriter, r *http.Request) (runnerapi.Caller, bool) {
 	a := r.Header.Get("Authorization")
 	tok, ok := strings.CutPrefix(a, "Bearer ")
 	if !ok || !runnerapi.ValidToken(tok) || h.Lookup == nil {
+		h.tellRefused(r)
 		runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeUnauthenticated, Message: "a runner token is needed"}, nil)
 		return runnerapi.Caller{}, false
 	}
 	c, err := h.Lookup(tok)
 	if err != nil {
+		h.tellRefused(r)
 		runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeUnauthenticated, Message: "unknown or revoked runner token"}, nil)
 		return runnerapi.Caller{}, false
 	}

@@ -18,7 +18,8 @@ import (
 	"time"
 )
 
-// Routes, all under Prefix, on the front listener only, each with
+// Routes, all under Prefix, on the runners' own listener or on a front on
+// loopback that has none, never on a unit's port, each with
 // `Authorization: Bearer <runner token>`. The Pattern* values are
 // net/http ServeMux patterns; the *Path functions build a client's URL path.
 const (
@@ -95,6 +96,14 @@ const (
 	// first context fetch.
 	TimedOutSlack = time.Minute
 
+	// UploadIdle: Cuttle ends the read of an upload that sends no byte for
+	// this long, so the runner's next try isn't refused as a second one.
+	UploadIdle = 60 * time.Second
+
+	// TwoProgramsWithin: a take from another process of a token heard this
+	// recently means two programs use the token, or its runner restarted.
+	TwoProgramsWithin = 60 * time.Second
+
 	RetryMin  = time.Second      // the runner's network-error backoff starts here
 	RetryMax  = 15 * time.Second // and doubles up to this
 	KillGrace = 10 * time.Second // SIGTERM, then SIGKILL after this
@@ -106,6 +115,11 @@ const (
 const (
 	CountedCutsMax   = 3
 	UncountedCutsMax = 5
+	// UndoneTakesMax: a take whose answer the runner never got is undone
+	// and counts as no cut, up to this many times since the request's last
+	// accepted upload. Any more are uncounted cuts, so a runner that only
+	// takes can't hold the queue for ever.
+	UndoneTakesMax = 3
 )
 
 // MinLeaseMicro: Cuttle doesn't lease a request with less than this left

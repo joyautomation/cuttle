@@ -480,8 +480,10 @@ func TestOneLeasePerToken(t *testing.T) {
 	if err != nil || l3 == nil || l3.Lease == l2.Lease {
 		t.Fatalf("retake: %+v %v", l3, err)
 	}
-	if r := e.get(id); r.UncountedCuts != 2 || r.Interrupted != 0 || r.Lease.ID != l3.Lease {
-		t.Errorf("uncounted %d interrupted %d", r.UncountedCuts, r.Interrupted)
+	// The supersede counts. The retake doesn't: no call was made on l2, so its
+	// answer was lost.
+	if r := e.get(id); r.UncountedCuts != 1 || r.UndoneTakes != 1 || r.Interrupted != 0 || r.Lease.ID != l3.Lease {
+		t.Errorf("uncounted %d undone %d interrupted %d", r.UncountedCuts, r.UndoneTakes, r.Interrupted)
 	}
 	_ = other
 }
