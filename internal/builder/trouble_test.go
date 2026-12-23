@@ -94,6 +94,35 @@ func TestARevertWaitsForARemoteThatIsDown(t *testing.T) {
 	}
 }
 
+// CI still runs when the remote is back after an outage longer than CI may take: it gets
+// its whole time again, and no more than that.
+func TestAnOutageIsNotCITime(t *testing.T) {
+	e, fr, ck, rv := approvedRevert(t)
+	e.one()
+	e.one() // the branch is up
+	fr.ciErr = errDown
+	ck.add(11 * time.Second)
+	e.one()
+	if r := e.want(rv, store.Approved); r.Remote.Trouble != store.TroubleDown {
+		t.Fatalf("%+v", r.Remote)
+	}
+	fr.ciErr = nil
+	fr.ci = []CIResult{{State: CIPending, Seen: true}}
+	ck.add(2 * e.b.RemoteTimes.Timeout)
+	e.one()
+	if r := e.want(rv, store.Approved); r.Remote.Phase != store.RemoteWaiting || r.Remote.Trouble != "" {
+		t.Fatalf("the remote is back: %+v", r.Remote)
+	}
+	ck.add(e.b.RemoteTimes.Timeout - time.Second)
+	e.one()
+	e.want(rv, store.Approved)
+	ck.add(e.b.RemoteTimes.Poll)
+	e.one()
+	if r := e.want(rv, store.Review); !hasFlag(r, store.FlagCIFailed) {
+		t.Errorf("CI had its time: %+v", r.Flags)
+	}
+}
+
 // Main at the remote was moved by hand: a revert waits until somebody puts that right.
 func TestARevertWaitsWhenTheRemotesMainWasMoved(t *testing.T) {
 	for _, steps := range []int{0, 2} {
