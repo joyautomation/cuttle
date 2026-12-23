@@ -57,6 +57,7 @@ func TestGateBrowserLine(t *testing.T) {
 		{"too old", 90, pin.MayRender(on(pin, 90)()), true, []string{"too old", "90 days ago", "update Cuttle"}, ""},
 		{"the clock", -1, pin.MayRender(on(pin, -1)()), true, []string{"clock is wrong", "set the clock"}, "update"},
 		{"changed", 1, errors.New(b.dir + "/x has changed"), true, []string{"x has changed.", "run `cuttle gate-browser install`"}, ""},
+		{"another version's launcher", 1, fmt.Errorf("sandbox: %w", sandbox.ErrLauncher), true, []string{"another version of Cuttle", "run `cuttle gate-browser install` again, and restart"}, "new one"},
 		{"others above", 1, fmt.Errorf("sandbox: %w", &sandbox.OthersCanWriteError{Paths: []string{"/h/.local"}}), true, []string{"others can write to /h/.local. What", "run `chmod go-w /h/.local`, and restart"}, "gate-browser install"},
 		{"others above, two spaces", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/my  docs/.local"}}, true, []string{"run `chmod go-w '/h/my  docs/.local'`"}, "gate-browser install"},
 		{"others above, an odd name", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/\x1b[2J\t/.local"}}, true, []string{"/h/[2J/.local", "There is no command here"}, "`chmod"},

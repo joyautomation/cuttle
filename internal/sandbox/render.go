@@ -40,10 +40,29 @@ const BrowserDir = "/opt/cuttle/browser"
 // BrowserLauncherText all it holds. The flag starts the GPU process inside
 // Chrome's own filter, so a page gets no WebGL. Some versions of Chrome do so
 // anyway; in others that process would have only our filter.
+//
+// naut asks for WebGL in software (--enable-unsafe-swiftshader). The launcher
+// takes that out and passes on all else as it is. Together with our flag it gives
+// no WebGL either, but it leaves a gap: Chrome 159 then starts three GPU processes
+// one after the other, and the first ran for 0.2 to 0.4 s without Chrome's filter
+// until it died. Without naut's flag there is one, which has the filter within
+// some 20 to 45 ms.
 const (
 	BrowserLauncher     = "launch"
-	BrowserLauncherText = "#!/bin/sh\nexec " + BrowserDir + "/chrome-headless-shell --gpu-sandbox-start-early \"$@\"\n"
+	BrowserLauncherText = `#!/bin/sh
+for a; do
+	shift
+	case $a in
+	-enable-unsafe-swiftshader | -enable-unsafe-swiftshader=* | --enable-unsafe-swiftshader | --enable-unsafe-swiftshader=*) ;;
+	*) set -- "$@" "$a" ;;
+	esac
+done
+exec ` + BrowserDir + `/chrome-headless-shell --gpu-sandbox-start-early "$@"
+`
 )
+
+// ErrLauncher: the launcher holds another text than this Cuttle's.
+var ErrLauncher = errors.New("the browser's " + BrowserLauncher + " isn't this Cuttle's: another version of Cuttle installed it, most likely")
 
 // renderOOMScore is the oom_score_adj the helper sets, the most a process can
 // ask for. naut, the browser, its network service and its zygotes keep it.
@@ -241,7 +260,7 @@ func checkLauncher(dir *os.File) error {
 		return fmt.Errorf("sandbox: the browser's %s: %w", BrowserLauncher, err)
 	}
 	if string(text) != BrowserLauncherText {
-		return fmt.Errorf("sandbox: the browser's %s doesn't hold the text it must", BrowserLauncher)
+		return fmt.Errorf("sandbox: %w", ErrLauncher)
 	}
 	return nil
 }
