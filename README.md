@@ -233,3 +233,4 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 
 - [Connect your own agent over MCP](docs/MCP-setup.md) (Claude Code, Claude Desktop, Codex)
 - [Cuttle on Ubuntu 24.04](docs/Ubuntu-setup.md)
+- [A runner on another machine](docs/Remote-runner.md)

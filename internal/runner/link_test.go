@@ -258,7 +258,7 @@ func silentClient(t *testing.T, idle time.Duration, f http.HandlerFunc) *Client 
 	t.Helper()
 	hs := serveTest(t, f)
 	u, _ := url.Parse(hs.URL)
-	c := NewClient(u, testToken)
+	c := NewClient(u, testToken, nil)
 	c.Idle = idle
 	return c
 }
@@ -400,7 +400,7 @@ func TestSlowEndOfAnUpload(t *testing.T) {
 	hs.Start()
 	t.Cleanup(hs.Close)
 	u, _ := url.Parse(hs.URL)
-	c := NewClient(u, testToken)
+	c := NewClient(u, testToken, nil)
 	c.Idle = idle
 	big := bigFile(t, 4)
 	if err := inTime(t, func(ctx context.Context) error { return c.Upload(ctx, testLeaseID, 1, big, true) }); err != nil {
@@ -560,7 +560,7 @@ func TestOneCallFindsTheLinkDead(t *testing.T) {
 	}))
 	defer hs.Close()
 	rl := &relay{}
-	c := NewClient(rl.serve(t, strings.TrimPrefix(hs.URL, "http://")), testToken)
+	c := NewClient(rl.serve(t, strings.TrimPrefix(hs.URL, "http://")), testToken, nil)
 	beat := func(d time.Duration) error {
 		ctx, cancel := context.WithTimeout(context.Background(), d)
 		defer cancel()

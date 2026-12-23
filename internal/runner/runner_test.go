@@ -312,7 +312,7 @@ func newHarness(t *testing.T, a adapter.Adapter) *harness {
 	logs := &bytes.Buffer{}
 	logw := &syncWriter{w: logs}
 	r := &Runner{
-		Client: NewClient(u, testToken), Adapter: a, Ledger: led, State: state,
+		Client: NewClient(u, testToken, nil), Adapter: a, Ledger: led, State: state,
 		Info: runnerapi.Runner{Version: "dev", Agent: "fake", AgentVersion: "1", Auth: runnerapi.AuthAPIKey,
 			Model: "claude-opus-5-5", NautVersion: "0.23.1-dev+abc"},
 		Times: Times{Heartbeat: 30 * time.Millisecond, BackoffLo: 10 * time.Millisecond, BackoffHi: 40 * time.Millisecond,
@@ -886,25 +886,13 @@ func TestHTTPClientRules(t *testing.T) {
 	t.Setenv("HTTP_PROXY", other.URL)
 	t.Setenv("http_proxy", other.URL)
 	u, _ := url.Parse(redir.URL)
-	c := NewClient(u, testToken)
+	c := NewClient(u, testToken, nil)
 	_, err := c.Take(context.Background(), runnerapi.TakeBody{})
 	if err == nil || hit {
 		t.Fatalf("err %v, the other server was hit: %v", err, hit)
 	}
 	if IsNet(err) {
 		t.Errorf("a redirect reads as a network error (it would be retried): %v", err)
-	}
-}
-
-func TestCheckServer(t *testing.T) {
-	for s, ok := range map[string]bool{
-		"http://127.0.0.1:8080": true, "http://[::1]:8080": true, "http://localhost:8080/": true,
-		"http://10.0.0.5:8080": false, "https://cuttle.example": false, "http://127.0.0.1:8080/x": false,
-		"http://u:p@127.0.0.1": false, "ftp://127.0.0.1": false,
-	} {
-		if _, err := CheckServer(s); (err == nil) != ok {
-			t.Errorf("%s: %v", s, err)
-		}
 	}
 }
 
