@@ -147,7 +147,9 @@ func TestBrowserLauncherText(t *testing.T) {
 	const want = `#!/bin/sh
 for a; do
 	shift
-	case $a in
+	t=${a#"${a%%[![:space:]]*}"}
+	t=${t%"${t##*[![:space:]]}"}
+	case $t in
 	-enable-unsafe-swiftshader | -enable-unsafe-swiftshader=* | --enable-unsafe-swiftshader | --enable-unsafe-swiftshader=*) ;;
 	*) set -- "$@" "$a" ;;
 	esac
@@ -166,12 +168,12 @@ func TestBrowserLauncherArguments(t *testing.T) {
 	launch := filepath.Join(dir, BrowserLauncher)
 	os.WriteFile(launch, []byte(strings.Replace(BrowserLauncherText, BrowserDir, dir, 1)), 0o755)
 	const flag = "--enable-unsafe-swiftshader"
-	keep := []string{"--headless=new", "", "a b", "*", "$HOME", "--x=" + flag, flag + "2", "two\nlines", "-e", "", "it's", `\n`, "--", "about:blank"}
+	keep := []string{"--headless=new", "", "a b", "*", "$HOME", "--x=" + flag, flag + "2", "two\nlines", "-e", "", "it's", `\n`, "  a  b \n", " ", "\n", " " + flag + "2 ", "x " + flag, "\u00a0" + flag, flag + " =1", "--", "about:blank"}
 	given := []string{flag, flag + "=1", flag[1:]}
 	for i, a := range keep {
 		given = append(given, a)
 		if i%3 == 0 {
-			given = append(given, flag, flag+"=", flag[1:]+"=x y")
+			given = append(given, flag, flag+"=", flag[1:]+"=x y", " "+flag, "\t\n\v\f\r "+flag+" \n", flag+" ", " "+flag+"=1 ")
 		}
 	}
 	for _, c := range []struct{ given, want []string }{{given, keep}, {nil, nil}, {[]string{flag}, nil}} {
@@ -642,6 +644,29 @@ func TestRenderRealNautProcessKindsWithChrome(t *testing.T) {
 	checkSweep(t, out)
 	if t.Failed() {
 		t.Log(out)
+	}
+}
+
+// What our own flag is for: with naut's for WebGL in software let through, ours
+// alone keeps WebGL off. Without either a page would get it, which shows that this
+// test could see one.
+func TestRenderRealNautNoWebGLWithChrome(t *testing.T) {
+	b := newRTB(t)
+	unit := hmiUnit(t, b.dir(t, "unit"), "const c = (k) => !!document.createElement('canvas').getContext(k); throw new Error('webgl ' + c('webgl') + ' ' + c('webgl2'));")
+	chrome := filepath.Join(b.Browser, "chrome-headless-shell")
+	if err := os.Rename(chrome, chrome+"-real"); err != nil {
+		t.Fatal(err)
+	}
+	for ours, want := range map[string]string{"$1": "webgl false false", "": "webgl true true"} {
+		script := "#!/bin/sh\n[ \"$1\" = --gpu-sandbox-start-early ] || exit 1\nours=" + ours + "\nshift\n" +
+			"exec " + BrowserDir + "/chrome-headless-shell-real $ours --enable-unsafe-swiftshader \"$@\"\n"
+		if err := os.WriteFile(chrome, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		render, errs := nautSays(t, b.render(t, unit, append([]string{"render-watch"}, nautCheck...)...))
+		if render != "done" || !strings.Contains(strings.Join(errs, "\n"), "throws: Error: "+want) {
+			t.Errorf("our flag %q: render %q, want done and %s: %q", ours, render, want, errs)
+		}
 	}
 }
 

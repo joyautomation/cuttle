@@ -55,7 +55,13 @@ const (
 	wallsForkTest = "user=own pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps="
 )
 
-const kindLine = "kind="
+const (
+	kindLine = "kind="
+	// Chrome runs one GPU process. More, one after the other, mean that the first
+	// ones ended, and such a one can have been without its filter for longer than
+	// it was looked at. So each has a line of its own.
+	gpuKind = "gpu-process"
+)
 
 // briefly ends the line of a process that was seen for less than briefTime.
 const (
@@ -85,7 +91,7 @@ func (e *WallsError) Error() string {
 
 // ReadWalls takes the output of WatchRender apart: what the command itself
 // printed, and a WallsError unless every kind of process that Chrome runs was
-// seen, with the walls it must have. The lines come from inside the sandbox, so
+// seen, with the walls it must have, and one GPU process only. The lines come from inside the sandbox, so
 // they say something only about a page that is known to be harmless: they are
 // never read for a unit's.
 func ReadWalls(out string) (said string, err error) {
@@ -94,7 +100,7 @@ func ReadWalls(out string) (said string, err error) {
 		said, lines = out[:at], out[at:]
 	}
 	var bad WallsError
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for l := range strings.Lines(lines) {
 		l, ok := strings.CutPrefix(strings.TrimSpace(l), kindLine)
 		if !ok {
@@ -105,7 +111,7 @@ func ReadWalls(out string) (said string, err error) {
 		if kind == "browser" && strings.HasPrefix(walls, wallsForkTest) && strings.HasSuffix(rest, briefly) {
 			continue
 		}
-		seen[kind] = true
+		seen[kind]++
 		switch want := chromeWalls[kind]; {
 		case want == "":
 			bad.Wrong = append(bad.Wrong, fmt.Sprintf("a kind of process that Cuttle doesn't know: %.200q", l))
@@ -114,9 +120,12 @@ func ReadWalls(out string) (said string, err error) {
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(chromeWalls)) {
-		if !seen[k] {
+		if seen[k] == 0 {
 			bad.Missing = append(bad.Missing, k)
 		}
+	}
+	if n := seen[gpuKind]; n > 1 {
+		bad.Wrong = append(bad.Wrong, fmt.Sprintf("Chrome started %d GPU processes and must start one", n))
 	}
 	if bad.Wrong != nil || bad.Missing != nil {
 		return said, &bad
@@ -125,8 +134,8 @@ func ReadWalls(out string) (said string, err error) {
 }
 
 // watchRender runs a command and, while it runs, looks at every process that
-// Chrome starts. At the end it prints a line for each kind, as the process was
-// when last seen: Chrome puts its walls up after a process has started. One
+// Chrome starts. At the end it prints a line for each kind, and for each GPU
+// process, as the process was when last seen: Chrome puts its walls up after a process has started. One
 // first seen in the last half second of the run is left out, and one that lives
 // for less than the 20 ms between two looks can be missed. onPage is called once,
 // when a page is open.
@@ -173,7 +182,7 @@ func watchRender(argv []string, onPage func()) int {
 		}
 		select {
 		case <-done:
-			lines := map[string]bool{}
+			var lines []string
 			for _, p := range procs {
 				if time.Since(p.first) < settled {
 					continue
@@ -182,11 +191,14 @@ func watchRender(argv []string, onPage func()) int {
 				if p.last.Sub(p.first) < briefTime { // so it ended long before the run did
 					l += briefly
 				}
-				lines[l] = true
+				lines = append(lines, l)
 			}
 			fmt.Println()
-			for _, l := range slices.Sorted(maps.Keys(lines)) {
-				fmt.Println(l)
+			slices.Sort(lines)
+			for i, l := range lines {
+				if i == 0 || l != lines[i-1] || strings.HasPrefix(l, kindLine+gpuKind+" ") {
+					fmt.Println(l)
+				}
 			}
 			return c.ProcessState.ExitCode()
 		case <-time.After(20 * time.Millisecond):

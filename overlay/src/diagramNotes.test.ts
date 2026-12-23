@@ -3,9 +3,8 @@ import cases from './testdata/models.json';
 import large from './testdata/large.json';
 import { markedLine, unmarkedChanges } from './diagramNotes';
 
-// The models are real `naut diagram model` output (from 8c0bacf1c; the code
-// behind it is the same at the pin, 497d8a78a), made by the cases in this
-// table; the expected lines are what the viewer's diff does
+// The models are real `naut diagram model` output (from 8c0bacf1c), made by the
+// cases in this table; the expected lines are what the viewer's diff does
 // not mark.
 type C = { lang: 'ld' | 'fbd' | 'sfc'; base: any; head: any };
 const c = cases as unknown as Record<string, C>;

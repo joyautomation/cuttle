@@ -34,6 +34,7 @@ func TestReadWalls(t *testing.T) {
 		{"a renderer without its filter", "renderer has", "kind=renderer " + chromeWalls["renderer"], "kind=renderer " + wallsApart + " filters=+0" + wallsRest},
 		{"a renderer in naut's namespaces", "renderer has", "kind=renderer " + chromeWalls["renderer"], "kind=renderer " + wallsSame + " filters=+1" + wallsRest},
 		{"a GPU process without its filter", "gpu-process has", "kind=gpu-process " + chromeWalls["gpu-process"], "kind=gpu-process " + wallsSame + " filters=+0" + wallsRest},
+		{"two GPU processes, both as they must be", "started 2 GPU processes", "kind=gpu-process ", "kind=gpu-process " + chromeWalls["gpu-process"] + " oom=200 briefly\nkind=gpu-process "},
 		{"a renderer with rights", "renderer has", "kind=renderer " + chromeWalls["renderer"], "kind=renderer " + wallsZygoteAdmin},
 		{"a kind that nobody knows", "doesn't know", "kind=broker ", "kind=helper "},
 		{"no broker", "no broker process", "kind=broker " + chromeWalls["broker"], "x"},
@@ -73,7 +74,7 @@ func TestReadWalls(t *testing.T) {
 		"kind=renderer " + fork,
 		"kind=gpu-process " + wallsSame + " filters=+0" + wallsRest + " oom=200 briefly\n", // a short life excuses nothing else
 	} {
-		if _, err := ReadWalls(good + l); !errors.As(err, &walls) || len(walls.Wrong) != 1 {
+		if _, err := ReadWalls(good + l); !errors.As(err, &walls) || len(walls.Wrong) == 0 || !strings.Contains(walls.Wrong[0], " has ") {
 			t.Errorf("%s passed: %v", l, err)
 		}
 	}
@@ -167,7 +168,8 @@ func TestWatchKeepsAShortLife(t *testing.T) {
 	}
 }
 
-// The watcher says which processes were there only briefly, and forgets none.
+// The watcher says which processes were there only briefly, and forgets none. It
+// has a line for each GPU process, and one for others that are alike.
 func TestWatchSaysBriefly(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -175,10 +177,16 @@ func TestWatchSaysBriefly(t *testing.T) {
 	}
 	const script = `
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=short) &
+(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
+(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=short) &
+(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=long) & sleep 1.2`
 	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
 	c.Args[0] = HelperName
 	out, err := c.CombinedOutput()
+	if n, m := strings.Count(string(out), kindLine+gpuKind+" "), strings.Count(string(out), kindLine+"short "); n != 2 || m != 1 {
+		t.Errorf("%d and %d lines: %s", n, m, out)
+	}
 	for kind, brief := range map[string]bool{"short": true, "long": false} {
 		_, l, ok := strings.Cut(string(out), kindLine+kind+" ")
 		l, _, _ = strings.Cut(l, "\n")
