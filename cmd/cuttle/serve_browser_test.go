@@ -112,7 +112,8 @@ func TestTheAgeIsAskedAnew(t *testing.T) {
 
 // okBrowser is a browser on day n, on a machine where nothing is in the way.
 func okBrowser(pin gatebrowser.Pin, n int) *gateBrowser {
-	return &gateBrowser{pin: pin, now: on(pin, n), copy: func() string { return "" }, free: func() (int64, error) { return 1 << 40, nil }}
+	return &gateBrowser{pin: pin, now: on(pin, n), copy: func() string { return "" }, free: func() (int64, error) { return 1 << 40, nil },
+		whyNot: (*sandbox.Bwrap).WhyNoBrowser}
 }
 
 // What is asked before every render beside the age.
@@ -167,7 +168,8 @@ func TestALookKeepsNoRefusal(t *testing.T) {
 		os.Chmod(p, 0o755) // whatever the umask
 	}
 	relist(t, b.dir)
-	b.lookWith(&gate.Gate{Scratch: filepath.Join(dir, "gate"), Browser: b.forG})
+	g := &gate.Gate{Scratch: filepath.Join(dir, "gate"), Browser: b.forG}
+	b.lookWith(g)
 	b.free = func() (int64, error) { return 0, nil }
 	if err := b.forG.LookNow(context.Background()); !errors.Is(err, errNoMemory) || !gate.IsNotNow(err) {
 		t.Errorf("little memory: %v, not now: %v", err, gate.IsNotNow(err))
@@ -175,6 +177,33 @@ func TestALookKeepsNoRefusal(t *testing.T) {
 	b.free = func() (int64, error) { return 1 << 40, nil }
 	if err := b.forG.LookNow(context.Background()); err == nil || gate.IsNotNow(err) {
 		t.Errorf("a browser that doesn't start: %v, not now: %v", err, gate.IsNotNow(err))
+	}
+	if !g.Idle() {
+		t.Error("something is left of a browser that never started")
+	}
+	// What the search for the reason leaves counts for the gate.
+	over := make(chan struct{})
+	defer close(over)
+	b.whyNot = func(_ *sandbox.Bwrap, _ context.Context, left func(*sandbox.Left)) error {
+		left(sandbox.Rest(leftRun{over}))
+		return nil
+	}
+	if err := b.forG.LookNow(context.Background()); err == nil || g.Idle() {
+		t.Errorf("%v, idle %v, with a run left", err, g.Idle())
+	}
+}
+
+// leftRun is a run that is gone when over is closed.
+type leftRun struct{ over chan struct{} }
+
+func (leftRun) Wait() (int, error)       { return 0, nil }
+func (leftRun) Stop(time.Duration) error { return nil }
+func (r leftRun) Gone() bool {
+	select {
+	case <-r.over:
+		return true
+	default:
+		return false
 	}
 }
 

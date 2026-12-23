@@ -577,11 +577,11 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 			d.Waiting = s.Builder.waiting(v, r, c.User)
 		}
 	}
-	if d.Waiting == nil && (r.State == store.Queued || r.State == store.Approved) {
+	if d.Waiting == nil && (r.State == store.Queued || r.State == store.Gating || r.State == store.Approved) {
 		if all, err := s.Store.List(); err != nil {
 			s.Logf("service: %s: why it waits is unread: %v", r.ID, err)
 		} else {
-			d.Waiting = waitingTurn(all, r)
+			d.Waiting = waitingTurn(all, r, s.Builder.turnView(all, r.ID))
 		}
 	}
 	// The change is the tip since the base. While a rebase round waits,

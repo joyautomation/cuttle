@@ -163,11 +163,12 @@ const (
 	WaitYourRunner = "your_runner" // only its owner's personal runners may take it, and none is connected
 	WaitBlocked    = "blocked"     // every connected runner that could take it is blocked
 	WaitRunner     = "runner"      // no runner that could take it is connected
-	WaitChecks     = "checks"      // an approval or a revert: the checks of a request are running, which are one at a time
+	WaitChecks     = "checks"      // an approval, a revert or a request in its checks: the checks of a request are running, which are one at a time
+	WaitRevert     = "revert"      // an approval, a revert or a request in its checks: a revert goes first
 	WaitRound      = "round"       // an approval or a revert: a runner is at work on another request
 )
 
-// Waiting is what a queued or an approved request waits for. Text is Cuttle's, one line,
+// Waiting is what a queued request, an approved one or one in its checks waits for. Text is Cuttle's, one line,
 // for the person reading: "waiting for your runner" is "waiting for bob's
 // runner" to anyone but bob.
 type Waiting struct {

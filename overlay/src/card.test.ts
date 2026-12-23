@@ -186,10 +186,12 @@ describe('runnerText', () => {
 		d.last_cut = { runner: 'dev-box', round: 2, cut: 'revoked', counted: true, started: true, at: 'x' };
 		expect(runnerText(d)).toBe('dev-box had its token revoked on round 2; it will run again.');
 	});
-	it('an approval and a revert say what they wait for', () => {
+	it('an approval, a revert and a request in its checks say what they wait for', () => {
 		const waiting = { why: 'checks', text: 'waiting for the checks of r-1 to end' };
 		expect(runnerText({ ...queued(), state: 'approved', waiting })).toBe('waiting for the checks of r-1 to end.');
 		expect(runnerText({ ...queued(), revert_of: 'r-0', waiting })).toBe('waiting for the checks of r-1 to end.');
+		expect(runnerText({ ...queued(), state: 'gating', waiting })).toBe('waiting for the checks of r-1 to end.');
+		expect(runnerText({ ...queued(), state: 'gating' })).toBeUndefined();
 		expect(runnerText({ ...queued(), state: 'approved' })).toBeUndefined();
 		expect(runnerText({ ...queued(), revert_of: 'r-0' })).toBeUndefined();
 	});

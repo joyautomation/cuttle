@@ -43,7 +43,7 @@
 	}
 	$effect(() => { void id; void tick; load(); loadEvents(); });
 
-	// What a queued request waits for, and what the remote says, change without a new state or
+	// What a request waits for, and what the remote says, change without a new state or
 	// round, so nothing on the stream tells of it: read them again every 20 s while they show.
 	// The rest of the card stays as it is, down to a half typed text.
 	async function refresh() {
@@ -55,7 +55,7 @@
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
 		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can;
 	}
-	const watching = $derived(d?.state === 'queued' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	const watching = $derived(d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
 		const t = setInterval(refresh, 20_000);

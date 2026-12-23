@@ -58,7 +58,7 @@ func TestRecheckRevertNeverRunsAnAgent(t *testing.T) {
 	if did, err := e.b.tryTake(e.ctx, all); did || err != nil {
 		t.Errorf("tryTake on a revert: %v %v", did, err)
 	}
-	if p := e.b.pick(all); p == nil || p.ID != rv.ID {
+	if p, _ := e.b.pick(all); p == nil || p.ID != rv.ID {
 		t.Errorf("pick %+v", p)
 	}
 }

@@ -72,6 +72,10 @@ type Gate struct {
 // starts idle, whatever the last one left.
 func (g *Gate) Idle() bool { return g.left.Load() == 0 }
 
+// slowScope is how long what is left of a run may take to end before the log says so:
+// systemd can take a moment to end the scope of a run that went well.
+const slowScope = 10 * time.Second
+
 // Keep counts what is left of a run until it is gone, a run for this gate that
 // something else started included. what names the run in the log. l may be nil.
 func (g *Gate) Keep(l *sandbox.Left, what string) {
@@ -83,13 +87,18 @@ func (g *Gate) Keep(l *sandbox.Left, what string) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	logf("gate: %s: something of %s is still alive. The gate goes on without its end", what, l)
 	go func() {
-		for !l.Gone() {
-			time.Sleep(time.Second)
+		said := false
+		for from := time.Now(); !l.Gone(); time.Sleep(200 * time.Millisecond) {
+			if !said && time.Since(from) >= slowScope {
+				said = true
+				logf("gate: %s: something of %s is still alive. Until it has ended, no checks start but a revert's", what, l)
+			}
 		}
 		g.left.Add(-1)
-		logf("gate: %s: %s has ended", what, l)
+		if said {
+			logf("gate: %s: %s has ended", what, l)
+		}
 	}()
 }
 

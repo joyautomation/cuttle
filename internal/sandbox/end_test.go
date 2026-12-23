@@ -267,20 +267,42 @@ func TestScopeOf(t *testing.T) {
 // A systemctl that doesn't answer, and leaves a child that holds its output, can't
 // hold up a run's end.
 func TestSystemctlHasALimit(t *testing.T) {
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nsleep 20 &\nsleep 20\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	const hangs = "sleep 20 &\nsleep 20\n"
 	old := systemctlLimit
-	systemctlLimit = 100 * time.Millisecond
 	defer func() { systemctlLimit = old }()
-	from := time.Now()
-	if res := scopeResult("x"); res != "" {
-		t.Errorf("a result from nowhere: %q", res)
-	}
-	if d := time.Since(from); d > 10*time.Second {
-		t.Errorf("it took %v", d)
+	path := os.Getenv("PATH")
+	for _, c := range []struct {
+		what, script string
+		limit        time.Duration
+		call         func() string
+		want         string
+	}{
+		{"show", hangs, 100 * time.Millisecond, func() string { return scopeResult("x") }, ""},
+		// It must answer the first question before it hangs, so its limit is longer.
+		{"reset-failed", "case \"$*\" in *show*) echo ActiveState=failed; echo Result=oom-kill; exit;; esac\n" + hangs, 2 * time.Second,
+			func() string { return scopeResult("x") }, "oom-kill"},
+		{"kill", hangs, 100 * time.Millisecond, func() string {
+			cmd := exec.Command("sleep", "20") // the one process that kill may signal
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			(&bwrapHandle{cmd: cmd, unit: "x"}).kill()
+			return cmd.Wait().Error()
+		}, "signal: killed"},
+	} {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\n"+c.script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+":"+path)
+		systemctlLimit = c.limit
+		from := time.Now()
+		if got := c.call(); got != c.want {
+			t.Errorf("%s: %q", c.what, got)
+		}
+		if d := time.Since(from); d > 10*time.Second {
+			t.Errorf("%s took %v", c.what, d)
+		}
 	}
 }
 
