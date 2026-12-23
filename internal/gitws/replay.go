@@ -54,6 +54,26 @@ func (r *Repo) Diff(ctx context.Context, from, to string) ([]api.FileDiff, error
 	return out, nil
 }
 
+// Changes lists the paths that differ between two commits, by unit
+// (reconcile.Reconciler.Changes).
+func (r *Repo) Changes(ctx context.Context, from, to string) (map[string][]string, error) {
+	if err := checkOID("from", from); err != nil {
+		return nil, err
+	}
+	if err := checkOID("to", to); err != nil {
+		return nil, err
+	}
+	cs, err := r.changedPaths(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(cs))
+	for i, c := range cs {
+		paths[i] = c.path
+	}
+	return builder.ChangedByUnit(paths), nil
+}
+
 type changedPath struct {
 	path   string
 	change api.Change

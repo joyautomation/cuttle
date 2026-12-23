@@ -1373,19 +1373,11 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	changed := map[string][]string{}
-	for _, f := range d {
-		if strings.HasPrefix(f.Path, ".cuttle/") {
-			continue // the request records: nothing to apply
-		}
-		u := UnitOf(f.Path)
-		p := f.Path
-		if u != "" {
-			p = strings.TrimPrefix(f.Path, "units/"+u+"/")
-		}
-		changed[u] = append(changed[u], p)
+	paths := make([]string, len(d))
+	for i, f := range d {
+		paths[i] = f.Path
 	}
-	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: id, Commit: r.Merge, Prev: r.Base, Changed: changed})
+	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: id, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
 	if aerr != nil {
 		b.Logf("builder: %s: apply: %v", id, aerr)
 		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}}

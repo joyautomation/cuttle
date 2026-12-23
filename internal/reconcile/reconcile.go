@@ -52,6 +52,10 @@ type Reconciler struct {
 	Instance string
 	// HealthWait is how long a unit gets to become healthy after a change.
 	HealthWait time.Duration
+	// Changes lists what differs between two commits, as ApplyRequest.Changed does. It is
+	// asked for a unit that doesn't run Prev. Without it, or without an answer, such a
+	// unit restarts.
+	Changes func(ctx context.Context, from, to string) (map[string][]string, error)
 
 	mu     sync.Mutex // one apply at a time
 	lastMu sync.Mutex // guards last, so /instance never waits on an apply
@@ -200,16 +204,21 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	case cur == req.Commit:
 		return ua // idempotent: already there
 	}
-	// Changed is relative to Prev. It says what differs from what the unit
-	// runs only if the unit runs Prev: after a failed apply that rolled
-	// back, the unit runs an older commit than Prev, and the changes in
-	// between (a tag, say) must not be skipped or half-applied.
+	// Changed is relative to Prev, and says what differs from what the unit runs only if
+	// the unit runs Prev. It may run an older commit: after a failed apply that rolled
+	// back, or when main moved with no apply (the record of a rejection). The changes in
+	// between (a tag, say) must not be skipped or half-applied, so then the unit's own
+	// commit is compared.
+	all := req.Changed
 	if cur != req.Prev {
-		log.Printf("cuttle: reconcile: %s runs %s, not Prev %s; restarting", unit, short(cur), short(req.Prev))
-		return r.restart(ctx, ua, unit, req.Commit, cur)
+		var err error
+		if all, err = r.changes(ctx, cur, req.Commit); err != nil {
+			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s; restarting: %v", unit, short(cur), short(req.Prev), err)
+			return r.restart(ctx, ua, unit, req.Commit, cur)
+		}
 	}
-	changed := req.Changed[unit]
-	if !rootSafe(req.Changed[""]) {
+	changed := all[unit]
+	if !rootSafe(all[""]) {
 		return r.restart(ctx, ua, unit, req.Commit, cur)
 	}
 	if !touchesRuntime(changed) {
@@ -231,6 +240,13 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		log.Printf("cuttle: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
 	}
 	return r.restart(ctx, ua, unit, req.Commit, cur)
+}
+
+func (r *Reconciler) changes(ctx context.Context, from, to string) (map[string][]string, error) {
+	if r.Changes == nil {
+		return nil, errors.New("nothing here compares commits")
+	}
+	return r.Changes(ctx, from, to)
 }
 
 func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, commit, cur string) contract.UnitApply {

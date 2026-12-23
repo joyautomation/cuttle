@@ -333,3 +333,55 @@ func TestRootFilesDecideRelabelOrRestart(t *testing.T) {
 		}
 	}
 }
+
+// A unit that doesn't run Prev gets what differs from its own commit, no less: a unit
+// that a rejection's record left behind keeps running, and one that was rolled back
+// gets the change that failed too.
+func TestAUnitBehindPrevIsComparedWithItsOwnCommit(t *testing.T) {
+	type m = map[string][]string
+	for _, c := range []struct {
+		what    string
+		changes m // from what the unit runs
+		err     error
+		want    contract.Action
+	}{
+		{"nothing of its own", m{"b": {"tags/x.yaml"}}, nil, contract.ActionNone},
+		{"its tests and notes", m{"a": {"a_test.yaml", "NOTES.md"}}, nil, contract.ActionNone},
+		{"a root file that no unit reads", m{"": {"system.yaml"}}, nil, contract.ActionNone},
+		{"a root file that a unit may read", m{"": {"shared/limits.yaml"}}, nil, contract.ActionRestart},
+		{"a program", m{"a": {"x.st"}}, nil, contract.ActionActivate},
+		{"a program, and a tag in the change that failed", m{"a": {"tags/x.yaml", "x.st"}}, nil, contract.ActionRestart},
+		{"it can't be compared", nil, errors.New("no such commit"), contract.ActionRestart},
+		{"it can't be compared, with half an answer", m{"b": {"x.st"}}, errors.New("killed"), contract.ActionRestart},
+	} {
+		h := newHost("a")
+		h.run["a"] = "c0"
+		var asked []string
+		r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond,
+			Changes: func(_ context.Context, from, to string) (map[string][]string, error) {
+				asked = append(asked, from+".."+to)
+				return c.changes, c.err
+			}}
+		// Relative to Prev only a program changed: that must not count.
+		res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: m{"a": {"y.st"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ua := action(res, "a"); ua.Action != c.want || !ua.OK || ua.Commit != "c2" || h.run["a"] != "c2" {
+			t.Errorf("%s: %+v, runs %s, calls %v", c.what, ua, h.run["a"], h.calls)
+		}
+		if len(asked) != 1 || asked[0] != "c0..c2" {
+			t.Errorf("%s: compared %v", c.what, asked)
+		}
+	}
+
+	// A unit on Prev isn't compared again.
+	h := newHost("a")
+	h.run["a"] = "c1"
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond,
+		Changes: func(context.Context, string, string) (map[string][]string, error) {
+			t.Error("compared a unit that runs Prev")
+			return nil, nil
+		}}
+	r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: m{"a": {"y.st"}}})
+}
