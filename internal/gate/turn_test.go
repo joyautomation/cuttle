@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,7 +63,7 @@ func TestTheBrowserIsLookedAtAgain(t *testing.T) {
 		g := &Gate{Browser: a.Browser}
 		a.says = c.says
 		ran := 0
-		do := func() error { ran++; return nil }
+		do := func(context.Context) error { ran++; return nil }
 		why, err := g.withBrowser(context.Background(), do)
 		if err != nil || !errors.Is(why, c.says) || a.looks != 1 || (ran == 1) != (c.says == nil) {
 			t.Fatalf("%s: the first time: %v %v, %d looks, %d runs", c.what, why, err, a.looks, ran)
@@ -81,7 +82,7 @@ func TestWhatIsInTheWayNow(t *testing.T) {
 	a := newAsked()
 	g := &Gate{Browser: a.Browser}
 	ran := 0
-	do := func() error { ran++; return nil }
+	do := func(context.Context) error { ran++; return nil }
 	a.may = errors.New("little memory")
 	if why, err := g.withBrowser(context.Background(), do); err != nil || !IsNotNow(why) || !errors.Is(why, a.may) || a.looks != 0 || ran != 0 {
 		t.Errorf("%v %v, %d looks, %d runs", why, err, a.looks, ran)
@@ -91,7 +92,7 @@ func TestWhatIsInTheWayNow(t *testing.T) {
 		t.Errorf("then: %v %v, %d looks, %d runs", why, err, a.looks, ran)
 	}
 	boom := errors.New("boom")
-	if why, err := g.withBrowser(context.Background(), func() error { return boom }); why != nil || err != boom {
+	if why, err := g.withBrowser(context.Background(), func(context.Context) error { return boom }); why != nil || err != boom {
 		t.Errorf("do's own error: %v %v", why, err)
 	}
 	if NotNow(nil) != nil || IsNotNow(boom) || IsNotNow(nil) {
@@ -129,7 +130,7 @@ func TestOneRenderAtATime(t *testing.T) {
 			if i%2 == 0 {
 				a.LookNow(context.Background())
 			} else {
-				g.withBrowser(context.Background(), func() error { busy(); return nil })
+				g.withBrowser(context.Background(), func(context.Context) error { busy(); return nil })
 			}
 			done <- struct{}{}
 		}()
@@ -140,20 +141,44 @@ func TestOneRenderAtATime(t *testing.T) {
 	if most.Load() != 1 || a.looks != 12 {
 		t.Errorf("%d at once, %d looks", most.Load(), a.looks)
 	}
-	release, err := a.turn(context.Background())
+	mine, release, err := a.turn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer stop()
-	if why, err := g.withBrowser(ctx, func() error { t.Error("ran"); return nil }); why != nil || !errors.Is(err, context.DeadlineExceeded) {
+	if why, err := g.withBrowser(ctx, func(context.Context) error { t.Error("ran"); return nil }); why != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("waiting: %v %v", why, err)
+	}
+	// Whoever has the turn needs no other, and gives none back by it.
+	_, inner, err := a.turn(mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner()
+	if len(a.busy) != 1 {
+		t.Error("a turn within a turn gave the turn back")
+	}
+	other := newAsked()
+	if _, _, err := other.turn(mine); err != nil || len(other.busy) != 1 {
+		t.Errorf("the turn of one browser counts for another: %v", err)
+	}
+	short, end := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer end()
+	g.Scratch = t.TempDir()
+	if _, err := g.CheckBrowser(short); !errors.Is(err, context.DeadlineExceeded) { // a render by itself waits too
+		t.Errorf("a render without the turn: %v", err)
 	}
 	release()
 	release()
-	next, err := a.turn(context.Background())
+	_, next, err := a.turn(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	old, stop := context.WithTimeout(mine, 20*time.Millisecond) // that turn is over
+	defer stop()
+	if _, _, err := a.turn(old); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a turn that is over still counts: %v", err)
 	}
 	release() // of an earlier turn: this one stays
 	if len(a.busy) != 1 {
@@ -208,31 +233,41 @@ func TestRenderUnit(t *testing.T) {
 	} {
 		a := newAsked()
 		c.r.took = func() { a.at = a.at.Add(time.Minute) }
-		a.Runner = c.r
+		a.Runner, a.looked = c.r, a.at
 		g := &Gate{Scratch: t.TempDir(), Timeout: time.Minute, Browser: a.Browser}
 		if c.r.hang {
 			g.Timeout = 50 * time.Millisecond
 		}
 		spent := &renderTime{used: time.Minute}
-		got, why, err := g.renderUnit(context.Background(), "u", t.TempDir(), spent)
+		got, why, err := g.renderUnit(context.Background(), "u", unitCopy{t.TempDir()}, spent)
 		if err != nil || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", c.want) || (why == nil) != (c.why == "") || why != nil && !strings.Contains(why.Error(), c.why) {
 			t.Errorf("%s: %+v %v %v", c.what, got, why, err)
+		}
+		if a.looked.IsZero() != (c.why != "") {
+			t.Errorf("%s: looked at %v", c.what, a.looked)
 		}
 		if spent.used != 2*time.Minute {
 			t.Errorf("%s: %s used", c.what, spent.used)
 		}
 	}
 	a := newAsked()
-	a.may = errors.New("too old by now")
+	a.may, a.looked = errors.New("too old by now"), a.at
 	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
-	if _, why, err := g.renderUnit(context.Background(), "u", t.TempDir(), &renderTime{}); !errors.Is(why, a.may) || err != nil {
-		t.Errorf("%v %v", why, err)
+	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{t.TempDir()}, &renderTime{}); !errors.Is(why, a.may) || err != nil || a.looked.IsZero() {
+		t.Errorf("%v %v, looked at %v", why, err, a.looked)
+	}
+	a.may, a.Runner = nil, ends{out: "{}"}
+	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{}, &renderTime{}); why == nil || err != nil {
+		t.Errorf("no copy: %v %v", why, err)
+	}
+	if _, why, err := (&Gate{}).renderUnit(context.Background(), "u", unitCopy{"/x"}, &renderTime{}); why == nil || err != nil {
+		t.Errorf("no browser: %v %v", why, err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	a = newAsked()
 	a.Runner = ends{took: stop, err: sandbox.ErrOOM}
 	g.Browser = a.Browser
-	if _, why, err := g.renderUnit(ctx, "u", t.TempDir(), &renderTime{}); why != nil || err != context.Canceled {
+	if _, why, err := g.renderUnit(ctx, "u", unitCopy{t.TempDir()}, &renderTime{}); why != nil || err != context.Canceled {
 		t.Errorf("serve stops: %v %v", why, err)
 	}
 }
@@ -244,7 +279,7 @@ func TestNoWallsFromAUnit(t *testing.T) {
 	g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return nil }}}
 	dir := t.TempDir()
 	writeUnit(t, dir, nil, "")
-	got, why, err := g.renderUnit(context.Background(), "u", dir, &renderTime{})
+	got, why, err := g.renderUnit(context.Background(), "u", unitCopy{dir}, &renderTime{})
 	if why != nil || err != nil {
 		t.Fatal(why, err)
 	}
@@ -291,10 +326,12 @@ func TestCopyUnit(t *testing.T) {
 	writeUnit(t, filepath.Join(export, "units", "other"), map[string]string{"secret": "theirs"})
 	g := &Gate{Scratch: filepath.Join(t.TempDir(), "gate")}
 	left := func() int { ents, _ := os.ReadDir(g.Scratch); return len(ents) }
-	dir, err := g.copyUnit(udir)
+	ctx := context.Background()
+	c, err := g.copyUnit(ctx, udir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := c.dir
 	if filepath.Dir(dir) != g.Scratch || !strings.HasPrefix(filepath.Base(dir), copyPrefix) {
 		t.Errorf("the copy is in %s", dir)
 	}
@@ -337,15 +374,39 @@ func TestCopyUnit(t *testing.T) {
 		if err := mk(); err != nil {
 			t.Fatal(err)
 		}
-		if dir, err := g.copyUnit(udir); err == nil || dir != "" || !strings.Contains(err.Error(), `"x" is neither a file nor a folder`) || left() != 0 {
-			t.Errorf("%s: %q %v, %d left", what, dir, err, left())
+		if c, err := g.copyUnit(ctx, udir); !errors.As(err, &cantCopy{}) || c.dir != "" || !strings.Contains(err.Error(), `"x" is neither a file nor a folder`) || left() != 0 {
+			t.Errorf("%s: %q %v, %d left", what, c.dir, err, left())
 		}
 		os.Remove(bad)
 	}
 	link := filepath.Join(export, "link")
-	os.Symlink("/nowhere", link)
-	if _, err := g.copyUnit(link); err == nil || left() != 0 {
+	os.Symlink("units/u", link)
+	if _, err := g.copyUnit(ctx, link); !errors.As(err, &cantCopy{}) || left() != 0 {
+		t.Errorf("a link for a unit: %v", err)
+	}
+	if _, err := g.copyUnit(ctx, export+"/none"); err == nil || errors.As(err, &cantCopy{}) || left() != 0 {
 		t.Errorf("no unit: %v", err)
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := g.copyUnit(stopped, udir); err != context.Canceled || left() != 0 {
+		t.Errorf("serve stops: %v", err)
+	}
+	folders := t.TempDir()
+	os.Mkdir(filepath.Join(folders, "a"), 0o755)
+	if _, err := g.copyUnit(stopped, folders); err != context.Canceled || left() != 0 {
+		t.Errorf("serve stops among folders: %v", err)
+	}
+	if n, err := io.Copy(io.Discard, untilDone{stopped, strings.NewReader("x")}); n != 0 || err != context.Canceled {
+		t.Errorf("serve stops in a large file: %d %v", n, err)
+	}
+	// What the machine is to blame for is no fault of the unit's.
+	if os.Getuid() != 0 {
+		os.WriteFile(bad, nil, 0o000)
+		if _, err := g.copyUnit(ctx, udir); !errors.Is(err, os.ErrPermission) || errors.As(err, &cantCopy{}) || left() != 0 {
+			t.Errorf("a file that can't be read: %v", err)
+		}
+		os.Remove(bad)
 	}
 
 	size, n := int64(0), len(list(udir))-1
@@ -360,11 +421,14 @@ func TestCopyUnit(t *testing.T) {
 		files int
 		want  string
 	}{{size, n, ""}, {size - 1, n, "larger than"}, {size, n - 1, "more than"}} {
-		dir, err := g.copyUnitOf(udir, c.bytes, c.files)
+		got, err := g.copyUnitOf(ctx, udir, c.bytes, c.files)
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) || err != nil && left() != 0 {
 			t.Errorf("%d bytes, %d files: %v, %d left", c.bytes, c.files, err, left())
 		}
-		os.RemoveAll(dir)
+		if err != nil && !errors.As(err, &cantCopy{}) {
+			t.Errorf("not the unit's: %v", err)
+		}
+		got.remove()
 	}
 }
 
@@ -382,7 +446,7 @@ func TestCopyFileStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer to.Close()
-	n, err := copyFile(from, to, "x", 10)
+	n, err := copyFile(context.Background(), from, to, "x", 10)
 	fi, serr := to.Stat("x")
 	if err != nil || serr != nil || n != 11 || fi.Size() != 11 {
 		t.Errorf("%d bytes, %v %v", n, err, serr)
@@ -401,6 +465,10 @@ func TestSweep(t *testing.T) {
 		os.MkdirAll(filepath.Join(g.Scratch, d), 0o700)
 	}
 	os.Symlink(outside, filepath.Join(g.Scratch, "unit-3", "link"))
+	for _, d := range []string{"unit-3/a/b", "unit-3/a", "unit-3"} { // as a program in the sandbox may leave one
+		os.Chmod(filepath.Join(g.Scratch, d), 0o000)
+	}
+	mode, _ := os.Stat(outside)
 	os.Symlink(outside, filepath.Join(g.Scratch, "unit-link"))
 	os.WriteFile(filepath.Join(g.Scratch, "unit-file"), nil, 0o600)
 	if err := g.Sweep(); err != nil {
@@ -415,6 +483,19 @@ func TestSweep(t *testing.T) {
 		t.Errorf("left %q, want %q", left, want)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+		t.Error(err)
+	}
+	if now, err := os.Stat(outside); err != nil || now.Mode() != mode.Mode() {
+		t.Errorf("a linked folder has another mode now: %v %v", now, err)
+	}
+	// A linked Scratch is not swept.
+	os.Mkdir(filepath.Join(outside, "gate-1"), 0o700)
+	link := filepath.Join(t.TempDir(), "gate")
+	os.Symlink(outside, link)
+	if err := (&Gate{Scratch: link}).Sweep(); err == nil {
+		t.Error("a linked folder: no error")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "gate-1")); err != nil {
 		t.Error(err)
 	}
 }
@@ -448,16 +529,16 @@ func TestRealNautOpensACopyWithChrome(t *testing.T) {
 		MayRender: func() error { return nil }}
 	g.Browser.Look = func(ctx context.Context) error { _, err := g.CheckBrowser(ctx); return err }
 	var spent renderTime
-	why, err := g.withBrowser(context.Background(), func() error {
-		if _, why, err := g.renderUnit(context.Background(), "u", udir, &spent); err != nil || why == nil || !strings.Contains(why.Error(), "bind /work") {
+	why, err := g.withBrowser(context.Background(), func(ctx context.Context) error {
+		if _, why, err := g.renderUnit(ctx, "u", unitCopy{udir}, &spent); err != nil || why == nil || !strings.Contains(why.Error(), "bind /work") {
 			t.Errorf("the export itself: %v %v", why, err)
 		}
-		dir, err := g.copyUnit(udir)
+		c, err := g.copyUnit(ctx, udir)
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(dir)
-		r, why, err := g.renderUnit(context.Background(), "u", dir, &spent)
+		defer c.remove()
+		r, why, err := g.renderUnit(ctx, "u", c, &spent)
 		if why != nil || err != nil {
 			return fmt.Errorf("%v %v", why, err)
 		}

@@ -160,7 +160,7 @@ func TestOwnWord(t *testing.T) {
 		}
 		// The next unit is opened only in a browser that was fine.
 		ran := false
-		why, err := g.withBrowser(context.Background(), func() error { ran = true; return nil })
+		why, err := g.withBrowser(context.Background(), func(context.Context) error { ran = true; return nil })
 		if err != nil || ran != (c.want == "done") || (why == nil) != ran || len(r.specs) != len(c.answers) {
 			t.Errorf("%s, and then: opened %v, %v, %v, %d runs", c.what, ran, why, err, len(r.specs))
 		}
