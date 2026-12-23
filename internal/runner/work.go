@@ -306,7 +306,8 @@ func (l *lease) roundCtx() (context.Context, func()) {
 }
 
 // retry runs call until it succeeds or fails for good: a network error (or
-// a code in again) is retried with backoff until ctx ends.
+// a code in again) is retried with backoff until ctx ends. The error then is
+// what ended it (errDeadline, say), also when that cut a call short.
 func (l *lease) retry(ctx context.Context, what string, call func() error, again ...string) error {
 	back := l.r.Times.BackoffLo
 	for {
@@ -323,6 +324,9 @@ func (l *lease) retry(ctx context.Context, what string, call func() error, again
 		retry := IsNet(err) || IsCode(err, runnerapi.CodeInternal)
 		for _, c := range again {
 			retry = retry || IsCode(err, c)
+		}
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return context.Cause(ctx)
 		}
 		if !retry {
 			return err

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -714,6 +715,48 @@ func TestUploadRefusedUntilTheDeadline(t *testing.T) {
 	}
 	if len(h.srv.releases) != 1 || !h.srv.releases[0].Started || puts.Load() < 2 || len(h.srv.takes) != 1 {
 		t.Errorf("releases %+v, %d uploads, %d takes", h.srv.releases, puts.Load(), len(h.srv.takes))
+	}
+}
+
+// The deadline passes while an upload is under way, and not in the wait between two:
+// the round is given back all the same, at once. After a refusal the runner stops, too.
+func TestDeadlinePassesDuringAnUpload(t *testing.T) {
+	for _, refusals := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d refused before", refusals), func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+			oneLease(t, h.srv, map[string]string{"b.st": "b"})
+			var end atomic.Int64 // the deadline, once an upload is under way
+			h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+				dl := time.Now().Add(time.Hour)
+				if e := end.Load(); e != 0 {
+					dl = time.Unix(0, e)
+				}
+				return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: runnerapi.StatusWorking, Deadline: dl}
+			}
+			var puts atomic.Int32
+			h.through(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPut {
+					h.srv.ServeHTTP(w, r)
+					return
+				}
+				if int(puts.Add(1)) <= refusals {
+					http.Error(w, "the proxy's own page", http.StatusForbidden)
+					return
+				}
+				io.Copy(io.Discard, r.Body)
+				end.CompareAndSwap(0, time.Now().Add(200*time.Millisecond).UnixNano())
+				<-r.Context().Done()
+			})
+			err := h.run(t, func() bool { return refusals == 0 && len(h.srv.releases) > 0 })
+			var stop *ErrStopTaking
+			if errors.As(err, &stop) != (refusals > 0) || stop != nil && !strings.Contains(stop.Why, "403 Forbidden") {
+				t.Errorf("got %v", err)
+			}
+			if len(h.srv.releases) != 1 || !h.srv.releases[0].Started || int(puts.Load()) != refusals+1 {
+				t.Errorf("releases %+v, %d uploads", h.srv.releases, puts.Load())
+			}
+		})
 	}
 }
 
