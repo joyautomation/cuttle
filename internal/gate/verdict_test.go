@@ -137,7 +137,7 @@ func TestVerdict(t *testing.T) {
 		{"that, and a page left out", renderRun{built: built("3 pages"), out: quiet(said("incomplete", []skipped{param}, warn("/a")), blocked("/a"))}, renderPasses, otherOpened, []string{"no one page to open).\nwarning cuttle/rule-off: ", "\"/a\".\nwarning hmi/render-warning: "}, ""},
 		{"that, on a page in 3D", renderRun{code: 1, built: built("3 pages"), out: quiet(said("done", nil, noGL("/3d", both)), blocked("/3d"))}, renderPasses, otherOpened, []string{`"/3d" (1 other finding on it was set aside)`}, "rule-off"},
 		{"that, on a page that the unit doesn't have", renderRun{pages: []string{"/a"}, out: quiet(said("done", nil), blocked("/all is well"))}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
-		{"another rule switched off", renderRun{out: quiet(said("done", nil), silenced{renderError, "/a"})}, renderFails, "", []string{`a rule of naut's that cuttle doesn't know, and it would have spoken of "/a": "hmi/render-error"`}, "NOT"},
+		{"another rule switched off", renderRun{out: quiet(said("done", nil), silenced{renderError, "/a"})}, renderFails, "", []string{`a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml), and it would have spoken of "/a": "hmi/render-error"`}, "NOT"},
 		{"1000 of them", renderRun{out: quiet(said("done", nil), many(1000)...)}, renderPasses, allOpened, []string{`"/p999".`}, ""},
 		{"1001 of them", renderRun{out: quiet(said("done", nil), many(1001)...)}, renderFails, "", []string{"more than 1000"}, ""},
 		{"a naut that doesn't say it", renderRun{out: edit(said("done", nil), `"silenced":[]`, `"x":[]`)}, renderFails, "", []string{"no complete answer"}, ""},

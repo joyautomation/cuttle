@@ -268,7 +268,7 @@ func quiet(silent []silenced, has map[string]bool, no3D map[string]int) (out []s
 		switch {
 		case slices.Contains(silent[:i], s):
 		case s.ID != renderBlock:
-			return nil, "the unit switches off a rule of naut's that cuttle doesn't know, and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
+			return nil, "the unit switches off a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml), and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
 		case !has[s.Page]: // or a page could choose what the notice says
 			return nil, "naut names a screen that the unit doesn't have: " + name(s.Page)
 		case aside:
