@@ -237,6 +237,43 @@ func TestRenderUnit(t *testing.T) {
 	}
 }
 
+// What a unit's render prints about Chrome's walls is the unit's to forge. Nothing
+// looks at the processes there, and lines that look like the watcher's are no answer.
+func TestNoWallsFromAUnit(t *testing.T) {
+	r := &says{t: t, answers: []string{said("done", nil) + chrome}}
+	g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return nil }}}
+	dir := t.TempDir()
+	writeUnit(t, dir, nil, "")
+	got, why, err := g.renderUnit(context.Background(), "u", dir, &renderTime{})
+	if why != nil || err != nil {
+		t.Fatal(why, err)
+	}
+	if want := []string{sandbox.ToolsDir + "/naut", "check", "--json", "."}; !slices.Equal(r.specs[0].Argv, want) {
+		t.Errorf("it ran %q", r.specs[0].Argv)
+	}
+	if v := got.judge(); v.is != renderFails || !strings.Contains(text(v), "no complete answer") {
+		t.Errorf("%d %s", v.is, text(v))
+	}
+	// And the only code that reads walls opens the gate's own files.
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var readers []string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(b), "sandbox.ReadWalls"); n > 0 && !strings.HasSuffix(f, "_test.go") {
+			readers = append(readers, fmt.Sprintf("%s: %d", f, n))
+		}
+	}
+	if !slices.Equal(readers, []string{"browser.go: 1"}) {
+		t.Errorf("walls are read in %q", readers)
+	}
+}
+
 func TestTheTimeOfARequest(t *testing.T) {
 	for used, want := range map[time.Duration]bool{0: true, 10 * time.Minute: true, 10*time.Minute + 1: false, 15 * time.Minute: false} {
 		if got := (&renderTime{used}).enough(5 * time.Minute); got != want {

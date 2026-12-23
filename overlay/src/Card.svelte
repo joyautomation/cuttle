@@ -210,8 +210,8 @@
 			{#each reqs as r}
 				<div class="req">
 					<b>{clean(r.req) || 'No requirement cited'}</b>
-					{#each r.results as x}<span class={x.blind ? 'notice' : x.ok ? 'ok' : 'bad'}><Icon name={x.blind ? 'exclamation-triangle' : x.ok ? 'check-circle' : 'x-circle'} size={16} /> {x.unit ? clean(x.unit) + ' ' : ''}{clean(x.step)}{x.blind ? ', but not the screens' : x.ok ? ': passed' : ': FAILED'}</span>{/each}
-					{#each r.diagnostics as g}<p class="diag {g.severity}">{clean(g.severity)}: {clean(g.message)}{g.file ? ` (${clean(g.file)}${g.line ? ':' + g.line : ''})` : ''}</p>{/each}
+					{#each r.results as x}<span class={x.blind ? 'notice' : x.ok ? 'ok' : 'bad'}><Icon name={x.blind ? 'exclamation-triangle' : x.ok ? 'check-circle' : 'x-circle'} size={16} /> {x.unit ? clean(x.unit) + ' ' : ''}{clean(x.text)}</span>{/each}
+					{#each r.diagnostics as g}<p class="diag {g.severity}">{clean(g.severity)}: {g.about ? clean(g.about) + ': ' : ''}{clean(g.message)}{g.file ? ` (${clean(g.file)}${g.line ? ':' + g.line : ''})` : ''}</p>{/each}
 				</div>
 			{/each}
 		</section>

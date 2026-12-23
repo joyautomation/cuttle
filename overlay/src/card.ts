@@ -30,13 +30,24 @@ export function sortFlags(flags: Flag[]): Flag[] {
 
 /** The gate's notice on a check that passed although nobody looked at the screens (internal/gate/render.go). */
 const SCREENS_NOT_CHECKED = 'cuttle/screens-not-checked';
-const blind = (g: GateResult): Diagnostic | undefined => g.diagnostics.find((x) => x.id === SCREENS_NOT_CHECKED);
+const notices = (g: GateResult): Diagnostic[] => g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED);
+/** The gate's line that it opened screens, on the step that does (internal/gate/render.go). Without it none was opened. */
+const SCREENS_OPENED = 'cuttle/screens-opened';
+const opened = (g: GateResult): boolean => g.diagnostics.some((x) => x.id === SCREENS_OPENED);
+const blind = (g: GateResult): boolean => notices(g).length > 0 || (g.step === 'screens' && !opened(g));
 /** What the person who approves must know was not looked at, per unit. */
 export const screensNotChecked = (r: Round | undefined): { unit: string; message: string }[] =>
-	(r?.gate ?? []).flatMap((g) => { const n = blind(g); return n ? [{ unit: g.unit, message: n.message }] : []; });
+	(r?.gate ?? []).flatMap((g) => notices(g).map((n) => ({ unit: g.unit, message: n.message })));
 
-/** blind: the step passed without a look at the unit's screens, so it gets no tick. */
-export interface ReqRow { req: string; results: { unit: string; step: string; ok: boolean; blind?: true }[]; diagnostics: Diagnostic[] }
+/** blind: the step passed without a look at all of the unit's screens, so it gets no tick. text is the step and how it went, not cleaned. about is the unit that a line of the screens step is about. */
+export interface ReqRow { req: string; results: { unit: string; step: string; ok: boolean; blind?: true; text: string }[]; diagnostics: (Diagnostic & { about?: string })[] }
+/** The words for a step. Of a screen it never says "checked" or "passed": it was opened, and nobody knows whether it is right. */
+function stepText(g: GateResult): string {
+	const step = g.step === 'hmi-build' ? 'screens build' : g.step;
+	if (!g.ok) return step + ': FAILED';
+	if (g.step === 'screens') return !blind(g) ? 'screens: opened in a browser' : opened(g) ? 'screens: only some opened' : 'screens: NOT opened';
+	return step + (blind(g) ? ', but not the screens' : ': passed');
+}
 /** Gate results grouped by requirement ID. Steps that cite none go under "" (shown last). */
 export function gateByReq(gate: GateResult[]): ReqRow[] {
 	const rows = new Map<string, ReqRow>();
@@ -46,8 +57,9 @@ export function gateByReq(gate: GateResult[]): ReqRow[] {
 		if (reqs.size === 0) reqs.add('');
 		for (const q of reqs) {
 			const r = row(q);
-			r.results.push({ unit: g.unit, step: g.step, ok: g.ok, ...(g.ok && blind(g) ? { blind: true as const } : {}) });
-			r.diagnostics.push(...g.diagnostics.filter((x) => (x.req_id ?? '') === q));
+			r.results.push({ unit: g.unit, step: g.step, ok: g.ok, text: stepText(g), ...(g.ok && blind(g) ? { blind: true as const } : {}) });
+			const its = g.diagnostics.filter((x) => (x.req_id ?? '') === q);
+			r.diagnostics.push(...(g.step === 'screens' ? its.map((x) => ({ ...x, about: g.unit })) : its));
 		}
 	}
 	return [...rows.values()].sort((a, b) => (a.req === '' ? 1 : 0) - (b.req === '' ? 1 : 0) || a.req.localeCompare(b.req));

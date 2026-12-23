@@ -54,6 +54,24 @@ test('screens nobody looked at: a notice at Approve, and no tick on that check',
 	await expect(page.getByLabel('Screens not checked')).toHaveCount(0);
 });
 
+test('screens that were opened: a line of its own, no word that they are right, and a page\'s words stay text', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/#/requests/r-screens');
+	const checks = page.getByLabel('Checks');
+	await expect(checks).toContainText('booster screens: opened in a browser');
+	await expect(checks).toContainText('info: booster: All screens were opened in a browser without 3D, and none threw an error. This does not show that a screen is right.');
+	await expect(checks).toContainText('info: well-site: The other screens were opened');
+	await expect(checks.locator('.notice', { hasText: 'well-site screens: only some opened' })).toHaveCount(1);
+	await expect(checks.locator('.notice', { hasText: 'epic screens: NOT opened' })).toHaveCount(1);
+	await expect(checks.locator('.bad', { hasText: 'rig screens: FAILED' })).toHaveCount(1);
+	await expect(checks).toContainText('lift-station screens build: passed');
+	await expect(checks).not.toContainText('screens: passed');
+	await expect(checks).toContainText('<b>xxx');
+	await expect(page.getByLabel('Decide').getByLabel('Screens not checked')).toHaveCount(2);
+	// nothing lies beside a phone's screen
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test('a no-change request cannot be approved, and says why', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-nochange');
 	await expect(page.getByRole('button', { name: 'Approve' })).toBeDisabled();

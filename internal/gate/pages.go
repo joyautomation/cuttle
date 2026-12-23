@@ -9,6 +9,27 @@ import (
 	"syscall"
 )
 
+// unitPages lists the pages of the unit's screens by the names that naut gives
+// them, of naut's own app too when the unit has none: that one's are only in what
+// naut hmi build printed. No page of the unit's has run then, so that can be
+// believed. built is all of it.
+// hidden is as in ownPages: naut's own app has none.
+func unitPages(udir, built string) (pages, hidden []string, err error) {
+	hmi, err := serverHMI(udir)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, _ := hmi.(string)
+	if app := appDir(udir, key); app != "" {
+		return ownPages(udir, app)
+	}
+	pages, ok := builtPages(built)
+	if !ok {
+		return nil, nil, errors.New("the gate can't tell which pages naut made for the unit")
+	}
+	return pages, nil, nil
+}
+
 // ownPages lists the pages of the unit's own app by the names that naut gives
 // them, and which of them no browser opens, because a file answers at their
 // address. naut tells that by what the file says of itself, and the file is the

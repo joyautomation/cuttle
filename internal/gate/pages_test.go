@@ -90,6 +90,41 @@ func TestOwnPages(t *testing.T) {
 	}
 }
 
+func TestUnitPages(t *testing.T) {
+	unit := func(manifest string, files map[string]string, pages ...string) string {
+		dir := t.TempDir()
+		all := map[string]string{"nautilus.yaml": realManifest + manifest}
+		for f, body := range files {
+			all[f] = body
+		}
+		writeUnit(t, dir, all, pages...)
+		return dir
+	}
+	const line = "warning: x\nbuilt pump.mimic.json: 3 pages (/ /log /assets/[id]), 0 errors, 1 warning, 4 Svelte files compiled, in 1s\n"
+	mimic := map[string]string{"pump.mimic.json": "{}"}
+	for _, c := range []struct {
+		what, dir, built string
+		want             []string // nil: an error
+	}{
+		{"an app of its own", unit("server: { hmi: hmi }\n", nil, "/a", "/b"), line, []string{"/a", "/b"}},
+		{"its finished files", unit("server: { hmi: hmi/build }\n", nil, "/a"), line, []string{"/a"}},
+		{"naut's own app", unit("", mimic), line, []string{"/", "/log", "/assets/[id]"}},
+		{"beside a folder that isn't an app", unit("", map[string]string{"pump.mimic.json": "{}", "src/x": "", "hmi/x": ""}), line, []string{"/", "/log", "/assets/[id]"}},
+		{"no line", unit("", mimic), "", nil},
+		{"fewer names than pages", unit("", mimic), strings.Replace(line, "3 pages", "4 pages", 1), nil},
+		{"more names", unit("", mimic), strings.Replace(line, "3 pages", "2 pages", 1), nil},
+		{"an empty name", unit("", mimic), strings.Replace(line, "/ /log", "/ ", 1), nil},
+		{"no end", unit("", mimic), strings.Replace(line, "), ", ") ", 1), nil},
+		{"cut off in the names", unit("", mimic), "built pump.mimic.json: 1 page (/", nil},
+		{"the mark twice", unit("", mimic), line + line, nil},
+		{"no manifest that can be read", unit("}", mimic), line, nil},
+	} {
+		if got, _, err := unitPages(c.dir, c.built); !slices.Equal(got, c.want) && c.want != nil || (err != nil) != (c.want == nil) {
+			t.Errorf("%s: %q, %v", c.what, got, err)
+		}
+	}
+}
+
 // renderReal opens a unit's screens with the real naut and browser.
 func renderReal(t *testing.T) func(t *testing.T, name string, files map[string]string, pages ...string) (*checkOut, verdict) {
 	naut, _ := realNaut(t)

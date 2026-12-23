@@ -135,6 +135,47 @@ func TestCheckBrowser(t *testing.T) {
 	}
 }
 
+// Whether the gate's own page opens is told by the look that serve starts with, not
+// by a word of naut's alone.
+func TestOwnWord(t *testing.T) {
+	good := opened + chrome
+	for _, c := range []struct {
+		what    string
+		answers []string
+		want    string
+	}{
+		{"all is well", []string{good}, "done"},
+		{"well at the second try", []string{"x", good}, "done"},
+		{"done, and no process seen", []string{opened, opened}, "not done: Chrome doesn't have its own sandbox"},
+		{"done, and a wall missing", []string{strings.Replace(good, "root=empty filters=+1", "root=empty filters=+0", 1)}, "not done: Chrome doesn't have its own sandbox"},
+		{"no browser", []string{notOpened(rendered(`"no-browser"`, "")) + chrome, notOpened(rendered(`"no-browser"`, "")) + chrome}, `not done: naut says "no-browser"`},
+	} {
+		r := &says{t: t, answers: c.answers, code: 1}
+		a := newAsked()
+		a.Runner = r
+		g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
+		a.Look = func(ctx context.Context) error { _, err := g.CheckBrowser(ctx); return err }
+		if say, err := g.ownWord(context.Background()); err != nil || !strings.HasPrefix(say, c.want) || (say == "done") != (c.want == "done") || len(r.specs) != len(c.answers) {
+			t.Errorf("%s: %q, %v", c.what, say, err)
+		}
+		// The next unit is opened only in a browser that was fine.
+		ran := false
+		why, err := g.withBrowser(context.Background(), func() error { ran = true; return nil })
+		if err != nil || ran != (c.want == "done") || (why == nil) != ran || len(r.specs) != len(c.answers) {
+			t.Errorf("%s, and then: opened %v, %v, %v, %d runs", c.what, ran, why, err, len(r.specs))
+		}
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	r := &says{t: t, answers: []string{good}, code: 1, during: stop}
+	a := newAsked()
+	a.Runner = r
+	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
+	a.Look = func(ctx context.Context) error { _, err := g.CheckBrowser(ctx); return err }
+	if say, err := g.ownWord(ctx); say != "" || err != context.Canceled {
+		t.Errorf("serve stops: %q, %v", say, err)
+	}
+}
+
 // How the first run ends, apart from what it says.
 func TestCheckBrowserTries(t *testing.T) {
 	good := opened + chrome

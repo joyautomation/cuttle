@@ -138,6 +138,22 @@ type renderTime struct{ used time.Duration }
 // and the gate's own page, isn't refused later: without them there is no verdict.
 func (t *renderTime) enough(one time.Duration) bool { return t.used+one <= requestTime }
 
+// ownWord opens the gate's own page in a run of its own, for a verdict that asks
+// for it: "done" when it opens as it must in a browser with all its walls, else what
+// was wrong. It is the look that serve starts with, and its answer is kept: after a
+// bad one no other unit is opened in this browser. The caller has it (withBrowser).
+// Like every look it doesn't count as the request's time.
+func (g *Gate) ownWord(ctx context.Context) (string, error) {
+	err := g.Browser.look(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
+		return "not done: " + err.Error(), nil
+	}
+	return "done", nil
+}
+
 // renderUnit opens the screens of the unit in dir and says how that ended. why
 // is a fault of the machine: there is nothing to judge. The caller has the
 // browser (withBrowser).
