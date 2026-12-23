@@ -823,8 +823,9 @@ func TestHeartbeatsRefusedUntilTheLeaseLapses(t *testing.T) {
 	h := newHarness(t, untilStopped(&stopped))
 	const ttl = 500 * time.Millisecond
 	h.runner.Times.LeaseTTL = ttl
-	h.runner.Times.BackoffHi = 10 * time.Second // the wait for the next try is cut at the lapse
-	h.runner.Times.BackoffLo = 150 * time.Millisecond
+	// Tries come 30 and 330 ms after the last good one; the next would come at
+	// 930 ms, but the wait for it is cut at the lapse.
+	h.runner.Times.BackoffLo, h.runner.Times.BackoffHi = 300*time.Millisecond, 10*time.Second
 	h.beats(t, func(i int) int {
 		if i <= 12 { // past one ttl after the take
 			time.Sleep(50 * time.Millisecond)
@@ -836,7 +837,7 @@ func TestHeartbeatsRefusedUntilTheLeaseLapses(t *testing.T) {
 	if err := h.run(t, func() bool { return h.logged(" lost (") }); err != nil {
 		t.Fatal(err)
 	}
-	if after := time.Duration(stopped.Load() - good.Load()); after < ttl-100*time.Millisecond || after > ttl+400*time.Millisecond {
+	if after := time.Duration(stopped.Load() - good.Load()); after < ttl-100*time.Millisecond || after > ttl+250*time.Millisecond {
 		t.Errorf("the agent stopped %v after the last good heartbeat; the lease lasts %v", after, ttl)
 	}
 	if len(h.srv.uploads) != 0 || !h.logged("refused the heartbeats until the lease lapsed; the last: 403 Forbidden") {
