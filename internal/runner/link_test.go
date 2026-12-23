@@ -1,0 +1,572 @@
+package runner
+
+// A bad link between the runner and Cuttle: clocks that are apart, transfers
+// that go silent, connections that die, and a proxy's own answers.
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/adapter"
+	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
+)
+
+const day = 24 * time.Hour
+
+func TestClockLocal(t *testing.T) {
+	now := time.Now()
+	span := time.Hour + runnerapi.DeadlineSlack
+	date := func(d time.Duration) string { return now.Add(d).UTC().Format(http.TimeFormat) }
+	for _, c := range []struct {
+		name     string
+		had      time.Duration // the difference seen before
+		deadline time.Duration // Cuttle's, from this machine's now
+		date     string
+		want     time.Duration // from now
+	}{
+		{"the same clock", 0, time.Hour, date(0), time.Hour},
+		{"near enough", 0, time.Hour, date(-3 * time.Second), time.Hour},
+		{"Cuttle a day behind", 0, time.Hour - day, date(-day), time.Hour},
+		{"Cuttle a day ahead", 0, time.Hour + day, date(day), time.Hour},
+		{"Cuttle decades ahead", 0, time.Hour + 20000*day, date(20000 * day), time.Hour},
+		{"put right since", day, time.Hour, date(0), time.Hour},
+		{"just passed", 0, -30*time.Second + day, date(day), -30 * time.Second},
+		{"no Date", 0, time.Hour - day, "", time.Hour - day},
+		{"no Date, a difference seen before", -day, time.Hour - day, "", time.Hour},
+		{"no date at all", 0, time.Hour - day, "yesterday", time.Hour - day},
+		{"a Date of another clock, far before the deadline", 0, time.Hour, date(-day), time.Hour},
+		{"a Date of another clock, far after it", 0, time.Hour, date(day), time.Hour},
+		{"one of another clock after a good one", -day, time.Hour - day, date(5 * day), time.Hour},
+	} {
+		k := &clock{off: c.had, span: span}
+		got := k.local(now.Add(c.deadline).Round(0), c.date, now).Sub(now)
+		if (got - c.want).Abs() > 2*time.Second {
+			t.Errorf("%s: %v from now, want %v", c.name, got, c.want)
+		}
+	}
+	k := &clock{span: span}
+	if d := k.local(time.Time{}, date(day), now); !d.IsZero() {
+		t.Errorf("no deadline became %v", d)
+	}
+	// A clock that is off is put right during the round: the time left stays.
+	d := (&clock{span: span}).local(now.Add(time.Hour-day).Round(0), date(-day), now)
+	if d.String() == d.Round(0).String() {
+		t.Error("the deadline hangs on this machine's wall clock")
+	}
+	k = &clock{}
+	if d := now.Add(time.Hour).Round(0); !k.local(d, date(-day), now).Equal(d) {
+		t.Error("a lease without a timeout: the Date was believed")
+	}
+}
+
+// serveTest serves f until the test ends. Its requests' contexts end then too:
+// a handler that leaves a body unread isn't told when the client goes.
+func serveTest(t *testing.T, f http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	over, end := context.WithCancel(context.Background())
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(over, cancel)()
+		f(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(func() { end(); hs.Close() })
+	return hs
+}
+
+// through puts wrap in front of h's server.
+func (h *harness) through(t *testing.T, wrap http.HandlerFunc) {
+	t.Helper()
+	hs := serveTest(t, wrap)
+	u, _ := url.Parse(hs.URL)
+	h.runner.Client.Server = u
+}
+
+// apart gives h's server a clock that is off by off, in its Date headers and
+// its deadlines, and one lease.
+func (h *harness) apart(t *testing.T, off, left time.Duration, withDate bool) {
+	t.Helper()
+	oneLease(t, h.srv, map[string]string{"b.st": "b"})
+	take := h.srv.take
+	h.srv.take = func(i int, b runnerapi.TakeBody) (int, any) {
+		st, v := take(i, b)
+		if l, ok := v.(runnerapi.Lease); ok {
+			l.Deadline = time.Now().Add(off + left)
+			v = l
+		}
+		return st, v
+	}
+	end := time.Now().Add(off + left)
+	h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+		a := runnerapi.HeartbeatAnswer{Round: b.Round, Status: runnerapi.StatusWorking, Deadline: end}
+		if b.Phase == runnerapi.PhaseWaiting {
+			a.Status, a.Deadline = runnerapi.StatusEnded, time.Time{}
+		}
+		return 200, a
+	}
+	h.through(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["Date"] = nil
+		if withDate {
+			w.Header().Set("Date", time.Now().Add(off).UTC().Format(http.TimeFormat))
+		}
+		h.srv.ServeHTTP(w, r)
+	})
+}
+
+// The clocks are a day and more apart, either way: the round runs to its end,
+// the owner is told once, and the day's budget still goes by this machine's day.
+func TestClocksFarApart(t *testing.T) {
+	t.Parallel()
+	for name, off := range map[string]time.Duration{"ahead of": -26 * time.Hour, "behind": 26 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+			h.apart(t, off, 55*time.Second, true)
+			if err := h.run(t, func() bool { return h.logged("ended") }); err != nil {
+				t.Fatal(err)
+			}
+			h.check(t)
+			if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 {
+				t.Fatalf("uploads %d releases %+v; log:\n%s", len(h.srv.uploads), h.srv.releases, h.logs)
+			}
+			if n := strings.Count(h.logs.String(), "clock is 26h0m"); n != 1 || !strings.Contains(h.logs.String(), name+" Cuttle's") {
+				t.Errorf("told %d times:\n%s", n, h.logs)
+			}
+			// newHarness's ledger has the real clock.
+			today, yesterday := time.Now().UTC().Format(time.DateOnly), time.Now().UTC().Add(-time.Minute).Format(time.DateOnly)
+			for _, b := range h.srv.heartbeats {
+				if b.Budget == nil || b.Budget.Day != today && b.Budget.Day != yesterday {
+					t.Fatalf("the budget's day: %+v", b.Budget)
+				}
+			}
+		})
+	}
+}
+
+// The deadline still stops an agent when the clocks are apart.
+func TestDeadlineHoldsWithClocksApart(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, &funcAdapter{run: func(ctx context.Context, job adapter.Job, ev chan<- adapter.Event) (adapter.Result, error) {
+		<-ctx.Done()
+		return adapter.Result{}, ctx.Err()
+	}})
+	h.apart(t, 26*time.Hour, 2*time.Second, true)
+	if err := h.run(t, func() bool { return len(h.srv.releases) == 1 }); err != nil {
+		t.Fatal(err)
+	}
+	if !h.srv.releases[0].Started || len(h.srv.uploads) != 0 {
+		t.Errorf("releases %+v uploads %d", h.srv.releases, len(h.srv.uploads))
+	}
+}
+
+// Without a Date there is nothing to correct by: a runner whose clock is far
+// ahead finds each deadline passed before it starts, and stops after three
+// such rounds rather than go through the queue.
+func TestDeadlinePassedBeforeTheAgent(t *testing.T) {
+	ran := false
+	h := newHarness(t, &funcAdapter{run: func(context.Context, adapter.Job, chan<- adapter.Event) (adapter.Result, error) {
+		ran = true
+		return adapter.Result{}, nil
+	}})
+	h.apart(t, -26*time.Hour, 55*time.Second, false)
+	take := h.srv.take
+	h.srv.take = func(_ int, b runnerapi.TakeBody) (int, any) { return take(0, b) }
+	var stop *ErrStopTaking
+	if err := h.run(t, func() bool { return false }); !errors.As(err, &stop) || !strings.Contains(stop.Why, "deadline passed before the agent started") {
+		t.Fatalf("got %v", err)
+	}
+	h.check(t)
+	if ran || len(h.srv.releases) != unstartedMax || h.srv.releases[0].Started {
+		t.Errorf("ran %v, releases %+v", ran, h.srv.releases)
+	}
+}
+
+// The deadline passes after the fetch and before the agent: it isn't started.
+func TestDeadlinePassesDuringTheUnpack(t *testing.T) {
+	t.Parallel()
+	var ran, fetched atomic.Bool
+	h := newHarness(t, &funcAdapter{run: func(context.Context, adapter.Job, chan<- adapter.Event) (adapter.Result, error) {
+		ran.Store(true)
+		return adapter.Result{}, nil
+	}})
+	l := testLease(1)
+	l.Deadline = time.Now().Add(time.Second)
+	led, err := budget.Open(filepath.Join(t.TempDir(), "ledger.json"), 50, func() time.Time {
+		if fetched.Load() {
+			time.Sleep(time.Until(l.Deadline) + 200*time.Millisecond)
+		}
+		return time.Now()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.runner.Ledger = led
+	h.srv.take = func(i int, b runnerapi.TakeBody) (int, any) {
+		if i == 0 {
+			return 200, l
+		}
+		return 204, nil
+	}
+	h.srv.context = func(n int) (int, []byte) {
+		fetched.Store(true)
+		return 200, contextTar(t, l, "b", map[string]string{"x": "y"})
+	}
+	h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) { return http.StatusBadGateway, nil }
+	if err := h.run(t, func() bool { return len(h.srv.releases) == 1 }); err != nil {
+		t.Fatal(err)
+	}
+	if ran.Load() || h.srv.releases[0].Started {
+		t.Errorf("ran %v, releases %+v", ran.Load(), h.srv.releases)
+	}
+}
+
+// silentClient is a client with a short patience for a server that runs f.
+func silentClient(t *testing.T, idle time.Duration, f http.HandlerFunc) *Client {
+	t.Helper()
+	hs := serveTest(t, f)
+	u, _ := url.Parse(hs.URL)
+	c := NewClient(u, testToken)
+	c.Idle = idle
+	return c
+}
+
+func bigFile(t *testing.T, mb int) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "upload")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := io.CopyN(f, rand.Reader, int64(mb)<<20); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// inTime runs a call that must give up long before the test would.
+func inTime(t *testing.T, call func(ctx context.Context) error) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := call(ctx)
+	if ctx.Err() != nil {
+		t.Fatalf("it didn't give up: %v", err)
+	}
+	return err
+}
+
+const testLeaseID = "l-abcdefghijklmnopqrstuvwxyz"
+
+// A transfer that goes silent, wherever it does, is a network error: it is
+// tried again.
+func TestSilentTransferGivenUp(t *testing.T) {
+	big := bigFile(t, 24) // more than the systems on both ends hold
+	for name, f := range map[string]http.HandlerFunc{
+		"no answer": func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"context half way": func(w http.ResponseWriter, r *http.Request) {
+			w.Write(make([]byte, 64<<10))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		},
+		"upload half way": func(w http.ResponseWriter, r *http.Request) {
+			io.ReadFull(r.Body, make([]byte, 64<<10))
+			<-r.Context().Done()
+		},
+		"upload's answer": func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		},
+		"upload's answer half way": func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			io.WriteString(w, `{"status":`)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := silentClient(t, 500*time.Millisecond, f)
+			if !strings.HasPrefix(name, "upload") {
+				err := inTime(t, func(ctx context.Context) error {
+					return c.Context(ctx, testLeaseID, 1, filepath.Join(t.TempDir(), "context.tar"))
+				})
+				if !IsNet(err) || !strings.Contains(err.Error(), "nothing moved") {
+					t.Errorf("context: %v", err)
+				}
+			}
+			if !strings.HasPrefix(name, "context") {
+				err := inTime(t, func(ctx context.Context) error { return c.Upload(ctx, testLeaseID, 1, big, true) })
+				if !IsNet(err) {
+					t.Errorf("upload: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// A slow transfer that keeps moving is left alone, though it takes much
+// longer than a silent one may.
+func TestSlowTransferLeftAlone(t *testing.T) {
+	t.Parallel()
+	const idle = 1500 * time.Millisecond
+	big := bigFile(t, 32)
+	c := silentClient(t, idle, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			for range 30 {
+				w.Write(make([]byte, 1<<10))
+				w.(http.Flusher).Flush()
+				time.Sleep(100 * time.Millisecond)
+			}
+			return
+		}
+		for {
+			if _, err := io.CopyN(io.Discard, r.Body, 1<<20); err != nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		writeJSON(w, 200, runnerapi.UploadAnswer{Status: runnerapi.UploadAccepted})
+	})
+	for name, call := range map[string]func(ctx context.Context) error{
+		"upload": func(ctx context.Context) error { return c.Upload(ctx, testLeaseID, 1, big, true) },
+		"context": func(ctx context.Context) error {
+			return c.Context(ctx, testLeaseID, 1, filepath.Join(t.TempDir(), "c"))
+		},
+	} {
+		start := time.Now()
+		if err := inTime(t, call); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if took := time.Since(start); took < 3*idle/2 {
+			t.Errorf("%s took only %v: the test shows nothing", name, took)
+		}
+	}
+}
+
+// The end of the round's deadline is no silence: it isn't tried again.
+func TestDeadlineIsNotSilence(t *testing.T) {
+	c := silentClient(t, 10*time.Second, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	ctx, cancel := context.WithCancelCause(context.Background())
+	time.AfterFunc(100*time.Millisecond, func() { cancel(errDeadline) })
+	if err := c.Upload(ctx, testLeaseID, 1, bigFile(t, 1), true); err == nil || IsNet(err) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A round goes on when its fetch and its upload each go silent once.
+func TestRoundThroughSilence(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+	oneLease(t, h.srv, map[string]string{"b.st": "b"})
+	h.runner.Client.Idle = 300 * time.Millisecond
+	h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+		st := runnerapi.StatusWorking
+		if b.Phase == runnerapi.PhaseWaiting {
+			st = runnerapi.StatusEnded
+		}
+		return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: st, Deadline: time.Now().Add(time.Hour)}
+	}
+	var gets, puts atomic.Int32
+	h.through(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && gets.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		if r.Method == http.MethodPut && puts.Add(1) == 1 {
+			io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+			return
+		}
+		h.srv.ServeHTTP(w, r)
+	})
+	if err := h.run(t, func() bool { return h.logged("ended") }); err != nil {
+		t.Fatal(err)
+	}
+	h.check(t)
+	if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 || gets.Load() != 2 || puts.Load() != 2 {
+		t.Errorf("uploads %d releases %+v gets %d puts %d", len(h.srv.uploads), h.srv.releases, gets.Load(), puts.Load())
+	}
+}
+
+// relay is a TCP relay whose open connections can go silent while new ones
+// work, as after a change of network or a restarted proxy.
+type relay struct {
+	mu   sync.Mutex
+	dead []*atomic.Bool
+}
+
+func (r *relay) serve(t *testing.T, target string) *url.URL {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			in, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			out, err := net.Dial("tcp", target)
+			if err != nil {
+				in.Close()
+				continue
+			}
+			dead := &atomic.Bool{}
+			r.mu.Lock()
+			r.dead = append(r.dead, dead)
+			r.mu.Unlock()
+			pass := func(dst, src net.Conn) {
+				defer dst.Close()
+				defer src.Close()
+				buf := make([]byte, 32<<10)
+				for {
+					n, err := src.Read(buf)
+					if err != nil {
+						return
+					}
+					if !dead.Load() {
+						dst.Write(buf[:n])
+					}
+				}
+			}
+			go pass(out, in)
+			go pass(in, out)
+		}
+	}()
+	return &url.URL{Scheme: "http", Host: ln.Addr().String()}
+}
+
+// silence ends all traffic on the connections open now, and says how many.
+func (r *relay) silence() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, d := range r.dead {
+		d.Store(true)
+	}
+	return len(r.dead)
+}
+
+// Every connection kept open has gone silent: one call finds out, and the
+// next one gets through, or a lease would lapse while each was tried in turn.
+func TestOneCallFindsTheLinkDead(t *testing.T) {
+	t.Parallel()
+	var wait sync.WaitGroup
+	wait.Add(2)
+	var both atomic.Bool
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !both.Load() {
+			wait.Done()
+			wait.Wait()
+		}
+		writeJSON(w, 200, runnerapi.HeartbeatAnswer{Round: 1, Status: runnerapi.StatusWorking})
+	}))
+	defer hs.Close()
+	rl := &relay{}
+	c := NewClient(rl.serve(t, strings.TrimPrefix(hs.URL, "http://")), testToken)
+	beat := func(d time.Duration) error {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		_, err := c.Heartbeat(ctx, testLeaseID, runnerapi.HeartbeatBody{Round: 1, Phase: runnerapi.PhaseRunning})
+		return err
+	}
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- beat(10 * time.Second) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	both.Store(true)
+	time.Sleep(50 * time.Millisecond) // both are back among the idle ones
+	if n := rl.silence(); n != 2 {
+		t.Fatalf("%d connections, want 2", n)
+	}
+	if err := beat(300 * time.Millisecond); !IsNet(err) {
+		t.Fatalf("on a dead connection: %v", err)
+	}
+	if err := beat(3 * time.Second); err != nil {
+		t.Errorf("the call after it: %v", err)
+	}
+}
+
+// A proxy's own 408, 429 or 5xx is tried again, on every call.
+func TestProxyAnswersTriedAgain(t *testing.T) {
+	t.Parallel()
+	for _, st := range []int{408, 429, 502, 503, 504} {
+		h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+		oneLease(t, h.srv, map[string]string{"b.st": "b"})
+		h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+			s := runnerapi.StatusWorking
+			if b.Phase == runnerapi.PhaseWaiting {
+				s = runnerapi.StatusEnded
+			}
+			return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: s, Deadline: time.Now().Add(time.Hour)}
+		}
+		var mu sync.Mutex
+		seen := map[string]bool{}
+		h.through(t, func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			first := !seen[r.URL.Path]
+			seen[r.URL.Path] = true
+			mu.Unlock()
+			if first && !strings.HasSuffix(r.URL.Path, "/events") {
+				http.Error(w, "the proxy's own page", st)
+				return
+			}
+			h.srv.ServeHTTP(w, r)
+		})
+		if err := h.run(t, func() bool { return h.logged("ended") }); err != nil {
+			t.Fatalf("%d: %v", st, err)
+		}
+		if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 {
+			t.Errorf("%d: uploads %d releases %+v", st, len(h.srv.uploads), h.srv.releases)
+		}
+	}
+}
+
+// Something in between refuses the upload for good: the round is given back
+// as started, once, and the runner stops before it pays for another.
+func TestUploadRefusedOnTheWay(t *testing.T) {
+	for st, want := range map[int]string{413: "refuses uploads of this size", 403: "403 Forbidden"} {
+		h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+		oneLease(t, h.srv, map[string]string{"b.st": "b"})
+		var puts atomic.Int32
+		h.through(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut {
+				puts.Add(1)
+				http.Error(w, "the proxy's own page", st)
+				return
+			}
+			h.srv.ServeHTTP(w, r)
+		})
+		var stop *ErrStopTaking
+		if err := h.run(t, func() bool { return false }); !errors.As(err, &stop) || !strings.Contains(stop.Why, want) {
+			t.Fatalf("%d: %v", st, err)
+		}
+		h.check(t)
+		if len(h.srv.releases) != 1 || !h.srv.releases[0].Started || !strings.Contains(h.srv.releases[0].Reason, want) {
+			t.Errorf("%d: releases %+v", st, h.srv.releases)
+		}
+		if puts.Load() != 1 || len(h.srv.takes) != 1 {
+			t.Errorf("%d: %d uploads, %d takes", st, puts.Load(), len(h.srv.takes))
+		}
+	}
+}

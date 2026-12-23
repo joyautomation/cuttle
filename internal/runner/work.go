@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -116,7 +117,18 @@ func (r *Runner) work(ctx context.Context, tk *runnerapi.Lease) error {
 			l.release(n, errShutdown.Error())
 			return nil
 		case errors.Is(err, errDeadline):
-			r.logf("runner: lease %s round %d passed its deadline; the agent was stopped", l.id, n)
+			l.mu.Lock()
+			started := l.started
+			l.mu.Unlock()
+			if started {
+				r.logf("runner: lease %s round %d passed its deadline; the agent was stopped", l.id, n)
+			} else {
+				// As in notStarted: a clock that is off, or a link too slow
+				// for the context, would do the same to every round.
+				r.unstarted++
+				r.unstartedWhy = "the round's deadline passed before the agent started: a slow link, or a clock that is off"
+				r.logf("runner: lease %s round %d: %s", l.id, n, r.unstartedWhy)
+			}
 			l.release(n, errDeadline.Error())
 			return nil
 		case err != nil:
@@ -352,6 +364,10 @@ func (l *lease) runRound(n int, dir string) error {
 		return l.notStarted(n, err, false)
 	}
 
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+
 	// Run the agent.
 	model := r.modelFor(job.Kind)
 	l.set(func() { l.phase, l.started = runnerapi.PhaseRunning, true })
@@ -398,9 +414,29 @@ func (l *lease) runRound(n int, dir string) error {
 	case errors.As(err, &a) && (a.RoundEnded || a.Code == runnerapi.CodeAlreadyUploaded || a.Code == runnerapi.CodeStaleRound):
 		r.logf("runner: lease %s round %d: the upload was refused for good: %v", l.id, n, err)
 		return nil
+	case a != nil && a.foreign():
+		return l.refusedOnTheWay(n, archive, a)
 	default:
 		return err
 	}
+}
+
+// refusedOnTheWay ends a round whose upload something between here and
+// Cuttle refuses. Its work is lost, and the next round's would be too, after
+// the agent was paid for it: the runner gives the round back and stops.
+func (l *lease) refusedOnTheWay(n int, archive string, a *APIError) error {
+	why := fmt.Sprintf("something between this machine and Cuttle refused the upload (%s), not Cuttle itself", a.Message)
+	if a.Status == http.StatusRequestEntityTooLarge {
+		size := int64(0)
+		if fi, err := os.Stat(archive); err == nil {
+			size = fi.Size()
+		}
+		why = fmt.Sprintf("a proxy between this machine and Cuttle refuses uploads of this size (%d bytes): raise its limit for request bodies", size)
+	}
+	// Lost before it is released, as in notStarted.
+	l.lose(why)
+	l.release(n, why)
+	return &ErrStopTaking{Why: why}
 }
 
 // fetchFailed handles a context fetch that failed for good.

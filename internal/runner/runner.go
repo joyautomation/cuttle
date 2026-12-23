@@ -79,6 +79,8 @@ type Runner struct {
 	// of the round: its context, the budget); a started agent resets it.
 	unstarted    int
 	unstartedWhy string
+	// clockTold is the clock difference last logged.
+	clockTold time.Duration
 }
 
 // unstartedMax is how many rounds in a row a runner may release unstarted
@@ -179,6 +181,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			continue
 		case err == nil:
 			back = r.Times.BackoffLo
+			r.tellClock()
 			before := r.unstarted
 			if err := r.work(ctx, l); err != nil {
 				return err
@@ -214,6 +217,26 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		back = min(back*2, r.Times.BackoffHi)
 	}
+}
+
+// tellClock logs that this machine's clock and Cuttle's are far apart: once,
+// and again when the difference changes. Rounds work all the same, but the
+// day's budget turns over by this clock.
+func (r *Runner) tellClock() {
+	off := r.Client.clock.offset()
+	if off.Abs() <= clockApart {
+		r.clockTold = 0
+		return
+	}
+	if (off - r.clockTold).Abs() <= clockApart {
+		return
+	}
+	r.clockTold = off
+	way := "behind"
+	if off < 0 {
+		way = "ahead of"
+	}
+	r.logf("runner: this machine's clock is %v %s Cuttle's: a round's deadline is kept by Cuttle's, but the day's budget goes by this one; set it right", off.Abs().Round(time.Minute), way)
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {
