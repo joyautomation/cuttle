@@ -121,6 +121,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-overwords', override, { title: 'Long words' });
 	for (const g of details['r-overwords'].rounds[0].gate) { g.unit = w; for (const x of g.diagnostics) { x.message = W('message'); x.file = path('found'); } }
 	for (const f of details['r-overwords'].override.failed) f.unit = w;
+	add('r-overrode', fixture('detail_overrode'));
 	add('r-overfailed', fixture('detail_apply_failed'), { decision: { ...fixture('detail_apply_failed').decision, overrode: { hash: 'h', failed: override.override.failed } } });
 	add('r-gating', fixture('detail_gating'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });

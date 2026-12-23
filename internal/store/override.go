@@ -8,7 +8,7 @@ import (
 )
 
 // A revert whose checks ran and failed is still a revert that a person may want: the
-// state it goes back to ran before, and a check can be newer or stricter than it. A
+// plant ran before the change that it takes out, and a check can be newer or stricter. A
 // failed build is another thing, and so is a check that didn't finish. This file says
 // which is which. An ID that it doesn't know counts as a failed build.
 

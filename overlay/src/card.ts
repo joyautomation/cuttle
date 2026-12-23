@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, Detail, Diagnostic, Flag, GateResult, Round } from './types';
+import type { AgentEvent, Detail, Diagnostic, FailedStep, Flag, GateResult, Round } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -31,9 +31,16 @@ export function overrideOf(d: Detail): { hash: string; count: string; steps: str
 		.map((x) => `${g.unit ? g.unit + ': ' : ''}${x.message}${x.file ? ` (${x.file}${x.line ? ':' + x.line : ''})` : ''}`));
 	return {
 		hash: o.hash, count: o.failed.length === 1 ? '1 check failed' : `${o.failed.length} checks failed`,
-		steps: o.failed.map((f) => `${f.unit ? f.unit + ': ' : ''}${STEP[f.step] ?? f.step}, ${f.errors} ${f.errors === 1 ? 'error' : 'errors'}`),
+		steps: o.failed.map(failedStep),
 		findings: all.slice(0, SHOWN), more: Math.max(0, all.length - SHOWN),
 	};
+}
+const failedStep = (f: FailedStep) => `${f.unit ? f.unit + ': ' : ''}${STEP[f.step] ?? f.step}, ${f.errors} ${f.errors === 1 ? 'error' : 'errors'}`;
+/** Who took which failed checks upon themselves, once it is approved. A failed apply has words of its own. */
+export function overrodeText(d: Detail): string | undefined {
+	const o = d.decision?.overrode;
+	if (!o || !['approved', 'applying', 'applied'].includes(d.state)) return undefined;
+	return clean(`Approved by ${d.decision!.by} although checks failed (${o.failed.map(failedStep).join('; ')}).`);
 }
 const STEP: Record<string, string> = { check: 'naut check', test: 'tests', 'cuttle-check': 'the check of the system' };
 

@@ -60,7 +60,7 @@ func notPlain(r store.Request) string {
 
 // checkedAgain goes on a revert whose failed checks were approved and ran again.
 var checkedAgain = store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red,
-	Detail: "it was approved although checks failed, and then main moved, so the checks ran again. Look at what they say now, and approve this round to merge it."}
+	Detail: "it was approved although checks failed, and then main moved, so the checks ran again. Look at what they say now, and decide on this round again."}
 
 // notToMerge is the last look before r is merged, staged or landed: its checks passed, or
 // its approval names exactly the result that failed, of a plain undo. Otherwise r goes

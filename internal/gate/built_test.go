@@ -27,29 +27,48 @@ func main() {
 }
 `
 
-// goBuild makes a small Go program in a repository of its own, and says at which commit.
+func runIn(t *testing.T, dir, name string, args ...string) string {
+	t.Helper()
+	c := exec.Command(name, args...)
+	c.Dir = dir
+	c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GOFLAGS=", "GOWORK=off", "CGO_ENABLED=0")
+	b, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, b)
+	}
+	return string(b)
+}
+
+// commitAll writes files, by name, and commits all that is in dir.
+func commitAll(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, text := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644)
+	}
+	runIn(t, dir, "git", "add", ".")
+	runIn(t, dir, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x")
+}
+
+// goBuild makes a small Go program, with naut's path, in a repository of its own, and says
+// at which commit.
 func goBuild(t *testing.T, dir, out string, args ...string) string {
 	t.Helper()
-	do := func(name string, args ...string) string {
-		t.Helper()
-		c := exec.Command(name, args...)
-		c.Dir = dir
-		c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GOFLAGS=", "GOWORK=off", "CGO_ENABLED=0")
-		b, err := c.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s %v: %v\n%s", name, args, err, b)
-		}
-		return string(b)
-	}
+	return goBuildAt(t, "./cmd/naut", dir, out, args...)
+}
+
+func goBuildAt(t *testing.T, pkg, dir, out string, args ...string) string {
+	t.Helper()
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/naut\n\ngo 1.24\n"), 0o644)
-		os.WriteFile(filepath.Join(dir, "main.go"), []byte(aNaut), 0o644)
-		do("git", "init", "-q")
-		do("git", "add", ".")
-		do("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x")
+		runIn(t, dir, "git", "init", "-q")
+		commitAll(t, dir, map[string]string{
+			"go.mod":            "module github.com/joyautomation/nautilus\n\ngo 1.24\n",
+			"cmd/naut/main.go":  aNaut,
+			"cmd/other/main.go": aNaut,
+		})
 	}
-	do("go", append([]string{"build", "-o", out}, args...)...)
-	return do("git", "rev-parse", "HEAD")[:40]
+	runIn(t, dir, "go", append(append([]string{"build", "-o", out}, args...), pkg)...)
+	return runIn(t, dir, "git", "rev-parse", "HEAD")[:40]
 }
 
 // What naut was built from is read from the file, and is nothing when that isn't sure.
@@ -59,11 +78,20 @@ func TestReadNaut(t *testing.T) {
 	commit := goBuild(t, src, at("clean"), "-buildvcs=true")
 	goBuild(t, src, at("without"), "-buildvcs=false")
 	goBuild(t, src, at("said"), "-buildvcs=false", "-ldflags=-X main.Version="+commit)
-	os.WriteFile(filepath.Join(src, "main.go"), []byte("package main\n\nfunc main() { println() }\n"), 0o644)
+	goBuild(t, src, at("tags"), "-buildvcs=true", "-tags=x")
+	goBuildAt(t, "./cmd/other", src, at("other"), "-buildvcs=true")
+	os.WriteFile(filepath.Join(src, "cmd/naut/main.go"), []byte("package main\n\nfunc main() { println() }\n"), 0o644)
 	goBuild(t, src, at("edited"), "-buildvcs=true")
+	commitAll(t, src, map[string]string{ // all of it committed: only the replacement is wrong
+		"go.mod":           "module github.com/joyautomation/nautilus\n\ngo 1.24\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n",
+		"dep/go.mod":       "module example.com/dep\n\ngo 1.24\n",
+		"dep/dep.go":       "package dep\n\nfunc F() {}\n",
+		"cmd/naut/main.go": "package main\n\nimport \"example.com/dep\"\n\nfunc main() { dep.F() }\n",
+	})
+	goBuild(t, src, at("replaced"), "-buildvcs=true")
 	os.WriteFile(at("script"), []byte("#!/bin/sh\nexec "+at("clean")+" \"$@\"\n"), 0o755)
 	os.Symlink(at("clean"), at("link"))
-	for name, want := range map[string]string{"clean": commit, "link": commit, "without": "", "said": "", "edited": "", "script": "", "gone": "", ".": ""} {
+	for name, want := range map[string]string{"clean": commit, "link": commit, "without": "", "said": "", "edited": "", "tags": "", "other": "", "replaced": "", "script": "", "gone": "", ".": ""} {
 		if got := readNaut(at(name)); got.commit != want {
 			t.Errorf("%s: %q, want %q", name, got.commit, want)
 		}

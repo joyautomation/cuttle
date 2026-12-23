@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -84,6 +85,9 @@ func TestARevertIsApprovedAlthoughChecksFailed(t *testing.T) {
 	}
 	if ad, err := s.Get(e.ctx, agent, rv); err != nil || ad.Override != nil {
 		t.Errorf("an agent is offered it: %v %+v", err, ad.Override)
+	}
+	if nd, err := s.Get(e.ctx, api.Caller{From: authz.Front}, rv); err != nil || nd.Override != nil {
+		t.Errorf("offered with nobody signed in: %v %+v", err, nd.Override)
 	}
 	e.want(rv, store.Review)
 	_, err := s.Approve(e.ctx, front, rv, approveBody(d))

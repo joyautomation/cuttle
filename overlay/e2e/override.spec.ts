@@ -20,7 +20,7 @@ test('the second step warns, and only it sends', async ({ page }) => {
 	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
 	const first = box.getByRole('button', { name: 'Approve although checks failed' });
 	await first.click();
-	await expect(box.getByRole('alert')).toContainText('2 checks failed, listed above. The screens were not looked at. Cuttle puts this revert on the plant anyway.');
+	await expect(box.getByRole('alert')).toContainText('2 checks failed, listed above. The screens were not looked at by Cuttle. Cuttle puts this revert on the plant anyway.');
 	await box.getByRole('button', { name: 'Back' }).click();
 	await expect(box.getByRole('alert')).toHaveCount(0);
 	expect(fake.state.decisions).toEqual([]);
@@ -31,6 +31,9 @@ test('the second step warns, and only it sends', async ({ page }) => {
 	await expect.poll(() => fake.state.decisions.length).toBe(1);
 	const sent = fake.state.decisions[0];
 	expect([sent.action, JSON.parse(sent.body).override]).toEqual(['approve', '4b1f'.repeat(16)]);
+	// It is still in review with the same result, as after a red CI: the warning comes first again.
+	await expect(first).toBeVisible();
+	await expect(sure).toHaveCount(0);
 });
 
 test('what nobody can approve says why, and what to do', async ({ page }) => {
@@ -44,6 +47,12 @@ test('long names stay inside a phone', async ({ page }) => {
 	const card = await open(page, 'r-overwords');
 	await card.getByRole('button', { name: 'Approve although checks failed' }).click();
 	await expect(card.getByRole('button', { name: 'Approve anyway' })).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('an approved one says who took what upon themselves', async ({ page }) => {
+	const card = await open(page, 'r-overrode');
+	await expect(card.getByLabel('Failed checks')).toContainText('Approved by admin although checks failed (lift-station: ');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 

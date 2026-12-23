@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { canApprove, overrideOf, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, withdrawal } from './card';
+import { canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
@@ -44,6 +44,12 @@ describe('a revert whose checks failed', () => {
 		expect(overrideOf(fx('detail_review'))).toBeUndefined();
 		expect(overrideOf(with_((d) => { d.state = 'approved'; }))).toBeUndefined();
 		expect(overrideOf(with_((d) => { delete d.override; }))).toBeUndefined();
+	});
+	it('says who approved it so, until it is on the plant and after', () => {
+		const d = fx('detail_overrode');
+		for (const state of ['approved', 'applying', 'applied'] as const) expect(overrodeText({ ...d, state })).toMatch(/^Approved by admin although checks failed \(lift-station: .+, \d errors?.*\)\.$/);
+		expect(overrodeText({ ...d, state: 'apply-failed' })).toBeUndefined();
+		expect(overrodeText(fx('detail_applied'))).toBeUndefined();
 	});
 	it('says why nobody can', () => {
 		const d = with_((d) => { d.override = { blocked: 'the build of the screens of lift failed. File a change that fixes it instead' }; });

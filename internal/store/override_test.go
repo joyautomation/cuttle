@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -53,6 +54,33 @@ func TestTheRulesOfNautCheckAreThese(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("the rules are\n%q, want\n%q", got, want)
+	}
+}
+
+// All that can be overridden, by step, written out once more by hand. An ID more in the
+// map lets a person approve what nobody could before: it has to be meant, in two places.
+func TestWhatCanBeOverriddenIsThis(t *testing.T) {
+	want := map[GateStepName][]string{
+		StepCheck: {
+			"IO021", "REQ002", "REQ003", "REQ004", "REQ007",
+			"alarms/contact", "cameras/error", "channels/undeclared", "checkout/error",
+			"mimics/error", "plant/error", "scenes/error", "substitutes/error",
+		},
+		StepTest:        {"cuttle/test-failed"},
+		StepCuttleCheck: {"cuttle/remote-ambiguous", "cuttle/remote-unresolved", "cuttle/remote-unsupported"},
+	}
+	got := map[GateStepName][]string{}
+	for step, ids := range overridable {
+		got[step] = []string{}
+		for id, can := range ids {
+			if can {
+				got[step] = append(got[step], id)
+			}
+		}
+		slices.Sort(got[step])
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("what can be overridden is\n%q, want\n%q", got, want)
 	}
 }
 
@@ -269,6 +297,14 @@ func TestApproveAlthoughChecksFailed(t *testing.T) {
 	r.Latest().Gate[0].Diagnostics[0].Message = "n"
 	if r.GateHolds() {
 		t.Error("another result holds")
+	}
+	// The lists are asked again: a result that nobody could approve now doesn't hold,
+	// although the approval names it.
+	r = failed()
+	r.Latest().Gate[0].Naut = ""
+	r.Decision = &Decision{Kind: Approve, Overrode: &Overrode{Hash: r.Latest().GateHash()}}
+	if r.GateHolds() {
+		t.Error("a result that can't be overridden any more holds")
 	}
 	r.Latest().Gate = nil
 	if r.GateHolds() {
