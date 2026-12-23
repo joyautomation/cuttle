@@ -3,8 +3,10 @@ package scopetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +20,7 @@ import (
 const standIn = `#!/bin/sh
 if [ "$1" = "$(cat hangs)" ]; then
 	trap '' TERM
-	sleep 600 &
+	sleep "$(cat sleeps)" &
 	: > /scratch/hangs
 	while :; do sleep 0.1; done
 fi
@@ -35,7 +37,7 @@ func TestGateStopsInEachStep(t *testing.T) {
 		t.Skip("only on GitHub's runner or in a PID namespace of its own")
 	}
 	scope := haveScopes()
-	for _, step := range []string{"check", "test", "hmi"} {
+	for step, sleeps := range map[string]string{"check": "600.01", "test": "600.02", "hmi": "600.03"} { // each its own, to know it by
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -45,7 +47,7 @@ func TestGateStopsInEachStep(t *testing.T) {
 			writeUnit(t, root, "u", "")
 			unit := filepath.Join(root, "export", "units", "u")
 			naut := filepath.Join(root, "naut")
-			for p, body := range map[string]string{filepath.Join(unit, "hangs"): step, filepath.Join(unit, "u_test.yaml"): "x", naut: standIn} {
+			for p, body := range map[string]string{filepath.Join(unit, "hangs"): step, filepath.Join(unit, "sleeps"): sleeps, filepath.Join(unit, "u_test.yaml"): "x", naut: standIn} {
 				if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -78,7 +80,21 @@ func TestGateStopsInEachStep(t *testing.T) {
 			if l == nil {
 				t.Fatal("a run in the middle of its work counts as gone")
 			}
-			t.Logf("scopes: %v, the run is %v", scope, l)
+			// What the kernel shows, whatever the gate and the sandbox say of it.
+			alive := func() (ps []string, sleeping bool) {
+				for pid, p := range below(1) { // not below this test: an orphan is no longer there
+					ours := strings.Contains(p.cmd, sleeps)
+					if (ours || filepath.Base(p.cgroup) == l.String()) && p.state != "Z" && p.state != "X" {
+						ps, sleeping = append(ps, fmt.Sprintf("%d %s %s", pid, p.state, p.name)), sleeping || ours
+					}
+				}
+				return ps, sleeping
+			}
+			ps, sleeping := alive()
+			if !sleeping || scope && len(ps) < 3 { // bubblewrap, the stand-in and its sleep
+				t.Fatalf("not the processes of the run: %q", ps)
+			}
+			t.Logf("scopes: %v, the run is %v: %q", scope, l, ps)
 			cancel()
 			select {
 			case err := <-ended:
@@ -90,6 +106,9 @@ func TestGateStopsInEachStep(t *testing.T) {
 			}
 			if !g.Idle() || !l.Gone() {
 				t.Errorf("after the stop: idle %v, gone %v", g.Idle(), l.Gone())
+			}
+			if ps, _ := alive(); len(ps) != 0 {
+				t.Errorf("still alive: %q", ps)
 			}
 			if ents, err := os.ReadDir(g.Scratch); err != nil || len(ents) != 0 {
 				t.Errorf("left in the scratch folder: %v %v", ents, err)

@@ -176,6 +176,9 @@ func TestSystemctlHasALimit(t *testing.T) {
 // A real sandbox's scope is found while it runs, and is empty after the stop.
 func TestBwrapGone(t *testing.T) {
 	b := newTB(t)
+	if !b.Scope && os.Getenv("GITHUB_ACTIONS") != "" {
+		t.Fatal("no systemd user manager on GitHub's runner: nothing else shows that a scope is found")
+	}
 	h, err := b.Start(context.Background(), Spec{Profile: Gate, Argv: []string{"/bin/sleep", "300"}})
 	if err != nil {
 		t.Fatal(err)
@@ -204,8 +207,6 @@ func TestBwrapGone(t *testing.T) {
 		t.Error("it isn't gone")
 	}
 	if b.Scope {
-		if _, err := os.Stat(where()); !os.IsNotExist(err) {
-			t.Errorf("the scope is still there: %v", err)
-		}
+		waitFor(t, func() bool { _, err := os.Stat(where()); return os.IsNotExist(err) }) // systemd removes it
 	}
 }
