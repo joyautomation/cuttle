@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -493,27 +494,33 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 			hasErr = true
 			listed++
 		}
+		id := clip(d.ID, 200)
+		if id != d.ID { // what clip leaves can be an ID that naut didn't give: quoted, it is none
+			id = clip(strconv.Quote(d.ID), 200)
+		}
 		diags = append(diags, store.Diagnostic{
-			Severity: sev, ID: clip(d.ID, 200), File: clip(d.File, 500), Line: d.Line, Message: clip(d.Message, maxMessage),
+			Severity: sev, ID: id, File: clip(d.File, 500), Line: d.Line, Message: clip(d.Message, maxMessage),
 		})
 	}
 	step.Diagnostics = diags
-	// naut check ends with 1 after errors; a crash and a wrong call end with 2.
+	// naut check ends with 1 after errors; a crash and a wrong call end with 2. That as
+	// many errors are listed as counted proves only that the output is naut's and whole:
+	// naut counts the ones it lists. That it lists every error it found is so by naut's
+	// source, and not checked here; what it stops after is in the store's lists by ID.
 	step.Finished = hasErr && o.code == 1 && listed == *res.Errors && (res.Complete == nil || *res.Complete)
 	// With errors the step fails as it is, and naut may have stopped before the screens.
 	// It didn't if a revert goes on: what is wrong with its screens must be said then,
 	// or an override of the errors would take it along unseen.
+	notice := ""
 	if !hasErr || goesOn(step, revert) {
-		notice, problem, err := g.screens(ctx, udir, &res, browser)
+		var problem string
+		notice, problem, err = g.screens(ctx, udir, &res, browser)
 		if err != nil {
 			return step, said, err
 		}
 		if problem != "" {
 			hasErr = true
 			diags = append(diags, store.Diagnostic{Severity: store.SevError, ID: screensFailed, Message: clip(problem, maxMessage)})
-		}
-		if notice != "" { // the first of the warnings, where no cap hides it
-			diags = append([]store.Diagnostic{{Severity: store.SevWarning, ID: ScreensNotChecked, Message: clip(notice, maxMessage)}}, diags...)
 		}
 	}
 	// Errors first, so the cap never hides one.
@@ -525,6 +532,13 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 			step.Finished = false // an error isn't listed: one of naut's, or the gate's own
 		}
 		diags = append(diags[:maxDiags], store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more diagnostics not shown", more)})
+	}
+	if notice != "" { // the first of the warnings, put in after the cut, which can't hide it then
+		at := slices.IndexFunc(diags, func(d store.Diagnostic) bool { return d.Severity != store.SevError })
+		if at < 0 {
+			at = len(diags)
+		}
+		diags = slices.Insert(diags, at, store.Diagnostic{Severity: store.SevWarning, ID: ScreensNotChecked, Message: clip(notice, maxMessage)})
 	}
 	step.Diagnostics = diags
 	// Pass only if every signal agrees: exit 0, no errors, and ok and
