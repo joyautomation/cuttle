@@ -1,6 +1,6 @@
 // Makes Nautilus's viewer diff by naut's `key`, not by what it matches on.
 //
-// The viewer is pinned (diagram/NAUTILUS_PIN, 4a864f6eb) and we neither fork
+// The viewer is pinned (diagram/NAUTILUS_PIN, d2cce04ae) and we neither fork
 // nor patch it. Its own diffs match:
 //   - LD rungs by rung.name.toLowerCase()   (ladder.ts diffLd)
 //   - SFC transitions by trans.id           (sfc.ts diffSfc)

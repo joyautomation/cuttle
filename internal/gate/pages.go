@@ -42,8 +42,9 @@ const (
 
 // ownPages lists the pages of the unit's own app by the names that naut gives
 // them, and which of them no browser opens, because a file answers at their
-// address. naut tells that by what the file says of itself, and the file is the
-// unit's own: it can say that it is the page. app is the app's folder in the unit.
+// address. naut fails such a unit itself, before it opens a page, also for a file
+// that its build writes. This is a second look, at static/ only, by the unit's
+// files alone. app is the app's folder in the unit.
 func ownPages(udir, app string) (pages, hidden []string, err error) {
 	unit, err := os.OpenRoot(udir)
 	if err != nil {
@@ -58,17 +59,13 @@ func ownPages(udir, app string) (pages, hidden []string, err error) {
 		}
 		page := "/" + strings.TrimPrefix(strings.TrimPrefix(path.Dir(p), routes), "/")
 		pages = append(pages, page)
-		if at, ok := address(page); ok && (strings.HasPrefix(at, builtFiles) || fileAt(unit, path.Join(app, "static"), at)) {
+		if at, ok := address(page); ok && fileAt(unit, path.Join(app, "static"), at) {
 			hidden = append(hidden, page)
 		}
 		return nil
 	})
 	return pages, hidden, err
 }
-
-// builtFiles is where naut's build puts what the app imports, under names that
-// the content decides: whoever writes the content knows the name.
-const builtFiles = "/_app/"
 
 // address is where a page opens, decoded: a (group) is no part of it. One with
 // a [parameter] has no one address, and naut says itself that it left it out.
