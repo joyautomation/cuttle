@@ -198,7 +198,7 @@ jobs:
         working-directory: overlay
         run: npm run build && npm run build:diagram
       # CUTTLE_REQUIRE_VIEWER: a missing viewer source or build FAILS here (no skip):
-      # the key rewrite is tested against the viewer's own diffLd/diffSfc, and the
+      # the matching by key is tested against the viewer's own diffLd/diffSfc, and the
       # card draws a diagram in a real browser, through the Go front.
       - if: steps.has.outputs.yes
         working-directory: overlay

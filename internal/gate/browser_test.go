@@ -25,7 +25,7 @@ kind=zygote-unsandboxed user=naut's pid=naut's net=naut's root=naut's filters=+0
 `
 
 // opened is naut's answer when both of the gate's pages were opened.
-var opened = strings.Replace(rendered(`"done"`, ""), `"diagnostics":[]`, `"diagnostics":[{"severity":"error","id":"hmi/render-error","message":"hmi: screen /a b (desktop and phone): throws: Error: `+startThrows+`"},{"severity":"error","id":"hmi/render-error","message":"hmi: screen /a b (desktop and phone): the page is blank: no text, drawing or control shows"}]`, 1)
+var opened = strings.Replace(rendered(`"done"`, ""), `"diagnostics":[]`, `"diagnostics":[{"severity":"error","id":"hmi/render-error","message":"hmi: screen /a b (desktop and phone): throws: Error: `+startThrows+`"},{"severity":"error","id":"hmi/render-error","message":"hmi: screen /a b (desktop and phone): the page is blank: no text, drawing or control shows"},{"severity":"error","id":"hmi/no-webgl","message":"hmi: screen /a b (desktop and phone): the page throws: Error: `+startNoGL+`"}]`, 1)
 
 // says is a Runner whose n-th run prints the n-th answer.
 type says struct {
@@ -106,6 +106,9 @@ func TestCheckBrowser(t *testing.T) {
 		{"one that doesn't say which rules are off", []string{strings.Replace(good, `"silenced":[]`, `"x":[]`, 1)}, 0, "", "too old"},
 		{"a naut that doesn't notice the page that throws", []string{rendered(`"done"`, "") + chrome}, -1, "", "too old"},
 		{"only that the page is blank", []string{strings.Replace(good, `"message":"hmi: screen /a b (desktop and phone): throws`, `"severity":"warning","message":"x`, 1)}, 0, "", "too old"},
+		{"a naut without an ID for no WebGL", []string{strings.Replace(good, `"id":"hmi/no-webgl","message":"hmi: screen /a b (desktop and phone): the page throws`, `"id":"hmi/render-error","message":"hmi: screen /a b (desktop and phone): throws`, 1)}, 0, "", "too old"},
+		{"one that doesn't tell that at all", []string{strings.Replace(good, `"severity":"error","id":"hmi/no-webgl"`, `"severity":"info","id":"hmi/no-webgl"`, 1)}, 0, "", "too old"},
+		{"no WebGL on the other page", []string{strings.Replace(good, "/a b (desktop and phone): the page throws", "/ (phone): the page throws", 1)}, 0, "", "has an error in it"},
 		{"the other page is blank", []string{strings.Replace(good, "/a b (desktop and phone): the page", "/ (phone): the page", 1)}, 0, "", "has an error in it"},
 		{"one that says so of the other page", []string{strings.Replace(good, "/a b (", "/ (", 1)}, 0, "", "has an error in it"},
 		{"another error on that page", []string{strings.Replace(good, startThrows, "x", 1)}, 0, "", "has an error in it"},

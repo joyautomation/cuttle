@@ -99,6 +99,17 @@ describe('the line naming what the diagram marks', () => {
 		expect(line('ld', m, { ...m, rungs: [...m.rungs, extra] })).toBe('Marked in the diagram: rung r12 (added)');
 		expect(line('ld', { ...m, rungs: [...m.rungs, extra] }, m)).toBe('Marked in the diagram: rung r12 (removed)');
 	});
+	it('LD: a rung goes by the name that the picture has, not by its key', () => {
+		const m = c['ld rung edited'].head, r = m.rungs[0];
+		const head = { ...m, rungs: [...m.rungs, { ...r, key: '#7', name: 'rung40' }, { ...r, key: 'Fb/a', name: 'a', pou: 'Fb' }, { ...r, key: 'Fb/#7', name: 'rung40', pou: 'Fb' }] };
+		expect(line('ld', m, head)).toBe('Marked in the diagram: rung40 (added), rung Fb/a (added), rung Fb/rung40 (added)');
+	});
+	it("LD: a rung that only moved to another line is not marked, also with an edge contact, which carries the rung's name", () => {
+		const m = c['ld rung edited'].head;
+		const at = (l: number, ref = 'A') => ({ ...m, rungs: [{ key: '#1', name: `rung${l}`, line: l, endLine: l + 1, elements: [{ kind: 'pcontact', ref, trig: `rt_rung${l}_${ref}` }], coils: [{ kind: 'coil', ref: 'M' }] }] });
+		expect(unmarkedChanges('ld', at(4), at(9), false)).toEqual({ marks: [], items: [], other: false });
+		expect(line('ld', at(4), at(9, 'B'))).toBe('Marked in the diagram: rung9 (changed)');
+	});
 	it('SFC: a changed transition, and an added one', () => {
 		expect(line('sfc', c['sfc cond'].base, c['sfc cond'].head)).toBe('Marked in the diagram: transition a (changed)');
 		expect(line('sfc', c['sfc pos other step'].base, c['sfc pos other step'].head)).toBe('Marked in the diagram: transition c (added)');

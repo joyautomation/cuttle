@@ -68,7 +68,7 @@ test('desktop: the card diagram opens at the fit and a line names what is marked
 	const frame = page.frameLocator('iframe[title="Diagram of units/lift/programs/seal.ld"]');
 	await expect(frame.locator('body')).toContainText('Latch', { timeout: 15000 });
 	await page.waitForTimeout(2500);
-	await expect(card.locator('p.marks').first()).toHaveText('Marked in the diagram: rung #3 (added)');
+	await expect(card.locator('p.marks').first()).toHaveText('Marked in the diagram: rung12 (added)');
 	// no readable-zoom press: the zoom shown is the viewer's fit
 	const fit = await frame.locator('.zpct').textContent();
 	await frame.locator('button[aria-label="fit view"]').click();

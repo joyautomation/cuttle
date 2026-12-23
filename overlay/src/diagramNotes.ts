@@ -54,6 +54,9 @@ const J = (v: unknown, extra?: ReadonlySet<string>) => JSON.stringify(strip(v, e
 const arr = (v: unknown): Rec[] => (Array.isArray(v) ? v.filter(isRec) : []);
 const none: ReadonlySet<string> = new Set();
 
+/** The name of an edge contact's own instance, made from its rung's name: the viewer leaves it out too (ladder.ts sameText). */
+const TRIG: ReadonlySet<string> = new Set(['trig']);
+
 /** Items by key; a repeated key gets ~n so none is lost. */
 function byKey(items: Rec[], key: (r: Rec) => string): Map<string, Rec> {
 	const m = new Map<string, Rec>();
@@ -145,8 +148,8 @@ function ldExtras(base: Rec, head: Rec, out: Unmarked): void {
 }
 
 const RUNG: Coll = {
-	field: 'rungs', kind: 'rung', shown: (r) => String(r.key ?? r.name ?? '?'), key: (r) => String(r.key ?? ''), derived: new Set(['name']), // name is the key, or "rung<line>" for an unnamed rung
-	marked: (r) => ({ c: r.comment ?? '', e: r.elements ?? [], k: r.coils ?? [] }),
+	field: 'rungs', kind: 'rung', shown: (r) => pouOf(r) + label(r), key: (r) => String(r.key ?? ''), derived: new Set(['name', ...TRIG]), // name is in the key, or "rung<line>" for an unnamed rung
+	marked: (r) => strip({ c: r.comment ?? '', e: r.elements ?? [], k: r.coils ?? [] }, TRIG),
 	order: 'Order of rungs changed (rungs run in this order)',
 };
 const STEP: Coll = {
@@ -235,7 +238,8 @@ const empty = (m: unknown) => !isRec(m) || m.blank === true;
 /** "Marked in the diagram: rung r40 (changed), rung r12 (added), and 3 more", or '' when nothing is marked. */
 export function markedLine(marks: readonly Mark[], max = MANY): string {
 	if (!marks.length) return '';
-	const one = (m: Mark) => `${m.kind}${m.name ? ' ' + m.name : ''} (${m.change})`;
+	// an unnamed rung's name in the picture is rung<line>: not "rung rung12"
+	const one = (m: Mark) => `${m.kind === 'rung' && /^rung\d+$/.test(m.name) ? m.name : m.kind + (m.name ? ' ' + m.name : '')} (${m.change})`;
 	const first = marks.slice(0, max).map(one).join(', ');
 	return `Marked in the diagram: ${first}${marks.length > max ? `, and ${marks.length - max} more` : ''}`;
 }
