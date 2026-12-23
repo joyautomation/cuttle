@@ -137,6 +137,8 @@ func (b *gateBrowser) verdict(err error) string {
 		} else {
 			do = "ask whoever runs this machine: something on it, or the container that Cuttle is in, forbids them."
 		}
+	case errors.Is(err, gate.ErrOldNaut):
+		do = "install a naut, " + gate.NeedsNaut + thenRestart
 	case errors.Is(err, sandbox.ErrLauncher):
 		do = "run `" + installBrowser + "` again" + thenRestart
 	case errors.As(err, &open) && above(open.Paths[0]):
@@ -167,6 +169,8 @@ func (b *gateBrowser) verdict(err error) string {
 
 // errRender marks a render that failed though the installed files are right.
 type errRender struct{ error }
+
+func (e errRender) Unwrap() error { return e.error }
 
 func (errRender) Is(target error) bool { _, ok := target.(errRender); return ok }
 

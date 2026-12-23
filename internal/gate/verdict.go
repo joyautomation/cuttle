@@ -49,6 +49,9 @@ type renderRun struct {
 	own   string
 	// before are the screens that the check without a browser left out.
 	before []skipped
+	// pages are all pages of the unit's own app, and served those that naut's
+	// server hides: both from ownPages.
+	pages, served []string
 	// changed are the pages that the request changes.
 	changed map[string]bool
 }
@@ -179,6 +182,10 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 			return fails("naut left " + name(b.Page) + " out when it checked the unit, and doesn't say so after the browser ran")
 		}
 	}
+	has := map[string]bool{}
+	for _, p := range r.pages {
+		has[p] = true
+	}
 	missed := map[string]bool{} // the unit's own pages that weren't loaded, or not at both sizes
 	var late, known []string
 	others := 0 // that are not pages of the unit's own app
@@ -187,6 +194,8 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 			continue
 		}
 		switch {
+		case (s.Reason == "budget" || s.Reason == "route-parameter") && !has[s.Page]: // or a page could choose what the notice says
+			return fails("naut left out a screen that the unit doesn't have: " + name(s.Page))
 		case s.Reason == "budget":
 			late = append(late, s.Page)
 			missed[s.Page] = true
@@ -205,6 +214,13 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	notLoaded := len(missed)
 	for p := range no3D { // loaded, but nobody can say it was looked at
 		missed[p] = true
+	}
+	var served []string
+	for _, p := range r.served {
+		if !missed[p] { // else the notice has it already
+			served = append(served, name(p))
+			missed[p] = true
+		}
 	}
 	if len(missed)+others > maxLeftOut {
 		return tooMany
@@ -237,7 +253,7 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	if opened == 0 {
 		v.opened = ""
 	}
-	v.diags = append(notices(r.notice(late, known, no3D)), shown(nil, warns)...)
+	v.diags = append(notices(r.notice(late, known, served, no3D)), shown(nil, warns)...)
 	return v
 }
 
@@ -300,7 +316,7 @@ func fails(why string) verdict {
 }
 
 // notice names every page that was left out, the most important first.
-func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
+func (r renderRun) notice(late, known, served []string, no3D map[string]int) []string {
 	var out []string
 	if n := len(late); n > 0 {
 		slices.SortStableFunc(late, func(a, b string) int { return btoi(r.changed[b]) - btoi(r.changed[a]) })
@@ -320,6 +336,7 @@ func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
 	}
 	slices.Sort(threeD)
 	out = append(out, lines("These screens were NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: ", threeD)...)
+	out = append(out, lines("These screens were NOT checked, because naut's server answers at their address itself, and a browser that goes there gets something else. Give their folder another name, so that they can be opened: ", served)...)
 	return append(out, lines("These screens were NOT checked: ", known)...)
 }
 
@@ -363,7 +380,8 @@ func lines(first string, items []string) (out []string) {
 // shown are the findings for the card and the agent, errors first: a page
 // chooses what is in them, so they are few, short and plain. A file's name is
 // not passed on, nor is an ID that isn't one of a render's four: such a finding
-// gets one that the gate's own messages never have, and is quoted.
+// gets one that the gate's own messages never have, and is quoted. A warning that
+// isn't in naut's form is only counted: on a pass it could say anything.
 func shown(errs, warns []diag) []store.Diagnostic {
 	out := []store.Diagnostic{}
 	add := func(d diag, sev store.DiagSeverity) {
@@ -383,7 +401,9 @@ func shown(errs, warns []diag) []store.Diagnostic {
 		add(d, store.SevError)
 	}
 	for _, d := range warns {
-		add(d, store.SevWarning)
+		if _, _, _, ok := screenText(d); ok {
+			add(d, store.SevWarning)
+		}
 	}
 	if more := len(errs) + len(warns) - len(out); more > 0 {
 		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings not shown", more)})
@@ -461,22 +481,17 @@ var pagesMark = regexp.MustCompile(`: ([0-9]+) pages? \(`)
 
 // pagesBuilt reads the number of the unit's pages out of what naut hmi build
 // printed: "built hmi/: 4 pages (/ /3d ...), ...". Names that the unit chose are
-// in that line too, so it counts only when just one thing in it looks like the
-// number.
+// in that line too, so it counts only when just one thing in all of the output
+// looks like the number.
 func pagesBuilt(out string) (n int, ok bool) {
-	var built []string
-	for l := range strings.Lines(out) {
-		if strings.HasPrefix(l, "built ") {
-			built = append(built, l)
-		}
-	}
-	if len(built) != 1 {
+	m := pagesMark.FindAllStringSubmatchIndex(out, 2)
+	if len(m) != 1 || strings.Count("\n"+out, "\nbuilt ") != 1 {
 		return 0, false
 	}
-	m := pagesMark.FindAllStringSubmatch(built[0], 2)
-	if len(m) != 1 {
+	line := out[strings.LastIndex(out[:m[0][0]], "\n")+1:]
+	if !strings.HasPrefix(line, "built ") {
 		return 0, false
 	}
-	n, err := strconv.Atoi(m[0][1])
+	n, err := strconv.Atoi(out[m[0][2]:m[0][3]])
 	return n, err == nil && n > 0 && n <= maxPages
 }
