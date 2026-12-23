@@ -141,7 +141,7 @@ func TestVerdict(t *testing.T) {
 		{"1000 of them", renderRun{out: quiet(said("done", nil), many(1000)...)}, renderPasses, allOpened, []string{`"/p999".`}, ""},
 		{"1001 of them", renderRun{out: quiet(said("done", nil), many(1001)...)}, renderFails, "", []string{"more than 1000"}, ""},
 		{"a naut that doesn't say it", renderRun{out: edit(said("done", nil), `"silenced":[]`, `"x":[]`)}, renderFails, "", []string{"no complete answer"}, ""},
-		{"a page where naut's server answers", renderRun{code: 1, out: said("failed", nil, finding(renderError, "error", "hmi: screen /signin (desktop and phone): its address /signin does not open the screens"))}, renderFails, "", []string{"its address /signin does not open"}, "NOT checked"},
+		{"a page where naut's server answers", renderRun{code: 1, out: said("failed", nil, finding(renderError, "error", "hmi: screen /signin (desktop and phone): its address /signin does not open the screens, so the page was not checked and an operator can't open it: either naut's own server or a static file answers that address (rename the page's folder), or the screens' script failed before its router started (see the errors above)"))}, renderFails, "", []string{"its address /signin does not open", "(rename the page's folder)"}, "NOT checked"},
 		{"a number that isn't in naut's own line", renderRun{built: strings.Replace(built("3 pages"), "built ", "said ", 1), out: said("incomplete", []skipped{param})}, renderFails, "", []string{"can't tell how many"}, "NOT"},
 		{"a page left out that the unit doesn't have", renderRun{built: built("3 pages"), pages: []string{"/a", "/[id]"}, out: said("incomplete", []skipped{param, {"/all is well", "route-parameter"}})}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
 		{"no time for a page that the unit doesn't have", renderRun{budget: min3, built: built("13 pages"), pages: []string{"/a"}, out: said("incomplete", late(1))}, renderFails, "", []string{`doesn't have: "/p0"`}, "NOT"},
@@ -297,12 +297,13 @@ func TestVerdict(t *testing.T) {
 		if c.not != "" && strings.Contains(s, c.not) {
 			t.Errorf("%s: %q in: %s", c.what, c.not, s)
 		}
-		// An error is there exactly when it fails, and nothing calls a screen checked.
+		// An error is there exactly when it fails, and nothing calls a screen checked:
+		// "was not checked" is naut's, about a page that didn't open.
 		if hasErrorDiag(v.diags) != (v.is == renderFails) {
 			t.Errorf("%s: decision %d with: %s", c.what, v.is, s)
 		}
 		for _, d := range v.diags {
-			if m := strings.NewReplacer("NOT checked", "", "checked the unit", "").Replace(d.Message + v.opened); strings.Contains(m, "checked") {
+			if m := strings.NewReplacer("NOT checked", "", "was not checked", "", "checked the unit", "").Replace(d.Message + v.opened); strings.Contains(m, "checked") {
 				t.Errorf("%s: it says checked: %.300s", c.what, m)
 			}
 			if len([]rune(d.Message)) > maxMessage || d.File != "" || d.Line != 0 {

@@ -14,7 +14,8 @@ import (
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
-// writeUnit writes files into dir, each page as one that throws.
+// writeUnit writes files into dir, "-> x" as a link to x, and each page as one that
+// throws.
 func writeUnit(t *testing.T, dir string, files map[string]string, pages ...string) {
 	t.Helper()
 	all := map[string]string{}
@@ -29,7 +30,11 @@ func writeUnit(t *testing.T, dir string, files map[string]string, pages ...strin
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if to, ok := strings.CutPrefix(body, "-> "); ok {
+			if err := os.Symlink(to, p); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,10 +45,10 @@ func writeUnit(t *testing.T, dir string, files map[string]string, pages ...strin
 var (
 	hiddenPages = []string{"/api/x", "/api/state", "/api/a/b", "/(ops)/api/y", "/signin", "/(ops)/auth/(x)/oidc/start", "/auth/oidc/callback", "/auth/oidc/elevated",
 		"/alarm-ack/x", "/_nautilus", "/_nautilus/x", "/app.js", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png",
-		"/file", "/(ops)/in/file", "/a b.txt"}
+		"/file", "/(ops)/in/file", "/a b.txt", "/linked"}
 	openPages = []string{"/api", "/apix", "/API/x", "/signin/x", "/Signin", "/auth/oidc", "/auth/oidc/start/x", "/alarm-ack", "/alarm-ack/a/b", "/alarm-inbound/sms", "/quorum/v1/x", "/assets/x", "/_app/x",
-		"/index.html", "/folder", "/file/x", "/in", "/a b", "/a%2Fb", "/(ops)/g", "/ü"}
-	besidePages = map[string]string{"hmi/static/file": "x", "hmi/static/in/file": "x", "hmi/static/a b.txt": "x", "hmi/static/folder/index.html": "<h1>x</h1>", "hmi/static/index.html": "<h1>x</h1>"}
+		"/index.html", "/folder", "/file/x", "/in", "/a b", "/a%2Fb", "/(ops)/g", "/ü", "/app.css"}
+	besidePages = map[string]string{"hmi/static/file": "x", "hmi/static/in/file": "x", "hmi/static/linked": "-> in/file", "hmi/static/a b.txt": "x", "hmi/static/folder/index.html": "<h1>x</h1>", "hmi/static/index.html": "<h1>x</h1>"}
 )
 
 func TestOwnPages(t *testing.T) {
