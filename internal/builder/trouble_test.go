@@ -211,6 +211,59 @@ func TestChecksGoOnWhileARevertWaits(t *testing.T) {
 	}
 }
 
+// While the push of a merged revert waits, checks go on, and nothing else does: no other
+// approval, a revert's neither, is staged, merged or applied before it is through.
+func TestNothingLandsBeforeAMergedRevertThatWaits(t *testing.T) {
+	e, fr, ck, target := remoteOrder(t)
+	e.b.Remote = nil
+	other := e.onPlant(over("other"))
+	e.b.Remote = fr
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	rv := e.revert(target)
+	e.one()
+	e.ok(e.approve(rv))
+	e.one()
+	e.one()
+	fr.pushMain = errDown
+	ck.add(11 * time.Second)
+	e.one()
+	if r := e.want(rv, store.Applying); !holdsMain(r) || r.Remote.Trouble != store.TroubleDown {
+		t.Fatalf("not merged, or its push doesn't wait: %+v", r.Remote)
+	}
+	x := e.inReview(over("x"))
+	second := e.revert(other)
+	e.one()
+	e.want(second, store.Review)
+	e.ok(e.approve(x))
+	e.ok(e.approve(second))
+	head, _ := e.ws.Head(e.ctx)
+	stages, merges, applies := e.ws.stages, e.ws.merges, len(e.ap.calls)
+	wait := 10 * time.Second
+	for i := range 4 {
+		e.quiet("between two tries")
+		ck.add(wait)
+		wait *= 2
+		n := fr.count("pushmain")
+		e.one()
+		if fr.count("pushmain") != n+1 {
+			t.Errorf("try %d: the step wasn't the push", i+1)
+		}
+		e.want(rv, store.Applying)
+		e.want(x, store.Approved)
+		e.want(second, store.Approved)
+		if h, _ := e.ws.Head(e.ctx); h != head || e.ws.stages != stages || e.ws.merges != merges || len(e.ap.calls) != applies {
+			t.Fatalf("try %d: something went before the revert", i+1)
+		}
+	}
+	fr.pushMain = nil
+	ck.add(wait)
+	e.one()
+	e.want(rv, store.Applied)
+	if len(e.ap.calls) != applies+1 {
+		t.Errorf("%d applies", len(e.ap.calls)-applies)
+	}
+}
+
 // A revert that waits and is due goes past a request that is out for CI. One that isn't
 // due doesn't, nor does it go past another revert that waits.
 func TestWhoGoesPastWhileARevertWaits(t *testing.T) {
