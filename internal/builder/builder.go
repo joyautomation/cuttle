@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,6 +86,11 @@ type Builder struct {
 	errs      map[string]int                 // consecutive step errors per request
 	skip      map[string]bool                // rejections whose record keeps failing: left for a restart
 	twinOf    map[string][]contract.TwinLink // the running twin's links per request
+	gating    string                         // the request whose gate runs now, "" for none
+	stopped   map[string]string              // requests whose gate run was stopped, until it starts again: the revert it was for
+	heldBack  map[string]time.Time           // requests that what an earlier gate run left keeps waiting, since when
+	lookAgain time.Time                      // when to ask again whether it is gone, zero for never
+	lastStop  string                         // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
 
 	l         leases    // the protocol's in-memory side (lease.go)
 	maps      mapCache  // runner-labels.yaml at the last commit read (labels.go)
@@ -173,6 +179,8 @@ func (b *Builder) init() {
 		b.RemoteTimes = b.RemoteTimes.withDefaults()
 		b.skip = map[string]bool{}
 		b.twinOf = map[string][]contract.TwinLink{}
+		b.stopped = map[string]string{}
+		b.heldBack = map[string]time.Time{}
 	})
 	b.linit()
 }
@@ -213,7 +221,7 @@ func (b *Builder) Run(ctx context.Context) error {
 		}
 		wait := b.Times.Sweep
 		b.mu.Lock()
-		due := []time.Time{b.nextLapse, b.holdEnd}
+		due := []time.Time{b.nextLapse, b.holdEnd, b.lookAgain}
 		b.mu.Unlock()
 		for _, next := range due {
 			if d := time.Until(next); !next.IsZero() && d < wait {
@@ -253,7 +261,8 @@ func (b *Builder) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, r := range all {
-		if err := b.resume(ctx, r, true); err != nil {
+		var stop *gateStopped
+		if err := b.resume(ctx, r, true); err != nil && !errors.As(err, &stop) { // a stop is logged, and the loop goes on with it
 			b.Logf("builder: recover %s: %v", r.ID, err)
 		}
 	}
@@ -352,14 +361,10 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 	b.noteFreed(all)
 	b.mu.Lock()
 	b.holdEnd = time.Time{}
-	live := all[:0:0]
-	for _, x := range all {
-		if !b.skip[x.ID] {
-			live = append(live, x)
-		}
-	}
 	b.mu.Unlock()
-	r := b.pick(live)
+	live := b.live(all)
+	r, heldBack := b.pick(live)
+	b.noteOrder(all, heldBack)
 	if r == nil {
 		return b.tryTake(ctx, live)
 	}
@@ -382,6 +387,17 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
+	var stop *gateStopped
+	if errors.As(err, &stop) {
+		return true, b.afterStop(*r, stop)
+	}
+	if r.RevertOf != "" {
+		b.lastStop = ""
+	}
+	if b.personEnded(*r, err) {
+		b.Logf("builder: %s: a person ended it: %v", r.ID, err)
+		err = nil
+	}
 	b.mu.Lock()
 	if err == nil {
 		delete(b.errs, r.ID)
@@ -395,6 +411,19 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 		b.giveUp(*r, err)
 	}
 	return true, fmt.Errorf("%s: %w", r.ID, err)
+}
+
+// personEnded says that a step of r failed only because a person ended the request, or
+// its wait, meanwhile. Every write of the loop is from the one state it acts on, so
+// it is refused then and nothing of the step is kept.
+func (b *Builder) personEnded(r store.Request, err error) bool {
+	var wrong *store.WrongStateError
+	if !errors.As(err, &wrong) {
+		return false
+	}
+	cur, err := b.Store.Get(r.ID)
+	return err == nil && cur.State != r.State &&
+		(cur.State == store.Rejected || r.State == store.Approved && cur.State == store.Review)
 }
 
 // giveUp ends a request whose step keeps failing, so it can't hold the
@@ -469,79 +498,6 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	b.mu.Lock()
 	delete(b.errs, r.ID)
 	b.mu.Unlock()
-}
-
-// pick chooses the loop's next job, in this order: a merge to apply, an
-// approval or a revert (the one that waits longest), a request mid-way
-// (working or gating), a rejection to record, a queued request no runner runs
-// and no revert (one whose cap is spent).
-//
-// What a person decided comes before a round to gate: a request whose checks
-// keep failing goes from gate to round to gate, and an approval would wait for
-// all of them. So it waits for the gate run or the round that is under way. The
-// round that waits meanwhile keeps its tree, also when its lease ends.
-//
-// A queued request whose next round needs an agent is passed over: takes
-// serve those (tryTake). A leased round in working with no end saved is
-// its runner's: while one is out (the slot), pick returns nothing else,
-// as approvals waited behind the in-process agent before leases.
-func (b *Builder) pick(all []store.Request) *store.Request {
-	var applying, stranded, approved, reverts, rejected, reentry, fresh []store.Request
-	held := false
-	for _, r := range all {
-		switch {
-		case r.State == store.Working && r.Lease != nil && !endSaved(r.Latest()):
-			held = true
-		case r.State == store.Applying && b.pushWaits(r):
-			// A merged request whose push of main waits to retry: it still
-			// holds main (below), but isn't a job until it is due.
-		case r.State == store.Applying:
-			applying = append(applying, r)
-		case r.State == store.Working || r.State == store.Gating:
-			stranded = append(stranded, r)
-		case r.State == store.Approved:
-			approved = append(approved, r)
-		case r.State == store.Rejected && r.Record == "" && r.Decision != nil:
-			rejected = append(rejected, r)
-		case r.State == store.Queued && needsAgent(r) && b.capLeft(r) >= float64(runnerapi.MinLeaseMicro)/1e6:
-			// a runner's: tryTake
-		case r.State == store.Queued && r.RevertOf != "":
-			reverts = append(reverts, r)
-		case r.State == store.Queued && len(r.Rounds) > 0:
-			reentry = append(reentry, r)
-		case r.State == store.Queued:
-			fresh = append(fresh, r)
-		}
-	}
-	if b.Remote != nil {
-		approved = b.remoteTurn(approved)
-		for _, r := range all {
-			if r.State == store.Applying && holdsMain(r) {
-				approved = nil // a merged request still to push: nothing lands on it
-			}
-		}
-		if holding(all) {
-			// A record commit moves main too: it waits for the holder.
-			rejected = nil
-		}
-	}
-	lists := [][]store.Request{applying, append(approved, reverts...), stranded, rejected, reentry, fresh}
-	if held {
-		lists = [][]store.Request{applying, stranded}
-	}
-	for _, l := range lists {
-		if len(l) == 0 {
-			continue
-		}
-		sort.Slice(l, func(i, j int) bool {
-			if !l[i].UpdatedAt.Equal(l[j].UpdatedAt) {
-				return l[i].UpdatedAt.Before(l[j].UpdatedAt)
-			}
-			return l[i].ID < l[j].ID
-		})
-		return &l[0]
-	}
-	return nil
 }
 
 // saveCost saves a round's running cost as the runner reports it (a cost
@@ -762,7 +718,7 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	if l == nil || l.Commit == "" {
 		return errors.New("builder: gate on a round with no commit: " + id)
 	}
-	g, err := b.runGate(ctx, r)
+	g, err := b.runGate(ctx, r, r)
 	if err != nil {
 		return err
 	}
@@ -1126,6 +1082,12 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 			return err
 		}
 	}
+	// A clean rebase changes r here only. It is saved together with what its gate
+	// says, so a gate run that is stopped, or cut off by a restart, leaves the request
+	// as it was approved. A next rebase from a round nobody approved could lose what
+	// main had already when that round was made, and what a revert took out since.
+	was := r
+	rebase := func(*store.Request) {}
 	if head != r.Base {
 		rp, err := b.WS.Rebase(ctx, r.ID, r.Latest().Commit, head)
 		if err != nil {
@@ -1143,8 +1105,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		// commit, tree and gate. It is gated below before any merge. Its
 		// flags are computed again on the rebased change,
 		// and if the change is not the one the reviewer saw, it goes back
-		// to review. The verdict is saved with the round, so a restart
-		// keeps it.
+		// to review.
 		diffs, err := b.diffSince(ctx, head, rp.Commit)
 		if err != nil {
 			return err
@@ -1167,40 +1128,45 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 			return err
 		}
 		now := b.Now().UTC()
-		r, err = b.Store.Update(r.ID, func(x *store.Request) error {
+		rebase = func(x *store.Request) {
 			x.Base = head
 			round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent,
 				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree,
 				Final: &store.FinalMessage{Summary: "Rebased onto main.", Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
 			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, round, seen)
-			return nil
-		})
-		if err != nil {
-			return err
 		}
+		r.Rounds, r.Flags = slices.Clone(r.Rounds), slices.Clone(r.Flags)
+		rebase(&r)
 	}
 	var twin *contract.TwinSpec
 	if l := r.Latest(); len(l.Gate) == 0 {
-		g, err := b.runGate(ctx, r)
+		g, err := b.runGate(ctx, r, was)
 		if err != nil {
 			return err
+		}
+		gated := func(x *store.Request) error {
+			if !sameWork(*x, was) {
+				return &store.WrongStateError{State: x.State, Why: "the request moved on while its checks ran"}
+			}
+			rebase(x)
+			x.Latest().Gate = g.steps
+			return nil
 		}
 		twin = &g.twin
 		if !g.ok {
 			b.startTwin(ctx, g.twin)
 			_, err := b.Store.Transition(r.ID, store.Review, store.From(store.Approved, func(x *store.Request) error {
-				x.Latest().Gate = g.steps
+				if err := gated(x); err != nil {
+					return err
+				}
 				x.Decision = nil
 				x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "the gate fails after rebasing onto main"})
 				return nil
 			}))
 			return err
 		}
-		r, err = b.Store.Update(r.ID, func(x *store.Request) error {
-			x.Latest().Gate = g.steps
-			return nil
-		})
+		r, err = b.Store.Update(r.ID, gated)
 		if err != nil {
 			return err
 		}
@@ -1272,8 +1238,32 @@ type gateRun struct {
 
 // runGate gates the latest round's commit on a fresh export, with no state
 // change. The request's twin is stopped first: it runs from the export
-// this replaces.
-func (b *Builder) runGate(ctx context.Context, r store.Request) (gateRun, error) {
+// this replaces. was is r as it is saved. The error is a gateStopped when a revert
+// goes first, or the request has moved on.
+func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun, err error) {
+	stop, err := b.mayGate(was)
+	if err != nil {
+		return gateRun{}, err
+	}
+	if stop == nil && r.RevertOf == "" && !b.idle() {
+		stop = &gateStopped{why: "something of an earlier gate run is still alive"}
+	}
+	if stop != nil {
+		b.noteStop(was, stop)
+		return gateRun{}, stop
+	}
+	b.mu.Lock()
+	b.gating = r.ID
+	delete(b.stopped, r.ID)
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.gating = ""
+		b.mu.Unlock()
+		if errors.As(err, &stop) {
+			b.noteStop(was, stop)
+		}
+	}()
 	l := r.Latest()
 	changed, err := b.changedSince(ctx, r.Base, l.Commit)
 	if err != nil {
@@ -1292,7 +1282,7 @@ func (b *Builder) runGate(ctx context.Context, r store.Request) (gateRun, error)
 		return gateRun{}, err
 	}
 	g := gateRun{twin: contract.TwinSpec{RequestID: r.ID, Commit: l.Commit, ExportDir: dir, Units: units}}
-	g.steps, err = b.Gate.Run(ctx, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed,
+	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed,
 		Revert: r.RevertOf != ""}) // only /revert sets that, and a rebase of the request keeps it
 	if err != nil {
 		// The gate couldn't run: a fault, not a verdict. It is a step

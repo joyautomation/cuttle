@@ -29,12 +29,14 @@ type gateBrowser struct {
 	// makes a new one: bw, which the gate then uses.
 	sandbox func() *sandbox.Bwrap
 	bw      atomic.Pointer[sandbox.Bwrap]
-	now     func() time.Time      // time.Now, but in tests
-	copy    func() string         // sandbox.CopyWarning
-	free    func() (int64, error) // freeMemory
-	log     func(line string)     // to serve's log
-	said    string                // the last line about the browser
-	forG    *gate.Browser
+	// whyNot is Bwrap.WhyNoBrowser, but in a test.
+	whyNot func(*sandbox.Bwrap, context.Context, func(*sandbox.Left)) error
+	now    func() time.Time      // time.Now, but in tests
+	copy   func() string         // sandbox.CopyWarning
+	free   func() (int64, error) // freeMemory
+	log    func(line string)     // to serve's log
+	said   string                // the last line about the browser
+	forG   *gate.Browser
 }
 
 var _ sandbox.Runner = (*gateBrowser)(nil)
@@ -67,7 +69,7 @@ func newGateBrowser(state, naut string) (*gateBrowser, error) {
 			Refuse: []string{state}, Scope: true, Browser: dir,
 			Logf: func(f string, a ...any) { b.log(fmt.Sprintf(f, a...)) }}
 	}
-	b = &gateBrowser{pin: pin, zipSum: dl.SHA256, dir: dir, sandbox: bw, now: time.Now, copy: sandbox.CopyWarning, free: freeMemory,
+	b = &gateBrowser{pin: pin, zipSum: dl.SHA256, dir: dir, sandbox: bw, now: time.Now, copy: sandbox.CopyWarning, free: freeMemory, whyNot: (*sandbox.Bwrap).WhyNoBrowser,
 		log: func(l string) { fmt.Fprintln(os.Stderr, "cuttle serve:", l) }}
 	b.bw.Store(bw())
 	b.forG = &gate.Browser{Runner: b, MayRender: b.mayRender, Now: func() time.Time { return b.now() }}
@@ -157,7 +159,7 @@ func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) (first, err error
 			var walls *sandbox.WallsError
 			var why error
 			if !errors.As(err, &walls) || len(walls.Wrong) == 0 {
-				why = bw.WhyNoBrowser(ctx, func(l *sandbox.Left) { g.Keep(l, "why the browser doesn't start") })
+				why = b.whyNot(bw, ctx, func(l *sandbox.Left) { g.Keep(l, "why the browser doesn't start") })
 			}
 			if errors.As(why, &libs) || errors.Is(why, sandbox.ErrNoNested) {
 				err = why

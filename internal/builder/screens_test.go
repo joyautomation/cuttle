@@ -2,7 +2,6 @@ package builder
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -135,11 +134,7 @@ func TestUnseenNoticeAfterARestart(t *testing.T) {
 		e.ws.commitOnMain(map[string]string{"units/lift/tests/main.test.st": "TEST 2\n"})
 		e.approve(id)
 		e.b.Gate = e.gate
-		e.gate.err = errors.New("the gate can't run")
-		if _, err := e.b.Step(e.ctx); err == nil {
-			t.Fatal("no gate error")
-		}
-		if r := e.want(id, store.Approved); r.Latest().Kind != store.RoundRebase || r.Decision.Round != 1 {
+		if r := e.halfRebased(id); r.Latest().Kind != store.RoundRebase || r.Decision.Round != 1 {
 			t.Fatalf("%+v", r)
 		}
 		if _, err := e.st.Update(id, func(x *store.Request) error {
@@ -172,6 +167,7 @@ func TestPickOrder(t *testing.T) {
 	applying, approved, gating := r("applying", store.Applying, 1), r("approved", store.Approved, 2), r("gating", store.Gating, 9)
 	revert, rejected := r("revert", store.Queued, 3), r("rejected", store.Rejected, 9)
 	revert.RevertOf = "x"
+	older := r("older", store.Approved, 8)
 	rejected.Decision = &store.Decision{Kind: store.Reject}
 	done := r("done", store.Working, 9)
 	done.Lease, done.Rounds = &store.Lease{}, []store.Round{{N: 1, EndedAt: &ended}}
@@ -182,17 +178,19 @@ func TestPickOrder(t *testing.T) {
 		want string
 	}{
 		{[]store.Request{gating, approved, revert, applying, rejected}, "applying"},
-		{[]store.Request{gating, approved, revert, rejected}, "revert"}, // it waits longer
+		{[]store.Request{gating, approved, revert, rejected}, "revert"},
+		{[]store.Request{gating, older, revert, rejected}, "revert"}, // though the approval waits longer
 		{[]store.Request{gating, approved, rejected}, "approved"},
 		{[]store.Request{done, approved}, "approved"},
 		{[]store.Request{done, revert}, "revert"},
 		{[]store.Request{gating, rejected}, "gating"},
 		{[]store.Request{done, rejected}, "done"},
-		{[]store.Request{out, approved, revert, rejected}, ""}, // a runner has the slot
+		{[]store.Request{out, approved, rejected}, ""},               // a runner has the slot
+		{[]store.Request{out, approved, revert, rejected}, "revert"}, // which a revert doesn't wait for
 		{[]store.Request{out, approved, applying}, "applying"},
 	} {
 		got := ""
-		if p := e.b.pick(c.all); p != nil {
+		if p, _ := e.b.pick(c.all); p != nil {
 			got = p.ID
 		}
 		if got != c.want {

@@ -93,3 +93,52 @@ func TestATwinThatDoesNotEnd(t *testing.T) {
 		}
 	}
 }
+
+// scopedRunner's runs end at once when they are stopped, but their scope isn't empty
+// before release is closed.
+type scopedRunner struct{ stuckRunner }
+
+type scopedHandle struct {
+	sandbox.Handle
+	release chan struct{}
+}
+
+func (r *scopedRunner) Start(ctx context.Context, s sandbox.Spec) (sandbox.Handle, error) {
+	h, err := r.fakeRunner.Start(ctx, s)
+	return scopedHandle{h, r.release}, err
+}
+
+func (h scopedHandle) Gone() bool {
+	select {
+	case <-h.release:
+		return true
+	default:
+		return false
+	}
+}
+
+// A twin whose bubblewrap has ended and whose scope hasn't is left too: its folder
+// stays, out of the way, until the scope is empty.
+func TestATwinWhoseScopeDoesNotEnd(t *testing.T) {
+	r := &scopedRunner{stuckRunner{release: make(chan struct{})}}
+	m := manager(t, r, time.Hour)
+	m.Grace, m.stopLimit = time.Millisecond, 200*time.Millisecond
+	if _, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r1", ExportDir: export(t), Units: []string{"lift"}}); err != nil {
+		t.Fatal(err)
+	}
+	m.Stop("r1")
+	left := func() int {
+		l, _ := filepath.Glob(filepath.Join(m.StateDir, "twin", "r1", "lift.left-*", "scratch"))
+		return len(l)
+	}
+	time.Sleep(1500 * time.Millisecond) // longer than it takes to ask again
+	if left() != 1 {
+		t.Errorf("%d folders kept", left())
+	}
+	close(r.release)
+	for end := time.Now().Add(20 * time.Second); left() != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("its folder is never removed")
+		}
+	}
+}

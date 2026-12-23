@@ -316,36 +316,6 @@ func (b *Builder) waiting(v waitView, r store.Request, viewer string) *api.Waiti
 	return say(api.WaitRunner, "waiting for a runner")
 }
 
-// waitingTurn says what an approval or a revert, which no runner takes, waits for:
-// Cuttle does one thing at a time (pick). nil: nothing, or it isn't one of these.
-func waitingTurn(all []store.Request, r store.Request) *api.Waiting {
-	approved := r.State == store.Approved && r.Remote == nil // with a remote the card says where it is
-	if !approved && (r.State != store.Queued || needsAgent(r)) {
-		return nil
-	}
-	const long = "Opening screens in a browser is part of them, which can take some minutes"
-	if approved && checksAgain(r) {
-		return &api.Waiting{Why: api.WaitChecks, Text: "main moved, so the checks run once more before this is merged. " + long}
-	}
-	var round *api.Waiting
-	for _, x := range all {
-		switch {
-		case x.State == store.Gating || x.State == store.Approved && x.Remote == nil && checksAgain(x):
-			return &api.Waiting{Why: api.WaitChecks, Text: "waiting for the checks of " + x.ID + " to end. " + long}
-		case x.State == store.Working && x.Lease != nil && !endSaved(x.Latest()):
-			round = &api.Waiting{Why: api.WaitRound, Text: "waiting for the runner that works on " + x.ID + " to end its round"}
-		}
-	}
-	return round
-}
-
-// checksAgain: r is approved, and was put on a main that moved, where its checks
-// haven't ended.
-func checksAgain(r store.Request) bool {
-	l := r.Latest()
-	return l != nil && l.Kind == store.RoundRebase && len(l.Gate) == 0
-}
-
 // barredBy is whose words keep r from its requester's own runner, and
 // what they did; "" when the requester has no runner that could work it
 // without them. Nothing on the request brings that runner

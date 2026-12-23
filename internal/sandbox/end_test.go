@@ -169,24 +169,84 @@ func (slowScope) Start(_ context.Context, sp Spec) (Handle, error) {
 	return madeUpScope{gone: func() bool { return false }}, nil
 }
 
-// A run whose scope was never seen is told, once for all of them.
+// A run whose scope was never seen is told, once for all of them, and not when it was
+// too short to be looked at.
 func TestAnUnseenScopeIsLoggedOnce(t *testing.T) {
 	unseenOnce = sync.Once{}
 	defer func() { unseenOnce = sync.Once{} }()
 	var log []string
 	logf := func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
-	ended := make(chan struct{})
-	close(ended)
-	for _, b := range []*Bwrap{{}, {Logf: logf}, {Logf: logf}} {
-		// This test's own process: it is in no scope of that name.
-		h := &bwrapHandle{cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, unit: "cuttle-gate-none", done: ended}
-		h.findScope(func() { b.logUnseen(h) })
-		if !h.Gone() {
-			t.Error("it isn't gone")
-		}
+	for i, c := range []struct {
+		b    *Bwrap
+		took time.Duration
+		want int // lines so far
+	}{{&Bwrap{Logf: logf}, scopeSoon / 2, 0}, {&Bwrap{}, 2 * scopeSoon, 0}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}} {
+		synctest.Test(t, func(t *testing.T) {
+			h := &bwrapHandle{unit: "cuttle-gate-none", watchStop: make(chan struct{})}
+			time.AfterFunc(c.took, func() { close(h.watchStop) })
+			// This test's own process: it is in no scope of that name.
+			h.findScope("/proc/self", "/sys/fs/cgroup", func() { c.b.logUnseen(h) })
+			if len(log) != c.want {
+				t.Errorf("run %d, the log: %q", i, log)
+			}
+		})
 	}
 	if len(log) != 1 || !strings.Contains(log[0], "cuttle-gate-none.scope") {
 		t.Errorf("the log: %q", log)
+	}
+}
+
+// However long systemd takes to make the scope, a short run after it is seen, and one
+// that was too short for that isn't told. The process is made up: two files.
+func TestASlowSystemdRun(t *testing.T) {
+	const slow = 10*scopeSoon + scopeSoon/2 // not a whole number of the long waits
+	for _, c := range []struct {
+		what         string
+		ran          time.Duration // bubblewrap, after systemd-run
+		scope        bool          // it can be seen
+		seen, unseen bool
+	}{
+		{"a short run", 20 * time.Millisecond, true, true, false},
+		{"too short to be looked at", 0, false, false, false},
+		{"a short run without a scope", scopeSoon / 2, false, false, false},
+		{"a long run without a scope", 2 * scopeSoon, false, false, true},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			proc, root := t.TempDir(), t.TempDir()
+			dir := filepath.Join(root, "x.scope")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			say := func(file, s string) {
+				if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			say(filepath.Join(dir, "cgroup.events"), "populated 1\n")
+			say(filepath.Join(proc, "comm"), "systemd-run\n")
+			say(filepath.Join(proc, "cgroup"), "0::/user.slice\n")
+			synctest.Test(t, func(t *testing.T) {
+				h := &bwrapHandle{unit: "x", watchStop: make(chan struct{})}
+				go func() {
+					time.Sleep(slow)
+					if c.ran > 0 {
+						if c.scope {
+							say(filepath.Join(proc, "cgroup"), "0::/x.scope\n")
+						}
+						say(filepath.Join(proc, "comm"), "bwrap\n")
+						time.Sleep(c.ran)
+					}
+					os.RemoveAll(proc)
+					close(h.watchStop)
+				}()
+				unseen := false
+				h.findScope(proc, root, func() { unseen = true })
+				if seen := h.scopeDir == dir; seen != c.seen || unseen != c.unseen {
+					t.Errorf("seen %v, told as unseen %v", seen, unseen)
+				}
+				<-h.watchStop
+			})
+		})
 	}
 }
 
@@ -261,20 +321,42 @@ func TestScopeOf(t *testing.T) {
 // A systemctl that doesn't answer, and leaves a child that holds its output, can't
 // hold up a run's end.
 func TestSystemctlHasALimit(t *testing.T) {
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nsleep 20 &\nsleep 20\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	const hangs = "sleep 20 &\nsleep 20\n"
 	old := systemctlLimit
-	systemctlLimit = 100 * time.Millisecond
 	defer func() { systemctlLimit = old }()
-	from := time.Now()
-	if res := scopeResult("x"); res != "" {
-		t.Errorf("a result from nowhere: %q", res)
-	}
-	if d := time.Since(from); d > 10*time.Second {
-		t.Errorf("it took %v", d)
+	path := os.Getenv("PATH")
+	for _, c := range []struct {
+		what, script string
+		limit        time.Duration
+		call         func() string
+		want         string
+	}{
+		{"show", hangs, 100 * time.Millisecond, func() string { return scopeResult("x") }, ""},
+		// It must answer the first question before it hangs, so its limit is longer.
+		{"reset-failed", "case \"$*\" in *show*) echo ActiveState=failed; echo Result=oom-kill; exit;; esac\n" + hangs, 2 * time.Second,
+			func() string { return scopeResult("x") }, "oom-kill"},
+		{"kill", hangs, 100 * time.Millisecond, func() string {
+			cmd := exec.Command("sleep", "20") // the one process that kill may signal
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			(&bwrapHandle{cmd: cmd, unit: "x"}).kill()
+			return cmd.Wait().Error()
+		}, "signal: killed"},
+	} {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\n"+c.script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+":"+path)
+		systemctlLimit = c.limit
+		from := time.Now()
+		if got := c.call(); got != c.want {
+			t.Errorf("%s: %q", c.what, got)
+		}
+		if d := time.Since(from); d > 10*time.Second {
+			t.Errorf("%s took %v", c.what, d)
+		}
 	}
 }
 

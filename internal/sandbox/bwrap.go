@@ -832,7 +832,7 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	extra = nil
 
 	if h.unit != "" {
-		go h.findScope(func() { b.logUnseen(h) })
+		go h.findScope("/proc/"+strconv.Itoa(cmd.Process.Pid), "/sys/fs/cgroup", func() { b.logUnseen(h) })
 	}
 	go h.watch(watched, p.limits, floor, b.watchEvery())
 	watched = nil

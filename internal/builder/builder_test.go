@@ -459,7 +459,8 @@ func TestRebaseMovedGoesBackToReview(t *testing.T) {
 }
 
 // A moved verdict survives main moving again before the send-back: the
-// second rebase compares against a round nobody approved.
+// second rebase compares against a round nobody approved. Only a store of an older
+// Cuttle has such a round.
 func TestRebaseMovedSurvivesASecondRebase(t *testing.T) {
 	e := setup(t, editLift)
 	id := e.create("x", "lift")
@@ -470,13 +471,9 @@ func TestRebaseMovedSurvivesASecondRebase(t *testing.T) {
 	if err := e.approve(id); err != nil {
 		t.Fatal(err)
 	}
-	e.gate.err = errors.New("the gate can't run")
-	if _, err := e.b.Step(e.ctx); err == nil {
-		t.Fatal("no gate error")
-	}
-	r := e.want(id, store.Approved)
+	r := e.halfRebased(id)
 	if !hasFlag(r, store.FlagRebaseMoved) || r.Latest().Kind != store.RoundRebase {
-		t.Fatalf("verdict not saved with the round: %+v", r.Flags)
+		t.Fatalf("no moved verdict: %+v", r.Flags)
 	}
 	e.ws.commitOnMain(map[string]string{"units/lift/tests/other.test.st": "TEST 3\n"})
 	for i := 0; i < 3 && e.get(id).State == store.Approved; i++ {
@@ -491,6 +488,29 @@ func TestRebaseMovedSurvivesASecondRebase(t *testing.T) {
 	}
 	e.step()
 	e.want(id, store.Applied)
+}
+
+// halfRebased leaves an approved request as an older Cuttle did when a restart or a
+// fault came between the rebase and its gate run: its round is saved, with no result.
+func (e *env) halfRebased(id string) store.Request {
+	e.t.Helper()
+	r := e.want(id, store.Approved)
+	head, _ := e.ws.Head(e.ctx)
+	rp, _ := e.ws.Rebase(e.ctx, id, r.Latest().Commit, head)
+	diffs, _ := e.ws.Diff(e.ctx, head, rp.Commit)
+	seen, _ := e.b.changedSince(e.ctx, r.Base, r.Latest().Commit)
+	r, err := e.st.Update(id, func(x *store.Request) error {
+		x.Base = head
+		round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent, Commit: rp.Commit, Tree: rp.Tree,
+			Final: &store.FinalMessage{UnitsChanged: Units(pathsOf(diffs))}}
+		x.Rounds = append(x.Rounds, round)
+		x.Flags = rebaseFlags(*x, pathsOf(diffs), diffs, nil, nil, nil, round, seen)
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r
 }
 
 func TestRebaseFlags(t *testing.T) {
