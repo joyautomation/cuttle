@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { titleCut, byVia, canApprove, canRevert, clip, diffLines, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screensNotChecked, sortFlags, STOPS } from './card';
+	import { titleCut, byVia, canApprove, canRevert, clip, diffLines, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, STOPS } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -105,7 +105,7 @@
 	const round = $derived(d ? latestRound(d) : undefined);
 	const gate = $derived(d ? canApprove(d) : { ok: false });
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
-	const unseen = $derived(screensNotChecked(round));
+	const unseen = $derived(screenNotices(round));
 	const questions = $derived(d?.state === 'questions' ? (round?.questions ?? []) : []);
 	// Reset typed answers only when the questions themselves change, not on every reload.
 	const qkey = $derived(`${d?.round ?? 0}\n${questions.join('\n')}`);
@@ -293,7 +293,7 @@
 
 	{#if d.state === 'review'}
 		<section class="actions" aria-label="Decide">
-			{#each unseen as n}<p class="flag amber" aria-label="Screens not checked"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
+			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
 			<button class="primary" disabled={busy || settling || !gate.ok} onclick={approve}>Approve</button>
 			{#if !gate.ok}<span class="why" role="status">{gate.reason}</span>{/if}
 			<textarea rows="2" placeholder="Comment: another round" bind:value={draft.comment}></textarea>

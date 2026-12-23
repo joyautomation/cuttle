@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // What a unit may hold for its screens to be opened: more than a change may.
@@ -39,6 +40,7 @@ func cantCopyf(format string, a ...any) error { return cantCopy{fmt.Errorf(forma
 // remove. The browser's sandbox may bind what lies in Scratch and nothing of the
 // export, where the other units are. A page can print every file of the copy, so
 // it holds nothing that a link points to: an export has none, and one is refused.
+// Not looked at are the folders above the unit's, which Cuttle makes.
 func (g *Gate) copyUnit(ctx context.Context, udir string) (unitCopy, error) {
 	return g.copyUnitOf(ctx, udir, copyBytes, copyFiles)
 }
@@ -130,10 +132,10 @@ func (u untilDone) Read(p []byte) (int, error) {
 // removeAll removes dir, also when there are folders in it that may not be
 // written. No link is followed.
 func removeAll(dir string) error {
-	err := os.RemoveAll(dir)
-	if err == nil || !errors.Is(err, fs.ErrPermission) {
-		return err
+	if os.RemoveAll(dir) == nil {
+		return nil
 	}
+	// Whatever the error was: with a link in such a folder it is none of permission.
 	root, err := os.OpenRoot(filepath.Dir(dir))
 	if err != nil {
 		return err
@@ -146,7 +148,15 @@ func removeAll(dir string) error {
 		}
 		return nil
 	})
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		// The error's own text can be one that Go doesn't let anybody print.
+		why := ""
+		if no := syscall.Errno(0); errors.As(err, &no) {
+			why = ": " + no.Error()
+		}
+		return fmt.Errorf("%s can't be removed%s", dir, why)
+	}
+	return nil
 }
 
 // Sweep removes what a serve that was killed left in Scratch. Only for a start,

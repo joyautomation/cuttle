@@ -35,9 +35,11 @@ const notices = (g: GateResult): Diagnostic[] => g.diagnostics.filter((x) => x.i
 const SCREENS_OPENED = 'cuttle/screens-opened';
 const opened = (g: GateResult): boolean => g.diagnostics.some((x) => x.id === SCREENS_OPENED);
 const blind = (g: GateResult): boolean => notices(g).length > 0 || (g.step === 'screens' && !opened(g));
-/** What the person who approves must know was not looked at, per unit. */
-export const screensNotChecked = (r: Round | undefined): { unit: string; message: string }[] =>
-	(r?.gate ?? []).flatMap((g) => notices(g).map((n) => ({ unit: g.unit, message: n.message })));
+/** The gate's notice that a unit keeps naut from saying something about its screens (internal/gate/verdict.go). */
+const RULE_OFF = 'cuttle/rule-off';
+/** What the person who approves must know of the screens, per unit: what was not looked at, and what the unit keeps naut from saying. */
+export const screenNotices = (r: Round | undefined): { unit: string; message: string }[] =>
+	(r?.gate ?? []).flatMap((g) => g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF).map((n) => ({ unit: g.unit, message: n.message })));
 
 /** blind: the step passed without a look at all of the unit's screens, so it gets no tick. text is the step and how it went, not cleaned. about is the unit that a line of the screens step is about. */
 export interface ReqRow { req: string; results: { unit: string; step: string; ok: boolean; blind?: true; text: string }[]; diagnostics: (Diagnostic & { about?: string })[] }

@@ -256,6 +256,17 @@ func TestRenderUnit(t *testing.T) {
 	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{t.TempDir()}, &renderTime{}); !errors.Is(why, a.may) || err != nil || a.looked.IsZero() {
 		t.Errorf("%v %v, looked at %v", why, err, a.looked)
 	}
+	// Or it is so only when the render starts, after it was asked.
+	asks := 0
+	a.MayRender = func() error {
+		if asks++; asks > 1 {
+			return a.may
+		}
+		return nil
+	}
+	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{t.TempDir()}, &renderTime{}); !errors.Is(why, a.may) || err != nil || a.looked.IsZero() || asks != 2 {
+		t.Errorf("%v %v, looked at %v, asked %d times", why, err, a.looked, asks)
+	}
 	a.may, a.Runner = nil, ends{out: "{}"}
 	if _, why, err := g.renderUnit(context.Background(), "u", unitCopy{}, &renderTime{}); why == nil || err != nil {
 		t.Errorf("no copy: %v %v", why, err)
@@ -272,11 +283,77 @@ func TestRenderUnit(t *testing.T) {
 	}
 }
 
+// Whoever has the browser for several units is told before each what became known
+// since: a bad own page and a sandbox that doesn't start stop the next one too.
+func TestTheNextUnitInOneTurn(t *testing.T) {
+	broken := errors.New("a process without its walls")
+	for what, c := range map[string]struct {
+		first func(t *testing.T, a *asked, g *Gate, ctx context.Context)
+		looks int // of the next unit
+		why   string
+	}{
+		"nothing happened": {func(*testing.T, *asked, *Gate, context.Context) {}, 0, ""},
+		"a bad own page": {func(t *testing.T, a *asked, g *Gate, ctx context.Context) {
+			a.says = broken
+			if say, err := g.ownWord(ctx); say != "not done: "+broken.Error() || err != nil {
+				t.Errorf("%q %v", say, err)
+			}
+		}, 0, broken.Error()},
+		"no sandbox": {func(t *testing.T, a *asked, g *Gate, ctx context.Context) {
+			was := a.Runner
+			a.Runner = ends{no: errors.New("no bubblewrap")}
+			if _, why, err := g.renderUnit(ctx, "first", unitCopy{t.TempDir()}, &renderTime{}); why == nil || err != nil {
+				t.Errorf("%v %v", why, err)
+			}
+			a.Runner = was
+		}, 1, ""},
+		"no sandbox, and then a bad look": {func(t *testing.T, a *asked, g *Gate, ctx context.Context) {
+			was := a.Runner
+			a.Runner = ends{no: errors.New("no bubblewrap")}
+			g.renderUnit(ctx, "first", unitCopy{t.TempDir()}, &renderTime{})
+			a.Runner, a.says = was, broken
+		}, 1, broken.Error()},
+	} {
+		t.Run(what, func(t *testing.T) {
+			a, ran := newAsked(), 0
+			a.Runner = ends{out: "{}", took: func() { ran++; a.at = a.at.Add(time.Minute) }}
+			a.during = func() { a.at = a.at.Add(time.Second) }
+			g := &Gate{Scratch: t.TempDir(), Timeout: time.Minute, Browser: a.Browser}
+			ctx, stop := context.WithTimeout(context.Background(), 10*time.Second) // a turn that isn't handed on would wait for itself
+			defer stop()
+			why, err := g.withBrowser(ctx, func(ctx context.Context) error {
+				c.first(t, a, g, ctx)
+				before, spent := a.looks, renderTime{}
+				_, why, err := g.renderUnit(ctx, "next", unitCopy{t.TempDir()}, &spent)
+				if (why == nil) != (c.why == "") || why != nil && why.Error() != c.why || a.looks-before != c.looks {
+					t.Errorf("%v, after %d looks", why, a.looks-before)
+				}
+				if want := btoi(c.why == ""); ran != want || spent.used != time.Duration(want)*time.Minute {
+					t.Errorf("%d renders, %s used", ran, spent.used)
+				}
+				return err
+			})
+			if why != nil || err != nil {
+				t.Error(why, err)
+			}
+		})
+	}
+	// Serve stops in the look that comes first.
+	ctx, stop := context.WithCancel(context.Background())
+	a := newAsked()
+	a.during = stop
+	if _, why, err := (&Gate{Scratch: t.TempDir(), Browser: a.Browser}).renderUnit(ctx, "u", unitCopy{t.TempDir()}, &renderTime{}); why != nil || err != context.Canceled {
+		t.Errorf("serve stops: %v %v", why, err)
+	}
+}
+
 // What a unit's render prints about Chrome's walls is the unit's to forge. Nothing
 // looks at the processes there, and lines that look like the watcher's are no answer.
 func TestNoWallsFromAUnit(t *testing.T) {
 	r := &says{t: t, answers: []string{said("done", nil) + chrome}}
-	g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return nil }}}
+	a := newAsked()
+	a.Runner = r
+	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
 	dir := t.TempDir()
 	writeUnit(t, dir, nil, "")
 	got, why, err := g.renderUnit(context.Background(), "u", unitCopy{dir}, &renderTime{})
@@ -468,6 +545,12 @@ func TestSweep(t *testing.T) {
 	for _, d := range []string{"unit-3/a/b", "unit-3/a", "unit-3"} { // as a program in the sandbox may leave one
 		os.Chmod(filepath.Join(g.Scratch, d), 0o000)
 	}
+	for i, to := range []string{"nowhere", "../x", outside} { // with a link in it, Go gives another error
+		ro := filepath.Join(g.Scratch, fmt.Sprintf("gate-ro%d", i), "ro")
+		os.MkdirAll(ro, 0o700)
+		os.Symlink(to, filepath.Join(ro, "link"))
+		os.Chmod(ro, 0o500)
+	}
 	mode, _ := os.Stat(outside)
 	os.Symlink(outside, filepath.Join(g.Scratch, "unit-link"))
 	os.WriteFile(filepath.Join(g.Scratch, "unit-file"), nil, 0o600)
@@ -488,6 +571,17 @@ func TestSweep(t *testing.T) {
 	if now, err := os.Stat(outside); err != nil || now.Mode() != mode.Mode() {
 		t.Errorf("a linked folder has another mode now: %v %v", now, err)
 	}
+	// What can't be removed is said in words that can be printed.
+	if os.Getuid() != 0 {
+		stays := filepath.Join(t.TempDir(), "gate")
+		os.MkdirAll(filepath.Join(stays, "gate-1"), 0o700)
+		os.Symlink("x", filepath.Join(stays, "gate-1", "link"))
+		os.Chmod(stays, 0o500)
+		if err := (&Gate{Scratch: stays}).Sweep(); err == nil || err.Error() != filepath.Join(stays, "gate-1")+" can't be removed: permission denied" {
+			t.Errorf("a folder that stays: %v", err)
+		}
+		os.Chmod(stays, 0o700)
+	}
 	// A linked Scratch is not swept.
 	os.Mkdir(filepath.Join(outside, "gate-1"), 0o700)
 	link := filepath.Join(t.TempDir(), "gate")
@@ -497,6 +591,25 @@ func TestSweep(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "gate-1")); err != nil {
 		t.Error(err)
+	}
+}
+
+// A step's own folder goes away after it, whatever naut or a program that it
+// started left there.
+func TestAStepLeavesNothing(t *testing.T) {
+	g := &Gate{Scratch: filepath.Join(t.TempDir(), "gate")}
+	g.Runner = specRunner{ends{}, func(sp sandbox.Spec) {
+		ro := filepath.Join(sp.ReadWrite[0].Src, "ro")
+		os.Mkdir(ro, 0o700)
+		os.Symlink("nowhere", filepath.Join(ro, "link"))
+		os.WriteFile(filepath.Join(ro, "file"), nil, 0o600)
+		os.Chmod(ro, 0o500)
+	}}
+	if _, bad, err := g.exec(context.Background(), "u", t.TempDir(), "check", "check"); bad != nil || err != nil {
+		t.Fatalf("%+v %v", bad, err)
+	}
+	if ents, err := os.ReadDir(g.Scratch); err != nil || len(ents) != 0 {
+		t.Errorf("left: %v %v", ents, err)
 	}
 }
 

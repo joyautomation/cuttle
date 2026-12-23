@@ -37,7 +37,7 @@ test('the review card on the front: what was asked, summary, flags, diff by kind
 
 test('screens nobody looked at: a notice at Approve, and no tick on that check', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-blind');
-	const notes = page.getByLabel('Decide').getByLabel('Screens not checked');
+	const notes = page.getByLabel('Decide').getByLabel('About the screens');
 	await expect(notes).toHaveCount(2);
 	await expect(notes.nth(0)).toContainText("booster The unit's own screens were NOT checked: the gate has no browser");
 	await expect(notes.nth(1)).toContainText(`doesn't open it. These were NOT checked either: "spare" (it belongs to another project`);
@@ -51,7 +51,7 @@ test('screens nobody looked at: a notice at Approve, and no tick on that check',
 	// a request whose screens were looked at has none of it
 	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
 	await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
-	await expect(page.getByLabel('Screens not checked')).toHaveCount(0);
+	await expect(page.getByLabel('About the screens')).toHaveCount(0);
 });
 
 test('screens that were opened: a line of its own, no word that they are right, and a page\'s words stay text', async ({ page }) => {
@@ -67,7 +67,9 @@ test('screens that were opened: a line of its own, no word that they are right, 
 	await expect(checks).toContainText('lift-station screens build: passed');
 	await expect(checks).not.toContainText('screens: passed');
 	await expect(checks).toContainText('<b>xxx');
-	await expect(page.getByLabel('Decide').getByLabel('Screens not checked')).toHaveCount(2);
+	const notes = page.getByLabel('Decide').getByLabel('About the screens');
+	await expect(notes).toHaveCount(3);
+	await expect(notes.nth(0)).toContainText('booster These screens asked for another address');
 	// nothing lies beside a phone's screen
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

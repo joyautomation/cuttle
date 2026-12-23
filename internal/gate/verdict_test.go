@@ -243,6 +243,7 @@ func TestVerdict(t *testing.T) {
 		{"out of time again", renderRun{end: endTime, repeat: true}, askOwn, "", nil, ""},
 		{"out of time again, and the own page opens", renderRun{end: endTime, repeat: true, asked: true, own: "done"}, renderFails, "", []string{"used up the time", "may have been busy", "tried twice", "own page did open"}, "NOT"},
 		{"out of time again, and no browser for the own page", renderRun{end: endTime, repeat: true, asked: true, own: "no-browser"}, renderPasses, "", []string{"NOT checked", "the last time it used up the time", `gave "no-browser"`}, ""},
+		{"out of time again, and no browser for the own page, in ownWord's words", renderRun{end: endTime, repeat: true, asked: true, own: `not done: naut says "no-browser" about the gate's own page`}, renderPasses, "", []string{"NOT checked", "the last time it used up the time", `gave "not done: naut says `}, ""},
 		{"no answer", renderRun{code: 137}, renderAgain, "", nil, ""},
 		{"no answer, only an empty line", renderRun{code: 2, out: " \n"}, renderAgain, "", nil, ""},
 		{"no answer and exit 0", renderRun{}, renderAgain, "", nil, ""},
@@ -260,6 +261,7 @@ func TestVerdict(t *testing.T) {
 		{"no browser", renderRun{asked: true, own: "done", out: said("no-browser", nil)}, renderAgain, "", nil, ""},
 		{"no browser again", renderRun{asked: true, own: "done", repeat: true, out: said("no-browser", nil)}, renderFails, "", []string{"but not on the gate's own page", "tried twice"}, "NOT"},
 		{"no browser there either", renderRun{asked: true, own: "no-browser", out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: no browser opened them, and none opens the gate's own page either, which gave \"no-browser\"."}, "were NOT checked either"},
+		{"no browser there either, in ownWord's words", renderRun{asked: true, own: `not done: naut says "no-browser" about the gate's own page`, out: said("no-browser", nil)}, renderPasses, "", []string{"The unit's own screens were NOT checked: no browser opened them, and none opens the gate's own page either, which gave \"not done: naut says \\\"no-browser\\\" about the gate's own page\"."}, "were NOT checked either"},
 		{"nor there, and a nested project", renderRun{asked: true, own: "no-browser", before: []skipped{nested}, out: said("no-browser", []skipped{nested})}, renderPasses, "", []string{`not in the unit. These were NOT checked either: "sub" (`}, ""},
 		{"no browser, and one that the check had left out is gone", renderRun{asked: true, own: "no-browser", before: []skipped{nested}, out: said("no-browser", nil)}, renderFails, "", []string{`"sub"`, "doesn't say so"}, "NOT"},
 		{"the own page wasn't asked", renderRun{out: said("no-browser", nil)}, askOwn, "", nil, ""},
@@ -329,7 +331,7 @@ func TestVerdict(t *testing.T) {
 // own page was asked there is no pass, and after that only one with a notice.
 func TestVerdictWithoutAnAnswer(t *testing.T) {
 	for _, end := range []renderEnd{endMemory, endTime, endAnswer} {
-		for _, own := range []string{"", "done", "incomplete", "no-browser", "failed", "off", "x"} {
+		for _, own := range []string{"", "done", "not done: naut gave no answer", "incomplete", "no-browser", "failed", "off", "x"} {
 			for i := range 4 {
 				r := renderRun{end: end, code: 1, own: own, repeat: i&1 != 0, asked: i&2 != 0}
 				want := renderPasses
@@ -588,6 +590,18 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 			"a.mimic.json": drawing, "b.mimic.json": drawing, "Asks.svelte": "<script>fetch('http://127.0.0.1:9/x').catch(() => {})</script>\n<p>x</p>\n"})
 		v := judge(t, dir)
 		if v.is != renderPasses || v.opened != allOpened || len(v.diags) == 0 || v.diags[0].ID != ruleOff || !strings.Contains(v.diags[0].Message, `: "/"; "/b"; "/components".`) {
+			t.Errorf("%+v", v)
+		}
+	})
+	// naut reads a number as the folder's name: the app is the unit's own all the same,
+	// and a file that says that it is the page doesn't pass for it.
+	t.Run("a number for the folder", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(root, "number")
+		writeUnit(t, dir, map[string]string{"main.st": units["none"]["main.st"], "nautilus.yaml": realManifest + "server: { hmi: 123 }\n",
+			"123/src/routes/+page.svelte": "<h1>x</h1>\n", "123/src/routes/x.html/+page.svelte": "<script>throw new Error('boom')</script>\n<h1>x</h1>\n",
+			"123/static/x.html": "<h1>all fine</h1><script>globalThis.__nautRouter = { entered: location.pathname, status: 200 }</script>\n"})
+		if v := judge(t, dir); v.is != renderFails || !strings.Contains(text(v), `"/x.html"`) {
 			t.Errorf("%+v", v)
 		}
 	})

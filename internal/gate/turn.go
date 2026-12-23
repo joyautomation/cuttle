@@ -168,9 +168,11 @@ func (g *Gate) ownWord(ctx context.Context) (string, error) {
 
 // renderUnit opens the screens of the unit in the copy and says how that ended.
 // why is a fault of the machine: there is nothing to judge. The browser is looked
-// at again after one, or every unit after this one would meet it too.
+// at again after one, or every unit after this one would meet it too. Whoever has
+// the browser for several units is asked before each: what became known since, by
+// ownWord too, counts for the next one.
 func (g *Gate) renderUnit(ctx context.Context, unit string, c unitCopy, t *renderTime) (r renderRun, why, err error) {
-	if g.Browser == nil || c.dir == "" {
+	if g.Browser == nil || g.Browser.MayRender == nil || g.Browser.Look == nil || c.dir == "" {
 		return r, errors.New("gate: a render without a browser or a copy"), nil
 	}
 	ctx, release, err := g.Browser.turn(ctx)
@@ -178,6 +180,13 @@ func (g *Gate) renderUnit(ctx context.Context, unit string, c unitCopy, t *rende
 		return r, nil, err
 	}
 	defer release()
+	why = g.Browser.ready(ctx)
+	if ctx.Err() != nil {
+		return r, nil, ctx.Err()
+	}
+	if why != nil {
+		return r, why, nil
+	}
 	from := g.Browser.now()
 	o, bad, err := g.render(ctx, unit, c.dir, nil)
 	t.used += max(0, g.Browser.now().Sub(from))

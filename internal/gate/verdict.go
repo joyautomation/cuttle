@@ -558,29 +558,30 @@ var pagesMark = regexp.MustCompile(`: ([0-9]+) pages? \(`)
 // in that line too, so it counts only when just one thing in all of the output
 // looks like the number.
 func pagesBuilt(out string) (n int, ok bool) {
-	n, _, ok = builtLine(out)
+	_, n, _, ok = builtLine(out)
 	return n, ok
 }
 
 // builtPages are the names in that line. Only for naut's own app, where naut
 // makes them all, without a space or a bracket.
 func builtPages(out string) ([]string, bool) {
-	n, rest, ok := builtLine(out)
+	_, n, rest, ok := builtLine(out)
 	names, _, end := strings.Cut(rest, "), ")
 	pages := strings.Split(names, " ")
 	return pages, ok && end && len(pages) == n && !slices.Contains(pages, "")
 }
 
-// builtLine gives the number of pages and what comes after the bracket.
-func builtLine(out string) (n int, rest string, ok bool) {
+// builtLine gives what the pages were built from, their number and what comes after
+// the bracket.
+func builtLine(out string) (src string, n int, rest string, ok bool) {
 	m := pagesMark.FindAllStringSubmatchIndex(out, 2)
 	if len(m) != 1 {
-		return 0, "", false
+		return "", 0, "", false
 	}
-	line := out[strings.LastIndex(out[:m[0][0]], "\n")+1:]
-	if !strings.HasPrefix(line, "built ") {
-		return 0, "", false
+	src, ok = strings.CutPrefix(out[strings.LastIndex(out[:m[0][0]], "\n")+1:m[0][0]], "built ")
+	if !ok {
+		return "", 0, "", false
 	}
 	n, err := strconv.Atoi(out[m[0][2]:m[0][3]])
-	return n, out[m[0][1]:], err == nil && n > 0 && n <= maxPages
+	return src, n, out[m[0][1]:], err == nil && n > 0 && n <= maxPages
 }
