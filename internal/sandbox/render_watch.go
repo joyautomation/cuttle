@@ -63,7 +63,9 @@ const (
 	gpuKind = "gpu-process"
 )
 
-// briefly ends the line of a process that was seen for less than briefTime.
+// briefly ends the line of a process that was gone less than briefTime after it was
+// first seen: at the first look without it, so a slow watcher never makes a life
+// shorter than it was.
 const (
 	briefly   = " briefly"
 	briefTime = 200 * time.Millisecond
@@ -146,7 +148,8 @@ func ReadWalls(out string) (said string, err error) {
 func watchRender(argv []string, onPage func()) int {
 	self, _ := procOf("/proc", "self")
 	type seen struct {
-		first, last time.Time
+		first, gone time.Time // gone: the first look without it, zero while it is there
+		look        int       // the last one that saw it
 		procInfo
 	}
 	const settled = 500 * time.Millisecond
@@ -159,7 +162,7 @@ func watchRender(argv []string, onPage func()) int {
 	}
 	done := make(chan struct{})
 	go func() { c.Wait(); close(done) }()
-	for {
+	for look := 1; ; look++ {
 		ents, _ := os.ReadDir("/proc")
 		for _, e := range ents {
 			if _, err := strconv.Atoi(e.Name()); err != nil {
@@ -174,10 +177,15 @@ func watchRender(argv []string, onPage func()) int {
 				s = &seen{first: time.Now()}
 				procs[e.Name()] = s
 			}
-			s.procInfo, s.last = p, time.Now()
+			s.procInfo, s.look, s.gone = p, look, time.Time{}
 			if p.kind == "renderer" && onPage != nil && time.Since(s.first) > settled {
 				onPage()
 				onPage = nil
+			}
+		}
+		for _, s := range procs {
+			if s.look != look && s.gone.IsZero() {
+				s.gone = time.Now()
 			}
 		}
 		select {
@@ -188,7 +196,7 @@ func watchRender(argv []string, onPage func()) int {
 					continue
 				}
 				l := p.line(self)
-				if p.last.Sub(p.first) < briefTime { // so it ended long before the run did
+				if !p.gone.IsZero() && p.gone.Sub(p.first) < briefTime {
 					l += briefly
 				}
 				lines = append(lines, l)

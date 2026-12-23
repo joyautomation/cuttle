@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"os"
@@ -177,5 +178,41 @@ func TestRealNautLayoutNoWebGLWithChrome(t *testing.T) {
 	res, v := renderReal(t)(t, "u", files)
 	if *res.Render != "done" || v.is != renderPasses || v.opened != "" || !strings.Contains(text(v), `doesn't have: "/" (1 other finding`) {
 		t.Errorf("naut says %q, and the verdict is %+v", *res.Render, v)
+	}
+}
+
+// Two ways in which no page of a unit runs, whatever is in it: a page at the name
+// that naut's build gives an imported picture, which its content alone decides, and
+// an app.html of the unit's own that doesn't start the app.
+func TestRealNautNeverStartedWithChrome(t *testing.T) {
+	const picture = "/_app/logo-OXKLHAZT.png"
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItiNKMZ1Qi+hcEKLNXzWgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELgui/wEPZWzwqQAAAABJRU5ErkJggg==") // 64 x 64, one color
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := renderReal(t)
+	for what, c := range map[string]struct {
+		files map[string]string
+		pages []string
+	}{
+		"picture": {map[string]string{
+			"hmi/src/logo.png":            string(png),
+			"hmi/src/routes/+page.svelte": "<script>import logo from '../logo.png'</script>\n<img src={logo} alt='x'><h1>x</h1>\n"}, []string{picture}},
+		"app.html": {map[string]string{"hmi/src/app.html": "<!doctype html><html><body><h1>static</h1></body></html>\n"}, []string{"/a", "/b"}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			files := maps.Clone(realUnits()["page"])
+			maps.Copy(files, c.files)
+			res, v := render(t, what, files, c.pages...)
+			if *res.Render != "failed" || v.is != renderFails {
+				t.Errorf("naut says %q, and the verdict is %d", *res.Render, v.is)
+			}
+			for _, p := range c.pages {
+				if !strings.Contains(text(v), "screen "+p+" (desktop and phone): its address "+p+" does not open the screens") {
+					t.Errorf("%s isn't told", p)
+				}
+			}
+		})
 	}
 }
