@@ -80,7 +80,8 @@ func (h *Runner) logf(format string, args ...any) {
 // tellRefused logs calls without a good token: at most one line a minute,
 // with how many there were. The token is never in it. Behind a proxy the
 // peer is the proxy, so the address is the one the proxy says, if that is
-// one.
+// one: the last of the last line, since a proxy adds after what the caller
+// sent, in the same line or in one of its own.
 func (h *Runner) tellRefused(r *http.Request) {
 	now := time.Now()
 	if h.nowTests != nil {
@@ -98,7 +99,7 @@ func (h *Runner) tellRefused(r *http.Request) {
 		return
 	}
 	from := "from " + clientIP(r)
-	fwd := r.Header.Get("X-Forwarded-For")
+	fwd := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
 	if ip := net.ParseIP(strings.TrimSpace(fwd[strings.LastIndex(fwd, ",")+1:])); ip != nil {
 		from += " (the proxy says for " + ip.String() + ")"
 	}

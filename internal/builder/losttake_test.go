@@ -407,6 +407,98 @@ func TestHangingUpIsLimited(t *testing.T) {
 	}
 }
 
+// hookStore runs list or update once, just before the store's own.
+type hookStore struct {
+	store.Store
+	mu           sync.Mutex
+	list, update func()
+}
+
+func (h *hookStore) once(f *func()) {
+	h.mu.Lock()
+	g := *f
+	*f = nil
+	h.mu.Unlock()
+	if g != nil {
+		g()
+	}
+}
+
+func (h *hookStore) List() ([]store.Request, error) {
+	h.once(&h.list)
+	return h.Store.List()
+}
+
+func (h *hookStore) Update(id string, f func(*store.Request) error) (store.Request, error) {
+	h.once(&h.update)
+	return h.Store.Update(id, f)
+}
+
+// Two takes of one process at once: each finds no older poll as it comes in,
+// and still only one of them ends up waiting.
+func TestTwoTakesAtOnceLeaveOnePoll(t *testing.T) {
+	e := setup(t, editLift)
+	entered, let := make(chan struct{}), make(chan struct{})
+	e.b.Store = &hookStore{Store: e.st, list: func() { close(entered); <-let }}
+	wait := 50
+	first := make(chan takeRes, 1)
+	go func() {
+		l, err := e.b.Take(e.ctx, e.run.c, runnerapi.TakeBody{WaitS: &wait, Process: e.run.process, Runner: e.run.info()})
+		first <- takeRes{l, err}
+	}()
+	<-entered // past its look for older polls, not waiting yet
+	second := e.poll(e.ctx, e.run.process, 50, 1)
+	close(let)
+	if r := soon(t, "the poll that was waiting", second); r.l != nil || r.err != nil {
+		t.Fatalf("it got %+v %v", r.l, r.err)
+	}
+	e.waiting(1)
+	id := e.create("x", "lift")
+	if _, err := e.b.Step(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := soon(t, "the poll left", first); r.l == nil || r.l.Request != id {
+		t.Fatalf("it got %+v %v", r.l, r.err)
+	}
+}
+
+// A lease that comes for a poll whose process has taken again is undone, and
+// the poll's answer carries none.
+func TestRetiredPollGetsNoLease(t *testing.T) {
+	e := setup(t, editLift)
+	id, l := e.lease()
+	got, err := e.b.give(e.ctx, &waiter{c: e.run.c, retired: true}, l)
+	if got != nil || err != nil {
+		t.Fatalf("the answer: %+v %v", got, err)
+	}
+	if r := e.want(id, store.Queued); r.Lease != nil || r.UndoneTakes != 1 {
+		t.Errorf("lease %+v undone %d", r.Lease, r.UndoneTakes)
+	}
+	e.deadLease(id, l)
+}
+
+// The lease ends after the context call found it live and before it notes the
+// fetch: the caller gets no files.
+func TestContextOfALeaseThatJustEnded(t *testing.T) {
+	e := setup(t, editLift)
+	id, l := e.lease()
+	e.b.Store = &hookStore{Store: e.st, update: func() {
+		if err := e.b.endLease(id, l.Lease, runnerapi.ReasonReleased, nil); err != nil {
+			t.Error(err)
+		}
+	}}
+	cf, err := e.b.Context(e.ctx, e.run.c, l.Lease, l.Round)
+	if err == nil {
+		cf.Close()
+	}
+	if codeOf(err) != runnerapi.CodeLeaseLost {
+		t.Fatalf("got %v, want lease_lost", err)
+	}
+	if r := e.want(id, store.Queued); r.Lease != nil {
+		t.Errorf("lease %+v", r.Lease)
+	}
+}
+
 // Two programs on one token, or a restart: one line a minute at most, and
 // /instance says so for ten.
 func TestTwoProgramsTold(t *testing.T) {

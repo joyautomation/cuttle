@@ -35,8 +35,14 @@ func TestRunnerOnly(t *testing.T) {
 			t.Errorf("%s: %d, reached %q", p, st, hit)
 		}
 	}
-	for _, host := range []string{"evil.example:8080", "127.0.0.1", "localhost:8080", "127.0.0.1:8081", "", ":443"} {
+	for _, host := range []string{"evil.example:8080", "127.0.0.1", "localhost", "localhost:8081", "localhost.evil.example:8080", "127.0.0.2:8080", "127.0.0.1:8081", "", ":443"} {
 		if st := do("/_cuttle/runner/v1/take", host, nil); st != 421 || hit != "" {
+			t.Errorf("Host %s: %d", host, st)
+		}
+	}
+	// A runner on this machine may say localhost, and the listener's proxy says that it is one.
+	for _, host := range []string{"localhost:8080", "LocalHost:8080"} {
+		if st := do("/_cuttle/runner/v1/take", host, map[string]string{"X-Forwarded-For": "10.0.0.7"}); st != 204 || hit == "" {
 			t.Errorf("Host %s: %d", host, st)
 		}
 	}
@@ -75,7 +81,8 @@ func TestRunnerOnlyOrigin(t *testing.T) {
 		{"https://cuttle.example:8443", "cuttle.example:443", false},
 		{"https://cuttle.example:8443", "cuttle.example:8443.evil.example", false},
 		{"https://cuttle.example:8443", "evil.example:8443", false},
-		{"https://cuttle.example:8443", "localhost:8080", false},
+		{"https://cuttle.example:8443", "localhost:8080", true},
+		{"https://cuttle.example:8443", "localhost:8443", false},
 		{"https://cuttle.example:8443", "", false},
 		{"https://cuttle.example", "cuttle.example", true},
 		{"https://cuttle.example", "cuttle.example:443", true},
@@ -111,6 +118,15 @@ func TestRunnerLocal(t *testing.T) {
 			t.Errorf("Host %q: %d, reached %v, %q", host, st, reached, why)
 		}
 	}
+	// A loopback name a proxy passed on is not from this machine.
+	for _, k := range []string{"X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "Via"} {
+		for _, v := range []string{"10.0.0.7", ""} {
+			st, reached, why := hostCall(t, RunnerLocal, "localhost:8080", map[string]string{k: v})
+			if reached || st != 421 || !strings.Contains(why, "--runner-addr") {
+				t.Errorf("%s %q: %d, reached %v, %q", k, v, st, reached, why)
+			}
+		}
+	}
 	st, _, why := hostCall(t, func(http.Handler) http.Handler { return RunnerElsewhere() }, "127.0.0.1:8080", nil)
 	if st != 404 || !strings.Contains(why, "--runner-addr") {
 		t.Errorf("the closed front: %d %q", st, why)
@@ -126,11 +142,11 @@ func TestRefusedTokensTold(t *testing.T) {
 		Lookup:   func(string) (runnerapi.Caller, error) { return runnerapi.Caller{}, fmt.Errorf("unknown") },
 		nowTests: func() time.Time { return now }}
 	hh := h.Handler()
-	call := func(auth, fwd string) {
+	call := func(auth string, fwd ...string) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, runnerapi.TakePath(), strings.NewReader(takeBody()))
 		r.Header.Set("Authorization", auth)
-		r.Header.Set("X-Forwarded-For", fwd)
+		r.Header["X-Forwarded-For"] = fwd
 		w := httptest.NewRecorder()
 		if hh.ServeHTTP(w, r); w.Code != 401 {
 			t.Fatalf("%d", w.Code)
@@ -152,6 +168,12 @@ func TestRefusedTokensTold(t *testing.T) {
 	call("Bearer "+testBearer, "203.0.113.9, 10.0.0.7")
 	if len(lines) != 2 || !strings.Contains(lines[1], ": 7 calls") || !strings.Contains(lines[1], "10.0.0.7") || strings.Contains(lines[1], "203.0.113.9") {
 		t.Fatalf("after it: %q", lines)
+	}
+	// A proxy that adds a line of its own leaves the caller's in front.
+	now = now.Add(time.Minute)
+	call("Bearer "+testBearer, "203.0.113.9", "10.0.0.8")
+	if len(lines) != 3 || !strings.Contains(lines[2], "10.0.0.8") || strings.Contains(lines[2], "203.0.113.9") {
+		t.Fatalf("two lines: %q", lines)
 	}
 	if all := strings.Join(lines, ""); strings.Contains(all, "cuttle_rt_") || strings.Contains(all, "nope") {
 		t.Errorf("a token in the log: %q", all)
