@@ -357,9 +357,13 @@ type RunnerStatus struct {
 	Polling bool `json:"polling"`
 	// Blocked is Cuttle's reason for not leasing to it: a version
 	// mismatch, or its day's budget used up.
-	Blocked string            `json:"blocked,omitempty"`
-	Lease   *RunnerLease      `json:"lease,omitempty"`
-	Budget  *runnerapi.Budget `json:"budget,omitempty"` // API-key mode: its day
+	Blocked string `json:"blocked,omitempty"`
+	// TwoPrograms: in the last 10 minutes another process took with this
+	// token while the one before it was still heard. Its runner restarted,
+	// or two programs hold the token.
+	TwoPrograms bool              `json:"two_programs,omitempty"`
+	Lease       *RunnerLease      `json:"lease,omitempty"`
+	Budget      *runnerapi.Budget `json:"budget,omitempty"` // API-key mode: its day
 }
 
 // RunnerLease is the request and round a runner holds now.

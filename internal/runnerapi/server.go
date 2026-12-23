@@ -32,7 +32,7 @@ type UploadBody struct {
 	R    io.Reader
 	Gzip bool // Content-Encoding: gzip
 	// SetDeadline bounds the body's reads: it must finish by the lease's
-	// deadline. Nil when the connection can't take one.
+	// deadline, and never go silent for UploadIdle. Nil when the connection can't take one.
 	SetDeadline func(time.Time) error
 }
 
