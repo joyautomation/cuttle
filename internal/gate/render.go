@@ -33,6 +33,13 @@ type skipped struct {
 	Reason string `json:"reason"`
 }
 
+// silenced is a rule of naut's that the unit switches off (check: disable: in
+// nautilus.yaml), and a screen that it would have spoken of.
+type silenced struct {
+	ID   string `json:"id"`
+	Page string `json:"page"`
+}
+
 // skipWords are the reasons that pass, in plain words. "budget" (the time ran
 // out) is not here: that screen could have been opened. "prebuilt" is a rule of
 // its own (hidesSource).
@@ -41,9 +48,10 @@ var skipWords = map[string]string{
 	"nested-project":  "it belongs to another project inside this unit, which naut doesn't open",
 }
 
-// NeedsNaut is the oldest naut that says whether it looked at the screens, and
-// tells when a page's address opened something else.
-const NeedsNaut = "one built from Nautilus 497d8a78a or newer"
+// NeedsNaut is the oldest naut that says whether it looked at the screens, tells
+// when a page's address opened something else, also something of its own server's,
+// and names the rules that a unit has switched off.
+const NeedsNaut = "one built from Nautilus 33aedb696 or newer"
 
 // notRendered is the ID of naut's line that it didn't open the screens of the
 // unit itself, whatever "render" says.

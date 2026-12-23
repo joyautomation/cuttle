@@ -3,4 +3,4 @@
 # Change it only with a review: the build is the one code of Nautilus that runs
 # in a person's browser next to the review card.
 repo=https://github.com/joyautomation/nautilus.git
-commit=497d8a78a64f59ee9afb5691a8e9dd875d7c18fa
+commit=33aedb6968bd688ea650f16fc02983529a2a5d71
