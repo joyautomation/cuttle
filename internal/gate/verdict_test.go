@@ -579,6 +579,18 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 			t.Errorf("%+v", v)
 		}
 	})
+	// Such a unit that asks for another address, and has switched naut's word on it off.
+	t.Run("naut's own app, silenced", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(root, "drawn-silenced")
+		drawing := `{"canvas":{"width":400,"height":300},"equipment":[{"id":"A","component":"Asks","x":10,"y":10,"width":200,"height":100}]}`
+		writeUnit(t, dir, map[string]string{"main.st": units["none"]["main.st"], "nautilus.yaml": realManifest + "check: { disable: [hmi/render-blocked] }\n",
+			"a.mimic.json": drawing, "b.mimic.json": drawing, "Asks.svelte": "<script>fetch('http://127.0.0.1:9/x').catch(() => {})</script>\n<p>x</p>\n"})
+		v := judge(t, dir)
+		if v.is != renderPasses || v.opened != allOpened || len(v.diags) == 0 || v.diags[0].ID != ruleOff || !strings.Contains(v.diags[0].Message, `: "/"; "/b"; "/components".`) {
+			t.Errorf("%+v", v)
+		}
+	})
 	for _, name := range []string{"as it is", "with an error"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
