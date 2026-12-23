@@ -71,7 +71,7 @@ func (e *wayEnv) back(rv string, was store.Request) {
 	e.t.Helper()
 	r := e.want(e.h, store.Approved)
 	if r.Remote == nil || r.Remote.Phase != store.RemoteFailed || r.Remote.Staged != "" || r.Remote.Onto != "" ||
-		r.Remote.Detail != "its wait for CI was ended for the revert "+rv+", which admin approved; its CI starts again after that one" {
+		r.Remote.Detail != "its wait for CI was ended for the revert "+rv+", which "+e.get(rv).Decision.By+" approved" {
 		e.t.Errorf("h: %+v", r.Remote)
 	}
 	if err := stillApproved(r, was); err != nil || len(r.Rounds) != len(was.Rounds) || len(r.Flags) != len(was.Flags) {
@@ -83,6 +83,15 @@ func (e *wayEnv) back(rv string, was store.Request) {
 	if _, due := e.b.ciDue[e.h]; due {
 		e.t.Error("its CI is still due")
 	}
+}
+
+// approveBy is approve by another person than admin.
+func (e *wayEnv) approveBy(id, who string) {
+	e.t.Helper()
+	r := e.get(id)
+	l := r.Latest()
+	_, err := e.st.Transition(id, store.Approved, store.Approval(who, time.Now(), l.N, l.Commit, l.Tree))
+	e.ok(err)
 }
 
 // lands steps id, green, from wherever its approval is until it is on the plant.
@@ -135,7 +144,7 @@ func TestARevertGoesPastCI(t *testing.T) {
 			e.staged = was.Remote.Staged
 			e.sink.events = nil
 
-			e.ok(e.approve(rv))
+			e.approveBy(rv, "bea")
 			if s := e.says(rv); s != "ending the wait for CI of "+e.h+"; this goes first" {
 				t.Errorf("the revert's card before the step: %q", s)
 			}
@@ -147,13 +156,13 @@ func TestARevertGoesPastCI(t *testing.T) {
 			if e.fr.count("ci") != reads || e.fr.branches[e.h] != "" || !slices.Contains(e.ws.drops, e.h) {
 				t.Errorf("left: %v %v", e.fr.branches, e.ws.drops)
 			}
-			if len(e.sink.events) != 1 || e.sink.events[0].Text != "The wait for CI was ended: the revert "+rv+", which admin approved, goes first. CI starts again after it." {
+			if len(e.sink.events) != 1 || e.sink.events[0].Text != "The wait for CI was ended: the revert "+rv+", which bea approved, goes first. CI starts again after it." {
 				t.Errorf("the activity: %+v", e.sink.events)
 			}
 			goesFirst := func(when string) {
 				t.Helper()
 				e.back(rv, was)
-				if s := e.says(e.h); s != "waiting for the revert "+rv+", which goes first" {
+				if s := e.says(e.h); s != "waiting for the revert "+rv+", which goes first; its CI starts again after it" {
 					t.Errorf("%s, h's card: %q", when, s)
 				}
 				if s := e.says(rv); s != "" {
@@ -505,17 +514,27 @@ func TestTwoRevertsGoPastCI(t *testing.T) {
 	e.ok(e.approve(r2))
 	e.ok(e.approve(r1))
 	e.one()
-	e.back(r2, was)
+	// What happened stays on the card; what it waits for is the revert that is next.
+	card := func(next string) {
+		t.Helper()
+		e.back(r2, was)
+		if s := e.says(e.h); s != "waiting for the revert "+next+", which goes first; its CI starts again after it" {
+			t.Errorf("h's card: %q", s)
+		}
+	}
+	card(r2)
 	e.one()
 	e.quiet("the first one waits for CI")
+	card(r2)
 	if a, b := e.get(r2).Remote, e.get(r1).Remote; a.Phase != store.RemoteWaiting || b == nil || b.Detail != "waits for "+r2+" to reach the remote" {
 		t.Errorf("first %+v, second %+v", a, b)
 	}
 	e.fr.ci = green
 	e.lands(r2)
 	e.want(r1, store.Approved)
-	if s := e.says(e.h); s != "waiting for the revert "+r1+", which goes first" {
-		t.Errorf("h's card: %q", s)
+	card(r1)
+	if s := e.says(r1); s != "" {
+		t.Errorf("the second revert is next, and its card says %q", s)
 	}
 	e.lands(r1)
 	if e.want(e.h, store.Approved); e.get(e.h).Remote.Staged != "" {
@@ -523,6 +542,80 @@ func TestTwoRevertsGoPastCI(t *testing.T) {
 	}
 	e.lands(e.h)
 	e.neverLanded()
+}
+
+// Put back, then back in review and approved again while another request holds main: the
+// card says which one it waits for, not what happened to the approval before.
+func TestAPutBackIsNotSaidOfTheNextApproval(t *testing.T) {
+	e := waySetup(t)
+	y := e.inReview(map[string]string{"units/overview/hmi/src/y.svelte": "y"})
+	rv := e.reviewed()
+	e.out(store.RemoteWaiting)
+	e.ok(e.approve(rv))
+	e.one()
+	e.fr.ci = green
+	e.lands(rv)
+	e.g.held.Store(e.h, func(context.Context) ([]store.GateStep, error) {
+		return []store.GateStep{{Unit: "lift", Step: store.StepTest, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}}, nil
+	})
+	for i := 0; e.get(e.h).State != store.Review; i++ {
+		if i > 9 {
+			t.Fatalf("h isn't sent back: %+v", e.get(e.h))
+		}
+		e.ck.add(11 * time.Second)
+		e.b.Step(e.ctx)
+	}
+	e.g.held.Delete(e.h)
+	e.fr.ci = nil
+
+	// Its next round, on main as it is now.
+	head, err := e.ws.Head(e.ctx)
+	e.ok(err)
+	files := clone(e.ws.commits[head].files)
+	files["units/overview/hmi/src/h2.svelte"] = "h2"
+	e.ws.mu.Lock()
+	c := e.ws.put(head, files, "round", nil)
+	e.ws.mu.Unlock()
+	now := time.Now()
+	_, err = e.st.Transition(e.h, store.Queued, store.From(store.Review, func(x *store.Request) error {
+		x.NextRound = store.RoundComment
+		return nil
+	}))
+	e.ok(err)
+	_, err = e.st.Transition(e.h, store.Working, func(x *store.Request) error {
+		x.Base = head
+		x.Rounds = append(x.Rounds, store.Round{N: len(x.Rounds) + 1, Kind: store.RoundComment, Agent: "fake", StartedAt: now, EndedAt: &now})
+		return nil
+	})
+	e.ok(err)
+	_, err = e.st.Transition(e.h, store.Gating, func(x *store.Request) error {
+		x.Latest().Commit, x.Latest().Tree = c, treeOf(files)
+		x.Flags = nil
+		return nil
+	})
+	e.ok(err)
+	for i := 0; e.get(e.h).State != store.Review; i++ {
+		if i > 9 {
+			t.Fatalf("h isn't in review again: %+v", e.get(e.h))
+		}
+		e.one()
+	}
+
+	e.ok(e.approve(y))
+	for i := 0; e.get(y).Remote == nil || e.get(y).Remote.Phase != store.RemoteWaiting; i++ {
+		if i > 9 {
+			t.Fatalf("y isn't out: %+v", e.get(y))
+		}
+		e.one()
+	}
+	e.ok(e.approve(e.h))
+	e.quiet("the card of h says what it waits for")
+	if r := e.want(e.h, store.Approved); r.Remote == nil || r.Remote.Detail != "waits for "+y+" to reach the remote" {
+		t.Errorf("h's card: %+v", r.Remote)
+	}
+	if s := e.says(e.h); s != "" {
+		t.Errorf("and beside it: %q", s)
+	}
 }
 
 // The revert doesn't land after all: h goes on by itself, before one approved later.
@@ -550,7 +643,7 @@ func TestARevertThatWentPastDoesNotLand(t *testing.T) {
 			was := e.get(e.h)
 			e.g.held.Store(rv, func(context.Context) ([]store.GateStep, error) {
 				e.back(rv, was)
-				if s := e.says(e.h); s != "waiting for the revert "+rv+", which goes first" {
+				if s := e.says(e.h); s != "waiting for the revert "+rv+", which goes first; its CI starts again after it" {
 					t.Errorf("h's card: %q", s)
 				}
 				end(e, rv)

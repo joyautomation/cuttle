@@ -444,7 +444,11 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 		case r.State == store.Gating:
 			return say(api.WaitRevert, "its checks wait for the revert "+f.ID+", which goes first"+push)
 		}
-		return say(api.WaitRevert, "waiting for the revert "+f.ID+", which goes first"+push)
+		again := ""
+		if wasPutBack(r) {
+			again = "; its CI starts again after it"
+		}
+		return say(api.WaitRevert, "waiting for the revert "+f.ID+", which goes first"+again+push)
 	}
 	switch {
 	case front != "":

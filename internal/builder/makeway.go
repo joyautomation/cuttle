@@ -30,7 +30,8 @@ func (b *Builder) goesPast(all []store.Request) (revert, front *store.Request) {
 	return nil, nil
 }
 
-// putBackNote begins what the card of a request that was put back says of it.
+// putBackNote begins what the card of a request that was put back says of it: what
+// happened. What it waits for now is the turn line's (waitingTurn).
 const putBackNote = "its wait for CI was ended for the revert "
 
 // dropTime is how long the revert waits for the remote to delete the other's branch.
@@ -64,7 +65,7 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 			return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
 		}
 		x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID),
-			Detail: putBackNote + rv.ID + ", which " + whoSent(*rv) + "; its CI starts again after that one"}
+			Detail: putBackNote + rv.ID + ", which " + whoSent(*rv)}
 		return nil
 	})
 	var wrong *store.WrongStateError
