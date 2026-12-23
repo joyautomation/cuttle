@@ -546,8 +546,9 @@ func stuck(d diag) bool {
 }
 
 // gotNoWebGL says whether a finding is that of a page that asked for 3D and got no
-// WebGL. That says nothing about the unit: the gate's browser has none. naut's ID
-// alone decides, never the text, which a page can write.
+// WebGL. That says nothing about the unit: the gate's browser has none. naut
+// decides, by its ID. A page can bring that ID about without asking for 3D: with
+// the text of an error it throws, or with the attribute data-nx-no-webgl.
 func gotNoWebGL(d diag) (route string, ok bool) {
 	route, _, _, ok = screenText(d)
 	return route, ok && d.ID == renderNoGL

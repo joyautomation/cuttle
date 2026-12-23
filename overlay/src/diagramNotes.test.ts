@@ -101,8 +101,8 @@ describe('the line naming what the diagram marks', () => {
 	});
 	it('LD: a rung goes by the name that the picture has, not by its key', () => {
 		const m = c['ld rung edited'].head, r = m.rungs[0];
-		const head = { ...m, rungs: [...m.rungs, { ...r, key: '#7', name: 'rung40' }, { ...r, key: 'Fb/a', name: 'a', pou: 'Fb' }] };
-		expect(line('ld', m, head)).toBe('Marked in the diagram: rung40 (added), rung Fb/a (added)');
+		const head = { ...m, rungs: [...m.rungs, { ...r, key: '#7', name: 'rung40' }, { ...r, key: 'Fb/a', name: 'a', pou: 'Fb' }, { ...r, key: 'Fb/#7', name: 'rung40', pou: 'Fb' }] };
+		expect(line('ld', m, head)).toBe('Marked in the diagram: rung40 (added), rung Fb/a (added), rung Fb/rung40 (added)');
 	});
 	it("LD: a rung that only moved to another line is not marked, also with an edge contact, which carries the rung's name", () => {
 		const m = c['ld rung edited'].head;

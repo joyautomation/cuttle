@@ -64,7 +64,7 @@ func (g *Gate) render(ctx context.Context, unit, dir string, wrap func(...string
 // that a page hides from the browser, or calls a page broken that got no WebGL. One
 // that tells a hidden error also fails a page with a file at its address: both came
 // with the same commit.
-var ErrOldNaut = errors.New("this naut is too old: it can call a screen fine that it never opened")
+var ErrOldNaut = errors.New("this naut is too old: it would judge screens wrongly")
 
 // CheckBrowser opens the gate's own two pages in the browser and looks at
 // Chrome's processes meanwhile: nil when one was opened without an error, the
