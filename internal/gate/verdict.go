@@ -49,8 +49,9 @@ type renderRun struct {
 	own   string
 	// before are the screens that the check without a browser left out.
 	before []skipped
-	// pages are all pages of the unit's own app, from ownPages.
-	pages []string
+	// pages are all pages of the unit's own app, and hidden those that no browser
+	// opens, whatever naut says of them: both from ownPages.
+	pages, hidden []string
 	// changed are the pages that the request changes.
 	changed map[string]bool
 }
@@ -96,6 +97,25 @@ const (
 
 // judge decides. It reads nothing but r.
 func (r renderRun) judge() verdict {
+	v := r.answer()
+	if len(r.hidden) == 0 || v.is != renderPasses && v.is != renderFails {
+		return v
+	}
+	var names []string
+	for _, p := range r.hidden {
+		names = append(names, name(p))
+	}
+	f := fails("The gate can't tell these screens from a file at their address: one in static/, or any under " + builtFiles + ", where naut puts what it builds. A browser that goes there gets the file. Give the screen's folder another name: " + list(names, listRoom))
+	for _, d := range v.diags { // the rest of what is wrong, and nothing that sounds like a pass
+		if d.Severity == store.SevError {
+			f.diags = append(f.diags, d)
+		}
+	}
+	return f
+}
+
+// answer is the verdict by what the run gave.
+func (r renderRun) answer() verdict {
 	switch r.end {
 	case endAnswer:
 	case endMemory:

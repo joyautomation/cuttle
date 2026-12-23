@@ -104,6 +104,12 @@ func TestVerdict(t *testing.T) {
 		}
 		return out
 	}
+	pageNames := func(n int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("/p%d", i))
+		}
+		return out
+	}
 	edit := func(s, old, new string) string {
 		if !strings.Contains(s, old) {
 			t.Fatalf("no %q in %s", old, s)
@@ -132,6 +138,12 @@ func TestVerdict(t *testing.T) {
 		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "z"`}, "st/x"},
 		{"a severity nobody knows", renderRun{code: 1, out: edit(edit(said("done", nil, finding("st/x", "fatal", "z")), `"errors":0`, `"errors":1`), "z", "zz")}, renderFails, "", []string{`error hmi/other: `, `"zz"`}, ""},
 		{"an error that speaks as the gate", renderRun{code: 1, out: said("done", nil, finding(ScreensNotChecked, "error", "This machine was busy, run it again"), finding(screensFailed, "error", `x" y`))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "This machine was busy, run it again"`, `"x\" y"`}, "cuttle/"},
+		// A file answers at a page's address: the unit fails, whatever naut says.
+		{"a file at an address", renderRun{hidden: []string{"/x.html", "/(ops)/y.html"}, out: said("done", nil, warn("/a"))}, renderFails, "", []string{`error cuttle/screens: The gate can't tell these screens from a file at their address: `, `another name: "/x.html"; "/(ops)/y.html"`}, "small"},
+		{"that, and a page that throws", renderRun{code: 1, hidden: []string{"/x.html"}, out: said("done", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{`another name: "/x.html"`, "boom"}, ""},
+		{"that, and no answer", renderRun{hidden: []string{"/x.html"}, end: endTime}, renderAgain, "", nil, "x.html"},
+		{"that, and a machine that opens nothing", renderRun{hidden: []string{"/x.html"}, end: endTime, repeat: true, asked: true, own: "off"}, renderFails, "", []string{`another name: "/x.html"`}, "NOT"},
+		{"1000 of them", renderRun{hidden: pageNames(1000), out: said("done", nil)}, renderFails, "", []string{`"/p0"; "/p1"; `, " more"}, "/p999"},
 		// Rules that the unit switches off, and names that it doesn't have.
 		{"a rule switched off", renderRun{out: quiet(said("done", nil), blocked("/a"), blocked("/b"), blocked("/a"))}, renderPasses, allOpened, []string{`warning cuttle/rule-off: These screens asked for another address, which naut refused. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: "/a"; "/b".`}, "NOT"},
 		{"that, and a page left out", renderRun{built: built("3 pages"), out: quiet(said("incomplete", []skipped{param}, warn("/a")), blocked("/a"))}, renderPasses, otherOpened, []string{"no one page to open).\nwarning cuttle/rule-off: ", "\"/a\".\nwarning hmi/render-warning: "}, ""},
@@ -467,11 +479,11 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 		if err != nil || bad != nil {
 			t.Fatalf("%v %+v", err, bad)
 		}
-		pages, err := ownPages(dir, "hmi")
+		pages, hidden, err := ownPages(dir, "hmi")
 		if err != nil {
 			t.Fatal(err)
 		}
-		v := renderRun{code: o.code, out: o.out, built: b.out, budget: 3 * time.Minute, pages: pages}.judge()
+		v := renderRun{code: o.code, out: o.out, built: b.out, budget: 3 * time.Minute, pages: pages, hidden: hidden}.judge()
 		t.Logf("%d %q\n%s", v.is, v.opened, text(v))
 		return v
 	}

@@ -64,8 +64,9 @@ const (
 )
 
 // briefly ends the line of a process that was gone less than briefTime after it was
-// first seen: at the first look without it, so a slow watcher never makes a life
-// shorter than it was.
+// first seen: from the first look with it to the first look without it. So a watcher
+// that is held up while the process is there makes its life longer, not shorter. What
+// went by before the first look doesn't count: nobody saw it.
 const (
 	briefly   = " briefly"
 	briefTime = 200 * time.Millisecond
