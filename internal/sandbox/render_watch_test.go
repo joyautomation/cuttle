@@ -251,6 +251,37 @@ func TestWhatCantBeReadIsNoWall(t *testing.T) {
 }
 
 // The search for a reason takes no longer than it may, and keeps no more.
+// Each of the two runs that look for the reason has its limit.
+func TestWhyNoBrowserStops(t *testing.T) {
+	b := newTB(t)
+	b.Browser = filepath.Join(ourDir(t), "browser")
+	if err := os.Mkdir(b.Browser, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.Browser, BrowserLauncher), []byte(BrowserLauncherText), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Bwrap.Bwrap = filepath.Join(filepath.Dir(b.Browser), "bwrap")
+	defer func(d time.Duration) { whyTime = d }(whyTime)
+	if whyTime > time.Minute {
+		t.Errorf("a run may take %s", whyTime)
+	}
+	for _, arg := range []string{"LD_TRACE_LOADED_OBJECTS=1", nestedArg} {
+		script := "#!/bin/sh\ncase \" $* \" in *\" " + arg + " \"*|*\" " + arg + "\") exec sleep 30 ;; esac\nexec " + real + " \"$@\"\n"
+		if err := os.WriteFile(b.Bwrap.Bwrap, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		whyTime = 2 * time.Second
+		if err := b.WhyNoBrowser(context.Background()); err == nil || !strings.Contains(err.Error(), "ran longer than 2s") {
+			t.Errorf("%s: %v", arg, err)
+		}
+	}
+}
+
 func TestTryRenderHasLimits(t *testing.T) {
 	b := newRTB(t)
 	t0 := time.Now()

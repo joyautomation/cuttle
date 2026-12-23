@@ -316,6 +316,57 @@ func TestRenderRefusals(t *testing.T) {
 	}
 }
 
+// Everything that Render shows of the machine: a page can print any of it. What
+// is new here must be named here.
+func TestWhatRenderBinds(t *testing.T) {
+	b := newTB(t)
+	b.Browser = filepath.Join(ourDir(t), "browser")
+	if err := os.Mkdir(b.Browser, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.Browser, BrowserLauncher), []byte(BrowserLauncherText), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.Tools["naut"] = b.Tools["probe"]
+	unit := b.dir(t, "export/units/u")
+	b.dir(t, "export/units/another")
+	code, err, out := run(t, b, Spec{Profile: Render, Dir: "/work", Argv: []string{"/bin/cat", "/proc/self/mountinfo"}, ReadOnly: []Bind{{Src: unit, Dst: "/work"}}})
+	if code != 0 || err != nil {
+		t.Fatalf("%d %v %s", code, err, out)
+	}
+	from := map[string]string{ // the files of ours, and what each shows
+		"/work": unit, BrowserDir: b.Browser, ToolsDir + "/naut": b.Tools["naut"], helperPath: b.helper,
+	}
+	system := []string{"/", "/usr", "/usr/local", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/dev", "/dev/pts", "/dev/shm",
+		"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/tmp", SandboxHome,
+		"/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/nsswitch.conf", "/etc/localtime", "/etc/alternatives", "/etc/ssl/certs", "/etc/ca-certificates",
+		"/etc/passwd", "/etc/group", "/etc/hosts"}
+	seen := map[string]bool{}
+	for l := range strings.Lines(out) {
+		f := strings.Fields(l) // id, parent, device, root in its file system, place, ...
+		if len(f) < 6 {
+			t.Fatalf("mountinfo: %q", l)
+		}
+		root, at := f[3], f[4]
+		seen[at] = true
+		src, ours := from[at]
+		switch {
+		case ours && !strings.HasSuffix(src, strings.TrimSuffix(root, "/")):
+			t.Errorf("%s shows %s, want %s", at, root, src)
+		case ours, slices.Contains(system, at):
+		case strings.HasPrefix(at, "/usr/"): // what the machine itself mounts there
+		case strings.HasPrefix(at, "/proc/"): // the masks: TestRenderShows
+		default:
+			t.Errorf("the render profile shows %s, from %s", at, root)
+		}
+	}
+	for at := range from {
+		if !seen[at] {
+			t.Errorf("%s isn't there", at)
+		}
+	}
+}
+
 // Which folders above a path count, and that all at fault are named at once.
 func TestCheckParents(t *testing.T) {
 	top := ourDir(t)

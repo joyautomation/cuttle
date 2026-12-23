@@ -64,8 +64,14 @@ func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) string {
 	if err == nil {
 		if first, err = g.CheckBrowser(ctx); err != nil && ctx.Err() == nil {
 			// Only a reason that it knows says more than the render did.
+			// A wall that is missing is told before any of them.
 			var libs *sandbox.MissingLibrariesError
-			if why := b.bw.WhyNoBrowser(ctx); errors.As(why, &libs) || errors.Is(why, sandbox.ErrNoNested) {
+			var walls *sandbox.WallsError
+			var why error
+			if !errors.As(err, &walls) || len(walls.Wrong) == 0 {
+				why = b.bw.WhyNoBrowser(ctx)
+			}
+			if errors.As(why, &libs) || errors.Is(why, sandbox.ErrNoNested) {
 				err = why
 			} else {
 				err = errRender{err}

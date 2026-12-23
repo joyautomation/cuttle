@@ -197,7 +197,7 @@ func TestServesGateBrowserRealNaut(t *testing.T) {
 
 	wrap := filepath.Join(t.TempDir(), "bwrap")
 	os.WriteFile(wrap, []byte("#!/bin/sh\nexec bwrap --disable-userns \"$@\"\n"), 0o755)
-	want("no namespaces", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = wrap }), "user namespaces")
+	want("no namespaces", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = wrap }), "user namespaces", "The first of two tries failed: naut says")
 
 	// A list that fits the change: only the render can notice these.
 	chrome := filepath.Join(b.dir, "chrome-headless-shell")
@@ -207,7 +207,7 @@ func TestServesGateBrowserRealNaut(t *testing.T) {
 	}
 	os.WriteFile(chrome, []byte(strings.Replace(string(bin), "\x00libnss3.so\x00", "\x00libnss0.so\x00", 1)), 0o755)
 	relist(t, b.dir)
-	want("a missing library", line(1, nil), "libnss0.so", "install them")
+	want("a missing library", line(1, nil), "libnss0.so", "install them", "The first of two tries failed: naut says")
 
 	os.WriteFile(chrome, bin, 0o755)
 	os.Mkdir(filepath.Join(b.dir, "r"), 0o755)
@@ -220,6 +220,7 @@ func TestServesGateBrowserRealNaut(t *testing.T) {
 	os.WriteFile(chrome, []byte("#!/bin/sh\nexec "+sandbox.BrowserDir+"/r/chrome-headless-shell --no-sandbox \"$@\"\n"), 0o755)
 	relist(t, b.dir)
 	want("Chrome without its sandbox", line(1, nil), "WARNING", "doesn't have its own sandbox", "renderer has")
+	want("that, where it couldn't have one", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = wrap }), "doesn't have its own sandbox", "renderer has")
 }
 
 // relist writes the folder's list anew, as someone could who can write there.

@@ -31,6 +31,9 @@ type says struct {
 	code    int
 	specs   []sandbox.Spec
 	page    string
+	start   error  // instead of a run
+	during  func() // in every run
+	hangs   int    // the first runs that end only when they are stopped
 }
 
 func (s *says) Start(_ context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
@@ -41,8 +44,22 @@ func (s *says) Start(_ context.Context, sp sandbox.Spec) (sandbox.Handle, error)
 	s.page = string(b)
 	io.WriteString(sp.Stdout, s.answers[len(s.specs)])
 	s.specs = append(s.specs, sp)
+	if s.during != nil {
+		s.during()
+	}
+	if s.start != nil {
+		return nil, s.start
+	}
+	if len(s.specs) <= s.hangs {
+		return hung(make(chan struct{})), nil
+	}
 	return ended(s.code), nil
 }
+
+type hung chan struct{}
+
+func (h hung) Wait() (int, error)         { <-h; return 137, nil }
+func (h hung) Stop(_ time.Duration) error { close(h); return nil }
 
 type ended int
 
@@ -99,6 +116,40 @@ func TestCheckBrowser(t *testing.T) {
 		}
 		if left, _ := os.ReadDir(g.Scratch); len(left) != 0 {
 			t.Errorf("%s: left in the scratch folder: %v", c.what, left)
+		}
+	}
+}
+
+// How the first run ends, apart from what it says.
+func TestCheckBrowserTries(t *testing.T) {
+	good := rendered(`"done"`, "") + chrome
+	bad := strings.Replace(good, "root=empty filters=+1", "root=empty filters=+0", 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, c := range []struct {
+		what        string
+		r           says
+		ctx         context.Context
+		runs        int
+		first, want string
+	}{
+		{"a wall missing, and naut fails", says{answers: []string{bad, good}, code: 1}, nil, 1, "", "renderer has"},
+		{"stopped for its time", says{answers: []string{good, good}, hangs: 1}, nil, 2, "ran longer than", ""},
+		{"too much output", says{answers: []string{good + strings.Repeat("x", maxOutput), good}}, nil, 2, "more than 4 MiB", ""},
+		{"no sandbox", says{answers: []string{"", good}, start: errors.New("no bubblewrap")}, nil, 1, "", "no bubblewrap"},
+		{"serve stops", says{answers: []string{"x", good}, during: cancel}, ctx, 1, "", "canceled"},
+	} {
+		c.r.t = t
+		if c.ctx == nil {
+			c.ctx = context.Background()
+		}
+		g := &Gate{Scratch: t.TempDir(), Timeout: 50 * time.Millisecond, Browser: &Browser{Runner: &c.r, MayRender: func() error { return nil }}}
+		first, err := g.CheckBrowser(c.ctx)
+		has := func(err error, want string) bool {
+			return (err == nil) == (want == "") && (err == nil || strings.Contains(err.Error(), want))
+		}
+		if !has(first, c.first) || !has(err, c.want) || len(c.r.specs) != c.runs {
+			t.Errorf("%s: %d runs, first %v, then %v", c.what, len(c.r.specs), first, err)
 		}
 	}
 }

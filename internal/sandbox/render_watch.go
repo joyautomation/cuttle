@@ -322,11 +322,11 @@ func (e *MissingLibrariesError) Error() string {
 // ErrNoNested: a process in the sandbox can't make a sandbox of its own.
 var ErrNoNested = errors.New("this machine doesn't let a program in Cuttle's sandbox make user namespaces, which Chrome's own sandbox needs")
 
-// What one run that looks for the reason may take and print.
-const (
-	whyTime   = 30 * time.Second
-	whyOutput = 64 << 10
-)
+// What one run that looks for the reason may take (a variable for its test) and
+// print.
+var whyTime = 30 * time.Second
+
+const whyOutput = 64 << 10
 
 // tryRender runs a command in a Render sandbox for at most limit, and returns
 // the start of what it printed.
