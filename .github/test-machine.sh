@@ -21,4 +21,5 @@ git -C "$src" checkout -q FETCH_HEAD
 {
   echo "CUTTLE_TEST_NAUT=$RUNNER_TEMP/naut"
   echo "CUTTLE_TEST_NAUT_SRC=$src"
+  echo "CUTTLE_TEST_HMI_UNIT=$src/examples/lift-station"
 } >> "$GITHUB_ENV"

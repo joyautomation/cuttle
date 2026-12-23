@@ -25,7 +25,7 @@ import (
 //
 // Needs a real naut and a unit with an hmi/ app: CUTTLE_TEST_NAUT (or `naut`
 // on PATH) and CUTTLE_TEST_HMI_UNIT (e.g. nautilus examples/lift-station).
-// Skipped otherwise (CI has neither).
+// Without them it is skipped, and fails in CI.
 func TestGateDoesNotPrintFilesOutsideTheExport(t *testing.T) {
 	naut := os.Getenv("CUTTLE_TEST_NAUT")
 	if naut == "" {
@@ -33,9 +33,15 @@ func TestGateDoesNotPrintFilesOutsideTheExport(t *testing.T) {
 	}
 	src := os.Getenv("CUTTLE_TEST_HMI_UNIT")
 	if naut == "" || src == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT and CUTTLE_TEST_HMI_UNIT are not set")
+		}
 		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_HMI_UNIT to run the gate against a real naut")
 	}
 	if err := exec.Command("bwrap", "--version").Run(); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: no bubblewrap")
+		}
 		t.Skip("no bubblewrap")
 	}
 	const canary = "sk-ant-oat01-CANARYCANARYCANARYCANARYCANARY"
