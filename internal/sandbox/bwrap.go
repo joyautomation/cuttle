@@ -829,6 +829,9 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	closeExtra()
 	extra = nil
 
+	if h.unit != "" {
+		go h.findScope()
+	}
 	go h.watch(watched, p.limits, floor, b.watchEvery())
 	watched = nil
 	go func() {
@@ -1050,6 +1053,7 @@ type bwrapHandle struct {
 	mu       sync.Mutex
 	diskKill bool
 	stopped  bool
+	scopeDir string // the scope's cgroup, once findScope has seen it
 }
 
 func (h *bwrapHandle) cleanup() {
@@ -1118,7 +1122,7 @@ func (h *bwrapHandle) Stop(grace time.Duration) error {
 func (h *bwrapHandle) kill() {
 	h.cmd.Process.Signal(syscall.SIGKILL)
 	if h.unit != "" {
-		exec.Command("systemctl", "--user", "kill", "--signal=SIGKILL", h.unit+".scope").Run()
+		systemctl("kill", "--signal=SIGKILL", h.unit+".scope")
 	}
 }
 
@@ -1192,7 +1196,7 @@ func scopeResult(unit string) string {
 	name := unit + ".scope"
 	var res string
 	for i := 0; i < 40; i++ {
-		out, err := exec.Command("systemctl", "--user", "show", "-p", "ActiveState", "-p", "Result", name).Output()
+		out, err := systemctl("show", "-p", "ActiveState", "-p", "Result", name)
 		if err != nil {
 			return ""
 		}
@@ -1208,7 +1212,7 @@ func scopeResult(unit string) string {
 		}
 		if state != "active" && state != "deactivating" {
 			if state == "failed" {
-				exec.Command("systemctl", "--user", "reset-failed", name).Run()
+				systemctl("reset-failed", name)
 			}
 			return res
 		}

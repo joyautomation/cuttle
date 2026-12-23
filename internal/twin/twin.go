@@ -4,6 +4,7 @@
 package twin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -50,6 +51,8 @@ type Manager struct {
 	// Guard is who may do what on the twins' ports:
 	// All, SignedIn, Origins and Logf. Each listener adds what it is itself.
 	Guard proxy.Guard
+
+	stopLimit time.Duration // for tests, default sandbox.StopLimit
 
 	mu    sync.Mutex
 	twins map[string]*twin
@@ -226,12 +229,15 @@ func (m *Manager) closeUnit(u *unit) {
 		u.ln.Close()
 	}
 	if u.h != nil {
-		grace := sandboxGrace()
-		if err := u.h.Stop(grace); err != nil {
+		left, err := sandbox.End(u.h, cmp.Or(m.Grace, sandbox.DefaultGrace), cmp.Or(m.stopLimit, sandbox.StopLimit))
+		if err != nil {
 			log.Printf("cuttle: twin %s: stop: %v", u.name, err)
 		}
+		if left != nil {
+			m.leave(u, left)
+		}
 	}
-	u.lease.Release()
+	u.lease.Release() // the port is the listener's, and that is closed
 	if u.scr != "" {
 		os.RemoveAll(u.scr)
 	}
@@ -240,18 +246,42 @@ func (m *Manager) closeUnit(u *unit) {
 	}
 }
 
-func sandboxGrace() time.Duration { return sandbox.DefaultGrace }
+// leave gives up on the end of a twin's unit, so that it holds up nobody: it has no
+// network but its own, and its listener is closed. Its folder moves out of the way of
+// the request's next twin, since what is left may still write there.
+func (m *Manager) leave(u *unit, left *sandbox.Left) {
+	log.Printf("cuttle: twin %s: something of %s is still alive after it was stopped. Cuttle goes on without its end", u.name, left)
+	aside, err := os.MkdirTemp(filepath.Dir(u.scr), u.name+".left-") // no unit's name has a dot
+	if err == nil {
+		err = os.Rename(u.scr, filepath.Join(aside, "scratch"))
+	}
+	if err != nil {
+		log.Printf("cuttle: twin %s: moving its folder away: %v", u.name, err)
+	}
+	go func() {
+		for !left.Gone() {
+			time.Sleep(time.Second)
+		}
+		log.Printf("cuttle: twin %s: %s has ended", u.name, left)
+		if aside != "" {
+			os.RemoveAll(aside)
+		}
+	}()
+}
 
 func (m *Manager) teardown(t *twin) {
 	t.stopped.Do(func() {
 		close(t.stop)
+		var wg sync.WaitGroup // at once: together they take no longer than one
 		for _, u := range t.units {
-			m.closeUnit(u)
+			wg.Go(func() { m.closeUnit(u) })
 		}
+		wg.Wait()
 	})
 }
 
-// Stop stops the request's twin, if it has one.
+// Stop stops the request's twin, if it has one. It returns in time, also when
+// something of the twin doesn't end.
 func (m *Manager) Stop(requestID string) error {
 	m.mu.Lock()
 	t := m.twins[requestID]
@@ -289,9 +319,11 @@ func (m *Manager) StopAll() {
 	all := m.twins
 	m.twins = nil
 	m.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, t := range all {
-		m.teardown(t)
+		wg.Go(func() { m.teardown(t) })
 	}
+	wg.Wait()
 }
 
 func (m *Manager) watchIdle(t *twin) {

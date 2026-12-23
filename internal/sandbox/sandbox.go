@@ -106,7 +106,8 @@ type Handle interface {
 	// Wait waits for the process to exit and returns its exit code.
 	Wait() (exitCode int, err error)
 	// Stop sends SIGTERM, then SIGKILL after grace if it is still running,
-	// and tears down the scope and the forwards.
+	// and tears down the scope and the forwards. It waits for the end, however
+	// long that takes: End has a limit.
 	Stop(grace time.Duration) error
 }
 
