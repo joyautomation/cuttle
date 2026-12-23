@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# browser-pin.sh <empty folder>: downloads the zips that the browser's pin names
-# into that folder, and prints the sha256 of each. It fails unless it compared
+# browser-pin.sh <empty folder> [pin]: downloads the zips that the browser's pin
+# names into that folder, and prints the sha256 of each. It fails unless it compared
 # both platforms' and the pin has the same. It unpacks nothing.
 #
 # Google publishes no checksum. So whoever changes the pin leaves the checksums
 # empty first: this prints them and fails. They go in only if a machine of their
 # own computes the same.
 set -euo pipefail
-pin=$(dirname "$0")/../internal/gatebrowser/pin.json
+pin=${2:-$(dirname "$0")/../internal/gatebrowser/pin.json}
 to=$1
 [ -d "$to" ] && [ -z "$(ls -A "$to")" ] || { echo "$to is not an empty folder" >&2; exit 2; }
 # On a line of its own, so that a failing jq ends the script.

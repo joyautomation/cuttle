@@ -779,8 +779,13 @@ func TestPin(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 	ok := string(pinFile)
-	for _, c := range [][2]string{{`"159.`, `"../159.`}, {`"released": "2026-12-17",`, ``}, {`"released"`, `"date"`}, {`"platforms"`, `"more": 1, "platforms"`}, {`"linux64": {`, `"linux64": {"size": 1, `}, {`2026-`, `26-`}, {`https:`, `http:`}, {`"sha256": "`, `"sha256": "x`}} {
-		if _, err := parsePin([]byte(strings.Replace(ok, c[0], c[1], 1))); err == nil {
+	released := p.Released.Format(time.DateOnly)
+	// Each case is made from the pin as it is, so a new pin needs no change here.
+	for _, c := range [][2]string{{`"` + p.Version, `"../` + p.Version}, {`"released": "` + released + `",`, ``}, {`"released"`, `"date"`}, {`"platforms"`, `"more": 1, "platforms"`}, {`"linux64": {`, `"linux64": {"size": 1, `}, {`"` + released, `"` + released[2:]}, {`https:`, `http:`}, {`"sha256": "`, `"sha256": "x`}} {
+		bad := strings.Replace(ok, c[0], c[1], 1)
+		if bad == ok {
+			t.Errorf("the pin has no %s to change", c[0])
+		} else if _, err := parsePin([]byte(bad)); err == nil {
 			t.Errorf("a pin with %s for %s passed", c[1], c[0])
 		}
 	}
