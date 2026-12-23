@@ -157,7 +157,11 @@ func TestCheckBrowserTries(t *testing.T) {
 		if c.ctx == nil {
 			c.ctx = context.Background()
 		}
-		g := &Gate{Scratch: t.TempDir(), Timeout: 50 * time.Millisecond, Browser: &Browser{Runner: &c.r, MayRender: func() error { return nil }}}
+		limit := time.Minute
+		if c.r.hangs > 0 { // only here does it matter: a busy machine takes longer for the others
+			limit = 50 * time.Millisecond
+		}
+		g := &Gate{Scratch: t.TempDir(), Timeout: limit, Browser: &Browser{Runner: &c.r, MayRender: func() error { return nil }}}
 		first, err := g.CheckBrowser(c.ctx)
 		has := func(err error, want string) bool {
 			return (err == nil) == (want == "") && (err == nil || strings.Contains(err.Error(), want))
