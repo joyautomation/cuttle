@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -130,35 +129,44 @@ func noneIn(dir string) bool {
 	return false
 }
 
-// findScope keeps where the kernel has the sandbox's scope. systemd-run moves itself
-// there, some time after its start, and then becomes bubblewrap. It looks often at
-// first, so as not to miss a short run. unseen is called when bubblewrap has ended
-// and its scope was never seen, though it was there for longer than scopeSoon.
-func (h *bwrapHandle) findScope(unseen func()) {
-	from, wait := time.Now(), 5*time.Millisecond
+// findScope keeps where the kernel has the sandbox's scope, by the process's folder in
+// /proc and the root of the cgroups. systemd-run moves itself into the scope once
+// systemd has made it, and then becomes bubblewrap. Until scopeSoon after that it looks
+// often, so as not to miss a short run, however long systemd took. unseen is called
+// when bubblewrap has ended and its scope was never seen, though bubblewrap had run for
+// longer than scopeSoon.
+func (h *bwrapHandle) findScope(proc, root string, unseen func()) {
+	var began time.Time // when it was first seen not to be systemd-run anymore
+	wait := 5 * time.Millisecond
 	for {
-		if dir := scopeOf("/proc/"+strconv.Itoa(h.cmd.Process.Pid)+"/cgroup", "/sys/fs/cgroup", h.unit); dir != "" {
+		if dir := scopeOf(filepath.Join(proc, "cgroup"), root, h.unit); dir != "" {
 			h.mu.Lock()
 			h.scopeDir = dir
 			h.mu.Unlock()
 			return
 		}
+		if began.IsZero() {
+			// What can't be read counts as begun: nothing says that systemd is slow.
+			if comm, _ := os.ReadFile(filepath.Join(proc, "comm")); string(comm) != "systemd-run\n" {
+				began = time.Now()
+			}
+		}
 		select {
 		case <-h.watchStop:
-			if time.Since(from) > scopeSoon {
+			if !began.IsZero() && time.Since(began) > scopeSoon {
 				unseen()
 			}
 			return
 		case <-time.After(wait):
 		}
-		if time.Since(from) > scopeSoon {
+		if !began.IsZero() && time.Since(began) > scopeSoon {
 			wait = time.Second
 		}
 	}
 }
 
-// scopeSoon is when a sandbox's scope has long been there. A run that ends sooner can
-// be missed on a machine where nothing is wrong.
+// scopeSoon is how long after bubblewrap's start its scope has long been seen. A run
+// that ends sooner can be missed on a machine where nothing is wrong.
 const scopeSoon = time.Second
 
 // unseenOnce: one line for each start of Cuttle, whichever Bwrap ran the sandbox.

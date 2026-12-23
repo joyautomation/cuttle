@@ -182,10 +182,10 @@ func TestAnUnseenScopeIsLoggedOnce(t *testing.T) {
 		want int // lines so far
 	}{{&Bwrap{Logf: logf}, scopeSoon / 2, 0}, {&Bwrap{}, 2 * scopeSoon, 0}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}} {
 		synctest.Test(t, func(t *testing.T) {
-			// This test's own process: it is in no scope of that name.
-			h := &bwrapHandle{cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, unit: "cuttle-gate-none", watchStop: make(chan struct{})}
+			h := &bwrapHandle{unit: "cuttle-gate-none", watchStop: make(chan struct{})}
 			time.AfterFunc(c.took, func() { close(h.watchStop) })
-			h.findScope(func() { c.b.logUnseen(h) })
+			// This test's own process: it is in no scope of that name.
+			h.findScope("/proc/self", "/sys/fs/cgroup", func() { c.b.logUnseen(h) })
 			if len(log) != c.want {
 				t.Errorf("run %d, the log: %q", i, log)
 			}
@@ -193,6 +193,60 @@ func TestAnUnseenScopeIsLoggedOnce(t *testing.T) {
 	}
 	if len(log) != 1 || !strings.Contains(log[0], "cuttle-gate-none.scope") {
 		t.Errorf("the log: %q", log)
+	}
+}
+
+// However long systemd takes to make the scope, a short run after it is seen, and one
+// that was too short for that isn't told. The process is made up: two files.
+func TestASlowSystemdRun(t *testing.T) {
+	const slow = 10*scopeSoon + scopeSoon/2 // not a whole number of the long waits
+	for _, c := range []struct {
+		what         string
+		ran          time.Duration // bubblewrap, after systemd-run
+		scope        bool          // it can be seen
+		seen, unseen bool
+	}{
+		{"a short run", 20 * time.Millisecond, true, true, false},
+		{"too short to be looked at", 0, false, false, false},
+		{"a short run without a scope", scopeSoon / 2, false, false, false},
+		{"a long run without a scope", 2 * scopeSoon, false, false, true},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			proc, root := t.TempDir(), t.TempDir()
+			dir := filepath.Join(root, "x.scope")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			say := func(file, s string) {
+				if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			say(filepath.Join(dir, "cgroup.events"), "populated 1\n")
+			say(filepath.Join(proc, "comm"), "systemd-run\n")
+			say(filepath.Join(proc, "cgroup"), "0::/user.slice\n")
+			synctest.Test(t, func(t *testing.T) {
+				h := &bwrapHandle{unit: "x", watchStop: make(chan struct{})}
+				go func() {
+					time.Sleep(slow)
+					if c.ran > 0 {
+						if c.scope {
+							say(filepath.Join(proc, "cgroup"), "0::/x.scope\n")
+						}
+						say(filepath.Join(proc, "comm"), "bwrap\n")
+						time.Sleep(c.ran)
+					}
+					os.RemoveAll(proc)
+					close(h.watchStop)
+				}()
+				unseen := false
+				h.findScope(proc, root, func() { unseen = true })
+				if seen := h.scopeDir == dir; seen != c.seen || unseen != c.unseen {
+					t.Errorf("seen %v, told as unseen %v", seen, unseen)
+				}
+				<-h.watchStop
+			})
+		})
 	}
 }
 
