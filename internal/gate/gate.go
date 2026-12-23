@@ -62,7 +62,7 @@ type Gate struct {
 	// the paths of this machine. May be nil.
 	Logf func(format string, a ...any)
 
-	left atomic.Int32 // the runs that keep counts
+	left atomic.Int32 // the runs that Keep counts
 }
 
 // Idle says that nothing of an earlier run is alive any more, as far as this gate
@@ -72,8 +72,9 @@ type Gate struct {
 // starts idle, whatever the last one left.
 func (g *Gate) Idle() bool { return g.left.Load() == 0 }
 
-// keep counts what is left of a run until it is gone. l may be nil.
-func (g *Gate) keep(l *sandbox.Left, what string) {
+// Keep counts what is left of a run until it is gone, a run for this gate that
+// something else started included. what names the run in the log. l may be nil.
+func (g *Gate) Keep(l *sandbox.Left, what string) {
 	if l == nil {
 		return
 	}
@@ -366,7 +367,7 @@ func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepN
 
 // finish starts the spec, which runs `naut <args>`, and waits for its end. The
 // result is exec's. A run that is stopped, by ctx or for its time, holds it up for
-// DefaultGrace and StopLimit at most: what is left then is keep's.
+// DefaultGrace and StopLimit at most: what is left then is Keep's.
 func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, unit string, name store.GateStepName, args []string) (*outcome, *store.GateStep, error) {
 	step := store.GateStep{Unit: unit, Step: name, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	fail := func(id, msg string) (*outcome, *store.GateStep, error) {
@@ -393,12 +394,12 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 	var w waited
 	select {
 	case w = <-ch:
-		g.keep(sandbox.Rest(h), "naut "+args[0])
+		g.Keep(sandbox.Rest(h), "naut "+args[0])
 	case <-cctx.Done():
 		// From here on neither h nor out and errb may be waited for or read: what is
 		// left may hold them.
 		l, _ := sandbox.End(h, sandbox.DefaultGrace, sandbox.StopLimit)
-		g.keep(l, "naut "+args[0])
+		g.Keep(l, "naut "+args[0])
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err() // the builder is shutting down: not a verdict
 		}

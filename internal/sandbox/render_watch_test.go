@@ -87,7 +87,7 @@ func TestReadWalls(t *testing.T) {
 // that isn't there, and a sandbox in which nothing can make a namespace.
 func TestWhyNoBrowserWithChrome(t *testing.T) {
 	b := newRTB(t)
-	why := func(b *Bwrap) error { return b.WhyNoBrowser(context.Background()) }
+	why := func(b *Bwrap) error { return b.WhyNoBrowser(context.Background(), func(*Left) {}) }
 	if err := why(b.Bwrap); err != nil {
 		t.Fatalf("a browser that works: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestWhyNoBrowserStops(t *testing.T) {
 			t.Fatal(err)
 		}
 		whyTime = 2 * time.Second
-		if err := b.WhyNoBrowser(context.Background()); err == nil || !strings.Contains(err.Error(), "ran longer than 2s") {
+		if err := b.WhyNoBrowser(context.Background(), func(*Left) {}); err == nil || !strings.Contains(err.Error(), "ran longer than 2s") {
 			t.Errorf("%s: %v", arg, err)
 		}
 	}
@@ -312,10 +312,10 @@ func TestWhyNoBrowserStops(t *testing.T) {
 func TestTryRenderHasLimitsWithChrome(t *testing.T) {
 	b := newRTB(t)
 	t0 := time.Now()
-	if out, err := b.tryRender(context.Background(), 500*time.Millisecond, "/bin/sleep", "60"); err == nil || !strings.Contains(err.Error(), "longer than 500ms") || time.Since(t0) > 20*time.Second {
+	if out, err := tryRender(context.Background(), b, func(*Left) {}, 500*time.Millisecond, "/bin/sleep", "60"); err == nil || !strings.Contains(err.Error(), "longer than 500ms") || time.Since(t0) > 20*time.Second {
 		t.Errorf("after %s: %q %v", time.Since(t0), out, err)
 	}
-	out, err := b.tryRender(context.Background(), whyTime, "/bin/sh", "-c", "echo first; head -c 1000000 /dev/zero | tr '\\0' x")
+	out, err := tryRender(context.Background(), b, func(*Left) {}, whyTime, "/bin/sh", "-c", "echo first; head -c 1000000 /dev/zero | tr '\\0' x")
 	if err != nil || len(out) != whyOutput || !strings.HasPrefix(out, "first\nxxx") {
 		t.Errorf("%d bytes, %v", len(out), err)
 	}

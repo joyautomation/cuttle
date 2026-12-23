@@ -91,6 +91,8 @@ type Bwrap struct {
 	Helper string
 	// WatchEvery is the disk watchdog's period. Default 2 s.
 	WatchEvery time.Duration
+	// Logf gets what no run's result says: that a scope was never seen. May be nil.
+	Logf func(format string, a ...any)
 
 	// coreLimitForTests replaces the helper's core limit of 1, as N or
 	// SOFT:HARD (tests only: the controls that show a core is dumped
@@ -830,7 +832,7 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	extra = nil
 
 	if h.unit != "" {
-		go h.findScope()
+		go h.findScope(func() { b.logUnseen(h) })
 	}
 	go h.watch(watched, p.limits, floor, b.watchEvery())
 	watched = nil

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -97,7 +98,9 @@ func (h *bwrapHandle) String() string {
 // Gone says whether no process is left in the sandbox's scope. It asks the kernel
 // and not systemd, which may be what doesn't answer. A sandbox without a scope is
 // gone when bubblewrap has ended and nobody holds its output. So is one whose scope
-// findScope never saw: that ended at once, and one that is stuck did not.
+// findScope never saw, but there that is a guess: it ended too soon to be looked at,
+// or this machine doesn't show where its scope is, and then a process in it can be
+// left. findScope logs that.
 func (h *bwrapHandle) Gone() bool {
 	h.mu.Lock()
 	dir := h.scopeDir
@@ -128,9 +131,12 @@ func noneIn(dir string) bool {
 }
 
 // findScope keeps where the kernel has the sandbox's scope. systemd-run moves itself
-// there, some time after its start, and then becomes bubblewrap.
-func (h *bwrapHandle) findScope() {
-	for wait := 5 * time.Millisecond; ; wait = min(2*wait, time.Second) {
+// there, some time after its start, and then becomes bubblewrap. It looks often at
+// first, so as not to miss a short run. unseen is called when the run has ended and
+// its scope was never seen.
+func (h *bwrapHandle) findScope(unseen func()) {
+	from, wait := time.Now(), 5*time.Millisecond
+	for {
 		if dir := scopeOf("/proc/"+strconv.Itoa(h.cmd.Process.Pid)+"/cgroup", "/sys/fs/cgroup", h.unit); dir != "" {
 			h.mu.Lock()
 			h.scopeDir = dir
@@ -139,10 +145,27 @@ func (h *bwrapHandle) findScope() {
 		}
 		select {
 		case <-h.done:
+			unseen()
 			return
 		case <-time.After(wait):
 		}
+		if time.Since(from) > time.Second {
+			wait = time.Second
+		}
 	}
+}
+
+// unseenOnce: one line for each start of Cuttle, whichever Bwrap ran the sandbox.
+var unseenOnce sync.Once
+
+// logUnseen logs, the first time only, that a sandbox's scope was never seen.
+func (b *Bwrap) logUnseen(h *bwrapHandle) {
+	if b.Logf == nil {
+		return
+	}
+	unseenOnce.Do(func() {
+		b.Logf("sandbox: %s ended, and Cuttle never saw its scope below /sys/fs/cgroup. For such a run it can only guess that no process is left. This is said once", h)
+	})
 }
 
 // scopeOf reads from a process's cgroup file where the scope of the unit is, "" when

@@ -98,3 +98,33 @@ func TestARunThatDoesNotEnd(t *testing.T) {
 		})
 	}
 }
+
+// A stop during the browser's check starts no second try, and takes one limit in all.
+func TestAStopDuringTheBrowsersCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		starts := 0
+		r := runnerFunc(func(ctx context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
+			starts++
+			return lasting{from: time.Now(), ends: 5 * time.Hour, gone: 5 * time.Hour}.Start(ctx, sp)
+		})
+		g := &Gate{Scratch: t.TempDir(), Browser: &Browser{Runner: r, MayRender: func() error { return nil }}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(time.Minute, cancel)
+		from := time.Now()
+		_, err := g.CheckBrowser(ctx)
+		if d := time.Since(from) - time.Minute; !errors.Is(err, context.Canceled) || starts != 1 || d > sandbox.DefaultGrace+sandbox.StopLimit+time.Second {
+			t.Errorf("%v after %d runs, %v after the stop", err, starts, d)
+		}
+		if g.Idle() {
+			t.Error("idle, with a run left")
+		}
+		time.Sleep(6 * time.Hour)
+	})
+}
+
+type runnerFunc func(context.Context, sandbox.Spec) (sandbox.Handle, error)
+
+func (f runnerFunc) Start(ctx context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
+	return f(ctx, sp)
+}

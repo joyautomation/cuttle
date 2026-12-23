@@ -3,8 +3,12 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -82,6 +86,107 @@ func TestRest(t *testing.T) {
 	gone = true
 	if !l.Gone() || Rest(h) != nil || Rest(madeUp{}) != nil {
 		t.Error("something is left of a run that has ended")
+	}
+}
+
+// stuck is a Runner whose runs return from Wait and Stop at ends, and are gone then.
+type stuck struct {
+	ends   time.Duration
+	starts int
+}
+
+func (s *stuck) Start(_ context.Context, sp Spec) (Handle, error) {
+	s.starts++
+	sp.Stdout.Write([]byte("said"))
+	return stuckRun{time.Now().Add(s.ends)}, nil
+}
+
+type stuckRun struct{ end time.Time }
+
+func (r stuckRun) Wait() (int, error)       { time.Sleep(time.Until(r.end)); return 0, nil }
+func (r stuckRun) Stop(time.Duration) error { r.Wait(); return nil }
+func (r stuckRun) Gone() bool               { return !time.Now().Before(r.end) }
+
+// The search for why the browser doesn't start has an end too, tells what is left,
+// and starts nothing more after a stop or a run that was out of time.
+func TestWhyNoBrowserHasALimit(t *testing.T) {
+	const never, end = 5 * time.Hour, DefaultGrace + StopLimit
+	for name, c := range map[string]struct {
+		ends, cancel, took time.Duration // cancel 0: nobody stops it
+		starts, left       int
+		stopped            bool // the caller's error
+		fails              bool
+	}{
+		"out of time":                    {never, 0, whyTime + end, 1, 1, false, true},
+		"told to stop":                   {never, time.Second, time.Second + end, 1, 1, true, true},
+		"told to stop when out of time":  {never, whyTime + time.Second, whyTime + end, 1, 1, true, true},
+		"told to stop, and ends then":    {5 * time.Second, time.Second, 5 * time.Second, 1, 0, true, true},
+		"told to stop during the second": {20 * time.Second, 21 * time.Second, 40 * time.Second, 2, 0, true, true},
+		"told to stop before it":         {never, -1, 0, 0, 0, true, true},
+		"both end by themselves":         {time.Second, 0, 2 * time.Second, 2, 0, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if c.cancel < 0 {
+					cancel()
+				} else if c.cancel > 0 {
+					time.AfterFunc(c.cancel, cancel)
+				}
+				r := &stuck{ends: c.ends}
+				var left []*Left
+				from := time.Now()
+				err := whyNoBrowser(ctx, r, func(l *Left) { left = append(left, l) })
+				if d := time.Since(from); d < c.took || d > c.took+time.Second {
+					t.Errorf("it took %v, want %v", d, c.took)
+				}
+				if r.starts != c.starts || len(left) != c.left {
+					t.Errorf("%d runs, %d left", r.starts, len(left))
+				}
+				if (err != nil) != c.fails || errors.Is(err, context.Canceled) != c.stopped {
+					t.Errorf("%v", err)
+				}
+				time.Sleep(2 * never)
+			})
+		})
+	}
+}
+
+// What is left of a run that ended by itself is told as well, and it keeps its answer.
+func TestTryRenderTellsASlowScope(t *testing.T) {
+	var left []*Left
+	out, err := tryRender(t.Context(), slowScope{}, func(l *Left) { left = append(left, l) }, time.Minute, "x")
+	if out != "said" || err != nil || len(left) != 1 {
+		t.Errorf("%q %v, %d left", out, err, len(left))
+	}
+}
+
+type slowScope struct{}
+
+func (slowScope) Start(_ context.Context, sp Spec) (Handle, error) {
+	sp.Stdout.Write([]byte("said"))
+	return madeUpScope{gone: func() bool { return false }}, nil
+}
+
+// A run whose scope was never seen is told, once for all of them.
+func TestAnUnseenScopeIsLoggedOnce(t *testing.T) {
+	unseenOnce = sync.Once{}
+	defer func() { unseenOnce = sync.Once{} }()
+	var log []string
+	logf := func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+	ended := make(chan struct{})
+	close(ended)
+	for _, b := range []*Bwrap{{}, {Logf: logf}, {Logf: logf}} {
+		// This test's own process: it is in no scope of that name.
+		h := &bwrapHandle{cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}, unit: "cuttle-gate-none", done: ended}
+		h.findScope(func() { b.logUnseen(h) })
+		if !h.Gone() {
+			t.Error("it isn't gone")
+		}
+	}
+	if len(log) != 1 || !strings.Contains(log[0], "cuttle-gate-none.scope") {
+		t.Errorf("the log: %q", log)
 	}
 }
 
