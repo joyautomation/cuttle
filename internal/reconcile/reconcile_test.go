@@ -333,3 +333,121 @@ func TestRootFilesDecideRelabelOrRestart(t *testing.T) {
 		}
 	}
 }
+
+// A unit that doesn't run Prev gets what differs from its own commit, no less: a unit
+// that a rejection's record left behind keeps running, and one that was rolled back
+// gets the change that failed too.
+func TestAUnitBehindPrevIsComparedWithItsOwnCommit(t *testing.T) {
+	type m = map[string][]string
+	for _, c := range []struct {
+		what    string
+		changes m // from what the unit runs
+		err     error
+		want    contract.Action
+	}{
+		{"nothing of its own", m{"b": {"tags/x.yaml"}}, nil, contract.ActionNone},
+		{"its tests and notes", m{"a": {"a_test.yaml", "NOTES.md"}}, nil, contract.ActionNone},
+		{"a root file that no unit reads", m{"": {"system.yaml"}}, nil, contract.ActionNone},
+		{"a root file that a unit may read", m{"": {"shared/limits.yaml"}}, nil, contract.ActionRestart},
+		{"a program", m{"a": {"x.st"}}, nil, contract.ActionActivate},
+		{"a program, and a tag in the change that failed", m{"a": {"tags/x.yaml", "x.st"}}, nil, contract.ActionRestart},
+		{"no Prev at all", m{"b": {"x.st"}}, nil, contract.ActionNone},
+		{"it can't be compared", nil, errors.New("no such commit"), contract.ActionRestart},
+		{"it can't be compared, with half an answer", m{"b": {"x.st"}}, errors.New("killed"), contract.ActionRestart},
+	} {
+		h := newHost("a")
+		h.run["a"] = "c0"
+		var asked []string
+		r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond,
+			Changes: func(_ context.Context, from, to string) (map[string][]string, error) {
+				asked = append(asked, from+".."+to)
+				return c.changes, c.err
+			}}
+		prev := "c1"
+		if c.what == "no Prev at all" {
+			prev = ""
+		}
+		// Relative to Prev only a program changed: that must not count.
+		res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: prev, Changed: m{"a": {"y.st"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ua := action(res, "a"); ua.Action != c.want || !ua.OK || ua.Commit != "c2" || h.run["a"] != "c2" {
+			t.Errorf("%s: %+v, runs %s, calls %v", c.what, ua, h.run["a"], h.calls)
+		}
+		if len(asked) != 1 || asked[0] != "c0..c2" {
+			t.Errorf("%s: compared %v", c.what, asked)
+		}
+	}
+
+	// A unit on Prev isn't compared again.
+	h := newHost("a")
+	h.run["a"] = "c1"
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond,
+		Changes: func(context.Context, string, string) (map[string][]string, error) {
+			t.Error("compared a unit that runs Prev")
+			return nil, nil
+		}}
+	r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: m{"a": {"y.st"}}})
+}
+
+// A rollback can leave a unit running but sick. The revert of the change that failed
+// touches nothing that the unit runs, and must not call it applied unchecked.
+func TestTheRevertOfAFailedChangeRestartsASickUnit(t *testing.T) {
+	type m = map[string][]string
+	for _, recovers := range []bool{true, false} {
+		h := newHost("a")
+		h.run["a"] = "c0"
+		h.healthy = func(_, commit string) error {
+			if recovers && commit == "c2" {
+				return nil
+			}
+			return errors.New("sick")
+		}
+		r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond,
+			Changes: func(context.Context, string, string) (map[string][]string, error) { return m{}, nil }}
+		req := contract.ApplyRequest{Commit: "c1", Prev: "c0", Changed: m{"a": {"tags/x.yaml"}}}
+		res, err := r.Apply(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ua := action(res, "a"); ua.OK || ua.RolledBack || h.run["a"] != "c0" {
+			t.Fatalf("the change that fails: %+v, runs %s", ua, h.run["a"])
+		}
+		h.calls = nil
+		req.Commit, req.Prev = "c2", "c1"
+		if res, err = r.Apply(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		ua := action(res, "a")
+		if ua.Action != contract.ActionRestart || ua.OK != recovers || res.OK != recovers || len(h.calls) < 2 || h.calls[1] != "start a c2" {
+			t.Errorf("the revert, recovers %v: %+v, calls %v", recovers, ua, h.calls)
+		}
+		if last, _ := r.LastApply("a"); last.OK != recovers {
+			t.Errorf("the revert, recovers %v: the last apply is %+v", recovers, last)
+		}
+	}
+}
+
+// A sick unit behind Prev restarts, also when only its programs changed: a warm swap
+// would keep what is sick.
+func TestASickUnitBehindPrevIsNotWarmSwapped(t *testing.T) {
+	h := newHost("a")
+	h.run["a"] = "c0"
+	h.healthy = func(_, commit string) error {
+		if commit == "c0" {
+			return errors.New("sick")
+		}
+		return nil
+	}
+	programs := map[string][]string{"a": {"x.st"}}
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond,
+		Changes: func(context.Context, string, string) (map[string][]string, error) { return programs, nil }}
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: programs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ua := action(res, "a"); ua.Action != contract.ActionRestart || !ua.OK || strings.Join(h.calls, ", ") != "stop a, start a c2" {
+		t.Fatalf("%+v, calls %v", ua, h.calls)
+	}
+}

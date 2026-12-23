@@ -277,6 +277,24 @@ func UnitOf(p string) string {
 	return ""
 }
 
+// ChangedByUnit sorts changed paths of the system repo by unit, as contract.ApplyRequest
+// has them: a unit's relative to its directory, all others under "". The records of
+// requests are left out: there is nothing to apply in them.
+func ChangedByUnit(paths []string) map[string][]string {
+	out := map[string][]string{}
+	for _, p := range paths {
+		if strings.HasPrefix(p, ".cuttle/") {
+			continue
+		}
+		u := UnitOf(p)
+		if u != "" {
+			p = strings.TrimPrefix(p, "units/"+u+"/")
+		}
+		out[u] = append(out[u], p)
+	}
+	return out
+}
+
 // Units returns the sorted units the paths touch (not the system).
 func Units(paths []string) []string {
 	set := map[string]bool{}

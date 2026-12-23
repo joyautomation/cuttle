@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -392,6 +393,34 @@ func TestRebaseRevertMerge(t *testing.T) {
 	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id3, Onto: rec, Commit: rec, Tree: rec, Record: nil,
 		Trailers: [][2]string{{"Cuttle-Request", id1}, {"Cuttle-Approved-By", "a"}}}); err == nil {
 		t.Error("a Cuttle-Request trailer for another request")
+	}
+}
+
+// Changes compares the two commits themselves, whatever lies between them, and a
+// commit that isn't there is an error, never "nothing changed".
+func TestChanges(t *testing.T) {
+	r, c0 := newRepo(t, map[string]string{"system.yaml": "1", "units/a/main.st": "1", "units/a/tags/x.yaml": "1", "units/b/run.sh": "1"})
+	c1 := seed(t, r, c0, map[string]string{"units/a/tags/x.yaml": "2", "units/a/main.st": "2", ".cuttle/requests/r-1.md": "x"}, nil)
+	c2 := seed(t, r, c1, map[string]string{"units/a/main.st": "1", "units/b/run.sh*": "1", "shared/limits.yaml": "1", "units/loose": "1"}, nil)
+	for _, c := range []struct {
+		from, to string
+		want     map[string][]string
+	}{
+		{c0, c1, map[string][]string{"a": {"main.st", "tags/x.yaml"}}},
+		{c0, c2, map[string][]string{"a": {"tags/x.yaml"}, "b": {"run.sh"}, "": {"shared/limits.yaml", "units/loose"}}},
+		{c2, c2, map[string][]string{}},
+	} {
+		if got, err := r.Changes(ctx, c.from, c.to); err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s..%s: %v, %v, want %v", c.from[:8], c.to[:8], got, err, c.want)
+		}
+	}
+	for _, bad := range []string{"", "main", strings.Repeat("1", 40)} {
+		if got, err := r.Changes(ctx, bad, c2); err == nil {
+			t.Errorf("from %q: %v", bad, got)
+		}
+		if got, err := r.Changes(ctx, c2, bad); err == nil {
+			t.Errorf("to %q: %v", bad, got)
+		}
 	}
 }
 
