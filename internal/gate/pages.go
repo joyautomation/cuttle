@@ -10,6 +10,10 @@ import (
 	"syscall"
 )
 
+// noPages is why the gate can't name a unit's pages, in words for a card. Any other
+// error of unitPages is this machine's.
+type noPages struct{ error }
+
 // unitPages lists the pages of the unit's screens by the names that naut gives
 // them, of naut's own app too when that is what it built. Which app that was, naut
 // says itself: the gate could read the manifest another way than naut does. built
@@ -18,17 +22,17 @@ import (
 func unitPages(udir, built string) (pages, hidden []string, err error) {
 	src, _, _, ok := builtLine(built)
 	if !ok {
-		return nil, nil, errors.New("the gate can't tell which screens naut built for the unit")
+		return nil, nil, noPages{errors.New("the gate can't tell which screens naut built for the unit")}
 	}
 	if src == mimicPages || src == plantPages {
 		if pages, ok = builtPages(built); !ok {
-			return nil, nil, errors.New("the gate can't tell which pages naut made for the unit")
+			return nil, nil, noPages{errors.New("the gate can't tell which pages naut made for the unit")}
 		}
 		return pages, nil, nil
 	}
 	app, ok := strings.CutSuffix(src, "/")
 	if !ok || !fs.ValidPath(app) || !isApp(udir, app) {
-		return nil, nil, fmt.Errorf("naut built screens from %s, and the gate finds no app there", name(src))
+		return nil, nil, noPages{fmt.Errorf("naut built screens from %s, and the gate finds no app there", name(src))}
 	}
 	return ownPages(udir, app)
 }

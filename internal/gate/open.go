@@ -36,7 +36,6 @@ const (
 	whyRevert = "this request goes back to an older state, and that isn't held up for them. The screens of that older state were not opened either"
 	whyNone   = "the gate has no browser that can open them"
 	whyBroken = "the gate's browser can't be used. The log of cuttle serve says why"
-	whyFault  = "the gate's browser couldn't be started, or was lost. The log of cuttle serve says why"
 )
 
 // openAll gives one step for each unit, in their order: the units that the change
@@ -132,10 +131,13 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 	defer c.remove()
 	dir := c.dir
 	pages, hidden, err := unitPages(dir, f.built)
+	if errors.As(err, &noPages{}) { // without the names nothing says that all were opened
+		return fails("The unit's screens can't be checked: " + err.Error()), nil
+	}
 	if err != nil {
 		return f.unopened(g.whyNot(f.unit, "the gate can't tell which pages the unit has", err)), nil
 	}
-	touched := changedPages(f.unit, dir, changed, pages)
+	touched := changedPages(f.unit, f.built, changed, pages)
 
 	// All that the verdict needs, new for each run: what was asked of the gate's
 	// own page before a run says nothing about that run.
@@ -150,7 +152,7 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 			return verdict{}, err
 		}
 		if why != nil {
-			return f.unopened(g.whyNot(f.unit, whyFault, why)), nil
+			return f.unopened(g.whyNot(f.unit, whyBroken, why)), nil
 		}
 		switch v := r.judge(); v.is {
 		case renderPasses, renderFails:
@@ -168,11 +170,11 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 }
 
 // changedPages are the pages in whose own folder the change touches a file.
-func changedPages(unit, dir string, changed, pages []string) map[string]bool {
-	hmi, _ := serverHMI(dir)
-	key, _ := hmi.(string)
-	app := appDir(dir, key)
-	if app == "" { // naut's own, which no file of the unit is a page of
+// built is as in unitPages.
+func changedPages(unit, built string, changed, pages []string) map[string]bool {
+	src, _, _, _ := builtLine(built)
+	app, ok := strings.CutSuffix(src, "/")
+	if !ok { // naut's own, which no file of the unit is a page of
 		return nil
 	}
 	routes := path.Join("units", unit, app, "src", "routes")

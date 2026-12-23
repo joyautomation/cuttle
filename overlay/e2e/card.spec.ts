@@ -61,6 +61,8 @@ test('screens that were opened: a line of its own, no word that they are right, 
 	await expect(checks).toContainText('booster screens: opened in a browser');
 	await expect(checks).toContainText('info: booster: All screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.');
 	await expect(checks).toContainText('info: well-site: The other screens were opened');
+	await expect(checks.locator('.seen', { hasText: 'booster screens: opened in a browser' })).toHaveCount(1); // no tick
+	await expect(checks.locator('.ok', { hasText: 'booster screens' })).toHaveCount(0);
 	await expect(checks.locator('.notice', { hasText: 'well-site screens: only some opened' })).toHaveCount(1);
 	await expect(checks.locator('.notice', { hasText: 'epic screens: NOT opened' })).toHaveCount(1);
 	await expect(checks.locator('.bad', { hasText: 'rig screens: FAILED' })).toHaveCount(1);

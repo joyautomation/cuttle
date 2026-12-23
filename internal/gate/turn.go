@@ -3,6 +3,8 @@ package gate
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -49,8 +51,9 @@ func (b *Browser) now() time.Time {
 
 // held is one turn with a browser, and stands in the context of whoever has it.
 type held struct {
-	b    *Browser
-	done atomic.Bool
+	b       *Browser
+	done    atomic.Bool
+	renders atomic.Bool // a unit's screens are open
 }
 
 type heldKey struct{}
@@ -85,9 +88,14 @@ func (b *Browser) LookNow(ctx context.Context) error {
 	return b.look(ctx)
 }
 
+var errNoBrowser = errors.New("the gate has no browser")
+
 // look asks Look and keeps the answer, unless the look was cut short or
 // something else than the browser was in the way.
 func (b *Browser) look(ctx context.Context) error {
+	if b == nil || b.Look == nil {
+		return errNoBrowser
+	}
 	ctx, release, err := b.turn(ctx)
 	if err != nil {
 		return err
@@ -121,11 +129,12 @@ func (b *Browser) ready(ctx context.Context) error {
 
 // withBrowser waits for the browser, sees to it that it was looked at, and runs
 // do, whose context has the browser. why says that there can be no render now: then
-// do didn't run, and the unit isn't at fault. err is do's, or ctx's.
+// do didn't run, and the unit isn't at fault. err is do's, or ctx's. The turn is one
+// for all that do starts, so it opens one unit after the other.
 func (g *Gate) withBrowser(ctx context.Context, do func(context.Context) error) (why, err error) {
 	b := g.Browser
 	if b == nil || b.Runner == nil || b.MayRender == nil || b.Look == nil {
-		return errors.New("the gate has no browser"), nil
+		return errNoBrowser, nil
 	}
 	ctx, release, err := b.turn(ctx)
 	if err != nil {
@@ -172,14 +181,22 @@ func (g *Gate) ownWord(ctx context.Context) (string, error) {
 // the browser for several units is asked before each: what became known since, by
 // ownWord too, counts for the next one.
 func (g *Gate) renderUnit(ctx context.Context, unit string, c unitCopy, t *renderTime) (r renderRun, why, err error) {
-	if g.Browser == nil || g.Browser.MayRender == nil || g.Browser.Look == nil || c.dir == "" {
-		return r, errors.New("gate: a render without a browser or a copy"), nil
+	if g.Browser == nil || g.Browser.MayRender == nil || g.Browser.Look == nil {
+		return r, errNoBrowser, nil
+	}
+	if filepath.Dir(c.dir) != filepath.Clean(g.Scratch) || !strings.HasPrefix(filepath.Base(c.dir), copyPrefix) {
+		return r, errors.New("gate: a render of something else than a copy of a unit"), nil
 	}
 	ctx, release, err := g.Browser.turn(ctx)
 	if err != nil {
 		return r, nil, err
 	}
 	defer release()
+	h := ctx.Value(heldKey{}).(*held)
+	if !h.renders.CompareAndSwap(false, true) {
+		return r, errors.New("gate: two renders at once in one turn"), nil
+	}
+	defer h.renders.Store(false)
 	why = g.Browser.ready(ctx)
 	if ctx.Err() != nil {
 		return r, nil, ctx.Err()

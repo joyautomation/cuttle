@@ -117,9 +117,9 @@ func TestOpenScreens(t *testing.T) {
 		{"no browser twice, and then not for the gate's page", []ends{nope, nope}, []error{nil, errors.New("x")}, true, "none opens the gate's own page either", ScreensOpened},
 		{"no browser once", []ends{nope, good}, []error{nil}, true, allOpened, ""},
 		{"no browser, then no answer", []ends{nope, none}, []error{nil, nil}, false, "It was tried twice, and the gate's own page did open", ""},
-		{"no sandbox", []ends{{no: broken}}, nil, true, whyFault, "/home"},
-		{"a run that is lost", []ends{{code: -1, err: broken}}, nil, true, whyFault, "/home"},
-		{"no sandbox the second time", []ends{none, {no: broken}}, nil, true, whyFault, "/home"},
+		{"no sandbox", []ends{{no: broken}}, nil, true, whyBroken, "/home"},
+		{"a run that is lost", []ends{{code: -1, err: broken}}, nil, true, whyBroken, "/home"},
+		{"no sandbox the second time", []ends{none, {no: broken}}, nil, true, whyBroken, "/home"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			o := newOpener(t, map[string]map[string]string{"u": screenUnit("")}, c.runs...)
@@ -172,6 +172,22 @@ func TestFileAtAPage(t *testing.T) {
 	s := steps(o.run(t, builder.GateSpec{}), store.StepScreens, "u")
 	if want := `Give the screen's folder another name: "/a"`; s == nil || s.OK || !strings.Contains(stepText(s), want) {
 		t.Errorf("no %q in %s", want, stepText(s))
+	}
+}
+
+// When the gate can't name the unit's pages, nothing says that all were opened, so
+// the unit fails before any is.
+func TestPagesWithoutNames(t *testing.T) {
+	for out, want := range map[string]string{
+		strings.Replace(built("2 pages"), "built hmi/", "built gone/", 1): `naut built screens from "gone/", and the gate finds no app there`,
+		"built something else\n": "the gate can't tell which screens naut built for the unit",
+	} {
+		files := screenUnit("")
+		files["hmi.out"] = out
+		s := steps(newOpener(t, map[string]map[string]string{"u": files}).run(t, builder.GateSpec{}), store.StepScreens, "u")
+		if s == nil || s.OK || !strings.Contains(stepText(s), "can't be checked: "+want) || strings.Contains(stepText(s), ScreensOpened) {
+			t.Errorf("%q: %s", out, stepText(s))
+		}
 	}
 }
 
@@ -345,13 +361,18 @@ func TestStopWhileOpening(t *testing.T) {
 }
 
 func TestChangedPages(t *testing.T) {
-	dir := t.TempDir()
-	writeUnit(t, dir, map[string]string{"nautilus.yaml": "server: { hmi: ui }\n", "ui/src/routes/+page.svelte": "x"})
+	from := func(src string) string { return strings.Replace(built("2 pages"), "built hmi/", "built "+src, 1) }
 	pages := []string{"/", "/a", "/a/b", "/(g)/c d"}
-	got := changedPages("u", dir, []string{"units/u/ui/src/routes/+layout.svelte", "units/u/ui/src/routes/a/b/x.js", "units/u/ui/src/routes/(g)/c d/+page.svelte",
+	got := changedPages("u", from("ui/"), []string{"units/u/ui/src/routes/+layout.svelte", "units/u/ui/src/routes/a/b/x.js", "units/u/ui/src/routes/(g)/c d/+page.svelte",
 		"units/v/ui/src/routes/a/+page.svelte", "units/u/ui/src/routesa/+page.svelte", "units/u/hmi/src/routes/a/+page.svelte", "units/u/ui/src/routes/gone/+page.svelte"}, pages)
 	if want := map[string]bool{"/": true, "/a/b": true, "/(g)/c d": true}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("%v, want %v", got, want)
+	}
+	// The folder is naut's word, as with server.hmi: 123. Naut's own app has none.
+	for src, want := range map[string]int{"123/": 1, mimicPages: 0, plantPages: 0} {
+		if got := changedPages("u", from(src), []string{"units/u/123/src/routes/a/+page.svelte"}, pages); len(got) != want {
+			t.Errorf("built %s: %v", src, got)
+		}
 	}
 }
 
@@ -391,8 +412,10 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 	hangs := realUnits()["page"]
 	hangs[page] = "<script>for (;;) {}</script>\n<h1>x</h1>\n"
 	writeUnit(t, filepath.Join(exp, "units/hangs"), hangs)
-	// Its memory is that of the scope, which only CI has: elsewhere it is the machine's.
-	if os.Getenv("CI") != "" {
+	// Its memory is that of the scope, which only GitHub's runner is known to have: elsewhere
+	// it is the machine's, also on a builder that sets CI.
+	inCI := os.Getenv("GITHUB_ACTIONS") != ""
+	if inCI {
 		eats := realUnits()["page"]
 		eats[page] = "<script>\n\tconst all = [];\n\tfor (;;) all.push(new Uint8Array(1 << 26).fill(1));\n</script>\n<h1>x</h1>\n"
 		writeUnit(t, filepath.Join(exp, "units/eats"), eats)
@@ -421,7 +444,7 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 		{"none", false, true, nil},
 	} {
 		t.Run(fmt.Sprintf("%s, revert %v", c.unit, c.revert), func(t *testing.T) {
-			if c.unit == "eats" && os.Getenv("CI") == "" {
+			if c.unit == "eats" && !inCI {
 				t.Skip("only in CI: without a real scope this page takes all of the machine's memory")
 			}
 			t.Parallel()

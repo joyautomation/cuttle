@@ -88,6 +88,22 @@ describe('the step that opens screens', () => {
 		expect(step('hmi-build', false)).toEqual(['screens build: FAILED', false]);
 		expect(step('check', true)).toEqual(['check: passed', false]);
 	});
+	it('gets no tick, for nobody knows whether a screen is right', () => {
+		const row = (ok: boolean, ...diagnostics: { severity: 'warning' | 'info'; id: string; message: string }[]) => {
+			const { blind, seen } = gateByReq([{ unit: 'lift', step: 'screens', ok, req_ids: [], diagnostics }])[0].results[0];
+			return [!!blind, !!seen];
+		};
+		expect(row(true, opened)).toEqual([false, true]);
+		expect(row(true, note('a'), opened)).toEqual([true, false]);
+		expect(row(false, opened)).toEqual([false, false]);
+		expect(gateByReq([{ unit: 'lift', step: 'check', ok: true, req_ids: [], diagnostics: [] }])[0].results[0].seen).toBeUndefined();
+	});
+	it('says at Approve that nobody looked, also when the gate gave no reason', () => {
+		const at = (ok: boolean, step: string) => { const r = fx('detail_review').rounds.at(-1)!; r.gate.push({ unit: 'lift', step, ok, req_ids: [], diagnostics: [] }); return screenNotices(r); };
+		expect(at(true, 'screens')).toEqual([{ unit: 'lift', message: "The unit's own screens were NOT checked, and the gate gave no reason." }]);
+		expect(at(false, 'screens')).toEqual([]);
+		expect(at(true, 'check')).toEqual([]);
+	});
 	it('names every notice for the person who approves', () => {
 		const r = fx('detail_review').rounds.at(-1)!;
 		r.gate.push({ unit: 'lift', step: 'screens', ok: true, req_ids: [], diagnostics: [note('a'), note('b'), opened, off] });

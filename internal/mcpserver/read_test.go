@@ -324,6 +324,21 @@ func aDetail() api.Detail {
 	return d
 }
 
+// A line about screens is whole: how many more pages there are stands at its end.
+func TestScreensAreWhole(t *testing.T) {
+	d := aDetail()
+	long := strings.Repeat("x", 1950) + "; and 7 more."
+	about := []store.Diagnostic{{Severity: store.SevWarning, ID: "cuttle/screens-not-checked", Message: long}, {Severity: store.SevError, ID: "hmi/render-error", Message: "boom"}}
+	d.Rounds[1].Gate = []store.GateStep{{Unit: "lift", Step: store.StepScreens, Diagnostics: about}, {Unit: "lift", Step: store.StepCheck, Diagnostics: about}}
+	g := viewRequest(d).Gate
+	if m := g[0].Diagnostics; m[0].Message.Text != long || m[0].Message.Cut || m[0].Message.By != byCuttle || m[1].Message.By != "naut" {
+		t.Errorf("%+v %+v", m[0].Message, m[1].Message)
+	}
+	if m := g[1].Diagnostics[0].Message; len(m.Text) != 500 || m.By != "naut" {
+		t.Errorf("another step: %+v", m)
+	}
+}
+
 func TestGetRequest(t *testing.T) {
 	e := setup(t)
 	cs := e.connect("laptop")
