@@ -1,0 +1,403 @@
+package gate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/sandbox"
+)
+
+// asked is a browser whose answers the test chooses, on a clock of its own.
+type asked struct {
+	*Browser
+	at     time.Time
+	may    error
+	says   error
+	looks  int
+	during func()
+}
+
+func newAsked() *asked {
+	a := &asked{Browser: &Browser{}, at: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+	a.Now = func() time.Time { return a.at }
+	a.MayRender = func() error { return a.may }
+	a.Look = func(context.Context) error {
+		a.looks++
+		if a.during != nil {
+			a.during()
+		}
+		return a.says
+	}
+	a.Runner = &says{}
+	return a
+}
+
+// When the browser is looked at again, and what is kept of a look.
+func TestTheBrowserIsLookedAtAgain(t *testing.T) {
+	broken := errors.New("broken")
+	for _, c := range []struct {
+		what  string
+		says  error
+		after time.Duration
+		again bool
+	}{
+		{"passed, a day less a second ago", nil, 24*time.Hour - time.Second, false},
+		{"passed, a day ago", nil, 24 * time.Hour, true},
+		{"failed, just now", broken, 0, false},
+		{"failed, ten minutes less a second ago", broken, 10*time.Minute - time.Second, false},
+		{"failed, ten minutes ago", broken, 10 * time.Minute, true},
+		{"the clock was set back", nil, -time.Second, true},
+		{"no memory, just now", NotNow(broken), 0, true},
+	} {
+		a := newAsked()
+		g := &Gate{Browser: a.Browser}
+		a.says = c.says
+		ran := 0
+		do := func() error { ran++; return nil }
+		why, err := g.withBrowser(context.Background(), do)
+		if err != nil || !errors.Is(why, c.says) || a.looks != 1 || (ran == 1) != (c.says == nil) {
+			t.Fatalf("%s: the first time: %v %v, %d looks, %d runs", c.what, why, err, a.looks, ran)
+		}
+		a.at = a.at.Add(c.after)
+		a.says = nil // put right meanwhile
+		why, err = g.withBrowser(context.Background(), do)
+		if err != nil || (a.looks == 2) != c.again || (why == nil) != (c.again || c.says == nil) {
+			t.Errorf("%s: %d looks, then %v %v", c.what, a.looks, why, err)
+		}
+	}
+}
+
+// What is in the way of a render now is asked first each time, and never kept.
+func TestWhatIsInTheWayNow(t *testing.T) {
+	a := newAsked()
+	g := &Gate{Browser: a.Browser}
+	ran := 0
+	do := func() error { ran++; return nil }
+	a.may = errors.New("little memory")
+	if why, err := g.withBrowser(context.Background(), do); err != nil || !IsNotNow(why) || !errors.Is(why, a.may) || a.looks != 0 || ran != 0 {
+		t.Errorf("%v %v, %d looks, %d runs", why, err, a.looks, ran)
+	}
+	a.may = nil
+	if why, err := g.withBrowser(context.Background(), do); why != nil || err != nil || a.looks != 1 || ran != 1 {
+		t.Errorf("then: %v %v, %d looks, %d runs", why, err, a.looks, ran)
+	}
+	boom := errors.New("boom")
+	if why, err := g.withBrowser(context.Background(), func() error { return boom }); why != nil || err != boom {
+		t.Errorf("do's own error: %v %v", why, err)
+	}
+	if NotNow(nil) != nil || IsNotNow(boom) || IsNotNow(nil) {
+		t.Error("NotNow")
+	}
+	// Serve stops in the middle of a look: nothing is known then.
+	ctx, stop := context.WithCancel(context.Background())
+	a = newAsked()
+	a.during, a.says = stop, errors.New("cut short")
+	if why, err := (&Gate{Browser: a.Browser}).withBrowser(ctx, do); why != nil || err != context.Canceled || !a.looked.IsZero() {
+		t.Errorf("stopped: %v %v, looked %v", why, err, a.looked)
+	}
+	for _, b := range []*Browser{nil, {}, {Runner: a.Runner, MayRender: a.MayRender}, {Runner: a.Runner, Look: a.Look}, {MayRender: a.MayRender, Look: a.Look}} {
+		if why, err := (&Gate{Browser: b}).withBrowser(context.Background(), do); why == nil || err != nil {
+			t.Errorf("no browser: %v %v", why, err)
+		}
+	}
+}
+
+// One at a time, serve's own look at its start included. Whoever waits can give up.
+func TestOneRenderAtATime(t *testing.T) {
+	a := newAsked()
+	var now, most atomic.Int32
+	busy := func() {
+		most.Store(max(most.Load(), now.Add(1)))
+		time.Sleep(5 * time.Millisecond)
+		now.Add(-1)
+	}
+	a.during = busy
+	a.says = NotNow(errors.New("x")) // so everyone looks
+	g := &Gate{Browser: a.Browser}
+	done := make(chan struct{})
+	for i := range 12 {
+		go func() {
+			if i%2 == 0 {
+				a.LookNow(context.Background())
+			} else {
+				g.withBrowser(context.Background(), func() error { busy(); return nil })
+			}
+			done <- struct{}{}
+		}()
+	}
+	for range 12 {
+		<-done
+	}
+	if most.Load() != 1 || a.looks != 12 {
+		t.Errorf("%d at once, %d looks", most.Load(), a.looks)
+	}
+	release, err := a.turn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer stop()
+	if why, err := g.withBrowser(ctx, func() error { t.Error("ran"); return nil }); why != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("waiting: %v %v", why, err)
+	}
+	release()
+	release()
+	next, err := a.turn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release() // of an earlier turn: this one stays
+	if len(a.busy) != 1 {
+		t.Error("an old release gave a turn back that isn't its own")
+	}
+	next()
+}
+
+// ends is a Runner whose run ends as the test says.
+type ends struct {
+	code int
+	err  error
+	out  string
+	hang bool
+	no   error
+	took func()
+}
+
+func (e ends) Start(_ context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
+	if e.took != nil {
+		e.took()
+	}
+	if e.no != nil {
+		return nil, e.no
+	}
+	sp.Stdout.Write([]byte(e.out))
+	if e.hang {
+		return hung(make(chan struct{})), nil
+	}
+	return e, nil
+}
+func (e ends) Wait() (int, error)       { return e.code, e.err }
+func (ends) Stop(_ time.Duration) error { return nil }
+
+// How a unit's render ended, as the verdict wants it. A fault of the machine is
+// never the unit's.
+func TestRenderUnit(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		r    ends
+		want renderRun
+		why  string
+	}{
+		{"an answer", ends{code: 1, out: "{}"}, renderRun{code: 1, out: "{}"}, ""},
+		{"no answer", ends{code: 3}, renderRun{code: 3}, ""},
+		{"out of memory", ends{code: 137, err: sandbox.ErrOOM, out: "{}"}, renderRun{end: endMemory}, ""},
+		{"killed by its scope", ends{code: 143, err: fmt.Errorf("%w (signal)", sandbox.ErrScopeKilled), out: "{}"}, renderRun{code: 137}, ""},
+		{"out of time", ends{hang: true, out: "{}"}, renderRun{end: endTime}, ""},
+		{"too much", ends{out: strings.Repeat("x", maxOutput+1)}, renderRun{end: endOutput}, ""},
+		{"no sandbox", ends{no: errors.New("no bubblewrap")}, renderRun{}, "no bubblewrap"},
+		{"a run that can't be waited for", ends{code: -1, err: errors.New("lost")}, renderRun{}, "lost"},
+	} {
+		a := newAsked()
+		c.r.took = func() { a.at = a.at.Add(time.Minute) }
+		a.Runner = c.r
+		g := &Gate{Scratch: t.TempDir(), Timeout: time.Minute, Browser: a.Browser}
+		if c.r.hang {
+			g.Timeout = 50 * time.Millisecond
+		}
+		spent := &renderTime{used: time.Minute}
+		got, why, err := g.renderUnit(context.Background(), "u", t.TempDir(), spent)
+		if err != nil || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", c.want) || (why == nil) != (c.why == "") || why != nil && !strings.Contains(why.Error(), c.why) {
+			t.Errorf("%s: %+v %v %v", c.what, got, why, err)
+		}
+		if spent.used != 2*time.Minute {
+			t.Errorf("%s: %s used", c.what, spent.used)
+		}
+	}
+	a := newAsked()
+	a.may = errors.New("too old by now")
+	g := &Gate{Scratch: t.TempDir(), Browser: a.Browser}
+	if _, why, err := g.renderUnit(context.Background(), "u", t.TempDir(), &renderTime{}); !errors.Is(why, a.may) || err != nil {
+		t.Errorf("%v %v", why, err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	a = newAsked()
+	a.Runner = ends{took: stop, err: sandbox.ErrOOM}
+	g.Browser = a.Browser
+	if _, why, err := g.renderUnit(ctx, "u", t.TempDir(), &renderTime{}); why != nil || err != context.Canceled {
+		t.Errorf("serve stops: %v %v", why, err)
+	}
+}
+
+func TestTheTimeOfARequest(t *testing.T) {
+	for used, want := range map[time.Duration]bool{0: true, 10 * time.Minute: true, 10*time.Minute + 1: false, 15 * time.Minute: false} {
+		if got := (&renderTime{used}).enough(5 * time.Minute); got != want {
+			t.Errorf("%s used: %v", used, got)
+		}
+	}
+}
+
+func TestCopyUnit(t *testing.T) {
+	export := t.TempDir()
+	udir := filepath.Join(export, "units", "u")
+	writeUnit(t, udir, map[string]string{"nautilus.yaml": "name: u\n", "a b/ü.st": "x", "run.sh": "#!/bin/sh\n"}, "/(ops)/a b")
+	os.Chmod(filepath.Join(udir, "run.sh"), 0o755)
+	os.Mkdir(filepath.Join(udir, "empty"), 0o755)
+	writeUnit(t, filepath.Join(export, "units", "other"), map[string]string{"secret": "theirs"})
+	g := &Gate{Scratch: filepath.Join(t.TempDir(), "gate")}
+	left := func() int { ents, _ := os.ReadDir(g.Scratch); return len(ents) }
+	dir, err := g.copyUnit(udir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(dir) != g.Scratch || !strings.HasPrefix(filepath.Base(dir), copyPrefix) {
+		t.Errorf("the copy is in %s", dir)
+	}
+	list := func(dir string) (all []string) {
+		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			rel, _ := filepath.Rel(dir, p)
+			b, _ := os.ReadFile(p)
+			all = append(all, rel+"="+string(b))
+			return err
+		})
+		return all
+	}
+	if got, want := list(dir), list(udir); !slices.Equal(got, want) || len(got) < 10 {
+		t.Errorf("the copy:\n%q\nwant\n%q", got, want)
+	}
+	os.RemoveAll(dir)
+
+	// Nothing that isn't the unit's own comes along, and a refused copy leaves nothing.
+	bad := filepath.Join(udir, "x")
+	for what, mk := range map[string]func() error{
+		"a link out of the unit": func() error { return os.Symlink("../other/secret", bad) },
+		"a link inside the unit": func() error { return os.Symlink("nautilus.yaml", bad) },
+		"a link to a folder":     func() error { return os.Symlink("/etc", bad) },
+		"a pipe":                 func() error { return syscall.Mkfifo(bad, 0o644) },
+	} {
+		if err := mk(); err != nil {
+			t.Fatal(err)
+		}
+		if dir, err := g.copyUnit(udir); err == nil || dir != "" || !strings.Contains(err.Error(), `"x" is neither a file nor a folder`) || left() != 0 {
+			t.Errorf("%s: %q %v, %d left", what, dir, err, left())
+		}
+		os.Remove(bad)
+	}
+	link := filepath.Join(export, "link")
+	os.Symlink("/nowhere", link)
+	if _, err := g.copyUnit(link); err == nil || left() != 0 {
+		t.Errorf("no unit: %v", err)
+	}
+
+	size, n := int64(0), len(list(udir))-1
+	filepath.WalkDir(udir, func(p string, d os.DirEntry, err error) error {
+		if fi, e := d.Info(); e == nil && fi.Mode().IsRegular() {
+			size += fi.Size()
+		}
+		return err
+	})
+	for _, c := range []struct {
+		bytes int64
+		files int
+		want  string
+	}{{size, n, ""}, {size - 1, n, "larger than"}, {size, n - 1, "more than"}} {
+		dir, err := g.copyUnitOf(udir, c.bytes, c.files)
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) || err != nil && left() != 0 {
+			t.Errorf("%d bytes, %d files: %v, %d left", c.bytes, c.files, err, left())
+		}
+		os.RemoveAll(dir)
+	}
+}
+
+// A start removes what a killed serve left, and nothing else.
+func TestSweep(t *testing.T) {
+	g := &Gate{Scratch: filepath.Join(t.TempDir(), "gate")}
+	if err := g.Sweep(); err != nil {
+		t.Errorf("no folder yet: %v", err)
+	}
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
+	for _, d := range []string{"gate-1/x", "probe-2", "unit-3/a/b", "other", "agate-1"} {
+		os.MkdirAll(filepath.Join(g.Scratch, d), 0o700)
+	}
+	os.Symlink(outside, filepath.Join(g.Scratch, "unit-3", "link"))
+	os.Symlink(outside, filepath.Join(g.Scratch, "unit-link"))
+	os.WriteFile(filepath.Join(g.Scratch, "unit-file"), nil, 0o600)
+	if err := g.Sweep(); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	ents, _ := os.ReadDir(g.Scratch)
+	for _, e := range ents {
+		left = append(left, e.Name())
+	}
+	if want := []string{"agate-1", "other", "unit-file", "unit-link"}; !slices.Equal(left, want) {
+		t.Errorf("left %q, want %q", left, want)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+		t.Error(err)
+	}
+}
+
+// All of it with the real browser: a unit of an export that the browser's sandbox
+// may not bind is opened from its copy, and nothing of it is left after.
+func TestRealNautOpensACopyWithChrome(t *testing.T) {
+	naut, _ := realNaut(t)
+	shell := os.Getenv("CUTTLE_TEST_SHELL")
+	if shell == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_SHELL is not set")
+		}
+		t.Skip("CUTTLE_TEST_SHELL isn't set")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if naut, err = filepath.EvalSymlinks(naut); err != nil {
+		t.Fatal(err)
+	}
+	udir := filepath.Join(root, "export/1/units/u")
+	writeUnit(t, udir, realUnits()["page"])
+	writeUnit(t, udir, nil, "/a b")
+	g := &Gate{Naut: naut, Scratch: filepath.Join(root, "gate")}
+	if err := os.Mkdir(g.Scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g.Browser = &Browser{Runner: &sandbox.Bwrap{Roots: []string{g.Scratch}, Refuse: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true, Browser: shell},
+		MayRender: func() error { return nil }}
+	g.Browser.Look = func(ctx context.Context) error { _, err := g.CheckBrowser(ctx); return err }
+	var spent renderTime
+	why, err := g.withBrowser(context.Background(), func() error {
+		if _, why, err := g.renderUnit(context.Background(), "u", udir, &spent); err != nil || why == nil || !strings.Contains(why.Error(), "bind /work") {
+			t.Errorf("the export itself: %v %v", why, err)
+		}
+		dir, err := g.copyUnit(udir)
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		r, why, err := g.renderUnit(context.Background(), "u", dir, &spent)
+		if why != nil || err != nil {
+			return fmt.Errorf("%v %v", why, err)
+		}
+		if v := r.judge(); v.is != renderFails || !strings.Contains(text(v), "boom") {
+			t.Errorf("%d: %s", v.is, text(v))
+		}
+		return nil
+	})
+	if why != nil || err != nil {
+		t.Fatal(why, err)
+	}
+	if ents, _ := os.ReadDir(g.Scratch); len(ents) != 0 || spent.used < time.Second {
+		t.Errorf("%d left, %s used", len(ents), spent.used)
+	}
+}

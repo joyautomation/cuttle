@@ -148,6 +148,9 @@ var defaultLimits = map[Profile]Limits{
 	Render: {CPUQuotaPercent: 200, MemoryBytes: 2 << 30, TasksMax: 512, TmpBytes: 512 << 20},
 }
 
+// RenderMemory is the most memory that one render may take.
+func RenderMemory() int64 { return defaultLimits[Render].MemoryBytes }
+
 func (l Limits) withDefaults(p Profile) Limits {
 	d := defaultLimits[p]
 	if l.CPUQuotaPercent == 0 {

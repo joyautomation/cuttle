@@ -99,14 +99,117 @@ func TestGateBrowserLine(t *testing.T) {
 // serve runs for months.
 func TestTheAgeIsAskedAnew(t *testing.T) {
 	pin := testPin(t)
-	b := &gateBrowser{pin: pin, now: on(pin, 89)}
-	may := b.forGate().MayRender
+	b := okBrowser(pin, 89)
+	may := b.mayRender
 	if err := may(); err != nil {
 		t.Fatalf("day 89: %v", err)
 	}
 	b.now = on(pin, 90)
 	if err := may(); !errors.Is(err, gatebrowser.ErrTooOld) {
 		t.Errorf("day 90, the same serve: %v", err)
+	}
+}
+
+// okBrowser is a browser on day n, on a machine where nothing is in the way.
+func okBrowser(pin gatebrowser.Pin, n int) *gateBrowser {
+	return &gateBrowser{pin: pin, now: on(pin, n), copy: func() string { return "" }, free: func() (int64, error) { return 1 << 40, nil }}
+}
+
+// What is asked before every render beside the age.
+func TestMayRender(t *testing.T) {
+	need := sandbox.RenderMemory()
+	if need < 1<<30 {
+		t.Fatalf("a render may take %d bytes", need)
+	}
+	for _, c := range []struct {
+		what   string
+		change func(*gateBrowser)
+		want   string // in the error, "" for none
+		line   string
+	}{
+		{"all is well", func(*gateBrowser) {}, "", "works"},
+		{"just enough memory", func(b *gateBrowser) { b.free = func() (int64, error) { return need, nil } }, "", "works"},
+		{"too little", func(b *gateBrowser) { b.free = func() (int64, error) { return need - 1, nil } }, "too little memory free: 2047 MiB, and opening screens can take 2048", "isn't used now: this machine has too little memory"},
+		{"nobody can tell", func(b *gateBrowser) { b.free = func() (int64, error) { return 0, errors.New("x") } }, "can't tell how much memory is free", "can't tell"},
+		{"an old copy", func(b *gateBrowser) { b.copy = func() string { return "differs" } }, "copy of bubblewrap isn't known to be up to date", "WARNING: the gate's browser isn't used: Cuttle's copy"},
+	} {
+		b := okBrowser(testPin(t), 1)
+		c.change(b)
+		err := b.mayRender()
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.what, err)
+		}
+		if l := b.line(nil, err); !strings.Contains(l, c.line) || strings.Contains(l, installBrowser) && errors.Is(err, errNoMemory) {
+			t.Errorf("%s: %s", c.what, l)
+		}
+	}
+}
+
+func TestMemAvailable(t *testing.T) {
+	for in, want := range map[string]int64{
+		"MemTotal: 9 kB\nMemFree: 8 kB\nMemAvailable:   68691608 kB\n": 68691608 << 10,
+		"MemAvailable: 0 kB\n":                    0,
+		"MemTotal: 9 kB\n":                        -1,
+		"MemAvailable: x kB\n":                    -1,
+		"MemAvailable: -5 kB\n":                   -1,
+		"MemAvailable: 5 MB\n":                    -1,
+		"MemAvailable: 99999999999999999999 kB\n": -1,
+	} {
+		if n, err := memAvailable(in); err != nil != (want < 0) || err == nil && n != want {
+			t.Errorf("%q: %d %v", in, n, err)
+		}
+	}
+	if n, err := freeMemory(); err != nil || n < 1<<20 {
+		t.Errorf("this machine: %d %v", n, err)
+	}
+}
+
+// Once a day serve says what has got old since its start.
+func TestDaily(t *testing.T) {
+	pin := testPin(t)
+	fine, old := func() string { return "" }, func() string { return "the copy differs" }
+	b := okBrowser(pin, 59)
+	b.dir = t.TempDir()
+	want := func(what string, b *gateBrowser, warn func() string, parts ...string) {
+		t.Helper()
+		got := daily(b, warn)
+		if len(got) != len(parts) {
+			t.Fatalf("%s: %q", what, got)
+		}
+		for i, p := range parts {
+			if !strings.HasPrefix(got[i], "WARNING: ") || !strings.Contains(got[i], p) {
+				t.Errorf("%s: no %q in %q", what, p, got[i])
+			}
+		}
+	}
+	want("day 59", b, fine)
+	b.now = on(pin, 60)
+	want("day 60, the same serve", b, fine, "browser is 60 days old, and Cuttle stops using it at 90")
+	want("and an old copy", b, old, "the copy differs", "60 days old")
+	b.now = on(pin, 90)
+	want("day 90", b, fine, "too old")
+	b.dir += "/none"
+	want("not installed", b, fine)
+	want("no browser for this machine", nil, old, "the copy differs")
+
+	ctx, stop := context.WithCancel(context.Background())
+	tick, said, done := make(chan time.Time), make(chan string, 9), make(chan struct{})
+	n := 0
+	go func() {
+		everyDay(ctx, tick, func() []string { n++; return []string{fmt.Sprint(n), "x"} }, func(l string) { said <- l })
+		close(done)
+	}()
+	tick <- time.Time{}
+	tick <- time.Time{}
+	stop()
+	<-done
+	close(said)
+	var all []string
+	for l := range said {
+		all = append(all, l)
+	}
+	if !slices.Equal(all, []string{"1", "x", "2", "x"}) {
+		t.Errorf("said %q", all)
 	}
 }
 
@@ -118,13 +221,13 @@ func TestTheBrowsersSandbox(t *testing.T) {
 	if err != nil {
 		t.Skip(err) // no browser for this kind of machine
 	}
-	bw := b.bw
+	bw := b.sandbox()
 	if !bw.Scope || bw.UnscopedForTests || bw.Browser != b.dir || bw.Bwrap != "" || bw.Helper != "" ||
 		!maps.Equal(bw.Tools, map[string]string{"naut": "/x/naut"}) || !slices.Equal(bw.Roots, []string{"/state/gate"}) || !slices.Equal(bw.Refuse, []string{"/state"}) {
 		t.Errorf("%+v", bw)
 	}
-	if b.forGate().Runner != sandbox.Runner(bw) {
-		t.Error("the gate gets another sandbox")
+	if g := b.forGate(); g.Runner != sandbox.Runner(b) || g.MayRender == nil || g != b.forGate() {
+		t.Errorf("the gate gets %+v", g)
 	}
 }
 
@@ -161,10 +264,10 @@ func TestServesGateBrowserRealNautWithChrome(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.now = on(pin, n)
-		if change != nil {
-			change(b.bw)
+		if mk := b.sandbox; change != nil {
+			b.sandbox = func() *sandbox.Bwrap { bw := mk(); change(bw); return bw }
 		}
-		return b.check(context.Background(), &gate.Gate{Scratch: filepath.Join(state, "gate"), Browser: b.forGate()})
+		return b.line(b.check(context.Background(), &gate.Gate{Scratch: filepath.Join(state, "gate"), Browser: b.forGate()}))
 	}
 	want := func(what, got string, parts ...string) {
 		t.Helper()
@@ -176,11 +279,36 @@ func TestServesGateBrowserRealNautWithChrome(t *testing.T) {
 		}
 	}
 	want("nothing there", line(1, nil), "is not installed")
+	// One serve, through all that follows until it works.
+	serve, clock := b, pin.Released.AddDate(0, 0, 1)
+	var log []string
+	serve.now, serve.log = func() time.Time { return clock }, func(l string) { log = append(log, l) }
+	g := &gate.Gate{Scratch: filepath.Join(state, "gate"), Browser: serve.forGate()}
+	serve.lookWith(g)
+	look := func() error { return serve.forGate().LookNow(context.Background()) }
+	if err := look(); !errors.Is(err, gatebrowser.ErrNotInstalled) {
+		t.Errorf("one serve, nothing there: %v", err)
+	}
 	os.MkdirAll(filepath.Dir(b.dir), 0o755)
 	if out, err := exec.Command("cp", "-r", "--preserve=mode", "--reflink=auto", shell, b.dir).CombinedOutput(); err != nil {
 		t.Fatalf("cp: %v %s", err, out)
 	}
 	want("installed", line(1, nil), "the gate's browser works")
+	// What was wrong when serve started is put right without a restart.
+	launch := filepath.Join(serve.dir, sandbox.BrowserLauncher)
+	os.Rename(launch, launch+"-away")
+	if err := look(); err == nil {
+		t.Error("one serve, no launcher: no error")
+	}
+	os.Rename(launch+"-away", launch)
+	for range 2 { // the same line isn't said twice
+		if err := look(); err != nil {
+			t.Errorf("one serve, repaired: %v", err)
+		}
+	}
+	if len(log) != 3 || !strings.Contains(log[0], "is not installed") || !strings.Contains(log[2], "browser works") {
+		t.Errorf("one serve said %q", log)
+	}
 	want("no bubblewrap", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "/no/bwrap", "restart cuttle serve to try again")
 	want("60 days", line(60, nil), "WARNING: the gate's browser works, but it is 60 days old")
 	// Nothing is started then: this bubblewrap doesn't exist, and the line doesn't say so.

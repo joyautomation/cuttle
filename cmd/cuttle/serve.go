@@ -284,6 +284,14 @@ func runServe(args []string) int {
 	var loop sync.WaitGroup
 	defer loop.Wait()
 	defer stop()
+	if g, ok := svc.Builder.Gate.(*gate.Gate); ok {
+		if err := g.Sweep(); err != nil {
+			fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: can't remove what the gate left behind:", err)
+		}
+		if browser != nil {
+			browser.lookWith(g)
+		}
+	}
 	loop.Add(1)
 	go func() {
 		defer loop.Done()
@@ -299,7 +307,15 @@ func runServe(args []string) int {
 			if w := g.NautWarning(ctx); w != "" && ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", w)
 			}
-			checkGateBrowser(ctx, browser, noBrowser, g)
+			checkGateBrowser(ctx, browser, noBrowser)
+		}()
+		loop.Add(1)
+		go func() {
+			defer loop.Done()
+			day := time.NewTicker(24 * time.Hour)
+			defer day.Stop()
+			everyDay(ctx, day.C, func() []string { return daily(browser, sandbox.CopyWarning) },
+				func(l string) { fmt.Fprintln(os.Stderr, "cuttle serve:", l) })
 		}()
 	}
 
