@@ -280,12 +280,13 @@ func TestLongListsKeepTheirCount(t *testing.T) {
 }
 
 // A unit can make more warnings than the gate shows: the notice stays.
+// The list is cut at maxDiags; the notice and the line about the cut come on top.
 func TestNoWarningHidesTheNotice(t *testing.T) {
 	w := strings.TrimSuffix(strings.Repeat(`{"severity":"warning","id":"st/unused","message":"x"},`, 2*maxDiags), ",")
 	body := strings.Replace(rendered(`"incomplete"`, skip("/[id]", "route-parameter")), `"diagnostics":[]`, `"diagnostics":[`+w+`]`, 1)
 	g, exp := setup(t, map[string]map[string]string{"u": {"check.json": body, "hmi/x": ""}})
 	st := run(t, g, exp, "u")[0]
-	if !st.OK || len(st.Diagnostics) != maxDiags+1 || st.Diagnostics[0].ID != ScreensNotChecked {
+	if !st.OK || len(st.Diagnostics) != maxDiags+2 || st.Diagnostics[0].ID != ScreensNotChecked {
 		t.Fatalf("ok %v, %d diagnostics, the first is %+v", st.OK, len(st.Diagnostics), st.Diagnostics[0])
 	}
 }

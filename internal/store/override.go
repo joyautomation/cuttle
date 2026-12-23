@@ -7,6 +7,8 @@ package store
 
 // CanOverride says whether a person could take this failed step's findings upon
 // themselves: its run finished, and every error in it is of a rule that ran and failed.
+// Only a revert can be approved that way. A step doesn't know what it is a step of: the
+// caller has to look at the request's RevertOf.
 func (s GateStep) CanOverride() bool {
 	if s.OK || !s.Finished {
 		return false

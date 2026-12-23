@@ -67,12 +67,13 @@ func isSuitePath(u, p string) bool {
 
 // testEvent is the part of one `naut test -json` line the gate reads.
 type testEvent struct {
-	Type   string `json:"type"` // "" for a test case; "requirement" for a coverage line
-	Failed int    `json:"failed"`
-	Suite  string `json:"suite"`
-	Name   string `json:"name"`
-	Passed *bool  `json:"passed"`
-	Status string `json:"status"`
+	Type        string `json:"type"`        // "" for a test case; "requirement" for a coverage line
+	Requirement string `json:"requirement"` // its ID, on a coverage line
+	Failed      int    `json:"failed"`
+	Suite       string `json:"suite"`
+	Name        string `json:"name"`
+	Passed      *bool  `json:"passed"`
+	Status      string `json:"status"`
 }
 
 // maxFailed is how many failed cases of a unit the card lists.
@@ -136,7 +137,7 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 			// counts failures can only add one.
 			if ev.Failed > 0 {
 				failed++
-				add(store.SevError, "cuttle/test-failed", clip(fmt.Sprintf("requirement %s: %d failed", ev.Type, ev.Failed), 500))
+				add(store.SevError, "cuttle/test-failed", clip(fmt.Sprintf("%s: %d failed", strings.TrimSpace(ev.Type+" "+ev.Requirement), ev.Failed), 500))
 			}
 			continue
 		}

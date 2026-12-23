@@ -149,6 +149,48 @@ func TestCheckFinished(t *testing.T) {
 	}
 }
 
+// That nobody looked at the screens is said however many errors there are: a person who
+// takes the errors upon themselves has to know it.
+func TestManyErrorsDontHideThatNoScreenWasLookedAt(t *testing.T) {
+	for _, n := range []int{1, maxDiags - 1, maxDiags} {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = aRule
+		}
+		body := strings.Replace(fails1("off", ids...), `"diagnostics":[`, `"diagnostics":[{"severity":"warning","id":"st/warning","message":"w"},`, 1)
+		g, exp := setup(t, map[string]map[string]string{"u": {"check.json": body, "check.exit": "1"}})
+		s := steps(gateAs(t, true, g, exp, []string{"units/u/x"}, "u"), store.StepCheck, "u")
+		if !s.Finished || !s.CanOverride() || len(s.Diagnostics) < n+2 {
+			t.Fatalf("%d errors: finished %v, %d findings", n, s.Finished, len(s.Diagnostics))
+		}
+		if d := s.Diagnostics[n]; d.ID != ScreensNotChecked || d.Severity != store.SevWarning {
+			t.Errorf("%d errors: behind them is %+v", n, d)
+		}
+		if cut := hasID([]store.GateStep{*s}, "cuttle/truncated"); cut != (n == maxDiags) {
+			t.Errorf("%d errors: cut is %v", n, cut)
+		}
+	}
+}
+
+// An ID counts as naut gave it, and not as it is after what can't be shown is taken out.
+func TestAnIDIsNotMadeIntoAnother(t *testing.T) {
+	body := strings.Replace(fails1("no-hmi", aRule), `"plant/error"`, `"plant/\u0007error"`, 1)
+	g, exp := setup(t, map[string]map[string]string{"u": {"check.json": body, "check.exit": "1"}})
+	s := steps(gateAs(t, true, g, exp, []string{"units/u/x"}, "u"), store.StepCheck, "u")
+	if !s.Finished || s.CanOverride() || len(s.Diagnostics) != 1 || s.Diagnostics[0].ID != `"plant/\aerror"` {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestTheRequirementThatFailedIsNamed(t *testing.T) {
+	const req = `{"type":"requirement","requirement":"R4.2","status":"failed","tests":1,"ran":1,"failed":1}` + "\n"
+	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(map[string]string{"u_test.yaml": "x", "test.json": failEv + req, "test.exit": "1"})})
+	s := steps(gateAs(t, true, g, exp, []string{"units/u/x"}, "u"), store.StepTest, "u")
+	if n := len(s.Diagnostics); n != 2 || s.Diagnostics[1].Message != "requirement R4.2: 1 failed" {
+		t.Errorf("%+v", s.Diagnostics)
+	}
+}
+
 func TestTestFinished(t *testing.T) {
 	const req = `{"type":"requirement","requirement":"R1","status":"failed","tests":1,"ran":1,"failed":1}` + "\n"
 	other := func(rest string) string { return `{"suite":"u_test.yaml","name":"s"` + rest + "}\n" }
