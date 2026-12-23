@@ -64,8 +64,14 @@ func (b *gateBrowser) check(ctx context.Context, g *gate.Gate) string {
 	if err == nil {
 		if first, err = g.CheckBrowser(ctx); err != nil && ctx.Err() == nil {
 			// Only a reason that it knows says more than the render did.
+			// A wall that is missing is told before any of them.
 			var libs *sandbox.MissingLibrariesError
-			if why := b.bw.WhyNoBrowser(ctx); errors.As(why, &libs) || errors.Is(why, sandbox.ErrNoNested) {
+			var walls *sandbox.WallsError
+			var why error
+			if !errors.As(err, &walls) || len(walls.Wrong) == 0 {
+				why = b.bw.WhyNoBrowser(ctx)
+			}
+			if errors.As(why, &libs) || errors.Is(why, sandbox.ErrNoNested) {
 				err = why
 			} else {
 				err = errRender{err}
@@ -131,6 +137,8 @@ func (b *gateBrowser) verdict(err error) string {
 		} else {
 			do = "ask whoever runs this machine: something on it, or the container that Cuttle is in, forbids them."
 		}
+	case errors.Is(err, gate.ErrOldNaut):
+		do = "install a naut, " + gate.NeedsNaut + thenRestart
 	case errors.Is(err, sandbox.ErrLauncher):
 		do = "run `" + installBrowser + "` again" + thenRestart
 	case errors.As(err, &open) && above(open.Paths[0]):
@@ -161,6 +169,8 @@ func (b *gateBrowser) verdict(err error) string {
 
 // errRender marks a render that failed though the installed files are right.
 type errRender struct{ error }
+
+func (e errRender) Unwrap() error { return e.error }
 
 func (errRender) Is(target error) bool { _, ok := target.(errRender); return ok }
 

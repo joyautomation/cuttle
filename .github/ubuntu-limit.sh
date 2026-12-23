@@ -106,7 +106,7 @@ has "$T/gate" "--- PASS: TestGateRunsAUnitWithTheLimitOn"
 go test -count=1 -race -v ./internal/sandbox >"$T/escape" || { cat "$T/escape"; die "the escape tests"; }
 grep -E '^(---|ok)' "$T/escape"
 has "$T/escape" "--- PASS: TestBwrapHardening"
-for t in Filter Shows Refusals RealNautProcessKinds RealNautReach RealNautOnlyThere RealNautLiftStation; do
+for t in Refusals FilterWithChrome ShowsWithChrome RealNaut{ProcessKinds,Reach,OnlyThere,LiftStation}WithChrome; do
   has "$T/escape" "--- PASS: TestRender$t "
 done
 

@@ -2,10 +2,12 @@ package gate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/joyautomation/cuttle/internal/sandbox"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -39,9 +41,14 @@ func (g *Gate) render(ctx context.Context, unit, dir string, wrap func(...string
 		ReadOnly: []sandbox.Bind{{Src: dir, Dst: "/work"}}}, unit, store.StepCheck, checkArgs)
 }
 
-// CheckBrowser opens the gate's own page in the browser and looks at Chrome's
-// processes meanwhile: nil when the page was opened without an error and Chrome
-// has all the walls of its own that it must have.
+// ErrOldNaut: this naut doesn't notice a page that throws in a folder whose name
+// has a space, or doesn't say what it opened.
+var ErrOldNaut = errors.New("this naut is too old: it can call a screen fine that it never opened")
+
+// CheckBrowser opens the gate's own two pages in the browser and looks at
+// Chrome's processes meanwhile: nil when one was opened without an error, the
+// other one's error was found, and Chrome has all the walls of its own that it
+// must have.
 //
 // A busy machine can spoil a run, so one that gave no answer, found no browser
 // or didn't see every kind of process gets a second try, and first is what was
@@ -57,7 +64,7 @@ func (g *Gate) CheckBrowser(ctx context.Context) (first, err error) {
 }
 
 func (g *Gate) checkBrowser(ctx context.Context) (spoiled bool, err error) {
-	dir, err := g.project(probeFiles)
+	dir, err := g.project(startFiles)
 	if err != nil {
 		return false, err
 	}
@@ -74,20 +81,37 @@ func (g *Gate) checkBrowser(ctx context.Context) (spoiled bool, err error) {
 	if errors.As(err, &walls) && len(walls.Wrong) > 0 { // whatever naut says
 		return false, fmt.Errorf("Chrome doesn't have its own sandbox as it must: %w", walls)
 	}
-	res, say, _ := answer(o.code, said)
+	res := &checkOut{}
+	if json.Unmarshal([]byte(said), res) != nil || o.code != 0 && o.code != 1 {
+		return true, fmt.Errorf("naut gave no answer (exit %d) on the gate's own page%s", o.code, o.detail)
+	}
+	thrown, others := 0, 0
+	for _, d := range *orNone(res.Diagnostics) {
+		route, _, text, ok := screenText(d)
+		switch {
+		case d.Severity != "error":
+		case ok && d.ID == renderError && route == "/a b" && strings.HasPrefix(text, "throws:") && strings.Contains(text, startThrows):
+			thrown++
+		case ok && d.ID == renderError && route == "/a b" && strings.HasPrefix(text, "the page is blank"): // since it threw
+		default:
+			others++
+		}
+	}
 	switch {
-	case res == nil:
-		return true, fmt.Errorf("naut gave %s on the gate's own page%s", say, o.detail)
 	case res.Render == nil:
-		return false, errors.New("this naut doesn't say whether it opened the gate's own page")
+		return false, ErrOldNaut
 	case *res.Render != "done":
 		why := ""
 		if i := slices.IndexFunc(*orNone(res.Diagnostics), func(d diag) bool { return d.ID == notRendered }); i >= 0 {
 			why = ": " + clip((*res.Diagnostics)[i].Message, 300)
 		}
 		return *res.Render == "no-browser", fmt.Errorf("naut says %q about the gate's own page%s", clip(*res.Render, 50), why)
-	case hasErrors(res):
+	case others > 0:
 		return false, errors.New("the gate's own page has an error in it")
+	case thrown == 0:
+		return false, ErrOldNaut
+	case o.code != 1:
+		return true, fmt.Errorf("naut found an error and ended with exit %d on the gate's own page%s", o.code, o.detail)
 	case err != nil:
 		return true, fmt.Errorf("Chrome doesn't have its own sandbox as it must: %w", err)
 	}
@@ -99,8 +123,4 @@ func orNone(ds *[]diag) *[]diag {
 		return &[]diag{}
 	}
 	return ds
-}
-
-func hasErrors(res *checkOut) bool {
-	return slices.ContainsFunc(*orNone(res.Diagnostics), func(d diag) bool { return d.Severity == "error" })
 }

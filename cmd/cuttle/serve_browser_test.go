@@ -57,6 +57,7 @@ func TestGateBrowserLine(t *testing.T) {
 		{"too old", 90, pin.MayRender(on(pin, 90)()), true, []string{"too old", "90 days ago", "update Cuttle"}, ""},
 		{"the clock", -1, pin.MayRender(on(pin, -1)()), true, []string{"clock is wrong", "set the clock"}, "update"},
 		{"changed", 1, errors.New(b.dir + "/x has changed"), true, []string{"x has changed.", "run `cuttle gate-browser install`"}, ""},
+		{"an old naut", 1, errRender{gate.ErrOldNaut}, true, []string{"this naut is too old", "never opened. What to do: install a naut, " + gate.NeedsNaut + ", and restart"}, "gate-browser install"},
 		{"another version's launcher", 1, fmt.Errorf("sandbox: %w", sandbox.ErrLauncher), true, []string{"another version of Cuttle", "run `cuttle gate-browser install` again, and restart"}, "new one"},
 		{"others above", 1, fmt.Errorf("sandbox: %w", &sandbox.OthersCanWriteError{Paths: []string{"/h/.local"}}), true, []string{"others can write to /h/.local. What", "run `chmod go-w /h/.local`, and restart"}, "gate-browser install"},
 		{"others above, two spaces", 1, &sandbox.OthersCanWriteError{Paths: []string{"/h/my  docs/.local"}}, true, []string{"run `chmod go-w '/h/my  docs/.local'`"}, "gate-browser install"},
@@ -129,7 +130,7 @@ func TestTheBrowsersSandbox(t *testing.T) {
 
 // The line for the machine as it is, with the installed browser and the pinned
 // naut, and then with one fault after the other.
-func TestServesGateBrowserRealNaut(t *testing.T) {
+func TestServesGateBrowserRealNautWithChrome(t *testing.T) {
 	naut, shell := os.Getenv("CUTTLE_TEST_NAUT"), os.Getenv("CUTTLE_TEST_SHELL")
 	if naut == "" || shell == "" {
 		if os.Getenv("CI") != "" {
@@ -197,7 +198,7 @@ func TestServesGateBrowserRealNaut(t *testing.T) {
 
 	wrap := filepath.Join(t.TempDir(), "bwrap")
 	os.WriteFile(wrap, []byte("#!/bin/sh\nexec bwrap --disable-userns \"$@\"\n"), 0o755)
-	want("no namespaces", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = wrap }), "user namespaces")
+	want("no namespaces", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = wrap }), "user namespaces", "The first of two tries failed: naut says")
 
 	// A list that fits the change: only the render can notice these.
 	chrome := filepath.Join(b.dir, "chrome-headless-shell")
@@ -207,7 +208,7 @@ func TestServesGateBrowserRealNaut(t *testing.T) {
 	}
 	os.WriteFile(chrome, []byte(strings.Replace(string(bin), "\x00libnss3.so\x00", "\x00libnss0.so\x00", 1)), 0o755)
 	relist(t, b.dir)
-	want("a missing library", line(1, nil), "libnss0.so", "install them")
+	want("a missing library", line(1, nil), "libnss0.so", "install them", "The first of two tries failed: naut says")
 
 	os.WriteFile(chrome, bin, 0o755)
 	os.Mkdir(filepath.Join(b.dir, "r"), 0o755)
@@ -220,6 +221,7 @@ func TestServesGateBrowserRealNaut(t *testing.T) {
 	os.WriteFile(chrome, []byte("#!/bin/sh\nexec "+sandbox.BrowserDir+"/r/chrome-headless-shell --no-sandbox \"$@\"\n"), 0o755)
 	relist(t, b.dir)
 	want("Chrome without its sandbox", line(1, nil), "WARNING", "doesn't have its own sandbox", "renderer has")
+	want("that, where it couldn't have one", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = wrap }), "doesn't have its own sandbox", "renderer has")
 }
 
 // relist writes the folder's list anew, as someone could who can write there.
@@ -248,7 +250,7 @@ func relist(t *testing.T, dir string) {
 
 // The command for Ubuntu knows every library that the pinned browser asks for,
 // but for libc's own, which every machine has.
-func TestLibPackages(t *testing.T) {
+func TestLibPackagesWithChrome(t *testing.T) {
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
 	if shell == "" {
 		if os.Getenv("CI") != "" {

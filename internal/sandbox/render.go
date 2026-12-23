@@ -42,17 +42,24 @@ const BrowserDir = "/opt/cuttle/browser"
 // anyway; in others that process would have only our filter.
 //
 // naut asks for WebGL in software (--enable-unsafe-swiftshader). The launcher
-// takes that out and passes on all else as it is. Together with our flag it gives
+// takes that out, also with white space around it, which Chrome trims, and
+// passes on all else as it is. Together with our flag it gives
 // no WebGL either, but it leaves a gap: Chrome 159 then starts three GPU processes
 // one after the other, and the first ran for 0.2 to 0.4 s without Chrome's filter
 // until it died. Without naut's flag there is one, which has the filter within
-// some 20 to 45 ms.
+// some 20 to 70 ms.
+//
+// Either measure alone keeps WebGL off in Chrome 159, and without naut's flag the
+// GPU process has its filter as soon without ours. So no test of a render as it
+// is would miss ours: TestRenderRealNautNoWebGLWithChrome puts naut's back.
 const (
 	BrowserLauncher     = "launch"
 	BrowserLauncherText = `#!/bin/sh
 for a; do
 	shift
-	case $a in
+	t=${a#"${a%%[![:space:]]*}"}
+	t=${t%"${t##*[![:space:]]}"}
+	case $t in
 	-enable-unsafe-swiftshader | -enable-unsafe-swiftshader=* | --enable-unsafe-swiftshader | --enable-unsafe-swiftshader=*) ;;
 	*) set -- "$@" "$a" ;;
 	esac

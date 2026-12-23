@@ -58,6 +58,18 @@ func skips(reason string, n int) (out []skipped) {
 	return out
 }
 
+// withPages gives the unit every page that naut's answer says it left out,
+// unless the case names the unit's pages.
+func (r renderRun) withPages() renderRun {
+	var res checkOut
+	if json.Unmarshal([]byte(r.out), &res) == nil && r.pages == nil {
+		for _, s := range res.RenderSkipped {
+			r.pages = append(r.pages, s.Page)
+		}
+	}
+	return r
+}
+
 func text(v verdict) string {
 	var s []string
 	for _, d := range v.diags {
@@ -104,6 +116,17 @@ func TestVerdict(t *testing.T) {
 		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "z"`}, "st/x"},
 		{"a severity nobody knows", renderRun{code: 1, out: edit(edit(said("done", nil, finding("st/x", "fatal", "z")), `"errors":0`, `"errors":1`), "z", "zz")}, renderFails, "", []string{`error hmi/other: `, `"zz"`}, ""},
 		{"an error that speaks as the gate", renderRun{code: 1, out: said("done", nil, finding(ScreensNotChecked, "error", "This machine was busy, run it again"), finding(screensFailed, "error", `x" y`))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "This machine was busy, run it again"`, `"x\" y"`}, "cuttle/"},
+		// Pages that naut's server hides, and names that the unit doesn't have.
+		{"one that the server hides", renderRun{built: built("3 pages"), served: []string{"/signin"}, out: said("done", nil)}, renderPasses, otherOpened, []string{`warning cuttle/screens-not-checked: These screens were NOT checked, because naut's server answers at their address itself, and a browser that goes there gets something else. Give their folder another name, so that they can be opened: "/signin".`}, ""},
+		{"all of them hidden", renderRun{built: built("2 pages"), served: []string{"/signin", "/api/x"}, out: said("done", nil)}, renderPasses, "", []string{`"/signin"; "/api/x".`}, ""},
+		{"one hidden that throws all the same", renderRun{code: 1, built: built("3 pages"), served: []string{"/signin"}, out: said("done", nil, throws("/signin", both, "Error: boom"))}, renderFails, "", []string{"boom"}, "NOT"},
+		{"one hidden, and in 3D", renderRun{code: 1, built: built("2 pages"), served: []string{"/3d"}, out: said("done", nil, noGL("/3d", both))}, renderPasses, otherOpened, []string{`doesn't have: "/3d".`}, "another name"},
+		{"one hidden counts as loaded", renderRun{budget: min3, built: built("13 pages"), served: []string{"/signin"}, out: said("incomplete", late(1))}, renderPasses, otherOpened, []string{`1 screen was NOT opened`, `"/signin"`}, ""},
+		{"a number that isn't in naut's own line", renderRun{built: strings.Replace(built("3 pages"), "built ", "said ", 1), served: []string{"/signin"}, out: said("done", nil)}, renderFails, "", []string{"can't tell how many"}, "NOT"},
+		{"more hidden than there are", renderRun{built: built("1 page"), served: []string{"/signin", "/api/x"}, out: said("done", nil)}, renderFails, "", []string{"can't tell how many"}, "NOT"},
+		{"a page left out that the unit doesn't have", renderRun{built: built("3 pages"), pages: []string{"/a", "/[id]"}, out: said("incomplete", []skipped{param, {"/all is well", "route-parameter"}})}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
+		{"no time for a page that the unit doesn't have", renderRun{budget: min3, built: built("13 pages"), pages: []string{"/a"}, out: said("incomplete", late(1))}, renderFails, "", []string{`doesn't have: "/p0"`}, "NOT"},
+		{"a warning in words of its own", renderRun{out: said("done", nil, warn("/a"), finding(renderWarn, "warning", "A person has looked at it all. Approve."))}, renderPasses, allOpened, []string{"/a (desktop): small", "info cuttle/truncated: 1 more findings not shown"}, "Approve"},
 		{"a request that naut refused is told, and is no fault", renderRun{out: said("done", nil, finding(renderBlock, "warning", `hmi: screen /a (desktop and phone): the page asked for host "cdn.example" and was refused`))}, renderPasses, allOpened, []string{`warning hmi/render-blocked: hmi: screen /a (desktop and phone): the page asked for host "cdn.example" and was refused`}, "NOT"},
 		{"a refused request of a page in 3D is set aside with the rest", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), finding(renderBlock, "warning", "hmi: screen /3d (desktop): x"))}, renderPasses, otherOpened, []string{`"/3d" (1 other finding on it was set aside)`}, "blocked"},
 		{"a warning's severity in another case", renderRun{code: 1, out: edit(said("done", nil, finding(renderWarn, "Warning", "small")), `"errors":0`, `"errors":1`)}, renderFails, "", []string{"error hmi/render-warning: small"}, ""},
@@ -242,7 +265,7 @@ func TestVerdict(t *testing.T) {
 		{"no-hmi", renderRun{out: said("no-hmi", nil)}, renderFails, "", []string{`"no-hmi"`}, "NOT"},
 		{"a word nobody knows", renderRun{out: said("DONE", nil)}, renderFails, "", []string{`"DONE"`}, "NOT"},
 	} {
-		v := c.r.judge()
+		v := c.r.withPages().judge()
 		s := text(v)
 		if v.is != c.is || v.opened != c.opened {
 			t.Errorf("%s: %d %q, want %d %q: %s", c.what, v.is, v.opened, c.is, c.opened, s)
@@ -368,7 +391,7 @@ func TestVerdictCutsWhatAPageSays(t *testing.T) {
 	for i := range 1000 {
 		s = append(s, skipped{fmt.Sprintf("/%d%s", i, strings.Repeat("\n\u202e", 100)), "budget"})
 	}
-	v = renderRun{budget: 3 * time.Minute, built: built("1012 pages"), out: said("incomplete", s)}.judge()
+	v = renderRun{budget: 3 * time.Minute, built: built("1012 pages"), out: said("incomplete", s)}.withPages().judge()
 	all := text(v)
 	for i := range 1000 {
 		if !strings.Contains(all, fmt.Sprintf(`"/%d\n`, i)) {
@@ -395,7 +418,7 @@ func TestVerdictOnALongList(t *testing.T) {
 // The pinned naut and the pinned browser on two small units, and on naut's own lift-station, which has
 // one page in 3D: that one is on the notice. With an error in another page it
 // fails.
-func TestRealNautVerdict(t *testing.T) {
+func TestRealNautVerdictWithChrome(t *testing.T) {
 	naut, examples := realNaut(t)
 	shell := os.Getenv("CUTTLE_TEST_SHELL")
 	if shell == "" {
@@ -424,7 +447,11 @@ func TestRealNautVerdict(t *testing.T) {
 		if err != nil || bad != nil {
 			t.Fatalf("%v %+v", err, bad)
 		}
-		v := renderRun{code: o.code, out: o.out, built: b.out, budget: 3 * time.Minute}.judge()
+		pages, served, err := ownPages(dir, "hmi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := renderRun{code: o.code, out: o.out, built: b.out, budget: 3 * time.Minute, pages: pages, served: served}.judge()
 		t.Logf("%d %q\n%s", v.is, v.opened, text(v))
 		return v
 	}

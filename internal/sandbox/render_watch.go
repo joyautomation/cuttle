@@ -48,9 +48,26 @@ const (
 	// the one that starts them, which keeps CAP_SYS_ADMIN there to give each a
 	// PID namespace of its own.
 	wallsZygoteAdmin = wallsApart + " filters=+0 nnp=1 caps=200000"
+	// At its start the browser forks itself into a user namespace, only to see
+	// whether that works. The fork is gone after about 1 ms and lacks nothing that
+	// the browser has: its rights are rights in that namespace alone. It is no
+	// fault, and it isn't the browser. One that stays is a fault.
+	wallsForkTest = "user=own pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps="
 )
 
-const kindLine = "kind="
+const (
+	kindLine = "kind="
+	// Chrome runs one GPU process. More, one after the other, mean that the first
+	// ones ended, and such a one can have been without its filter for longer than
+	// it was looked at. So each has a line of its own.
+	gpuKind = "gpu-process"
+)
+
+// briefly ends the line of a process that was seen for less than briefTime.
+const (
+	briefly   = " briefly"
+	briefTime = 200 * time.Millisecond
+)
 
 // WatchRender is the command for a Render sandbox that runs argv and looks at
 // Chrome's processes meanwhile. ReadWalls reads what it prints.
@@ -74,7 +91,7 @@ func (e *WallsError) Error() string {
 
 // ReadWalls takes the output of WatchRender apart: what the command itself
 // printed, and a WallsError unless every kind of process that Chrome runs was
-// seen, with the walls it must have. The lines come from inside the sandbox, so
+// seen, with the walls it must have, and one GPU process only. The lines come from inside the sandbox, so
 // they say something only about a page that is known to be harmless: they are
 // never read for a unit's.
 func ReadWalls(out string) (said string, err error) {
@@ -83,15 +100,18 @@ func ReadWalls(out string) (said string, err error) {
 		said, lines = out[:at], out[at:]
 	}
 	var bad WallsError
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for l := range strings.Lines(lines) {
 		l, ok := strings.CutPrefix(strings.TrimSpace(l), kindLine)
 		if !ok {
 			continue
 		}
 		kind, walls, _ := strings.Cut(l, " ")
-		walls, _, _ = strings.Cut(walls, " oom=")
-		seen[kind] = true
+		walls, rest, _ := strings.Cut(walls, " oom=")
+		if kind == "browser" && strings.HasPrefix(walls, wallsForkTest) && strings.HasSuffix(rest, briefly) {
+			continue
+		}
+		seen[kind]++
 		switch want := chromeWalls[kind]; {
 		case want == "":
 			bad.Wrong = append(bad.Wrong, fmt.Sprintf("a kind of process that Cuttle doesn't know: %.200q", l))
@@ -100,9 +120,12 @@ func ReadWalls(out string) (said string, err error) {
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(chromeWalls)) {
-		if !seen[k] {
+		if seen[k] == 0 {
 			bad.Missing = append(bad.Missing, k)
 		}
+	}
+	if n := seen[gpuKind]; n > 1 {
+		bad.Wrong = append(bad.Wrong, fmt.Sprintf("Chrome started %d GPU processes and must start one", n))
 	}
 	if bad.Wrong != nil || bad.Missing != nil {
 		return said, &bad
@@ -111,10 +134,11 @@ func ReadWalls(out string) (said string, err error) {
 }
 
 // watchRender runs a command and, while it runs, looks at every process that
-// Chrome starts. At the end it prints a line for each kind, as the process was
-// when last seen: Chrome puts its walls up after a process has started. One
-// first seen in the last half second of the run is left out. onPage is called
-// once, when a page is open.
+// Chrome starts. At the end it prints a line for each kind, and for each GPU
+// process, as the process was when last seen: Chrome puts its walls up after a process has started. One
+// first seen in the last half second of the run is left out, and one that lives
+// for less than the 20 ms between two looks can be missed. onPage is called once,
+// when a page is open.
 //
 // It reads /proc: of every process there the command line, and of Chrome's own
 // also the namespaces, the root, the oom_score_adj and the status. In a render
@@ -122,7 +146,7 @@ func ReadWalls(out string) (said string, err error) {
 func watchRender(argv []string, onPage func()) int {
 	self, _ := procOf("/proc", "self")
 	type seen struct {
-		first time.Time
+		first, last time.Time
 		procInfo
 	}
 	const settled = 500 * time.Millisecond
@@ -150,7 +174,7 @@ func watchRender(argv []string, onPage func()) int {
 				s = &seen{first: time.Now()}
 				procs[e.Name()] = s
 			}
-			s.procInfo = p
+			s.procInfo, s.last = p, time.Now()
 			if p.kind == "renderer" && onPage != nil && time.Since(s.first) > settled {
 				onPage()
 				onPage = nil
@@ -158,16 +182,23 @@ func watchRender(argv []string, onPage func()) int {
 		}
 		select {
 		case <-done:
-			lines := map[string]bool{}
+			var lines []string
 			for _, p := range procs {
 				if time.Since(p.first) < settled {
 					continue
 				}
-				lines[p.line(self)] = true
+				l := p.line(self)
+				if p.last.Sub(p.first) < briefTime { // so it ended long before the run did
+					l += briefly
+				}
+				lines = append(lines, l)
 			}
 			fmt.Println()
-			for _, l := range slices.Sorted(maps.Keys(lines)) {
-				fmt.Println(l)
+			slices.Sort(lines)
+			for i, l := range lines {
+				if i == 0 || l != lines[i-1] || strings.HasPrefix(l, kindLine+gpuKind+" ") {
+					fmt.Println(l)
+				}
 			}
 			return c.ProcessState.ExitCode()
 		case <-time.After(20 * time.Millisecond):
@@ -303,11 +334,11 @@ func (e *MissingLibrariesError) Error() string {
 // ErrNoNested: a process in the sandbox can't make a sandbox of its own.
 var ErrNoNested = errors.New("this machine doesn't let a program in Cuttle's sandbox make user namespaces, which Chrome's own sandbox needs")
 
-// What one run that looks for the reason may take and print.
-const (
-	whyTime   = 30 * time.Second
-	whyOutput = 64 << 10
-)
+// What one run that looks for the reason may take (a variable for its test) and
+// print.
+var whyTime = 30 * time.Second
+
+const whyOutput = 64 << 10
 
 // tryRender runs a command in a Render sandbox for at most limit, and returns
 // the start of what it printed.

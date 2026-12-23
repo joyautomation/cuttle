@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -40,8 +41,9 @@ var skipWords = map[string]string{
 	"nested-project":  "it belongs to another project inside this unit, which naut doesn't open",
 }
 
-// NeedsNaut is the oldest naut that says whether it looked at the screens.
-const NeedsNaut = "one built from Nautilus ea0e27f35 or newer"
+// NeedsNaut is the oldest naut that says whether it looked at the screens, and
+// tells when a page's address opened something else.
+const NeedsNaut = "one built from Nautilus 497d8a78a or newer"
 
 // notRendered is the ID of naut's line that it didn't open the screens of the
 // unit itself, whatever "render" says.
@@ -277,6 +279,17 @@ var probeFiles = map[string]string{
 	"main.st":                     "PROGRAM Main\nVAR x : BOOL; END_VAR\nx := TRUE;\nEND_PROGRAM\n",
 	"hmi/src/routes/+page.svelte": "<h1>Cuttle</h1>\n",
 }
+
+// startFiles are the start check's project: the gate's own page, and one that
+// throws, in a folder whose name has a space. A naut that doesn't find that page
+// says that it was fine, and would say so of a unit's.
+var startFiles = func() map[string]string {
+	files := maps.Clone(probeFiles)
+	files["hmi/src/routes/a b/+page.svelte"] = "<script>throw new Error('" + startThrows + "')</script>\n"
+	return files
+}()
+
+const startThrows = "thrown to see whether it is noticed"
 
 // render gives naut's "render" for the gate's own page, or what went wrong.
 func (p *probe) render(ctx context.Context, g *Gate) (string, error) {

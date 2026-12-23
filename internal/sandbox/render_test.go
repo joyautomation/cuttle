@@ -147,7 +147,9 @@ func TestBrowserLauncherText(t *testing.T) {
 	const want = `#!/bin/sh
 for a; do
 	shift
-	case $a in
+	t=${a#"${a%%[![:space:]]*}"}
+	t=${t%"${t##*[![:space:]]}"}
+	case $t in
 	-enable-unsafe-swiftshader | -enable-unsafe-swiftshader=* | --enable-unsafe-swiftshader | --enable-unsafe-swiftshader=*) ;;
 	*) set -- "$@" "$a" ;;
 	esac
@@ -166,12 +168,12 @@ func TestBrowserLauncherArguments(t *testing.T) {
 	launch := filepath.Join(dir, BrowserLauncher)
 	os.WriteFile(launch, []byte(strings.Replace(BrowserLauncherText, BrowserDir, dir, 1)), 0o755)
 	const flag = "--enable-unsafe-swiftshader"
-	keep := []string{"--headless=new", "", "a b", "*", "$HOME", "--x=" + flag, flag + "2", "two\nlines", "-e", "", "it's", `\n`, "--", "about:blank"}
+	keep := []string{"--headless=new", "", "a b", "*", "$HOME", "--x=" + flag, flag + "2", "two\nlines", "-e", "", "it's", `\n`, "  a  b \n", " ", "\n", " " + flag + "2 ", "x " + flag, "\u00a0" + flag, flag + " =1", "--", "about:blank"}
 	given := []string{flag, flag + "=1", flag[1:]}
 	for i, a := range keep {
 		given = append(given, a)
 		if i%3 == 0 {
-			given = append(given, flag, flag+"=", flag[1:]+"=x y")
+			given = append(given, flag, flag+"=", flag[1:]+"=x y", " "+flag, "\t\n\v\f\r "+flag+" \n", flag+" ", " "+flag+"=1 ")
 		}
 	}
 	for _, c := range []struct{ given, want []string }{{given, keep}, {nil, nil}, {[]string{flag}, nil}} {
@@ -316,6 +318,57 @@ func TestRenderRefusals(t *testing.T) {
 	}
 }
 
+// Everything that Render shows of the machine: a page can print any of it. What
+// is new here must be named here.
+func TestWhatRenderBinds(t *testing.T) {
+	b := newTB(t)
+	b.Browser = filepath.Join(ourDir(t), "browser")
+	if err := os.Mkdir(b.Browser, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.Browser, BrowserLauncher), []byte(BrowserLauncherText), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.Tools["naut"] = b.Tools["probe"]
+	unit := b.dir(t, "export/units/u")
+	b.dir(t, "export/units/another")
+	code, err, out := run(t, b, Spec{Profile: Render, Dir: "/work", Argv: []string{"/bin/cat", "/proc/self/mountinfo"}, ReadOnly: []Bind{{Src: unit, Dst: "/work"}}})
+	if code != 0 || err != nil {
+		t.Fatalf("%d %v %s", code, err, out)
+	}
+	from := map[string]string{ // the files of ours, and what each shows
+		"/work": unit, BrowserDir: b.Browser, ToolsDir + "/naut": b.Tools["naut"], helperPath: b.helper,
+	}
+	system := []string{"/", "/usr", "/usr/local", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/dev", "/dev/pts", "/dev/shm",
+		"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/tmp", SandboxHome,
+		"/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/nsswitch.conf", "/etc/localtime", "/etc/alternatives", "/etc/ssl/certs", "/etc/ca-certificates",
+		"/etc/passwd", "/etc/group", "/etc/hosts"}
+	seen := map[string]bool{}
+	for l := range strings.Lines(out) {
+		f := strings.Fields(l) // id, parent, device, root in its file system, place, ...
+		if len(f) < 6 {
+			t.Fatalf("mountinfo: %q", l)
+		}
+		root, at := f[3], f[4]
+		seen[at] = true
+		src, ours := from[at]
+		switch {
+		case ours && !strings.HasSuffix(src, strings.TrimSuffix(root, "/")):
+			t.Errorf("%s shows %s, want %s", at, root, src)
+		case ours, slices.Contains(system, at):
+		case strings.HasPrefix(at, "/usr/"): // what the machine itself mounts there
+		case strings.HasPrefix(at, "/proc/"): // the masks: TestRenderShowsWithChrome
+		default:
+			t.Errorf("the render profile shows %s, from %s", at, root)
+		}
+	}
+	for at := range from {
+		if !seen[at] {
+			t.Errorf("%s isn't there", at)
+		}
+	}
+}
+
 // Which folders above a path count, and that all at fault are named at once.
 func TestCheckParents(t *testing.T) {
 	top := ourDir(t)
@@ -413,7 +466,7 @@ func TestBrowserOfAnotherUser(t *testing.T) {
 // The filter, from inside a nested user and network namespace with every
 // capability there. An "ok", ENOTTY or the like is a control: the probe's call
 // works when no rule is in the way.
-func TestRenderFilter(t *testing.T) {
+func TestRenderFilterWithChrome(t *testing.T) {
 	b := newRTB(t)
 	got := map[string]string{}
 	out := b.render(t, "", "nested", "doors")
@@ -488,7 +541,7 @@ func TestProcMasks(t *testing.T) {
 
 // All that a page could import and print: the whole list of what is mounted,
 // the environment, and nothing in /proc but the processes' folders.
-func TestRenderShows(t *testing.T) {
+func TestRenderShowsWithChrome(t *testing.T) {
 	b := newRTB(t)
 	want := map[string]bool{"/": true, "/proc": true, "/usr": true, "/usr/local": true, "/probe": true, "/work": true,
 		"/tmp": true, SandboxHome: true, helperPath: true, ToolsDir + "/naut": true, BrowserDir: true,
@@ -572,7 +625,7 @@ func checkSweep(t *testing.T, out string) {
 }
 
 // Every kind of process that Chrome runs has the walls of the table.
-func TestRenderRealNautProcessKinds(t *testing.T) {
+func TestRenderRealNautProcessKindsWithChrome(t *testing.T) {
 	b := newRTB(t)
 	// The page says whether it got WebGL.
 	unit := hmiUnit(t, b.dir(t, "unit"), "const c = (k) => !!document.createElement('canvas').getContext(k); throw new Error('webgl ' + c('webgl') + ' ' + c('webgl2') + ' 2d ' + c('2d'));")
@@ -594,12 +647,35 @@ func TestRenderRealNautProcessKinds(t *testing.T) {
 	}
 }
 
+// What our own flag is for: with naut's for WebGL in software let through, ours
+// alone keeps WebGL off. Without either a page would get it, which shows that this
+// test could see one.
+func TestRenderRealNautNoWebGLWithChrome(t *testing.T) {
+	b := newRTB(t)
+	unit := hmiUnit(t, b.dir(t, "unit"), "const c = (k) => !!document.createElement('canvas').getContext(k); throw new Error('webgl ' + c('webgl') + ' ' + c('webgl2'));")
+	chrome := filepath.Join(b.Browser, "chrome-headless-shell")
+	if err := os.Rename(chrome, chrome+"-real"); err != nil {
+		t.Fatal(err)
+	}
+	for ours, want := range map[string]string{"$1": "webgl false false", "": "webgl true true"} {
+		script := "#!/bin/sh\n[ \"$1\" = --gpu-sandbox-start-early ] || exit 1\nours=" + ours + "\nshift\n" +
+			"exec " + BrowserDir + "/chrome-headless-shell-real $ours --enable-unsafe-swiftshader \"$@\"\n"
+		if err := os.WriteFile(chrome, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		render, errs := nautSays(t, b.render(t, unit, append([]string{"render-watch"}, nautCheck...)...))
+		if render != "done" || !strings.Contains(strings.Join(errs, "\n"), "throws: Error: "+want) {
+			t.Errorf("our flag %q: render %q, want done and %s: %q", ours, render, want, errs)
+		}
+	}
+}
+
 // What a page's own script reaches: naut's server, and nothing else. The page
 // is told the address of Chrome's DevTools, which it would have to find, and is
 // refused all the same. naut has a block of its own for other addresses, which
 // is lifted here: what refuses then is ours. The test itself listens on the
 // machine's own 127.0.0.1, which a page would reach if the network were shared.
-func TestRenderRealNautReach(t *testing.T) {
+func TestRenderRealNautReachWithChrome(t *testing.T) {
 	b := newRTB(t)
 	var asked atomic.Int32
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -658,7 +734,7 @@ func TestRenderRealNautReach(t *testing.T) {
 
 // The other profiles never get the browser: its folder isn't there, and one
 // that is bound in and named doesn't start. The same browser renders in Render.
-func TestRenderRealNautOnlyThere(t *testing.T) {
+func TestRenderRealNautOnlyThereWithChrome(t *testing.T) {
 	b := newRTB(t)
 	unit := hmiUnit(t, b.dir(t, "unit"), "")
 	if render, errs := nautSays(t, b.render(t, unit, append([]string{"render-watch"}, nautCheck...)...)); render != "done" || len(errs) != 0 {
@@ -704,7 +780,7 @@ func TestRealNautKeepsChromesSandbox(t *testing.T) {
 
 // A real unit with four screens. The one that draws in 3D gets no WebGL and
 // says so; the others must be clean.
-func TestRenderRealNautLiftStation(t *testing.T) {
+func TestRenderRealNautLiftStationWithChrome(t *testing.T) {
 	src := os.Getenv("CUTTLE_TEST_NAUT_SRC")
 	if src == "" {
 		skipOrFail(t, "CUTTLE_TEST_NAUT_SRC is not set")
