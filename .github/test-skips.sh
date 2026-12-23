@@ -8,7 +8,9 @@ log=$1
 list=$(dirname "$0")/tests-not-run.txt
 # Without this, an output that isn't -v's would show no skip and pass.
 grep -qE '^ *--- PASS: ' "$log" || { echo "test-skips: $log has no test's result: is it the output of go test -v?" >&2; exit 1; }
-skipped=$(sed -nE 's/^ *--- SKIP: ([^ ]+).*/\1/p' "$log" | sort -u)
+# Anywhere on a line: a test that prints without a newline puts go's line behind
+# its own words.
+skipped=$({ grep -oE -- '--- SKIP: [^ ]+' "$log" || true; } | awk '{print $3}' | sort -u)
 report="" unlisted=""
 for t in $skipped; do
   # A subtest goes by its test's line.

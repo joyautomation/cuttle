@@ -16,10 +16,11 @@ check() {
 ran='--- PASS: TestSomething (0.00s)'
 check nothing-skipped pass "$ran"
 check listed pass "$ran" '--- SKIP: TestLiveCLI (0.00s)'
-grep -q '^TestLiveCLI: needs the claude CLI' "$top/out" || { echo "FAIL listed: it isn't printed"; failed=1; }
+grep -q '^TestLiveCLI: needs the claude CLI$' "$top/out" || { echo "FAIL listed: it isn't printed"; failed=1; }
 check listed-subtest pass "$ran" '    --- SKIP: TestLiveCLIModels/one (0.00s)'
 check unlisted fail "$ran" '--- SKIP: TestSomethingElse (0.00s)'
 check unlisted-subtest fail "$ran" '    --- SKIP: TestSomething/one (0.00s)'
+check behind-other-words fail "$ran" 'no newline here--- SKIP: TestSomethingElse (0.00s)'
 # A listed name doesn't cover one that only starts like it.
 check longer-name fail "$ran" '--- SKIP: TestLiveCLIAndMore (0.00s)'
 check shorter-name fail "$ran" '--- SKIP: TestLive (0.00s)'

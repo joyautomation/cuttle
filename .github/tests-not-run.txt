@@ -2,15 +2,16 @@
 # skipped (.github/test-skips.sh); a test that skips and has no line here fails
 # the job. A line is a test's name, a colon, and why; it covers the subtests.
 #
-# NO JOB RUNS THESE: they need the claude CLI and a login, and this public
-# repository's CI has no secret. Some of them test walls. Run them by hand.
-TestLiveCLI: needs the claude CLI and a login
-TestLiveCLIModels: needs the claude CLI and a login
-TestLiveCLINoNonStreamFallback: needs the claude CLI and a login
-TestLiveCLIOverBudget: needs the claude CLI and a login
-TestLiveCLISubscription: needs the claude CLI and a login
-TestLiveCLITreeConfigIgnored: needs the claude CLI and a login
-TestLiveCLIWritesOnlyInTheTree: a wall; needs the claude CLI and a login
+# NO JOB RUNS THESE: they need the claude CLI, and these jobs don't install it.
+# They need no login: a stand-in answers for the API. Run them by hand, on a
+# machine with claude and naut on PATH.
+TestLiveCLI: needs the claude CLI
+TestLiveCLIModels: needs the claude CLI
+TestLiveCLINoNonStreamFallback: needs the claude CLI
+TestLiveCLIOverBudget: needs the claude CLI
+TestLiveCLISubscription: a wall; needs an allowed version of the claude CLI
+TestLiveCLITreeConfigIgnored: a wall; needs the claude CLI
+TestLiveCLIWritesOnlyInTheTree: a wall; needs the claude CLI
 TestRealCLICrash: a wall; needs the claude CLI
 #
 # NO JOB RUNS THIS ONE EITHER: it needs a machine whose core dumps go to apport,
