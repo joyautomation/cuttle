@@ -128,6 +128,11 @@ type RemoteGate struct {
 	// Trouble is why an approved or merged revert waits for the remote, as its last try
 	// found it, "" when that got an answer. Detail has the words.
 	Trouble Trouble `json:"trouble,omitempty"`
+	// Theirs is the commit that the remote's main was at, with Trouble diverged.
+	Theirs string `json:"theirs,omitempty"`
+	// AtBranch is the commit that Cuttle's last push of Branch put there, "" when none got
+	// through. The commands on the card (GitFix) need it: without it no clone has the commit.
+	AtBranch string `json:"at_branch,omitempty"`
 }
 
 // Trouble is what keeps a revert from getting through the remote. It is Cuttle's own
@@ -138,6 +143,11 @@ const (
 	TroubleDown     Trouble = "down"     // it gives no answer
 	TroubleDiverged Trouble = "diverged" // its main holds commits that Cuttle doesn't have
 	TroubleRefused  Trouble = "refused"  // it refuses the credential, or the push
+
+	// It answers, and its CI doesn't let the revert's commit through.
+	TroubleCIRed     Trouble = "ci-red"     // a required check failed
+	TroubleCINone    Trouble = "ci-none"    // no required check has appeared
+	TroubleCIRunning Trouble = "ci-running" // the checks take longer than they may
 )
 
 // Lease is a runner's hold on one round. The browser API shows
@@ -466,8 +476,17 @@ type ApplyNow struct {
 	Starts []string `json:"starts,omitempty"`
 	Main   string   `json:"main,omitempty"`
 	// AppliedAt is when the units had their result (Request.Apply). From then on only the
-	// push is owed, and nothing applies again.
+	// push is owed, and nothing applies again unless Again says so.
 	AppliedAt *time.Time `json:"applied_at,omitempty"`
+	// Again is set while it is to go onto the plant once more. The new result takes the
+	// place of the old one, and clears this.
+	Again *Again `json:"again,omitempty"`
+}
+
+// Again is a person's word that a revert which some unit didn't take goes there once more.
+type Again struct {
+	By string    `json:"by"`
+	At time.Time `json:"at"`
 }
 
 // Overrode names one result of the gate exactly, and what failed in it.

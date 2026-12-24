@@ -153,6 +153,9 @@ type Detail struct {
 	// they send back to put it on the plant before the git server has it, or why they
 	// can't yet. Empty for an agent.
 	ApplyNow *ApplyOffer `json:"apply_now,omitempty"`
+	// GitFix is what somebody who may change main at the git server types in their clone of
+	// it, one line, when that lets a revert through. Empty for an agent.
+	GitFix string `json:"git_fix,omitempty"`
 }
 
 // ApplyOffer is what an ApplyNowBody sends back unchanged. With Blocked, a sentence
@@ -192,6 +195,7 @@ const (
 	CanStopChecks = "stop-checks" // the same, phase StopChecks
 	CanStopMerge  = "stop-merge"  // the same, phase StopMerge
 	CanApplyNow   = "apply-now"   // POST /requests/{id}/apply-now, with Detail.ApplyNow
+	CanApplyAgain = "apply-again" // POST /requests/{id}/apply-again
 )
 
 // Waiting.Why.
@@ -204,6 +208,7 @@ const (
 	WaitChecks     = "checks"      // an approval, a revert or a request in its checks: the checks of a request are running, which are one at a time
 	WaitRevert     = "revert"      // an approval, a revert or a request in its checks: a revert goes first
 	WaitLocal      = "local"       // a revert on its way to the plant: a step failed on Cuttle's own machine
+	WaitHeld       = "held"        // a revert that a person sent onto the plant: another request is merged, and its push isn't through
 	WaitRound      = "round"       // an approval or a revert: a runner is at work on another request
 )
 
@@ -362,6 +367,12 @@ type ApplyNowBody struct {
 	Named  []string      `json:"named,omitempty"`
 }
 
+// ApplyAgainBody is POST /requests/{id}/apply-again. AppliedAt names the result that the
+// card showed (decision.apply_now.applied_at): with a newer one the answer is wrong_state.
+type ApplyAgainBody struct {
+	AppliedAt time.Time `json:"applied_at"`
+}
+
 // RejectBody is POST /requests/{id}/reject.
 type RejectBody struct {
 	Reason string `json:"reason"`
@@ -430,6 +441,8 @@ type AheadRevert struct {
 	// Both are absent until then.
 	AppliedAt *time.Time `json:"applied_at,omitempty"`
 	OK        bool       `json:"ok,omitempty"`
+	// Again is there while a person has it put on the plant once more.
+	Again *store.Again `json:"again,omitempty"`
 }
 
 // Why the remote isn't known to have a revert that the plant runs.
@@ -731,6 +744,9 @@ type Service interface {
 	// ApplyNow puts an approved revert on the plant before the git server has it, if all
 	// that the card showed still holds; wrong_state otherwise. Same rights as a decision.
 	ApplyNow(ctx context.Context, c Caller, id string, b ApplyNowBody) (Detail, error)
+	// ApplyAgain puts a revert once more on the plant that is there before the git server has
+	// it, and that some unit didn't take; wrong_state for any other. Same rights as a decision.
+	ApplyAgain(ctx context.Context, c Caller, id string, b ApplyAgainBody) (Detail, error)
 	Reject(ctx context.Context, c Caller, id string, b RejectBody) (Detail, error)
 	// Stop is a person ending a wait on the remote (CI/CD mode): an
 	// approved request waiting for CI goes back to review, and a merged one

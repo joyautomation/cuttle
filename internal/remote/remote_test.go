@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/store"
 )
 
 var ctx = context.Background()
@@ -680,5 +682,167 @@ func TestDivergedNamesTheirCommit(t *testing.T) {
 	var ref *builder.RefusedError
 	if err := f.r.CheckMain(ctx, f.commit(t, c1, "b", "two")); !errors.As(err, &ref) || ref.Theirs != foreign {
 		t.Errorf("%+v", ref)
+	}
+}
+
+// ----- the commands that the card gives, typed in a clone of the customer's remote -----
+
+func typed(t *testing.T, dir, commands string, env ...string) error {
+	t.Helper()
+	if commands == "" {
+		t.Fatal("the card has no commands")
+	}
+	cmd := exec.Command("/bin/sh", "-c", commands+"\n")
+	cmd.Dir = dir
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}, env...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w: %s", commands, err, out)
+	}
+	return nil
+}
+
+// clone is made over the wire: a clone of a local path has every object, also those that no
+// ref holds any more.
+func (f *fixture) clone(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "clone", "-q", "--no-local", "file://"+f.remote, "c")
+	return filepath.Join(dir, "c")
+}
+
+// Main was changed by hand: added to, or replaced so that a fresh clone lacks Cuttle's
+// commits. The commands put it back, keep what was there, and refuse when it moved again.
+func TestTheCommandsForAMainChangedByHand(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		for _, again := range []bool{false, true} {
+			f := newFixture(t, nil)
+			ours := f.commit(t, "", "a", "one")
+			if err := f.r.PushMain(ctx, ours); err != nil {
+				t.Fatal(err)
+			}
+			rv := f.commit(t, ours, "b", "revert")
+			on := ours
+			if replaced {
+				on = ""
+			}
+			theirs := f.commit(t, on, "h", "by hand")
+			git(t, f.sys, "push", "-q", "-f", f.remote, theirs+":refs/heads/main")
+			git(t, f.remote, "tag", "main", theirs) // a short name would mean two things
+			var ref *builder.RefusedError
+			if err := f.r.CheckMain(ctx, rv); !errors.As(err, &ref) {
+				t.Fatal(err)
+			}
+			r := store.Request{ID: id1, State: store.Approved, Merge: rv, Remote: &store.RemoteGate{Trouble: store.TroubleDiverged, Theirs: ref.Theirs, AtBranch: ours}}
+			if err := f.r.KeepBranch(ctx, id1, ours); err != nil {
+				t.Fatal(err)
+			}
+			dir := f.clone(t)
+			want := ours
+			if again {
+				want = f.commit(t, theirs, "h2", "by hand, once more")
+				git(t, f.sys, "push", "-q", f.remote, want+":refs/heads/main")
+			}
+			err := typed(t, dir, builder.GitFix(r, ours))
+			if (err != nil) != again || again && !strings.Contains(err.Error(), "stale info") {
+				t.Errorf("replaced %v, moved again %v: %v", replaced, again, err)
+			}
+			if got := git(t, f.remote, "rev-parse", "refs/heads/main"); got != want {
+				t.Errorf("replaced %v, moved again %v: main is %s, want %s", replaced, again, got, want)
+			}
+			if got := git(t, f.remote, "rev-parse", "refs/heads/by-hand-"+theirs[:12]); got != theirs {
+				t.Errorf("what was there is lost: %s", got)
+			}
+			if err := f.r.PushMain(ctx, rv); (err != nil) != again {
+				t.Errorf("replaced %v, moved again %v: the push then: %v", replaced, again, err)
+			}
+		}
+	}
+}
+
+// Main is protected: Cuttle's push of it is refused, its branch gets there, and somebody who
+// may lets that very commit in.
+func TestTheCommandsForAProtectedMain(t *testing.T) {
+	f := newFixture(t, nil)
+	one := f.commit(t, "", "a", "one")
+	if err := f.r.PushMain(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(f.remote, "hooks", "update")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n[ \"$1\" != refs/heads/main ] || [ -n \"$MAY\" ] || { echo protected branch >&2; exit 1; }\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rv := f.commit(t, one, "b", "revert")
+	var ref *builder.RefusedError
+	if err := f.r.PushMain(ctx, rv); !errors.As(err, &ref) || ref.Diverged {
+		t.Fatalf("%v", err)
+	}
+	if err := f.r.PushBranch(ctx, id1, rv); err != nil {
+		t.Fatal(err)
+	}
+	r := store.Request{ID: id1, State: store.Applying, Merge: rv, Remote: &store.RemoteGate{Phase: store.RemoteWaiting, Trouble: store.TroubleRefused, AtBranch: rv}}
+	if err := typed(t, f.clone(t), builder.GitFix(r, ""), "MAY=1"); err != nil { // the person who may
+		t.Fatal(err)
+	}
+	if held, err := f.r.MainHolds(ctx, rv); err != nil || !held {
+		t.Errorf("the remote's main has it: %v %v", held, err)
+	}
+	if err := f.r.PushMain(ctx, rv); err != nil {
+		t.Errorf("Cuttle's own push after it: %v", err)
+	}
+}
+
+// The commands are pasted as the card shows them. When the push that keeps what was put on
+// main by hand is refused, main stays where it is: else no ref would hold that commit.
+func TestTheCommandsStopAtTheFirstThatFails(t *testing.T) {
+	f := newFixture(t, nil)
+	ours := f.commit(t, "", "a", "one")
+	if err := f.r.PushMain(ctx, ours); err != nil {
+		t.Fatal(err)
+	}
+	theirs := f.commit(t, ours, "h", "by hand")
+	git(t, f.sys, "push", "-q", f.remote, theirs+":refs/heads/main")
+	if err := f.r.KeepBranch(ctx, id1, ours); err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(f.remote, "hooks", "update")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncase \"$1\" in refs/heads/by-hand-*) echo restricted >&2; exit 1;; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := store.Request{ID: id1, State: store.Approved, Remote: &store.RemoteGate{Phase: store.RemoteFailed, Trouble: store.TroubleDiverged, Theirs: theirs, AtBranch: ours}}
+	if err := typed(t, f.clone(t), builder.GitFix(r, ours)); err == nil || !strings.Contains(err.Error(), "restricted") {
+		t.Errorf("%v", err)
+	}
+	if got := git(t, f.remote, "rev-parse", "refs/heads/main"); got != theirs {
+		t.Errorf("main is %s, and nothing holds %s", got, theirs)
+	}
+}
+
+// KeepBranch never replaces somebody's commit. The revert's own upload replaces Cuttle's.
+func TestKeepBranch(t *testing.T) {
+	f := newFixture(t, nil)
+	one := f.commit(t, "", "a", "one")
+	two, hand := f.commit(t, one, "b", "two"), f.commit(t, one, "h", "by hand")
+	at := func() string { return git(t, f.remote, "rev-parse", "refs/heads/cuttle/"+id1) }
+	for _, c := range []string{one, one, two} {
+		if err := f.r.KeepBranch(ctx, id1, c); err != nil || at() != c {
+			t.Fatalf("%v, at %s", err, at())
+		}
+	}
+	git(t, f.sys, "push", "-q", "-f", f.remote, hand+":refs/heads/cuttle/"+id1)
+	var ref *builder.RefusedError
+	if err := f.r.KeepBranch(ctx, id1, two); !errors.As(err, &ref) || at() != hand {
+		t.Errorf("%v, at %s", err, at())
+	}
+	if f.r.KeepBranch(ctx, "../x", one) == nil || f.r.KeepBranch(ctx, id1, "+"+one) == nil {
+		t.Error("a bad id or commit is taken")
+	}
+	if err := f.r.PushBranch(ctx, id1, one); err != nil || at() != one {
+		t.Errorf("the upload: %v, at %s", err, at())
 	}
 }

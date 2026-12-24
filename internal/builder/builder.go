@@ -1427,6 +1427,7 @@ func (b *Builder) markApplying(id, merge string) error {
 	b.stopTwin(id)
 	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = merge, merge
+		noTrouble(x) // what kept it from main is over
 		if x.GoesNow() {
 			// Its push is owed, whichever way it came here and whatever the record says of an
 			// earlier try: without one nothing would hold main, and nobody would push it.
@@ -1452,7 +1453,7 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if r.GoesNow() {
+	if r.PlantNext() {
 		if r, err = b.applyFirst(ctx, r); err != nil {
 			return err
 		}
@@ -1464,6 +1465,16 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 		return err
 	}
 	if n := r.Decision; n != nil && n.ApplyNow != nil && n.ApplyNow.AppliedAt != nil {
+		// A person can have sent it there again during the push that went through. Nobody can
+		// any more, so it ends by the result that is saved now.
+		if r, err = b.Store.Get(id); err != nil {
+			return err
+		}
+		if r.AppliesAgain() {
+			if r, err = b.applyFirst(ctx, r); err != nil {
+				return err
+			}
+		}
 		_, err = b.Store.Transition(id, endState(r.Apply), store.From(store.Applying, nil))
 		return err
 	}
@@ -1491,7 +1502,10 @@ func (b *Builder) converge(ctx context.Context, r store.Request) (contract.Apply
 	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: r.ID, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
 	if aerr != nil {
 		b.Logf("builder: %s: apply: %v", r.ID, aerr)
-		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}}
+		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}, Error: shortText(aerr.Error())}
+		if r.Apply != nil { // once more: no unit was touched, so each is as the last result says
+			res.Units = append(res.Units, r.Apply.Units...)
+		}
 	}
 	return res, nil
 }

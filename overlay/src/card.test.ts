@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { aheadLines, aheadNotice, applyNowOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
+import { aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
@@ -365,6 +365,10 @@ describe('a revert that goes onto the plant before its push', () => {
 		const d = fx('detail_remote_down'), o = d.apply_now!;
 		expect(lines(d)[0]).toBe("Cuttle can't reach the git server. It keeps trying.");
 		o.why = 'diverged'; expect(lines(d)[0]).toBe('Somebody changed main on the git server by hand.');
+		o.why = 'refused'; expect(lines(d)[0]).toBe('The git server refuses it.');
+		o.why = 'ci-red'; expect(lines(d)[0]).toBe("The git server's own checks failed on it.");
+		o.why = 'ci-none'; expect(lines(d)[0]).toBe("The git server's own checks never started.");
+		o.why = 'ci-running'; expect(lines(d)[0]).toBe("The git server's own checks take longer than they may, and still run.");
 		o.why = undefined; expect(lines(d)[0]).toBe("The git server's own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.");
 		d.remote!.phase = 'staged'; expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
 		d.state = 'applying'; expect(lines(d)[0]).toBe('Cuttle is still pushing it to the git server.');
@@ -377,6 +381,21 @@ describe('a revert that goes onto the plant before its push', () => {
 		d.apply_now!.along = []; expect(lines(d)).toHaveLength(2);
 		d.decision!.overrode = { hash: 'h', failed: [{ unit: 'a', step: 'test', errors: 1 }] };
 		expect(lines(d)[1]).toBe('1 check failed on this revert, and the screens were not looked at.');
+	});
+	it('gives the commands for the git server, with what they do', () => {
+		const d = fx('detail_remote_down');
+		expect(gitFixOf(d)).toBeUndefined();
+		d.git_fix = 'git fetch origin x && git push origin y'; d.remote!.trouble = 'diverged';
+		expect(gitFixOf(d)).toEqual({ say: expect.stringMatching(/put it back.*whose 'origin' is this git server.*on a branch of its own:$/), commands: 'git fetch origin x && git push origin y' });
+		d.remote!.trouble = 'refused'; expect(gitFixOf(d)!.say).toMatch(/^If main is protected.*whose 'origin' is this git server.*Merging the branch there doesn't do it/);
+	});
+	it('says that the git server lacks the branch when there are no commands for a main changed by hand', () => {
+		const d = fx('detail_ahead_again'), all = () => aheadLines(d)!.lines.join(' ');
+		d.decision!.apply_now!.again = undefined;
+		expect(all()).toMatch(/has to put it back to a commit that Cuttle made/);
+		d.remote!.at_branch = undefined; d.git_fix = undefined;
+		expect(all()).toContain("doesn't have the branch that the git commands for this need (cuttle/r-20261215-0013)");
+		expect(all()).not.toMatch(/has to put it back/);
 	});
 	it('names a unit that is down, and not everything on main', () => {
 		const d = fx('detail_remote_down'), o = d.apply_now!;
@@ -413,10 +432,25 @@ describe('a revert that goes onto the plant before its push', () => {
 		d.state = 'approved'; expect(runnerText(d)).toBeUndefined(); // once is enough
 		expect(aheadLines(fx('detail_remote_down'))).toBeUndefined();
 	});
+	it('says that it goes there once more, also after its push', () => {
+		const d = fx('detail_ahead_again');
+		expect(aheadLines(d)).toEqual({ red: true, lines: [expect.stringMatching(/^admin is putting this revert on the plant once more \(since /), expect.stringMatching(/nothing else/)] });
+		d.waiting = { why: 'local', text: 'a step failed here' }; expect(aheadLines(d)!.lines[1]).toBe('a step failed here.');
+		d.remote!.main_pushed = true; expect(aheadLines(d)!.lines).toHaveLength(2);
+		d.state = 'apply-failed'; expect(aheadLines(d)!.red).toBe(false);
+	});
+	it('says that it waits, and not that it goes, when another request holds it up', () => {
+		const d = fx('detail_remote_down');
+		d.apply_now = undefined; d.decision!.apply_now = { by: 'admin', at: '2026-12-15T16:10:00Z', why: 'down' };
+		d.waiting = { why: 'held', text: 'it waits until the git server has r-1, which is merged' };
+		expect(aheadLines(d)).toEqual({ red: false, lines: [expect.stringMatching(/^admin sent this revert to the plant on .*, but it isn't on its way there: it waits until the git server has r-1, which is merged\.$/)] });
+		expect([runnerText(d), remoteText(d)]).toEqual([undefined, undefined]); // once is enough
+	});
 	it('has a line for the whole plant', () => {
 		const a = { request: 'r-1', by: 'ana', at: '2026-12-15T16:10:00Z' }, all = (x: object) => { const n = aheadNotice({ ...a, ...x }); return n.before + a.request + n.after; };
 		expect(all({})).toMatch(/^ana is putting the revert r-1 on the plant/);
 		expect(all({ applied_at: a.at, ok: true })).toMatch(/^The plant runs the revert r-1, which/);
 		expect(all({ applied_at: a.at })).toMatch(/^The revert r-1 did not go onto every unit/);
+		expect(all({ applied_at: a.at, again: { by: 'ben', at: a.at } })).toMatch(/^ben is putting the revert r-1 on the plant once more/);
 	});
 });

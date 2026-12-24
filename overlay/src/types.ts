@@ -77,7 +77,7 @@ export interface Decision { kind: string; by: string; at: string; round: number;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
 	overrode?: { hash: string; failed: FailedStep[] };
 	/** on the approval of a revert that a person put on the plant before its push; applied_at once the units had their result */
-	apply_now?: { by: string; at: string; why?: string; along?: string[]; starts?: string[]; main?: string; applied_at?: string };
+	apply_now?: { by: string; at: string; why?: string; along?: string[]; starts?: string[]; main?: string; applied_at?: string; again?: Again };
 }
 /** unit is "" for the check of the system */
 export interface FailedStep { unit: string; step: string; errors: number }
@@ -85,7 +85,9 @@ export interface FailedStep { unit: string; step: string; errors: number }
 export interface UnitApply {
 	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
 }
-export interface Apply { commit: string; ok: boolean; units: UnitApply[] }
+export interface Apply { commit: string; ok: boolean; units: UnitApply[];
+	/** why no unit was tried at all; units is then what an earlier result said */
+	error?: string }
 
 export interface Detail {
 	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;
@@ -129,9 +131,11 @@ export interface Detail {
 	/** the wait on the remote's CI, and how it ended; absent without a remote */
 	remote?: RemoteGate;
 	/** what the person reading may do now; the server checks again. The card has no other way to know who reads it. */
-	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | string)[];
+	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | 'apply-again' | string)[];
 	/** on an approved revert whose push isn't through */
 	apply_now?: ApplyOffer;
+	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, one line */
+	git_fix?: string;
 	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the
 	 * approval), or, in blocked, why nobody can: a sentence without its full stop */
 	override?: { hash?: string; failed?: FailedStep[]; blocked?: string };
@@ -142,7 +146,9 @@ export interface RemoteGate {
 	phase: 'staged' | 'waiting' | 'failed' | string; branch: string; onto?: string; staged?: string;
 	url?: string; detail?: string; pushed_at?: string; checked_at?: string; main_pushed?: boolean;
 	/** why a revert waits for the remote; detail has the words */
-	trouble?: 'down' | 'diverged' | string;
+	trouble?: 'down' | 'diverged' | 'refused' | 'ci-red' | 'ci-none' | 'ci-running' | string;
+	/** the commit that Cuttle put on branch there; absent when none got through */
+	at_branch?: string;
 }
 /** text is Cuttle's, one line, for the person reading. */
 export interface Waiting {
@@ -196,7 +202,9 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	ahead?: AheadRevert[];
 }
 /** applied_at and ok: absent until the units had their result */
-export interface AheadRevert { request: string; by: string; at: string; applied_at?: string; ok?: boolean }
+export interface AheadRevert { request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }
+/** Who has a revert put on the plant once more; there until the new result is. */
+export interface Again { by: string; at: string }
 /** along: the other requests the next push takes along. went_back: those after it that ended on the plant, and that it doesn't run since a start. */
 export interface UnpushedRevert {
 	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[];

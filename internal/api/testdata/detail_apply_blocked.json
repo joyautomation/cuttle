@@ -86,7 +86,7 @@
     "at": "0001-01-01T00:00:00Z",
     "along": [],
     "blocked": "r-20261212-0003 is merged and still on its way",
-    "dropped": "r-20261212-0003 was merged meanwhile and is still on its way"
+    "dropped": "r-20261212-0003 was merged meanwhile and held it up"
   },
   "revert_of": "r-20261209-0007"
 }

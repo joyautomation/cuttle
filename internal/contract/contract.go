@@ -52,6 +52,9 @@ type ApplyResult struct {
 	Commit string      `json:"commit"`
 	OK     bool        `json:"ok"`
 	Units  []UnitApply `json:"units"`
+	// Error is why no unit was tried at all. Units is then what an earlier result said, if
+	// there is one.
+	Error string `json:"error,omitempty"`
 }
 
 // Applier is implemented by the reconciler. Apply returns after the

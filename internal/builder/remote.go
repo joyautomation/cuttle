@@ -40,7 +40,7 @@ type CIResult struct {
 
 // RefusedError is a refusal that retrying doesn't change: a bad or
 // unauthorised credential, a protected branch, a remote that holds commits
-// Cuttle doesn't. The request goes back to review.
+// Cuttle doesn't. The request goes back to review; a revert waits.
 type RefusedError struct {
 	Why      string
 	Diverged bool
@@ -63,8 +63,11 @@ type Remote interface {
 	// MainHolds says whether the remote's main is commit, or has it as an ancestor. A
 	// remote without a main, or with one that Cuttle's repo lacks, is a no.
 	MainHolds(ctx context.Context, commit string) (bool, error)
-	// PushBranch pushes commit as cuttle/<id>, never forced.
+	// PushBranch pushes commit as cuttle/<id>, in place of what is there.
 	PushBranch(ctx context.Context, id, commit string) error
+	// KeepBranch is PushBranch without force: it never replaces a commit that isn't
+	// below commit.
+	KeepBranch(ctx context.Context, id, commit string) error
 	// CI reads the required checks for commit.
 	CI(ctx context.Context, commit string) (CIResult, error)
 	// PushMain pushes commit to the remote's main, fast-forward only.
@@ -156,7 +159,7 @@ func holding(all []store.Request) bool {
 // waitsForRemote is a revert that the remote's trouble keeps waiting. An ordinary
 // request never does: it ends.
 func (b *Builder) waitsForRemote(r store.Request) bool {
-	return b.Remote != nil && !r.GoesNow() && r.RevertOf != "" && r.Remote != nil && r.Remote.Trouble != "" &&
+	return b.Remote != nil && !r.PlantNext() && r.RevertOf != "" && r.Remote != nil && r.Remote.Trouble != "" &&
 		(r.State == store.Approved || r.State == store.Applying)
 }
 
@@ -241,7 +244,7 @@ func (b *Builder) pushWaits(r store.Request) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	due, ok := b.ciDue[r.ID]
-	if r.GoesNow() && !b.rest[r.ID] {
+	if r.PlantNext() && !b.rest[r.ID] {
 		return false
 	}
 	return ok && b.now().Before(due)
@@ -339,7 +342,7 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 			if x.Remote == nil || x.Remote.Staged != rg.Staged {
 				return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
 			}
-			x.Remote.Phase, x.Remote.PushedAt = store.RemoteWaiting, &now
+			x.Remote.Phase, x.Remote.PushedAt, x.Remote.AtBranch = store.RemoteWaiting, &now, rg.Staged
 			x.Remote.Trouble, x.Remote.Detail = "", ""
 			return nil
 		})
@@ -409,8 +412,10 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		}
 	}
 	since := *rg.PushedAt
-	if rg.Trouble != "" {
-		since = now // the remote answers again: what CI had no chance to say doesn't count
+	if rg.Trouble != "" && !stillCI(rg.Trouble, res) {
+		// The remote answers again, or CI has begun, or runs once more: what CI had no
+		// chance to say doesn't count.
+		since = now
 		b.clearPushTries(r.ID)
 	}
 	elapsed := now.Sub(since)
@@ -461,11 +466,11 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		}
 		return b.apply(ctx, r.ID)
 	case res.State == CIFail:
-		return b.ciFailed(ctx, r, shortText(res.Detail), res.URL)
+		return b.ciFailed(ctx, r, store.TroubleCIRed, shortText(res.Detail), res.URL)
 	case !res.Seen && err == nil && elapsed > b.RemoteTimes.Start:
-		return b.ciFailed(ctx, r, fmt.Sprintf("no required check appeared within %s: is the workflow on this branch?", b.RemoteTimes.Start), "")
+		return b.ciFailed(ctx, r, store.TroubleCINone, fmt.Sprintf("no required check appeared within %s: is the workflow on this branch?", b.RemoteTimes.Start), "")
 	case elapsed > b.RemoteTimes.Timeout:
-		return b.ciFailed(ctx, r, fmt.Sprintf("CI didn't finish within %s", b.RemoteTimes.Timeout), res.URL)
+		return b.ciFailed(ctx, r, store.TroubleCIRunning, fmt.Sprintf("CI didn't finish within %s", b.RemoteTimes.Timeout), res.URL)
 	}
 	_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 		if err := stillGoing(*x, r); err != nil {
@@ -482,9 +487,29 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 	return uerr
 }
 
+// stillCI: CI's answer is the one that t, the revert's trouble, already says.
+func stillCI(t store.Trouble, res CIResult) bool {
+	switch t {
+	case store.TroubleCIRed:
+		return res.State == CIFail
+	case store.TroubleCINone:
+		return res.State == CIPending && !res.Seen
+	case store.TroubleCIRunning:
+		return res.State == CIPending && res.Seen
+	}
+	return false
+}
+
 // ciFailed sends the request back to review: the person approved, the
-// second gate said no. Main and the remote's main are untouched.
-func (b *Builder) ciFailed(ctx context.Context, r store.Request, detail, url string) error {
+// second gate said no. Main and the remote's main are untouched. A revert waits where it
+// is, with its branch, and CI is read again: somebody can run it once more there.
+func (b *Builder) ciFailed(ctx context.Context, r store.Request, trouble store.Trouble, detail, url string) error {
+	if r.RevertOf != "" {
+		now := b.now().UTC()
+		return b.keepWaiting(r, trouble, "the git server's CI didn't let this through, so this waits and asks again: "+detail, func(g *store.RemoteGate) {
+			g.CheckedAt, g.URL = &now, safeURL(url)
+		})
+	}
 	return b.backToReview(ctx, r, store.FlagCIFailed, "CI failed: "+detail, detail, url)
 }
 
@@ -666,8 +691,8 @@ func (b *Builder) noteWaiting(all []store.Request) {
 }
 
 // remoteStop handles an error from the remote step: a refusal goes back to
-// review with a flag; anything else is a step error (retried). A revert waits instead
-// when the remote gives no answer, or when its main was moved by hand. A call that a
+// review with a flag; anything else is a step error (retried). A revert waits instead,
+// whatever the remote said. A call that a
 // person's ApplyNow ended says nothing of the remote, and leaves no word on r.
 func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) error {
 	if errors.Is(err, errPutOff) {
@@ -675,8 +700,8 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 	}
 	var ref *RefusedError
 	refused := errors.As(err, &ref)
-	if r.RevertOf != "" && ctx.Err() == nil && (!refused || ref.Diverged) {
-		return b.waitForRemote(r, err)
+	if r.RevertOf != "" && ctx.Err() == nil {
+		return b.waitForRemote(ctx, r, err)
 	}
 	if !refused {
 		return err
@@ -692,13 +717,27 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 // waitForRemote keeps the revert r approved where it is on its way, and sets its next
 // try. That isn't an error of the step, however often it happens: the bad change is on
 // the plant meanwhile, and only the remote, or a person, can end the wait.
-func (b *Builder) waitForRemote(r store.Request, err error) error {
+func (b *Builder) waitForRemote(ctx context.Context, r store.Request, err error) error {
+	theirs := ""
 	trouble, detail := store.TroubleDown, "the git server or its CI gives no answer, so this waits and asks again: "+shortText(err.Error())
 	var ref *RefusedError
-	if errors.As(err, &ref) {
+	switch {
+	case errors.As(err, &ref) && ref.Diverged:
+		theirs = ref.Theirs
 		trouble, detail = store.TroubleDiverged, "somebody else changed main at the git server, so this waits and asks again: "+shortText(ref.Why)
+	case ref != nil:
+		trouble, detail = store.TroubleRefused, "the git server refuses it, so this waits and asks again: "+shortText(ref.Why)
 	}
-	b.Logf("builder: %s: the revert waits for the remote: %v", r.ID, err)
+	if err := b.keepWaiting(r, trouble, detail, func(g *store.RemoteGate) { g.Theirs = theirs }); err != nil || theirs == "" {
+		return err
+	}
+	return b.keepOurs(ctx, r.ID)
+}
+
+// keepWaiting saves why the approved revert r waits, and when it is tried again. also: what
+// else is new in its record.
+func (b *Builder) keepWaiting(r store.Request, trouble store.Trouble, detail string, also func(*store.RemoteGate)) error {
+	b.Logf("builder: %s: the revert waits (%s): %s", r.ID, trouble, detail)
 	_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 		if err := stillGoing(*x, r); err != nil {
 			return err
@@ -710,6 +749,7 @@ func (b *Builder) waitForRemote(r store.Request, err error) error {
 			x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID)}
 		}
 		x.Remote.Trouble, x.Remote.Detail = trouble, detail
+		also(x.Remote)
 		return nil
 	})
 	if uerr == nil {
@@ -736,7 +776,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 	}
 	ahead := r.Ahead()
 	if ahead {
-		err = b.pushAhead(ctx, r)
+		err = b.ask(ctx, func(ctx context.Context) error { return b.pushAhead(ctx, r) })
 	} else {
 		err = b.ask(ctx, func(ctx context.Context) error { return b.Remote.PushMain(ctx, r.Merge) })
 	}
@@ -748,43 +788,52 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 			return true, err
 		}
 		var ref *RefusedError
-		if errors.As(err, &ref) && !ahead {
+		if errors.As(err, &ref) && r.RevertOf == "" {
 			_, terr := b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
-				if x.GoesNow() {
-					return errNoChange // a person sent it onto the plant during the push
-				}
 				x.Remote.Trouble, x.Remote.Detail = "", "merged here, not pushed: "+shortText(ref.Why)
 				x.Apply = &contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
 				return nil
 			}))
-			if errors.Is(terr, errNoChange) {
-				terr = nil
-			}
 			return true, terr
 		}
 		// Not a refusal: a network blip, a 5xx. The commit is on local
 		// main and was CI'd, so the request keeps waiting to push it: no
-		// count toward MaxErrors, nothing applied, the card says why.
+		// count toward MaxErrors, nothing applied, the card says why. A revert waits after
+		// a refusal too: a person can put that right, or send it onto the plant.
 		b.Logf("builder: %s: pushing main: %v", r.ID, err)
-		reason, trouble := "merged, push pending: "+shortText(err.Error()), store.TroubleDown
+		trouble, reason, theirs := store.TroubleDown, err.Error(), ""
+		if ref != nil {
+			trouble, reason, theirs = b.pushTrouble(ctx, r, ref)
+		}
+		where := "merged"
 		if ahead {
-			trouble, reason = b.aheadTrouble(ctx, r, err)
-			where := "on the plant"
+			where = "on the plant"
 			if !allRunIt(r.Apply) {
 				where = "not on every unit"
 			}
-			reason = where + ", push pending: " + shortText(reason)
 			if r.Remote.Trouble != trouble {
 				b.say(r, "Its push to the git server didn't go through ("+whyNow(trouble)+")")
+			}
+		}
+		reason = where + ", push pending: " + shortText(reason)
+		up, checks, url := false, "", ""
+		if ref != nil {
+			if up, checks, url = b.offerBranch(ctx, r); !up && r.Remote.AtBranch == "" {
+				checks = noBranch(r.ID)
 			}
 		}
 		_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 			if x.Remote == nil {
 				return errNoChange
 			}
-			x.Remote.Detail = reason
+			x.Remote.Detail = reason + checks
 			if x.RevertOf != "" {
-				x.Remote.Trouble = trouble
+				x.Remote.Trouble, x.Remote.Theirs = trouble, theirs
+			}
+			if up {
+				now := b.now().UTC()
+				x.Remote.Phase, x.Remote.Staged, x.Remote.PushedAt, x.Remote.URL = store.RemoteWaiting, r.Merge, &now, url
+				x.Remote.AtBranch = r.Merge
 			}
 			return nil
 		})
@@ -830,12 +879,21 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 
 // shortText cleans text from a remote or git for the card: one line, no
 // control characters, at most 300 bytes.
-func shortText(s string) string {
-	s = oneLine(strings.Join(strings.Fields(s), " "))
-	if len(s) > 300 {
-		s = strings.ToValidUTF8(s[:300], "") + "…"
+func shortText(s string) string { return CutText(oneLine(strings.Join(strings.Fields(s), " "))) }
+
+// CutText cuts s to 300 bytes, at a word, with "…" for the rest.
+func CutText(s string) string {
+	const most = 300 - len("…")
+	if len(s) <= 300 {
+		return s
 	}
-	return s
+	cut := strings.ToValidUTF8(s[:most], "")
+	if s[most] != ' ' {
+		if i := strings.LastIndexByte(cut, ' '); i > most/2 { // else one very long word
+			cut = cut[:i]
+		}
+	}
+	return strings.TrimRight(cut, " ") + "…"
 }
 
 // safeURL keeps a remote's link only if it is a plain https URL (or a

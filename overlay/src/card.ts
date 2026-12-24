@@ -151,7 +151,7 @@ export function runnerText(d: Detail): string | undefined {
 		if (r?.ended_at) return `${clean(d.lease.runner)} finished round ${d.lease.round}; ingesting.`;
 		return `${clean(d.lease.runner)} is working on round ${d.lease.round}.`;
 	}
-	if (d.decision?.apply_now && d.waiting?.why === 'local') return undefined; // aheadLines
+	if (d.decision?.apply_now && (d.waiting?.why === 'local' || d.waiting?.why === 'held')) return undefined; // aheadLines
 	if (d.state === 'gating' || d.state === 'approved' || (d.state === 'queued' && d.revert_of)) return d.waiting && sentence(d.waiting.text);
 	if (d.state !== 'queued') return undefined;
 	let lost = '';
@@ -190,6 +190,9 @@ function whyWaits(d: Detail, why: string | undefined): string {
 	if (why === 'down') return 'Cuttle can\'t reach the git server. It keeps trying.';
 	if (why === 'diverged') return 'Somebody changed main on the git server by hand.';
 	if (why === 'refused') return 'The git server refuses it.';
+	if (why === 'ci-red') return 'The git server\'s own checks failed on it.';
+	if (why === 'ci-none') return 'The git server\'s own checks never started.';
+	if (why === 'ci-running') return 'The git server\'s own checks take longer than they may, and still run.';
 	if (d.state === 'applying') return 'Cuttle is still pushing it to the git server.';
 	return d.remote?.phase === 'waiting' ? 'The git server\'s own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.' : 'Cuttle has no answer from the git server about it yet.';
 }
@@ -223,12 +226,18 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	const by = clean(a.by);
 	if (d.state === 'approved' || (d.state === 'applying' && !a.applied_at)) {
 		if (g?.main_pushed) return undefined;
+		if (d.waiting?.why === 'held') return { red: false, lines: [`${by} sent this revert to the plant on ${when(a.at)}, but it isn't on its way there: ${sentence(d.waiting.text)}`] };
 		return { red: true, lines: [`${by} is putting this revert on the plant before the git server has it (since ${when(a.at)}).`, ...(d.waiting ? [sentence(d.waiting.text)] : [])] };
 	}
 	if (!a.applied_at) return undefined;
 	if (d.state !== 'applying') return { red: false, lines: [`${by} ${d.apply?.ok ? 'put this on' : 'sent this to'} the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.${d.apply?.ok ? '' : ' It did not go onto every unit: the result below says which.'}`] };
+	if (a.again) {
+		return { red: true, lines: [`${clean(a.again.by)} is putting this revert on the plant once more (since ${when(a.again.at)}).`,
+			...(d.waiting ? [sentence(d.waiting.text)] : []), ...(g?.main_pushed ? [] : ['Cuttle changes nothing else on the plant until the git server has it.'])] };
+	}
 	if (g?.main_pushed) return undefined;
-	const next = g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
+	const next = g?.trouble === 'diverged' && !g.at_branch ? `Somebody changed main on the git server by hand. Cuttle goes on by itself once main there is at a commit that Cuttle made. The git server doesn't have the branch that the git commands for this need (cuttle/${clean(d.id)}); Cuttle keeps trying to put it there.`
+		: g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
 		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
 		: g?.trouble ? 'Cuttle can\'t reach the git server and keeps trying. If it is gone for good, start Cuttle with another one, or with none.' : 'Its push comes next.';
 	return { red: true, lines: [
@@ -238,9 +247,21 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	] };
 }
 
+/** The commands that let a revert through at the git server, and what is said above them. */
+export function gitFixOf(d: Detail): { say: string; commands: string } | undefined {
+	if (!d.git_fix) return undefined;
+	return {
+		say: d.remote?.trouble === 'diverged'
+			? 'Somebody who may change main on the git server can put it back. They type this in a clone of it whose \'origin\' is this git server. What was put on main stays, on a branch of its own:'
+			: 'If main is protected on the git server, somebody who may change it can let this commit in. They type this in a clone of it whose \'origin\' is this git server. Merging the branch there doesn\'t do it: that makes another commit, and Cuttle then sees a main that was changed by hand.',
+		commands: clean(d.git_fix),
+	};
+}
+
 /** The same for the whole plant, above the list. The request's own id is a link. */
 export const aheadNotice = (a: AheadRevert): { before: string; after: string } =>
 	!a.applied_at ? { before: `${clean(a.by)} is putting the revert `, after: ` on the plant before the git server has it (since ${when(a.at)}).` }
+	: a.again ? { before: `${clean(a.again.by)} is putting the revert `, after: ` on the plant once more (since ${when(a.again.at)}). Cuttle changes nothing else until the git server has it.` }
 	: a.ok ? { before: 'The plant runs the revert ', after: `, which the git server isn't known to have. ${clean(a.by)} put it there on ${when(a.applied_at)}. Cuttle changes nothing else until it is pushed.` }
 	: { before: 'The revert ', after: ` did not go onto every unit of the plant (${when(a.applied_at)}). Cuttle changes nothing else until the git server has it.` };
 

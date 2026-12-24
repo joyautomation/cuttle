@@ -583,8 +583,16 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		} else if d.ApplyNow != nil && d.ApplyNow.Blocked == "" {
 			d.Can = append(d.Can, api.CanApplyNow)
 		}
+		if s.Builder.Remote != nil && r.CanApplyAgain() {
+			d.Can = append(d.Can, api.CanApplyAgain)
+		}
+		if d.GitFix, err = s.Builder.gitFix(ctx, r); err != nil {
+			s.Logf("service: %s: how to let it through at the git server is unread: %v", r.ID, err)
+		}
 	}
-	d.Waiting = s.Builder.resting(r)
+	if d.Waiting = s.Builder.heldUp(r); d.Waiting == nil {
+		d.Waiting = s.Builder.resting(r)
+	}
 	if r.State == store.Queued {
 		if v, err := s.Builder.waitView(ctx); err != nil {
 			s.Logf("service: %s: why it waits is unread: %v", r.ID, err)
@@ -889,6 +897,17 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 // git server has it. It is a decision like Approve: the front's session and a person,
 // nothing else.
 func (s *Service) ApplyNow(ctx context.Context, c api.Caller, id string, b api.ApplyNowBody) (api.Detail, error) {
+	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.ApplyNow(ctx, id, c.User, ApplySeen(b)) })
+}
+
+// ApplyAgain implements api.Service: a person puts a revert that is ahead of the git server,
+// and that some unit didn't take, on the plant once more.
+func (s *Service) ApplyAgain(ctx context.Context, c api.Caller, id string, b api.ApplyAgainBody) (api.Detail, error) {
+	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.ApplyAgain(id, c.User, b.AppliedAt) })
+}
+
+// toPlant asks both walls, then sends.
+func (s *Service) toPlant(ctx context.Context, c api.Caller, id string, send func() (store.Request, error)) (api.Detail, error) {
 	if err := only(c, onCard...); err != nil {
 		return api.Detail{}, err
 	}
@@ -902,7 +921,7 @@ func (s *Service) ApplyNow(ctx context.Context, c api.Caller, id string, b api.A
 	if err := only(c, decides...); err != nil {
 		return api.Detail{}, err
 	}
-	r, err := s.Builder.ApplyNow(ctx, id, c.User, ApplySeen(b))
+	r, err := send()
 	if err != nil {
 		return api.Detail{}, err
 	}

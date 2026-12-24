@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { aheadLines, applyNowOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
+	import { aheadLines, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -59,7 +59,7 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now; d.git_fix = r.git_fix;
 	}
 	const watching = $derived(d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
@@ -115,9 +115,13 @@
 	const override = $derived(d ? overrideOf(d) : undefined);
 	const overrode = $derived(d ? overrodeText(d) : undefined);
 	const ahead = $derived(d ? aheadLines(d) : undefined);
+	const fix = $derived(d ? gitFixOf(d) : undefined);
 	const now = $derived(d ? applyNowOf(d) : undefined);
 	let sureNow = $state(''); // the offer that the second step is about
 	const applyNow = () => { const o = d?.apply_now; sureNow = ''; return o && act(() => client.applyNow(d!.id, o)); };
+	const again = $derived(d?.can?.includes('apply-again') ? d.decision?.apply_now?.applied_at : undefined);
+	let sureAgain = $state(''); // the result that the second step is about
+	const applyAgain = () => { const at = again; sureAgain = ''; return at && act(() => client.applyAgain(d!.id, at)); };
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
@@ -250,6 +254,12 @@
 			{#if stop}<button disabled={busy} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stop.label}</button><small>{stop.what}</small>{/if}
 		</section>
 	{/if}
+	{#if fix}
+		<section aria-label="At the git server">
+			<p>{fix.say}</p>
+			<pre class="commands">{fix.commands}</pre>
+		</section>
+	{/if}
 	{#if now}
 		<section class="actions" aria-label="Apply now">
 			{#if now.dropped}<p class="flag red">{now.dropped}</p>{/if}
@@ -259,6 +269,15 @@
 				<button class="reject" disabled={busy} onclick={applyNow}>Apply now</button>
 				<button disabled={busy} onclick={() => (sureNow = '')}>Back</button>
 			{:else}<button disabled={busy} onclick={() => (sureNow = now.key)}>Apply now, push later</button>{/if}
+		</section>
+	{/if}
+	{#if again}
+		<section class="actions" aria-label="Try again">
+			{#if sureAgain === again}
+				<div class="flag red" role="alert"><p><b>Put this revert on the plant once more?</b></p><p>A unit that runs it already isn't touched. The others are changed over or restarted, and one that can't run it is put back again.</p></div>
+				<button class="reject" disabled={busy} onclick={applyAgain}>Put it on the plant</button>
+				<button disabled={busy} onclick={() => (sureAgain = '')}>Back</button>
+			{:else}<button disabled={busy} onclick={() => (sureAgain = again)}>Try again</button>{/if}
 		</section>
 	{/if}
 	{#if d.can?.includes('pickup')}
@@ -286,6 +305,7 @@
 			{#if d.merge}<p>Merged into main as <code>{clean(d.merge).slice(0, 12)}</code>.</p>{/if}
 			{#if d.apply}
 				<p class={d.apply.ok ? 'ok' : 'bad'}>{d.apply.ok ? 'Applied to every unit.' : d.apply.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.'}</p>
+				{#if d.apply.error}<p class="bad">The last try didn't get to any unit: {clean(d.apply.error)}{#if d.apply.units.length}. What each unit runs is from the try before:{/if}</p>{/if}
 				{#each d.apply.units as u}
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(u.action)}: {u.ok ? 'ok' : 'failed'}{u.rolled_back ? ', rolled back to the previous commit' : ''}{u.error ? ` (${clean(u.error)})` : ''}</p>
 				{/each}
@@ -367,6 +387,7 @@
 {/if}
 
 <style>
+	.commands { background: #111; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; border-radius: 6px; }
 	/* Type scale: 13 small, 15 body, 17 section, 22 title. Space scale: 4 8 12 16 24. Touch targets 44. */
 	/* No word may make the page wider than a phone: what lies beside the screen is not seen. */
 	.card { font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; max-width: 900px; margin: 0 auto; padding: 16px; overflow-wrap: anywhere; }

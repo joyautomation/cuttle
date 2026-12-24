@@ -214,6 +214,43 @@ func (b *Builder) saveClick(r store.Request, by string, seen ApplySeen, g goes) 
 	})
 }
 
+// ApplyAgain is a person's word that the revert id, which is ahead and which some unit
+// didn't take, goes onto the plant once more. seen is when the result that they saw was
+// saved. The caller has checked who. It is the same commit of the same approval, so there
+// is nothing new to check, and a unit that runs it keeps running.
+func (b *Builder) ApplyAgain(id, by string, seen time.Time) (store.Request, error) {
+	b.init()
+	if b.Remote == nil {
+		return store.Request{}, &store.WrongStateError{Why: "Cuttle runs without a git server"}
+	}
+	out, err := b.Store.UpdateApplyNow(id, func(x *store.Request) error {
+		switch {
+		case !x.CanApplyAgain():
+			return &store.WrongStateError{State: x.State, Why: "it isn't a revert that some unit didn't take and whose push isn't through"}
+		case !x.Decision.ApplyNow.AppliedAt.Equal(seen):
+			return &store.WrongStateError{State: x.State, Why: "the request has moved on from what the card showed"}
+		}
+		d, a := *x.Decision, *x.Decision.ApplyNow
+		a.Again = &store.Again{By: by, At: b.now().UTC()}
+		d.ApplyNow = &a
+		x.Decision = &d
+		return nil
+	})
+	if err != nil {
+		return store.Request{}, err
+	}
+	b.say(out, oneLine(by)+" puts this revert on the plant once more")
+	b.mu.Lock()
+	b.hurry = true
+	delete(b.rest, id)
+	if b.asking != nil {
+		b.asking()
+	}
+	b.mu.Unlock()
+	b.Wake()
+	return out, nil
+}
+
 // whyNow is Cuttle's words for what kept the revert waiting: they go into a commit.
 func whyNow(t store.Trouble) string {
 	switch t {
@@ -223,6 +260,12 @@ func whyNow(t store.Trouble) string {
 		return "main changed by hand at the remote"
 	case store.TroubleRefused:
 		return "remote refused"
+	case store.TroubleCIRed:
+		return "CI failed"
+	case store.TroubleCINone:
+		return "CI never started"
+	case store.TroubleCIRunning:
+		return "CI not finished"
 	}
 	return "not pushed yet"
 }
@@ -387,7 +430,7 @@ func (b *Builder) stillAlone(ctx context.Context, r store.Request) (bool, error)
 	return true, nil
 }
 
-func busyMeanwhile(id string) string { return id + " was merged meanwhile and is still on its way" }
+func busyMeanwhile(id string) string { return id + " was merged meanwhile and held it up" }
 
 // dropHeld drops the ApplyNow of an approved revert that pick can't take, because another
 // request is merged and owes its push: that has no limit, and the click was about how
@@ -404,7 +447,12 @@ func (b *Builder) dropHeld(ctx context.Context, all []store.Request) (dropped bo
 		if id == "" {
 			continue
 		}
-		if _, merged, err := b.WS.Merged(ctx, r.ID); err != nil || merged {
+		_, merged, err := b.WS.Merged(ctx, r.ID)
+		if err != nil {
+			b.Logf("builder: %s: %s holds it up, and whether it is on main can't be read: %v", r.ID, id, err)
+			continue // no reason to take a person's word back; its card says that it waits
+		}
+		if merged {
 			continue // on main already: only the note of it is missing
 		}
 		if err := b.dropApplyNow(r, busyMeanwhile(id)); err != nil {
@@ -454,7 +502,7 @@ func stillGoing(cur, was store.Request) error {
 	return nil
 }
 
-// errPutOff is a call of the remote's that a person's ApplyNow ended. It says nothing of
+// errPutOff is a call of the remote's that a person's ApplyNow or ApplyAgain ended. It says nothing of
 // the remote, nor of the request that the call was for.
 var errPutOff = errors.New("put off for a revert that goes onto the plant now")
 
@@ -480,15 +528,15 @@ func (b *Builder) ask(outer context.Context, call func(context.Context) error) e
 	return err
 }
 
-// noHurry forgets the ApplyNow that came before now.
+// noHurry forgets the ApplyNow or ApplyAgain that came before now.
 func (b *Builder) noHurry() {
 	b.mu.Lock()
 	b.hurry = false
 	b.mu.Unlock()
 }
 
-// applyFirst puts r on the plant before the push, and saves the units' result and that
-// it has one in a single write. A crash before that write applies again, which does
+// applyFirst puts r on the plant before the push, or once more, and saves the units' result
+// and that it has one in a single write. A crash before that write applies again, which does
 // nothing to a unit that runs r. A shutdown is no result.
 func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Request, error) {
 	res, err := b.converge(ctx, r)
@@ -500,11 +548,11 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	}
 	now := b.now().UTC()
 	r, err = b.Store.UpdateApplyNow(r.ID, func(x *store.Request) error {
-		if !x.GoesNow() || x.State != store.Applying {
+		if x.State != store.Applying || !x.PlantNext() {
 			return &store.WrongStateError{State: x.State, Why: "it isn't on its way to the plant"}
 		}
 		d, a := *x.Decision, *x.Decision.ApplyNow
-		a.AppliedAt = &now
+		a.AppliedAt, a.Again = &now, nil
 		d.ApplyNow = &a
 		x.Decision, x.Apply = &d, &res
 		return nil
@@ -517,11 +565,14 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	delete(b.ciDue, r.ID)
 	delete(b.pushTries, r.ID)
 	b.mu.Unlock()
-	if res.OK {
-		b.say(r, "On the plant. Its push to the git server comes next")
-	} else {
-		b.say(r, "It did not go onto the plant. Its push to the git server comes next")
+	text := "On the plant"
+	if !res.OK {
+		text = "It did not go onto the plant"
 	}
+	if r.PushOwed() {
+		text += ". Its push to the git server comes next"
+	}
+	b.say(r, text)
 	return r, nil
 }
 
@@ -561,17 +612,39 @@ func (b *Builder) pushAhead(ctx context.Context, r store.Request) error {
 	return err
 }
 
-// aheadTrouble is why the push of r, which is on the plant, failed. The remote's text
+// pushTrouble is why the push of the merged revert r was refused. The remote's text
 // doesn't tell a main that was moved from one that is protected: asking for it does.
-func (b *Builder) aheadTrouble(ctx context.Context, r store.Request, err error) (store.Trouble, string) {
-	var ref, moved *RefusedError
-	if !errors.As(err, &ref) {
-		return store.TroubleDown, err.Error()
-	}
+func (b *Builder) pushTrouble(ctx context.Context, r store.Request, ref *RefusedError) (trouble store.Trouble, why, theirs string) {
+	var moved *RefusedError
 	if errors.As(b.checkMain(ctx, r, r.Merge), &moved) && moved.Diverged {
-		return store.TroubleDiverged, moved.Why
+		return store.TroubleDiverged, moved.Why, moved.Theirs
 	}
-	return store.TroubleRefused, ref.Why
+	return store.TroubleRefused, ref.Why, ""
+}
+
+// offerBranch pushes the merged revert r, whose push of main was refused, as cuttle/<id>.
+// A protected main can want CI's yes to this very commit, and somebody who may let it in
+// finds it there (GitFix). up: it is there. checks is what CI says of it, for the card. A
+// failure is no news: the push of main was refused already.
+func (b *Builder) offerBranch(ctx context.Context, r store.Request) (up bool, checks, url string) {
+	if err := b.ask(ctx, func(ctx context.Context) error { return b.Remote.PushBranch(ctx, r.ID, r.Merge) }); err != nil {
+		b.Logf("builder: %s: pushing its branch: %v", r.ID, err)
+		return false, "", ""
+	}
+	var res CIResult
+	if err := b.ask(ctx, func(ctx context.Context) (err error) { res, err = b.Remote.CI(ctx, r.Merge); return err }); err != nil {
+		b.Logf("builder: %s: reading CI: %v", r.ID, err)
+		return true, "", ""
+	}
+	switch {
+	case res.State == CIPass:
+		checks = ". The git server's own checks passed on it"
+	case res.State == CIFail:
+		checks = ". The git server's own checks failed on it: " + shortText(res.Detail)
+	case res.Seen:
+		checks = ". The git server's own checks still run"
+	}
+	return true, checks, safeURL(res.URL)
 }
 
 // keepsGoing is giveUp for a request that a person sent onto the plant, that is on main,
@@ -600,10 +673,30 @@ func (b *Builder) keepsGoing(cur store.Request) bool {
 	return true
 }
 
+// heldUp says on the card of a revert that a person sent onto the plant that another
+// request holds main, for as long as dropHeld can't take that word back. It asks how things
+// are now: the note in Remote.Detail can be about a request that has ended. nil: nothing
+// holds it.
+func (b *Builder) heldUp(r store.Request) *api.Waiting {
+	if b.Remote == nil || r.State != store.Approved || !r.GoesNow() {
+		return nil
+	}
+	all, err := b.Store.List()
+	if err != nil {
+		b.Logf("builder: %s: what holds it up is unread: %v", r.ID, err)
+		return nil
+	}
+	id := pushHolder(all, r)
+	if id == "" {
+		return nil
+	}
+	return &api.Waiting{Why: api.WaitHeld, Text: "it waits until the git server has " + id + ", which is merged"}
+}
+
 // resting says on the card of a revert that goes onto the plant first that a step of it
 // kept failing here, and when it is tried again. nil: it doesn't rest.
 func (b *Builder) resting(r store.Request) *api.Waiting {
-	if !r.GoesNow() {
+	if !r.PlantNext() {
 		return nil
 	}
 	b.mu.Lock()
@@ -634,7 +727,7 @@ func (b *Builder) aheadNews(st *api.InstanceStatus) {
 			continue
 		}
 		a := r.Decision.ApplyNow
-		x := api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt,
+		x := api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt, Again: a.Again,
 			OK: a.AppliedAt != nil && allRunIt(r.Apply)}
 		st.Ahead = append(st.Ahead, x)
 		if st.UnpushedRevert != nil && st.UnpushedRevert.Request == r.ID {

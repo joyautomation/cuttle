@@ -24,7 +24,8 @@ import (
 //
 // A revert that waits for a remote in trouble is passed over until its next try is due:
 // that wait has no limit either. When it is due it is first again. One that is on the plant
-// already and only owes its push is passed over always: the bad change is undone.
+// already and only owes its push is passed over always: the bad change is undone. Not so
+// while it is to go there once more.
 func (b *Builder) revertFirst(all []store.Request) *store.Request {
 	return b.firstRevert(all, func(r store.Request) bool { return b.waitsForRemote(r) && b.pushWaits(r) })
 }
@@ -42,7 +43,7 @@ func (b *Builder) firstRevert(all []store.Request, waits func(store.Request) boo
 	var first *store.Request
 	best := 0
 	for i, r := range all {
-		if r.RevertOf == "" || waits(r) || r.Ahead() {
+		if r.RevertOf == "" || waits(r) || r.Ahead() && !r.AppliesAgain() {
 			continue
 		}
 		rank := 0
@@ -181,8 +182,10 @@ func (b *Builder) pick(all []store.Request) (job *store.Request, heldBack []stri
 		}
 	}
 	for _, r := range all {
-		if r.State == store.Approved && r.GoesNow() && b.pushWaits(r) {
-			// Merged, and its step kept failing: it rests, and holds its place on main.
+		if (r.State == store.Approved && r.GoesNow() || r.AppliesAgain()) && b.pushWaits(r) {
+			// Merged, and its step kept failing: it rests, and holds its place on main. One that
+			// is applied again does so after its push too: a later change that got onto the plant
+			// meanwhile would go off it again.
 			approved, rejected = nil, nil
 		}
 	}

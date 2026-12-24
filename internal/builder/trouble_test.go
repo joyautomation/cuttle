@@ -118,8 +118,8 @@ func TestAnOutageIsNotCITime(t *testing.T) {
 	e.want(rv, store.Approved)
 	ck.add(e.b.RemoteTimes.Poll)
 	e.one()
-	if r := e.want(rv, store.Review); !hasFlag(r, store.FlagCIFailed) {
-		t.Errorf("CI had its time: %+v", r.Flags)
+	if r := e.want(rv, store.Approved); r.Remote.Trouble != store.TroubleCIRunning {
+		t.Errorf("CI had its time: %+v", r.Remote)
 	}
 }
 
@@ -150,27 +150,147 @@ func TestARevertWaitsWhenTheRemotesMainWasMoved(t *testing.T) {
 	}
 }
 
-// A bad token or a red CI ends the approval, for a revert as for any other. And any
-// other request still ends when the remote is down or moved.
-func TestWhatDoesNotWaitForTheRemote(t *testing.T) {
-	e, fr, _, rv := approvedRevert(t)
-	fr.mainErr = &RefusedError{Why: "bad credential"}
-	e.one()
-	if r := e.want(rv, store.Review); r.Remote.Trouble != "" || !hasFlag(r, store.FlagRemoteRefused) {
-		t.Errorf("refused: %+v %+v", r.Remote, r.Flags)
+// Wherever the remote refuses a revert before its merge, the revert waits there and is tried
+// again: a person can put the token right, or send it onto the plant.
+func TestARevertWaitsForARemoteThatRefuses(t *testing.T) {
+	for _, c := range []struct {
+		at    string
+		steps int
+		phase store.RemotePhase
+		set   func(*fakeRemote, error)
+	}{
+		{"checkmain", 0, store.RemoteFailed, func(f *fakeRemote, err error) { f.mainErr = err }},
+		{"pushbranch", 1, store.RemoteStaged, func(f *fakeRemote, err error) { f.pushErr = err }},
+		{"ci", 2, store.RemoteWaiting, func(f *fakeRemote, err error) { f.ciErr = err }},
+		{"checkmain", 2, store.RemoteWaiting, func(f *fakeRemote, err error) { f.mainErr = err }},
+	} {
+		e, fr, ck, rv := approvedRevert(t)
+		fr.ci = []CIResult{{State: CIPass, Seen: true}}
+		for range c.steps {
+			e.one()
+		}
+		c.set(fr, &RefusedError{Why: "bad credential"})
+		for i := range 5 {
+			ck.add(6 * time.Minute)
+			e.one()
+			r := e.want(rv, store.Approved)
+			if r.Remote.Phase != c.phase || r.Remote.Trouble != store.TroubleRefused || !strings.Contains(r.Remote.Detail, "refuses it") ||
+				!strings.Contains(r.Remote.Detail, "bad credential") || r.Decision == nil || hasFlag(r, store.FlagRemoteRefused) || e.b.errs[rv] != 0 {
+				t.Fatalf("%s, try %d: %+v %+v", c.at, i+1, r.Remote, r.Flags)
+			}
+		}
+		c.set(fr, nil)
+		for range 4 {
+			if e.get(rv).State != store.Applied {
+				ck.add(6 * time.Minute)
+				e.one()
+			}
+		}
+		e.want(rv, store.Applied)
 	}
+}
+
+// CI that is red, never starts or doesn't end keeps a revert waiting, with a word for each,
+// and it is read again, less and less often.
+func TestARevertWaitsForItsCI(t *testing.T) {
+	red := CIResult{State: CIFail, Seen: true, Detail: "tests of lift", URL: "https://ci.example/1"}
+	for _, c := range []struct {
+		word store.Trouble
+		ci   CIResult
+		says string
+	}{
+		{store.TroubleCIRed, red, "tests of lift"},
+		{store.TroubleCINone, CIResult{State: CIPending}, "no required check appeared"},
+		{store.TroubleCIRunning, CIResult{State: CIPending, Seen: true, URL: "https://ci.example/1"}, "didn't finish"},
+	} {
+		e, fr, ck, rv := approvedRevert(t)
+		e.one()
+		e.one()
+		fr.ci = []CIResult{c.ci}
+		ck.add(11 * time.Minute) // longer than CI may take
+		wait := 10 * time.Second
+		for i := range 7 {
+			e.one()
+			r := e.want(rv, store.Approved)
+			if g := r.Remote; g.Trouble != c.word || g.Phase != store.RemoteWaiting || g.Staged == "" || !strings.Contains(g.Detail, c.says) || g.URL != c.ci.URL ||
+				g.CheckedAt == nil || !g.CheckedAt.Equal(ck.now().UTC()) || r.Decision == nil || hasFlag(r, store.FlagCIFailed) || e.b.errs[rv] != 0 {
+				t.Fatalf("%s, read %d: %+v %+v", c.word, i+1, g, r.Flags)
+			}
+			if fr.branches[rv] == "" {
+				t.Fatalf("%s: its branch is gone, so CI can't run again", c.word)
+			}
+			ck.add(wait - time.Second)
+			e.quiet(string(c.word) + ": not due yet")
+			ck.add(time.Second)
+			wait = min(2*wait, 5*time.Minute)
+		}
+		// Somebody runs it again: it has its whole time, and a green one lands.
+		fr.ci = []CIResult{{State: CIPending, Seen: true}}
+		if c.word != store.TroubleCIRunning {
+			e.one()
+			if r := e.want(rv, store.Approved); r.Remote.Trouble != "" || e.b.pushTries[rv] != 0 {
+				t.Errorf("%s: CI runs again: %+v, %d tries", c.word, r.Remote, e.b.pushTries[rv])
+			}
+			ck.add(e.b.RemoteTimes.Timeout - time.Second)
+			e.one()
+			if r := e.want(rv, store.Approved); r.Remote.Trouble != "" {
+				t.Errorf("%s: CI has time left: %+v", c.word, r.Remote)
+			}
+		}
+		fr.ci = []CIResult{{State: CIPass, Seen: true}}
+		ck.add(6 * time.Minute)
+		e.one()
+		if r := e.want(rv, store.Applied); r.Remote.Trouble != "" {
+			t.Errorf("%s: %+v", c.word, r.Remote)
+		}
+	}
+}
+
+// While a revert waits for a red CI, a person can still take it back.
+func TestAPersonStopsARevertWithARedCI(t *testing.T) {
 	e, fr, ck, rv := approvedRevert(t)
 	fr.ci = []CIResult{{State: CIFail, Seen: true}}
 	e.one()
 	e.one()
 	ck.add(11 * time.Second)
 	e.one()
-	if r := e.want(rv, store.Review); !hasFlag(r, store.FlagCIFailed) {
-		t.Errorf("red CI: %+v", r.Flags)
+	if r := e.want(rv, store.Approved); e.b.remoteWait(r) != api.StopCI {
+		t.Fatalf("it offers no stop: %+v", r.Remote)
 	}
+	if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopCI}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.want(rv, store.Review); r.Remote.Trouble != "" || r.Decision != nil {
+		t.Errorf("%+v", r.Remote)
+	}
+}
 
-	e, fr, _, _ = remoteOrder(t)
+// Any other request ends: its approval when the remote refuses it, when its CI is red,
+// never starts or doesn't end, or when main was moved; and all of it when the remote is down.
+func TestWhatDoesNotWaitForTheRemote(t *testing.T) {
+	e, fr, ck, _ := remoteOrder(t)
 	x := e.inReview(over("x"))
+	e.ok(e.approve(x))
+	fr.mainErr = &RefusedError{Why: "bad credential"}
+	e.one()
+	if r := e.want(x, store.Review); r.Remote.Trouble != "" || !hasFlag(r, store.FlagRemoteRefused) {
+		t.Errorf("refused: %+v %+v", r.Remote, r.Flags)
+	}
+	for _, res := range []CIResult{{State: CIFail, Seen: true}, {State: CIPending}, {State: CIPending, Seen: true}} {
+		e, fr, ck, _ = remoteOrder(t)
+		x = e.inReview(over("x"))
+		e.ok(e.approve(x))
+		e.one()
+		e.one()
+		fr.ci = []CIResult{res}
+		ck.add(11 * time.Minute)
+		e.one()
+		if r := e.want(x, store.Review); r.Remote.Trouble != "" || !hasFlag(r, store.FlagCIFailed) {
+			t.Errorf("%+v: %+v %+v", res, r.Remote, r.Flags)
+		}
+	}
+	e, fr, _, _ = remoteOrder(t)
+	x = e.inReview(over("x"))
 	e.ok(e.approve(x))
 	fr.mainErr = errDown
 	for range MaxErrors {
@@ -602,31 +722,72 @@ func TestAWaitingRevertKeepsItsWords(t *testing.T) {
 	}
 }
 
-// A merged revert whose push is refused, or stopped by a person, waits for nothing any more.
-func TestAPushThatEndsLeavesNoTrouble(t *testing.T) {
+// Whatever refuses the push of a merged revert, it waits, says what it is, and nothing is
+// applied until the push is through. A person can stop it meanwhile, and that leaves no trouble.
+func TestAMergedRevertWaitsWhenItsPushIsRefused(t *testing.T) {
 	for _, stop := range []bool{false, true} {
-		e, fr, ck, rv := approvedRevert(t)
-		fr.ci = []CIResult{{State: CIPass, Seen: true}}
-		e.one()
-		e.one()
-		fr.pushMain = errDown
-		ck.add(11 * time.Second)
-		e.one()
-		if r := e.want(rv, store.Applying); r.Remote.Trouble != store.TroubleDown {
-			t.Fatalf("%+v", r.Remote)
-		}
-		if stop {
-			if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			fr.pushMain = &RefusedError{Why: "protected"}
-			ck.add(11 * time.Second)
+		for _, moved := range []bool{false, true} {
+			e, fr, ck, rv := approvedRevert(t)
+			applies := len(e.ap.calls)
+			fr.ci = []CIResult{{State: CIPass, Seen: true}}
 			e.one()
+			e.one()
+			ck.add(11 * time.Second)
+			want, says := store.TroubleRefused, "protected"
+			fr.pushMain = &RefusedError{Why: "protected"}
+			if moved {
+				// Moved after the last look before the merge.
+				want, says = store.TroubleDiverged, "it holds abc"
+				e.b.Remote = &midPush{fakeRemote: fr, err: fr.pushMain, do: func() { fr.mainErr = &RefusedError{Why: "it holds abc", Diverged: true} }}
+			}
+			wait := 10 * time.Second
+			for i := range 5 {
+				e.one()
+				r := e.want(rv, store.Applying)
+				if r.Remote.Trouble != want || !strings.HasPrefix(r.Remote.Detail, "merged, push pending: ") || !strings.Contains(r.Remote.Detail, says) ||
+					r.Apply != nil || len(e.ap.calls) != applies || !holdsMain(r) || e.b.errs[rv] != 0 {
+					t.Fatalf("moved %v, try %d: %+v, %d applies", moved, i+1, r.Remote, len(e.ap.calls)-applies)
+				}
+				ck.add(wait - time.Second)
+				e.quiet("not due yet")
+				ck.add(time.Second)
+				wait *= 2
+			}
+			if stop {
+				if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
+					t.Fatal(err)
+				}
+				if r := e.want(rv, store.ApplyFailed); r.Remote.Trouble != "" || !strings.Contains(r.Remote.Detail, says) {
+					t.Errorf("moved %v: %+v", moved, r.Remote)
+				}
+				continue
+			}
+			e.b.Remote, fr.pushMain, fr.mainErr = fr, nil, nil
+			e.one()
+			if r := e.want(rv, store.Applied); r.Remote.Trouble != "" || !r.Remote.MainPushed || len(e.ap.calls) != applies+1 {
+				t.Errorf("moved %v: %+v, %d applies", moved, r.Remote, len(e.ap.calls)-applies)
+			}
 		}
-		if r := e.want(rv, store.ApplyFailed); r.Remote.Trouble != "" {
-			t.Errorf("stop=%v: trouble stays: %+v", stop, r.Remote)
-		}
+	}
+}
+
+// A merged revert whose push a person stops while the remote is down waits for nothing any more.
+func TestAPushThatEndsLeavesNoTrouble(t *testing.T) {
+	e, fr, ck, rv := approvedRevert(t)
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	e.one()
+	e.one()
+	fr.pushMain = errDown
+	ck.add(11 * time.Second)
+	e.one()
+	if r := e.want(rv, store.Applying); r.Remote.Trouble != store.TroubleDown {
+		t.Fatalf("%+v", r.Remote)
+	}
+	if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.want(rv, store.ApplyFailed); r.Remote.Trouble != "" {
+		t.Errorf("trouble stays: %+v", r.Remote)
 	}
 }
 

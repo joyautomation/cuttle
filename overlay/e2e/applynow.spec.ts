@@ -76,8 +76,23 @@ test('the card reads a changed offer, and then the plant, by itself', async ({ p
 test('one that has to wait says for what, and why the last word was dropped', async ({ page }) => {
 	const card = await open(page, 'r-nowblocked'), box = card.getByLabel('Apply now', { exact: true });
 	await expect(box).toContainText('r-20261212-0003 is merged and still on its way.');
-	await expect(box).toContainText('Not applied: r-20261212-0003 was merged meanwhile and is still on its way. Look at it again.');
+	await expect(box).toContainText('Not applied: r-20261212-0003 was merged meanwhile and held it up. Look at it again.');
 	await expect(box.getByRole('button')).toHaveCount(0);
+	await fits(page);
+});
+
+test('a main that was changed by hand comes with the commands that put it back', async ({ page }) => {
+	await page.clock.install();
+	const card = await open(page, 'r-now'), there = card.getByLabel('At the git server');
+	await expect(card.getByLabel('Apply now', { exact: true })).toBeVisible();
+	await expect(there).toHaveCount(0);
+	const a = 'a'.repeat(40), b = 'b'.repeat(40);
+	const commands = `git fetch origin refs/heads/main && git push --force-with-lease=refs/heads/main:${a} origin ${b}:refs/heads/main`;
+	Object.assign(fake.details['r-now'], { git_fix: commands, remote: { ...fake.details['r-now'].remote, trouble: 'diverged' } });
+	await page.clock.runFor(21_000); // the open card reads it by itself
+	await expect(there).toContainText('Somebody who may change main on the git server can put it back.');
+	expect(await there.locator('pre').textContent()).toBe(commands); // one line, however the card wraps it
+	expect(await there.locator('pre').evaluate((p) => p.scrollWidth <= p.clientWidth)).toBe(true);
 	await fits(page);
 });
 
@@ -86,6 +101,32 @@ test('a unit that could not run it when Cuttle started is on the card before the
 	await expect(card.getByLabel('Result')).toContainText("overview couldn't run this when Cuttle started.");
 	await expect(card.getByLabel('Result')).not.toContainText('A revert files a new request');
 	await expect(card.getByRole('button', { name: 'Stop the push' })).toHaveCount(0);
+});
+
+test('a revert that a unit did not take goes there once more, in two steps', async ({ page }) => {
+	const card = await open(page, 'r-ahead'), box = card.getByLabel('Try again', { exact: true });
+	const red = card.getByLabel('Ahead of the git server');
+	await expect(red).toContainText('This revert did not go onto every unit');
+	const first = box.getByRole('button', { name: 'Try again' });
+	await first.click();
+	await expect(box.getByRole('alert')).toContainText('Put this revert on the plant once more?');
+	await fits(page);
+	await box.getByRole('button', { name: 'Back' }).click();
+	expect(fake.state.decisions).toEqual([]);
+	await first.click();
+	fake.details['r-ahead'].decision.apply_now.applied_at = '2026-12-15T16:15:00.123456789Z'; // another result asks again
+	fake.state.tell('r-ahead');
+	await expect(box.getByRole('alert')).toHaveCount(0);
+	await first.click();
+	const sure = box.getByRole('button', { name: 'Put it on the plant' });
+	expect((await sure.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	await sure.click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	const sent = fake.state.decisions[0];
+	expect([sent.action, JSON.parse(sent.body)]).toEqual(['apply-again', { applied_at: '2026-12-15T16:15:00.123456789Z' }]);
+	await expect(red).toContainText('admin is putting this revert on the plant once more');
+	await expect(box).toHaveCount(0);
+	await fits(page);
 });
 
 test('the list says it to everybody, until the push', async ({ page }) => {
