@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -218,6 +219,16 @@ func TestACrashDuringAFailedApplyLosesNothing(t *testing.T) {
 				}
 				if got := s.has(); got != stateA {
 					t.Fatalf("the old version started on %s (%s)", got, s.kinds())
+				}
+				if step != "copied" && !back { // what the failed version left is still the newest of its kind
+					cs := s.h.copies("u")
+					i := slices.IndexFunc(cs, func(c savedCopy) bool { return c.kind == kindFailed })
+					if i < 0 {
+						t.Fatalf("no copy of what the failed version left: %s", s.kinds())
+					}
+					if b, _ := os.ReadFile(filepath.Join(s.h.beforeDir("u"), cs[i].name)); string(b) != stateB {
+						t.Fatalf("the copy of what the failed version left holds %s", b)
+					}
 				}
 			})
 		}
