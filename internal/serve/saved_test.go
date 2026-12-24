@@ -431,6 +431,33 @@ func TestAStartThatFailsLeavesTheMark(t *testing.T) {
 	}
 }
 
+// The roll-back of a start that failed has nothing to put back: no version wrote the file.
+func TestTheRollBackOfAStartThatFailedPutsNothingBack(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.StopAll()
+	s.again()
+	pool := s.h.Sup.Pool
+	testHookStep = func(step string) {
+		switch step {
+		case "copied":
+			if s.h.Sup.Pool != nil && wrote(s.h.copies("u")) == "c3" {
+				s.h.Sup.Pool = nil // c3's process can't start
+			}
+		case "noted":
+			s.h.Sup.Pool = pool
+		}
+	}
+	t.Cleanup(func() { testHookStep = func(string) {} })
+	ua := s.apply("c3", "", map[string]string{"u": "c1"})
+	if ua.OK || !ua.RolledBack || ua.Commit != "c1" || ua.Undone != nil || s.has() != stateA {
+		t.Fatalf("%+v, on %s", ua, s.has())
+	}
+	if pin, k := s.h.named("u", pinFile), s.kinds(); pin != "" || strings.Contains(k, kindFailed) || !strings.HasSuffix(k, "c3>c1 "+kindNotRun) {
+		t.Fatalf("pinned %q, %s", pin, k)
+	}
+}
+
 // A stop that fails is followed by no start: the copy from before it isn't for a later one.
 func TestAStopThatFailsDropsTheTrialCopy(t *testing.T) {
 	s := newSavedHost(t)
