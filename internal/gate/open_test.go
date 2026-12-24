@@ -434,6 +434,17 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 	hangs[page] = "<script>for (;;) {}</script>\n<h1>x</h1>\n"
 	writeUnit(t, filepath.Join(exp, "units/hangs"), hangs)
 	drawnUnit(t, examples, filepath.Join(exp, "units/drawn"))
+	// A screen of the unit's own, and a second project below it: naut's run in the
+	// browser says that it isn't complete, as the check before it did.
+	for u, of := range map[string]string{"under": "page", "underthrows": "throws"} {
+		files := realUnits()[of]
+		for name, body := range realUnits()["nested"] {
+			if strings.HasPrefix(name, "sub/") {
+				files[name] = body
+			}
+		}
+		writeUnit(t, filepath.Join(exp, "units", u), files)
+	}
 	units := map[string]map[string]string{}
 	ents, _ := os.ReadDir(filepath.Join(exp, "units"))
 	for _, e := range ents {
@@ -454,6 +465,8 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 		{"lift", false, true, []string{otherOpened, "they reported that they got no WebGL"}},
 		{"drawn", false, true, []string{otherOpened, `"/assets/[id]" (its address has a variable part`}},
 		{"none", false, true, nil},
+		{"under", false, true, []string{otherOpened, `"sub" (it belongs to another project`}},
+		{"underthrows", false, false, []string{"boom", inBrowser}},
 	} {
 		t.Run(fmt.Sprintf("%s, revert %v", c.unit, c.revert), func(t *testing.T) {
 			t.Parallel()

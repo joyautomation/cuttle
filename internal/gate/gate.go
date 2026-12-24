@@ -243,7 +243,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 			}
 			steps = append(steps, hs)
 			if hs.OK && said.render == "no-browser" && g.Browser != nil {
-				toOpen = append(toOpen, firstRun{unit: u, udir: udir, check: at, left: said.left, built: built})
+				toOpen = append(toOpen, firstRun{unit: u, udir: udir, check: at, left: said.left, second: said.second, built: built})
 			}
 		}
 	}
@@ -453,6 +453,7 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 type checkSaid struct {
 	render string    // naut's word
 	left   []skipped // as naut gave it
+	second bool      // not complete for a second project alone (incomplete.go)
 }
 
 // prebuilt says that the unit's screen was built elsewhere, so there is nothing
@@ -583,7 +584,7 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
 			Message: fmt.Sprintf("naut check did not pass cleanly (exit %d, ok and complete as reported)%s", o.code, detail)})
 	}
-	said.left = res.RenderSkipped
+	said.left, said.second = res.RenderSkipped, excused
 	if res.Render != nil {
 		said.render = *res.Render
 	}
