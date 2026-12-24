@@ -1,0 +1,6 @@
+transport: shm
+bus-conductor: BcComponent1
+modules:
+  - { slot: 1, part: "AXL SE DI16/1", in: 2, out: 2, desc: "digital inputs" }
+tags:
+  - { name: DI_00, dir: in, offset: 0, format: "ch:1", desc: "input 01" }

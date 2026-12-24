@@ -468,12 +468,16 @@ type fakeTwins struct {
 	mu      sync.Mutex
 	started map[string]int
 	stopped map[string]int
+	err     error // what Start fails with
 }
 
 func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.TwinLink, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.started[s.RequestID]++
+	if t.err != nil {
+		return nil, t.err
+	}
 	return []contract.TwinLink{{Unit: s.Units[0], URL: "http://twin"}}, nil
 }
 

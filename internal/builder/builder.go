@@ -141,7 +141,11 @@ func (b *Builder) startTwin(ctx context.Context, spec contract.TwinSpec) {
 	links, err := b.Twins.Start(ctx, spec)
 	if err != nil {
 		b.Logf("builder: %s: twin: %v", spec.RequestID, err)
-		return
+		var no *contract.TwinRefused
+		if !errors.As(err, &no) {
+			return
+		}
+		links = []contract.TwinLink{{Unit: no.Unit, Notes: []string{"No twin was started: " + no.Why}}}
 	}
 	b.mu.Lock()
 	b.twinOf[spec.RequestID] = links

@@ -1,0 +1,10 @@
+name: screens
+server:
+  hmi: hmi/build
+tasks:
+  - program: main.st
+    scan: 100ms
+tags:
+  - { name: Seen, role: state, init: false }
+cameras:
+  - { id: c1, label: Gate, asset: A1, kind: mjpeg, url: "http://192.0.2.1/1" }

@@ -76,8 +76,17 @@ type TwinSpec struct {
 // TwinLink is where the card links to one twin unit.
 type TwinLink struct {
 	Unit string `json:"unit"`
-	URL  string `json:"url"`
+	URL  string `json:"url"` // empty when the twin did not start
+	// Notes say what this twin does differently from the unit on the plant, or
+	// why there is none. They may quote naut, so they are untrusted text.
+	Notes []string `json:"notes,omitempty"`
 }
+
+// TwinRefused is Twins.Start's error for a unit whose twin must not run. Why
+// is for the card; it may quote naut.
+type TwinRefused struct{ Unit, Why string }
+
+func (e *TwinRefused) Error() string { return e.Unit + ": " + e.Why }
 
 // Twins is implemented by the twin runner. It runs each unit in
 // the twin sandbox (sandbox.Twin). Start replaces any twin the request

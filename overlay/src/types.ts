@@ -65,7 +65,7 @@ export interface LogicDiagramResponse {
 	source_sha256?: string; source_bytes?: number; diagram: DiagramSide;
 }
 export interface Diff { screens: FileDiff[]; logic: FileDiff[]; tests: FileDiff[]; config: FileDiff[]; system: FileDiff[] }
-export interface Twin { unit: string; url: string }
+export interface Twin { unit: string; url: string; notes?: string[] }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
 	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Cuttle's words */
 	withdrawn?: string;

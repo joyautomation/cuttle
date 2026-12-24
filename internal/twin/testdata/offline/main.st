@@ -1,0 +1,7 @@
+PROGRAM main
+VAR_EXTERNAL
+  DI_00 : BOOL;
+  Seen : BOOL;
+END_VAR
+Seen := DI_00;
+END_PROGRAM

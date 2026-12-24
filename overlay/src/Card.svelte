@@ -8,6 +8,7 @@
 	import Asked from './Asked.svelte';
 	import Prose from './Prose.svelte';
 	import DiagramView from './DiagramView.svelte';
+	import TwinNotes from './TwinNotes.svelte';
 	import type { AgentEvent, Detail, FileDiff, InstanceEvent } from './types';
 
 	// Front origin only. The server refuses every action below from anywhere else.
@@ -291,6 +292,7 @@
 	{#if d.twins.length}
 		<section aria-label="Twins"><h3>Try it</h3>
 			{#each d.twins as t}{#if safeHref(t.url)}<a href={safeHref(t.url)} target="_blank" rel="noopener">Twin of {clean(t.unit)}</a>{' '}{/if}{/each}
+			<TwinNotes twins={d.twins} />
 		</section>
 	{/if}
 
