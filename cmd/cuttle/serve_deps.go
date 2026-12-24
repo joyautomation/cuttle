@@ -112,8 +112,8 @@ func fallbackStart(all []store.Request, head string, exists func(string) bool) (
 
 // startPlant is the start apply: every assigned unit on the commit the
 // remote holds, or on that of a revert that a person sent onto the plant before the remote
-// had it (builder.StartOn): the remote's would bring the bad change back. With a remote that can't be asked (down, token refused,
-// a hand-edited main) the plant still starts, on fallbackStart's commit,
+// had it (builder.StartOn): the remote's would bring the bad change back. With a remote
+// that can't be asked (down, token refused, a hand-edited main) the plant still starts, on fallbackStart's commit,
 // and the log says which case it took and both commits. A store that can't
 // be read is an error: the start doesn't guess.
 func startPlant(ctx context.Context, inst interface {
