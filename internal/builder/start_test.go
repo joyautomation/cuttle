@@ -201,6 +201,8 @@ func TestStartKeepsOnlySuchARevert(t *testing.T) {
 	other.Apply.Units[0].Commit = "m1"
 	unended := rv
 	unended.State = store.Applying
+	notYet := undoes(done(3, nil), "r-2")
+	notYet.State = store.Applying
 	for name, c := range map[string]struct {
 		reqs   []store.Request
 		commit string
@@ -215,6 +217,7 @@ func TestStartKeepsOnlySuchARevert(t *testing.T) {
 		"no result":           {[]store.Request{done(1, &yes), noResult}, "m1"},
 		"not ended":           {[]store.Request{done(1, &yes), unended}, "m1"},
 		"not on main":         {[]store.Request{done(1, &yes), undoes(done(9, nil), "r-1")}, "m1"},
+		"below one not ended": {[]store.Request{done(1, &yes), rv, notYet}, "m2"},
 		"the newest of two":   {[]store.Request{done(1, &yes), rv, undoes(done(3, nil), "r-2")}, "m3"},
 	} {
 		h := &history{t: t, n: 3, reqs: c.reqs, remote: asked{held: "m1"}}
@@ -236,6 +239,10 @@ func TestStartKeepsOnlySuchARevert(t *testing.T) {
 	h.noMain = true
 	if p, err := h.plan(); err == nil {
 		t.Errorf("it starts on %s", p.Commit)
+	}
+	h.noMain, h.listNo = false, errors.New("closed")
+	if p, err := h.plan(); err == nil {
+		t.Errorf("no store, and it starts on %s", p.Commit)
 	}
 	// A revert that a person sent ahead goes first, and nothing is asked.
 	clicked := undoes(done(2, &no), "r-1")
@@ -434,7 +441,7 @@ func TestAUnitThatCantRunTheStartRunsWhatItRan(t *testing.T) {
 			}
 			// The way back fails too.
 			h.last = ""
-			if u, _, _, st = h.start(map[string]string{"m2": how, "m1": "error"}); u.runs["tank"] != "" || st.StartFailed[0].Commit != "" {
+			if u, _, _, st = h.start(map[string]string{"m2": how, "m1": "error"}); u.runs["tank"] != "" || st.StartFailed[0].Commit != "" || st.StartFailed[0].StillHas != "" {
 				t.Errorf("%s, %s: neither runs: %v %+v", name, how, u.runs, st.StartFailed)
 			}
 			// It starts there and isn't well: it is left running and shown as unhealthy, as

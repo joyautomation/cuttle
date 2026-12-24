@@ -300,7 +300,7 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 		return
 	}
 	for _, u := range r.Apply.Units {
-		if !u.RolledBack || u.Commit == "" || u.Commit == p.Commit ||
+		if !u.RolledBack || u.Commit == p.Commit ||
 			!s.Holds(s.Head, u.Commit) || !s.Holds(p.Commit, u.Commit) || !s.Wants(u.Commit, u.Unit) {
 			continue
 		}
