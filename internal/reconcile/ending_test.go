@@ -31,12 +31,13 @@ func TestAnApplyThatCuttlesEndCutsOff(t *testing.T) {
 	sick := errors.New("not running")
 	for name, tc := range map[string]struct {
 		at    string
-		sick  string // the commit
+		sick  string // unit and commit
 		calls []string
 		cut   bool
 	}{
-		"in the health wait":   {"start a new", "new", []string{"stop a", "start a new", "stop a", "start a old"}, true},
-		"in the roll-back":     {"start a old", "new", []string{"stop a", "start a new", "stop a", "start a old"}, true},
+		"in the health wait":   {"start a new", "a new", []string{"stop a", "start a new", "stop a", "start a old"}, true},
+		"in the roll-back":     {"start a old", "a new", []string{"stop a", "start a new", "stop a", "start a old"}, true},
+		"at the last one":      {"start b new", "b new", []string{"stop a", "start a new", "stop b", "start b new", "stop b", "start b old"}, true},
 		"between two units":    {"start a new", "", []string{"stop a", "start a new"}, true},
 		"after the last one":   {"start b new", "", []string{"stop a", "start a new", "stop b", "start b new"}, false},
 		"it isn't told to end": {"", "", []string{"stop a", "start a new", "stop b", "start b new"}, false},
@@ -44,8 +45,8 @@ func TestAnApplyThatCuttlesEndCutsOff(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := &endingHost{fakeHost: newHost("a", "b"), at: tc.at}
 			h.run = map[string]string{"a": "old", "b": "old"}
-			h.healthy = func(_, c string) error {
-				if c == tc.sick || h.over && tc.sick != "" {
+			h.healthy = func(u, c string) error {
+				if u+" "+c == tc.sick || h.over && tc.sick != "" {
 					return sick
 				}
 				return nil
@@ -60,7 +61,7 @@ func TestAnApplyThatCuttlesEndCutsOff(t *testing.T) {
 			if !reflect.DeepEqual(h.calls, tc.calls) {
 				t.Fatalf("calls %q", h.calls)
 			}
-			if tc.at == "start a new" && time.Since(at) > 200*time.Millisecond {
+			if tc.at != "start a old" && time.Since(at) > 200*time.Millisecond {
 				t.Fatalf("it waited %v", time.Since(at))
 			}
 		})
