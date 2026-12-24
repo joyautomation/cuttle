@@ -299,6 +299,19 @@ const watchEvery = 5 * time.Second
 func (b *Builder) runWatched(ctx context.Context, was store.Request, spec GateSpec) ([]store.GateStep, error) {
 	gctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	unwatch := b.watch(gctx, was, cancel)
+	steps, err := b.Gate.Run(gctx, spec)
+	unwatch()
+	if stop, ok := context.Cause(gctx).(*gateStopped); ok {
+		return nil, stop
+	}
+	return steps, err
+}
+
+// watch cancels gctx with a gateStopped when a revert goes first or the request
+// that was saved as was has moved on, until the returned func is called. When
+// that returns, it cancels no more.
+func (b *Builder) watch(gctx context.Context, was store.Request, cancel context.CancelCauseFunc) (unwatch func()) {
 	done, watched := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(watched)
@@ -322,13 +335,10 @@ func (b *Builder) runWatched(ctx context.Context, was store.Request, spec GateSp
 			}
 		}
 	}()
-	steps, err := b.Gate.Run(gctx, spec)
-	close(done)
-	<-watched
-	if stop, ok := context.Cause(gctx).(*gateStopped); ok {
-		return nil, stop
+	return func() {
+		close(done)
+		<-watched
 	}
-	return steps, err
 }
 
 // noteStop keeps, says and logs that a request's gate run was stopped.

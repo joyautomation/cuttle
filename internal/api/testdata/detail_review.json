@@ -83,7 +83,7 @@
     "system": []
   },
   "twins": [
-    {"unit": "lift-station", "url": "http://127.0.0.1:18150/", "notes": ["Switched off here: Sparkplug."]},
+    {"unit": "lift-station", "url": "http://127.0.0.1:18150/", "notes": [{"text": "Switched off here.", "naut": "Sparkplug"}]},
     {"unit": "overview", "url": "http://127.0.0.1:18151/"}
   ]
 }

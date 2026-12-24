@@ -10,15 +10,19 @@ import (
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
-// A twin that must not run leaves the card with why; another fault leaves it
-// with nothing, as the log has it.
+// A twin that didn't start leaves the card with why, naut's words apart, and
+// says that the request has no twin at all, whatever the fault.
 func TestARefusedTwinIsSaidOnTheCard(t *testing.T) {
+	no := &contract.TwinRefused{Unit: "lift", Why: "naut ended before it answered.", Naut: "bad key"}
+	said := contract.TwinNote{Text: "No twin was started for any unit of this request: naut ended before it answered.", Naut: "bad key"}
+	other := errors.New("copying the unit: /var/lib/x")
 	for name, c := range map[string]struct {
 		err  error
-		want []string
+		want contract.TwinNote
 	}{
-		"refused": {fmt.Errorf("twin x/lift: %w", &contract.TwinRefused{Unit: "lift", Why: "old naut"}), []string{"No twin was started: old naut"}},
-		"other":   {errors.New("copying the unit: /var/lib/x"), nil},
+		"refused":               {fmt.Errorf("twin x/lift: %w", no), said},
+		"refused behind others": {errors.Join(other, fmt.Errorf("twin x/lift: %w", no)), said},
+		"other":                 {other, contract.TwinNote{Text: "No twin was started for any unit of this request: the log of cuttle serve says why."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t, editLift)
@@ -27,13 +31,7 @@ func TestARefusedTwinIsSaidOnTheCard(t *testing.T) {
 			e.step()
 			e.want(id, store.Review)
 			links := e.b.TwinLinks(id)
-			if c.want == nil {
-				if len(links) != 0 {
-					t.Fatalf("%+v", links)
-				}
-				return
-			}
-			if len(links) != 1 || links[0].Unit != "lift" || links[0].URL != "" || !slices.Equal(links[0].Notes, c.want) {
+			if len(links) != 1 || links[0].Unit != "lift" || links[0].URL != "" || !slices.Equal(links[0].Notes, []contract.TwinNote{c.want}) {
 				t.Fatalf("%+v", links)
 			}
 		})

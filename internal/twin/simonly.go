@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/joyautomation/cuttle/internal/contract"
 )
 
 // simArgs are naut's arguments for a twin. The units of the plant run without
@@ -35,10 +37,12 @@ const (
 	defaultStart = 2 * time.Minute // naut builds the unit's screens before it answers
 	bannerStart  = "nautilus · "
 	needsNaut    = "Cuttle needs one built from Nautilus ebe6bf2b0 or newer"
+	unknownFlag  = "flag provided but not defined"
 
 	maxLine   = 4096 // of naut's output, the rest of a line is dropped
 	maxReason = 200  // runes of one of naut's texts on the card
 	maxList   = 3    // pages or parts named before "and N more"
+	maxOff    = 100  // different parts kept that are off
 )
 
 type simPage struct {
@@ -77,7 +81,8 @@ type facts struct {
 	screensWhy  string
 	pages       []simPage
 	offline     bool     // a driver that is not connected
-	off         []string // other parts that are off
+	off         []string // other parts that are off, maxOff of them
+	offMore     int      // and how many more
 	retainWhy   string   // why the project's retained values were not used
 	dropped     int
 }
@@ -89,7 +94,8 @@ type said struct {
 	line   []byte
 	f      facts // from the lines, for a unit whose /api/state needs a sign-in
 	tail   []string
-	inHMI  int // 1 the next indented line says why there are no screens, 2 in the list of pages
+	flag   string // the line of a naut that doesn't know one of simArgs
+	inHMI  int    // 1 the next indented line says why there are no screens, 2 in the list of pages
 	banner chan struct{}
 	once   sync.Once
 }
@@ -120,6 +126,10 @@ func (s *said) Write(p []byte) (int, error) {
 }
 
 func (s *said) read(l string) {
+	// naut says this first, and its usage after: it would leave the tail.
+	if s.flag == "" && strings.HasPrefix(l, unknownFlag) {
+		s.flag = clip(l)
+	}
 	if s.tail = append(s.tail, clip(l)); len(s.tail) > 3 {
 		s.tail = s.tail[1:]
 	}
@@ -151,22 +161,60 @@ func (s *said) read(l string) {
 		s.f.retainWhy = clip(why)
 	case strings.HasPrefix(l, "sim-only: ") && strings.HasSuffix(l, " has no effect"):
 		s.addOff(strings.TrimSuffix(strings.TrimPrefix(l, "sim-only: "), " has no effect"))
-	case strings.HasPrefix(l, bannerStart) && strings.Contains(l, " sim-only: "):
-		// Missing is not "on": only a whole banner that doesn't say otherwise.
-		if _, why, off := strings.Cut(l, "kernel backstop: "); off {
-			why, _, _ = strings.Cut(why, " — ")
-			why = strings.TrimPrefix(why, "off, ") // banner: "kernel backstop: <state>, <reason>"
-			s.f.backstop, s.f.backstopWhy = false, clip(why)
-		} else {
-			s.f.backstop = len(l) < maxLine && strings.HasSuffix(l, "Ctrl+C to stop")
-		}
-		s.once.Do(func() { close(s.banner) })
+	default:
+		s.readBanner(l)
 	}
 }
 
+// readBanner reads naut's last line of the start: the project's name, quoted, and
+// then parts divided by " — ". The change chooses the name, so only what comes
+// after it is read, and only a part that begins with the backstop's words says
+// that it is off.
+func (s *said) readBanner(l string) {
+	rest, ok := strings.CutPrefix(l, bannerStart)
+	if !ok {
+		return
+	}
+	name, err := strconv.QuotedPrefix(rest)
+	if err != nil {
+		// Cut inside the name, or worded another way: not "on".
+		if strings.Contains(rest, " sim-only: ") {
+			s.f.backstop = false
+			s.once.Do(func() { close(s.banner) })
+		}
+		return
+	}
+	parts := strings.Split(rest[len(name):], " — ")
+	if !slices.ContainsFunc(parts, func(p string) bool { return strings.HasPrefix(p, "sim-only: ") }) {
+		return
+	}
+	off := false
+	for _, p := range parts {
+		if why, ok := strings.CutPrefix(p, "kernel backstop: "); ok {
+			off = true
+			s.f.backstopWhy = clip(strings.TrimPrefix(why, "off, ")) // "<state>, <reason>"
+		}
+	}
+	// Missing is not "on": only a whole banner that doesn't say otherwise.
+	s.f.backstop = !off && len(l) < maxLine && strings.HasSuffix(l, "Ctrl+C to stop")
+	s.once.Do(func() { close(s.banner) })
+}
+
 func (s *said) addOff(key string) {
-	if !plumbing(key) && len(s.f.off) < 100 {
-		s.f.off = append(s.f.off, key)
+	if !plumbing(key) {
+		s.f.addOff(key)
+	}
+}
+
+// addOff keeps maxOff different parts and counts the rest: the change says how
+// many there are.
+func (f *facts) addOff(key string) {
+	switch {
+	case slices.Contains(f.off, key):
+	case len(f.off) < maxOff:
+		f.off = append(f.off, key)
+	default:
+		f.offMore++
 	}
 }
 
@@ -176,6 +224,13 @@ func (s *said) facts() facts {
 	f := s.f
 	f.pages, f.off = slices.Clone(f.pages), slices.Clone(f.off)
 	return f
+}
+
+// unknown is the line naming the flag that naut doesn't know, "" when none.
+func (s *said) unknown() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flag
 }
 
 func (s *said) last() string {
@@ -195,55 +250,66 @@ func plumbing(key string) bool {
 }
 
 // started waits until naut answers on sock and says that it runs sim-only,
-// and returns what differs. why, when not empty, is why the twin must not be
+// and returns what differs. no, when not nil, is why the twin must not be
 // used.
-func (m *Manager) started(ctx context.Context, sock string, out *said, exited <-chan struct{}) (f facts, why string) {
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(m.startLimit, defaultStart))
+func (m *Manager) started(ctx context.Context, sock string, out *said, exited <-chan struct{}) (f facts, no *contract.TwinRefused) {
+	limit := cmp.Or(m.startLimit, defaultStart)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}
 	c := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	ended := func() string {
-		return "naut ended before it answered (" + out.last() + "). If it doesn't know --sim-only: " + needsNaut
+	refuse := func(why, naut string) (facts, *contract.TwinRefused) {
+		return f, &contract.TwinRefused{Why: why, Naut: naut}
+	}
+	ended := func() (facts, *contract.TwinRefused) {
+		if flag := out.unknown(); flag != "" {
+			return refuse("naut ended before it answered: it doesn't know a flag that a twin needs. "+needsNaut+".", flag)
+		}
+		return refuse("naut ended before it answered.", out.last())
+	}
+	over := func() (facts, *contract.TwinRefused) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return refuse(fmt.Sprintf("naut took longer than %v to start.", limit), out.last())
+		}
+		return refuse("the start was stopped.", "")
 	}
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/state", innerPort), nil)
 		if err != nil {
-			return f, err.Error()
+			return refuse(err.Error(), "")
 		}
 		resp, err := c.Do(req)
 		if err == nil {
 			defer resp.Body.Close()
 			if resp.Header.Get(simHeader) != "1" {
-				return f, "naut answered without saying that it runs sim-only. " + needsNaut
+				return refuse("naut answered without saying that it runs sim-only. "+needsNaut+".", "")
 			}
 			var st *simState
 			if resp.StatusCode == http.StatusOK {
 				st = readSimState(resp.Body)
 			}
 			if st != nil {
-				return st.facts(), ""
+				return st.facts(), nil
 			}
 			// No block to read (a sign-in is needed): what naut printed. Its
 			// banner comes a moment after the first answer.
 			select {
 			case <-out.banner:
 			case <-exited:
-				return f, ended()
-			case <-time.After(5 * time.Second):
+				return ended()
+			case <-time.After(cmp.Or(m.bannerWait, 5*time.Second)):
 			case <-ctx.Done():
+				return over()
 			}
-			return out.facts(), ""
+			return out.facts(), nil
 		}
 		select {
 		case <-exited:
-			return f, ended()
+			return ended()
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return f, "naut didn't answer in time (" + out.last() + ")"
-			}
-			return f, "the start was stopped"
+			return over()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
@@ -292,10 +358,10 @@ func (st *simState) facts() facts {
 		case r.Action == "offline" && r.Key == "drivers":
 			f.offline = true
 		case r.Action == "offline":
-			f.off = append(f.off, "channel "+strconv.Quote(r.Name))
+			f.addOff("channel " + strconv.Quote(r.Name))
 		case r.Action == "state-dir": // kept where Cuttle says: nothing is off
 		case !plumbing(r.Key):
-			f.off = append(f.off, r.Key)
+			f.addOff(r.Key)
 		}
 	}
 	if r := st.Retained; r != nil {
@@ -315,12 +381,13 @@ var offNames = map[string]string{"cameras": "cameras", "sparkplug": "Sparkplug",
 // way is shown.
 var noRetained = []string{"it has no retain: section", "the project has no "}
 
-// notes are the sentences for the card.
-func (f facts) notes() []string {
-	var out []string
+// notes are what the card says: Cuttle's words, and naut's apart from them.
+func (f facts) notes() []contract.TwinNote {
+	var out []contract.TwinNote
+	note := func(text, naut string) { out = append(out, contract.TwinNote{Text: text, Naut: naut}) }
 	switch {
 	case f.noScreens:
-		out = append(out, strings.TrimSuffix("This unit's own screens are not shown at all, only the built-in dashboard: "+clip(f.screensWhy), ": "))
+		note("This unit's own screens are not shown at all, only the built-in dashboard.", clip(f.screensWhy))
 	default:
 		var gone, part []string
 		for _, p := range f.pages {
@@ -332,45 +399,49 @@ func (f facts) notes() []string {
 			}
 		}
 		if len(gone) > 0 {
-			out = append(out, "Pages not shown: "+some(gone, "; "))
+			note("Pages not shown"+more(len(gone)-maxList)+".", some(gone, "; "))
 		}
 		if len(part) > 0 {
-			out = append(out, "Pages that may show only in part: "+some(part, "; "))
+			note("Pages that may show only in part"+more(len(part)-maxList)+".", some(part, "; "))
 		}
 	}
 	if f.offline {
-		out = append(out, "No device is connected: inputs read their initial values, and on the plant the logic can fault until the device answers. I/O settings can't be opened.")
+		note("No device is connected: inputs that nothing in the program writes read their initial values, and on the plant the logic can fault until the device answers. I/O settings can't be opened.", "")
 	}
 	if len(f.off) > 0 {
 		var names []string
 		for _, k := range f.off {
-			if n := cmp.Or(offNames[k], clip(k)); !slices.Contains(names, n) {
-				names = append(names, n)
-			}
+			names = append(names, cmp.Or(offNames[k], clip(k)))
 		}
-		out = append(out, "Switched off here: "+some(names, ", ")+".")
+		note("Switched off here"+more(len(names)+f.offMore-maxList)+".", some(names, ", "))
 	}
 	if f.retainWhy != "" && !slices.ContainsFunc(noRetained, func(p string) bool { return strings.HasPrefix(f.retainWhy, p) }) {
-		out = append(out, "The committed retained values are not used: "+clip(f.retainWhy))
+		note("The committed retained values are not used.", clip(f.retainWhy))
 	}
 	if f.dropped > 0 {
-		out = append(out, fmt.Sprintf("Committed retained values not taken: %d.", f.dropped))
+		note(fmt.Sprintf("Committed retained values not taken: %d.", f.dropped), "")
 	}
 	if !f.backstop {
-		why := "naut didn't say that it is on"
-		if f.backstopWhy != "" {
-			why = clip(f.backstopWhy)
+		if f.backstopWhy == "" {
+			note("naut's second barrier against the network is not on: naut didn't say that it is on.", "")
+		} else {
+			note("naut's second barrier against the network is not on.", clip(f.backstopWhy))
 		}
-		out = append(out, "naut's second barrier against the network is not on: "+why)
 	}
 	return out
 }
 
-func some(s []string, sep string) string {
-	if len(s) <= maxList {
-		return strings.Join(s, sep)
+// more says how many of a list are not named.
+func more(n int) string {
+	if n <= 0 {
+		return ""
 	}
-	return strings.Join(s[:maxList], sep) + sep + fmt.Sprintf("and %d more", len(s)-maxList)
+	return fmt.Sprintf(" (%d more than are named here)", n)
+}
+
+// some is the first maxList of s.
+func some(s []string, sep string) string {
+	return strings.Join(s[:min(len(s), maxList)], sep)
 }
 
 // clip bounds one of naut's texts and drops what could reorder or break it.

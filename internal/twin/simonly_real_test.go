@@ -77,9 +77,17 @@ func get(t *testing.T, url string) string {
 	return string(b)
 }
 
-func has(t *testing.T, notes []string, want ...string) {
+func text(notes []contract.TwinNote) string {
+	var all []string
+	for _, n := range notes {
+		all = append(all, n.Text+" "+n.Naut)
+	}
+	return strings.Join(all, "\n")
+}
+
+func has(t *testing.T, notes []contract.TwinNote, want ...string) {
 	t.Helper()
-	all := strings.Join(notes, "\n")
+	all := text(notes)
 	for _, w := range want {
 		if !strings.Contains(all, w) {
 			t.Errorf("the notes don't say %q:\n%s", w, all)
@@ -94,7 +102,7 @@ func TestRealOfflineDriver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	has(t, l.Notes, "No device is connected: inputs read their initial values, and on the plant the logic can fault until the device answers.")
+	has(t, l.Notes, "No device is connected: inputs that nothing in the program writes read their initial values, and on the plant the logic can fault until the device answers.")
 	st := get(t, l.URL+"api/state")
 	t.Log(l.Notes)
 	for _, w := range []string{`"kernelBackstop":"on"`, `"notConnected"`, `"Seen":false`} {
@@ -103,7 +111,7 @@ func TestRealOfflineDriver(t *testing.T) {
 		}
 	}
 	// The card says what naut said.
-	if strings.Contains(strings.Join(l.Notes, "\n"), "barrier") {
+	if strings.Contains(text(l.Notes), "barrier") {
 		t.Errorf("the backstop is on: %v", l.Notes)
 	}
 }
@@ -124,7 +132,7 @@ func TestRealLeftOutPageAndCamera(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Log(l.Notes)
-			has(t, l.Notes, "Pages not shown: /extra (", "Switched off here: cameras.")
+			has(t, l.Notes, "Pages not shown. /extra (", "Switched off here. cameras")
 			if n := len(l.Notes); n != 2 {
 				t.Errorf("%d notes: %v", n, l.Notes)
 			}
@@ -149,7 +157,7 @@ func TestRealNoScreens(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Log(l.Notes)
-			has(t, l.Notes, "This unit's own screens are not shown at all, only the built-in dashboard: ", "+layout.svelte")
+			has(t, l.Notes, "This unit's own screens are not shown at all, only the built-in dashboard. ", "+layout.svelte")
 		})
 	}
 }

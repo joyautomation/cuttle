@@ -469,11 +469,31 @@ type fakeTwins struct {
 	started map[string]int
 	stopped map[string]int
 	err     error // what Start fails with
+	// entered, when set, makes Start say that it began and then wait until it
+	// is let go or its context ends, as a real one waits for naut.
+	entered chan string
+	release chan struct{}
+	ctxs    map[string]context.Context // what each running twin was started with
 }
 
 func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.TwinLink, error) {
 	t.mu.Lock()
+	entered, release := t.entered, t.release
+	t.mu.Unlock()
+	if entered != nil {
+		entered <- s.RequestID
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, &contract.TwinRefused{Unit: s.Units[0], Why: "the start was stopped."}
+		}
+	}
+	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.ctxs == nil {
+		t.ctxs = map[string]context.Context{}
+	}
+	t.ctxs[s.RequestID] = ctx
 	t.started[s.RequestID]++
 	if t.err != nil {
 		return nil, t.err

@@ -65,7 +65,9 @@ export interface LogicDiagramResponse {
 	source_sha256?: string; source_bytes?: number; diagram: DiagramSide;
 }
 export interface Diff { screens: FileDiff[]; logic: FileDiff[]; tests: FileDiff[]; config: FileDiff[]; system: FileDiff[] }
-export interface Twin { unit: string; url: string; notes?: string[] }
+/** text is Cuttle's words; naut is what naut said, which quotes the change */
+export interface TwinNote { text: string; naut?: string }
+export interface Twin { unit: string; url: string; notes?: TwinNote[] }
 /** what putting an approved revert on the plant before its push takes upon the person: it goes back unchanged, so at stays the
  * server's text (a Date would drop its last digits). blocked: why nobody can now, and dropped: why the last word on it wasn't
  * followed; sentences without a full stop. starts: the units that are down and start with everything on main, which is what along

@@ -13,9 +13,10 @@ test('each twin says what differs, as text, on a phone', async ({ page }) => {
 	const twins = page.locator('article.card').getByLabel('Twins');
 	await expect(twins.getByRole('link', { name: 'Twin of lift-station' })).toBeVisible();
 	await expect(twins.getByRole('link', { name: 'Twin of well-1' })).toHaveCount(0);
-	await expect(twins).toContainText('lift-station: Pages not shown: /extra');
-	await expect(twins).toContainText('lift-station: Switched off here: <img src=x onerror=alert(1)>.');
-	await expect(twins).toContainText('well-1: No twin was started:');
+	await expect(twins).toContainText('lift-station: Pages not shown.');
+	// naut's words stand apart from Cuttle's.
+	await expect(twins.locator('li > span', { hasText: 'naut says: <img src=x onerror=alert(1)>' })).toBeVisible();
+	await expect(twins).toContainText('well-1: No twin was started for any unit of this request');
 	await expect(twins.locator('img')).toHaveCount(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

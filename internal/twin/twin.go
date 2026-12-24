@@ -54,6 +54,7 @@ type Manager struct {
 
 	stopLimit  time.Duration // for tests, default sandbox.StopLimit
 	startLimit time.Duration // for tests, default defaultStart
+	bannerWait time.Duration // for tests, default 5 s
 
 	mu    sync.Mutex
 	twins map[string]*twin
@@ -112,11 +113,15 @@ func (m *Manager) Start(ctx context.Context, spec contract.TwinSpec) ([]contract
 			links = append(links, got[i])
 		}
 	}
+	var failed []error
 	for i, err := range errs {
 		if err != nil {
-			m.teardown(t)
-			return nil, fmt.Errorf("twin %s/%s: %w", spec.RequestID, spec.Units[i], err)
+			failed = append(failed, fmt.Errorf("twin %s/%s: %w", spec.RequestID, spec.Units[i], err))
 		}
+	}
+	if len(failed) > 0 {
+		m.teardown(t)
+		return nil, errors.Join(failed...)
 	}
 	m.mu.Lock()
 	if m.twins == nil {
@@ -215,9 +220,10 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	u.h = h
 	go func() { h.Wait(); close(u.exited) }()
 	// Nobody reaches the twin before its naut has said what it runs as.
-	f, why := m.started(ctx, sock, out, u.exited)
-	if why != "" {
-		return fail(&contract.TwinRefused{Unit: name, Why: why})
+	f, no := m.started(ctx, sock, out, u.exited)
+	if no != nil {
+		no.Unit = name
+		return fail(no)
 	}
 	host := m.Host
 	if host == "" {

@@ -1,0 +1,167 @@
+package builder
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// held makes the twin's start wait from here on.
+func (e *orderEnv) held() {
+	e.twins.mu.Lock()
+	defer e.twins.mu.Unlock()
+	e.twins.entered, e.twins.release = make(chan string, 9), make(chan struct{})
+}
+
+func (e *orderEnv) letGo() {
+	e.twins.mu.Lock()
+	defer e.twins.mu.Unlock()
+	e.twins.entered, e.twins.release = nil, nil
+}
+
+// cutStart steps, calls do while the twin of id starts, and wants the step over
+// at once: a click stops the start, not the watcher's own look.
+func (e *orderEnv) cutStart(id string, do func()) {
+	e.t.Helper()
+	ch := make(chan error, 1)
+	go func() { _, err := e.b.Step(e.ctx); ch <- err }()
+	select {
+	case got := <-e.twins.entered:
+		if got != id {
+			e.t.Fatalf("a twin starts for %s, not %s", got, id)
+		}
+	case <-time.After(10 * time.Second):
+		e.t.Fatal("no twin start")
+	}
+	do()
+	select {
+	case err := <-ch:
+		e.ok(err)
+	case <-time.After(watchEvery / 2):
+		e.t.Fatal("the twin's start wasn't stopped")
+	}
+}
+
+// noTwinYet wants no running twin for id, and one note that says why.
+func (e *orderEnv) noTwinYet(id, revert string) {
+	e.t.Helper()
+	links := e.b.TwinLinks(id)
+	if len(links) != 1 || links[0].URL != "" || len(links[0].Notes) != 1 ||
+		!strings.Contains(links[0].Notes[0].Text, "starts after the revert "+revert) {
+		e.t.Fatalf("%+v", links)
+	}
+}
+
+func (e *orderEnv) hasTwin(id string) {
+	e.t.Helper()
+	links := e.b.TwinLinks(id)
+	if len(links) != 1 || links[0].URL == "" {
+		e.t.Fatalf("no twin: %+v", links)
+	}
+	e.twins.mu.Lock()
+	ctx := e.twins.ctxs[id]
+	e.twins.mu.Unlock()
+	// The sandbox ends with the context that it was started with.
+	if ctx.Err() != nil {
+		e.t.Fatalf("the running twin's context ended: %v", context.Cause(ctx))
+	}
+}
+
+// A request withdrawn while its twin starts: the start stops at once, and the
+// card says nothing of a twin.
+func TestWithdrawDuringATwinsStart(t *testing.T) {
+	e := withdrawSetup(t)
+	x := e.checked(over("x"))
+	e.held()
+	e.cutStart(x, func() { e.ok(e.click(x, api.StopChecks, 1)) })
+	e.want(x, store.Rejected)
+	if l := e.b.TwinLinks(x); len(l) != 0 {
+		t.Errorf("%+v", l)
+	}
+}
+
+// A revert stops the start of another request's twin and goes first. The request
+// goes to review with its checks, and its twin starts once the revert is over.
+func TestARevertStopsATwinsStart(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	x := e.checked(over("x"))
+	e.held()
+	var rv string
+	e.cutStart(x, func() { rv = e.revert(target) })
+	e.letGo()
+	if r := e.want(x, store.Review); len(r.Latest().Gate) == 0 {
+		t.Fatalf("its checks were lost: %+v", r)
+	}
+	e.noTwinYet(x, rv)
+	e.one() // the revert's checks
+	e.want(rv, store.Review)
+	e.ok(e.approve(rv))
+	e.one()
+	e.want(rv, store.Applied)
+	if e.twins.started[x] != 0 {
+		t.Fatalf("its twin started before the revert was over")
+	}
+	e.one()
+	e.hasTwin(x)
+	e.b.stopTwin(x)
+	if ctx := e.twins.ctxs[x]; ctx.Err() == nil {
+		t.Error("the context of a stopped twin is left open")
+	}
+}
+
+// The same for the twin that an approved request starts when it is sent back to
+// its review, whose checks are already saved: an approved revert clicked
+// meanwhile goes first, and the twin is started after it.
+func TestAClickedRevertStopsATwinsStart(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	rv := e.revert(target)
+	e.one()
+	e.want(rv, store.Review)
+	x := e.inReview(over("x"))
+	e.ok(e.approve(x))
+	// main moved, and its re-check fails: it is looked at again.
+	e.ws.commitOnMain(map[string]string{"units/lift/notes.md": "x"})
+	e.gate.says = func(s GateSpec) []store.GateStep {
+		if s.RequestID == x {
+			return []store.GateStep{{Unit: "overview", Step: store.StepTest, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}}
+		}
+		return nil
+	}
+	e.held()
+	e.cutStart(x, func() { e.ok(e.approve(rv)); e.b.Wake() })
+	e.letGo()
+	e.want(x, store.Review)
+	e.noTwinYet(x, rv)
+	before := e.twins.started[x] // the one of its first review
+	for range 6 {
+		if e.get(rv).State == store.Applied && e.twins.started[x] > before {
+			break
+		}
+		e.one()
+	}
+	if e.twins.started[x] != before+1 {
+		t.Fatalf("started %d times", e.twins.started[x]-before)
+	}
+	e.want(rv, store.Applied)
+	e.hasTwin(x)
+}
+
+// A request that a person ends while its twin waits for a revert gets none.
+func TestATwinThatIsDueEndsWithItsRequest(t *testing.T) {
+	e := withdrawSetup(t)
+	target := e.onPlant(lift("new"))
+	x := e.checked(over("x"))
+	e.held()
+	e.cutStart(x, func() { e.revert(target) })
+	e.letGo()
+	e.b.stopTwin(x)
+	if n := len(e.b.twinDue); n != 0 || len(e.b.TwinLinks(x)) != 0 {
+		t.Errorf("%d due, %+v", n, e.b.TwinLinks(x))
+	}
+}
