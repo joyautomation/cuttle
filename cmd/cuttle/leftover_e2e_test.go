@@ -98,8 +98,9 @@ func TestKilledServeLeavesNoSandbox(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\n")
 	nano := time.Now().UnixNano() % 1_000_000
 	twin, gate := fmt.Sprintf("sleep 301.%06d", nano), fmt.Sprintf("sleep 302.%06d", nano)
-	// The twin sleeps, and so does the gate of a program that says slow.
-	naut := strings.Replace(fakeNaut, "run) exec sleep 60 ;;", "run) exec "+twin+" ;;", 1)
+	// The twin sleeps beside a server that says it is sim-only, so that it
+	// counts as started, and so does the gate of a program that says slow.
+	naut := strings.Replace(fakeNaut, "[ \"$2\" = --sim-only ] && exit 1", "[ \"$2\" = --sim-only ] && { "+twin+" & exec python3 -c '"+simOnlyServer+"'; }", 1)
 	naut = strings.Replace(naut, "check) ", "check) if grep -rqs slow units programs .; then exec "+gate+"; fi; ", 1)
 	e.script("naut", naut)
 	srv := e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", e.script("agent",
@@ -118,3 +119,16 @@ func TestKilledServeLeavesNoSandbox(t *testing.T) {
 	<-srv.done
 	waitFor(t, "the twin and the gate run to end with serve", 10*time.Second, func() bool { return !runs(twin) && !runs(gate) })
 }
+
+// simOnlyServer is a python program that answers as a naut in sim-only.
+const simOnlyServer = `
+import http.server, os
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        body = b"{\"simOnly\":{\"kernelBackstop\":\"on\"}}"
+        self.send_response(200); self.send_header("Naut-Sim-Only", "1")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+host, port = os.environ["NAUTILUS_ADDR"].rsplit(":", 1)
+http.server.ThreadingHTTPServer((host, int(port)), H).serve_forever()
+`

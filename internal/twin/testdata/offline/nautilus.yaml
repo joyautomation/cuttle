@@ -1,0 +1,10 @@
+name: offline
+drivers:
+  - type: plcnext
+    manifest: plcnext.yaml
+tasks:
+  - program: main.st
+    scan: 100ms
+tags:
+  - { name: DI_00, role: input }
+  - { name: Seen, role: state, init: false }

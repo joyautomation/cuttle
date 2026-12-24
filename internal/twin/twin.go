@@ -52,7 +52,9 @@ type Manager struct {
 	// All, SignedIn, Origins and Logf. Each listener adds what it is itself.
 	Guard proxy.Guard
 
-	stopLimit time.Duration // for tests, default sandbox.StopLimit
+	stopLimit  time.Duration // for tests, default sandbox.StopLimit
+	startLimit time.Duration // for tests, default defaultStart
+	bannerWait time.Duration // for tests, default 5 s
 
 	mu    sync.Mutex
 	twins map[string]*twin
@@ -93,16 +95,33 @@ func (m *Manager) Start(ctx context.Context, spec contract.TwinSpec) ([]contract
 	var links []contract.TwinLink
 	for _, name := range spec.Units {
 		if err := validName(name); err != nil {
-			m.teardown(t)
 			return nil, err
 		}
-		u, link, err := m.startUnit(ctx, t, spec, name)
-		if err != nil {
-			m.teardown(t)
-			return nil, fmt.Errorf("twin %s/%s: %w", spec.RequestID, name, err)
+	}
+	// At once: each waits for its naut.
+	units := make([]*unit, len(spec.Units))
+	got := make([]contract.TwinLink, len(spec.Units))
+	errs := make([]error, len(spec.Units))
+	var wg sync.WaitGroup
+	for i, name := range spec.Units {
+		wg.Go(func() { units[i], got[i], errs[i] = m.startUnit(ctx, t, spec, name) })
+	}
+	wg.Wait()
+	for i, u := range units {
+		if errs[i] == nil {
+			t.units = append(t.units, u)
+			links = append(links, got[i])
 		}
-		t.units = append(t.units, u)
-		links = append(links, link)
+	}
+	var failed []error
+	for i, err := range errs {
+		if err != nil {
+			failed = append(failed, fmt.Errorf("twin %s/%s: %w", spec.RequestID, spec.Units[i], err))
+		}
+	}
+	if len(failed) > 0 {
+		m.teardown(t)
+		return nil, errors.Join(failed...)
 	}
 	m.mu.Lock()
 	if m.twins == nil {
@@ -181,9 +200,14 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 		return fail(err)
 	}
 	u.lease = lease
+	// Never without sim-only: the unapproved change would then choose whether
+	// the barrier is on.
+	out := newSaid()
 	h, err := m.Runner.Start(ctx, sandbox.Spec{
 		Profile:   sandbox.Twin,
-		Argv:      []string{NautPath, "run", "-m", "nautilus.yaml"},
+		Argv:      simArgs(),
+		Stdout:    out,
+		Stderr:    out,
 		ReadOnly:  []sandbox.Bind{{Src: naut, Dst: NautPath}},
 		Env:       map[string]string{"NAUTILUS_ADDR": fmt.Sprintf("127.0.0.1:%d", innerPort)},
 		ReadWrite: []sandbox.Bind{{Src: scr, Dst: "/scratch"}},
@@ -195,6 +219,12 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	}
 	u.h = h
 	go func() { h.Wait(); close(u.exited) }()
+	// Nobody reaches the twin before its naut has said what it runs as.
+	f, no := m.started(ctx, sock, out, u.exited)
+	if no != nil {
+		no.Unit = name
+		return fail(no)
+	}
 	host := m.Host
 	if host == "" {
 		host = "127.0.0.1"
@@ -219,7 +249,7 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 		px.ServeHTTP(w, r)
 	}), ReadHeaderTimeout: 10 * time.Second}
 	go u.srv.Serve(ln)
-	return u, contract.TwinLink{Unit: name, URL: own + "/"}, nil
+	return u, contract.TwinLink{Unit: name, URL: own + "/", Notes: f.notes()}, nil
 }
 
 func (m *Manager) closeUnit(u *unit) {

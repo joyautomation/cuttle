@@ -102,6 +102,10 @@ export function start(frontPort, unitPort, opts = {}) {
 
 	// The wait on the remote and pickups.
 	const add = (id, from, more) => (details[id] = Object.assign(clone(from), { id }, more));
+	// What a twin says it does differently, and a twin that was not started.
+	add('r-twin', review, { twins: [
+		{ unit: 'lift-station', url: 'http://127.0.0.1:9/', notes: [{ text: 'Pages not shown.', naut: '/extra (' + W('why') + ')' }, { text: 'Switched off here.', naut: '<img src=x onerror=alert(1)>' }] },
+		{ unit: 'well-1', url: '', notes: [{ text: 'No twin was started for any unit of this request: naut ended before it answered.', naut: W('refused') }] }] });
 	const ci = fixture('detail_remote'), waits = fixture('detail_waiting');
 	add('r-ci', ci);
 	add('r-cimoved', ci);

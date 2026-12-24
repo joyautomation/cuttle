@@ -55,6 +55,7 @@ func needRunnerHost(t *testing.T) {
 // fakeNaut answers what serve, the runner and the gate ask of naut. It runs
 // inside the sandbox too, so it uses the shell's builtins only.
 const fakeNaut = `#!/bin/sh
+[ "$2" = --sim-only ] && exit 1 # no twin: these tests look at none
 case "$1" in
 --version) echo "nautilus 0.0.0-test" ;;
 check) echo '{"schema":1,"ok":true,"complete":true,"files":1,"errors":0,"diagnostics":[],"render":"no-hmi"}' ;;

@@ -23,12 +23,30 @@ type fakeRunner struct {
 	mu      sync.Mutex
 	specs   []sandbox.Spec
 	stopped int
+
+	// What the next run is like, when not a naut that says nothing differs.
+	handler http.HandlerFunc
+	output  string // what it prints as it starts
+	exit    bool   // it ends without answering
+	late    string // what it prints a moment after it starts to answer
+}
+
+// plainSim answers as a naut in sim-only with nothing left out.
+func plainSim(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Naut-Sim-Only", "1")
+	if r.URL.Path == "/api/state" {
+		io.WriteString(w, `{"simOnly":{"kernelBackstop":"on","replaced":[{"key":"server.addr","action":"off"}]},"tags":{}}`)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html")
+	io.WriteString(w, "<body>twin</body>")
 }
 
 type fakeHandle struct {
-	r    *fakeRunner
-	srv  *http.Server
-	done chan struct{}
+	r      *fakeRunner
+	srv    *http.Server
+	done   chan struct{}
+	exited bool
 }
 
 func (r *fakeRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, error) {
@@ -36,15 +54,27 @@ func (r *fakeRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, e
 	r.specs = append(r.specs, s)
 	r.mu.Unlock()
 	h := &fakeHandle{r: r, done: make(chan struct{})}
+	if r.output != "" {
+		io.WriteString(s.Stdout, r.output)
+	}
+	if r.exit {
+		close(h.done)
+		h.exited = true
+		return h, nil
+	}
+	handler := r.handler
+	if handler == nil {
+		handler = plainSim
+	}
+	if r.late != "" {
+		time.AfterFunc(300*time.Millisecond, func() { io.WriteString(s.Stdout, r.late) })
+	}
 	for _, f := range s.Forwards {
 		ln, err := net.Listen("unix", f.Socket)
 		if err != nil {
 			return nil, err
 		}
-		h.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, "<body>twin</body>")
-		})}
+		h.srv = &http.Server{Handler: handler}
 		go h.srv.Serve(ln)
 	}
 	return h, nil
@@ -58,7 +88,9 @@ func (h *fakeHandle) Stop(time.Duration) error {
 	if h.srv != nil {
 		h.srv.Close()
 	}
-	close(h.done)
+	if !h.exited {
+		close(h.done)
+	}
 	return nil
 }
 
@@ -295,7 +327,11 @@ func (r *slowRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, e
 	if err != nil {
 		return nil, err
 	}
-	h.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/api/state" {
+			plainSim(w, req)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()

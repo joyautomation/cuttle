@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"regexp"
-)
 
-var unitName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	"github.com/joyautomation/cuttle/internal/contract"
+)
 
 // UnitTree is the git tree id of units/<unit> at commit: it changes only
 // when the unit's own files do. ""
@@ -16,7 +15,7 @@ func (r *Repo) UnitTree(ctx context.Context, commit, unit string) (string, error
 	if err := checkOID("commit", commit); err != nil {
 		return "", err
 	}
-	if !unitName.MatchString(unit) {
+	if !contract.ValidUnit(unit) {
 		return "", fmt.Errorf("gitws: unit %q", unit)
 	}
 	out, err := r.run(ctx, nil, nil, "ls-tree", "-z", "--end-of-options", commit, "--", "units/"+unit)

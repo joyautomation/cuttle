@@ -130,6 +130,7 @@ func TestStopWarnsWhenRetainDisappears(t *testing.T) {
 // NAUTILUS_ADDR, writes env.txt, and writes retain.json once if absent.
 const fakeNaut = `#!/usr/bin/env python3
 import http.server, json, os, sys
+open("args.txt", "w").write(" ".join(sys.argv[1:]))
 open("env.txt", "w").write("\n".join(k + "=" + v for k, v in os.environ.items()))
 if not os.path.exists("retain.json"):
     open("retain.json", "w").write('{"gen":"first"}')
@@ -174,6 +175,10 @@ func TestFakeNautRetainEnvAndFreshExports(t *testing.T) {
 	env, _ := os.ReadFile(filepath.Join(root1, "env.txt"))
 	if strings.Contains(string(env), "FOO_SECRET") || !strings.Contains(string(env), "NAUTILUS_ADDR=127.0.0.1:") {
 		t.Fatalf("child env: %s", env)
+	}
+	// A unit of the plant runs for real: sim-only is the twins' alone.
+	if args, _ := os.ReadFile(filepath.Join(root1, "args.txt")); string(args) != "run -m nautilus.yaml" {
+		t.Fatalf("the plant's naut: %q", args)
 	}
 	// The controller changes its retained state while running.
 	os.WriteFile(filepath.Join(root1, "retain.json"), []byte(`{"gen":"edited"}`), 0o600)

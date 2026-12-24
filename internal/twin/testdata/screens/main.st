@@ -1,0 +1,6 @@
+PROGRAM main
+VAR_EXTERNAL
+  Seen : BOOL;
+END_VAR
+Seen := NOT Seen;
+END_PROGRAM

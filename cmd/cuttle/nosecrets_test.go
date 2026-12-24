@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -309,7 +310,9 @@ func TestNoSecretReadableWhereNautRuns(t *testing.T) {
 		sp := &spy{real: set.Runner, canaries: cs, control: "/scratch/project/units/lift/nautilus.yaml"}
 		m := &twin.Manager{Runner: sp, Naut: set.Naut, StateDir: S, Pool: pool, FrontOrigin: "http://127.0.0.1:8080"}
 		defer m.StopAll()
-		if _, err := m.Start(ctx, contract.TwinSpec{RequestID: "req2", ExportDir: exp, Units: []string{"lift"}}); err != nil {
+		// The probe runs in naut's place and ends, so the twin is refused.
+		var no *contract.TwinRefused
+		if _, err := m.Start(ctx, contract.TwinSpec{RequestID: "req2", ExportDir: exp, Units: []string{"lift"}}); !errors.As(err, &no) {
 			t.Fatalf("twin start: %v", err)
 		}
 		for i, r := range sp.wait(t, 1) {
