@@ -4,6 +4,9 @@
 # NBIRTH/NDATA/NDEATH (or a live Modbus poll) would leave behind, without
 # a broker or a device in sight.
 #
+# Every test suspends [sim], the simulated plant, which would otherwise move
+# the values the test sets.
+#
 # Every test seeds a full baseline before its first scan, so each test
 # states the fleet it starts from rather than relying on the zeros a
 # never-birthed site reads as.
@@ -11,6 +14,7 @@ tolerance: 0.5
 
 tests:
   - name: SitesOnline counts exactly the sites currently online
+    suspend: [sim]
     given: {
       Well1_Pump1.Run: false, Well2_Pump1.Run: false,
       Booster1_Pump1.Run: false, Booster1_Pump2.Run: false,
@@ -28,6 +32,7 @@ tests:
         expect: { SitesOnline: 0 }
 
   - name: AnyPumpRunning follows any site's pump, guarded on __Online
+    suspend: [sim]
     given: {
       Well1__Online: true, Well2__Online: true, Booster1__Online: true,
       Well1_Pump1.Run: false, Well2_Pump1.Run: false,
@@ -52,6 +57,7 @@ tests:
         expect: { AnyPumpRunning: false }
 
   - name: SystemDemandLps forwards the flow meter, guarded on the device's own __Online
+    suspend: [sim]
     given: {
       Well1__Online: true, Well2__Online: true, Booster1__Online: true,
       Well1_Pump1.Run: false, Well2_Pump1.Run: false,
@@ -69,6 +75,7 @@ tests:
         expect: { SystemDemandLps: 0.0 }
 
   - name: the tank rollup reads 0 (not the last-known level) once Booster1 goes dark
+    suspend: [sim]
     given: {
       Well1__Online: true, Well2__Online: true, Booster1__Online: true,
       Well1_Pump1.Run: false, Well2_Pump1.Run: false,
@@ -86,6 +93,7 @@ tests:
         expect: { TankLevelPct: 0.0, TankLowAlm: true } # 0 < TankLowSP too — still low, honestly
 
   - name: chlorine residual low, from the plant's own local Modbus device
+    suspend: [sim]
     given: {
       Well1__Online: true, Well2__Online: true, Booster1__Online: true,
       Well1_Pump1.Run: false, Well2_Pump1.Run: false,
@@ -104,6 +112,7 @@ tests:
         alarms: { active: [], state: { ResidualLow: normal } }
 
   - name: overview.fbd flags which well(s) are called, by tank level, only while online
+    suspend: [sim]
     # Well1Called/Well2Called are informational — see overview.fbd's own
     # header for why the dispatch does NOT also write a pump's SpeedSP
     # (Well1_Pump1_SpeedSP) directly: those NCMD tags are the operator's own write path (the next test), and a
@@ -133,6 +142,7 @@ tests:
         expect: { Well2Called: false }
 
   - name: an operator's write to a generated NCMD tag holds while overview.fbd keeps recomputing its own flags every scan
+    suspend: [sim]
     # The write path itself: Well1_Pump1_SpeedSP (from scada/sites.yaml's
     # `writable: [SpeedSP]` on the Pump1 metric) is a plain output tag —
     # nothing in this project writes it automatically, so a write (an
@@ -169,6 +179,7 @@ tests:
         expect: { Well1_Pump1_SpeedSP: 30.0 }
 
   - name: a dark site suppresses its own pump-fault alarm instead of leaving it active
+    suspend: [sim]
     given: {
       Well1__Online: true, Well2__Online: true, Booster1__Online: true,
       Well1_Pump1.Run: false, Well1_Pump1.Fault: false,

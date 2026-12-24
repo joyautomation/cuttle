@@ -4,9 +4,10 @@ Two pumps under one pressure PID (`pressure.fbd`): `Pump1` (lead) always
 runs; `Pump2` (lag) joins on flow demand, with hysteresis, mirroring the
 lead's speed while it's in. Unlike the two well sites, this station also
 carries one real field device — a discharge flow meter over Modbus TCP —
-which the Sparkplug B publish carries as its own DEVICE (`FM1`, named
+which the field build's Sparkplug B publish carries as its own DEVICE (`FM1`, named
 after its Modbus source).
-Publishes to the `Water` group as edge node `Booster1`.
+The field build (`field.yaml`) publishes to the `Water` group as edge node
+`Booster1`; the simulated build names no broker.
 
 ```sh
 naut check .    # validate offline
@@ -47,14 +48,14 @@ bench stand-in for it.
 |---|---|---|
 | FBD: a `PID` closed loop, a hysteresis seal-in for the lag pump's call | `pressure.fbd` | [Function blocks](https://nautilus.joyautomation.com/languages/function-block/) |
 | Modbus TCP: a live flow meter, `naut modbus import`/`serve` | `devices.yaml`, `modbus_manifest.yaml` | [Modbus TCP](https://nautilus.joyautomation.com/guides/modbus/) |
-| Sparkplug B: a Modbus source published as its own DEVICE; writes opt-in per tag | `nautilus.yaml` `sparkplug: {writable: [...]}` | [Sparkplug](https://nautilus.joyautomation.com/guides/sparkplug/) |
+| Sparkplug B: a Modbus source published as its own DEVICE; writes opt-in per tag | `field.yaml` `sparkplug: {writable: [...]}` | [Sparkplug](https://nautilus.joyautomation.com/guides/sparkplug/) |
 | Acceptance tests: virtual time, a live device seeded with `given:` | `booster-1_test.yaml` | [Testing](https://nautilus.joyautomation.com/reference/testing/) |
 
 ## Files
 
 | File | What |
 |---|---|
-| `nautilus.yaml` | the manifest: tasks, tags, `driver: {type: memory}` (the Modbus driver is in `field.yaml`), `sparkplug: {writable: [...]}` |
+| `nautilus.yaml` | the manifest: tasks, tags, `driver: {type: memory}` (the Modbus driver and `sparkplug: {writable: [...]}` are in `field.yaml`) |
 | `types.st` | `TYPE Pump` — this site's own copy of the same shape `scada/sites.yaml` shares across all three sites |
 | `pressure.fbd` | the lead's PID, the lag's flow-demand call |
 | `sim.st` | bench-only plant: pump speed response, discharge/suction pressure, the shared distribution tank level |
@@ -77,7 +78,7 @@ standing up separately from the broker:
 
 ```sh
 naut modbus serve --manifest modbus_manifest.yaml --listen 127.0.0.1:5021 --ramp
-naut run .
+naut run -m field.yaml .
 ```
 
 With field.yaml's Modbus driver and no live meter, `FM1_FlowLps` reads 0.0

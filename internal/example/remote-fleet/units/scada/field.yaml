@@ -26,6 +26,11 @@ tasks:
   - name: overview
     program: overview.fbd   # dispatch: which well(s) run, by tank level
     scan: 250ms
+  # The tests suspend the plant simulation by its task name, "sim", and in the
+  # field there is nothing to simulate: nosim.st does nothing.
+  - name: sim
+    program: nosim.st
+    scan: 10s
 
 # sparkplug_types.st (the Pump template as an ST TYPE) is a root-level .st
 # with no PROGRAM, so it composes as a library automatically — no entry
