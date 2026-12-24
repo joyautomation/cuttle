@@ -17,9 +17,10 @@ import (
 	"github.com/joyautomation/cuttle/internal/system"
 )
 
-// ErrNotActivatable is what Host.Activate returns when Nautilus answered
-// 404 (it never captured the commit) or 409 (topology changed). The
-// reconciler falls back to a restart.
+// ErrNotActivatable is what Host.Activate returns when no swap was possible:
+// the host has no way to do one, or Nautilus answered 404 (it never captured
+// the commit) or 409 (topology changed). The reconciler restarts instead, as
+// it does after a swap that failed, but doesn't call it a failure.
 var ErrNotActivatable = errors.New("commit not activatable")
 
 // Host is what the reconciler drives: the real implementation supervises
@@ -283,7 +284,11 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		if err == nil {
 			return r.settle(ctx, ua, req.Commit, cur, true)
 		}
-		log.Printf("cuttle: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
+		if errors.Is(err, ErrNotActivatable) {
+			log.Printf("cuttle: reconcile: %s: restarting to apply %s: %v", unit, short(req.Commit), err)
+		} else {
+			log.Printf("cuttle: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
+		}
 	}
 	return r.restart(ctx, ua, unit, req.Commit, cur)
 }

@@ -92,7 +92,9 @@ func TestNautHostRestartKeepsRetainAndTracksPort(t *testing.T) {
 
 func TestActivateIsUnavailable(t *testing.T) {
 	h := &NautHost{}
-	if err := h.Activate(context.Background(), "u", "c"); !errors.Is(err, reconcile.ErrNotActivatable) {
+	// What serve.log says when a program change restarts the unit.
+	err := h.Activate(context.Background(), "u", "c")
+	if !errors.Is(err, reconcile.ErrNotActivatable) || !strings.HasPrefix(err.Error(), "this host can't swap a running program yet") {
 		t.Fatal(err)
 	}
 }
