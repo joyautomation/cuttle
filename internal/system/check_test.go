@@ -284,6 +284,59 @@ func TestStrayFilesInUnitsAreNotUnits(t *testing.T) {
 	}
 }
 
+// fieldPublisher is goodRepo with prod publishing from field.yaml only.
+func fieldPublisher() map[string]string {
+	m := goodRepo()
+	tags, sp, _ := strings.Cut(prodYAML, "sparkplug:")
+	m["units/prod/nautilus.yaml"] = tags
+	m["units/prod/field.yaml"] = "name: prod\nsparkplug:" + sp
+	return m
+}
+
+func TestCheckPublisherInFieldManifest(t *testing.T) {
+	if f, _ := Check(repo(t, fieldPublisher())); len(f) != 0 {
+		t.Fatalf("publishes from field.yaml: %v", f)
+	}
+
+	// The node is field.yaml's, the tags are still nautilus.yaml's.
+	m := fieldPublisher()
+	m["units/prod/nautilus.yaml"] = "name: prod\n"
+	delete(m, "units/prod/tags/more.yaml")
+	m["units/prod/field.yaml"] += "tags: [{name: Level}, {name: Extra}]\n"
+	if got := ids(t, repo(t, m)); got[IDRemote] != 2 {
+		t.Errorf("tags declared only in field.yaml: %v", got)
+	}
+
+	// With no edge-node the field manifest's name is the node.
+	m = fieldPublisher()
+	m["units/prod/field.yaml"] = "name: Well1\nsparkplug: {group-id: Water}\n"
+	if got := ids(t, repo(t, m)); len(got) != 0 {
+		t.Errorf("node from name: %v", got)
+	}
+
+	// nautilus.yaml's sparkplug: wins, so field.yaml's can't change the node.
+	m = goodRepo()
+	m["units/prod/field.yaml"] = "sparkplug: {group-id: Other, edge-node: Well9}\n"
+	if got := ids(t, repo(t, m)); len(got) != 0 {
+		t.Errorf("field.yaml beat nautilus.yaml: %v", got)
+	}
+	m["units/prod/nautilus.yaml"] = strings.Replace(prodYAML, "edge-node: Well1", "edge-node: Well9", 1)
+	m["units/prod/field.yaml"] = "sparkplug: {group-id: Water, edge-node: Well1}\n"
+	if got := ids(t, repo(t, m)); got[IDRemote] != 2 {
+		t.Errorf("field.yaml filled in for nautilus.yaml: %v", got)
+	}
+
+	// One node, two units: refused whichever files say it.
+	m = fieldPublisher()
+	m["system.yaml"] = "version: 1\ninstances: [{name: a}]\nassign: [{unit: prod, on: a},{unit: cons, on: a},{unit: twin, on: a}]\n"
+	m["units/twin/nautilus.yaml"] = "name: twin\n"
+	m["units/twin/field.yaml"] = m["units/prod/field.yaml"]
+	f, _ := Check(repo(t, m))
+	if len(f) != 1 || f[0].ID != IDRemoteMany || f[0].File != "units/twin/field.yaml" {
+		t.Errorf("two units on one node: %v", f)
+	}
+}
+
 func TestLoopbackHostsAreAllowed(t *testing.T) {
 	m := goodRepo()
 	m["units/cons/nautilus.yaml"] = "sparkplug: {broker: 'tcp://127.0.0.1:1883', group-id: G}\nserver: {addr: '0.0.0.0:8080', historian: 'http://LocalHost:9000'}\nauth: {oidc: {issuer: 'http://[::1]:5556/dex'}}\nredundancy: {peers: {a: '[::1]:7000', b: '127.0.0.2:7001'}}\n"

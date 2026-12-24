@@ -2,6 +2,7 @@ package system
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -242,6 +243,7 @@ type unitInfo struct {
 	group     string          // sparkplug: group-id
 	edge      string          // sparkplug: edge-node (default: the manifest name)
 	publishes bool
+	pubFile   string // the manifest the sparkplug identity came from
 	imports   []importRef
 	inputs    []inputTag // tags declared role: input, with where
 }
@@ -307,6 +309,11 @@ func (c *checker) loadUnit(u string) *unitInfo {
 		if fr, err := c.loadYAML(u, ff); err == nil {
 			// field.yaml is real I/O: no sim rules, but it may import.
 			c.collect(u, dir, ff, fr, info, false)
+			// A unit may publish only in the field: its sim manifest then
+			// dials no broker. nautilus.yaml's sparkplug: wins when there.
+			if get(root, "sparkplug") == nil {
+				info.publisher(dir, ff, fr)
+			}
 		}
 	}
 	return info
@@ -496,7 +503,8 @@ func badPath(p string) bool {
 }
 
 // collect gathers what the unit declares (tags, sparkplug node) and imports.
-// Only nautilus.yaml declares: field.yaml is ignored at runtime in phase 1.
+// Only nautilus.yaml declares tags: field.yaml is ignored at runtime in
+// phase 1.
 func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, declares bool) {
 	if declares {
 		if ts := get(m, "tags"); ts != nil && ts.Kind == yaml.SequenceNode {
@@ -518,17 +526,7 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 				}
 			}
 		}
-		if sp := get(m, "sparkplug"); sp != nil && sp.Kind == yaml.MappingNode {
-			info.publishes = true
-			info.group = scalar(get(sp, "group-id"))
-			info.edge = scalar(get(sp, "edge-node"))
-			if info.edge == "" {
-				info.edge = scalar(get(m, "name"))
-			}
-			if info.edge == "" {
-				info.edge = path.Base(dir)
-			}
-		}
+		info.publisher(dir, file, m)
 	}
 	var drivers []*yaml.Node
 	if d := get(m, "driver"); d != nil {
@@ -545,6 +543,17 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 			c.add(u, file, IDRemoteOther, "an opcua-client import cannot be resolved to a unit in phase 1")
 		}
 	}
+}
+
+// publisher takes the Sparkplug node m publishes as, if it has one.
+func (info *unitInfo) publisher(dir, file string, m *yaml.Node) {
+	sp := get(m, "sparkplug")
+	if sp == nil || sp.Kind != yaml.MappingNode {
+		return
+	}
+	info.publishes, info.pubFile = true, file
+	info.group = scalar(get(sp, "group-id"))
+	info.edge = cmp.Or(scalar(get(sp, "edge-node")), scalar(get(m, "name")), path.Base(dir))
 }
 
 // tagFile reads a tag file for its tag names. A listed file that cannot be
@@ -659,7 +668,7 @@ func (c *checker) resolve(order []string, units map[string]*unitInfo) {
 		}
 		k := [2]string{oi.group, oi.edge}
 		if prev, dup := owner[k]; dup && prev != o {
-			c.add(o, "units/"+o+"/nautilus.yaml", IDRemoteMany, "units %s and %s both publish as Sparkplug node %s/%s", prev, o, clipText(oi.group, 60), clipText(oi.edge, 60))
+			c.add(o, oi.pubFile, IDRemoteMany, "units %s and %s both publish as Sparkplug node %s/%s", prev, o, clipText(oi.group, 60), clipText(oi.edge, 60))
 		}
 		owner[k] = o
 	}
