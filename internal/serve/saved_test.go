@@ -279,6 +279,66 @@ func TestAStopInTheHealthWaitLosesNothing(t *testing.T) {
 	}
 }
 
+// Told to stop before an apply reads system.yaml: that fails then, and it is the stop's doing.
+func TestAStopBeforeSystemIsReadCutsOff(t *testing.T) {
+	s := newSavedHost(t)
+	export := s.h.Export
+	s.h.Export = func(ctx context.Context, c, dir string) error { // git runs under ctx
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return export(ctx, c, dir)
+	}
+	var stop func()
+	s.h.Ctx, stop = context.WithCancel(s.h.Ctx)
+	s.runsA()
+	stop()
+	if _, err := s.r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1"}); !errors.Is(err, contract.ErrCutOff) {
+		t.Errorf("not cut off: %v", err)
+	}
+}
+
+// Told to stop after the copy and before the controller starts: the version never ran, so the
+// file isn't its own. With nothing to go back to in that apply (the unit was down), the next
+// start still makes its copy, and the old version gets its values.
+func TestAStopBeforeTheControllerStartsLeavesNoMark(t *testing.T) {
+	for _, down := range []bool{true, false} {
+		t.Run(fmt.Sprintf("down before %v", down), func(t *testing.T) {
+			s := newSavedHost(t)
+			ctx := s.h.Ctx
+			var stop func()
+			s.h.Ctx, stop = context.WithCancel(ctx)
+			s.runsA()
+			if down {
+				if err := s.h.Stop("u"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			onStep(t, "copied", stop)
+			_, err := s.r.Apply(context.Background(), contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: map[string][]string{"u": {"nautilus.yaml"}}})
+			if !errors.Is(err, contract.ErrCutOff) {
+				t.Fatal(err)
+			}
+			if r := s.h.Running(); len(r) != 0 {
+				t.Errorf("it says that %v runs", r)
+			}
+			s.h.StopAll()
+			if w := wrote(s.h.copies("u")); w == "c2" {
+				t.Errorf("c2 never ran, and the file is said to be its own (%s)", s.kinds())
+			}
+			s.again()
+			s.h.Ctx = ctx
+			s.failedSaves()
+			if ua := s.apply("c2", "", map[string]string{"u": "c1"}); !ua.RolledBack || ua.Commit != "c1" {
+				t.Fatalf("%+v", ua)
+			}
+			if got := s.has(); got != stateA {
+				t.Errorf("the old version started on %s (%s)", got, s.kinds())
+			}
+		})
+	}
+}
+
 // Cuttle dies while the failed version runs, which has saved already. The next start of that
 // version makes no copy, so its roll-back puts nothing back and names what differs from the
 // copy that is there.

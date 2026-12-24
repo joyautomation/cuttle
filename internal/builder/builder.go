@@ -1671,8 +1671,8 @@ func (b *Builder) converge(ctx context.Context, r store.Request) (contract.Apply
 		paths[i] = f.Path
 	}
 	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: r.ID, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
-	if errors.Is(aerr, contract.ErrCutOff) {
-		return contract.ApplyResult{}, aerr // it stays applying, and the next start goes on with it
+	if errors.Is(aerr, contract.ErrCutOff) || aerr != nil && Ending(ctx) {
+		return contract.ApplyResult{}, contract.ErrCutOff // it stays applying, and the next start goes on with it
 	}
 	if aerr != nil {
 		b.Logf("builder: %s: apply: %v", r.ID, aerr)

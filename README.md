@@ -300,6 +300,7 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   that the unit had saved, and the card names what that undid. The same holds
   when Cuttle is stopped while the new version is being tried (a restart of the machine, say): its next start goes back.
   If Cuttle is killed then, or the power fails, its next start goes back too, but the unit can run without those values.
+  A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
   They are then in the copy in the state directory, under `retain/`, and not on the unit.
 - The example plant runs simulated; connecting real devices is not part of this page.
 

@@ -13,6 +13,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 // frail is a host whose lift isn't healthy on a commit with a sick program. As on the real
@@ -393,6 +394,63 @@ func TestAStopInTheHealthWaitIsNoResult(t *testing.T) {
 		t.Fatalf("%+v", r.Apply)
 	}
 	e.runs("after the next start", good, e.get(id).Merge)
+}
+
+// Cuttle is told to stop when the apply has only begun: no unit was touched yet. That is no
+// result either, whatever error comes of it, and whichever comes first, the error or the stop.
+func TestAStopBeforeTheFirstUnitIsNoResult(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error // nil: what the reconciler says
+		late time.Duration
+	}{
+		"system.yaml can't be read": {},
+		"another error":             {err: errors.New("no")},
+		"git went first":            {err: errors.New("git: exit -1"), late: 20 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &crashEnv{orderEnv: orderSetup(t)}
+			e.serve(false)
+			e.starts()()
+			good := e.get(e.onPlant(lift("good"))).Merge
+			id := e.inReview(both)
+			e.ok(e.approve(id))
+			ctx, stop := context.WithCancel(e.ctx)
+			defer stop()
+			rec := &reconcile.Reconciler{Host: endedHost{e.h}, Instance: "dev-1", Changes: e.changes}
+			e.b.Applier = applyFunc(func(q contract.ApplyRequest) (contract.ApplyResult, error) {
+				if tc.late > 0 {
+					time.AfterFunc(tc.late, stop)
+				} else {
+					stop()
+				}
+				if tc.err != nil {
+					return contract.ApplyResult{}, tc.err
+				}
+				e.h.over = true
+				return rec.Apply(e.ctx, q)
+			})
+			e.b.Step(ctx)
+			if r := e.want(id, store.Applying); r.Apply != nil {
+				t.Fatalf("it has a result: %+v", r.Apply)
+			}
+			e.serve(false)
+			e.starts()()
+			if r := e.ends(id, store.ApplyFailed); r.Apply == nil || !r.Apply.AtStart {
+				t.Fatalf("%+v", r.Apply)
+			}
+			e.runs("after the next start", good, e.get(id).Merge)
+		})
+	}
+}
+
+// endedHost reads system.yaml as the real one does: not any more once Cuttle ends.
+type endedHost struct{ *frail }
+
+func (h endedHost) System(c string) (*system.System, error) {
+	if h.over {
+		return nil, fmt.Errorf("export %s: %w", c, context.Canceled)
+	}
+	return h.frail.System(c)
 }
 
 // forget is a store that lost what the merges below id did.

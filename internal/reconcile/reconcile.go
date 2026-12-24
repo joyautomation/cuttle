@@ -151,6 +151,9 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	sys, err := r.Host.System(req.Commit)
+	if err != nil && r.ending() {
+		return contract.ApplyResult{}, contract.ErrCutOff
+	}
 	if err != nil {
 		return contract.ApplyResult{}, fmt.Errorf("reading system.yaml at %s: %w", req.Commit, err)
 	}

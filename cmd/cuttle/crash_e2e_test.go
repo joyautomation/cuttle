@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -18,24 +19,60 @@ import (
 // cuttle serve ends while it waits for a changed unit that never becomes healthy: it is
 // killed, or told to stop. The next one puts the unit back on what it ran before, and ends
 // the change with that.
-func TestServeKilledInTheHealthWait(t *testing.T)  { endsInTheHealthWait(t, syscall.SIGKILL) }
-func TestServeStoppedInTheHealthWait(t *testing.T) { endsInTheHealthWait(t, syscall.SIGTERM) }
+func TestServeKilledInTheHealthWait(t *testing.T)  { endsInTheApply(t, syscall.SIGKILL, false) }
+func TestServeStoppedInTheHealthWait(t *testing.T) { endsInTheApply(t, syscall.SIGTERM, false) }
 
-func endsInTheHealthWait(t *testing.T, how syscall.Signal) {
+// The same when it is told to stop before the apply touches a unit, while it reads system.yaml.
+func TestServeStoppedBeforeTheFirstUnit(t *testing.T) { endsInTheApply(t, syscall.SIGTERM, true) }
+
+// slowGit is a PATH whose git takes a second for a whole tree (an export) once flag is there,
+// and notes in hits which one.
+func slowGit(t *testing.T) (path, flag, hits string) {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	flag, hits = filepath.Join(dir, "flag"), filepath.Join(dir, "hits")
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(fmt.Sprintf(`#!/bin/sh
+if [ -e %q ]; then case "$*" in *"ls-tree -r -z --full-tree"*) echo "$*" >> %q; sleep 1 ;; esac; fi
+exec %q "$@"
+`, flag, hits, git)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir + ":" + os.Getenv("PATH"), flag, hits
+}
+
+func endsInTheApply(t *testing.T, how syscall.Signal, early bool) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	args := []string{"--fake-agent", e.script("agent", agentEdits)}
-	srv := e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, args...)
+	env := []string{"CUTTLE_DEV_UNSAFE=1"}
+	var flag, hits string
+	if early {
+		var path string
+		path, flag, hits = slowGit(t)
+		env = append(env, "PATH="+path)
+	}
+	srv := e.serve(env, args...)
 	var c *client
 	until := func(id string, s store.State) (d api.Detail) {
 		t.Helper()
 		waitFor(t, id+" "+string(s), 90*time.Second, func() bool { d = c.detail(id); return d.State == s })
 		return d
 	}
+	slow := false
 	approved := func() (id string) {
 		t.Helper()
 		c, id = e.fileRequestText("make the lift faster")
 		d := until(id, store.Review)
+		if slow {
+			if err := os.WriteFile(flag, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c.hc.Timeout = time.Minute // the approval reads trees too
+		}
 		if st, b := c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
 			strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
 			t.Fatalf("approve %s: %d %s", id, st, b)
@@ -58,9 +95,15 @@ func endsInTheHealthWait(t *testing.T, how syscall.Signal) {
 	}
 	saves(pids[0], before)
 
+	slow = early
 	sick := approved()
 	// Its controller runs: from here on serve waits 30 s for it.
-	waitFor(t, "the change's controller", 60*time.Second, func() bool {
+	waitFor(t, "the apply", 60*time.Second, func() bool {
+		if early { // the first tree of the merge that is read is for its system.yaml
+			d := c.detail(sick)
+			b, _ := os.ReadFile(hits)
+			return d.Merge != "" && strings.Contains(string(b), d.Merge)
+		}
 		for _, pid := range controllers(t, e.state) {
 			b, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(pid), "cwd", "programs", "main.st"))
 			if strings.Count(string(b), "(* edited *)") >= 2 {
@@ -70,10 +113,13 @@ func endsInTheHealthWait(t *testing.T, how syscall.Signal) {
 		}
 		return false
 	})
-	time.Sleep(time.Second)
-	if d := c.detail(sick); d.State != store.Applying || d.Apply != nil {
-		t.Fatalf("it isn't in the health wait: %s %+v", d.State, d.Apply)
+	if !early {
+		time.Sleep(time.Second)
 	}
+	if d := c.detail(sick); d.State != store.Applying || d.Apply != nil {
+		t.Fatalf("the apply isn't under way: %s %+v", d.State, d.Apply)
+	}
+	merge := c.detail(sick).Merge
 	at := time.Now()
 	srv.cmd.Process.Signal(how)
 	<-srv.done
@@ -82,6 +128,26 @@ func endsInTheHealthWait(t *testing.T, how syscall.Signal) {
 		t.Errorf("serve took %v to end", took)
 	}
 	e.session = nil
+
+	if early {
+		if b, _ := os.ReadFile(hits); strings.Count(string(b), merge) != 1 {
+			t.Fatalf("not the first read:\n%s", b)
+		}
+	} else if how == syscall.SIGTERM {
+		// Told to stop in the next start's try too, before it listens: it ends well, and the
+		// start after it does what this one would have done.
+		lo := unitPorts()
+		srv = start(t, "serve", []string{"CUTTLE_INSTANCE=a", "CUTTLE_TOKEN=" + e.frontToken, "CUTTLE_DEV_UNSAFE=1"}, e.cuttle,
+			append([]string{"serve", "--repo", e.repo, "--state", e.state, "--addr", fmt.Sprintf("127.0.0.1:%d", freePort(t)),
+				"--naut", e.naut, "--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo + 20)}, args...)...)
+		waitFor(t, "the change's controller in the start", 60*time.Second, func() bool { return len(controllers(t, e.state)) == 1 })
+		time.Sleep(time.Second)
+		srv.cmd.Process.Signal(how)
+		<-srv.done
+		if c := srv.cmd.ProcessState.ExitCode(); c != 0 || len(controllers(t, e.state)) != 0 {
+			t.Errorf("a stop during the start: exit %d, controllers %v", c, controllers(t, e.state))
+		}
+	}
 
 	srv = e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, args...)
 	c, _ = e.fileRequestText("another")

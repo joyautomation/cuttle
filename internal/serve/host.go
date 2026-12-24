@@ -308,6 +308,10 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		os.RemoveAll(dir)
 		return kept, back, err
 	}
+	if h.Ending() { // the supervisor would start nothing, and say no error
+		os.RemoveAll(dir)
+		return kept, back, h.Ctx.Err()
+	}
 	lock := h.lock(unit)
 	err = h.Sup.Start(h.Ctx, Spec{
 		Name:  "unit:" + unit,

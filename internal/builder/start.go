@@ -21,6 +21,18 @@ import (
 // remote must not hold the plant back for the git timeout.
 const StartProbe = 15 * time.Second
 
+// Ending reports whether ctx is over, or is a moment later. A stop can reach git before Cuttle
+// (systemd and Ctrl-C signal both at once), and what git says then is no answer. Ask it only
+// about an answer that would do harm: it takes a moment if nothing ends.
+func Ending(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	case <-time.After(300 * time.Millisecond):
+		return false
+	}
+}
+
 // Start is what the choice of the start's commit is made from.
 type Start struct {
 	Remote Remote // nil: none
