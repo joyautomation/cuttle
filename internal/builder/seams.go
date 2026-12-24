@@ -41,8 +41,9 @@ type Workspace interface {
 	// Merged returns the commit on main that carries the trailer
 	// Cuttle-Request: <id>, if there is one.
 	Merged(ctx context.Context, id string) (string, bool, error)
-	// Merges lists every merge of a request on main, newest first.
-	Merges(ctx context.Context) ([]Merge, error)
+	// Merges lists every merge of a request on main, newest first, but for those that the
+	// commit without holds ("": all of them).
+	Merges(ctx context.Context, without string) ([]Merge, error)
 	// Merge puts one commit on main whose parent is onto (refused if main
 	// isn't at onto) and whose tree is commit's tree plus the request's
 	// record file at .cuttle/requests/<id>.md.

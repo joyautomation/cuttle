@@ -139,13 +139,14 @@ func (b *Builder) say(r store.Request, text string) {
 	}
 }
 
-// goesAlong lists the requests on main, besides r, that the remote isn't known to have,
-// newest first, whatever their state: they reach the plant with r. It goes by main's
-// history down to the newest merge that was pushed; when none was, it is all of them.
-// busy is one of them that hasn't ended: it would be applied later with its own, older
-// commit, and put the plant back behind r.
+// goesAlong lists the requests on main, besides r, that some unit doesn't run yet, newest
+// first, whatever their state and whatever the remote has: the reconciler brings a unit
+// everything between its own commit and r. When it isn't known what a unit runs, it is all
+// of them: the list may be too long, never too short.
+// busy is one that is merged and hasn't ended: it would be applied later with its own,
+// older commit, and put the plant back behind r.
 func (b *Builder) goesAlong(ctx context.Context, r store.Request) (along []string, busy string, err error) {
-	merges, err := b.WS.Merges(ctx)
+	merges, err := b.WS.Merges(ctx, "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -153,23 +154,58 @@ func (b *Builder) goesAlong(ctx context.Context, r store.Request) (along []strin
 	if err != nil {
 		return nil, "", err
 	}
-	byID := map[string]store.Request{}
+	open := map[string]bool{}
 	for _, x := range all {
-		byID[x.ID] = x
+		open[x.ID] = !x.State.Terminal()
 	}
+	lacks, known := b.unitsLack(ctx, r)
 	for _, m := range merges {
-		x, known := byID[m.ID]
 		switch {
 		case m.ID == r.ID:
-			continue
-		case known && x.Remote != nil && x.Remote.MainPushed:
-			return along, "", nil
-		case known && !x.State.Terminal():
-			return nil, x.ID, nil
+		case open[m.ID]:
+			return nil, m.ID, nil
+		case !known || lacks[m.ID]:
+			along = append(along, m.ID)
 		}
-		along = append(along, m.ID)
 	}
 	return along, "", nil
+}
+
+// unitsLack is every request on main that one of the units lacks which r wants or which
+// run now. known is false when a unit doesn't run, or it can't be read.
+func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[string]bool, known bool) {
+	if b.Runs == nil {
+		return nil, false
+	}
+	commit := r.Merge
+	if commit == "" {
+		commit = r.Decision.Commit
+	}
+	runs, err := b.Runs(commit)
+	if err != nil {
+		b.Logf("builder: %s: what the units run can't be read: %v", r.ID, err)
+		return nil, false
+	}
+	lacks, seen := map[string]bool{}, map[string]bool{}
+	for unit, c := range runs {
+		if c == "" {
+			b.Logf("builder: %s: %s doesn't run, so all of main counts as going along", r.ID, unit)
+			return nil, false
+		}
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		ms, err := b.WS.Merges(ctx, c)
+		if err != nil {
+			b.Logf("builder: %s: what %s lacks can't be read: %v", r.ID, unit, err)
+			return nil, false
+		}
+		for _, m := range ms {
+			lacks[m.ID] = true
+		}
+	}
+	return lacks, true
 }
 
 // stillAlone is the look right before the merge, under landMu: nothing goes along with r
@@ -219,9 +255,13 @@ func stillGoing(cur, was store.Request) error {
 	return nil
 }
 
-// ask makes one call of the remote's that a person's ApplyNow ends.
-func (b *Builder) ask(ctx context.Context, call func(context.Context) error) error {
-	ctx, cancel := context.WithCancel(ctx)
+// errPutOff is a call of the remote's that a person's ApplyNow ended. It says nothing of
+// the remote, nor of the request that the call was for.
+var errPutOff = errors.New("put off for a revert that goes onto the plant now")
+
+// ask makes one call of the remote's that a person's ApplyNow ends (errPutOff).
+func (b *Builder) ask(outer context.Context, call func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(outer)
 	defer cancel()
 	b.mu.Lock()
 	b.asking = cancel
@@ -234,7 +274,11 @@ func (b *Builder) ask(ctx context.Context, call func(context.Context) error) err
 		b.asking = nil
 		b.mu.Unlock()
 	}()
-	return call(ctx)
+	err := call(ctx)
+	if err != nil && ctx.Err() != nil && outer.Err() == nil {
+		return fmt.Errorf("%w: %w", errPutOff, err)
+	}
+	return err
 }
 
 // takeHurry says whether an ApplyNow came since the last call.
@@ -328,12 +372,16 @@ func (b *Builder) aheadTrouble(ctx context.Context, r store.Request, err error) 
 	return store.TroubleRefused, ref.Why
 }
 
-// keepsGoing is giveUp for a request that a person sent onto the plant and that is on
-// main, or may be: ending it would say that the plant doesn't run it. It rests, longer
+// keepsGoing is giveUp for a request that a person sent onto the plant, that is on main,
+// or may be, and whose push is owed or whose result is saved: ending it would say that the
+// plant doesn't run it. It rests, longer
 // each time, and is tried again.
 func (b *Builder) keepsGoing(cur store.Request) bool {
 	if d := cur.Decision; d == nil || d.ApplyNow == nil || cur.State != store.Approved && cur.State != store.Applying {
 		return false
+	}
+	if cur.State == store.Applying && !cur.PushOwed() && cur.Decision.ApplyNow.AppliedAt == nil {
+		return false // pushed first: it ends as any other
 	}
 	if cur.State == store.Approved {
 		if _, merged, err := b.WS.Merged(context.Background(), cur.ID); err == nil && !merged {

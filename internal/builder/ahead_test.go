@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 // seen is what a card shows of id now.
@@ -189,11 +192,16 @@ func (e *cutEnv) cutAt(at int, how string) *cutter {
 func (e *cutEnv) wire(c *cutter, remote bool) {
 	e.c, e.p.c = c, c
 	e.b.Store, e.b.WS, e.b.Applier = cutStore{e.st, c}, cutGit{e.ws, c}, e.p
+	e.b.Runs = func(string) (map[string]string, error) { return map[string]string{"lift": e.p.runs}, nil }
 	e.b.Remote = nil
 	if remote {
 		e.b.Remote = cutRemote{e.fr, c}
 	}
 }
+
+// behind puts the unit back to before id, as a start on an older commit does, or an apply
+// that failed.
+func (e *cutEnv) behind(id string) { e.p.runs = e.ws.commits[e.get(id).Merge].parent }
 
 // restart is a new Cuttle on what is on disk: the start's commit, then Recover.
 func (e *cutEnv) restart(remote bool) {
@@ -204,7 +212,7 @@ func (e *cutEnv) restart(remote bool) {
 	e.wire(&cutter{}, remote)
 	all, err := e.st.List()
 	e.ok(err)
-	on, err := StartOn(all, func() ([]Merge, error) { return e.ws.Merges(e.ctx) })
+	on, err := StartOn(all, func() ([]Merge, error) { return e.ws.Merges(e.ctx, "") })
 	e.ok(err)
 	e.p.swaps = map[string]int{}
 	was := e.p.runs
@@ -431,7 +439,7 @@ func TestTheCommitSaysThatItWasAppliedFirst(t *testing.T) {
 		if where == "nothing tried" {
 			why = "ana (not pushed yet)"
 		}
-		if got := trailer(c, "Cuttle-Applied-Before-Push"); got != why {
+		if got := trailer(c, "Cuttle-Sent-Before-Push"); got != why {
 			t.Errorf("%s: %q", where, got)
 		}
 		if rec := c.files[".cuttle/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") {
@@ -467,7 +475,7 @@ func TestApplyNowRefuses(t *testing.T) {
 		"another tree":     {func(_ *cutEnv, s *ApplySeen) { s.Tree = "x" }, "moved on"},
 		"another approval": {func(_ *cutEnv, s *ApplySeen) { s.At = s.At.Add(1) }, "moved on"},
 		"another trouble":  {func(_ *cutEnv, s *ApplySeen) { s.Why = store.TroubleDiverged }, "moved on"},
-		"more goes along":  {func(_ *cutEnv, s *ApplySeen) { s.Along = nil }, "goes along"},
+		"more goes along":  {func(e *cutEnv, _ *ApplySeen) { e.behind(e.get(e.rv).RevertOf) }, "goes along"},
 		"no remote":        {func(e *cutEnv, _ *ApplySeen) { e.b.Remote = nil }, "without a git server"},
 		"twice":            {func(e *cutEnv, _ *ApplySeen) { e.ok(e.click(e.rv)) }, "already"},
 		"in review": {func(e *cutEnv, _ *ApplySeen) {
@@ -488,9 +496,6 @@ func TestApplyNowRefuses(t *testing.T) {
 	} {
 		e := aheadCase(t, "checkmain")
 		s := e.seen(e.rv)
-		if name == "more goes along" && len(s.Along) == 0 {
-			t.Fatal("nothing goes along")
-		}
 		c.change(e, &s)
 		before := e.get(e.rv)
 		_, err := e.b.ApplyNow(e.ctx, e.rv, "ana", s)
@@ -569,10 +574,81 @@ func TestApplyNowEndsTheCallThatHangs(t *testing.T) {
 	e.want(x, store.Approved)
 }
 
+// The call that the click ends says nothing of the remote: whichever call it is, the
+// request it was for has no trouble on its record, no wait and no error.
+func TestTheClickBlamesNobody(t *testing.T) {
+	for _, what := range []string{"checkmain", "pushbranch", "ci", "checkmain after ci"} {
+		for _, ordinary := range []bool{false, true} {
+			e, fr, ck, target := remoteOrder(t)
+			var w string
+			if ordinary {
+				w = e.inReview(map[string]string{"units/lift/programs/w.st": "w"})
+			} else {
+				e.b.Remote = nil
+				t2 := e.onPlant(map[string]string{"units/lift/programs/z.st": "z"})
+				e.b.Remote = fr
+				w = e.revert(t2)
+				e.one()
+			}
+			rv := e.revert(target)
+			e.one()
+			fr.ci = []CIResult{{State: CIPass, Seen: true}}
+			e.ok(e.approve(w))
+			for range map[string]int{"checkmain": 0, "pushbranch": 1, "ci": 2, "checkmain after ci": 2}[what] {
+				e.one()
+			}
+			ck.add(11 * time.Second)
+			before := e.get(w)
+			h := &hangs{fakeRemote: fr, in: make(chan string, 9), not: what}
+			e.b.Remote = h
+			done := make(chan error, 1)
+			go func() { _, err := e.b.Step(e.ctx); done <- err }()
+			in := <-h.in
+			if !strings.HasPrefix(what, in) {
+				t.Fatalf("%s: it hangs in %s", what, in)
+			}
+			e.ok(e.approve(rv))
+			// The approval of a revert may not touch w; only the click does.
+			e.ok(e.click(rv))
+			if err := <-done; err != nil {
+				t.Errorf("%s, ordinary %v: %v", what, ordinary, err)
+			}
+			r := e.get(w)
+			if fmt.Sprintf("%+v", r.Remote) != fmt.Sprintf("%+v", before.Remote) && (r.Remote == nil || before.Remote == nil || r.Remote.Trouble != "" || r.Remote.Detail != before.Remote.Detail) {
+				t.Errorf("%s, ordinary %v: %+v, was %+v", what, ordinary, r.Remote, before.Remote)
+			}
+			if e.b.pushTries[w] != 0 || e.b.errs[w] != 0 {
+				t.Errorf("%s, ordinary %v: %d tries, %d errors", what, ordinary, e.b.pushTries[w], e.b.errs[w])
+			}
+		}
+	}
+}
+
+// Nor does it when it ends a push of main.
+func TestAPushThatTheClickEndsLeavesNoWord(t *testing.T) {
+	e := aheadCase(t, "merged")
+	e.ck.add(6 * time.Minute)
+	was := e.get(e.rv).Remote
+	tries := e.b.pushTries[e.rv]
+	h := &hangs{fakeRemote: e.fr, in: make(chan string, 9)}
+	e.b.Remote = h
+	s := e.seen(e.rv)
+	done := make(chan error, 1)
+	go func() { _, err := e.b.Step(e.ctx); done <- err }()
+	<-h.in
+	_, err := e.b.ApplyNow(e.ctx, e.rv, "ana", s)
+	e.ok(err)
+	e.ok(<-done)
+	if r := e.get(e.rv); r.Remote.Detail != was.Detail || e.b.pushTries[e.rv] != tries {
+		t.Errorf("%+v, was %+v, %d tries", r.Remote, was, e.b.pushTries[e.rv])
+	}
+}
+
 // hangs gives no answer until its caller gives up.
 type hangs struct {
 	*fakeRemote
-	in chan string
+	in  chan string
+	not string // "checkmain after ci": CI answers
 }
 
 func (h *hangs) hang(ctx context.Context, what string) error {
@@ -583,7 +659,10 @@ func (h *hangs) hang(ctx context.Context, what string) error {
 func (h *hangs) CheckMain(ctx context.Context, _ string) error     { return h.hang(ctx, "checkmain") }
 func (h *hangs) PushBranch(ctx context.Context, _, _ string) error { return h.hang(ctx, "pushbranch") }
 func (h *hangs) PushMain(ctx context.Context, _ string) error      { return h.hang(ctx, "pushmain") }
-func (h *hangs) CI(ctx context.Context, _ string) (CIResult, error) {
+func (h *hangs) CI(ctx context.Context, c string) (CIResult, error) {
+	if h.not == "checkmain after ci" {
+		return h.fakeRemote.CI(ctx, c)
+	}
 	return CIResult{}, h.hang(ctx, "ci")
 }
 
@@ -652,7 +731,7 @@ func TestApplyNowWithTheGreenAnswer(t *testing.T) {
 	}
 	e.one()
 	r := e.want(rv, store.Applied)
-	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Applied-Before-Push"); got != "ana (not pushed yet)" {
+	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Sent-Before-Push"); got != "ana (not pushed yet)" {
 		t.Errorf("%q", got)
 	}
 }
@@ -711,9 +790,36 @@ func TestApplyNowDuringItsPush(t *testing.T) {
 			}
 			e.one()
 		}
-		if r := e.want(e.rv, store.Applied); !r.Remote.MainPushed || !r.Apply.OK || e.p.swaps[r.Merge] != 1 {
+		r := e.want(e.rv, store.Applied)
+		if !r.Remote.MainPushed || !r.Apply.OK || e.p.swaps[r.Merge] != 1 {
 			t.Errorf("refused %v: %+v, applied %v", refused, r.Remote, e.p.swaps)
 		}
+		// The record says what came first, and so does the activity.
+		var said string
+		for _, ev := range e.sink.events {
+			said += ev.Text + "\n"
+		}
+		if first := r.Decision.ApplyNow != nil && r.Decision.ApplyNow.AppliedAt != nil; first != refused || r.Decision.ApplyNow != nil != refused ||
+			strings.Contains(said, "took it first after all") == refused {
+			t.Errorf("refused %v: %+v, said:\n%s", refused, r.Decision.ApplyNow, said)
+		}
+	}
+	// Refused just after the click was saved, and before it ended the call.
+	e := aheadCase(t, "merged")
+	e.fr.down(nil)
+	e.b.Remote = &midPush{fakeRemote: e.fr, err: &RefusedError{Why: "protected branch"}, do: func() {
+		_, err := e.st.UpdateApplyNow(e.rv, func(x *store.Request) error {
+			d := *x.Decision
+			d.ApplyNow = &store.ApplyNow{By: "ana"}
+			x.Decision = &d
+			return nil
+		})
+		e.ok(err)
+	}}
+	e.ck.add(6 * time.Minute)
+	e.one()
+	if r := e.want(e.rv, store.Applying); !r.GoesNow() {
+		t.Errorf("%+v", r.Decision.ApplyNow)
 	}
 }
 
@@ -762,8 +868,8 @@ func (e *cutEnv) stoppedPush(path string) string {
 	return y
 }
 
-// What lies on main unpushed is named, whatever became of it, down to the newest merge
-// that was pushed. The push of the revert carries it.
+// What lies on main and isn't on its unit is named, whatever became of it. The push of
+// the revert carries what wasn't pushed.
 func TestWhatGoesAlongIsNamed(t *testing.T) {
 	o, fr, ck, target := remoteOrder(t) // target was applied without a remote
 	e := &cutEnv{orderEnv: o, fr: fr, ck: ck, p: &plant{swaps: map[string]int{}}}
@@ -773,12 +879,36 @@ func TestWhatGoesAlongIsNamed(t *testing.T) {
 	e.one()
 	e.ok(e.approve(rv))
 	fr.down(errDown)
-	if got := e.seen(rv).Along; !slices.Equal(got, []string{y, target}) {
-		t.Fatalf("goes along: %v, want %s and %s", got, y, target)
+	runs, on := e.b.Runs, e.get(target).Merge
+	for what, f := range map[string]func(string) (map[string]string, error){
+		"nobody knows":     nil,
+		"it can't be read": func(string) (map[string]string, error) { return nil, errors.New("no") },
+		"one doesn't run":  func(string) (map[string]string, error) { return map[string]string{"lift": on, "tank": ""}, nil },
+		"one is behind": func(string) (map[string]string, error) {
+			return map[string]string{"lift": on, "tank": e.ws.commits[on].parent}, nil
+		},
+		"an unknown commit": func(string) (map[string]string, error) { return map[string]string{"lift": "gone"}, nil },
+	} {
+		e.b.Runs = f
+		if got := e.seen(rv).Along; !slices.Equal(got, []string{y, target}) {
+			t.Errorf("%s: goes along: %v, want %s and %s", what, got, y, target)
+		}
 	}
+	// It is asked by what the revert wants: that can be a unit that nothing runs yet.
+	e.b.Runs = func(c string) (map[string]string, error) {
+		if c != e.get(rv).Decision.Commit {
+			t.Errorf("asked for %s", c)
+		}
+		return runs(c)
+	}
+	e.p.runs = on
+	if got := e.seen(rv).Along; !slices.Equal(got, []string{y}) {
+		t.Fatalf("goes along: %v, want %s", got, y)
+	}
+	e.b.Runs = runs
 	e.ok(e.click(rv))
 	e.one()
-	if r := e.want(rv, store.Applying); !slices.Equal(r.Decision.ApplyNow.Along, []string{y, target}) {
+	if r := e.want(rv, store.Applying); !slices.Equal(r.Decision.ApplyNow.Along, []string{y}) {
 		t.Errorf("%+v", r.Decision.ApplyNow)
 	}
 	fr.down(nil)
@@ -788,7 +918,7 @@ func TestWhatGoesAlongIsNamed(t *testing.T) {
 	if r := e.get(y); !r.Remote.MainPushed || !strings.Contains(r.Remote.Detail, rv) {
 		t.Errorf("not told that it was carried: %+v", r.Remote)
 	}
-	// Pushed: nothing older goes along any more.
+	// The unit runs it all: nothing goes along any more.
 	rv2 := e.revert(y)
 	e.one()
 	e.ok(e.approve(rv2))
@@ -802,8 +932,7 @@ func TestWhatGoesAlongIsNamed(t *testing.T) {
 func TestSomethingElseGoesAlong(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	e.ok(e.click(e.rv))
-	_, err := e.st.UpdateApplyNow(e.rv, func(x *store.Request) error { x.Decision.ApplyNow.Along = nil; return nil })
-	e.ok(err)
+	e.behind(e.get(e.rv).RevertOf)
 	merges := e.ws.merges
 	e.one()
 	if r := e.want(e.rv, store.Approved); r.Decision == nil || r.Decision.ApplyNow != nil || e.ws.merges != merges || r.Merge != "" {
@@ -817,14 +946,144 @@ func TestSomethingElseGoesAlong(t *testing.T) {
 		t.Errorf("it doesn't wait for the remote: %+v", r.Remote)
 	}
 	// One that is merged and still on its way, though it was named.
-	e = aheadCase(t, "checkmain")
-	e.ok(e.click(e.rv))
-	along := e.get(e.rv).Decision.ApplyNow.Along[0]
-	_, err = e.st.Update(along, func(x *store.Request) error { x.Remote = &store.RemoteGate{}; return nil })
-	e.ok(err)
-	e.b.Store = unended{e.b.Store, along}
-	if ok, err := e.b.stillAlone(e.ctx, e.get(e.rv)); ok || err != nil || e.get(e.rv).GoesNow() {
-		t.Errorf("behind one on its way: %v %v", ok, err)
+	for _, runsIt := range []bool{false, true} { // its unit may have it already, when only the end wasn't saved
+		e = aheadCase(t, "checkmain")
+		along := e.get(e.rv).RevertOf
+		if !runsIt {
+			e.behind(along)
+		}
+		e.ok(e.click(e.rv))
+		_, err := e.st.Update(along, func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
+		e.ok(err)
+		e.b.Store = unended{e.b.Store, along}
+		if ok, err := e.b.stillAlone(e.ctx, e.get(e.rv)); ok || err != nil || e.get(e.rv).GoesNow() {
+			t.Errorf("behind one on its way, which its unit runs %v: %v %v", runsIt, ok, err)
+		}
+	}
+}
+
+// pushedCase is x, pushed, and a revert of something older that waits for a dead remote.
+// The unit doesn't run x: it was put back, or the start was on a remote's older commit.
+func pushedCase(t *testing.T, putBack bool) (e *cutEnv, x string) {
+	o, fr, ck, target := remoteOrder(t)
+	e = &cutEnv{orderEnv: o, fr: fr, ck: ck, p: &plant{swaps: map[string]int{}}}
+	before, _ := e.ws.Head(e.ctx)
+	fr.remoteMain, e.p.runs, e.p.sick = before, before, putBack
+	e.wire(&cutter{}, true)
+	x = e.inReview(map[string]string{"units/lift/programs/x.st": "x"})
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	e.ok(e.approve(x))
+	for i := 0; i < 8 && !e.get(x).State.Terminal(); i++ {
+		e.b.Step(e.ctx)
+		ck.add(11 * time.Second)
+	}
+	e.p.sick = false
+	if r := e.get(x); !r.State.Terminal() || !r.Remote.MainPushed || (e.p.runs == before) != putBack {
+		t.Fatalf("%s %+v, runs %s", r.State, r.Remote, e.p.runs)
+	}
+	fr.remoteMain, e.p.runs = before, before
+	e.rv = e.revert(target)
+	e.one()
+	e.ok(e.approve(e.rv))
+	fr.down(errDown)
+	return e, x
+}
+
+// A change that is recorded as pushed, and that its unit doesn't run, goes along too.
+func TestWhatWasPushedAndDoesNotRunIsNamed(t *testing.T) {
+	for _, putBack := range []bool{false, true} {
+		e, x := pushedCase(t, putBack)
+		if got := e.seen(e.rv).Along; !slices.Equal(got, []string{x}) {
+			t.Errorf("put back %v: goes along: %v, want %s", putBack, got, x)
+		}
+		e.ok(e.click(e.rv))
+		e.one()
+		if r := e.want(e.rv, store.Applying); !r.Ahead() || !slices.Equal(r.Decision.ApplyNow.Along, []string{x}) {
+			t.Errorf("put back %v: %+v", putBack, r.Decision.ApplyNow)
+		}
+	}
+}
+
+// units is a host whose units run, and note which files each one got.
+type units struct {
+	runs map[string]string
+	ws   *memWS
+	got  map[string][]string
+}
+
+func (u *units) System(string) (*system.System, error) {
+	return &system.System{Version: 1, Instances: []system.Instance{{Name: "dev-1"}},
+		Assign: []system.Assign{{Unit: "lift", On: "dev-1"}, {Unit: "tank", On: "dev-1"}}}, nil
+}
+func (u *units) Running() map[string]string { return maps.Clone(u.runs) }
+func (u *units) Relabel(unit, c string)     { u.runs[unit] = c }
+func (u *units) Start(_ context.Context, unit, c string) error {
+	u.runs[unit] = c
+	return nil
+}
+func (u *units) Stop(unit string) error { delete(u.runs, unit); return nil }
+func (u *units) Activate(ctx context.Context, unit, c string) error {
+	d, err := u.ws.Diff(ctx, u.runs[unit], c)
+	for _, f := range d {
+		if UnitOf(f.Path) == unit {
+			u.got[unit] = append(u.got[unit], f.Path)
+		}
+	}
+	u.runs[unit] = c
+	return err
+}
+func (u *units) Health(context.Context, string) error { return nil }
+
+// With the real reconciler: what is named is what the units get besides the revert.
+func TestWhatIsNamedIsWhatTheUnitsGet(t *testing.T) {
+	for name, back := range map[string][]string{"all behind": {"lift", "tank"}, "only its unit": {"tank"}, "only another": {"lift"}, "none": nil} {
+		o, fr, ck, target := remoteOrder(t)
+		e := &cutEnv{orderEnv: o, fr: fr, ck: ck, p: &plant{swaps: map[string]int{}}}
+		e.wire(&cutter{}, true)
+		before, _ := e.ws.Head(e.ctx)
+		h := &units{runs: map[string]string{"lift": before, "tank": before}, ws: e.ws, got: map[string][]string{}}
+		rec := &reconcile.Reconciler{Host: h, Instance: "dev-1", Changes: func(ctx context.Context, from, to string) (map[string][]string, error) {
+			d, err := e.ws.Diff(ctx, from, to)
+			var ps []string
+			for _, f := range d {
+				ps = append(ps, f.Path)
+			}
+			return ChangedByUnit(ps), err
+		}}
+		e.b.Applier, e.b.Runs = rec, rec.Runs
+		fr.remoteMain, fr.ci = before, []CIResult{{State: CIPass, Seen: true}}
+		x := e.inReview(map[string]string{"units/tank/programs/x.st": "x"})
+		e.ok(e.approve(x))
+		for i := 0; i < 8 && !e.get(x).State.Terminal(); i++ {
+			e.b.Step(e.ctx)
+			ck.add(11 * time.Second)
+		}
+		if r := e.want(x, store.Applied); h.runs["lift"] != r.Merge || h.runs["tank"] != r.Merge {
+			t.Fatalf("%s: %v", name, h.runs)
+		}
+		for _, u := range back {
+			h.runs[u] = before
+		}
+		h.got = map[string][]string{}
+		rv := e.revert(target)
+		e.one()
+		e.ok(e.approve(rv))
+		fr.down(errDown)
+		var want []string
+		if back != nil {
+			want = []string{x}
+		}
+		if got := e.seen(rv).Along; !slices.Equal(got, want) {
+			t.Errorf("%s: goes along: %v, want %v", name, got, want)
+		}
+		e.ok(e.click(rv))
+		e.one()
+		if r := e.want(rv, store.Applying); !r.Ahead() || h.runs["lift"] != r.Merge || h.runs["tank"] != r.Merge {
+			t.Fatalf("%s: %+v, runs %v", name, r.Decision.ApplyNow, h.runs)
+		}
+		if got := len(h.got["tank"]) > 0; got != slices.Contains(back, "tank") || len(h.got["lift"]) == 0 {
+			t.Errorf("%s: the units got %v", name, h.got)
+		}
 	}
 }
 
@@ -1017,7 +1276,7 @@ func (s *noSave) Transition(id string, to store.State, fn func(*store.Request) e
 // A store that can't save where the revert is never makes it end as something else, and
 // the loop rests longer and longer between its tries.
 func TestAFullDiskEndsNothingAndDoesNotSpin(t *testing.T) {
-	for _, where := range []string{"checkmain", "merged"} {
+	for _, where := range waits {
 		e := aheadCase(t, where)
 		ns := &noSave{Store: e.b.Store, on: true}
 		e.b.Store = ns
@@ -1033,15 +1292,17 @@ func TestAFullDiskEndsNothingAndDoesNotSpin(t *testing.T) {
 			e.want(e.rv, state)
 			due := e.b.ciDue[e.rv].Sub(e.ck.now())
 			rests = append(rests, due)
-			if state == store.Applying {
-				e.quiet(where + ": it rests")
-				if d, ok := e.b.ciWait(); !ok || d <= 0 {
-					t.Errorf("%s: nobody comes back to it: %v %v", where, d, ok)
-				}
+			e.quiet(where + ": it rests, and nothing gets past it")
+			if d, ok := e.b.ciWait(); !ok || d <= 0 {
+				t.Errorf("%s: nobody comes back to it: %v %v", where, d, ok)
 			}
 			e.ck.add(due)
 		}
-		if !slices.Equal(rests, []time.Duration{20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second}) {
+		first := 20 * time.Second
+		if where == "nothing tried" {
+			first /= 2
+		}
+		if !slices.Equal(rests, []time.Duration{first, 2 * first, 4 * first, 8 * first}) {
 			t.Errorf("%s: after a first try that failed: %v", where, rests)
 		}
 		ns.on = false
@@ -1058,6 +1319,30 @@ func TestAFullDiskEndsNothingAndDoesNotSpin(t *testing.T) {
 		e.b.Step(e.ctx)
 	}
 	e.want(e.rv, store.Failed)
+}
+
+// Only a revert whose push is owed, or whose result is saved, is kept for ever: one that
+// was pushed first ends like any other when its step keeps failing.
+func TestARevertThatWasPushedFirstEndsAsAnyOther(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	e.ok(e.click(e.rv))
+	e.one()
+	r := e.want(e.rv, store.Applying)
+	pushed := *r.Remote
+	pushed.MainPushed = true
+	notYet := *r.Decision
+	notYet.ApplyNow = &store.ApplyNow{By: "ana"}
+	for _, c := range []struct {
+		d     *store.Decision
+		g     *store.RemoteGate
+		keeps bool
+	}{{r.Decision, r.Remote, true}, {r.Decision, &pushed, true}, {&notYet, r.Remote, true}, {&notYet, &pushed, false}} {
+		x := r
+		x.Decision, x.Remote = c.d, c.g
+		if got := e.b.keepsGoing(x); got != c.keeps {
+			t.Errorf("%+v, pushed %v: kept %v", c.d.ApplyNow, c.g.MainPushed, got)
+		}
+	}
 }
 
 type noMerge struct{ *memWS }

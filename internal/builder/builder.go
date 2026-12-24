@@ -36,12 +36,15 @@ const (
 // leases it to a runner (runnerapi.Server, lease.go), takes the runner's
 // files back, and ingests, gates and twins them.
 type Builder struct {
-	inSlack        func() // test hook: Take has entered its answer slack
-	Store          store.Store
-	WS             Workspace
-	Gate           Gate
-	Twins          contract.Twins
-	Applier        contract.Applier
+	inSlack func() // test hook: Take has entered its answer slack
+	Store   store.Store
+	WS      Workspace
+	Gate    Gate
+	Twins   contract.Twins
+	Applier contract.Applier
+	// Runs is what each unit runs, of those that commit wants or that run now: its commit,
+	// or "" (reconcile.Reconciler.Runs). Nil: nobody knows.
+	Runs           func(commit string) (map[string]string, error)
 	ContextBuilder ContextBuilder
 	Sink           EventSink
 	State          string // <state>: round dirs under agent/, exports under export/
@@ -1306,7 +1309,7 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (b
 
 // mergeTrailers are the merge's trailers: the request, its approver, and
 // one Cuttle-Overrode per failed check that the approver took upon themselves, and
-// one Cuttle-Applied-Before-Push when a person sent it onto the plant first, and
+// one Cuttle-Sent-Before-Push when a person sent it onto the plant first, and
 // one Cuttle-Ref per ref. The refs were checked at create; they are
 // checked again here, where they become commit text, and a bad one stops
 // the merge rather than write a trailer from it. Last come the trailers of
@@ -1325,7 +1328,7 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 		}
 	}
 	if n := r.Decision.ApplyNow; n != nil {
-		t = append(t, [2]string{"Cuttle-Applied-Before-Push", oneLine(n.By) + " (" + whyNow(n.Why) + ")"})
+		t = append(t, [2]string{"Cuttle-Sent-Before-Push", oneLine(n.By) + " (" + whyNow(n.Why) + ")"})
 	}
 	for _, ref := range r.Refs {
 		t = append(t, [2]string{"Cuttle-Ref", ref.String()})

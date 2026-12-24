@@ -325,7 +325,7 @@ func (r *Repo) Merged(ctx context.Context, id string) (string, bool, error) {
 	if err := checkID(id); err != nil {
 		return "", false, err
 	}
-	all, err := r.Merges(ctx)
+	all, err := r.Merges(ctx, "")
 	if err != nil {
 		return "", false, err
 	}
@@ -339,10 +339,16 @@ func (r *Repo) Merged(ctx context.Context, id string) (string, bool, error) {
 
 // Merges implements builder.Workspace: the commits on main that name a request and who
 // approved it.
-func (r *Repo) Merges(ctx context.Context) ([]builder.Merge, error) {
-	out, err := r.run(ctx, nil, nil, "log", "--first-parent", "--no-show-signature",
-		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e",
-		"refs/heads/main")
+func (r *Repo) Merges(ctx context.Context, without string) ([]builder.Merge, error) {
+	revs := []string{"refs/heads/main"}
+	if without != "" {
+		if !oidPattern.MatchString(without) {
+			return nil, errors.New("gitws: bad commit")
+		}
+		revs = append(revs, "^"+without)
+	}
+	out, err := r.run(ctx, nil, nil, append([]string{"log", "--first-parent", "--no-show-signature",
+		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e"}, revs...)...)
 	if err != nil {
 		return nil, err
 	}

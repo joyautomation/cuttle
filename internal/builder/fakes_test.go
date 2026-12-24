@@ -304,11 +304,18 @@ func (w *memWS) Merged(ctx context.Context, id string) (string, bool, error) {
 	return "", false, nil
 }
 
-func (w *memWS) Merges(ctx context.Context) ([]Merge, error) {
+func (w *memWS) Merges(ctx context.Context, without string) ([]Merge, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if without != "" && w.commits[without] == nil {
+		return nil, fmt.Errorf("no commit %s", without)
+	}
+	held := map[string]bool{}
+	for c := without; c != ""; c = w.commits[c].parent {
+		held[c] = true
+	}
 	var out []Merge
-	for c := w.main; c != ""; c = w.commits[c].parent {
+	for c := w.main; c != "" && !held[c]; c = w.commits[c].parent {
 		if id := trailer(w.commits[c], "Cuttle-Request"); id != "" && trailer(w.commits[c], "Cuttle-Approved-By") != "" {
 			out = append(out, Merge{ID: id, Commit: c})
 		}

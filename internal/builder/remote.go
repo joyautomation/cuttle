@@ -376,6 +376,9 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		res, err = b.Remote.CI(ctx, rg.Staged)
 		return err
 	})
+	if errors.Is(err, errPutOff) {
+		return err
+	}
 	var ref *RefusedError
 	if errors.As(err, &ref) || err != nil && r.RevertOf != "" {
 		return b.remoteStop(ctx, r, err)
@@ -393,6 +396,9 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		// green is not a verdict either: keep waiting, like a CI read
 		// error, under the same overall timeout.
 		if cerr := b.checkMain(ctx, r, rg.Onto); cerr != nil {
+			if errors.Is(cerr, errPutOff) {
+				return cerr
+			}
 			var ref *RefusedError
 			if errors.As(cerr, &ref) || r.RevertOf != "" {
 				return b.remoteStop(ctx, r, cerr)
@@ -658,8 +664,12 @@ func (b *Builder) noteWaiting(all []store.Request) {
 
 // remoteStop handles an error from the remote step: a refusal goes back to
 // review with a flag; anything else is a step error (retried). A revert waits instead
-// when the remote gives no answer, or when its main was moved by hand.
+// when the remote gives no answer, or when its main was moved by hand. A call that a
+// person's ApplyNow ended says nothing of the remote, and leaves no word on r.
 func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) error {
+	if errors.Is(err, errPutOff) {
+		return err
+	}
 	var ref *RefusedError
 	refused := errors.As(err, &ref)
 	if r.RevertOf != "" && ctx.Err() == nil && (!refused || ref.Diverged) {
@@ -731,6 +741,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		if ctx.Err() != nil && ahead {
 			return true, ctx.Err()
 		}
+		if errors.Is(err, errPutOff) {
+			return true, err
+		}
 		var ref *RefusedError
 		if errors.As(err, &ref) && !ahead {
 			_, terr := b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
@@ -774,9 +787,19 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 	b.clearDue(r.ID)
 	b.clearPushTries(r.ID)
 	b.markCarried(ctx, r.ID) // before this request's own update: it stays the newest pushed
-	_, err = b.Store.Update(r.ID, func(x *store.Request) error {
+	write, late := b.Store.Update, false
+	if r.RevertOf != "" {
+		write = b.Store.UpdateApplyNow
+	}
+	_, err = write(r.ID, func(x *store.Request) error {
 		if x.Remote == nil {
 			return errNoChange
+		}
+		if late = x.GoesNow(); late {
+			// The click came during this push: nothing went onto the plant before it.
+			d := *x.Decision
+			d.ApplyNow = nil
+			x.Decision = &d
 		}
 		x.Remote.MainPushed = true
 		x.Remote.Trouble, x.Remote.Detail = "", ""
@@ -784,6 +807,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 	})
 	if err != nil {
 		return false, err
+	}
+	if late {
+		b.say(r, "The git server took it first after all: it goes onto the plant as any other")
 	}
 	if ahead {
 		b.say(r, "The git server has it now")

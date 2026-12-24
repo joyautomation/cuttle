@@ -458,8 +458,8 @@ type ApplyNow struct {
 	By  string    `json:"by"`
 	At  time.Time `json:"at"`
 	Why Trouble   `json:"why,omitempty"` // what kept the revert waiting, "" when nothing was tried yet
-	// Along are the other requests on main that the remote isn't known to have, newest
-	// first: they reach the plant with this one.
+	// Along are the other requests on main that some unit didn't run, newest first: they
+	// reach the plant with this one.
 	Along []string `json:"along,omitempty"`
 	// AppliedAt is when the units had their result (Request.Apply). From then on only the
 	// push is owed, and nothing applies again.

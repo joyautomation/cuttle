@@ -23,7 +23,8 @@ type Store interface {
 	// if it does. State changes go through Transition.
 	Update(id string, fn func(*Request) error) (Request, error)
 	// UpdateApplyNow is Update, but fn may also change ApplyNow of an approval that is
-	// there. The rest of the decision stays as it is, as with Update.
+	// there, of a revert that is approved or applying (WrongStateError for any other).
+	// The rest of the decision stays as it is, as with Update.
 	UpdateApplyNow(id string, fn func(*Request) error) (Request, error)
 	// Transition is a compare-and-set on one request. Under the request's
 	// lock it checks that the current state may move to `to` (Transition),

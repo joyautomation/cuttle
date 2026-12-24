@@ -476,3 +476,16 @@ func TestWhatLiesBelowGoesAlong(t *testing.T) {
 		}
 	}
 }
+
+// Runs names the units that the commit wants and those that run, and says which don't.
+func TestRuns(t *testing.T) {
+	h := newHost("lift", "new")
+	h.run["lift"], h.run["gone"] = "a", "b"
+	got, err := (&Reconciler{Host: h, Instance: "dev-1"}).Runs("c")
+	if err != nil || len(got) != 3 || got["lift"] != "a" || got["gone"] != "b" {
+		t.Errorf("%v %v", got, err)
+	}
+	if c, ok := got["new"]; !ok || c != "" {
+		t.Errorf("one that doesn't run: %v", got)
+	}
+}

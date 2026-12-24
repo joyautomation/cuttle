@@ -267,7 +267,12 @@ func (f *File) Update(id string, fn func(*Request) error) (Request, error) {
 
 // UpdateApplyNow implements Store: a decision of another kind, or none, may not change at all.
 func (f *File) UpdateApplyNow(id string, fn func(*Request) error) (Request, error) {
-	return f.update(id, fn, func(d *Decision) *Decision {
+	return f.update(id, func(r *Request) error {
+		if r.RevertOf == "" || r.State != Approved && r.State != Applying {
+			return &WrongStateError{State: r.State, Why: "only an approved revert, or one that is being applied, goes onto the plant first"}
+		}
+		return fn(r)
+	}, func(d *Decision) *Decision {
 		if d == nil || d.Kind != Approve {
 			return d
 		}

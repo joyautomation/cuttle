@@ -15,7 +15,7 @@ func TestUpdateApplyNowChangesNothingElse(t *testing.T) {
 	ahead := func(x *Request) error { x.Decision.ApplyNow = &ApplyNow{By: "ana"}; return nil }
 	put := func(d *Decision) string {
 		t.Helper()
-		x, err := f.CreateNew(Request{Title: "x", Text: "x", By: "ana", State: Queued})
+		x, err := f.CreateNew(Request{Title: "x", Text: "x", By: "ana", State: Queued, RevertOf: "r-20261212-0001"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,8 +57,28 @@ func TestUpdateApplyNowChangesNothingElse(t *testing.T) {
 	if _, err := f.UpdateApplyNow(id, func(x *Request) error { x.State = Applying; return nil }); !errors.Is(err, ErrStateChange) {
 		t.Errorf("the state: %v", err)
 	}
-	if _, err := f.UpdateApplyNow(put(&Decision{Kind: Reject, By: "ana", At: at}), ahead); !errors.Is(err, ErrDecisionChange) {
-		t.Errorf("a rejection: %v", err)
+	if _, err := f.UpdateApplyNow(put(&Decision{Kind: Reject, By: "ana", At: at}), ahead); err == nil {
+		t.Error("a rejection")
+	}
+	// Only a revert, and only while it is approved or applying.
+	var wrong *WrongStateError
+	if _, err := f.Update(id, func(x *Request) error { x.RevertOf = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.UpdateApplyNow(id, ahead); !errors.As(err, &wrong) {
+		t.Errorf("no revert: %v", err)
+	}
+	id = put(r.Decision)
+	for _, c := range []struct {
+		to State
+		ok bool
+	}{{Applying, true}, {Applied, false}} {
+		if _, err := f.Transition(id, c.to, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.UpdateApplyNow(id, ahead); (err == nil) != c.ok || err != nil && !errors.As(err, &wrong) {
+			t.Errorf("%s: %v", c.to, err)
+		}
 	}
 }
 

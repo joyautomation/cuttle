@@ -149,6 +149,22 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 	return res, nil
 }
 
+// Runs gives the commit that each unit runs which commit wants here, or which runs now,
+// "" for one that doesn't run. An apply that is under way can change it meanwhile.
+func (r *Reconciler) Runs(commit string) (map[string]string, error) {
+	sys, err := r.Host.System(commit)
+	if err != nil {
+		return nil, fmt.Errorf("reading system.yaml at %s: %w", commit, err)
+	}
+	runs := r.Host.Running()
+	for _, u := range sys.UnitsOn(r.Instance) {
+		if _, ok := runs[u]; !ok {
+			runs[u] = ""
+		}
+	}
+	return runs, nil
+}
+
 func (r *Reconciler) remember(ua contract.UnitApply) {
 	r.lastMu.Lock()
 	defer r.lastMu.Unlock()
