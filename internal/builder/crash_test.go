@@ -291,6 +291,10 @@ func TestTheWayBackFromACutApply(t *testing.T) {
 	}
 	now := cut(2, &no) // a revert that goes onto the plant before its push
 	now.RevertOf, now.Decision = "r-1", &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{}}
+	ahead := now // it went there, and only its push is owed
+	ahead.Apply, ahead.Decision = done(2, nil).Apply, &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{AppliedAt: &time.Time{}}}
+	again := half(now, "m1") // and once more, for the tank
+	again.State, again.Decision = store.Applying, &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{AppliedAt: &time.Time{}, Again: &store.Again{}}}
 	lost := done(2, nil)
 	lost.Apply = nil
 	down := done(2, nil)
@@ -316,6 +320,10 @@ func TestTheWayBackFromACutApply(t *testing.T) {
 		"it all ran, only not saved":     {history{n: 2, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, nil, true},
 		"a record on top, and all ran":   {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m3"}, nil, false},
 		"a record on top":                {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m1"}, all("m1"), false},
+		"a record on top, and it ran":   {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, all("m2"), false},
+		"the last is above the start":    {history{n: 3, reqs: []store.Request{done(1, &yes), cut(2, &yes)}, last: "m3", remote: asked{held: "m2"}}, all("m1"), true},
+		"ahead of its push":              {history{n: 2, reqs: []store.Request{done(1, &yes), ahead}, remote: asked{held: "m1"}}, nil, false},
+		"sent there once more":           {history{n: 2, reqs: []store.Request{done(1, &yes), again}, remote: asked{held: "m1"}}, map[string]string{"tank": "m1"}, true},
 		"its push waits":                 {history{n: 2, reqs: []store.Request{done(1, nil), waiting(2)}, last: "m1"}, nil, false},
 		"it ended with no result":        {history{n: 2, reqs: []store.Request{done(1, nil), lost}, last: "m1"}, nil, false},
 		"last isn't on main":             {history{n: 2, reqs: []store.Request{cut(2, nil)}, last: "x"}, nil, true},

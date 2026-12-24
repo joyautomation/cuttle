@@ -325,9 +325,6 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 			i++
 		}
 	}
-	if cut != nil && s.Last != "" && s.Holds(p.Commit, s.Last) && s.Holds(s.Last, cut.Merge) {
-		return // it was OK everywhere, only that wasn't saved
-	}
 	below := cut != nil && s.Last != "" && s.Holds(cut.Merge, s.Last)
 	for ; i < len(ms); i++ {
 		if below && s.Holds(s.Last, ms[i].Commit) {
@@ -487,7 +484,7 @@ type startApply struct {
 // covers: res says of every unit that runs has, which are all that an apply would touch, what
 // it runs now. One that is down doesn't count: trying it once more stops nothing.
 func covers(res contract.ApplyResult, runs map[string]string) bool {
-	if runs == nil || res.Error != "" {
+	if runs == nil {
 		return false
 	}
 	seen := map[string]bool{}
