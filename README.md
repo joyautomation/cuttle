@@ -44,9 +44,9 @@ from the official sites, check their sha256 (the values the sites publish for th
 
 ```sh
 mkdir -p $HOME/cuttle-dl
-(cd $HOME/cuttle-dl && curl -fsSLO https://go.dev/dl/go1.25.5.linux-amd64.tar.gz && curl -fsSLO https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz &&
-  printf '%s  %s\n' 9e9b755d63b36acf30c12a9a3fc379243714c1c6d3dd72861da637f336ebb35b go1.25.5.linux-amd64.tar.gz 22982235e1b71fa8850f82edd09cdae7e3f32df1764a9ec298c72d25ef2c164f node-v22.12.0-linux-x64.tar.xz | sha256sum -c -)
-sudo tar -C /usr/local -xzf $HOME/cuttle-dl/go1.25.5.linux-amd64.tar.gz
+(cd $HOME/cuttle-dl && curl -fsSLO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz && curl -fsSLO https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz &&
+  printf '%s  %s\n' 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 go1.27.5.linux-amd64.tar.gz 22982235e1b71fa8850f82edd09cdae7e3f32df1764a9ec298c72d25ef2c164f node-v22.12.0-linux-x64.tar.xz | sha256sum -c -)
+sudo tar -C /usr/local -xzf $HOME/cuttle-dl/go1.27.5.linux-amd64.tar.gz
 sudo mkdir -p /usr/local/node && sudo tar -C /usr/local/node --strip-components=1 -xJf $HOME/cuttle-dl/node-v22.12.0-linux-x64.tar.xz
 export PATH=$PATH:/usr/local/go/bin:/usr/local/node/bin
 go version && node --version
@@ -55,9 +55,9 @@ go version && node --version
 You should see:
 
 ```text
-go1.25.5.linux-amd64.tar.gz: OK
+go1.27.5.linux-amd64.tar.gz: OK
 node-v22.12.0-linux-x64.tar.xz: OK
-go version go1.25.5 linux/amd64
+go version go1.27.5 linux/amd64
 v22.12.0
 ```
 
