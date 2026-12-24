@@ -38,7 +38,7 @@ test('the second step warns, and only it sends', async ({ page }) => {
 
 test('what nobody can approve says why, and what to do', async ({ page }) => {
 	const card = await open(page, 'r-overblocked'), box = card.getByLabel('Decide');
-	await expect(box).toContainText("Build naut from Nautilus f036cbe3c49b in a clean clone, restart Cuttle with it, then reject this revert and file it again.");
+	await expect(box).toContainText("Build naut from Nautilus 4138e8e9796b in a clean clone, restart Cuttle with it, then reject this revert and file it again.");
 	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
 	await expect(box.getByRole('button', { name: /although/ })).toHaveCount(0);
 });

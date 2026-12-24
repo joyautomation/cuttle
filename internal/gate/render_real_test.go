@@ -144,9 +144,10 @@ func realExport(t *testing.T, examples string) (root, exp string) {
 // realWant is what the gate must say of a unit: whether every step passes, and
 // a part of the notice, or of the error.
 type realWant struct {
-	ok   bool
-	say  string
-	step store.GateStepName // where a failure shows
+	below bool // the unit holds a second project, and the check says so
+	ok    bool
+	say   string
+	step  store.GateStepName // where a failure shows
 }
 
 func runReal(t *testing.T, g *Gate, exp string, want map[string]realWant) {
@@ -164,6 +165,9 @@ func runReal(t *testing.T, g *Gate, exp string, want map[string]realWant) {
 		}
 		check := only(st, store.StepCheck)[0]
 		d := findDiag(check, ScreensNotChecked)
+		if b := findDiag(check, projectNotChecked); (b != nil) != w.below || b != nil && !strings.Contains(b.Message, `"sub"`) {
+			t.Errorf("%s: of a second project: %+v", u, b)
+		}
 		switch {
 		case !w.ok:
 			if d != nil {
@@ -203,7 +207,7 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		"throws":      {ok: true, say: noBrowser}, // only a browser can tell
 		"broken":      {say: "Unexpected token"},
 		"pre":         {ok: true, say: `"web" was built outside naut`},
-		"nested":      {ok: true, say: `"sub" (it belongs to another project`},
+		"nested":      {ok: true, say: `"sub" (it belongs to another project`, below: true},
 		"plant":       {ok: true, say: "from the plant model"},
 		"hides":       {say: `the finished screen in ".naut/hmi"`},
 		"number":      {say: `the finished screen in ".naut/hmi" and not the app in "1e3"`},
@@ -212,8 +216,8 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		"deep":        {say: `the finished screen in "hmi/build/client" and not the app in "hmi"`},
 		"mimic":       {say: `from the mimic "pump.mimic.json"`},
 		"other":       {ok: true, say: `source of an app, in "ui": that source is not what runs`},
-		"both":        {ok: true, say: `doesn't open it. These were NOT checked either: "sub" (`},
-		"plantnested": {ok: true, say: `its own pages. These were NOT checked either: "sub" (`},
+		"both":        {ok: true, say: `doesn't open it. These were NOT checked either: "sub" (`, below: true},
+		"plantnested": {ok: true, say: `its own pages. These were NOT checked either: "sub" (`, below: true},
 		"model":       {ok: true, say: "from the plant model"},
 		"modelweb":    {say: `the finished screen in "web" and not the pages it makes from the plant model "model.yaml"`},
 		"web123":      {say: `the finished screen in "web" and not the pages it makes from the plant model "123"`},
