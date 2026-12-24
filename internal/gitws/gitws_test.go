@@ -338,6 +338,20 @@ func TestRebaseRevertMerge(t *testing.T) {
 	if got, ok, err := r.Merged(ctx, id1); got != m1 || !ok || err != nil {
 		t.Errorf("merged %s %v %v", got, ok, err)
 	}
+	if got, err := r.Merges(ctx, ""); err != nil || len(got) == 0 || got[0] != (builder.Merge{ID: id1, Commit: m1}) {
+		t.Errorf("merges: %v %v", got, err)
+	}
+	if got, err := r.Merges(ctx, m2); err != nil || len(got) != 1 || got[0].Commit != m1 {
+		t.Errorf("merges that %s lacks: %v %v", m2, got, err)
+	}
+	if got, err := r.Merges(ctx, m1); err != nil || len(got) != 0 {
+		t.Errorf("merges that main's head lacks: %v %v", got, err)
+	}
+	for _, bad := range []string{strings.Repeat("0", 39) + "1", "main", "--all"} {
+		if got, err := r.Merges(ctx, bad); err == nil {
+			t.Errorf("merges that %q lacks: %v", bad, got)
+		}
+	}
 	// Newlines in the subject or a trailer value make no trailer.
 	if _, ok, _ := r.Merged(ctx, id3); ok {
 		t.Error("a trailer smuggled through a subject or value")

@@ -20,6 +20,7 @@ type fakeRemote struct {
 	ci          []CIResult
 	ciErr       error
 	pushMain    error
+	holdsErr    error             // MainHolds
 	deleteErr   error             // DeleteBranch
 	deleteIn    time.Duration     // the time that the last DeleteBranch had, zero for no limit
 	onCI        func()            // runs inside CI, outside the lock
@@ -53,6 +54,12 @@ func (f *fakeRemote) HeldHead(ctx context.Context, head string) (string, error) 
 		return f.remoteMain, nil
 	}
 	return head, nil
+}
+func (f *fakeRemote) MainHolds(ctx context.Context, c string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.note("mainholds")
+	return f.remoteMain == c, f.holdsErr
 }
 func (f *fakeRemote) PushBranch(ctx context.Context, id, c string) error {
 	f.mu.Lock()

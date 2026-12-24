@@ -325,24 +325,46 @@ func (r *Repo) Merged(ctx context.Context, id string) (string, bool, error) {
 	if err := checkID(id); err != nil {
 		return "", false, err
 	}
-	out, err := r.run(ctx, nil, nil, "log", "--first-parent", "--no-show-signature",
-		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e",
-		"refs/heads/main")
+	all, err := r.Merges(ctx, "")
 	if err != nil {
 		return "", false, err
 	}
+	for _, m := range all {
+		if m.ID == id {
+			return m.Commit, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// Merges implements builder.Workspace: the commits on main that name a request and who
+// approved it.
+func (r *Repo) Merges(ctx context.Context, without string) ([]builder.Merge, error) {
+	revs := []string{"refs/heads/main"}
+	if without != "" {
+		if !oidPattern.MatchString(without) {
+			return nil, errors.New("gitws: bad commit")
+		}
+		revs = append(revs, "^"+without)
+	}
+	out, err := r.run(ctx, nil, nil, append([]string{"log", "--first-parent", "--no-show-signature",
+		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e"}, revs...)...)
+	if err != nil {
+		return nil, err
+	}
+	var all []builder.Merge
 	for _, rec := range strings.Split(string(out), "\x1e") {
 		f := strings.Split(strings.TrimSpace(rec), "\x00")
 		if len(f) != 3 || strings.TrimSpace(f[2]) == "" {
 			continue
 		}
 		for _, v := range strings.Split(f[1], "\x01") {
-			if strings.TrimSpace(v) == id {
-				return f[0], true, nil
+			if v = strings.TrimSpace(v); v != "" {
+				all = append(all, builder.Merge{ID: v, Commit: f[0]})
 			}
 		}
 	}
-	return "", false, nil
+	return all, nil
 }
 
 var trailerKey = regexp.MustCompile(`^[A-Z][A-Za-z0-9-]{0,40}$`)

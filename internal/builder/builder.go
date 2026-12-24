@@ -36,12 +36,15 @@ const (
 // leases it to a runner (runnerapi.Server, lease.go), takes the runner's
 // files back, and ingests, gates and twins them.
 type Builder struct {
-	inSlack        func() // test hook: Take has entered its answer slack
-	Store          store.Store
-	WS             Workspace
-	Gate           Gate
-	Twins          contract.Twins
-	Applier        contract.Applier
+	inSlack func() // test hook: Take has entered its answer slack
+	Store   store.Store
+	WS      Workspace
+	Gate    Gate
+	Twins   contract.Twins
+	Applier contract.Applier
+	// Runs is what each unit runs, of those that commit wants or that run now: its commit,
+	// or "" (reconcile.Reconciler.Runs). Nil: nobody knows.
+	Runs           func(commit string) (map[string]string, error)
 	ContextBuilder ContextBuilder
 	Sink           EventSink
 	State          string // <state>: round dirs under agent/, exports under export/
@@ -83,6 +86,10 @@ type Builder struct {
 	ciDue     map[string]time.Time           // when a waiting request's next CI read is due
 	pushTries map[string]int                 // failed pushes of main in a row, per request (backoff)
 	landMu    sync.Mutex                     // Land, the push of main and a person's Stop: one at a time
+	clickMu   sync.Mutex                     // Land and a person's ApplyNow; taken after landMu, never held in a call of the remote's
+	asking    context.CancelFunc             // ends the call of the remote's that the loop is in, nil for none (ask)
+	hurry     bool                           // an ApplyNow came since the step began
+	rest      map[string]bool                // requests on their way to the plant whose step kept failing: ciDue counts for them too
 	errs      map[string]int                 // consecutive step errors per request
 	skip      map[string]bool                // rejections whose record keeps failing: left for a restart
 	twinOf    map[string][]contract.TwinLink // the running twin's links per request
@@ -176,6 +183,7 @@ func (b *Builder) init() {
 		b.errs = map[string]int{}
 		b.ciDue = map[string]time.Time{}
 		b.pushTries = map[string]int{}
+		b.rest = map[string]bool{}
 		b.RemoteTimes = b.RemoteTimes.withDefaults()
 		b.skip = map[string]bool{}
 		b.twinOf = map[string][]contract.TwinLink{}
@@ -344,6 +352,7 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 // there was work.
 func (b *Builder) Step(ctx context.Context) (bool, error) {
 	b.init()
+	b.noHurry() // before the store is read: one that comes later may be missed there
 	all, err := b.Store.List()
 	if err != nil {
 		return false, err
@@ -399,6 +408,11 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 	if r.RevertOf != "" {
 		b.lastStop = ""
 	}
+	if errors.Is(err, errPutOff) {
+		// Its call of the remote's was ended for a revert that goes onto the plant now.
+		b.Logf("builder: %s: put off for a revert that goes onto the plant now: %v", r.ID, err)
+		return true, nil
+	}
 	if b.personEnded(*r, err) {
 		b.Logf("builder: %s: a person ended it: %v", r.ID, err)
 		err = nil
@@ -419,7 +433,7 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 }
 
 // personEnded says that a step of r failed only because a person ended the request, or
-// its wait, meanwhile. Every write of the loop is from the one state it acts on, so
+// its wait, meanwhile, or sent it onto the plant. Every write of the loop is from the one state it acts on, so
 // it is refused then and nothing of the step is kept.
 func (b *Builder) personEnded(r store.Request, err error) bool {
 	var wrong *store.WrongStateError
@@ -427,8 +441,8 @@ func (b *Builder) personEnded(r store.Request, err error) bool {
 		return false
 	}
 	cur, err := b.Store.Get(r.ID)
-	return err == nil && cur.State != r.State &&
-		(cur.State == store.Rejected || r.State == store.Approved && cur.State == store.Review)
+	return err == nil && (cur.GoesNow() && !r.GoesNow() || cur.State != r.State &&
+		(cur.State == store.Rejected || r.State == store.Approved && cur.State == store.Review))
 }
 
 // giveUp ends a request whose step keeps failing, so it can't hold the
@@ -437,6 +451,9 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	b.Logf("builder: %s: giving up after %d errors: %v", r.ID, MaxErrors, err)
 	cur, gerr := b.Store.Get(r.ID)
 	if gerr != nil {
+		return
+	}
+	if b.keepsGoing(cur) {
 		return
 	}
 	reason := fmt.Sprintf("builder error: the step failed %d times", MaxErrors)
@@ -1095,7 +1112,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	if err != nil {
 		return err
 	}
-	if rg := r.Remote; rg != nil && (rg.Phase == store.RemoteStaged || rg.Phase == store.RemoteWaiting) && rg.Onto != head {
+	if rg := r.Remote; rg != nil && (rg.Phase == store.RemoteStaged || rg.Phase == store.RemoteWaiting) && rg.Onto != head && !r.GoesNow() {
 		// Main moved under a staged commit: it never lands. The approval
 		// starts again, rebased, re-gated and CI'd.
 		if r, err = b.dropStaged(ctx, r); err != nil {
@@ -1238,20 +1255,20 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		Message:  fmt.Sprintf("%s (request %s)", oneLine(r.Title), r.ID),
 		Trailers: trailers,
 	}
-	if b.Remote != nil {
+	if b.Remote != nil && !r.GoesNow() {
 		return b.viaRemote(ctx, r, head, spec)
 	}
-	if r.Remote != nil && r.RevertOf != "" {
+	if b.Remote == nil && r.Remote != nil && r.RevertOf != "" {
 		// Cuttle was started without the remote that this revert waited for: it goes on
 		// as if there had been none.
 		if r, err = b.dropStaged(ctx, r); err != nil {
 			return err
 		}
 	}
-	if r.Remote != nil && (r.Remote.Phase == store.RemoteStaged || r.Remote.Phase == store.RemoteWaiting) {
+	if !r.GoesNow() && r.Remote != nil && (r.Remote.Phase == store.RemoteStaged || r.Remote.Phase == store.RemoteWaiting) {
 		return fmt.Errorf("builder: %s: out for CI, and remote mode is off", r.ID)
 	}
-	if err := b.merge(ctx, r, spec); err != nil {
+	if merged, err := b.merge(ctx, r, spec); err != nil || !merged {
 		return err
 	}
 	return b.apply(ctx, r.ID)
@@ -1265,26 +1282,34 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 // would wait for it. A merge that is then refused or fails doesn't need it back: r was
 // withdrawn, or is tried again, and only new checks, which start a twin of their own,
 // lead from here to a review.
-func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) error {
+//
+// It says no when r was to go onto the plant before its push, and can't (stillAlone).
+func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (bool, error) {
 	b.stopTwin(r.ID)
 	b.landMu.Lock()
 	defer b.landMu.Unlock()
 	cur, err := b.Store.Get(r.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if err := stillApproved(cur, r); err != nil {
-		return err
+	if err := stillGoing(cur, r); err != nil {
+		return false, err
+	}
+	if cur.GoesNow() {
+		if ok, err := b.stillAlone(ctx, cur); err != nil || !ok {
+			return false, err
+		}
 	}
 	m, err := b.WS.Merge(ctx, spec)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return b.markApplying(r.ID, m)
+	return true, b.markApplying(r.ID, m)
 }
 
 // mergeTrailers are the merge's trailers: the request, its approver, and
 // one Cuttle-Overrode per failed check that the approver took upon themselves, and
+// one Cuttle-Sent-Before-Push when a person sent it onto the plant first, and
 // one Cuttle-Ref per ref. The refs were checked at create; they are
 // checked again here, where they become commit text, and a bad one stops
 // the merge rather than write a trailer from it. Last come the trailers of
@@ -1301,6 +1326,9 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 		for _, f := range o.Failed {
 			t = append(t, [2]string{"Cuttle-Overrode", failedText(f)})
 		}
+	}
+	if n := r.Decision.ApplyNow; n != nil {
+		t = append(t, [2]string{"Cuttle-Sent-Before-Push", oneLine(n.By) + " (" + whyNow(n.Why) + ")"})
 	}
 	for _, ref := range r.Refs {
 		t = append(t, [2]string{"Cuttle-Ref", ref.String()})
@@ -1386,6 +1414,12 @@ func (b *Builder) markApplying(id, merge string) error {
 	b.stopTwin(id)
 	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = merge, merge
+		if x.GoesNow() {
+			// Its push is owed, whichever way it came here and whatever the record says of an
+			// earlier try: without one nothing would hold main, and nobody would push it.
+			x.Remote = &store.RemoteGate{Phase: store.RemoteStaged, Branch: remoteBranch(id), Onto: x.Base, Staged: merge}
+			return nil
+		}
 		if b.Remote == nil && x.Remote != nil && x.Remote.Phase == store.RemoteFailed {
 			// Cuttle runs without the remote now, and this one wasn't on its way there. What is
 			// left says why it waited, or how an earlier try ended, and would make apply ask for
@@ -1397,38 +1431,56 @@ func (b *Builder) markApplying(id, merge string) error {
 	return err
 }
 
-// apply asks the runtime to converge to the merge. Calling it again after a
-// restart is safe: Apply is idempotent.
+// apply brings the merge to the remote and to the plant, in that order, or the other way
+// round for a revert that a person sent onto the plant first. Calling it again after a
+// restart is safe: Apply is idempotent, and one whose result is saved isn't made again.
 func (b *Builder) apply(ctx context.Context, id string) error {
 	r, err := b.Store.Get(id)
 	if err != nil {
 		return err
 	}
+	if r.GoesNow() {
+		if r, err = b.applyFirst(ctx, r); err != nil {
+			return err
+		}
+	}
+	if b.Remote == nil && r.Ahead() {
+		return b.neverPushed(r)
+	}
 	if stopped, err := b.pushMain(ctx, r); stopped || err != nil {
 		return err
 	}
-	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
+	if n := r.Decision; n != nil && n.ApplyNow != nil && n.ApplyNow.AppliedAt != nil {
+		_, err = b.Store.Transition(id, endState(r.Apply), store.From(store.Applying, nil))
+		return err
+	}
+	res, err := b.converge(ctx, r)
 	if err != nil {
 		return err
+	}
+	_, err = b.Store.Transition(id, endState(&res), store.From(store.Applying, func(x *store.Request) error {
+		x.Apply = &res
+		return nil
+	}))
+	return err
+}
+
+// converge asks the runtime to bring the plant to the merge.
+func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
+	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
+	if err != nil {
+		return contract.ApplyResult{}, err
 	}
 	paths := make([]string, len(d))
 	for i, f := range d {
 		paths[i] = f.Path
 	}
-	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: id, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
+	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: r.ID, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
 	if aerr != nil {
-		b.Logf("builder: %s: apply: %v", id, aerr)
+		b.Logf("builder: %s: apply: %v", r.ID, aerr)
 		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}}
 	}
-	to := store.Applied
-	if !res.OK {
-		to = store.ApplyFailed
-	}
-	_, err = b.Store.Transition(id, to, store.From(store.Applying, func(x *store.Request) error {
-		x.Apply = &res
-		return nil
-	}))
-	return err
+	return res, nil
 }
 
 // recordRejection commits the rejected request's record file on main.

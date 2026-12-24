@@ -628,3 +628,57 @@ func TestHeldHead(t *testing.T) {
 		t.Fatalf("diverged: %q %v", got, err)
 	}
 }
+
+// Whether the remote has a commit: only a main that is it, or was built on it, is a yes.
+func TestMainHolds(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	is := func(what, commit string, want bool) {
+		t.Helper()
+		if got, err := f.r.MainHolds(ctx, commit); err != nil || got != want {
+			t.Errorf("%s: %v %v", what, got, err)
+		}
+	}
+	is("a remote without a main", c1, false)
+	if err := f.r.PushMain(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	is("the same", c1, true)
+	c2 := f.commit(t, c1, "b", "two")
+	is("not pushed", c2, false)
+	if err := f.r.PushMain(ctx, c2); err != nil {
+		t.Fatal(err)
+	}
+	is("below its main", c1, true)
+	foreign := f.commit(t, c1, "h", "by hand")
+	git(t, f.sys, "push", "-q", "--force", f.remote, foreign+":refs/heads/main")
+	is("beside its main", c2, false)
+	// One that Cuttle's repo doesn't have, though it is built on c2.
+	clone := filepath.Join(t.TempDir(), "clone")
+	git(t, f.sys, "push", "-q", "--force", f.remote, c2+":refs/heads/main")
+	git(t, f.sys, "clone", "-q", "-b", "main", f.remote, clone)
+	git(t, clone, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-q", "--allow-empty", "-m", "elsewhere")
+	git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/main")
+	is("a main that Cuttle doesn't have", c2, false)
+	if err := os.RemoveAll(strings.TrimPrefix(f.remote, "file://")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.r.MainHolds(ctx, c2); ok || err == nil {
+		t.Errorf("no remote there: %v %v", ok, err)
+	}
+	if _, err := f.r.MainHolds(ctx, "--upload-pack=x"); err == nil {
+		t.Error("a commit that is an option")
+	}
+}
+
+// A main that was moved by hand is named in full: a person has to find it.
+func TestDivergedNamesTheirCommit(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "one")
+	foreign := f.commit(t, c1, "h", "by hand")
+	git(t, f.sys, "push", "-q", f.remote, foreign+":refs/heads/main")
+	var ref *builder.RefusedError
+	if err := f.r.CheckMain(ctx, f.commit(t, c1, "b", "two")); !errors.As(err, &ref) || ref.Theirs != foreign {
+		t.Errorf("%+v", ref)
+	}
+}

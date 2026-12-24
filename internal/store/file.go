@@ -262,9 +262,31 @@ func (f *File) List() ([]Request, error) {
 // Update runs fn on the current record and saves it. It refuses a change
 // of State, Decision or ID.
 func (f *File) Update(id string, fn func(*Request) error) (Request, error) {
+	return f.update(id, fn, func(d *Decision) *Decision { return d })
+}
+
+// UpdateApplyNow implements Store: a decision of another kind, or none, may not change at all.
+func (f *File) UpdateApplyNow(id string, fn func(*Request) error) (Request, error) {
+	return f.update(id, func(r *Request) error {
+		if r.RevertOf == "" || r.State != Approved && r.State != Applying {
+			return &WrongStateError{State: r.State, Why: "only an approved revert, or one that is being applied, goes onto the plant first"}
+		}
+		return fn(r)
+	}, func(d *Decision) *Decision {
+		if d == nil || d.Kind != Approve {
+			return d
+		}
+		rest := *d
+		rest.ApplyNow = nil
+		return &rest
+	})
+}
+
+// update runs fn, and refuses a change of the state or of what fixed gives of the decision.
+func (f *File) update(id string, fn func(*Request) error, fixed func(*Decision) *Decision) (Request, error) {
 	return f.change(id, func(r *Request) error {
 		state := r.State
-		decision, err := json.Marshal(r.Decision)
+		decision, err := json.Marshal(fixed(r.Decision))
 		if err != nil {
 			return err
 		}
@@ -274,7 +296,7 @@ func (f *File) Update(id string, fn func(*Request) error) (Request, error) {
 		if r.State != state {
 			return ErrStateChange
 		}
-		after, err := json.Marshal(r.Decision)
+		after, err := json.Marshal(fixed(r.Decision))
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,119 @@
+package store
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+// Only ApplyNow of an approval that is there can change without a transition: nothing of
+// who approved what, and no decision that isn't an approval.
+func TestUpdateApplyNowChangesNothingElse(t *testing.T) {
+	f, r := open(t), Request{}
+	at := time.Now()
+	r.Decision = &Decision{Kind: Approve, By: "ana", At: at, Round: 1, Commit: "c", Tree: "t"}
+	ahead := func(x *Request) error { x.Decision.ApplyNow = &ApplyNow{By: "ana"}; return nil }
+	put := func(d *Decision) string {
+		t.Helper()
+		x, err := f.CreateNew(Request{Title: "x", Text: "x", By: "ana", State: Queued, RevertOf: "r-20261212-0001"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []State{Working, Gating, Review, Approved} {
+			if _, err = f.Transition(x.ID, s, func(y *Request) error {
+				if s == Approved {
+					y.Decision = d
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return x.ID
+	}
+	id := put(r.Decision)
+	if _, err := f.Update(id, ahead); !errors.Is(err, ErrDecisionChange) {
+		t.Errorf("by Update: %v", err)
+	}
+	if got, err := f.UpdateApplyNow(id, ahead); err != nil || got.Decision.ApplyNow == nil || got.Decision.By != "ana" {
+		t.Fatalf("%v", err)
+	}
+	for what, fn := range map[string]func(*Request){
+		"who": func(x *Request) { x.Decision.By = "bo" }, "round": func(x *Request) { x.Decision.Round++ }, "commit": func(x *Request) { x.Decision.Commit = "d" },
+		"tree": func(x *Request) { x.Decision.Tree = "d" }, "kind": func(x *Request) { x.Decision.Kind = Reject },
+		"override": func(x *Request) { x.Decision.Overrode = &Overrode{Hash: "h"} }, "none": func(x *Request) { x.Decision = nil },
+	} {
+		if _, err := f.UpdateApplyNow(id, func(x *Request) error { fn(x); return nil }); !errors.Is(err, ErrDecisionChange) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if _, err := f.UpdateApplyNow(id, func(x *Request) error { x.State = Applying; return nil }); !errors.Is(err, ErrStateChange) {
+		t.Errorf("the state: %v", err)
+	}
+	// Of a decision that isn't an approval, nothing. No request gets there: it is written past the checks.
+	no := put(r.Decision)
+	if _, err := f.change(no, func(x *Request) error { x.Decision.Kind = Reject; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.UpdateApplyNow(no, ahead); !errors.Is(err, ErrDecisionChange) {
+		t.Errorf("a rejection: %v", err)
+	}
+	// Only a revert, and only while it is approved or applying.
+	var wrong *WrongStateError
+	if _, err := f.Update(id, func(x *Request) error { x.RevertOf = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.UpdateApplyNow(id, ahead); !errors.As(err, &wrong) {
+		t.Errorf("no revert: %v", err)
+	}
+	id = put(r.Decision)
+	for _, c := range []struct {
+		to State
+		ok bool
+	}{{Applying, true}, {Applied, false}} {
+		if _, err := f.Transition(id, c.to, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.UpdateApplyNow(id, ahead); (err == nil) != c.ok || err != nil && !errors.As(err, &wrong) {
+			t.Errorf("%s: %v", c.to, err)
+		}
+	}
+}
+
+// How far a revert is, by what is saved of it.
+func TestHowFarARevertIs(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		state               State
+		click, on, pushed   bool
+		goes, owed, isAhead bool
+	}{
+		{state: Approved}, {state: Applying},
+		{state: Approved, click: true, goes: true},
+		{state: Applying, click: true, goes: true, owed: true},
+		{state: Applying, click: true, on: true, owed: true, isAhead: true},
+		{state: Applying, click: true, on: true, pushed: true},
+		{state: Applying, click: true, pushed: true},
+		{state: Applied, click: true, on: true},
+		{state: Review, click: true},
+	} {
+		r := Request{State: c.state, Decision: &Decision{Kind: Approve}}
+		if c.click {
+			r.Decision.ApplyNow = &ApplyNow{}
+		}
+		if c.on {
+			r.Decision.ApplyNow.AppliedAt = &now
+		}
+		for range 2 { // with no record of the remote, then with one
+			if r.GoesNow() != c.goes || r.PushOwed() != c.owed || r.Ahead() != c.isAhead {
+				if r.Remote != nil || !c.pushed {
+					t.Errorf("%+v: %v %v %v", c, r.GoesNow(), r.PushOwed(), r.Ahead())
+				}
+			}
+			r.Remote = &RemoteGate{MainPushed: c.pushed}
+		}
+	}
+	if (Request{State: Applying}).PushOwed() {
+		t.Error("with no decision")
+	}
+}

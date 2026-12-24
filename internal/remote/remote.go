@@ -331,9 +331,40 @@ func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
 		return f[0], nil
 	}
 	if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
-		return "", &builder.RefusedError{Diverged: true, Why: "the remote's main (" + f[0][:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand"}
+		return "", &builder.RefusedError{Diverged: true, Why: "the remote's main (" + f[0][:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand",
+			Theirs: f[0]}
 	}
 	return "", err
+}
+
+// MainHolds implements builder.Remote. A remote with no main holds nothing, and one whose
+// main is a commit that Cuttle's repo lacks isn't known to hold it: both are a no.
+func (r *Remote) MainHolds(ctx context.Context, commit string) (bool, error) {
+	if !oidRe.MatchString(commit) {
+		return false, errors.New("remote: bad commit")
+	}
+	out, err := r.run(ctx, "ls-remote", r.cfg.URL, "refs/heads/main")
+	if err != nil {
+		return false, refusal(err.(*gitErr))
+	}
+	f := strings.Fields(out)
+	if len(f) == 0 {
+		return false, nil
+	}
+	if !oidRe.MatchString(f[0]) {
+		return false, errors.New("remote: ls-remote answered something else")
+	}
+	if f[0] == commit {
+		return true, nil
+	}
+	_, err = r.run(ctx, "merge-base", "--is-ancestor", commit, f[0])
+	if err == nil {
+		return true, nil
+	}
+	if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
+		return false, nil
+	}
+	return false, err
 }
 
 // PushBranch implements builder.Remote.

@@ -45,7 +45,9 @@ var baseRepo = map[string]string{
 // brief on stdin (saved as $BRIEF in the tree's parent), and runs in the tree.
 func setup(t *testing.T, script string) *env {
 	t.Helper()
-	t.Setenv(sandbox.UnsafeEnv, "1")
+	if os.Getenv(sandbox.UnsafeEnv) != "1" { // shards set it for all of their subtests
+		t.Setenv(sandbox.UnsafeEnv, "1")
+	}
 	state := t.TempDir()
 	st, err := store.OpenState(state)
 	if err != nil {

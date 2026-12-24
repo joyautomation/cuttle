@@ -451,3 +451,41 @@ func TestASickUnitBehindPrevIsNotWarmSwapped(t *testing.T) {
 		t.Fatalf("%+v, calls %v", ua, h.calls)
 	}
 }
+
+// A change whose push was stopped is on main, and no unit runs it. A later change that is
+// applied brings it to its units, by what each unit runs, and touches no others.
+func TestWhatLiesBelowGoesAlong(t *testing.T) {
+	h := newHost("its", "below", "neither")
+	for u := range map[string]bool{"its": true, "below": true, "neither": true} {
+		h.run[u] = "before"
+	}
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond,
+		Changes: func(_ context.Context, from, to string) (map[string][]string, error) {
+			if from != "before" || to != "new" {
+				t.Errorf("compared %s and %s", from, to)
+			}
+			return map[string][]string{"its": {"tags/a.yaml"}, "below": {"tags/b.yaml"}}, nil
+		}}
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "new", Prev: "stopped", Changed: map[string][]string{"its": {"tags/a.yaml"}}})
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for u, want := range map[string]contract.Action{"its": contract.ActionRestart, "below": contract.ActionRestart, "neither": contract.ActionNone} {
+		if ua := action(res, u); ua.Action != want || h.run[u] != "new" {
+			t.Errorf("%s: %+v, runs %s", u, ua, h.run[u])
+		}
+	}
+}
+
+// Runs names the units that the commit wants and those that run, and says which don't.
+func TestRuns(t *testing.T) {
+	h := newHost("lift", "new")
+	h.run["lift"], h.run["gone"] = "a", "b"
+	got, err := (&Reconciler{Host: h, Instance: "dev-1"}).Runs("c")
+	if err != nil || len(got) != 3 || got["lift"] != "a" || got["gone"] != "b" {
+		t.Errorf("%v %v", got, err)
+	}
+	if c, ok := got["new"]; !ok || c != "" {
+		t.Errorf("one that doesn't run: %v", got)
+	}
+}

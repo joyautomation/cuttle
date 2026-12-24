@@ -272,8 +272,9 @@ func runServe(args []string) int {
 		return 1
 	}
 	// With a remote the plant never runs a commit the remote lacks: a merge
-	// whose push of main is pending (or failed) waits for it.
-	res, err := startPlant(ctx, plantStart{inst, nauts}, rem, head, deps.Store, func(c string) bool { return deps.Repo.HasCommit(ctx, c) }, func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
+	// whose push of main is pending (or failed) waits for it. Only a revert that a person
+	// sent there first is an exception.
+	res, err := startPlant(ctx, plantStart{inst, nauts}, rem, head, deps.Store, func(c string) bool { return deps.Repo.HasCommit(ctx, c) }, func() ([]builder.Merge, error) { return deps.Repo.Merges(ctx, "") }, func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve: starting the units:", err)
 		return 1
