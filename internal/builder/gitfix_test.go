@@ -44,6 +44,7 @@ func TestGitFix(t *testing.T) {
 		"moved, theirs is no id":        {moved(func(r *store.Request) { r.Remote.Theirs = theirs[:39] + ";" }), ours, ""},
 		"moved, theirs has a line more": {moved(func(r *store.Request) { r.Remote.Theirs = theirs + "\nx" }), ours, ""},
 		"moved, a short id":             {moved(func(r *store.Request) { r.Remote.Theirs = theirs[:12] }), ours, ""},
+		"moved, ours is no id":          {moved(func(r *store.Request) { r.Remote.AtBranch = merge }), "$(x)", ""},
 		"moved, ours isn't known":       {moved(same), "", ""},
 		"protected":                     {protected(same), "", fetch + " && git push origin " + merge + ":refs/heads/main"},
 		"protected, no branch there":    {protected(func(r *store.Request) { r.Remote.AtBranch = "" }), "", ""},
@@ -376,6 +377,8 @@ func TestOursIsNotTaken(t *testing.T) {
 func TestOursIsNotNeeded(t *testing.T) {
 	moved := &RefusedError{Why: "changed by hand", Diverged: true, Theirs: "abc"}
 	e := aheadCase(t, "out for CI")
+	_, err := e.st.Update(e.get(e.rv).RevertOf, func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
+	e.ok(err)
 	e.fr.down(nil)
 	e.fr.mainErr = moved
 	e.ck.add(6 * time.Minute)
@@ -385,8 +388,11 @@ func TestOursIsNotNeeded(t *testing.T) {
 	}
 	e, _ = movedCase(t)
 	e.b.WS = mergesAre{e.ws, nil}
+	older := func(x *store.Request) error { x.Remote.AtBranch = "older"; return nil }
+	_, err = e.st.Update(e.rv, older)
+	e.ok(err)
 	e.one()
-	if g := e.want(e.rv, store.Approved).Remote; g.AtBranch != "" || e.fr.count("keepbranch") != 0 || g.Trouble != store.TroubleDiverged {
+	if g := e.want(e.rv, store.Approved).Remote; g.AtBranch != "older" || e.fr.count("keepbranch") != 0 || g.Trouble != store.TroubleDiverged {
 		t.Errorf("never pushed: %+v", g)
 	}
 	e, _ = movedCase(t)
@@ -394,6 +400,19 @@ func TestOursIsNotNeeded(t *testing.T) {
 	e.b.Step(e.ctx)
 	if r := e.get(e.rv); r.Remote.AtBranch != "" || strings.Contains(r.Remote.Detail, "The branch") {
 		t.Errorf("clicked meanwhile: %+v", r.Remote)
+	}
+	// A click on another revert ends the push too, which says nothing of the server.
+	e, _ = movedCase(t)
+	_, err = e.st.Update(e.rv, older)
+	e.ok(err)
+	e.fr.onKeep = func() {
+		e.b.mu.Lock()
+		defer e.b.mu.Unlock()
+		e.b.asking()
+	}
+	e.b.Step(e.ctx)
+	if g := e.want(e.rv, store.Approved).Remote; g.AtBranch != "older" || strings.Contains(g.Detail, "The branch") {
+		t.Errorf("put off: %+v", g)
 	}
 }
 
@@ -424,6 +443,7 @@ func TestCutText(t *testing.T) {
 		"abcdefg " + word:                    "abcdefg " + strings.TrimRight(word[:290], " ") + "…",
 		strings.Repeat("a", 296) + " bcdefg": strings.Repeat("a", 296) + "…",
 		strings.Repeat("a", 297) + " bcdefg": strings.Repeat("a", 297) + "…",
+		"ab " + strings.Repeat("a", 400):     "ab " + strings.Repeat("a", 294) + "…",
 		strings.Repeat("a", 400):             strings.Repeat("a", 297) + "…",
 		strings.Repeat("é", 200):             strings.Repeat("é", 148) + "…",
 	} {

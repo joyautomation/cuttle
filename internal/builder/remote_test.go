@@ -80,6 +80,9 @@ func (f *fakeRemote) KeepBranch(ctx context.Context, id, c string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.note("keepbranch")
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	_, f.keepLimited = ctx.Deadline()
 	if f.pushErr != nil {
 		return f.pushErr
