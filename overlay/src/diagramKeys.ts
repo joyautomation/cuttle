@@ -1,6 +1,6 @@
 // Readies naut's diagram models for Nautilus's viewer.
 //
-// The viewer is pinned (diagram/NAUTILUS_PIN, ed51cd7f6) and we neither fork
+// The viewer is pinned (diagram/NAUTILUS_PIN, f036cbe3c) and we neither fork
 // nor patch it. Its diffs match LD rungs and SFC transitions by naut's `key`
 // when every one on both sides has a key, and else, without a word, by names and
 // ids that come from line numbers (ladder.ts diffLd, sfc.ts diffSfc). So a model

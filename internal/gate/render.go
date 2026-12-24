@@ -58,7 +58,7 @@ var skipWords = map[string]string{
 // or a file, names the rules that a unit has switched off, lets no page's service
 // worker answer for another, tells an error that a page hides from the browser, and
 // has an ID of its own for a page that got no WebGL.
-const NeedsNaut = "one built from Nautilus ed51cd7f6 or newer"
+const NeedsNaut = "one built from Nautilus f036cbe3c or newer"
 
 // notRendered is the ID of naut's line that it didn't open the screens of the
 // unit itself, whatever "render" says.
