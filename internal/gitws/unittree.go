@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	
+
 	"github.com/joyautomation/cuttle/internal/contract"
 )
 

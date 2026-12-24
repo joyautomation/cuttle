@@ -302,3 +302,28 @@ func TestOnlyAUnitsNameStandsBeforeCuttlesWords(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A request that was rejected while its twin was due gets none, also before the
+// rejection is recorded.
+func TestADueTwinOfARejectedRequestIsNotStarted(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	x := e.checked(over("x"))
+	e.held()
+	var rv string
+	e.cutStart(x, func() { rv = e.revert(target) })
+	e.letGo()
+	e.one() // the revert's checks: in review it goes first no more
+	e.want(rv, store.Review)
+	_, err := e.st.Transition(x, store.Rejected, func(r *store.Request) error {
+		r.Decision = &store.Decision{Kind: store.Reject, By: "ana", At: time.Now(), Round: 1}
+		return nil
+	})
+	e.ok(err)
+	for range 3 {
+		e.b.Step(e.ctx)
+	}
+	if e.twins.started[x] != 0 {
+		t.Errorf("a twin was started for a rejected request")
+	}
+}
