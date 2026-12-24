@@ -365,7 +365,7 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 // goesBack notes that unit goes back to commit, if that is on main, below the start's commit,
 // and has the unit here.
 func (s Start) goesBack(p *StartPlan, unit, commit string, in []Merge, by map[string]*store.Request) {
-	if commit == "" || commit == p.Commit || !s.Holds(s.Head, commit) || !s.Holds(p.Commit, commit) || !s.Wants(commit, unit) {
+	if commit == p.Commit || !s.Holds(s.Head, commit) || !s.Holds(p.Commit, commit) || !s.Wants(commit, unit) {
 		return
 	}
 	if p.Back == nil {

@@ -320,7 +320,7 @@ func TestTheWayBackFromACutApply(t *testing.T) {
 		"it all ran, only not saved":     {history{n: 2, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, nil, true},
 		"a record on top, and all ran":   {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m3"}, nil, false},
 		"a record on top":                {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m1"}, all("m1"), false},
-		"a record on top, and it ran":   {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, all("m2"), false},
+		"a record on top, and it ran":    {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, all("m2"), false},
 		"the last is above the start":    {history{n: 3, reqs: []store.Request{done(1, &yes), cut(2, &yes)}, last: "m3", remote: asked{held: "m2"}}, all("m1"), true},
 		"ahead of its push":              {history{n: 2, reqs: []store.Request{done(1, &yes), ahead}, remote: asked{held: "m1"}}, nil, false},
 		"sent there once more":           {history{n: 2, reqs: []store.Request{done(1, &yes), again}, remote: asked{held: "m1"}}, map[string]string{"tank": "m1"}, true},
