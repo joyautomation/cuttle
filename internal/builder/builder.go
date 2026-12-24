@@ -51,8 +51,11 @@ type Builder struct {
 	Ran            func(unit string) string
 	ContextBuilder ContextBuilder
 	Sink           EventSink
-	State          string // <state>: round dirs under agent/, exports under export/
-	Attachments    string // where request attachments are kept: <dir>/<request id>/<attachment id>
+	// TwinChanged is called when the links of a request's running twin change by
+	// themselves, for an open card to read them again. Nil: nobody is told.
+	TwinChanged func(id string)
+	State       string // <state>: round dirs under agent/, exports under export/
+	Attachments string // where request attachments are kept: <dir>/<request id>/<attachment id>
 
 	// NautVersion is Cuttle's naut version: a take from a runner whose
 	// naut differs is refused.
@@ -103,6 +106,7 @@ type Builder struct {
 	// cut short for a revert, started once it has gone.
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
+	twinNow   map[string]*twinRun  // the start that twinOf's links are of
 	gating    string               // the request whose gate runs now, "" for none
 	stopped   map[string]string    // requests whose gate run was stopped, until it starts again: the revert it was for
 	heldBack  map[string]time.Time // requests that what an earlier gate run left keeps waiting, since when
@@ -139,6 +143,7 @@ func (b *Builder) stopTwin(id string) {
 	delete(b.twinOf, id)
 	delete(b.twinEnd, id)
 	delete(b.twinDue, id)
+	delete(b.twinNow, id)
 	b.mu.Unlock()
 	if !linked || due {
 		return // twins live in this process: after a restart none runs
@@ -149,6 +154,35 @@ func (b *Builder) stopTwin(id string) {
 	if end != nil {
 		end(nil)
 	}
+}
+
+// twinRun is one start of a twin: the units of it whose naut has ended, under b.mu.
+type twinRun struct{ ended map[string]contract.TwinNote }
+
+// twinEnded takes a unit's link off the card and says why. An end of an earlier
+// start is kept in that run, which nothing reads any more.
+func (b *Builder) twinEnded(id string, run *twinRun, unit string, note contract.TwinNote) {
+	b.mu.Lock()
+	run.ended[unit] = note
+	shown := b.twinNow[id] == run
+	if shown {
+		run.apply(b.twinOf[id])
+	}
+	b.mu.Unlock()
+	if shown && b.TwinChanged != nil {
+		b.TwinChanged(id)
+	}
+}
+
+// apply takes the URL off the link of any unit that has ended, and says why
+// instead. links are twinOf's: TwinLinks gives out copies of them.
+func (run *twinRun) apply(links []contract.TwinLink) []contract.TwinLink {
+	for i, l := range links {
+		if note, ok := run.ended[l.Unit]; ok {
+			links[i] = contract.TwinLink{Unit: l.Unit, Notes: []contract.TwinNote{note}}
+		}
+	}
+	return links
 }
 
 // dueTwin is a twin still to start: for the commit it was cut short for.
@@ -189,6 +223,8 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 	// Not cancelled when the start is over: the sandbox would end with it.
 	tctx, cancel := context.WithCancelCause(ctx)
 	unwatch := b.watch(tctx, was, cancel)
+	run := &twinRun{ended: map[string]contract.TwinNote{}}
+	spec.Ended = func(unit string, note contract.TwinNote) { b.twinEnded(id, run, unit, note) }
 	links, err := b.Twins.Start(tctx, spec)
 	unwatch()
 	// The cause first: whatever Start returned then, the twin is not kept.
@@ -217,8 +253,9 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 	}
 	b.mu.Lock()
 	b.twinOf[id] = links
+	delete(b.twinNow, id)
 	if err == nil {
-		b.twinEnd[id] = cancel
+		b.twinOf[id], b.twinNow[id], b.twinEnd[id] = run.apply(links), run, cancel
 	}
 	b.mu.Unlock()
 }
@@ -316,6 +353,7 @@ func (b *Builder) init() {
 		b.twinOf = map[string][]contract.TwinLink{}
 		b.twinEnd = map[string]context.CancelCauseFunc{}
 		b.twinDue = map[string]dueTwin{}
+		b.twinNow = map[string]*twinRun{}
 		b.stopped = map[string]string{}
 		b.heldBack = map[string]time.Time{}
 	})

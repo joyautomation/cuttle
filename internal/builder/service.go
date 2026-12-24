@@ -63,8 +63,8 @@ var (
 )
 
 // NewService makes the Service and wires it in: it becomes st.OnChange
-// (request.state events) and b.Events (request.event events), replacing
-// what was there. instance is CUTTLE_INSTANCE. status may be nil.
+// (request.state events), b.Sink (request.event events) and b.TwinChanged,
+// replacing what was there. instance is CUTTLE_INSTANCE. status may be nil.
 func NewService(st *store.File, b *Builder, instance string, status func(context.Context) (api.InstanceStatus, error)) (*Service, error) {
 	if st == nil || b == nil || b.WS == nil {
 		return nil, errors.New("service: needs the store, the builder and its workspace")
@@ -79,6 +79,7 @@ func NewService(st *store.File, b *Builder, instance string, status func(context
 		Now: time.Now, Logf: log.Printf, hub: newHub()}
 	st.OnChange = s.hub.changed
 	b.Sink = s
+	b.TwinChanged = s.twinChanged
 	// Uploads a crash left staged belong to no request.
 	stale, _ := filepath.Glob(filepath.Join(s.Attachments, ".stage-*"))
 	for _, p := range stale {
@@ -100,6 +101,18 @@ func (s *Service) Event(id string, round int, e Event) {
 	}
 	s.hub.agent(id, round, api.AgentEvent{ID: id, At: at.UTC(), Kind: cleanText(e.Kind, 32, false),
 		Text: redact(cleanText(text, maxEventText, true))})
+}
+
+// twinChanged sends a request.state event with the state and round that the request
+// has: an open card reads it again, and finds what its twin now says.
+func (s *Service) twinChanged(id string) {
+	r, err := s.Store.Get(id)
+	if err != nil {
+		s.Logf("builder: %s: twin: %v", id, err)
+		return
+	}
+	s.hub.publish(api.StreamEvent{Name: api.EventState, Unit: r.Where.Unit,
+		State: &api.StateEvent{ID: id, State: r.State, Round: latestN(r)}})
 }
 
 // costText shows a cost event's micro-dollars as dollars: "14000" is

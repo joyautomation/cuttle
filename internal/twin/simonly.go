@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
 // simArgs are naut's arguments for a twin. The units of the plant run without
@@ -94,8 +95,12 @@ type said struct {
 	line   []byte
 	f      facts // from the lines, for a unit whose /api/state needs a sign-in
 	tail   []string
-	flag   string // the line of a naut that doesn't know one of simArgs
-	inHMI  int    // 1 the next indented line says why there are no screens, 2 in the list of pages
+	up     bool     // its banner has come: what follows it says while it runs
+	ran    []string // the last of that
+	died   string   // Go's own line of a crash after the start, the first: the trace after it says less
+	helper []string // the last lines of Cuttle's sandbox helper: for the log, never naut's words
+	flag   string   // the line of a naut that doesn't know one of simArgs
+	inHMI  int      // 1 the next indented line says why there are no screens, 2 in the list of pages
 	banner chan struct{}
 	once   sync.Once
 }
@@ -125,13 +130,37 @@ func (s *said) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// helperLine starts what Cuttle's sandbox helper prints into naut's output.
+const helperLine = sandbox.HelperName + ": "
+
+// nauts is l without what the helper said, which is at its end when naut had not
+// ended its own line. false: nothing of it is naut's.
+func nauts(l string) (string, bool) {
+	i := strings.Index(l, helperLine)
+	if i < 0 {
+		return l, true
+	}
+	return l[:i], i > 0
+}
+
 func (s *said) read(l string) {
+	if i := strings.Index(l, helperLine); i >= 0 {
+		s.helper = keepLast(s.helper, clip(l[i:]))
+	}
+	l, ok := nauts(l)
+	if !ok {
+		return
+	}
 	// naut says this first, and its usage after: it would leave the tail.
 	if s.flag == "" && strings.HasPrefix(l, unknownFlag) {
 		s.flag = clip(l)
 	}
-	if s.tail = append(s.tail, clip(l)); len(s.tail) > 3 {
-		s.tail = s.tail[1:]
+	s.tail = keepLast(s.tail, clip(l))
+	if s.up {
+		s.ran = keepLast(s.ran, clip(l))
+	}
+	if s.up && s.died == "" && (strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ")) {
+		s.died = clip(l)
 	}
 	if in := s.inHMI; in != 0 {
 		if rest, ok := strings.CutPrefix(l, "  "); ok {
@@ -185,7 +214,7 @@ func (s *said) readBanner(l string) {
 		// Cut inside quotes, or worded another way: not "on".
 		if strings.Contains(rest, " sim-only: ") {
 			s.f.backstop = false
-			s.once.Do(func() { close(s.banner) })
+			s.isUp()
 		}
 		return
 	}
@@ -201,7 +230,35 @@ func (s *said) readBanner(l string) {
 	}
 	// Missing is not "on": only a whole banner that doesn't say otherwise.
 	s.f.backstop = !off && len(l) < maxLine && strings.HasSuffix(l, "Ctrl+C to stop")
+	s.isUp()
+}
+
+func (s *said) isUp() {
+	s.up = true
 	s.once.Do(func() { close(s.banner) })
+}
+
+// keepLast is the last three of lines and l.
+func keepLast(lines []string, l string) []string {
+	if lines = append(lines, l); len(lines) > 3 {
+		lines = lines[1:]
+	}
+	return lines
+}
+
+// ending is what naut said as it ended, having run: its crash, or else the last
+// that it printed after its start, and "" when that is nothing.
+func (s *said) ending() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.died != "" {
+		return s.died
+	}
+	t := s.ran
+	if l, ok := nauts(string(s.line)); ok && s.up && l != "" {
+		t = append(slices.Clone(t), clip(l))
+	}
+	return clip(strings.Join(t, " / "))
 }
 
 // bannerParts splits s at every " — " that is not inside quotes. false: a quote
@@ -265,10 +322,17 @@ func (s *said) last() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.tail
-	if len(s.line) > 0 {
-		t = append(slices.Clone(t), clip(string(s.line)))
+	if l, ok := nauts(string(s.line)); ok && l != "" {
+		t = append(slices.Clone(t), clip(l))
 	}
 	return clip(strings.Join(t, " / "))
+}
+
+// helperSaid is what Cuttle's sandbox helper last printed, "" when nothing.
+func (s *said) helperSaid() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.helper, " / ")
 }
 
 // plumbing is what sim-only replaces in nearly every unit and nobody looks

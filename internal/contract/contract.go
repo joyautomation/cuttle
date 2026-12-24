@@ -74,6 +74,10 @@ type TwinSpec struct {
 	Commit    string
 	ExportDir string
 	Units     []string
+	// Ended, when not nil, is called once for each unit whose naut ends by itself
+	// after the unit has started, with what the card says of it. Never for a twin
+	// that Cuttle ends. It can be called before Start has returned.
+	Ended func(unit string, note TwinNote)
 }
 
 // TwinLink is where the card links to one twin unit.

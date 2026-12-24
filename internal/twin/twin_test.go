@@ -28,6 +28,7 @@ type fakeRunner struct {
 	handler http.HandlerFunc
 	output  string // what it prints as it starts
 	exit    bool   // it ends without answering
+	waitErr error  // what Wait gives once it has ended
 	late    string // what it prints a moment after it starts to answer
 }
 
@@ -47,6 +48,7 @@ type fakeHandle struct {
 	srv    *http.Server
 	done   chan struct{}
 	exited bool
+	end    sync.Once // a real handle may be stopped twice too
 }
 
 func (r *fakeRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, error) {
@@ -80,7 +82,7 @@ func (r *fakeRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, e
 	return h, nil
 }
 
-func (h *fakeHandle) Wait() (int, error) { <-h.done; return 0, nil }
+func (h *fakeHandle) Wait() (int, error) { <-h.done; return 0, h.r.waitErr }
 func (h *fakeHandle) Stop(time.Duration) error {
 	h.r.mu.Lock()
 	h.r.stopped++
@@ -89,7 +91,7 @@ func (h *fakeHandle) Stop(time.Duration) error {
 		h.srv.Close()
 	}
 	if !h.exited {
-		close(h.done)
+		h.end.Do(func() { close(h.done) })
 	}
 	return nil
 }
