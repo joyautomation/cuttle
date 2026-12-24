@@ -15,7 +15,7 @@ import (
 // NautPin is the Nautilus commit that the two lists below were judged for (the pin,
 // overlay/diagram/NAUTILUS_PIN). Another naut can give the same ID from another place,
 // or stop after it, so its findings are nobody's to take.
-const NautPin = "ed51cd7f62e449d0d7d7c600dfa332eca7b3ad85"
+const NautPin = "f036cbe3c49b917cb57e6a221758a4e9dcb4859e"
 
 // CanOverride says whether a person could take this failed step's findings upon
 // themselves: only rules failed, and the naut of that run was the one the lists are for.

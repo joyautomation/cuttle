@@ -117,7 +117,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-revturn', waits, { title: 'Revert: Seal-in rung', revert_of: 'r-applied', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: undefined, waiting: { why: 'round', text: 'waiting for the runner that works on r-1 to end its round' } });
 	const override = fixture('detail_override');
 	add('r-override', override);
-	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus ed51cd7f62e4 in a clean clone, restart Cuttle with it, then reject this revert and file it again" } });
+	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus f036cbe3c49b in a clean clone, restart Cuttle with it, then reject this revert and file it again" } });
 	add('r-overwords', override, { title: 'Long words' });
 	for (const g of details['r-overwords'].rounds[0].gate) { g.unit = w; for (const x of g.diagnostics) { x.message = W('message'); x.file = path('found'); } }
 	for (const f of details['r-overwords'].override.failed) f.unit = w;
