@@ -18,6 +18,7 @@ on:
       - overlay/package-lock.json
       - overlay/vite.config.ts
       - overlay/bundledList.ts
+      - 'overlay/src/**'
       - 'overlay/diagram/**'
 permissions:
   contents: read

@@ -1,7 +1,8 @@
 // Tests of release-licenses.mjs on made-up packages and modules; release.yml
 // runs it on the real ones.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -51,12 +52,99 @@ test('a package without a license text, without a license, or with one that is n
 	}
 });
 
+// Monaco's modules in each folder that has a copy.
+const COPIED = ['esm/vs/base/common/marked/marked.js', 'esm/vs/base/browser/dompurify/dompurify.js', 'esm/external/@vscode/diff/dist/api.js'];
+const inMonaco = (tool, ...paths) => paths.map((p) => `${tool}/node_modules/monaco-editor/${p}`);
+const monaco = () => files({ ...pkg('monaco-editor', { dependencies: { marked: '1' } }), ...pkg('marked'), ...pkg('dompurify'), ...pkg('@vscode/diff') });
+
 test('a copy that a package carries is listed, and a dependency nobody looked at fails', () => {
-	const tool = files({ ...pkg('monaco-editor', { dependencies: { marked: '1' } }), ...pkg('marked') });
-	const id = `${tool}/node_modules/monaco-editor/esm/vs/base/common/marked/marked.js`;
-	assert.deepEqual(names(npmPackages([id], tool, [])), ['npm package marked 1.0.0', 'npm package monaco-editor 1.0.0']);
-	const other = files(pkg('monaco-editor', { dependencies: { fresh: '1' } }));
-	assert.throws(() => npmPackages([`${other}/node_modules/monaco-editor/i.js`], other, []), /depends on fresh/);
+	const tool = monaco();
+	assert.deepEqual(names(npmPackages(inMonaco(tool, ...COPIED), tool, [])), ['@vscode/diff', 'dompurify', 'marked', 'monaco-editor'].map((n) => `npm package ${n} 1.0.0`));
+	const other = files({ ...pkg('monaco-editor', { dependencies: { fresh: '1' } }), ...pkg('marked'), ...pkg('dompurify'), ...pkg('@vscode/diff') });
+	assert.throws(() => npmPackages(inMonaco(other, ...COPIED), other, []), /depends on fresh/);
+});
+
+test('a copy that has moved, and one that nobody has named, fail', () => {
+	const tool = monaco();
+	for (const gone of COPIED) {
+		const ids = inMonaco(tool, 'esm/vs/editor/editor.js', ...COPIED.filter((p) => p !== gone));
+		assert.throws(() => npmPackages(ids, tool, []), /look where the copy of/, gone);
+	}
+	for (const name of ['newthing', '@s/newthing']) {
+		const ids = inMonaco(tool, ...COPIED, `esm/external/${name}/i.js`);
+		assert.throws(() => npmPackages(ids, tool, []), new RegExp(`carries ${name}, which COPIES`));
+	}
+});
+
+// The script itself, in a made-up repository and with a go that is made up too.
+function repository(lists = {}) {
+	const pin = 'a'.repeat(40);
+	const ui = `overlay/.diagram-cache/${pin}/tree/tools/vscode-iec/webview-ui`;
+	const under = (at, tree) => Object.fromEntries(Object.entries(tree).map(([k, v]) => [`${at}/${k}`, v]));
+	const repo = files({
+		'.github/release-licenses.mjs': readFileSync(new URL('./release-licenses.mjs', import.meta.url), 'utf8'),
+		'overlay/diagram/NAUTILUS_PIN': `commit=${pin}\n`,
+		'overlay/src/ICONS-LICENSE': MIT,
+		[`overlay/.diagram-cache/${pin}/tree/LICENSE`]: 'Apache License Version 2.0',
+		...under('overlay', pkg('a')),
+		...under(ui, pkg('b')),
+		'goroot/LICENSE': BSD,
+		'm/LICENSE': MIT,
+		'n/LICENSE': MIT,
+	});
+	const write = (name, text) => {
+		mkdirSync(dirname(join(repo, name)), { recursive: true });
+		writeFileSync(join(repo, name), text);
+	};
+	write('overlay/.bundled/overlay.json', JSON.stringify(lists.overlay ?? [`${repo}/overlay/node_modules/a/i.js`]));
+	write('overlay/.bundled/diagram.json', JSON.stringify(lists.diagram ?? [`${repo}/${ui}/node_modules/b/i.js`]));
+	// Two binaries, each with a module of its own.
+	write(
+		'bin/go',
+		`#!/bin/sh
+case "$1 $2" in
+"version -m") case "$3" in *one) m=m ;; *) m=n ;; esac
+	printf 'x: go1\\n\\tpath\\tex.com/c/%s\\n\\tdep\\tex.com/%s\\tv1\\th1:x\\n\\tbuild\\tGOOS=linux\\n\\tbuild\\tGOARCH=amd64\\n' $m $m ;;
+"list -deps") m=\${5##*/}; printf 'ex.com/%s v1\\t${repo}/%s\\t${repo}/%s\\n' $m $m $m ;;
+"env GOROOT") echo ${repo}/goroot ;;
+"env GOVERSION") echo go1.2.3 ;;
+*) exit 9 ;;
+esac
+`,
+	);
+	chmodSync(join(repo, 'bin/go'), 0o755);
+	const run = () =>
+		spawnSync(process.execPath, [join(repo, '.github/release-licenses.mjs'), join(repo, 'out'), join(repo, 'one'), join(repo, 'two')], {
+			encoding: 'utf8',
+			env: { ...process.env, PATH: `${join(repo, 'bin')}:${process.env.PATH}` },
+		});
+	return { repo, run };
+}
+
+test('the whole script: both lists, every binary, Go, Nautilus and copied code', () => {
+	const { repo, run } = repository();
+	const done = run();
+	assert.equal(done.status, 0, done.stderr);
+	const listed = readFileSync(join(repo, 'out'), 'utf8').match(/^- .*$/gm);
+	assert.deepEqual(listed, [
+		'- Go 1.2.3 (runtime and standard library) (BSD-3-Clause)',
+		'- Go module ex.com/m v1 (MIT)',
+		'- Go module ex.com/n v1 (MIT)',
+		'- Nautilus aaaaaaaaa (the diagram viewer) (Apache-2.0)',
+		'- icons (copied into the overlay) (MIT)',
+		'- npm package a 1.0.0 (MIT)',
+		'- npm package b 1.0.0 (MIT)',
+	]);
+});
+
+test('an empty list fails, and nothing is written', () => {
+	for (const name of ['overlay', 'diagram']) {
+		const { repo, run } = repository({ [name]: [] });
+		const done = run();
+		assert.equal(done.status, 1);
+		assert.match(done.stderr, new RegExp(`${name}\\.json is empty`));
+		assert.ok(!existsSync(join(repo, 'out')));
+	}
 });
 
 test('a Go module: its license and notice files, those below it too', () => {

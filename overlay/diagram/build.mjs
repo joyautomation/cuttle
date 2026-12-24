@@ -47,7 +47,12 @@ if (!existsSync(join(built, 'fbd-flow.js')) || !existsSync(list)) {
 	// Nautilus's own build, with one plugin more.
 	writeFileSync(join(ui, 'vite.cuttle.config.ts'), `import base from './vite.config';
 import { bundledList } from ${JSON.stringify(join(root, 'bundledList.ts'))};
-export default { ...base, plugins: [...(base.plugins ?? []), bundledList(${JSON.stringify(list)})] };
+const list = ${JSON.stringify(list)};
+export default {
+	...base,
+	plugins: [...(base.plugins ?? []), bundledList(list)],
+	worker: { ...base.worker, plugins: () => [...(base.worker?.plugins?.() ?? []), bundledList(list)] },
+};
 `);
 	sh('npx', ['vite', 'build', '--config', 'vite.cuttle.config.ts'], { cwd: ui });
 }

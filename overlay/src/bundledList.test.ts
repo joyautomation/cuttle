@@ -12,8 +12,9 @@ function write(name: string, text: string) {
 	writeFileSync(join(top, name), text);
 	return join(top, name);
 }
+let n = 0;
 function listed(ids: string[]): string[] {
-	const out = join(top, 'out/list.json');
+	const out = join(top, `out/list${n++}.json`);
 	bundledList(out).generateBundle(null, { chunk: { moduleIds: ids }, asset: {} });
 	return JSON.parse(readFileSync(out, 'utf8'));
 }
@@ -38,4 +39,14 @@ test('a package that is a link into the source counts as that source', () => {
 test("an @import that is nowhere fails the build", () => {
 	const bad = write('src/bad.css', "@import 'nowhere/x.css';");
 	expect(() => listed([bad])).toThrow(/imports nowhere\/x.css/);
+});
+
+// A build and its two workers each have a plugin of their own for one file.
+test('workers add to the list of the build, and none overwrites another', () => {
+	const out = join(top, 'out/workers.json');
+	const build = (id: string) => bundledList(out).generateBundle(null, { chunk: { moduleIds: [id] } });
+	build('\0first-worker');
+	build('\0second-worker');
+	build('\0the-build');
+	expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual(['\0first-worker', '\0second-worker', '\0the-build']);
 });

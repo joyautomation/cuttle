@@ -22,7 +22,7 @@ tar -C "$work" -xzf "${archives[0]}"
 got=$(cd "$work" && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd' ')
 [ "$got" = "LICENSE NOTICE THIRD_PARTY_LICENSES cuttle cuttle-mcp" ] || die "the archive holds: $got"
 # One of each kind of thing that it has to hold.
-for entry in "Go " "Go module " "Nautilus " "npm package monaco-editor " "npm package @xyflow/svelte " "heroicons "; do
+for entry in "Go 1" "Go module " "Nautilus " "npm package monaco-editor " "npm package @xyflow/svelte " "heroicons "; do
   grep -q "^- $entry" "$work/THIRD_PARTY_LICENSES" || die "THIRD_PARTY_LICENSES lists no ${entry% }"
 done
 

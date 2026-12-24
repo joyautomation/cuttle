@@ -99,10 +99,9 @@ export function granted(what, files, excepted = []) {
 // code is ours or comes with its own license (Nautilus).
 export function npmPackages(ids, tool, own) {
 	const found = new Set();
-	const add = (dir) => {
-		if (found.has(dir)) return;
-		found.add(dir);
-	};
+	const add = (dir) => found.add(dir);
+	// The folders of COPIES that a module was in, of the packages that are here.
+	const copied = new Map();
 	for (const id of ids) {
 		// Code that the build tools put into the bundle themselves.
 		const virtual = id.match(/^\0?(rolldown|vite)\//);
@@ -120,11 +119,22 @@ export function npmPackages(ids, tool, own) {
 		const name = rest.splice(0, rest[0].startsWith('@') ? 2 : 1).join('/');
 		const modules = parts.join('/node_modules/') + '/node_modules';
 		add(join(modules, name));
-		for (const [folder, of] of Object.entries(COPIES[name] ?? {})) {
-			if (!rest.join('/').startsWith(folder)) continue;
+		if (!COPIES[name]) continue;
+		const inside = rest.join('/');
+		if (!copied.has(name)) copied.set(name, new Set());
+		const external = inside.match(/^esm\/external\/((?:@[^/]+\/)?[^/]+)\//);
+		if (external && !COPIES[name][external[0]]) throw new Error(`${name} carries ${external[1]}, which COPIES doesn't name`);
+		for (const [folder, of] of Object.entries(COPIES[name])) {
+			if (!inside.startsWith(folder)) continue;
+			copied.get(name).add(folder);
 			const nested = join(modules, name, 'node_modules', of);
 			add(existsSync(nested) ? nested : join(modules, of));
 		}
+	}
+	// A copy that has moved would leave the list without a word.
+	for (const [name, seen] of copied) {
+		const gone = Object.keys(COPIES[name]).find((folder) => !seen.has(folder));
+		if (gone) throw new Error(`no module of ${name} is in ${gone}: look where the copy of ${COPIES[name][gone]} went`);
 	}
 	return [...found].map((dir) => {
 		const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
@@ -200,7 +210,11 @@ function main(out, binaries) {
 	const overlay = join(repo, 'overlay');
 	const pin = readFileSync(join(overlay, 'diagram/NAUTILUS_PIN'), 'utf8').match(/^commit=([0-9a-f]{40})$/m)[1];
 	const tree = join(overlay, '.diagram-cache', pin, 'tree');
-	const list = (name) => JSON.parse(readFileSync(join(overlay, '.bundled', name + '.json'), 'utf8'));
+	const list = (name) => {
+		const ids = JSON.parse(readFileSync(join(overlay, '.bundled', name + '.json'), 'utf8'));
+		if (!ids.length) throw new Error(`overlay/.bundled/${name}.json is empty`);
+		return ids;
+	};
 	const entries = [
 		...npmPackages(list('overlay'), overlay, [join(overlay, 'src')]),
 		...npmPackages(list('diagram'), join(tree, 'tools/vscode-iec/webview-ui'), [tree]),
