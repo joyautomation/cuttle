@@ -28,7 +28,15 @@ const (
 		"echo '@cost 0.01'\n"
 )
 
-func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
+// realLift is a cuttle serve with the real naut, whose lift an operator gave the setpoint 61.5.
+type realLift struct {
+	*e2e
+	t   *testing.T
+	srv *proc
+	c   *client
+}
+
+func newRealLift(t *testing.T) *realLift {
 	naut := realNaut(t)
 	const system = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"
 	e := newE2ESystem(t, system)
@@ -36,20 +44,9 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 		"units/lift/nautilus.yaml": savedManifest, "units/lift/main.st": "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n"})
 	e.naut = naut
 	noneLeft(t, e.state)
-	args := []string{"--fake-agent", e.script("agent", agentBreaks)}
-	env := []string{"CUTTLE_DEV_UNSAFE=1"}
-	srv := e.serve(env, args...)
-	defer func() { endServe(t, srv) }()
-
-	one := func() int {
-		t.Helper()
-		ps := controllers(t, e.state)
-		if len(ps) != 1 {
-			t.Fatalf("controllers %v, want one", ps)
-		}
-		return ps[0]
-	}
-	resp, err := http.Post("http://"+nautAddr(t, one())+"/api/tags", "application/json", strings.NewReader(`{"name":"Setpoint","value":61.5}`))
+	l := &realLift{e2e: e, t: t}
+	l.up()
+	resp, err := http.Post("http://"+nautAddr(t, l.one())+"/api/tags", "application/json", strings.NewReader(`{"name":"Setpoint","value":61.5}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,19 +54,103 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	if resp.StatusCode/100 != 2 {
 		t.Fatalf("writing the setpoint: %s", resp.Status)
 	}
+	return l
+}
 
-	c, id := e.fileRequestText("make the lift faster")
-	var d api.Detail
-	until := func(s store.State) {
-		t.Helper()
-		waitFor(t, id+" "+string(s), 3*time.Minute, func() bool { d = c.detail(id); return d.State == s })
+// up starts cuttle serve, also once more after it ended.
+func (l *realLift) up() {
+	l.session = nil
+	l.srv = l.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", l.script("agent", agentBreaks))
+}
+
+// down ends it. Defer it: the harness's own cleanup kills serve, which leaves its controller.
+func (l *realLift) down() { endServe(l.t, l.srv) }
+
+func (l *realLift) one() int {
+	l.t.Helper()
+	ps := controllers(l.t, l.state)
+	if len(ps) != 1 {
+		l.t.Fatalf("controllers %v, want one", ps)
 	}
-	until(store.Review)
-	if st, b := c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
+	return ps[0]
+}
+
+func (l *realLift) until(id string, s store.State) (d api.Detail) {
+	l.t.Helper()
+	waitFor(l.t, id+" "+string(s), 3*time.Minute, func() bool { d = l.c.detail(id); return d.State == s })
+	return d
+}
+
+// approved files the change that breaks the lift, and approves it.
+func (l *realLift) approved() (id string) {
+	l.t.Helper()
+	l.c, id = l.fileRequestText("make the lift faster")
+	d := l.until(id, store.Review)
+	if st, b := l.c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
 		strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
-		t.Fatalf("approve: %d %s", st, b)
+		l.t.Fatalf("approve: %d %s", st, b)
 	}
-	until(store.ApplyFailed)
+	return id
+}
+
+// Cuttle is killed while the broken version runs, which has saved the retyped setpoint at its
+// default by then. The next start tries that version once more, on its own file, and the lift
+// goes back to the operator's value if that start follows soon.
+func TestAKillInAFailedApplyKeepsTheSetpoint(t *testing.T) {
+	for _, tc := range []struct {
+		age  time.Duration
+		want float64
+	}{{0, 61.5}, {11 * time.Minute, 50}} {
+		t.Run(tc.age.String(), func(t *testing.T) {
+			l := newRealLift(t)
+			defer l.down()
+			waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+				b, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(l.one()), "cwd", "retain.json"))
+				return strings.Contains(string(b), "61.5")
+			})
+			id := l.approved()
+			var pid int
+			waitFor(t, "the broken version's own save", 60*time.Second, func() bool {
+				ps := controllers(t, l.state)
+				if len(ps) != 1 {
+					return false
+				}
+				pid = ps[0]
+				dir := filepath.Join("/proc", fmt.Sprint(pid), "cwd")
+				m, _ := os.ReadFile(filepath.Join(dir, "nautilus.yaml"))
+				b, _ := os.ReadFile(filepath.Join(dir, "retain.json"))
+				return strings.Contains(string(m), "DINT") && len(b) > 0 && !strings.Contains(string(b), "61.5")
+			})
+			l.srv.cmd.Process.Kill()
+			<-l.srv.done
+			if tc.age > 0 {
+				cs, _ := filepath.Glob(filepath.Join(l.state, "retain", "lift.before", "*.start.json"))
+				at := time.Now().Add(-tc.age)
+				for _, c := range cs {
+					if err := os.Chtimes(c, at, at); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			l.up()
+			l.c, _ = l.fileRequestText("another")
+			d := l.until(id, store.ApplyFailed)
+			if a := d.Apply; a == nil || !a.AtStart || !a.Units[0].RolledBack || a.Units[0].Undone == nil || a.Units[0].Undone.Back != (tc.age == 0) {
+				t.Errorf("the result: %+v", d.Apply)
+			}
+			if v := setpoint(t, l.one()); v != tc.want {
+				t.Errorf("the setpoint is %v, want %v", v, tc.want)
+			}
+		})
+	}
+}
+
+func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
+	l := newRealLift(t)
+	defer l.down()
+	id := l.approved()
+	d := l.until(id, store.ApplyFailed)
+	c := l.c
 	ua := d.Apply.Units[0]
 	if !ua.RolledBack || !strings.Contains(ua.Error, "out of bounds") || ua.Undone == nil || !ua.Undone.Back {
 		t.Fatalf("the change should fail by its own fault and be put back: %+v", ua)
@@ -77,7 +158,7 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	if l := ua.Undone.Lines; len(l) != 1 || l[0].Kind != contract.UndoneRest || len(l[0].Names) != 1 || l[0].Names[0] != "Setpoint" {
 		t.Errorf("undone: %+v", l)
 	}
-	if v := setpoint(t, one()); v != 61.5 {
+	if v := setpoint(t, l.one()); v != 61.5 {
 		t.Fatalf("after the roll-back the setpoint is %v, want 61.5", v)
 	}
 
@@ -94,17 +175,16 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	clean("its activity", b)
 	_, b = c.do("GET", "/_cuttle/api/instance", "", nil)
 	clean("the instance", b)
-	clean("main", []byte(gitOut(t, e.repo, "log", "-p", "main")))
-	clean("the log", []byte(srv.out.String()))
+	clean("main", []byte(gitOut(t, l.repo, "log", "-p", "main")))
+	clean("the log", []byte(l.srv.out.String()))
 
 	// Main keeps the change, so the next start tries it again, and puts the unit back again.
-	endServe(t, srv)
-	e.session = nil
-	srv = e.serve(env, args...)
-	if v := setpoint(t, one()); v != 61.5 {
+	endServe(t, l.srv)
+	l.up()
+	if v := setpoint(t, l.one()); v != 61.5 {
 		t.Fatalf("after a restart of Cuttle the setpoint is %v, want 61.5", v)
 	}
-	c, _ = e.fileRequestText("make the lift faster")
+	c, _ = l.fileRequestText("make the lift faster")
 	var st api.InstanceStatus
 	if code, b := c.do("GET", "/_cuttle/api/instance", "", nil); code != http.StatusOK || json.Unmarshal(b, &st) != nil {
 		t.Fatalf("instance: %d %s", code, b)
@@ -112,7 +192,7 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	if len(st.StartFailed) != 1 || st.StartFailed[0].Request != id || st.Units[0].LastApply == nil || st.Units[0].LastApply.Undone == nil {
 		t.Errorf("the start says %+v, %+v", st.StartFailed, st.Units)
 	}
-	if fi, err := os.Stat(filepath.Join(e.state, "retain", "lift.before")); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(filepath.Join(l.state, "retain", "lift.before")); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("the copies' folder: %v %v", fi, err)
 	}
 }

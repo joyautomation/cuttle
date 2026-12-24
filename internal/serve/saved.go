@@ -42,6 +42,13 @@ var _ reconcile.Keeper = (*NautHost)(nil)
 // and people get the list of what differs.
 const putBackWhole = true
 
+// sameTry is how old the copy may be for a roll-back whose failed version started more than
+// once: Cuttle was killed while it was tried, or the power failed. The old version starts on the
+// copy then too, if Cuttle was back soon. Later, people may have worked with the failed version
+// for hours: it starts on what that left, and people get the list. The time that the machine was
+// off counts.
+const sameTry = 10 * time.Minute
+
 // keepCopies is how many copies of a version that was replaced stay.
 const keepCopies = 5
 
@@ -419,7 +426,7 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 		if u != nil {
 			u.At = from.at
 		}
-		if k.Copy != "" && putBackWhole {
+		if (k.Copy != "" || h.ofThisTry(unit, *from, time.Now())) && putBackWhole {
 			dir := h.beforeDir(unit)
 			if h.named(unit, pinFile) == "" {
 				if err := writeSynced(filepath.Join(dir, pinFile), []byte(from.name)); err != nil {
@@ -450,6 +457,14 @@ func (h *NautHost) copyFor(unit string, k reconcile.Kept) *savedCopy {
 		}
 	}
 	return nil
+}
+
+// ofThisTry: c is from before the first start of the version that writes the file now, with
+// nothing in between, and that was less than sameTry ago. A clock that went back says no.
+func (h *NautHost) ofThisTry(unit string, c savedCopy, now time.Time) bool {
+	cs := h.copies(unit)
+	age := now.Sub(c.at)
+	return cs[len(cs)-1].name == c.name && age >= 0 && age < sameTry
 }
 
 // Well implements reconcile.Keeper: an apply was OK, so the copy that a roll-back once

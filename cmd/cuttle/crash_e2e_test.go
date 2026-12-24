@@ -168,8 +168,8 @@ func endsInTheApply(t *testing.T, how syscall.Signal, early bool) {
 	if pids = controllers(t, e.state); len(pids) != 1 {
 		t.Fatalf("controllers %v", pids)
 	}
-	// After a kill the values can be the change's: only a stop has time to put the copy back.
-	if b, err := os.ReadFile(filepath.Join("/proc", fmt.Sprint(pids[0]), "cwd", "retain.json")); how == syscall.SIGTERM && (err != nil || string(b) != before) {
+	// After a kill nothing was put back, so the next start does it: it follows at once.
+	if b, err := os.ReadFile(filepath.Join("/proc", fmt.Sprint(pids[0]), "cwd", "retain.json")); err != nil || string(b) != before {
 		t.Errorf("the lift runs on %s %v, want %s", b, err, before)
 	}
 }
