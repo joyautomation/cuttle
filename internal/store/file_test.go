@@ -75,7 +75,7 @@ func mustJSON(t *testing.T, v any) []byte {
 
 func TestIDs(t *testing.T) {
 	f := open(t)
-	f.now = func() time.Time { return time.Date(2026, 12, 9, 23, 0, 0, 0, time.UTC) }
+	f.Now = func() time.Time { return time.Date(2026, 12, 9, 23, 0, 0, 0, time.UTC) }
 	a := newReq(t, f)
 	b := newReq(t, f)
 	if a.ID != "r-20261209-0001" || b.ID != "r-20261209-0002" {
@@ -280,7 +280,7 @@ func TestListNewestFirst(t *testing.T) {
 	f := open(t)
 	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	for i := 0; i < 3; i++ {
-		f.now = func() time.Time { return base.Add(time.Duration(i) * time.Minute) }
+		f.Now = func() time.Time { return base.Add(time.Duration(i) * time.Minute) }
 		newReq(t, f)
 	}
 	os.WriteFile(filepath.Join(f.dir, "notes.json"), []byte("{}"), 0o600) // not a request

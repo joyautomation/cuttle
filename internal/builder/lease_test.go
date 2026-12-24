@@ -31,6 +31,12 @@ func (c *clock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
+func (c *clock) set(at time.Time) {
+	c.mu.Lock()
+	c.at = at
+	c.mu.Unlock()
+}
+
 func (e *env) clock() *clock {
 	c := &clock{at: time.Now()}
 	e.b.Now = c.now
