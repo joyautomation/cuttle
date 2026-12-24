@@ -631,10 +631,10 @@ func (b *Builder) noteWaiting(all []store.Request) {
 	if b.Remote == nil {
 		return
 	}
-	holder, byRevert := "", false
+	holder, byRevert, ahead := "", false, false
 	for _, r := range all {
 		if holdsMain(r) {
-			holder, byRevert = r.ID, r.RevertOf != ""
+			holder, byRevert, ahead = r.ID, r.RevertOf != "", r.GoesNow() || r.PushOwed()
 			break
 		}
 	}
@@ -642,6 +642,9 @@ func (b *Builder) noteWaiting(all []store.Request) {
 		return
 	}
 	msg := "waits for " + holder + " to reach the remote"
+	if ahead {
+		msg = "waits until the git server has the revert " + holder
+	}
 	for _, r := range all {
 		if r.State != store.Approved || r.ID == holder || b.waitsForRemote(r) || byRevert && wasPutBack(r) || (r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Detail == msg)) {
 			continue
@@ -766,9 +769,13 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		reason, trouble := "merged, push pending: "+shortText(err.Error()), store.TroubleDown
 		if ahead {
 			trouble, reason = b.aheadTrouble(ctx, r, err)
-			reason = "on the plant, push pending: " + shortText(reason)
+			where := "on the plant"
+			if !allRunIt(r.Apply) {
+				where = "not on every unit"
+			}
+			reason = where + ", push pending: " + shortText(reason)
 			if r.Remote.Trouble != trouble {
-				b.say(r, "The git server doesn't have it yet ("+whyNow(trouble)+")")
+				b.say(r, "Its push to the git server didn't go through ("+whyNow(trouble)+")")
 			}
 		}
 		_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {

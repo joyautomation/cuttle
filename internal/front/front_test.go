@@ -35,6 +35,7 @@ type fakeSvc struct {
 	uploads  []string
 	events   chan api.StreamEvent
 	approved api.ApproveBody
+	applied  api.ApplyNowBody
 	stopped  api.StopBody
 }
 
@@ -72,6 +73,11 @@ func (s *fakeSvc) Comment(_ context.Context, c api.Caller, _ string, _ api.Comme
 func (s *fakeSvc) Approve(_ context.Context, c api.Caller, _ string, b api.ApproveBody) (api.Detail, error) {
 	s.rec(c, "approve")
 	s.approved = b
+	return api.Detail{}, nil
+}
+func (s *fakeSvc) ApplyNow(_ context.Context, c api.Caller, _ string, b api.ApplyNowBody) (api.Detail, error) {
+	s.rec(c, "apply-now")
+	s.applied = b
 	return api.Detail{}, nil
 }
 func (s *fakeSvc) Reject(_ context.Context, c api.Caller, _ string, _ api.RejectBody) (api.Detail, error) {
@@ -225,6 +231,17 @@ func TestOriginRulesReachService(t *testing.T) {
 	}
 	if r := post("/_cuttle/api/requests/r1/stop", frontO, `{"phase":"checks","round":2,"reason":"no"}`); r.StatusCode != 200 || svc.stopped != (api.StopBody{Phase: "checks", Round: 2, Reason: "no"}) {
 		t.Fatalf("a withdrawal: %d %+v", r.StatusCode, svc.stopped)
+	}
+	// Putting a revert on the plant before its push: the front only, with all that it saw.
+	saw := `{"round":2,"commit":"c","tree":"t","at":"2026-12-24T01:02:03.123456789Z","why":"down","along":["r-5"]}`
+	for _, o := range []string{twinO, unitO, "", "null"} {
+		if r := post("/_cuttle/api/requests/r1/apply-now", o, saw); r.StatusCode != 403 {
+			t.Errorf("apply-now from %q: %d", o, r.StatusCode)
+		}
+	}
+	if r := post("/_cuttle/api/requests/r1/apply-now", frontO, saw); r.StatusCode != 200 || svc.applied.Round != 2 || svc.applied.Commit != "c" ||
+		svc.applied.Tree != "t" || svc.applied.At.Nanosecond() != 123456789 || svc.applied.Why != "down" || len(svc.applied.Along) != 1 {
+		t.Fatalf("front apply-now: %d %+v", r.StatusCode, svc.applied)
 	}
 	// The share route: the front only.
 	for _, o := range []string{twinO, unitO, ""} {

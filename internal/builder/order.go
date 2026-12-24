@@ -454,7 +454,7 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 	}
 	if f := v.first; f != nil && f.ID != r.ID && !(r.RevertOf != "" && gatingRevert) {
 		push := ""
-		if f.State == store.Applying && holdsMain(*f) {
+		if f.State == store.Applying && stoppable(*f) {
 			push = ". Its push of main hasn't gone through yet: \"Stop the push\" on its card ends the wait"
 		}
 		switch {

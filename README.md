@@ -258,6 +258,10 @@ can't be approved.
 `cuttle serve` looks up `--naut` for its checks once, when it starts: after you point it at another `naut`, a link too,
 restart Cuttle.
 
+`cuttle serve --remote <url>` pushes every approved change to a git server of yours before it goes onto the plant. A revert
+can go the other way round, with **Apply now, push later** on its card. Read
+[docs/Git-server.md](docs/Git-server.md) first: until the push is through, there are two things not to do.
+
 ## 8. Stop it, start it again
 
 ```sh manual
@@ -297,3 +301,4 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 - [Connect your own agent over MCP](docs/MCP-setup.md) (Claude Code, Claude Desktop, Codex)
 - [Cuttle on Ubuntu 24.04](docs/Ubuntu-setup.md)
 - [A runner on another machine](docs/Remote-runner.md)
+- [A revert before the git server has it](docs/Git-server.md)

@@ -120,6 +120,7 @@ func (s *Service) WithRunners(st api.InstanceStatus) api.InstanceStatus {
 	if s.Builder != nil {
 		st.Runners = s.Builder.Runners()
 		s.Builder.startNews(&st)
+		s.Builder.aheadNews(&st)
 	}
 	return st
 }
@@ -577,7 +578,13 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 			s.Logf("service: %s: whether its failed checks can be overridden is unread: %v", r.ID, err)
 		}
 		d.Override = o
+		if d.ApplyNow, err = s.Builder.ApplyOffer(ctx, r); err != nil {
+			s.Logf("service: %s: whether it can go onto the plant now is unread: %v", r.ID, err)
+		} else if d.ApplyNow != nil && d.ApplyNow.Blocked == "" {
+			d.Can = append(d.Can, api.CanApplyNow)
+		}
 	}
+	d.Waiting = s.Builder.resting(r)
 	if r.State == store.Queued {
 		if v, err := s.Builder.waitView(ctx); err != nil {
 			s.Logf("service: %s: why it waits is unread: %v", r.ID, err)
@@ -876,6 +883,35 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
 	}
 	return d, err
+}
+
+// ApplyNow implements api.Service: a person puts an approved revert on the plant before the
+// git server has it. It is a decision like Approve: the front's session and a person,
+// nothing else.
+func (s *Service) ApplyNow(ctx context.Context, c api.Caller, id string, b api.ApplyNowBody) (api.Detail, error) {
+	if err := only(c, onCard...); err != nil {
+		return api.Detail{}, err
+	}
+	if err := person(c); err != nil {
+		return api.Detail{}, err
+	}
+	if !store.ValidID(id) {
+		return api.Detail{}, store.ErrNotFound
+	}
+	// The second wall, as act is for Approve and Reject.
+	if err := only(c, decides...); err != nil {
+		return api.Detail{}, err
+	}
+	r, err := s.Builder.ApplyNow(ctx, id, c.User, ApplySeen(b))
+	if err != nil {
+		return api.Detail{}, err
+	}
+	d, err := s.detail(ctx, c, r)
+	if err != nil {
+		s.Logf("service: %s: on its way to the plant, its diff unread: %v", id, err)
+		return s.bare(r), nil
+	}
+	return d, nil
 }
 
 // Reject implements api.Service: from queued, questions or review. The

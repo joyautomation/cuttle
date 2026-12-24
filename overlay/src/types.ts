@@ -66,11 +66,18 @@ export interface LogicDiagramResponse {
 }
 export interface Diff { screens: FileDiff[]; logic: FileDiff[]; tests: FileDiff[]; config: FileDiff[]; system: FileDiff[] }
 export interface Twin { unit: string; url: string }
+/** what putting an approved revert on the plant before its push takes upon the person: it goes back unchanged, so at stays the
+ * server's text (a Date would drop its last digits). blocked: why nobody can now, and dropped: why the last word on it wasn't
+ * followed; sentences without a full stop. starts: the units that are down and start with everything on main, which is what along
+ * is then; named: what of it another unit lacks */
+export interface ApplyOffer { round: number; commit: string; tree: string; at: string; why?: string; along: string[]; starts?: string[]; named?: string[]; blocked?: string; dropped?: string }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
 	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Cuttle's words */
 	withdrawn?: string;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
 	overrode?: { hash: string; failed: FailedStep[] };
+	/** on the approval of a revert that a person put on the plant before its push; applied_at once the units had their result */
+	apply_now?: { by: string; at: string; why?: string; along?: string[]; starts?: string[]; main?: string; applied_at?: string };
 }
 /** unit is "" for the check of the system */
 export interface FailedStep { unit: string; step: string; errors: number }
@@ -122,7 +129,9 @@ export interface Detail {
 	/** the wait on the remote's CI, and how it ended; absent without a remote */
 	remote?: RemoteGate;
 	/** what the person reading may do now; the server checks again. The card has no other way to know who reads it. */
-	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | string)[];
+	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | string)[];
+	/** on an approved revert whose push isn't through */
+	apply_now?: ApplyOffer;
 	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the
 	 * approval), or, in blocked, why nobody can: a sentence without its full stop */
 	override?: { hash?: string; failed?: FailedStep[]; blocked?: string };
@@ -183,7 +192,11 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	unpushed_revert?: UnpushedRevert;
 	/** units that couldn't run the commit Cuttle started on, until the next apply */
 	start_failed?: StartFailed[];
+	/** the reverts that a person put on the plant, or sends there now, before their push is through; one on main first */
+	ahead?: AheadRevert[];
 }
+/** applied_at and ok: absent until the units had their result */
+export interface AheadRevert { request: string; by: string; at: string; applied_at?: string; ok?: boolean }
 /** along: the other requests the next push takes along. went_back: those after it that ended on the plant, and that it doesn't run since a start. */
 export interface UnpushedRevert {
 	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[];

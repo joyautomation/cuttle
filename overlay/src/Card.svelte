@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
+	import { aheadLines, applyNowOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -39,7 +39,8 @@
 	}
 	// What Cuttle's last start did is not in the request: only an ended one can have it.
 	let inst = $state<InstanceEvent>();
-	const ended = $derived(d?.state === 'applied' || d?.state === 'apply-failed');
+	// So can a revert that is on the plant before its push: it is still applying.
+	const ended = $derived(d?.state === 'applied' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
 	$effect(() => { void id; void tick; if (ended) client.instance().then((i) => (inst = i), () => {}); });
 	const sinceStart = $derived(ended ? startLines(id, inst) : []);
 	let fetched = $state<AgentEvent[]>([]);
@@ -58,7 +59,7 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now;
 	}
 	const watching = $derived(d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
@@ -113,6 +114,10 @@
 	const gate = $derived(d ? canApprove(d) : { ok: false });
 	const override = $derived(d ? overrideOf(d) : undefined);
 	const overrode = $derived(d ? overrodeText(d) : undefined);
+	const ahead = $derived(d ? aheadLines(d) : undefined);
+	const now = $derived(d ? applyNowOf(d) : undefined);
+	let sureNow = $state(''); // the offer that the second step is about
+	const applyNow = () => { const o = d?.apply_now; sureNow = ''; return o && act(() => client.applyNow(d!.id, o)); };
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
@@ -159,6 +164,9 @@
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}
+	{#if ahead}
+		<div class={ahead.red ? 'flag red' : 'meta'} role={ahead.red ? 'status' : undefined} aria-label={ahead.red ? 'Ahead of the git server' : undefined}>{#each ahead.lines as l, i}<p>{#if ahead.red && !i}<b>{l}</b>{:else}{l}{/if}</p>{/each}</div>
+	{/if}
 	{#if endedLine}
 		<section aria-label="How it ended"><p class="notice">{endedLine}</p>{#if d.decision?.reason}<Prose text={d.decision.reason} />{/if}</section>
 	{/if}
@@ -242,6 +250,17 @@
 			{#if stop}<button disabled={busy} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stop.label}</button><small>{stop.what}</small>{/if}
 		</section>
 	{/if}
+	{#if now}
+		<section class="actions" aria-label="Apply now">
+			{#if now.dropped}<p class="flag red">{now.dropped}</p>{/if}
+			{#if now.blocked}<p class="meta">{now.blocked}</p>
+			{:else if sureNow === now.key}
+				<div class="flag red" role="alert"><p><b>Put this revert on the plant before the git server has it?</b></p>{#each now.lines as l}<p>{l}</p>{/each}</div>
+				<button class="reject" disabled={busy} onclick={applyNow}>Apply now</button>
+				<button disabled={busy} onclick={() => (sureNow = '')}>Back</button>
+			{:else}<button disabled={busy} onclick={() => (sureNow = now.key)}>Apply now, push later</button>{/if}
+		</section>
+	{/if}
 	{#if d.can?.includes('pickup')}
 		<section class="actions" aria-label="Pick up">
 			<label for="pick-{d.id}">To take this on yourself, say what you want done. Your runner gets only your words, not {clean(d.by)}'s text or files.</label>
@@ -271,7 +290,7 @@
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(u.action)}: {u.ok ? 'ok' : 'failed'}{u.rolled_back ? ', rolled back to the previous commit' : ''}{u.error ? ` (${clean(u.error)})` : ''}</p>
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
-				{#if !d.apply.ok}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
+				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}

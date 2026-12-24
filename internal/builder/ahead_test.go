@@ -28,9 +28,9 @@ func (e *orderEnv) seen(id string) ApplySeen {
 	if r.Remote != nil {
 		s.Why = r.Remote.Trouble
 	}
-	along, _, err := e.b.goesAlong(e.ctx, r)
+	g, _, err := e.b.goesAlong(e.ctx, r)
 	e.ok(err)
-	s.Along = along
+	s.Along, s.Starts, s.Named = g.along, g.starts, g.named
 	return s
 }
 
@@ -436,9 +436,9 @@ func TestTheCommitSaysThatItWasAppliedFirst(t *testing.T) {
 		e.one()
 		r := e.want(e.rv, store.Applying)
 		c := e.ws.commits[r.Merge]
-		why := "ana (remote down)"
+		why := "ana (at the click: remote down)"
 		if where == "nothing tried" {
-			why = "ana (not pushed yet)"
+			why = "ana (at the click: not pushed yet)"
 		}
 		if got := trailer(c, "Cuttle-Sent-Before-Push"); got != why {
 			t.Errorf("%s: %q", where, got)
@@ -732,7 +732,7 @@ func TestApplyNowWithTheGreenAnswer(t *testing.T) {
 	}
 	e.one()
 	r := e.want(rv, store.Applied)
-	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Sent-Before-Push"); got != "ana (not pushed yet)" {
+	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Sent-Before-Push"); got != "ana (at the click: not pushed yet)" {
 		t.Errorf("%q", got)
 	}
 }
@@ -1158,8 +1158,8 @@ func TestAUnitThatIsNewerThanTheRevertIsNamed(t *testing.T) {
 			continue
 		}
 		e.one()
-		if r := e.want(rv, store.Applying); !r.Ahead() || !slices.Contains(r.Decision.ApplyNow.Along, x) || !slices.Equal(h.got["tank"], []string{"started"}) {
-			t.Errorf("%s isn't named: %+v, got %v", x, r.Decision.ApplyNow, h.got)
+		if r := e.want(rv, store.Applying); !r.Ahead() || !slices.Contains(along, x) || !slices.Equal(r.Decision.ApplyNow.Starts, []string{"tank"}) || !slices.Equal(h.got["tank"], []string{"started"}) {
+			t.Errorf("tank or %s isn't named: %v, %+v, got %v", x, along, r.Decision.ApplyNow, h.got)
 		}
 	}
 }
@@ -1522,5 +1522,9 @@ func TestStartOnTheNewestAhead(t *testing.T) {
 	}
 	if _, err := StartOn([]store.Request{r("a", 0, false)}, func() ([]Merge, error) { return nil, errDown }); err == nil {
 		t.Error("main unread, and it guesses")
+	}
+	// Main was moved back: no page says which commit it needs, so the error does.
+	if _, err := StartOn([]store.Request{r("z", 0, false), r("y", 0, false)}, main); err == nil || !strings.Contains(err.Error(), "(y, commit m-y; z, commit m-z)") {
+		t.Errorf("main doesn't hold them: %v", err)
 	}
 }

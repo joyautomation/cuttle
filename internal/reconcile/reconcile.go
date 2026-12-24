@@ -60,6 +60,7 @@ type Reconciler struct {
 	mu     sync.Mutex // one apply at a time
 	lastMu sync.Mutex // guards last, so /instance never waits on an apply
 	last   map[string]contract.UnitApply
+	ran    map[string]string // the commit that each unit ran last
 }
 
 var _ contract.Applier = (*Reconciler)(nil)
@@ -144,7 +145,7 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 			res.OK = false
 		}
 		res.Units = append(res.Units, ua)
-		r.remember(ua)
+		r.remember(ua, req.Back[u])
 	}
 	return res, nil
 }
@@ -165,13 +166,32 @@ func (r *Reconciler) Runs(commit string) (map[string]string, error) {
 	return runs, nil
 }
 
-func (r *Reconciler) remember(ua contract.UnitApply) {
+// remember keeps ua. back is what the unit ran before Cuttle's start, for one that didn't
+// start.
+func (r *Reconciler) remember(ua contract.UnitApply, back string) {
 	r.lastMu.Lock()
 	defer r.lastMu.Unlock()
 	if r.last == nil {
 		r.last = map[string]contract.UnitApply{}
 	}
 	r.last[ua.Unit] = ua
+	if ua.Commit == "" {
+		ua.Commit = back
+	}
+	if ua.Commit != "" {
+		if r.ran == nil {
+			r.ran = map[string]string{}
+		}
+		r.ran[ua.Unit] = ua.Commit
+	}
+}
+
+// Ran is the commit that a unit ran last, also when it doesn't run now: "" when it never ran
+// since Cuttle's start and the start didn't know either.
+func (r *Reconciler) Ran(unit string) string {
+	r.lastMu.Lock()
+	defer r.lastMu.Unlock()
+	return r.ran[unit]
 }
 
 // Units lists the units with a last apply outcome, sorted.

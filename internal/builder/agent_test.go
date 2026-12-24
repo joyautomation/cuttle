@@ -99,6 +99,10 @@ func TestEachWallOfADecisionHoldsAlone(t *testing.T) {
 			_, err := s.Approve(e.ctx, c, res.ID, api.ApproveBody{Round: 1, Commit: "c", Tree: "t"})
 			return err
 		},
+		"ApplyNow": func(c api.Caller) error {
+			_, err := s.ApplyNow(e.ctx, c, res.ID, api.ApplyNowBody{Round: 1, Commit: "c", Tree: "t"})
+			return err
+		},
 		"Reject": func(c api.Caller) error {
 			_, err := s.Reject(e.ctx, c, res.ID, api.RejectBody{Reason: "no"})
 			return err
