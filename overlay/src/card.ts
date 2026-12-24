@@ -206,7 +206,7 @@ export function applyNowOf(d: Detail): { key: string; lines: string[]; dropped?:
 		lines: [
 			whyWaits(d, o.why),
 			...(n ? [`${n === 1 ? '1 check' : `${n} checks`} failed on this revert, and the screens were not looked at.`] : []),
-			...(others.length ? [`${others.map(clean).join(', ')} ${others.length === 1 ? 'goes' : 'go'} along: not every unit runs ${others.length === 1 ? 'it' : 'them'} now, and all of their units get ${others.length === 1 ? 'it' : 'them'} with this revert.`] : []),
+			...(others.length ? [`${others.map(clean).join(', ')} ${others.length === 1 ? 'goes' : 'go'} along: not every unit runs ${others.length === 1 ? 'it' : 'them'} now, and all of ${others.length === 1 ? 'its' : 'their'} units get ${others.length === 1 ? 'it' : 'them'} with this revert.`] : []),
 			...(o.along.length > others.length ? [`${clean(d.revert_of ?? '')}, which this undoes, doesn't run on every unit now. It doesn't come back.`] : []),
 			'Until the git server has this revert, Cuttle changes nothing else on the plant.',
 		],

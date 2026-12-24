@@ -249,3 +249,52 @@ func TestARevertThatRestsSaysSo(t *testing.T) {
 		t.Errorf("waiting for the remote only: %+v", w)
 	}
 }
+
+// A click that Cuttle didn't follow is on the card with its reason, until the next one.
+func TestADroppedClickIsSaid(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	s := e.service()
+	undone := e.get(e.rv).RevertOf
+	offer := func() *api.ApplyOffer {
+		t.Helper()
+		d, err := s.Get(e.ctx, front, e.rv)
+		e.ok(err)
+		return d.ApplyNow
+	}
+	e.ok(e.click(e.rv))
+	ran := e.p.runs
+	e.behind(undone)
+	e.one()
+	o := offer()
+	if o == nil || o.Dropped != undone+" would have gone along, and that wasn't in the warning" || !slices.Equal(o.Along, []string{undone}) {
+		t.Fatalf("offer %+v", o)
+	}
+	was := e.get(e.rv)
+	tree := was.Latest().Tree
+	set := func(tree string) {
+		_, err := e.st.Update(e.rv, func(x *store.Request) error { x.Latest().Tree = tree; return nil })
+		e.ok(err)
+	}
+	set("other")
+	if b := offer(); b.Blocked == "" || b.Dropped != o.Dropped {
+		t.Errorf("blocked: %+v", b)
+	}
+	set(tree)
+	_, err := s.ApplyNow(e.ctx, front, e.rv, overTheWire(t, o))
+	e.ok(err)
+	e.p.runs = ran
+	if e.b.dropped[e.rv] != "" {
+		t.Errorf("it still says %q", e.b.dropped[e.rv])
+	}
+}
+
+// The units' result alone, with nothing new from the git server, is news for the card.
+func TestTheUnitsResultIsNews(t *testing.T) {
+	now := time.Now()
+	r := store.Request{State: store.Applying, Remote: &store.RemoteGate{}, Decision: &store.Decision{ApplyNow: &store.ApplyNow{}}}
+	was := remoteStep(r)
+	r.Decision = &store.Decision{ApplyNow: &store.ApplyNow{AppliedAt: &now}}
+	if remoteStep(r) == was {
+		t.Error("the card isn't told")
+	}
+}
