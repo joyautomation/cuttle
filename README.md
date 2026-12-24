@@ -244,6 +244,8 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
    program does` (fleet.st is the SCADA unit's program), and press **Send request**.
 4. Go back to the front page and open the request. The agent works, then Cuttle checks the change and starts a twin;
    after a few minutes the card says **review** (if it stays on "gating" or "working" for more than ten, look at `~/cuttle-demo/runner.log` and `serve.log`), with the change, the checks and a link to the twin.
+   The twin runs with `naut run --sim-only`, a second barrier under the sandbox: no device is connected and nothing real is
+   reached. The card says where that makes it differ from the plant.
 5. Read the change. Press **Approve**. The card says **approved**, **applying**, then **applied**, and the unit restarts on the
    new program.
 

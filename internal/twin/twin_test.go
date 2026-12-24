@@ -28,6 +28,7 @@ type fakeRunner struct {
 	handler http.HandlerFunc
 	output  string // what it prints as it starts
 	exit    bool   // it ends without answering
+	late    string // what it prints a moment after it starts to answer
 }
 
 // plainSim answers as a naut in sim-only with nothing left out.
@@ -42,8 +43,8 @@ func plainSim(w http.ResponseWriter, r *http.Request) {
 }
 
 type fakeHandle struct {
-	r    *fakeRunner
-	srv  *http.Server
+	r      *fakeRunner
+	srv    *http.Server
 	done   chan struct{}
 	exited bool
 }
@@ -64,6 +65,9 @@ func (r *fakeRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, e
 	handler := r.handler
 	if handler == nil {
 		handler = plainSim
+	}
+	if r.late != "" {
+		time.AfterFunc(300*time.Millisecond, func() { io.WriteString(s.Stdout, r.late) })
 	}
 	for _, f := range s.Forwards {
 		ln, err := net.Listen("unix", f.Socket)

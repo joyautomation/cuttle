@@ -95,7 +95,7 @@ func TestNotes(t *testing.T) {
 			[]string{"naut's second barrier against the network is not on: no seccomp here"}},
 		"no backstop named": {state(`{"simOnly":{}}`), "", []string{noBarrier}},
 		"no block":          {state(`{"tags":{}}`), "", []string{noBarrier}},
-		"block not first": {state(`{"tags":{"a":1},"simOnly":{"kernelBackstop":"on"}}`), "", nil},
+		"block not first":   {state(`{"tags":{"a":1},"simOnly":{"kernelBackstop":"on"}}`), "", nil},
 		"replaced": {state(`{"simOnly":{"kernelBackstop":"on","replaced":[
 			{"key":"server.addr","action":"off"},{"key":"tasks[0].priority","action":"off"},{"key":"retain","action":"state-dir"},
 			{"key":"driver","action":"off"},{"key":"drivers","action":"offline","name":"io"},{"key":"channels","action":"offline","name":"peer"},
@@ -138,6 +138,35 @@ func TestNotes(t *testing.T) {
 				t.Fatalf("got  %q\nwant %q", links[0].Notes, c.want)
 			}
 		})
+	}
+}
+
+// naut prints its banner a moment after its first answer: the start waits for
+// it, and no longer than that.
+func TestLateBanner(t *testing.T) {
+	from := time.Now()
+	_, links, err := startOne(t, &fakeRunner{handler: signIn,
+		late: "nautilus · \"u\" — sim-only: drivers not connected, nothing real is reached — Ctrl+C to stop\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(from); links[0].Notes != nil || d > 1500*time.Millisecond {
+		t.Fatalf("%v %q", d, links[0].Notes)
+	}
+}
+
+// A unit's name is the change's to choose: one that puts the banner's last words
+// where the line is cut must not hide that the backstop is off.
+func TestCutBannerIsNotOn(t *testing.T) {
+	head := "nautilus · \" sim-only: "
+	pad := strings.Repeat("u", maxLine-len(head)-len("Ctrl+C to stop"))
+	_, links, err := startOne(t, &fakeRunner{handler: signIn,
+		output: head + pad + "Ctrl+C to stop\" — kernel backstop: off, x — Ctrl+C to stop\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(links[0].Notes, []string{noBarrier}) {
+		t.Fatalf("%q", links[0].Notes)
 	}
 }
 
