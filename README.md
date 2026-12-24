@@ -22,7 +22,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf cuttle_${v}_linux_$a.tar.gz && ./cuttle version
 ```
 
-`sha256sum` must print `OK` for the archive. That shows the download is whole. To check also that GitHub's workflow built it from this repository, with the [GitHub CLI](https://cli.github.com): `gh attestation verify cuttle_${v}_linux_$a.tar.gz --repo joyautomation/cuttle`.
+`sha256sum` must print `OK` for the archive. That shows the download is whole. To check also that GitHub's workflow built it from this repository, with the [GitHub CLI](https://cli.github.com): `gh attestation verify cuttle_${v}_linux_$a.tar.gz --repo joyautomation/cuttle`. The archive's `THIRD_PARTY_LICENSES` has the license texts of the other people's code inside the programs.
 
 The walk below has been run on x86-64 only, and its downloads are for it; on arm64 it is CI that runs the sandbox's tests. Cuttle still needs the other programs of step 1 (git, bubblewrap, naut and, for the runner, Claude Code), and step 3.
 

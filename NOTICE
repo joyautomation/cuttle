@@ -5,4 +5,5 @@ This product includes software developed at Joy Automation
 (https://github.com/joyautomation).
 
 The overlay's icons are from Heroicons, MIT licensed; see
-overlay/src/HEROICONS-LICENSE.
+overlay/src/HEROICONS-LICENSE in the source, or THIRD_PARTY_LICENSES in a
+release.

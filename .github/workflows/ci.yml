@@ -38,6 +38,8 @@ jobs:
       - run: bash .github/go-line-watch-test.sh
       # The release's publishing script, with a stand-in for gh.
       - run: bash .github/release-test.sh
+      # What collects the release's license texts.
+      - run: node --test .github/release-licenses-test.mjs
       - run: git --version
       # The sandbox tests run under real bubblewrap and fail, not
       # skip, in CI. Ubuntu 24.04 blocks unprivileged user namespaces
