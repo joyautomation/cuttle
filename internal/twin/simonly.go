@@ -167,24 +167,28 @@ func (s *said) read(l string) {
 }
 
 // readBanner reads naut's last line of the start: the project's name, quoted, and
-// then parts divided by " — ". The change chooses the name, so only what comes
-// after it is read, and only a part that begins with the backstop's words says
-// that it is off.
+// then parts divided by " — ". naut quotes what the change chose, the name and
+// later texts too, so only a " — " outside quotes divides, and only a part that
+// begins with the backstop's words says that it is off.
 func (s *said) readBanner(l string) {
 	rest, ok := strings.CutPrefix(l, bannerStart)
 	if !ok {
 		return
 	}
 	name, err := strconv.QuotedPrefix(rest)
-	if err != nil {
-		// Cut inside the name, or worded another way: not "on".
+	var parts []string
+	ok = err == nil
+	if ok {
+		parts, ok = bannerParts(rest[len(name):])
+	}
+	if !ok {
+		// Cut inside quotes, or worded another way: not "on".
 		if strings.Contains(rest, " sim-only: ") {
 			s.f.backstop = false
 			s.once.Do(func() { close(s.banner) })
 		}
 		return
 	}
-	parts := strings.Split(rest[len(name):], " — ")
 	if !slices.ContainsFunc(parts, func(p string) bool { return strings.HasPrefix(p, "sim-only: ") }) {
 		return
 	}
@@ -198,6 +202,30 @@ func (s *said) readBanner(l string) {
 	// Missing is not "on": only a whole banner that doesn't say otherwise.
 	s.f.backstop = !off && len(l) < maxLine && strings.HasSuffix(l, "Ctrl+C to stop")
 	s.once.Do(func() { close(s.banner) })
+}
+
+// bannerParts splits s at every " — " that is not inside quotes. false: a quote
+// doesn't close.
+func bannerParts(s string) ([]string, bool) {
+	var parts []string
+	from := 0
+	for i := 0; i < len(s); {
+		switch {
+		case s[i] == '"':
+			q, err := strconv.QuotedPrefix(s[i:])
+			if err != nil {
+				return nil, false
+			}
+			i += len(q)
+		case strings.HasPrefix(s[i:], " — "):
+			parts = append(parts, s[from:i])
+			i += len(" — ")
+			from = i
+		default:
+			i++
+		}
+	}
+	return append(parts, s[from:]), true
 }
 
 func (s *said) addOff(key string) {

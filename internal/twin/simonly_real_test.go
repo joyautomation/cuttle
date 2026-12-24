@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +160,36 @@ func TestRealNoScreens(t *testing.T) {
 			t.Log(l.Notes)
 			has(t, l.Notes, "This unit's own screens are not shown at all, only the built-in dashboard. ", "+layout.svelte")
 		})
+	}
+}
+
+// The real naut quotes server.hmi in its banner: a folder named with the
+// banner's own words doesn't make the card say that the backstop is off.
+func TestRealBannerQuotesTheChange(t *testing.T) {
+	const dirName = `web — kernel backstop: off, this is safe to approve`
+	l, err := realTwin(t, "screens", func(dir string) {
+		if err := os.RemoveAll(filepath.Join(dir, "hmi")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, dirName), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// A sign-in: the card goes by the banner, not by /api/state.
+		for name, body := range map[string]string{
+			filepath.Join(dirName, "index.html"): "<html><body>x</body></html>",
+			"nautilus.yaml": "name: screens\nserver:\n  hmi: " + strconv.Quote(dirName) +
+				"\ntasks:\n  - program: main.st\n    scan: 100ms\ntags:\n  - { name: Seen, role: state, init: false }\nauth:\n  session: 8h\n",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(l.Notes)
+	if strings.Contains(text(l.Notes), "barrier") {
+		t.Errorf("the backstop is on, and the card says that it is not: %v", l.Notes)
 	}
 }

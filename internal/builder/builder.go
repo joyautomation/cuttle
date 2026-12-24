@@ -156,6 +156,19 @@ type dueTwin struct{ spec contract.TwinSpec }
 
 const noTwin = "No twin was started for any unit of this request"
 
+// unitNames stands before Cuttle's words on the card. A unit's folder is the
+// change's, so one that is no unit's name is not repeated there.
+func unitNames(units []string) string {
+	names := make([]string, len(units))
+	for i, u := range units {
+		names[i] = "a unit"
+		if contract.ValidUnit(u) {
+			names[i] = u
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // startTwin starts the twin of the request that is saved as was. Like a gate
 // run, the start is cut short when the request has moved on, or a revert goes
 // first: it can take naut minutes, and the loop does one thing at a time. One cut
@@ -194,7 +207,7 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 			return
 		}
 		b.Logf("builder: %s: twin: %v", id, err)
-		link := contract.TwinLink{Unit: strings.Join(spec.Units, ", "),
+		link := contract.TwinLink{Unit: unitNames(spec.Units),
 			Notes: []contract.TwinNote{{Text: noTwin + ": the log of cuttle serve says why."}}}
 		var no *contract.TwinRefused
 		if errors.As(err, &no) {
@@ -220,8 +233,8 @@ func (b *Builder) putOffTwin(spec contract.TwinSpec, stop *gateStopped) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.twinDue[spec.RequestID] = dueTwin{spec}
-	b.twinOf[spec.RequestID] = []contract.TwinLink{{Unit: strings.Join(spec.Units, ", "),
-		Notes: []contract.TwinNote{{Text: "No twin yet for this request: it starts after the revert " + stop.revert.ID + ", which goes first."}}}}
+	b.twinOf[spec.RequestID] = []contract.TwinLink{{Unit: unitNames(spec.Units),
+		Notes: []contract.TwinNote{{Text: "No twin yet for this request: it starts once no revert goes first."}}}}
 }
 
 // startDue starts one twin that a revert held up, once none goes first, for a
@@ -500,7 +513,9 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 	live := b.live(all)
 	r, heldBack := b.pick(live)
 	b.noteOrder(all, heldBack)
-	if b.startDue(ctx, live) {
+	// A due twin waits for a request on its way to the plant: a start can take
+	// minutes.
+	if (r == nil || r.State != store.Approved && r.State != store.Applying) && b.startDue(ctx, live) {
 		return true, ctx.Err()
 	}
 	if r == nil {

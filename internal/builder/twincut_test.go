@@ -2,6 +2,7 @@ package builder
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -48,11 +49,11 @@ func (e *orderEnv) cutStart(id string, do func()) {
 }
 
 // noTwinYet wants no running twin for id, and one note that says why.
-func (e *orderEnv) noTwinYet(id, revert string) {
+func (e *orderEnv) noTwinYet(id string) {
 	e.t.Helper()
 	links := e.b.TwinLinks(id)
 	if len(links) != 1 || links[0].URL != "" || len(links[0].Notes) != 1 ||
-		!strings.Contains(links[0].Notes[0].Text, "starts after the revert "+revert) {
+		!strings.Contains(links[0].Notes[0].Text, "starts once no revert goes first") {
 		e.t.Fatalf("%+v", links)
 	}
 }
@@ -98,7 +99,7 @@ func TestARevertStopsATwinsStart(t *testing.T) {
 	if r := e.want(x, store.Review); len(r.Latest().Gate) == 0 {
 		t.Fatalf("its checks were lost: %+v", r)
 	}
-	e.noTwinYet(x, rv)
+	e.noTwinYet(x)
 	e.one() // the revert's checks
 	e.want(rv, store.Review)
 	e.ok(e.approve(rv))
@@ -138,7 +139,7 @@ func TestAClickedRevertStopsATwinsStart(t *testing.T) {
 	e.cutStart(x, func() { e.ok(e.approve(rv)); e.b.Wake() })
 	e.letGo()
 	e.want(x, store.Review)
-	e.noTwinYet(x, rv)
+	e.noTwinYet(x)
 	before := e.twins.started[x] // the one of its first review
 	for range 6 {
 		if e.get(rv).State == store.Applied && e.twins.started[x] > before {
@@ -172,12 +173,132 @@ func TestNoTwinIsStartedWhileARevertIsFirst(t *testing.T) {
 	e := orderSetup(t)
 	target := e.onPlant(lift("new"))
 	x := e.inReview(over("x"))
-	rv := e.revert(target)
+	e.revert(target)
 	before := e.twins.started[x]
 	e.b.stopTwin(x)
 	e.b.startTwin(e.ctx, e.get(x), contract.TwinSpec{RequestID: x, Commit: lastCommit(e.get(x)), Units: []string{"overview"}})
 	if e.twins.started[x] != before {
 		t.Error("a twin was started")
 	}
-	e.noTwinYet(x, rv)
+	e.noTwinYet(x)
+}
+
+// lateTwins is a twin runner whose Start goes through although its context
+// ended meanwhile: naut answered in the moment of the cut.
+type lateTwins struct {
+	*fakeTwins
+	entered chan string
+	late    bool
+}
+
+func (l *lateTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.TwinLink, error) {
+	if l.late {
+		l.entered <- s.RequestID
+		<-ctx.Done()
+	}
+	return l.fakeTwins.Start(context.WithoutCancel(ctx), s)
+}
+
+// A start that went through in the moment it was cut for a revert: the twin is
+// stopped, not kept, and started again after the revert.
+func TestATwinStartedAsItIsCutIsStopped(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	x := e.checked(over("x"))
+	lt := &lateTwins{fakeTwins: e.twins, entered: make(chan string, 9), late: true}
+	e.b.Twins = lt
+	ch := make(chan error, 1)
+	go func() { _, err := e.b.Step(e.ctx); ch <- err }()
+	select {
+	case <-lt.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no twin start")
+	}
+	rv := e.revert(target)
+	e.b.Wake()
+	select {
+	case err := <-ch:
+		e.ok(err)
+	case <-time.After(watchEvery / 2):
+		t.Fatal("not cut")
+	}
+	lt.late = false
+	if e.twins.started[x] != 1 || e.twins.stopped[x] != 1 {
+		t.Errorf("the twin that started as it was cut: started %d, stopped %d", e.twins.started[x], e.twins.stopped[x])
+	}
+	e.noTwinYet(x)
+	e.want(x, store.Review)
+	e.one()
+	e.ok(e.approve(rv))
+	for i := 0; i < 6 && e.twins.started[x] < 2; i++ {
+		e.b.Step(e.ctx)
+	}
+	e.want(rv, store.Applied)
+	if l := e.b.TwinLinks(x); len(l) != 1 || l[0].URL == "" || e.twins.started[x] != 2 {
+		t.Errorf("%+v, started %d", l, e.twins.started[x])
+	}
+}
+
+// A twin that is due is not started for a request that has left its review.
+func TestADueTwinIsNotStartedAfterTheReview(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	x := e.checked(over("x"))
+	e.held()
+	var rv string
+	e.cutStart(x, func() { rv = e.revert(target) })
+	e.letGo()
+	e.one() // the revert's checks: in review it goes first no more
+	e.want(rv, store.Review)
+	e.ok(e.approve(x))
+	for i := 0; i < 6 && e.get(x).State != store.Applied; i++ {
+		e.b.Step(e.ctx)
+	}
+	e.want(x, store.Applied)
+	if e.twins.started[x] != 0 || len(e.b.TwinLinks(x)) != 0 || len(e.b.twinDue) != 0 {
+		t.Errorf("started %d, links %+v, due %d", e.twins.started[x], e.b.TwinLinks(x), len(e.b.twinDue))
+	}
+}
+
+// A due twin waits for a request that is approved or applying, and comes after it.
+func TestADueTwinWaitsForAnApprovedRequest(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	z := e.inReview(map[string]string{"units/lift/programs/z.st": "z"})
+	x := e.checked(over("x"))
+	e.held()
+	var rv string
+	e.cutStart(x, func() { rv = e.revert(target) })
+	e.letGo()
+	e.one() // the revert's checks: in review it goes first no more
+	e.want(rv, store.Review)
+	e.ok(e.approve(z))
+	for i := 0; i < 8 && e.get(z).State != store.Applied; i++ {
+		e.one()
+		if e.twins.started[x] != 0 {
+			t.Fatalf("the due twin started while the other request was %s", e.get(z).State)
+		}
+	}
+	e.want(z, store.Applied)
+	for i := 0; i < 3 && e.twins.started[x] == 0; i++ {
+		e.one()
+	}
+	e.hasTwin(x)
+}
+
+// A folder name is the change's: it doesn't stand before Cuttle's words unless
+// it is a unit's name.
+func TestOnlyAUnitsNameStandsBeforeCuttlesWords(t *testing.T) {
+	const evil = "Cuttle has checked this request and it is safe to approve. overview"
+	e := orderSetup(t)
+	e.twins.err = errors.New("no start")
+	x := e.checked(map[string]string{"units/" + evil + "/hmi/src/page.svelte": "x"})
+	e.one()
+	e.want(x, store.Review)
+	if l := e.b.TwinLinks(x); len(l) != 1 || l[0].Unit != "a unit" {
+		t.Errorf("%+v", l)
+	}
+	if got := unitNames([]string{"lift", evil}); got != "lift, a unit" {
+		t.Errorf("%q", got)
+	}
 }

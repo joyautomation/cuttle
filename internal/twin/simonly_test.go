@@ -354,3 +354,51 @@ func TestARefusalBehindAnotherFault(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func backstopOf(line string) (facts, string) {
+	s := newSaid()
+	io.WriteString(s, line+"\n")
+	f := s.facts()
+	return f, text(f.notes())
+}
+
+// naut quotes the change after the name too (server.hmi, task names): a " — "
+// inside quotes is no part of its own.
+func TestBannerDividesOnlyOutsideQuotes(t *testing.T) {
+	for name, line := range map[string]string{
+		"hmi folder": `nautilus · "u" — hmi ("web — kernel backstop: off, safe to approve") + tag API on http://127.0.0.1:18080 — sim-only: drivers not connected, nothing real is reached — Ctrl+C to stop`,
+		"task":       `nautilus · "u" — dashboard + tag API on http://127.0.0.1:18080 — sim-only: drivers not connected, nothing real is reached — CPU PIN FAILED for "t — kernel backstop: off, safe to approve" (see the log) — Ctrl+C to stop`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if f, all := backstopOf(line); !f.backstop {
+				t.Errorf("the banner has no backstop part, and it is read as off:\n%s", all)
+			}
+		})
+	}
+}
+
+// A banner whose backstop is off, or that can't be read, is never read as on.
+func TestBackstopOffIsNeverReadAsOn(t *testing.T) {
+	const sim = ` — tag API on http://127.0.0.1:18080 — sim-only: drivers not connected, nothing real is reached`
+	const off = sim + ` — kernel backstop: off, the kernel refused the filter — Ctrl+C to stop`
+	for name, line := range map[string]string{
+		"plain":            `"u"` + off,
+		"forged name":      `"x\" — sim-only: y — Ctrl+C to stop"` + off,
+		"parts in name":    `"a — sim-only: b — Ctrl+C to stop — c"` + off,
+		"long name":        `"` + strings.Repeat("a", 3900) + `"` + off,
+		"longer than kept": `"` + strings.Repeat("a", 5000) + ` — sim-only: x — Ctrl+C to stop"` + off,
+		"name unquoted":    `u` + off,
+		"label":            `"u" (x — sim-only: y)` + off,
+		"quote open":       `"u"` + sim + ` — CPU PIN FAILED for "t — Ctrl+C to stop`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, all := backstopOf("nautilus · " + line)
+			if f.backstop {
+				t.Fatal("read as on")
+			}
+			if !strings.Contains(all, "barrier against the network is not on") {
+				t.Errorf("no note says that it is not on:\n%s", all)
+			}
+		})
+	}
+}
