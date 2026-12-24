@@ -86,6 +86,9 @@ type facts struct {
 	offMore     int      // and how many more
 	retainWhy   string   // why the project's retained values were not used
 	dropped     int
+	tokens      []string // names of service tokens that are off, maxOff of them
+	tokensMore  int      // and how many more
+	signIn      bool     // a request without a sign-in gets 401
 }
 
 // said reads naut's output as it comes. It keeps what the card may need and
@@ -188,10 +191,30 @@ func (s *said) read(l string) {
 	case strings.HasPrefix(l, "sim-only: the project's retained values are not used: "):
 		why := strings.TrimPrefix(l, "sim-only: the project's retained values are not used: ")
 		s.f.retainWhy = clip(why)
+	case strings.HasPrefix(l, tokenOff):
+		s.f.addToken(l)
 	case strings.HasPrefix(l, "sim-only: ") && strings.HasSuffix(l, " has no effect"):
 		s.addOff(strings.TrimSuffix(strings.TrimPrefix(l, "sim-only: "), " has no effect"))
 	default:
 		s.readBanner(l)
+	}
+}
+
+// tokenOff starts naut's line for a service token whose secret it was not
+// given: "<tokenOff><name> has no effect: NAUTILUS_TOKEN_<NAME> is not set".
+const tokenOff = "sim-only: auth.service-tokens."
+
+// addToken keeps the token's name from l, and nothing else of the line.
+func (f *facts) addToken(l string) {
+	name, _, ok := strings.Cut(strings.TrimPrefix(l, tokenOff), " has no effect: NAUTILUS_TOKEN_")
+	// naut allows letters, digits and '_' in a name.
+	other := func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }
+	switch {
+	case !ok || name == "" || strings.ContainsFunc(name, other) || slices.Contains(f.tokens, clip(name)):
+	case len(f.tokens) < maxOff:
+		f.tokens = append(f.tokens, clip(name))
+	default:
+		f.tokensMore++
 	}
 }
 
@@ -307,7 +330,7 @@ func (s *said) facts() facts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.f
-	f.pages, f.off = slices.Clone(f.pages), slices.Clone(f.off)
+	f.pages, f.off, f.tokens = slices.Clone(f.pages), slices.Clone(f.off), slices.Clone(f.tokens)
 	return f
 }
 
@@ -382,20 +405,29 @@ func (m *Manager) started(ctx context.Context, sock string, out *said, exited <-
 			if resp.StatusCode == http.StatusOK {
 				st = readSimState(resp.Body)
 			}
-			if st != nil {
-				return st.facts(), nil
-			}
-			// No block to read (a sign-in is needed): what naut printed. Its
-			// banner comes a moment after the first answer.
+			// The banner comes a moment after the first answer, and all that
+			// naut printed of the start is before it: without a block to read
+			// (a sign-in is needed) that is all there is, and a token that is
+			// off is in no block.
 			select {
 			case <-out.banner:
 			case <-exited:
-				return ended()
+				if st == nil {
+					return ended()
+				}
+				// It answered: watchEnd tells the end.
 			case <-time.After(cmp.Or(m.bannerWait, 5*time.Second)):
 			case <-ctx.Done():
 				return over()
 			}
-			return out.facts(), nil
+			said := out.facts()
+			if st != nil {
+				f = st.facts()
+				f.tokens, f.tokensMore = said.tokens, said.tokensMore
+				return f, nil
+			}
+			said.signIn = resp.StatusCode == http.StatusUnauthorized
+			return said, nil
 		}
 		select {
 		case <-exited:
@@ -506,6 +538,13 @@ func (f facts) notes() []contract.TwinNote {
 			names = append(names, cmp.Or(offNames[k], clip(k)))
 		}
 		note("Switched off here"+more(len(names)+f.offMore-maxList)+".", some(names, ", "))
+	}
+	if len(f.tokens) > 0 {
+		text := "The unit's service tokens are off in this twin" + more(len(f.tokens)+f.tokensMore-maxList) + ": none can be used to sign in."
+		if f.signIn {
+			text += " Requests without a sign-in get 401."
+		}
+		note(text, some(f.tokens, ", "))
 	}
 	if f.retainWhy != "" && !slices.ContainsFunc(noRetained, func(p string) bool { return strings.HasPrefix(f.retainWhy, p) }) {
 		note("The committed retained values are not used.", clip(f.retainWhy))
