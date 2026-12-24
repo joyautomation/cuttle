@@ -43,7 +43,50 @@ type UnitApply struct {
 	Commit     string    `json:"commit"`      // the commit the unit runs now
 	RolledBack bool      `json:"rolled_back"` // the unit went back to its previous commit
 	At         time.Time `json:"at"`
+	// Untouched, with RolledBack: the unit was never stopped, so it still runs Commit.
+	Untouched bool `json:"untouched,omitempty"`
+	// NoCopy: the unit was started and no copy of its saved values could be made before.
+	NoCopy bool `json:"no_copy,omitempty"`
+	// Undone is what the roll-back changed of what the unit had saved.
+	Undone *Undone `json:"undone,omitempty"`
 }
+
+// Undone is where a unit's saved state differs between the copy from before a version that
+// failed and what that version left. It names things and never gives a value, and it names no
+// person: it goes wherever an apply result goes.
+type Undone struct {
+	// Back: the unit runs on the copy again. Else it runs on what the failed version left,
+	// and nothing was put back.
+	Back  bool         `json:"back"`
+	At    time.Time    `json:"at"` // of the copy
+	Lines []UndoneLine `json:"lines"`
+}
+
+// UndoneLine is one kind of difference. More counts those that Names leaves out.
+type UndoneLine struct {
+	Kind  string   `json:"kind"`
+	Names []string `json:"names,omitempty"`
+	More  int      `json:"more,omitempty"`
+}
+
+// Kinds of UndoneLine, in the order in which they are listed: first what people did.
+const (
+	UndoneSubstituteEnded   = "substitute-ended"   // active in the copy, ended since
+	UndoneSubstituteStarted = "substitute-started" // the other way round
+	UndoneUnshelved         = "unshelved"          // an alarm, shelved in the copy only
+	UndoneShelved           = "shelved"
+	UndoneInService         = "in-service" // an alarm, out of service in the copy only
+	UndoneOutOfService      = "out-of-service"
+	UndoneAcked             = "acked"         // an alarm, acknowledged since
+	UndonePhoneRemoved      = "phone-removed" // counted only: its row names a person
+	UndonePhoneAdded        = "phone-added"
+	UndoneTyped             = "typed"   // a setpoint that a person wrote since
+	UndoneIO                = "io"      // the I/O configuration set on the running unit
+	UndoneProgram           = "program" // a task's program edited on the running unit
+	UndoneEither            = "either"  // changed by a person or by the program: nothing says which
+	UndoneRest              = "rest"
+	UndoneUnknown           = "unknown" // the two can't be compared
+)
 
 // ApplyResult is the outcome of an apply. OK is true only if every unit is
 // healthy on Commit. If not, the request is apply-failed and main keeps the

@@ -4,7 +4,8 @@
 	import { FRONT, loginUrl, makeClient } from './api';
 	import Card from './Card.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
-	import { aheadNotice, safeHref } from './card';
+	import { aheadNotice, safeHref, NO_COPY } from './card';
+	import { clean } from './safe';
 	import { rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
 	import type { AgentEvent, AheadRevert, Summary, UnitStatus } from './types';
@@ -17,6 +18,7 @@
 	let down = $state(false);
 	let stub = $state(false);
 	let units = $state<UnitStatus[]>([]);
+	let uncopied = $state<string[]>([]); // units that run although no copy of their saved values could be made
 	// Unsent text per request id: the card is unmounted on Back, the draft is not.
 	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
 	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
@@ -26,7 +28,7 @@
 	let asks = 0;
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
-		client.instance().then((i) => { if (mine === asks) { stub = !!i.stub; ahead = i.ahead ?? []; units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, () => {});
+		client.instance().then((i) => { if (mine === asks) { stub = !!i.stub; ahead = i.ahead ?? []; uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, () => {});
 	}
 	onMount(instance);
 	let live = $state<Record<string, AgentEvent[]>>({});
@@ -46,6 +48,7 @@
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
 		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
+		{#each uncopied as u (u)}<p class="ahead" role="status">{u}: {NO_COPY}</p>{/each}
 		{#if units.length}
 			<div class="screens" aria-label="Plant screens"><b>Plant screens</b>
 				{#each units as u (u.unit)}<a href={safeHref(u.url)}>{u.unit}{u.healthy ? '' : ' (not running)'}</a>{/each}

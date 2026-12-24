@@ -46,10 +46,12 @@ type NautHost struct {
 	Grace time.Duration
 
 	mu      sync.Mutex
-	units   map[string]string // unit -> commit it runs
-	roots   map[string]string // unit -> the unit dir inside its export
-	exports map[string]string // unit -> the export dir this host made for the run
-	warned  map[string]string // unit -> the last reason logged for not starting it
+	units   map[string]string      // unit -> commit it runs
+	roots   map[string]string      // unit -> the unit dir inside its export
+	exports map[string]string      // unit -> the export dir this host made for the run
+	warned  map[string]string      // unit -> the last reason logged for not starting it
+	saved   map[string]*sync.Mutex // unit -> the lock on its saved file and the copies (saved.go)
+	trials  map[string]bool        // unit -> its trial copy is of the run that just ended
 }
 
 var _ reconcile.Host = (*NautHost)(nil)
@@ -221,7 +223,11 @@ func (h *NautHost) clearRun(ctx context.Context, unit string) error {
 		return errors.New("the unit is NOT started: a controller that this cuttle didn't start was running for it a moment ago, but none was there long enough to be named. It may have just ended, or something may be starting it again and again.\nWhat to do: restart cuttle serve. If this comes back, look for what starts the controller (an older cuttle, a service, a script) and stop that first.")
 	}
 	if dir := h.recordedExport(unit); dir != "" {
-		if err := h.dropExport(unit, filepath.Join(dir, "units", unit), dir); err != nil {
+		l := h.savedLock(unit)
+		l.Lock()
+		err := h.dropExport(unit, filepath.Join(dir, "units", unit), dir)
+		l.Unlock()
+		if err != nil {
 			log.Printf("cuttle: %s: removing the last run's export: %v", unit, err)
 		}
 	}
@@ -257,34 +263,44 @@ func (h *NautHost) EndLeftovers(ctx context.Context) {
 
 // Start runs unit from commit, carrying its retain file forward.
 func (h *NautHost) Start(ctx context.Context, unit, commit string) error {
+	_, err := h.StartKeep(ctx, unit, commit, false)
+	return err
+}
+
+// start is Start. It first finishes a restore that is under way, and keeps a copy of the
+// saved file if another commit wrote it (saved.go). back: a copy was put back.
+func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bool) (kept reconcile.Kept, back bool, err error) {
 	h.mu.Lock()
 	h.init()
 	_, runs := h.units[unit]
 	h.mu.Unlock()
 	if runs {
-		return fmt.Errorf("unit %s already runs", unit)
+		return kept, back, fmt.Errorf("unit %s already runs", unit)
 	}
 	if err := h.clear(ctx, unit); err != nil {
-		return err
+		return kept, back, err
 	}
+	l := h.savedLock(unit)
+	l.Lock()
+	back = h.finishRestore(unit)
+	l.Unlock()
 	dir, err := h.export(ctx, commit)
 	if err != nil {
-		return err
+		return kept, back, err
 	}
 	udir := filepath.Join(dir, "units", unit)
 	if _, err := os.Stat(filepath.Join(udir, "nautilus.yaml")); err != nil {
 		os.RemoveAll(dir)
-		return fmt.Errorf("unit %s at %s: no nautilus.yaml", unit, commit)
+		return kept, back, fmt.Errorf("unit %s at %s: no nautilus.yaml", unit, commit)
 	}
-	if b, err := readRegular(h.retainPath(unit)); err == nil {
-		if err := os.WriteFile(filepath.Join(udir, retainFile), b, 0o600); err != nil {
-			os.RemoveAll(dir)
-			return err
-		}
+	if kept, err = h.carry(unit, commit, kind, need, udir); err != nil {
+		os.RemoveAll(dir)
+		return kept, back, err
 	}
+	testHookStep("copied")
 	if err := h.writeRecord(unit, dir); err != nil {
 		os.RemoveAll(dir)
-		return err
+		return kept, back, err
 	}
 	lock := h.lock(unit)
 	err = h.Sup.Start(h.Ctx, Spec{
@@ -303,12 +319,28 @@ func (h *NautHost) Start(ctx context.Context, unit, commit string) error {
 	})
 	if err != nil {
 		os.RemoveAll(dir)
-		return err
+		return kept, back, err
 	}
 	h.mu.Lock()
 	h.units[unit], h.roots[unit], h.exports[unit] = commit, udir, dir
 	h.mu.Unlock()
-	return nil
+	return kept, back, nil
+}
+
+// carry keeps a copy of the unit's saved file, if that is due, and puts the file into udir.
+func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (reconcile.Kept, error) {
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	kept, err := h.keepBefore(unit, commit, kind, need)
+	if err != nil {
+		return kept, err
+	}
+	b, err := readRegular(h.retainPath(unit))
+	if err != nil {
+		return kept, nil
+	}
+	return kept, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
 }
 
 // maxRetain caps the retain file we carry.
@@ -340,11 +372,26 @@ func (h *NautHost) SaveRetain() {
 	}
 	h.mu.Unlock()
 	for u, r := range roots {
-		h.saveRetain(u, r)
+		h.saveRunning(u, r)
 	}
 }
 
-// saveRetain copies the retain file of a run in root. An error means root
+// saveRunning copies the retain file of the unit's run in root, unless that run ended
+// meanwhile: Stop has saved it then, and an older copy may be back in its place.
+func (h *NautHost) saveRunning(unit, root string) {
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	h.mu.Lock()
+	now := h.roots[unit]
+	h.mu.Unlock()
+	if now == root {
+		h.saveRetain(unit, root)
+	}
+}
+
+// saveRetain copies the retain file of a run in root; the caller holds the unit's
+// savedLock. An error means root
 // holds a retain file that we have no copy of.
 func (h *NautHost) saveRetain(unit, root string) error {
 	b, err := readRegular(filepath.Join(root, retainFile))
@@ -358,6 +405,9 @@ func (h *NautHost) saveRetain(unit, root string) error {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(h.retainPath(unit)), 0o700); err != nil {
+		return err
+	}
+	if err := testHookWrite(h.retainPath(unit)); err != nil {
 		return err
 	}
 	tmp := h.retainPath(unit) + ".tmp"
@@ -401,6 +451,9 @@ func (h *NautHost) Stop(unit string) error {
 	if root == "" {
 		return nil
 	}
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
 	// Only a directory this host made under exports/ is ever removed.
 	if export == "" || filepath.Dir(export) != filepath.Join(h.StateDir, "exports") {
 		h.saveRetain(unit, root)

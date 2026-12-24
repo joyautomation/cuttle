@@ -47,6 +47,30 @@ type Relabeler interface {
 	Relabel(unit, commit string)
 }
 
+// Keeper is an optional part of a Host: it keeps copies of what a unit saved, so that a
+// roll-back starts on what the unit had before the version that failed.
+type Keeper interface {
+	// TryKeep copies the running unit's saved state. An error means that there is no copy,
+	// and the unit still runs.
+	TryKeep(unit string) error
+	// StartKeep is Start, and keeps a copy first if another commit wrote the saved state.
+	// With need, no copy means no start.
+	StartKeep(ctx context.Context, unit, commit string, need bool) (Kept, error)
+	// StartBack starts the unit on commit after a version that failed; k is from that
+	// version's own start. It returns what differs, nil for nothing.
+	StartBack(ctx context.Context, unit, commit string, k Kept) (*contract.Undone, error)
+	// Well says that an apply of the unit was OK.
+	Well(unit string)
+}
+
+// Kept is what a start did about the unit's saved state. The zero value: it ended before
+// it came to that, so the state is as the version before left it.
+type Kept struct {
+	Copy string // the copy that this start made
+	Own  bool   // none was due: the version ran on this state before
+	None bool   // no copy could be made, and the unit was started
+}
+
 // Reconciler implements contract.Applier.
 type Reconciler struct {
 	Host     Host
@@ -235,13 +259,16 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	case !isRunning:
 		ua.Action = contract.ActionStart
 		back := req.Back[unit]
-		if err := r.Host.Start(ctx, unit, req.Commit); err != nil {
+		// With something to go back to, no copy means that: it needs none.
+		k, err := r.start(ctx, unit, req.Commit, back != "")
+		ua.NoCopy = k.None
+		if err != nil {
 			if back != "" {
-				return r.rollback(ctx, ua, back, err)
+				return r.rollback(ctx, ua, back, err, &k)
 			}
 			return fail(err)
 		}
-		return r.settle(ctx, ua, req.Commit, back, false)
+		return r.settle(ctx, ua, req.Commit, back, &k)
 	case cur == req.Commit:
 		return ua // idempotent: already there
 	}
@@ -257,16 +284,16 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		err := r.Host.Health(ctx, unit)
 		if err != nil {
 			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s, and is unhealthy; restarting: %v", unit, short(cur), short(req.Prev), err)
-			return r.restart(ctx, ua, unit, req.Commit, cur)
+			return r.restart(ctx, ua, unit, req.Commit, cur, true)
 		}
 		if all, err = r.changes(ctx, cur, req.Commit); err != nil {
 			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s; restarting: %v", unit, short(cur), short(req.Prev), err)
-			return r.restart(ctx, ua, unit, req.Commit, cur)
+			return r.restart(ctx, ua, unit, req.Commit, cur, false)
 		}
 	}
 	changed := all[unit]
 	if !rootSafe(all[""]) {
-		return r.restart(ctx, ua, unit, req.Commit, cur)
+		return r.restart(ctx, ua, unit, req.Commit, cur, false)
 	}
 	if !touchesRuntime(changed) {
 		// Nothing the running controller reads changed: it keeps running, and
@@ -282,7 +309,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		ua.Action = contract.ActionActivate
 		err := r.Host.Activate(ctx, unit, req.Commit)
 		if err == nil {
-			return r.settle(ctx, ua, req.Commit, cur, true)
+			return r.settle(ctx, ua, req.Commit, cur, nil)
 		}
 		if errors.Is(err, ErrNotActivatable) {
 			log.Printf("cuttle: reconcile: %s: restarting to apply %s: %v", unit, short(req.Commit), err)
@@ -290,7 +317,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			log.Printf("cuttle: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
 		}
 	}
-	return r.restart(ctx, ua, unit, req.Commit, cur)
+	return r.restart(ctx, ua, unit, req.Commit, cur, false)
 }
 
 func (r *Reconciler) changes(ctx context.Context, from, to string) (map[string][]string, error) {
@@ -300,23 +327,47 @@ func (r *Reconciler) changes(ctx context.Context, from, to string) (map[string][
 	return r.Changes(ctx, from, to)
 }
 
-func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, commit, cur string) contract.UnitApply {
+// start starts the unit, with a copy of its saved state if the host keeps any.
+func (r *Reconciler) start(ctx context.Context, unit, commit string, need bool) (Kept, error) {
+	if kp, ok := r.Host.(Keeper); ok {
+		return kp.StartKeep(ctx, unit, commit, need)
+	}
+	return Kept{}, r.Host.Start(ctx, unit, commit)
+}
+
+// restart replaces the running version cur. sick: cur isn't healthy, so the change isn't
+// refused for want of a copy.
+func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, commit, cur string, sick bool) contract.UnitApply {
 	ua.Action = contract.ActionRestart
+	if kp, ok := r.Host.(Keeper); ok {
+		if err := kp.TryKeep(unit); err != nil && !sick {
+			// Before the stop: afterwards the old version may not come back either.
+			ua.OK, ua.Error = false, "not applied, and the unit was not stopped: "+err.Error()
+			ua.RolledBack, ua.Untouched, ua.Commit = true, true, cur
+			return ua
+		}
+	}
 	if err := r.Host.Stop(unit); err != nil {
 		ua.OK, ua.Error = false, err.Error()
 		return ua
 	}
-	if err := r.Host.Start(ctx, unit, commit); err != nil {
-		return r.rollback(ctx, ua, cur, err)
+	k, err := r.start(ctx, unit, commit, false)
+	ua.NoCopy = k.None
+	if err != nil {
+		return r.rollback(ctx, ua, cur, err, &k)
 	}
-	return r.settle(ctx, ua, commit, cur, false)
+	return r.settle(ctx, ua, commit, cur, &k)
 }
 
-// settle checks health after a change and rolls back to prev on failure.
-func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, prev string, activated bool) contract.UnitApply {
+// settle checks health after a change and rolls back to prev on failure. k is from the
+// start on commit, nil after a warm swap.
+func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, prev string, k *Kept) contract.UnitApply {
 	err := r.waitHealthy(ctx, ua.Unit)
 	if err == nil {
 		ua.Commit = commit
+		if kp, ok := r.Host.(Keeper); ok {
+			kp.Well(ua.Unit)
+		}
 		return ua
 	}
 	if prev == "" {
@@ -328,7 +379,7 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 		ua.OK, ua.Error = false, "unhealthy after start: "+err.Error()
 		return ua
 	}
-	if activated {
+	if k == nil {
 		// Warm swap back; if that fails too, restart on the previous commit.
 		if aerr := r.Host.Activate(ctx, ua.Unit, prev); aerr == nil && r.waitHealthy(ctx, ua.Unit) == nil {
 			ua.OK, ua.Error, ua.RolledBack, ua.Commit = false, "unhealthy after activate: "+err.Error(), true, prev
@@ -336,11 +387,12 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 		}
 		r.stop(ua.Unit)
 	}
-	return r.rollback(ctx, ua, prev, err)
+	return r.rollback(ctx, ua, prev, err, k)
 }
 
-// rollback restarts the unit on prev and reports the failure.
-func (r *Reconciler) rollback(ctx context.Context, ua contract.UnitApply, prev string, cause error) contract.UnitApply {
+// rollback restarts the unit on prev and reports the failure. k is from the start that
+// failed; nil after a warm swap, which made no copy: the unit then goes on with what it has.
+func (r *Reconciler) rollback(ctx context.Context, ua contract.UnitApply, prev string, cause error, k *Kept) contract.UnitApply {
 	ua.OK, ua.Error = false, "apply failed: "+cause.Error()
 	if prev == "" {
 		return ua
@@ -349,7 +401,13 @@ func (r *Reconciler) rollback(ctx context.Context, ua contract.UnitApply, prev s
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.healthWait()+time.Minute)
 	defer cancel()
 	r.stop(ua.Unit)
-	if err := r.Host.Start(ctx, ua.Unit, prev); err != nil {
+	var err error
+	if kp, ok := r.Host.(Keeper); ok && k != nil {
+		ua.Undone, err = kp.StartBack(ctx, ua.Unit, prev, *k)
+	} else {
+		err = r.Host.Start(ctx, ua.Unit, prev)
+	}
+	if err != nil {
 		ua.Error += "; rollback to " + short(prev) + " also failed: " + err.Error()
 		return ua
 	}

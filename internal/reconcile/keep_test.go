@@ -1,0 +1,109 @@
+package reconcile
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+)
+
+// keepHost is a fakeHost that keeps copies.
+type keepHost struct {
+	*fakeHost
+	tryErr error
+	kept   Kept
+	got    []Kept // what each roll-back was given
+	well   int
+}
+
+func (k *keepHost) TryKeep(u string) error {
+	k.calls = append(k.calls, "try "+u)
+	return k.tryErr
+}
+func (k *keepHost) StartKeep(ctx context.Context, u, c string, need bool) (Kept, error) {
+	if need {
+		k.calls = append(k.calls, "need")
+	}
+	return k.kept, k.Start(ctx, u, c)
+}
+func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contract.Undone, error) {
+	k.got = append(k.got, x)
+	k.calls = append(k.calls, "back "+u+" "+c)
+	k.run[u] = c
+	return &contract.Undone{Back: true}, nil
+}
+func (k *keepHost) Well(string) { k.well++ }
+
+func keepRig(run string) (*keepHost, *Reconciler) {
+	h := &keepHost{fakeHost: newHost("u"), kept: Kept{Copy: "7"}}
+	if run != "" {
+		h.run["u"] = run
+	}
+	h.healthy = func(_, c string) error {
+		if c == "bad" {
+			return errors.New("sick")
+		}
+		return nil
+	}
+	return h, &Reconciler{Host: h, Instance: "dev-1", HealthWait: 1}
+}
+
+var restartFiles = map[string][]string{"u": {"nautilus.yaml"}}
+
+func TestARollBackGetsTheCopyOfItsOwnStart(t *testing.T) {
+	for _, tc := range []struct {
+		name, run string
+		req       contract.ApplyRequest
+		calls     []string
+	}{
+		{"a restart", "a", contract.ApplyRequest{Commit: "bad", Prev: "a", Changed: restartFiles},
+			[]string{"try u", "stop u", "start u bad", "stop u", "back u a"}},
+		{"a start of Cuttle", "", contract.ApplyRequest{Commit: "bad", Back: map[string]string{"u": "a"}},
+			[]string{"need", "start u bad", "stop u", "back u a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, r := keepRig(tc.run)
+			res, err := r.Apply(context.Background(), tc.req)
+			if err != nil || res.OK || !res.Units[0].RolledBack || res.Units[0].Undone == nil {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if !reflect.DeepEqual(h.calls, tc.calls) || !reflect.DeepEqual(h.got, []Kept{{Copy: "7"}}) || h.well != 0 {
+				t.Fatalf("calls %q, given %+v, well %d", h.calls, h.got, h.well)
+			}
+		})
+	}
+}
+
+// A warm swap has no start, so there is no copy of its own: an old one must not be used.
+func TestAFailedWarmSwapPutsNoCopyBack(t *testing.T) {
+	h, r := keepRig("a")
+	h.activate = func(_, c string) error {
+		if c == "a" {
+			return errors.New("no way back")
+		}
+		return nil
+	}
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "bad", Prev: "a", Changed: map[string][]string{"u": {"p.st"}}})
+	if err != nil || !res.Units[0].RolledBack || len(h.got) != 0 || h.run["u"] != "a" {
+		t.Fatalf("%+v %v, given %+v", res, err, h.got)
+	}
+}
+
+func TestNoCopyNoChange(t *testing.T) {
+	h, r := keepRig("a")
+	h.tryErr = errors.New("no room")
+	res, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
+	ua := res.Units[0]
+	if ua.OK || !ua.RolledBack || !ua.Untouched || ua.Commit != "a" || !reflect.DeepEqual(h.calls, []string{"try u"}) {
+		t.Fatalf("%+v, calls %q", ua, h.calls)
+	}
+	// A sick unit is replaced all the same.
+	h, r = keepRig("bad")
+	h.tryErr, h.kept = errors.New("no room"), Kept{None: true}
+	res, _ = r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
+	if ua := res.Units[0]; !ua.OK || !ua.NoCopy || h.well != 1 {
+		t.Fatalf("%+v, well %d", ua, h.well)
+	}
+}

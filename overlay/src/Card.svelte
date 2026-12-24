@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { aheadLines, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
+	import { aheadLines, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, undoneText, unitOutcome, NO_COPY, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -308,7 +308,16 @@
 				<p class={d.apply.ok ? 'ok' : 'bad'}>{d.apply.ok ? 'Applied to every unit.' : d.apply.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.'}</p>
 				{#if d.apply.error}<p class="bad">The last try didn't get to any unit: {clean(d.apply.error)}{#if d.apply.units.length}. What each unit runs is from the try before:{/if}</p>{/if}
 				{#each d.apply.units as u}
-					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(u.action)}: {u.ok ? 'ok' : 'failed'}{u.rolled_back ? ', rolled back to the previous commit' : ''}{u.error ? ` (${clean(u.error)})` : ''}</p>
+					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(u.action)}: {unitOutcome(u)}{u.error ? ` (${clean(u.error)})` : ''}</p>
+					{@const undone = undoneText(u)}
+					{#if undone}
+						<div class="notice" role="note" aria-label="Saved values of {clean(u.unit)}">
+							<p>{undone.head}</p>
+							{#if undone.lines.length}<ul>{#each undone.lines as l}<li>{l}</li>{/each}</ul>{/if}
+							{#if undone.rest}<details><summary>Other values that changed</summary><p>{undone.rest}</p></details>{/if}
+						</div>
+					{/if}
+					{#if u.no_copy}<p class="notice">{NO_COPY}</p>{/if}
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
 				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
