@@ -246,11 +246,14 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 
 ## What does not work yet
 
-- **Development stage.** Formats and commands change without notice; there is no release, no package and no download.
+- **Development stage.** Formats and commands change without notice. Downloads, once there is a release, are the archives on the [releases page](https://github.com/joyautomation/cuttle/releases); there is no package for `apt` or another package manager.
 - **One person.** One user, `admin`, signs in with one token. Nobody else can be added.
 - **Linux only,** Ubuntu 24.04 on x86-64 tested; a container does not work. It needs Claude Code 2.1.346 exactly.
-- **No browser in the checks.** The gate cannot render a screen, so a screen change reaches the card unseen:
-  open the twin and look before you approve.
+- **Screens are not checked as this page sets it up.** The gate opens a changed unit's screens only in a browser
+  of its own, which no step above installs; without it the card says that they were not opened. To add it, run
+  `$DEMO/bin/cuttle gate-browser install` (it downloads a pinned Chrome); `serve.log` then says whether it works on
+  your machine. Even with it, the gate looks for a screen that is broken, not one that looks wrong: open the twin
+  and look before you approve.
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
 - The example plant runs simulated; connecting real devices is not part of this page.
 
