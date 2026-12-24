@@ -20,8 +20,13 @@ import (
 
 func startOne(t *testing.T, r *fakeRunner) (*Manager, []contract.TwinLink, error) {
 	t.Helper()
+	return startWithin(t, r, 2*time.Second)
+}
+
+func startWithin(t *testing.T, r *fakeRunner, limit time.Duration) (*Manager, []contract.TwinLink, error) {
+	t.Helper()
 	m := manager(t, r, time.Hour)
-	m.startLimit, m.bannerWait = 2*time.Second, 600*time.Millisecond
+	m.startLimit, m.bannerWait = limit, 600*time.Millisecond
 	t.Cleanup(m.StopAll)
 	links, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r", ExportDir: export(t), Units: []string{"lift"}})
 	return m, links, err
@@ -166,7 +171,8 @@ func TestNotes(t *testing.T) {
 		"too large a state": {state(`{"tags":"` + strings.Repeat("x", 16<<20) + `","simOnly":{"kernelBackstop":"on"}}`), "", []contract.TwinNote{noBarrier}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, links, err := startOne(t, &fakeRunner{handler: c.handler, output: c.output})
+			// Not the start's limit: reading 16 MB takes seconds under -race.
+			_, links, err := startWithin(t, &fakeRunner{handler: c.handler, output: c.output}, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
