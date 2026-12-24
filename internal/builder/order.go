@@ -180,6 +180,12 @@ func (b *Builder) pick(all []store.Request) (job *store.Request, heldBack []stri
 			rejected = nil
 		}
 	}
+	for _, r := range all {
+		if r.State == store.Approved && r.GoesNow() && b.pushWaits(r) {
+			// Merged, and its step kept failing: it rests, and holds its place on main.
+			approved, rejected = nil, nil
+		}
+	}
 	first := b.revertFirst(all)
 	var revert []store.Request
 	if first != nil {
@@ -187,9 +193,6 @@ func (b *Builder) pick(all []store.Request) (job *store.Request, heldBack []stri
 		case store.Applying: // in applying, when it is due
 		case store.Approved:
 			for _, r := range approved {
-				if r.GoesNow() && b.pushWaits(r) {
-					continue // merged, and its step kept failing: it rests, and holds its place
-				}
 				if r.ID == first.ID || b.Remote != nil && holdsMain(r) { // itself, or the one it waits for
 					revert = append(revert, r)
 				}

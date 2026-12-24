@@ -171,8 +171,10 @@ func (b *Builder) goesAlong(ctx context.Context, r store.Request) (along []strin
 	return along, "", nil
 }
 
-// unitsLack is every request on main that one of the units lacks which r wants or which
-// run now. known is false when a unit doesn't run, or it can't be read.
+// unitsLack is every request on main that one of the units lacks which r or main wants or
+// which run now. r alone doesn't do: it is merged onto main as it is by then, which can want
+// a unit that main didn't know when r was made. known is false when a unit doesn't run, or
+// it can't be read.
 func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[string]bool, known bool) {
 	if b.Runs == nil {
 		return nil, false
@@ -181,28 +183,35 @@ func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[str
 	if commit == "" {
 		commit = r.Decision.Commit
 	}
-	runs, err := b.Runs(commit)
+	head, err := b.WS.Head(ctx)
 	if err != nil {
-		b.Logf("builder: %s: what the units run can't be read: %v", r.ID, err)
+		b.Logf("builder: %s: main can't be read: %v", r.ID, err)
 		return nil, false
 	}
 	lacks, seen := map[string]bool{}, map[string]bool{}
-	for unit, c := range runs {
-		if c == "" {
-			b.Logf("builder: %s: %s doesn't run, so all of main counts as going along", r.ID, unit)
-			return nil, false
-		}
-		if seen[c] {
-			continue
-		}
-		seen[c] = true
-		ms, err := b.WS.Merges(ctx, c)
+	for _, wants := range []string{commit, head} {
+		runs, err := b.Runs(wants)
 		if err != nil {
-			b.Logf("builder: %s: what %s lacks can't be read: %v", r.ID, unit, err)
+			b.Logf("builder: %s: what the units run can't be read: %v", r.ID, err)
 			return nil, false
 		}
-		for _, m := range ms {
-			lacks[m.ID] = true
+		for unit, c := range runs {
+			if c == "" {
+				b.Logf("builder: %s: %s doesn't run, so all of main counts as going along", r.ID, unit)
+				return nil, false
+			}
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			ms, err := b.WS.Merges(ctx, c)
+			if err != nil {
+				b.Logf("builder: %s: what %s lacks can't be read: %v", r.ID, unit, err)
+				return nil, false
+			}
+			for _, m := range ms {
+				lacks[m.ID] = true
+			}
 		}
 	}
 	return lacks, true
@@ -281,13 +290,11 @@ func (b *Builder) ask(outer context.Context, call func(context.Context) error) e
 	return err
 }
 
-// takeHurry says whether an ApplyNow came since the last call.
-func (b *Builder) takeHurry() bool {
+// noHurry forgets the ApplyNow that came before now.
+func (b *Builder) noHurry() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	h := b.hurry
 	b.hurry = false
-	return h
+	b.mu.Unlock()
 }
 
 // applyFirst puts r on the plant before the push, and saves the units' result and that

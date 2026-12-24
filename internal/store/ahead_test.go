@@ -19,22 +19,15 @@ func TestUpdateApplyNowChangesNothingElse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d != nil && d.Kind == Reject {
-			_, err = f.Transition(x.ID, Rejected, func(y *Request) error { y.Decision = d; return nil })
-		} else {
-			for _, s := range []State{Working, Gating, Review, Approved} {
-				if _, err = f.Transition(x.ID, s, func(y *Request) error {
-					if s == Approved {
-						y.Decision = d
-					}
-					return nil
-				}); err != nil {
-					break
+		for _, s := range []State{Working, Gating, Review, Approved} {
+			if _, err = f.Transition(x.ID, s, func(y *Request) error {
+				if s == Approved {
+					y.Decision = d
 				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
 			}
-		}
-		if err != nil {
-			t.Fatal(err)
 		}
 		return x.ID
 	}
@@ -57,8 +50,13 @@ func TestUpdateApplyNowChangesNothingElse(t *testing.T) {
 	if _, err := f.UpdateApplyNow(id, func(x *Request) error { x.State = Applying; return nil }); !errors.Is(err, ErrStateChange) {
 		t.Errorf("the state: %v", err)
 	}
-	if _, err := f.UpdateApplyNow(put(&Decision{Kind: Reject, By: "ana", At: at}), ahead); err == nil {
-		t.Error("a rejection")
+	// Of a decision that isn't an approval, nothing. No request gets there: it is written past the checks.
+	no := put(r.Decision)
+	if _, err := f.change(no, func(x *Request) error { x.Decision.Kind = Reject; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.UpdateApplyNow(no, ahead); !errors.Is(err, ErrDecisionChange) {
+		t.Errorf("a rejection: %v", err)
 	}
 	// Only a revert, and only while it is approved or applying.
 	var wrong *WrongStateError

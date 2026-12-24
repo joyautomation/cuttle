@@ -352,7 +352,7 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 // there was work.
 func (b *Builder) Step(ctx context.Context) (bool, error) {
 	b.init()
-	b.takeHurry() // before the store is read: one that comes later may be missed there
+	b.noHurry() // before the store is read: one that comes later may be missed there
 	all, err := b.Store.List()
 	if err != nil {
 		return false, err
@@ -408,7 +408,7 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 	if r.RevertOf != "" {
 		b.lastStop = ""
 	}
-	if err != nil && b.takeHurry() {
+	if errors.Is(err, errPutOff) {
 		// Its call of the remote's was ended for a revert that goes onto the plant now.
 		b.Logf("builder: %s: put off for a revert that goes onto the plant now: %v", r.ID, err)
 		return true, nil
