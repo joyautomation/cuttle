@@ -77,7 +77,7 @@ type waiter struct {
 	left    bool                  // gone because the runner hung up, not because Cuttle was slow
 	retired bool                  // gone because its process took again
 	again   chan struct{}         // closed when it is retired
-	yielded bool                  // the loop matched again once, for a personal poll that came meanwhile
+	yielded map[string]bool       // requests the loop matched again for, as a personal poll had come
 }
 
 // runnerState is what GET /instance shows of a runner: from its token, and
@@ -728,10 +728,15 @@ func (b *Builder) tryTake(ctx context.Context, all []store.Request) (bool, error
 	}
 	b.l.mu.Lock()
 	ended := w.gone
-	// Once for each pool poll: a personal runner that polls and drops
-	// over and over must not keep it from the request.
-	late := !ended && !w.yielded && b.personalPolls(tokens, r, labels)
-	w.yielded = w.yielded || late
+	// Once for each pool poll and request: a personal runner that polls
+	// and drops over and over must not keep the request from the pool.
+	late := !ended && !w.yielded[r.ID] && b.personalPolls(tokens, r, labels)
+	if late {
+		if w.yielded == nil {
+			w.yielded = map[string]bool{}
+		}
+		w.yielded[r.ID] = true
+	}
 	w.claimed = !ended && !late
 	b.l.mu.Unlock()
 	if ended || late {

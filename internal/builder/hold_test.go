@@ -379,12 +379,14 @@ func TestWhoPollsDuringTheMatch(t *testing.T) {
 		do   func(in)
 		late runnerapi.Caller
 		gone bool // the late poll is over already
+		busy bool // the late poll has its round already
 		pool bool // the pool's takes it in the same step
 	}{
 		"control: the owner's":           {late: desk},
 		"another person's":               {late: deskOf("bob"), pool: true},
 		"another pool runner":            {late: poolB, pool: true},
 		"one that is over":               {late: desk, gone: true, pool: true},
+		"one that has its round":         {late: desk, busy: true, pool: true},
 		"revoked":                        {do: func(x in) { x.tok.revoked["rt-admin"] = true }, late: desk, pool: true},
 		"the pool runner had last round": {do: func(x in) { after(x, "rt-a") }, late: desk, pool: true},
 		"control: another had it":        {do: func(x in) { after(x, "rt-b") }, late: desk},
@@ -402,7 +404,7 @@ func TestWhoPollsDuringTheMatch(t *testing.T) {
 			}
 			ck.add(holdMax) // nothing is held: the desk has been silent
 			late := e.asks(c.late)
-			late.gone = c.gone
+			late.gone, late.claimed = c.gone, c.busy
 			e.b.Tokens = lateTokens{tok, func() { e.register(late) }}
 			pool := e.asks(poolA)
 			e.setPolls(pool)
@@ -434,6 +436,54 @@ func TestADeskThatPollsAndDrops(t *testing.T) {
 		}
 		if len(pool.done) != want {
 			t.Fatalf("match %d: the pool runner has %d leases, want %d", i+1, len(pool.done), want)
+		}
+	}
+}
+
+// One pool poll waits through several requests. That it was matched again for
+// one of them says nothing about the next.
+func TestTheSamePoolPollAndTheNextRequest(t *testing.T) {
+	e, ck, tok, desk, _ := holdEnv(t)
+	first, second := e.create("first", "lift"), e.create("second", "lift")
+	ck.add(holdMax)
+	var late *waiter // the desk's poll that arrives during the next match
+	e.b.Tokens = lateTokens{tok, func() {
+		if late != nil {
+			e.register(late)
+		}
+	}}
+	pool := e.asks(poolA)
+	step := func(polls ...*waiter) {
+		t.Helper()
+		e.setPolls(polls...)
+		if _, err := e.b.Step(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(pool.done) != 0 {
+			t.Fatal("the pool runner got a request the desk asked for")
+		}
+	}
+	for _, id := range []string{first, second} {
+		late = e.asks(desk)
+		step(pool)       // the match
+		step(pool, late) // the one made again: the desk takes it
+		select {
+		case l := <-late.done:
+			late = nil
+			if l.Request != id {
+				t.Fatalf("the desk got %s, want %s", l.Request, id)
+			}
+			if err := e.b.Release(e.ctx, desk, l.Lease, runnerapi.ReleaseBody{Round: l.Round}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.st.Transition(id, store.Rejected, nil); err != nil {
+				t.Fatal(err)
+			}
+			e.setPolls() // none waits while the record is made
+			e.steps()
+			ck.add(holdMax)
+		default:
+			t.Fatalf("the desk didn't get %s", id)
 		}
 	}
 }
