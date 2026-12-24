@@ -22,7 +22,7 @@ func fails1(render string, ids ...string) string {
 	for _, id := range ids {
 		ds = append(ds, fmt.Sprintf(`{"file":"nautilus.yaml","severity":"error","id":%q,"message":"m"}`, id))
 	}
-	return fmt.Sprintf(`{"schema":1,"render":%q,"files":1,"errors":%d,"diagnostics":[%s]}`, render, len(ids), strings.Join(ds, ","))
+	return fmt.Sprintf(`{"schema":1,"complete":true,"render":%q,"files":1,"errors":%d,"diagnostics":[%s]}`, render, len(ids), strings.Join(ds, ","))
 }
 
 func gateAs(t *testing.T, revert bool, g *Gate, exp string, changed []string, units ...string) []store.GateStep {
@@ -125,8 +125,11 @@ func TestCheckFinished(t *testing.T) {
 		{"more errors counted than listed", "1", strings.Replace(one, `"errors":1`, `"errors":2`, 1), "", false},
 		{"more errors listed than counted", "1", strings.Replace(one, `"errors":1`, `"errors":0`, 1), "", false},
 		{"two listed, one counted", "1", strings.Replace(fails1("no-hmi", aRule, aRule), `"errors":2`, `"errors":1`, 1), "", false},
-		{"it says that it isn't complete", "1", strings.Replace(one, `"schema":1`, `"schema":1,"complete":false`, 1), "", false},
-		{"it says that it is complete", "1", strings.Replace(one, `"schema":1`, `"schema":1,"ok":false,"complete":true`, 1), "", true},
+		{"no word on whether it is complete", "1", strings.Replace(one, `"complete":true,`, "", 1), "", false},
+		{"it says that it isn't complete", "1", strings.Replace(one, `"complete":true`, `"complete":false`, 1), "", false},
+		{"complete is null", "1", strings.Replace(one, `"complete":true`, `"complete":null`, 1), "", false},
+		{"it says that it is complete", "1", strings.Replace(one, `"complete":true`, `"ok":false,"complete":true`, 1), "", true},
+		{"complete, with an error that blocks", "1", fails1("no-hmi", "st/compile"), "", true},
 		{"as many as the list holds", "1", fails1("no-hmi", many(maxDiags)...), "", true},
 		{"one more", "1", fails1("no-hmi", many(maxDiags+1)...), "", false},
 		{"the gate's own finding is one more", "1", fails1("no-hmi", many(maxDiags)...), "plant.yaml", false},
@@ -138,8 +141,12 @@ func TestCheckFinished(t *testing.T) {
 			files[c.file] = "x"
 		}
 		g, exp := setup(t, map[string]map[string]string{"u": files})
-		if s := steps(gateAs(t, true, g, exp, []string{"units/u/x"}, "u"), store.StepCheck, "u"); s.Finished != c.want {
+		s := steps(gateAs(t, true, g, exp, []string{"units/u/x"}, "u"), store.StepCheck, "u")
+		if s.Finished != c.want {
 			t.Errorf("%s: finished %v, %d findings", c.what, s.Finished, len(s.Diagnostics))
+		}
+		if blocks := c.what == "complete, with an error that blocks"; blocks && s.OnlyRules() {
+			t.Errorf("%s: a person could take it", c.what)
 		}
 	}
 	g, exp := setup(t, map[string]map[string]string{"u": {"sleep": ""}})

@@ -108,8 +108,10 @@ func (g *Gate) Keep(l *sandbox.Left, what string) {
 var _ builder.Gate = (*Gate)(nil)
 
 // checkOut is the part of naut check --json that the gate reads (schema 1:
-// machine-output.md). Unknown fields are ignored. ok and complete are read
-// when present: a future naut that reports either as false fails the gate.
+// machine-output.md). Unknown fields are ignored. ok is read when present: a
+// future naut that reports it as false fails the gate. A complete of false fails
+// it too, and only a complete of true lets a person approve a failed check, both
+// but for the one case in incomplete.go.
 type checkOut struct {
 	Schema      *int    `json:"schema"`
 	OK          *bool   `json:"ok"`
@@ -151,7 +153,7 @@ func (g *Gate) Run(ctx context.Context, spec builder.GateSpec) (steps []store.Ga
 		}
 	}()
 	before := readNaut(g.Naut)
-	steps, err = g.run(ctx, spec)
+	steps, err = g.run(ctx, spec, before.commit == store.NautPin)
 	from := before.during(readNaut(g.Naut))
 	for i := range steps {
 		if !steps[i].OK { // on a failed step only: nobody asks it of one that passed
@@ -161,7 +163,7 @@ func (g *Gate) Run(ctx context.Context, spec builder.GateSpec) (steps []store.Ga
 	return steps, err
 }
 
-func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep, error) {
+func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]store.GateStep, error) {
 	if g.Naut == "" || g.Runner == nil || g.Scratch == "" {
 		return nil, errors.New("gate: Naut, Runner and Scratch are required")
 	}
@@ -214,7 +216,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/unit-not-a-directory", Message: "units/" + u + " is not a plain directory"}}})
 			continue
 		}
-		step, said, err := g.check(ctx, u, udir, spec.Revert, browser)
+		step, said, err := g.check(ctx, u, udir, spec.Revert, browser, pinned)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +243,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec) ([]store.GateStep
 			}
 			steps = append(steps, hs)
 			if hs.OK && said.render == "no-browser" && g.Browser != nil {
-				toOpen = append(toOpen, firstRun{unit: u, udir: udir, check: at, left: said.left, built: built})
+				toOpen = append(toOpen, firstRun{unit: u, udir: udir, check: at, left: said.left, second: said.second, built: built})
 			}
 		}
 	}
@@ -451,6 +453,7 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 type checkSaid struct {
 	render string    // naut's word
 	left   []skipped // as naut gave it
+	second bool      // not complete for a second project alone (incomplete.go)
 }
 
 // prebuilt says that the unit's screen was built elsewhere, so there is nothing
@@ -460,7 +463,7 @@ func (s checkSaid) prebuilt() bool {
 }
 
 // check runs naut check on one unit.
-func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browser *probe) (step store.GateStep, said checkSaid, err error) {
+func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browser *probe, pinned bool) (step store.GateStep, said checkSaid, err error) {
 	step = store.GateStep{Unit: unit, Step: store.StepCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	fail := func(id, msg string) (store.GateStep, checkSaid, error) {
 		step.OK = false
@@ -514,9 +517,23 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 	step.Diagnostics = diags
 	// naut check ends with 1 after errors; a crash and a wrong call end with 2. That as
 	// many errors are listed as counted proves only that the output is naut's and whole:
-	// naut counts the ones it lists. That it lists every error it found is so by naut's
-	// source, and not checked here; what it stops after is in the store's lists by ID.
-	step.Finished = hasErr && o.code == 1 && listed == *res.Errors && (res.Complete == nil || *res.Complete)
+	// naut counts the ones it lists. That it looked at everything, the screens apart, is
+	// what naut says with complete, and no word about that is a no.
+	// The one reason for a complete of false that a unit passes, and a revert can be
+	// approved, with (incomplete.go). Errors other than rules' would be another.
+	var own bool
+	var below []string
+	incomplete := res.Complete != nil && !*res.Complete
+	if incomplete {
+		own, below = projectsIn(udir)
+	}
+	excused := pinned && own && len(below) > 0
+	ran := hasErr && o.code == 1 && listed == *res.Errors
+	step.Finished = ran && res.Complete != nil && *res.Complete
+	if ran && excused {
+		step.Finished = true // OnlyRules asks for a finished run, and then of every error
+		step.Finished = step.OnlyRules()
+	}
 	// With errors the step fails as it is, and naut may have stopped before the screens.
 	// It didn't if a revert goes on: what is wrong with its screens must be said then,
 	// or an override of the errors would take it along unseen.
@@ -549,15 +566,25 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 		}
 		diags = slices.Insert(diags, at, store.Diagnostic{Severity: store.SevWarning, ID: ScreensNotChecked, Message: clip(notice, maxMessage)})
 	}
+	if excused { // before the other warnings, and after the cut too
+		at := slices.IndexFunc(diags, func(d store.Diagnostic) bool { return d.Severity != store.SevError })
+		if at < 0 {
+			at = len(diags)
+		}
+		diags = slices.Insert(diags, at, belowNotice(below))
+	}
 	step.Diagnostics = diags
 	// Pass only if every signal agrees: exit 0, no errors, and ok and
-	// complete not false (an incomplete check proves nothing).
-	step.OK = o.code == 0 && !hasErr && (res.OK == nil || *res.OK) && (res.Complete == nil || *res.Complete)
-	if !step.OK && !hasErrorDiag(step.Diagnostics) {
+	// complete not false (an incomplete check proves nothing), but for excused.
+	step.OK = o.code == 0 && !hasErr && (res.OK == nil || *res.OK) && (!incomplete || excused)
+	switch {
+	case incomplete && !excused && o.code == 0 && *res.Errors == 0: // said however else the step fails
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean", Message: clip(whyIncomplete(own, below, pinned), maxMessage)})
+	case !step.OK && !hasErrorDiag(step.Diagnostics):
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
 			Message: fmt.Sprintf("naut check did not pass cleanly (exit %d, ok and complete as reported)%s", o.code, detail)})
 	}
-	said.left = res.RenderSkipped
+	said.left, said.second = res.RenderSkipped, excused
 	if res.Render != nil {
 		said.render = *res.Render
 	}

@@ -94,6 +94,16 @@ describe('screens nobody looked at', () => {
 	});
 });
 
+describe('a project in a folder of a unit that was not checked', () => {
+	const message = 'These projects in folders of the unit were NOT checked: "sub".';
+	it('is named at Approve, and takes no tick', () => {
+		const r = fx('detail_review').rounds.at(-1)!;
+		r.gate.push({ unit: 'booster', step: 'check', ok: true, req_ids: [], diagnostics: [{ severity: 'warning', id: 'cuttle/project-not-checked', message }] });
+		expect(screenNotices(r)).toEqual([{ unit: 'booster', message }]);
+		expect(gateByReq(r.gate).flatMap((x) => x.results).filter((x) => x.blind)).toEqual([]);
+	});
+});
+
 describe('the step that opens screens', () => {
 	const note = (message: string) => ({ severity: 'warning' as const, id: 'cuttle/screens-not-checked', message });
 	const opened = { severity: 'info' as const, id: 'cuttle/screens-opened', message: 'All screens were opened.' };

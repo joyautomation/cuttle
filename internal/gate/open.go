@@ -29,6 +29,7 @@ type firstRun struct {
 	unit, udir string
 	check      int       // the place of its check among the steps
 	left       []skipped // what naut check left out, as it said it
+	second     bool      // the unit's second project, which the check let through
 	built      string    // what naut hmi build printed
 }
 
@@ -144,6 +145,7 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 	render := func(repeat bool) (r renderRun, why, err error) {
 		r, why, err = g.renderUnit(ctx, f.unit, c, spent)
 		r.repeat, r.budget, r.before, r.built, r.pages, r.hidden, r.changed = repeat, nautTime, f.left, f.built, pages, hidden, touched
+		r.second = f.second
 		return r, why, err
 	}
 	r, why, err := render(false)

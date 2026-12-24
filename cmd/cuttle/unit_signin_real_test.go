@@ -243,7 +243,20 @@ func TestUnitSignInAgainstTheRealNaut(t *testing.T) {
 	}
 	in.button("the control after the refusals", 65, lift, 204, nil)
 
-	resp, b := out.do("PUT", "/api/program", `{}`, map[string]string{"Origin": lift})
+	// naut's own refusal of an edit, one that names a tag nothing declares, comes
+	// through whole, and nothing changes.
+	before := in.source()
+	resp, b := in.do("PUT", "/api/program", `{"source":"PROGRAM PSt\nVAR_EXTERNAL Gain : REAL; END_VAR\nActuator := Gain;\nEND_PROGRAM\n"}`, map[string]string{"Origin": lift})
+	var refusal struct{ Error string }
+	if err := json.Unmarshal([]byte(b), &refusal); err != nil || resp.StatusCode != 422 ||
+		!strings.Contains(refusal.Error, "Gain is not a tag of this controller") || resp.ContentLength != int64(len(b)) {
+		t.Errorf("an edit that names no tag: %d, length %d of %d: %s", resp.StatusCode, resp.ContentLength, len(b), b)
+	}
+	if in.source() != before {
+		t.Errorf("an edit that names no tag: the program changed")
+	}
+
+	resp, b = out.do("PUT", "/api/program", `{}`, map[string]string{"Origin": lift})
 	if resp.StatusCode != 401 || !strings.Contains(b, "Sign in to Cuttle") || !strings.Contains(b, e.origin+"/_cuttle/login?unit=lift") {
 		t.Errorf("the refusal: %d %s", resp.StatusCode, b)
 	}
