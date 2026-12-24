@@ -89,7 +89,7 @@ test('a read that began before the page was shown again does not free the card',
 	answer();
 	await got;
 	await expect(approve).toBeVisible();
-	await page.waitForTimeout(600); // the old answer is on the card now
+	await page.waitForTimeout(1500); // the old answer is on the card, and past the card's one-second guard
 	expect(await approve.isDisabled()).toBe(true);
 });
 
@@ -105,4 +105,39 @@ test('a read that fails after the page is shown again is asked again', async ({ 
 	await expect(approve).toBeDisabled();
 	await expect(approve).toBeEnabled({ timeout: 8000 });
 	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a request the list does not hold is read again too', async ({ page }) => {
+	fake.state.listed = (id: string) => id !== 'r-20261209-0007';
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	await see(page, 'hidden');
+	await see(page, 'visible');
+	await expect(approve).toBeDisabled();
+	await expect(approve).toBeEnabled({ timeout: 5000 });
+});
+
+test('a read the server refuses is not asked again and again', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
+	await see(page, 'hidden');
+	let reads = 0;
+	await page.route(one, (route) => { reads++; return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":{"code":"not_found","message":"no such request"}}' }); });
+	await see(page, 'visible');
+	await expect(page.getByRole('alert')).toHaveText('no such request');
+	const asked = reads;
+	await page.waitForTimeout(4000);
+	expect(reads).toBe(asked);
+});
+
+test('a unit page with the list and the logic open holds one stream', async ({ page }) => {
+	let streams = 0;
+	page.on('request', (r) => { if (r.url().endsWith('/_cuttle/api/stream')) streams++; });
+	await page.goto(fake.unit + '/');
+	await page.getByRole('button', { name: 'Requests' }).click();
+	await expect(page.getByRole('region', { name: 'Requests' })).toContainText('Pump trip draft');
+	await page.getByRole('button', { name: 'Show logic' }).click();
+	await page.waitForTimeout(1500);
+	expect(streams).toBe(1);
 });

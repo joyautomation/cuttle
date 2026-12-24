@@ -58,8 +58,9 @@
 		} catch (e) {
 			if (mine !== seq) return;
 			msg = readFailed = e instanceof ApiError ? clean(e.message) : 'Cannot reach Cuttle';
-			// Held buttons come back only with a read: ask again.
-			if (at !== untrack(() => readAt)) retry = setTimeout(load, 3000);
+			// Held buttons come back only with a read: ask again, unless the server said no.
+			const answered = e instanceof ApiError && e.status < 500;
+			if (!answered && at !== untrack(() => readAt)) retry = setTimeout(load, 3000);
 		}
 	}
 	// What Cuttle's last start did is not in the request: only an ended one can have it.

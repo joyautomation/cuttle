@@ -39,7 +39,7 @@
 			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };
 		} }));
 	const id = $derived(/^#\/requests\/([^/]+)$/.exec(hash)?.[1] ? decodeURIComponent(/^#\/requests\/([^/]+)$/.exec(hash)![1]) : '');
-	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}/${told}` : ''; })());
+	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return `${r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}` : ''}/${told}`; })()); // the list is capped: told counts for a request it doesn't hold too
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
