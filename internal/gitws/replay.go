@@ -493,6 +493,15 @@ func (r *Repo) Stage(ctx context.Context, m builder.MergeSpec) (string, error) {
 	return c, nil
 }
 
+// Holds reports whether commit is old or comes after it. What can't be read is a no.
+func (r *Repo) Holds(ctx context.Context, commit, old string) bool {
+	if checkOID("commit", commit) != nil || checkOID("commit", old) != nil {
+		return false
+	}
+	_, err := r.run(ctx, nil, nil, "merge-base", "--is-ancestor", old, commit)
+	return err == nil
+}
+
 // DropStage implements builder.Workspace: the staged ref of a request that
 // ended is deleted. A ref that isn't there is fine.
 // HasCommit reports whether the repo holds oid as a commit.

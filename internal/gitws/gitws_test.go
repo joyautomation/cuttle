@@ -352,6 +352,15 @@ func TestRebaseRevertMerge(t *testing.T) {
 			t.Errorf("merges that %q lacks: %v", bad, got)
 		}
 	}
+	for _, c := range []struct {
+		commit, old string
+		want        bool
+	}{{m1, m1, true}, {m1, m2, true}, {m2, m1, false}, {m1, rb.Commit, false}, {m1, strings.Repeat("0", 39) + "1", false},
+		{"main", m2, false}, {m1, "--all", false}, {"", m2, false}, {m1, "", false}} {
+		if got := r.Holds(ctx, c.commit, c.old); got != c.want {
+			t.Errorf("%q holds %q: %v", c.commit, c.old, got)
+		}
+	}
 	// Newlines in the subject or a trailer value make no trailer.
 	if _, ok, _ := r.Merged(ctx, id3); ok {
 		t.Error("a trailer smuggled through a subject or value")

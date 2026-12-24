@@ -210,23 +210,20 @@ func (e *cutEnv) restart(remote bool) {
 	e.b = &Builder{Gate: old.Gate, Twins: old.Twins, Sink: old.Sink, ContextBuilder: old.ContextBuilder, State: old.State,
 		Attachments: old.Attachments, NautVersion: old.NautVersion, Timeout: old.Timeout, Now: old.Now, Logf: old.Logf, RemoteTimes: old.RemoteTimes}
 	e.wire(&cutter{}, remote)
-	all, err := e.st.List()
-	e.ok(err)
-	on, err := StartOn(all, func() ([]Merge, error) { return e.ws.Merges(e.ctx, "") })
+	s := Start{Remote: e.b.Remote, List: e.st.List, Merges: func() ([]Merge, error) { return e.ws.Merges(e.ctx, "") },
+		Exists: func(c string) bool { return e.ws.commits[c] != nil }, Holds: e.ws.holds, Wants: func(string, string) bool { return true }, Logf: e.t.Logf}
+	s.Head, _ = e.ws.Head(e.ctx)
+	plan, err := s.Plan(e.ctx)
 	e.ok(err)
 	e.p.swaps = map[string]int{}
 	was := e.p.runs
-	switch {
-	case !remote:
-		e.p.runs, _ = e.ws.Head(e.ctx)
-	case on != nil:
-		e.p.runs = on.Merge
-	default:
-		e.p.runs = e.fr.remoteMain
+	res := contract.ApplyResult{OK: true}
+	e.p.runs = plan.Commit
+	if m, merged, _ := e.ws.Merged(e.ctx, e.rv); e.p.sick && merged && e.ws.holds(plan.Commit, m) {
+		e.p.runs, res.OK = plan.Back["lift"], false // it can't run the revert
 	}
-	if e.p.sick && on != nil {
-		e.p.runs = "" // it has nothing to go back to
-	}
+	res.Units = []contract.UnitApply{{Unit: "lift", OK: res.OK, Commit: e.p.runs, RolledBack: !res.OK && e.p.runs != ""}}
+	e.b.Started(plan, res)
 	if r := e.get(e.rv); r.Ahead() && was == r.Merge && e.p.runs != r.Merge {
 		e.t.Fatalf("the restart took the revert off the plant: %s, on %s", was, e.p.runs)
 	}
@@ -412,9 +409,13 @@ func TestARevertAheadWithoutTheRemote(t *testing.T) {
 			if e.p.swaps[r.Merge] > 1 {
 				t.Fatalf("%s, cut at %d: applied %d times", where, at, e.p.swaps[r.Merge])
 			}
-			// With the remote again: the next push carries it, and it says so.
+			// With the remote again: it stays on the plant, and that is said. The next push
+			// carries it, and it says so.
 			e.fr.down(nil)
 			e.restart(true)
+			if v := e.b.unpushed; e.p.runs != r.Merge || v == nil || v.Request != e.rv || v.Why != api.UnpushedBehind {
+				t.Fatalf("%s, cut at %d: with the remote again: runs %s, %+v", where, at, e.p.runs, v)
+			}
 			e.b.markCarried(e.ctx, "r-later")
 			if r = e.get(e.rv); !r.Remote.MainPushed || strings.Contains(r.Remote.Detail, "goes live") {
 				t.Fatalf("carried: %+v", r.Remote)

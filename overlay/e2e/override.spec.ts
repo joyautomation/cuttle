@@ -58,5 +58,20 @@ test('an approved one says who took what upon themselves', async ({ page }) => {
 
 test('a failed apply after it says what a restart does', async ({ page }) => {
 	const card = await open(page, 'r-overfailed');
-	await expect(card.getByLabel('Result')).toContainText("After a restart of Cuttle, a unit that still can't run it stays off.");
+	await expect(card.getByLabel('Result')).toContainText("After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.");
+});
+
+test('an ended card says what the last start did with it, and another card does not', async ({ page }) => {
+	const at = (id: string) => 'r-20261209-000' + id;
+	const card = await open(page, 'r-unpushed'), result = card.getByLabel('Result');
+	await expect(result).toContainText(`On the plant. The git server doesn't have it: its main is behind. The next approved change takes it to the git server, together with ${at('2')}.`);
+	await expect(result).toContainText(`Not on the plant, because the git server isn't known to have them: ${at('5')}.`);
+	await expect(result).toContainText(`overview couldn't run this when Cuttle started. It runs 0c9e8d7f6a5b, as before, but isn't healthy, and still has the change ${at('3')}, which was undone.`);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	const asked = page.waitForResponse('**/_cuttle/api/instance');
+	const other = await open(page, 'r-applied');
+	await asked;
+	await expect(other.getByLabel('Result')).toBeVisible();
+	await expect(other).not.toContainText('when Cuttle started');
+	await expect(other).not.toContainText('The git server');
 });

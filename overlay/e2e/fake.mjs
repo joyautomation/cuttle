@@ -12,6 +12,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	const unit = `http://127.0.0.1:${unitPort}`;
 	const state = { created: [], api: [], decisions: [], events: {} };
 	const review = fixture('detail_review');
+	const started = fixture('instance');
 	const nochange = { ...review, id: 'r-nochange', title: 'Nothing to do', flags: [{ kind: 'no-change', severity: 'red', detail: 'the request changes nothing on main' }] };
 	const HOSTILE = '[x](http://evil) ![i](http://evil/a.png) <img src=x onerror=alert(1)> <script>alert(2)</script>';
 	const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -122,6 +123,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	for (const g of details['r-overwords'].rounds[0].gate) { g.unit = w; for (const x of g.diagnostics) { x.message = W('message'); x.file = path('found'); } }
 	for (const f of details['r-overwords'].override.failed) f.unit = w;
 	add('r-overrode', fixture('detail_overrode'));
+	add('r-unpushed', fixture('detail_applied'), { title: 'Revert: Seal-in rung', revert_of: 'r-applied' });
 	add('r-overfailed', fixture('detail_apply_failed'), { decision: { ...fixture('detail_apply_failed').decision, overrode: { hash: 'h', failed: override.override.failed } } });
 	add('r-gating', fixture('detail_gating'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
@@ -261,7 +263,8 @@ export function start(frontPort, unitPort, opts = {}) {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(details[m[1]])); return;
 		}
 		if (path === '/_cuttle/api/instance' && req.method === 'GET') {
-			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: unit }] })); return;
+			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: unit }, started.units[1]],
+				unpushed_revert: { ...started.unpushed_revert, request: 'r-unpushed' }, start_failed: [{ ...started.start_failed[0], request: 'r-unpushed' }] })); return;
 		}
 		if (path === '/_cuttle/api/requests' && req.method === 'GET') {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'r-1', title: 'Pump trip draft', state: 'working', round: 1, cost_usd: 0.1, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0 }, ...Object.values(details).filter((d) => state.listed(d.id)).map((d) => ({ id: d.id, title: d.title, state: d.state, round: d.round, cost_usd: d.cost_usd, by: d.by, via: d.via, created_at: d.created_at, updated_at: d.updated_at, unit: d.where.unit, flags_count: d.flags.length, picked_by: d.picked_by, waiting: d.waiting?.why,

@@ -112,13 +112,14 @@ func costText(micro string) string {
 	return fmt.Sprintf("$%.4f", float64(n)/1e6)
 }
 
-// WithRunners adds the runners to st: the one place they are
+// WithRunners adds the runners, and what the start did, to st: the one place they are
 // set, for GET /instance, the Service's Instance and the stream's instance
 // event.
 func (s *Service) WithRunners(st api.InstanceStatus) api.InstanceStatus {
 	st.Runners = []api.RunnerStatus{}
 	if s.Builder != nil {
 		st.Runners = s.Builder.Runners()
+		s.Builder.startNews(&st)
 	}
 	return st
 }

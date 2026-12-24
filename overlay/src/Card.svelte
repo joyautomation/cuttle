@@ -2,13 +2,13 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, STOPS, withdrawal } from './card';
+	import { titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Prose from './Prose.svelte';
 	import DiagramView from './DiagramView.svelte';
-	import type { AgentEvent, Detail, FileDiff } from './types';
+	import type { AgentEvent, Detail, FileDiff, InstanceEvent } from './types';
 
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
@@ -37,6 +37,11 @@
 			d = r;
 		} catch (e) { if (mine === seq) msg = e instanceof ApiError ? clean(e.message) : 'Cannot reach Cuttle'; }
 	}
+	// What Cuttle's last start did is not in the request: only an ended one can have it.
+	let inst = $state<InstanceEvent>();
+	const ended = $derived(d?.state === 'applied' || d?.state === 'apply-failed');
+	$effect(() => { void id; void tick; if (ended) client.instance().then((i) => (inst = i), () => {}); });
+	const sinceStart = $derived(ended ? startLines(id, inst) : []);
 	let fetched = $state<AgentEvent[]>([]);
 	async function loadEvents() {
 		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
@@ -267,8 +272,9 @@
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
 				{#if !d.apply.ok}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
-				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it stays off.</p>{/if}
+				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
+			{#each sinceStart as l}<p class="notice">{l}</p>{/each}
 			{#if canRevert(d)}<button disabled={busy} onclick={revert}>Revert this change</button>{/if}
 		</section>
 	{/if}

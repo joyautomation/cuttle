@@ -99,10 +99,13 @@ type Builder struct {
 	lookAgain time.Time                      // when to ask again whether it is gone, zero for never
 	lastStop  string                         // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
 
-	l         leases    // the protocol's in-memory side (lease.go)
-	maps      mapCache  // runner-labels.yaml at the last commit read (labels.go)
-	nextLapse time.Time // the sweep's next due time (under mu)
-	holdEnd   time.Time // when the last step's hold ends, zero if it held nothing (under mu)
+	l           leases                 // the protocol's in-memory side (lease.go)
+	maps        mapCache               // runner-labels.yaml at the last commit read (labels.go)
+	nextLapse   time.Time              // the sweep's next due time (under mu)
+	unpushed    *api.UnpushedRevert    // what the start found, until a push carries it (start.go)
+	startFailed map[string]startFailed // by unit, those that couldn't run the start's commit
+
+	holdEnd time.Time // when the last step's hold ends, zero if it held nothing (under mu)
 }
 
 // MaxErrors is how many times in a row a request's step may fail.

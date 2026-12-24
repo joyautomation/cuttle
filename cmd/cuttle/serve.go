@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -274,19 +275,23 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve: reading main:", err)
 		return 1
 	}
-	// With a remote the plant never runs a commit the remote lacks: a merge
-	// whose push of main is pending (or failed) waits for it. Only a revert that a person
-	// sent there first is an exception.
-	res, err := startPlant(ctx, plantStart{inst, nauts}, rem, head, deps.Store, func(c string) bool { return deps.Repo.HasCommit(ctx, c) }, func() ([]builder.Merge, error) { return deps.Repo.Merges(ctx, "") }, func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
+	// With a remote the plant doesn't start on a merge that the remote isn't known to have.
+	// Only a revert that is on the plant is an exception (builder.Start).
+	plan, res, err := startPlant(ctx, plantStart{inst, nauts}, builder.Start{Remote: rem, Head: head, List: deps.Store.List,
+		Merges: func() ([]builder.Merge, error) { return deps.Repo.Merges(ctx, "") },
+		Exists: func(c string) bool { return deps.Repo.HasCommit(ctx, c) },
+		Holds:  func(c, old string) bool { return deps.Repo.Holds(ctx, c, old) },
+		Wants: func(c, unit string) bool {
+			sys, err := nauts.System(c)
+			return err == nil && slices.Contains(sys.UnitsOn(name), unit)
+		},
+		Last: inst.Last(), Forget: inst.ForgetLast,
+		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve: starting the units:", err)
 		return 1
 	}
-	for _, u := range res.Units {
-		if !u.OK {
-			fmt.Fprintf(os.Stderr, "cuttle serve: unit %s: %s\n", u.Unit, u.Error)
-		}
-	}
+	svc.Builder.Started(plan, res)
 
 	// The builder loop starts after the start apply, so a pending push that
 	// goes through can't be applied and then overwritten by an older start.

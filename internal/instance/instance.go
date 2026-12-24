@@ -5,6 +5,7 @@ package instance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,12 +70,49 @@ func (i *Instance) host() string {
 // contract.Applier the builder calls after a merge.
 func (i *Instance) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
 	res, err := i.Rec.Apply(ctx, req)
+	if err == nil && res.OK {
+		if err := i.saveLast(req.Commit); err != nil {
+			fmt.Fprintln(os.Stderr, "cuttle: noting the commit that every unit runs:", err)
+		}
+	}
 	i.syncListeners()
 	i.writeRunJSON()
 	return res, err
 }
 
 var _ contract.Applier = (*Instance)(nil)
+
+func (i *Instance) lastPath() string { return filepath.Join(i.StateDir, "last-applied") }
+
+// saveLast notes the commit of an apply that was OK on every unit, for the next start.
+func (i *Instance) saveLast(commit string) error {
+	tmp := i.lastPath() + ".tmp"
+	if err := os.WriteFile(tmp, []byte(commit+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, i.lastPath())
+}
+
+// Last is what saveLast noted, "" when there is none or it can't be read. The caller
+// checks that it is a commit it knows.
+func (i *Instance) Last() string {
+	b, err := os.ReadFile(i.lastPath())
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintln(os.Stderr, "cuttle: the commit that every unit ran last can't be read:", err)
+		}
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// ForgetLast removes what saveLast noted.
+func (i *Instance) ForgetLast() error {
+	if err := os.Remove(i.lastPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
 
 // syncListeners opens a stable listener for every running unit and closes
 // the ones of units that no longer run.

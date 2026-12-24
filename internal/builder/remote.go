@@ -786,6 +786,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 	}
 	b.clearDue(r.ID)
 	b.clearPushTries(r.ID)
+	b.carried(ctx, r.Merge)
 	b.markCarried(ctx, r.ID) // before this request's own update: it stays the newest pushed
 	write, late := b.Store.Update, false
 	if r.RevertOf != "" {
