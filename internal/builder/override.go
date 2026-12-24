@@ -64,16 +64,20 @@ var checkedAgain = store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red,
 
 // notToMerge is the last look before r is merged, staged or landed: its checks passed, or
 // its approval names exactly the result that failed, of a plain undo. Otherwise r goes
-// back to review and back is true. The approval looked at the same: this is for a
+// back to review and back is true. A plain undo is also what may go onto the plant before
+// its push; one that isn't waits for the remote like any other. The approval looked at the same: this is for a
 // result, or rules, that changed since.
 func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, err error) {
 	why := ""
 	if !r.GateHolds() {
 		why = "its checks failed, and the approval isn't of that result"
-	} else if r.Decision != nil && r.Decision.Overrode != nil {
+	} else if r.Decision != nil && (r.Decision.Overrode != nil || r.GoesNow()) {
 		plain, err := b.plainUndo(ctx, r)
 		if err != nil {
 			return false, err
+		}
+		if !plain && r.Decision.Overrode == nil {
+			return true, b.dropApplyNow(r, notPlain(r))
 		}
 		if !plain {
 			why = notPlain(r)

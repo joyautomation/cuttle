@@ -42,6 +42,8 @@ type listed struct {
 
 func (l listed) List() ([]store.Request, error) { return l.all, l.err }
 
+func noMerges() ([]builder.Merge, error) { return nil, errors.New("main was asked for") }
+
 var everything = func(string) bool { return true }
 
 func req(id, merge, onto string, pushed bool, age time.Duration) store.Request {
@@ -53,7 +55,7 @@ func runStart(t *testing.T, rem builder.Remote, head string, st requestLister, e
 	t.Helper()
 	ap := &recApplier{}
 	var log []string
-	_, err := startPlant(context.Background(), ap, rem, head, st, exists, func(f string, a ...any) {
+	_, err := startPlant(context.Background(), ap, rem, head, st, exists, noMerges, func(f string, a ...any) {
 		log = append(log, strings.TrimSpace(strings.ReplaceAll(fmt.Sprintf(f, a...), "\n", " ")))
 	})
 	if err != nil {
@@ -151,7 +153,7 @@ func TestStartPlantSkipsCommitsTheRepoLacks(t *testing.T) {
 func TestStartPlantStoreUnreadable(t *testing.T) {
 	ap := &recApplier{}
 	_, err := startPlant(context.Background(), ap, heldRemote{err: errors.New("down")}, "m9",
-		listed{err: errors.New("closed")}, everything, func(string, ...any) {})
+		listed{err: errors.New("closed")}, everything, noMerges, func(string, ...any) {})
 	if err == nil || len(ap.got) != 0 {
 		t.Fatalf("started with an unreadable store: %v applies %d", err, len(ap.got))
 	}
@@ -170,5 +172,55 @@ func TestStartPlantProbeIsBounded(t *testing.T) {
 	}
 	if d := time.Since(t0); d > startProbe+5*time.Second || d < startProbe-time.Second {
 		t.Errorf("took %v, the probe is %v", d, startProbe)
+	}
+}
+
+// While a revert is on the plant that the remote lacks, the start stays on it, whatever
+// the remote says: its commit would bring the bad change back. Once it is pushed the
+// start asks the remote again.
+func TestStartPlantOnARevertAhead(t *testing.T) {
+	bad := req("r-1", "m1", "m0", true, time.Hour)
+	rv := req("r-2", "m2", "m1", false, 0)
+	rv.State = store.Applying
+	rv.Decision = &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{}} // merged, and cut off before it was applied
+	at := time.Now()
+	on := rv
+	on.Decision = &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{AppliedAt: &at}}
+	main := func() ([]builder.Merge, error) {
+		return []builder.Merge{{ID: "r-2", Commit: "m2"}, {ID: "r-1", Commit: "m1"}}, nil
+	}
+	start := func(rem builder.Remote, x store.Request, merges func() ([]builder.Merge, error)) (string, error) {
+		ap := &recApplier{}
+		_, err := startPlant(context.Background(), ap, rem, "m2", listed{all: []store.Request{x, bad}}, everything, merges, func(string, ...any) {})
+		if len(ap.got) == 0 {
+			return "", err
+		}
+		return ap.got[0].Commit, err
+	}
+	for name, rem := range map[string]builder.Remote{
+		"up": heldRemote{held: "m1"}, "down": heldRemote{err: errors.New("down")}, "none": nil,
+		"refusing": heldRemote{err: &builder.RefusedError{Why: "401"}}, "moved": heldRemote{err: &builder.RefusedError{Diverged: true}},
+	} {
+		for _, x := range []store.Request{rv, on} {
+			if c, err := start(rem, x, main); err != nil || c != "m2" {
+				t.Errorf("%s: %q %v", name, c, err)
+			}
+		}
+	}
+	pushed := on
+	pushed.Remote = &store.RemoteGate{MainPushed: true, Onto: "m1"}
+	if c, err := start(heldRemote{held: "asked"}, pushed, noMerges); err != nil || c != "asked" {
+		t.Errorf("pushed: %q %v", c, err)
+	}
+	if c, err := start(heldRemote{held: "m1"}, on, noMerges); err == nil {
+		t.Errorf("main can't be read, and it starts on %q", c)
+	}
+}
+
+// An older store has none of it, and one that can't be read is never guessed at, also
+// when the remote answers.
+func TestStartPlantStoreUnreadableAndTheRemoteUp(t *testing.T) {
+	if _, _, err := runStart(t, heldRemote{held: "m1"}, "m2", listed{err: errors.New("closed")}, everything); err == nil {
+		t.Error("it guesses")
 	}
 }

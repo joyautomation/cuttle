@@ -23,21 +23,26 @@ import (
 // doesn't: that wait has no limit, and checks go on during it.
 //
 // A revert that waits for a remote in trouble is passed over until its next try is due:
-// that wait has no limit either. When it is due it is first again.
+// that wait has no limit either. When it is due it is first again. One that is on the plant
+// already and only owes its push is passed over always: the bad change is undone.
 func (b *Builder) revertFirst(all []store.Request) *store.Request {
 	return b.firstRevert(all, func(r store.Request) bool { return b.waitsForRemote(r) && b.pushWaits(r) })
 }
 
 // firstRevert is revertFirst without the reverts that wait.
 func (b *Builder) firstRevert(all []store.Request, waits func(store.Request) bool) *store.Request {
-	pushing := false // a merged request, or a revert that waits, holds main
+	pushing := false // a merged request holds main
+	parked := false  // a revert that waits does
 	for _, r := range all {
-		pushing = pushing || b.Remote != nil && holdsMain(r) && (r.State == store.Applying || waits(r))
+		if b.Remote != nil && holdsMain(r) {
+			pushing = pushing || r.State == store.Applying
+			parked = parked || r.State != store.Applying && waits(r)
+		}
 	}
 	var first *store.Request
 	best := 0
 	for i, r := range all {
-		if r.RevertOf == "" || waits(r) {
+		if r.RevertOf == "" || waits(r) || r.Ahead() {
 			continue
 		}
 		rank := 0
@@ -46,17 +51,19 @@ func (b *Builder) firstRevert(all []store.Request, waits func(store.Request) boo
 			rank = 1
 		case store.Approved:
 			switch {
-			case pushing:
+			case pushing || parked && !r.GoesNow():
 				continue
-			case b.Remote != nil && holdsMain(r):
+			case r.GoesNow():
 				rank = 2
-			default:
+			case b.Remote != nil && holdsMain(r):
 				rank = 3
+			default:
+				rank = 4
 			}
 		case store.Working, store.Gating:
-			rank = 4
-		case store.Queued:
 			rank = 5
+		case store.Queued:
+			rank = 6
 		default:
 			continue
 		}

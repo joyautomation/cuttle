@@ -137,6 +137,7 @@ type Trouble string
 const (
 	TroubleDown     Trouble = "down"     // it gives no answer
 	TroubleDiverged Trouble = "diverged" // its main holds commits that Cuttle doesn't have
+	TroubleRefused  Trouble = "refused"  // it refuses the credential, or the push
 )
 
 // Lease is a runner's hold on one round. The browser API shows
@@ -446,6 +447,23 @@ type Decision struct {
 	// Overrode is set on the approval of a revert whose checks failed: what the person
 	// saw and took upon themselves.
 	Overrode *Overrode `json:"overrode,omitempty"`
+	// ApplyNow is set on the approval of a revert that goes onto the plant before the
+	// remote has it. Whatever clears the approval clears this with it.
+	ApplyNow *ApplyNow `json:"apply_now,omitempty"`
+}
+
+// ApplyNow is a person's word that a revert goes onto the plant first and to the remote
+// after it. It goes into the merge with the decision, so it holds no text of the remote's.
+type ApplyNow struct {
+	By  string    `json:"by"`
+	At  time.Time `json:"at"`
+	Why Trouble   `json:"why,omitempty"` // what kept the revert waiting, "" when nothing was tried yet
+	// Along are the other requests on main that the remote isn't known to have, newest
+	// first: they reach the plant with this one.
+	Along []string `json:"along,omitempty"`
+	// AppliedAt is when the units had their result (Request.Apply). From then on only the
+	// push is owed, and nothing applies again.
+	AppliedAt *time.Time `json:"applied_at,omitempty"`
 }
 
 // Overrode names one result of the gate exactly, and what failed in it.
