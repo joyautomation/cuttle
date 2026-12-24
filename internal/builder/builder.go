@@ -166,7 +166,7 @@ func (b *Builder) twinEnded(id string, run *twinRun, unit string, note contract.
 	run.ended[unit] = note
 	shown := b.twinNow[id] == run
 	if shown {
-		b.twinOf[id] = run.apply(b.twinOf[id])
+		run.apply(b.twinOf[id])
 	}
 	b.mu.Unlock()
 	if shown && b.TwinChanged != nil {
@@ -174,16 +174,15 @@ func (b *Builder) twinEnded(id string, run *twinRun, unit string, note contract.
 	}
 }
 
-// apply is links without the URL of any unit that has ended. links is not changed:
-// TwinLinks' callers hold it.
+// apply takes the URL off the link of any unit that has ended, and says why
+// instead. links are twinOf's: TwinLinks gives out copies of them.
 func (run *twinRun) apply(links []contract.TwinLink) []contract.TwinLink {
-	out := slices.Clone(links)
-	for i, l := range out {
+	for i, l := range links {
 		if note, ok := run.ended[l.Unit]; ok {
-			out[i] = contract.TwinLink{Unit: l.Unit, Notes: []contract.TwinNote{note}}
+			links[i] = contract.TwinLink{Unit: l.Unit, Notes: []contract.TwinNote{note}}
 		}
 	}
-	return out
+	return links
 }
 
 // dueTwin is a twin still to start: for the commit it was cut short for.

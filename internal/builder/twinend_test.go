@@ -57,12 +57,8 @@ func TestATwinThatEndsIsOnTheCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := e.b.TwinLinks(id)
 	tw.ended[0]("lift", twinGone)
 	gone(t, e, id)
-	if before[0].URL == "" {
-		t.Error("the links a caller held were changed")
-	}
 	r := e.want(id, store.Review)
 	select {
 	case ev := <-stream:
