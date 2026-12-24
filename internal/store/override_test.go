@@ -191,7 +191,8 @@ func TestCanOverride(t *testing.T) {
 			t.Errorf("%s: only rules: %v", x.what, got)
 		}
 		for naut, right := range map[string]bool{NautPin: true, "": false, NautPin[:12]: false, strings.Repeat("a", 40): false,
-			"ed51cd7f62e449d0d7d7c600dfa332eca7b3ad85": false, "f036cbe3c49b917cb57e6a221758a4e9dcb4859e": false} { // pins before this one
+			"ed51cd7f62e449d0d7d7c600dfa332eca7b3ad85": false, "f036cbe3c49b917cb57e6a221758a4e9dcb4859e": false,
+			"4138e8e9796b6553a2780e93790edea8f14b848c": false} { // pins before this one
 			x.step.Naut = naut
 			if got := x.step.CanOverride(); got != (x.want && right) {
 				t.Errorf("%s, by naut %q: %v", x.what, naut, got)
