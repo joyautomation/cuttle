@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, undoneText, unitOutcome, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, undoneText, unitOutcome, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -240,6 +240,13 @@ describe('runnerText', () => {
 	});
 	it('the fixture carries a last cut', () => {
 		expect(runnerText(fx('detail_queued'))).toBe('dana-laptop took round 2 but never started it; it will run again.');
+	});
+});
+
+describe('atStartText', () => {
+	it('says whose result it is, and that a failed one was not tried again', () => {
+		expect(atStartText({ commit: 'c', ok: true, units: [], at_start: true })).toBe('Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.');
+		expect(atStartText({ commit: 'c', ok: false, units: [], at_start: true })).toContain('It was not tried again after that. If the machine was still starting up');
 	});
 });
 

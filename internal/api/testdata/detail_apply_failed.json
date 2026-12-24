@@ -285,7 +285,8 @@
         "at": "2026-12-09T18:12:30Z",
         "no_copy": true
       }
-    ]
+    ],
+    "at_start": true
   },
   "record": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b"
 }

@@ -50,6 +50,7 @@ func (h *history) plan() (StartPlan, error) {
 		wants = func(string, string) bool { return true }
 	}
 	return Start{Remote: h.remote, Head: at(h.n), Last: h.last, Holds: h.holds, Wants: wants,
+		Units:  func(string) []string { return []string{"lift", "tank"} },
 		Exists: func(c string) bool { return h.holds(at(h.n), c) },
 		List:   func() ([]store.Request, error) { return h.reqs, h.listNo },
 		Merges: func() ([]Merge, error) {
@@ -405,11 +406,8 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 	crashed.Apply = nil
 	crashed3 := done(3, nil)
 	crashed3.Apply = nil
-	ended, noRecord, through, sent := waiting(3), waiting(3), waiting(3), waiting(3)
+	ended := waiting(3) // one that is still applying is TestTheWayBackFromACutApply's
 	ended.State = store.ApplyFailed
-	noRecord.Remote = nil
-	through.Remote.MainPushed = true
-	sent.Decision = &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{}}
 	for name, c := range map[string]struct {
 		h    history
 		back string
@@ -433,9 +431,6 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 		"one waits, one changed nothing":  {history{n: 4, reqs: []store.Request{done(1, nil), ordinary, nothing(3), waiting(4)}}, "m1"},
 		"one waits, and it all ran":       {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, waiting(3)}, last: "m2"}, ""},
 		"no result, ended":                {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, ended}}, ""},
-		"no result, no push record":       {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, noRecord}}, ""},
-		"no result, pushed":               {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, through}}, ""},
-		"no result, sent ahead":           {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, sent}}, ""},
 		"nothing ever changed":            {history{n: 2, reqs: []store.Request{nothing(1), nothing(2)}, last: "m1"}, ""},
 		"it all ran later":                {history{n: 2, reqs: []store.Request{ordinary}, last: "m2"}, ""},
 		"it all ran, and a record on top": {history{n: 3, reqs: []store.Request{ordinary}, last: "m2"}, ""},
@@ -725,7 +720,7 @@ func TestStartedDoesNotGuessThatAUnitIsDown(t *testing.T) {
 	var log []string
 	b := &Builder{Store: noGet{}, Logf: func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) },
 		Runs: func(string) (map[string]string, error) { return map[string]string{}, errors.New("no system.yaml") }}
-	b.Started(StartPlan{Commit: "m2", Back: map[string]string{"tank": "m1"}},
+	b.Started(StartPlan{Commit: "m2", Back: map[string]string{"tank": "m1"}, since: "the restart"},
 		contract.ApplyResult{Commit: "m2", Units: []contract.UnitApply{{Unit: "tank", Error: "no"}}})
 	if s := strings.Join(log, "\n"); strings.Contains(s, "down") || !strings.Contains(s, "tank isn't well on m1 either") || !strings.Contains(s, "no system.yaml") {
 		t.Errorf("the log: %s", s)

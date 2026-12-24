@@ -118,6 +118,7 @@ type Builder struct {
 	nextLapse   time.Time              // the sweep's next due time (under mu)
 	unpushed    *api.UnpushedRevert    // what the start found, until a push carries it (start.go)
 	startFailed map[string]startFailed // by unit, those that couldn't run the start's commit
+	startApply  *startApply            // the start's result, while a request can take it for its own
 
 	holdEnd time.Time // when the last step's hold ends, zero if it held nothing (under mu)
 }
@@ -1655,6 +1656,10 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 
 // converge asks the runtime to bring the plant to the merge.
 func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
+	if res := b.byStart(r); res != nil {
+		b.say(r, "Cuttle ended in the middle of its apply. This result is from the start after that")
+		return *res, nil
+	}
 	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
 	if err != nil {
 		return contract.ApplyResult{}, err

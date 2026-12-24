@@ -281,9 +281,10 @@ func endText(err error) string {
 	how := "naut ended after this twin had started"
 	switch {
 	case errors.Is(err, sandbox.ErrOOM):
-		how = "Cuttle ended this twin after it had started, because it passed its memory limit"
+		// Its own limit, or the machine had none left: the error is one.
+		how = "This twin was ended after it had started, because memory ran out: it passed its limit, or the machine had too little left"
 	case errors.Is(err, sandbox.ErrDiskCap):
-		how = "Cuttle ended this twin after it had started, because it passed its disk limit"
+		how = "Cuttle ended this twin after it had started, because its files passed their size limit, or the disk under them ran too low on free space"
 	}
 	return how + ", so the twin no longer answers. Cuttle does not start it again."
 }

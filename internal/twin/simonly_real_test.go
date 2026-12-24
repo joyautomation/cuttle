@@ -193,3 +193,26 @@ func TestRealBannerQuotesTheChange(t *testing.T) {
 		t.Errorf("the backstop is on, and the card says that it is not: %v", l.Notes)
 	}
 }
+
+// The real naut's line for a service token that has no secret in the twin.
+func TestRealServiceTokens(t *testing.T) {
+	for name, c := range map[string]struct{ anonymous, text string }{
+		"anonymous": {"  anonymous: viewer\n", "The unit's service tokens are off in this twin: none can be used to sign in. hist"},
+		"sign-in":   {"", "none can be used to sign in. Requests without a sign-in get 401. hist"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, err := realTwin(t, "offline", func(dir string) {
+				f, err := os.OpenFile(filepath.Join(dir, "nautilus.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				io.WriteString(f, "auth:\n"+c.anonymous+"  service-tokens:\n    hist: viewer\n")
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			has(t, l.Notes, c.text)
+		})
+	}
+}

@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AheadRevert, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, UnitApply } from './types';
+import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -322,6 +322,10 @@ export const NO_COPY = 'It was started although no copy of its saved values coul
 /** What a unit's part of an apply came to. */
 export const unitOutcome = (u: UnitApply): string => (u.ok ? 'ok' : 'failed')
 	+ (u.untouched ? ', it was not stopped and runs the previous commit' : u.rolled_back ? ', rolled back to the previous commit' : '');
+
+/** Whose result it is when Cuttle ended in the middle of the apply. */
+export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'
+	+ (a.ok ? '' : ' It was not tried again after that. If the machine was still starting up then, that can be why it failed.');
 
 /** What Cuttle's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
 export function startLines(id: string, i: InstanceEvent | undefined): string[] {
