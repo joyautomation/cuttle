@@ -4,12 +4,14 @@ Same pattern as `../well-1` — one pump, hysteresis, a run-hours meter —
 deliberately **not** a shared library: a second copy of the pattern with
 its own setpoints and well geometry (narrower hysteresis band, a smaller
 pump, a smaller wet well). Each site in this fleet deploys alone.
-Publishes to the `Water` Sparkplug group as edge node `Well2`.
+In the field (`field.yaml`) it publishes to the `Water` Sparkplug group as
+edge node `Well2`; the simulated build names no broker.
 
 ```sh
 naut check .    # validate offline
 naut test  .    # the acceptance suite, virtual time
 naut run   .    # dashboard + tag API on http://localhost:8092
+naut run -m field.yaml .   # the same, publishing to the broker
 ```
 
 **Needs naut ≥ 0.12.0.** Runs clean on the released CLI — see
@@ -25,7 +27,7 @@ naut run   .    # dashboard + tag API on http://localhost:8092
 
 | Feature | Where | Docs |
 |---|---|---|
-| Sparkplug B edge node: a second, standalone node in the same group | `nautilus.yaml` `sparkplug:` | [Sparkplug](https://nautilus.joyautomation.com/guides/sparkplug/) |
+| Sparkplug B edge node: a second, standalone node in the same group | `field.yaml` `sparkplug:` | [Sparkplug](https://nautilus.joyautomation.com/guides/sparkplug/) |
 | Dark-site suppression, from the site that gets killed in the fleet demo | `../../README.md`'s story beat 3 | [Sparkplug host](https://nautilus.joyautomation.com/guides/sparkplug-host/) |
 | Acceptance tests: virtual time, `suspend:` | `well-2_test.yaml` | [Testing](https://nautilus.joyautomation.com/reference/testing/) |
 

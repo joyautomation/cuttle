@@ -1,9 +1,11 @@
 # booster-1 — a pressure-boosting station: two pumps under one PID
-# (pressure.fbd), a live Modbus discharge flow meter, and a Sparkplug B
-# publish where the flow meter is its own Sparkplug DEVICE ("FM1", its
+# (pressure.fbd), a live Modbus discharge flow meter, and in the field
+# (field.yaml) a Sparkplug B publish where the flow meter is its own
+# Sparkplug DEVICE ("FM1", its
 # Modbus source id) — DBIRTH/DDEATH tracking that meter's own connection
 # health. Everything else (the pumps, pressure, the shared tank level) is
-# simulated (sim.st). Publishes to the "Water" group as "Booster1".
+# simulated (sim.st). The field build publishes to the "Water" group as
+# "Booster1".
 #
 #   naut check .    validate offline
 #   naut test  .    the acceptance suite (booster-1_test.yaml), virtual time
@@ -70,20 +72,5 @@ tag-files: []   # tags/modbus.yaml (generated, input) is used by field.yaml
 driver:
   type: memory
 
-# Sparkplug B: publishes this node's tags to the "Water" group as
-# "Booster1". In this simulated phase the flow meter's tag (FM1_FlowLps)
-# is a plain tag on the node (a host sees Booster1_FM1_FlowLps); a host sees
-# the node's own Booster1__Online, no device online companion. The node is read-only except for `writable:` — the pump speed setpoints the
-# fleet's dispatch commands.
-sparkplug:
-  broker: "tcp://127.0.0.1:1883"   # temporary local broker — see ../../README.md
-  group-id: Water
-  edge-node: Booster1
-  bdseq-file: .bdseq
-  store-forward: 2000
-  writable: ["Pump1.SpeedSP", "Pump2.SpeedSP"]
-  default-class: { deadband: 0.5, max-interval: 30s }
-  classes:
-    fast: { deadband: 0.0, max-interval: 5s }   # the tank level: the dispatch's own input
-  metric-classes:
-    fast: ["TankLevel"]
+# The Sparkplug publish to the plant's broker is in field.yaml: the simulated
+# build names no broker.

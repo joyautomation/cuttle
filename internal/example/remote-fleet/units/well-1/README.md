@@ -3,14 +3,15 @@
 One well pump (`Pump1`), called on rising wet-well level with hysteresis
 (`PumpOnLevel`/`PumpOffLevel`) and run at a speed clamped to
 `[MinSpeedHz, MaxSpeedHz]`. The plant itself is simulated (`sim.st`), so
-`naut run .` cycles the whole thing with nothing wired up — no field
-build ships in this fleet; see `../booster-1` for the Modbus-backed site
-instead. Publishes to the `Water` Sparkplug group as edge node `Well1`.
+`naut run .` cycles the whole thing with nothing wired up and no broker.
+`field.yaml` is the same unit publishing to the `Water` Sparkplug group as
+edge node `Well1`; see `../booster-1` for the site with a Modbus device.
 
 ```sh
 naut check .    # validate offline
 naut test  .    # the acceptance suite, virtual time
 naut run   .    # dashboard + tag API on http://localhost:8091
+naut run -m field.yaml .   # the same, publishing to the broker
 ```
 
 **Needs naut ≥ 0.12.0.** Runs clean on the released CLI — the Sparkplug
@@ -33,7 +34,7 @@ other two sites, and the SCADA host that consumes all three.
 
 | Feature | Where | Docs |
 |---|---|---|
-| Sparkplug B edge node: store-and-forward, publish classes | `nautilus.yaml` `sparkplug:` | [Sparkplug](https://nautilus.joyautomation.com/guides/sparkplug/) |
+| Sparkplug B edge node: store-and-forward, publish classes | `field.yaml` `sparkplug:` | [Sparkplug](https://nautilus.joyautomation.com/guides/sparkplug/) |
 | A root `.st` `TYPE` with no `PROGRAM`, composing as a library | `types.st` | [Structured Text](https://nautilus.joyautomation.com/languages/structured-text/) |
 | Acceptance tests: virtual time, `suspend:`, a closed-loop check | `well-1_test.yaml` | [Testing](https://nautilus.joyautomation.com/reference/testing/) |
 
@@ -41,7 +42,8 @@ other two sites, and the SCADA host that consumes all three.
 
 | File | What |
 |---|---|
-| `nautilus.yaml` | the manifest: tasks, tags, `driver: {type: memory}`, `sparkplug:` |
+| `nautilus.yaml` | the manifest: tasks, tags, `driver: {type: memory}` |
+| `field.yaml` | the same, plus `sparkplug:` |
 | `types.st` | `TYPE Pump` — a root `.st` with no `PROGRAM` composes as a library. The **same shape** `scada/sites.yaml` declares as its shared `Pump` Template for all three sites, but this is this site's own copy, not a shared package: each site deploys alone. |
 | `well.st` | the hysteresis call and the speed clamp; a run-hours meter (`PumpStarts`/`PumpHours`) |
 | `sim.st` | bench-only plant: a wet-well level integrator and the pump/VFD's speed response |
@@ -49,7 +51,7 @@ other two sites, and the SCADA host that consumes all three.
 
 ## Sparkplug
 
-`nautilus.yaml`'s `sparkplug:` section: `group-id: Water`, `edge-node:
+`field.yaml`'s `sparkplug:` section: `group-id: Water`, `edge-node:
 Well1`, `store-forward: 2000` (buffers data through a broker outage,
 replayed as historical on reconnect), a `default-class` plus a `fast`
 class with no deadband for `WellLevel` (the level is what the SCADA

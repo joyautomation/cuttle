@@ -141,9 +141,9 @@
 	"labels": [
 		{ "text": "SITES ONLINE ", "x": 400, "y": 40, "bind": "SitesOnline", "decimals": 0 },
 		{ "text": "SYSTEM DEMAND ", "x": 400, "y": 65, "bind": "SystemDemandLps", "unit": "L/s", "decimals": 1 },
-		{ "text": "WELL-1 ", "x": 210, "y": 50, "bind": "Well1__Online" },
-		{ "text": "WELL-2 ", "x": 210, "y": 330, "bind": "Well2__Online" },
-		{ "text": "BOOSTER-1 ", "x": 610, "y": 60, "bind": "Booster1__Online" },
+		{ "text": "WELL-1", "x": 210, "y": 50, "state": [{ "when": "Well1__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
+		{ "text": "WELL-2", "x": 210, "y": 330, "state": [{ "when": "Well2__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
+		{ "text": "BOOSTER-1", "x": 610, "y": 20, "state": [{ "when": "Booster1__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
 		{ "text": "TO SYSTEM", "x": 860, "y": 35 }
 	]
 }
