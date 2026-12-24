@@ -59,8 +59,9 @@ func (p plantStart) Apply(ctx context.Context, req contract.ApplyRequest) (contr
 // contract.ErrCutOff.
 func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (builder.StartPlan, contract.ApplyResult, error) {
 	p, err := s.Plan(ctx)
-	if ctx.Err() != nil || p.Below && builder.Ending(ctx) {
-		// Holds says no to what it can't ask git, so Below may be wrong: nothing is forgotten.
+	if builder.Ending(ctx) {
+		// Git may have gone first, and a plan that it didn't answer is wrong without an error: it
+		// forgets the last good commit, or knows no way back.
 		return p, contract.ApplyResult{}, contract.ErrCutOff
 	}
 	if err != nil {

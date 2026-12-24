@@ -310,10 +310,12 @@ func TestStartPlantToldToStopForgetsNothing(t *testing.T) {
 		list store.Request
 		late time.Duration // git, which got the signal too, went this long before Cuttle knew
 		bad  error
+		main bool // main can't be read, so nothing is known to go back to
 	}{
 		"in the plan":             {list: r},
 		"git went first":          {list: r, late: 20 * time.Millisecond},
 		"and the plan is no good": {bad: errors.New("closed")},
+		"no way back":             {list: r, late: 20 * time.Millisecond, main: true},
 	} {
 		ctx, stop := context.WithCancel(context.Background())
 		end := func() {
@@ -328,6 +330,10 @@ func TestStartPlantToldToStopForgetsNothing(t *testing.T) {
 		s.Last = "m1"
 		s.Holds = func(string, string) bool { end(); return false }
 		s.Forget = func() error { t.Errorf("%s: it forgets", name); return nil }
+		if tc.main {
+			s.Last = ""
+			s.Merges = func() ([]builder.Merge, error) { end(); return nil, errors.New("git: exit -1") }
+		}
 		if tc.bad != nil {
 			end()
 		}
@@ -343,6 +349,16 @@ func TestStartPlantToldToStopForgetsNothing(t *testing.T) {
 		func() ([]builder.Merge, error) { return []builder.Merge{{ID: "r-1", Commit: "m2"}}, nil }, t.Logf)
 	if _, _, err := startPlant(ctx, stoppedApplier(stop), s); !errors.Is(err, contract.ErrCutOff) {
 		t.Errorf("in the apply: %v", err)
+	}
+}
+
+// The same error with nobody stopping Cuttle is a failure: serve says it, and ends with 1.
+func TestStartPlantThatFailsIsNoStop(t *testing.T) {
+	r := req("r-1", "m2", "m1", true, 0)
+	s := startOf(heldRemote{held: "m2"}, "m2", listed{all: []store.Request{r}}, everything,
+		func() ([]builder.Merge, error) { return []builder.Merge{{ID: "r-1", Commit: "m2"}}, nil }, t.Logf)
+	if _, _, err := startPlant(context.Background(), stoppedApplier(func() {}), s); err == nil || errors.Is(err, contract.ErrCutOff) || !strings.Contains(err.Error(), "system.yaml") {
+		t.Errorf("%v", err)
 	}
 }
 

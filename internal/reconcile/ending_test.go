@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 // endingHost is a fakeHost on which Cuttle is told to stop at a given call.
@@ -65,5 +67,21 @@ func TestAnApplyThatCuttlesEndCutsOff(t *testing.T) {
 				t.Fatalf("it waited %v", time.Since(at))
 			}
 		})
+	}
+}
+
+// blindHost can't read system.yaml.
+type blindHost struct{ *endingHost }
+
+func (blindHost) System(string) (*system.System, error) { return nil, errors.New("no such file") }
+
+// A system.yaml that can't be read is the apply's failure, unless Cuttle ends.
+func TestAnUnreadableSystemIsAFailure(t *testing.T) {
+	for _, over := range []bool{false, true} {
+		r := &Reconciler{Host: blindHost{&endingHost{fakeHost: newHost("a"), over: over}}, Instance: "dev-1"}
+		_, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "new"})
+		if err == nil || errors.Is(err, contract.ErrCutOff) != over || !over && !strings.Contains(err.Error(), "no such file") {
+			t.Errorf("Cuttle ends %v: %v", over, err)
+		}
 	}
 }

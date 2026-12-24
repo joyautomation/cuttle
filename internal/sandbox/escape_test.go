@@ -36,21 +36,22 @@ func TestBwrapFreeSpaceFloor(t *testing.T) {
 	// The filesystem is shared with everything else on the host: a floor
 	// a few MiB under what is free now, so only this sandbox's writes
 	// cross it. When another program frees more than that meanwhile (the tests of
-	// other packages build and delete whole binaries), they don't, and it is measured again:
-	// without the floor every try fails.
+	// other packages build and delete whole binaries), they don't, and it is measured
+	// again. Free space that stays below the floor with nobody killed is the floor's failure.
 	for try := 1; ; try++ {
 		if free, err = freeBytes(tf); err != nil {
 			t.Fatal(err)
 		}
 		b.MinFreeBytes = free - 8<<20
+		below := belowFor(tf, b.MinFreeBytes)
 		code, err, out := run(t, b, Spec{Profile: Agent, Argv: probeArgv("fill-unlinked", "/work/gone"),
 			ReadWrite: []Bind{{Src: tree, Dst: "/work"}}, Limits: Limits{DiskBytes: 1 << 30}})
+		long := below()
 		if errors.Is(err, ErrDiskCap) && code != 0 {
 			break
 		}
-		now, _ := freeBytes(tf)
-		msg := fmt.Sprintf("an unlinked file passed the floor: %d %v %s; free %d MiB before, %d MiB after it", code, err, out, free>>20, now>>20)
-		if try == 5 {
+		msg := fmt.Sprintf("an unlinked file passed the floor, and the disk was below it for %v: %d %v %s", long, code, err, out)
+		if try == 5 || long >= 500*time.Millisecond {
 			t.Fatal(msg)
 		}
 		t.Log(msg)
@@ -61,6 +62,29 @@ func TestBwrapFreeSpaceFloor(t *testing.T) {
 		ReadWrite: []Bind{{Src: tree, Dst: "/work"}}}); err == nil || !strings.Contains(err.Error(), "floor") {
 		t.Fatalf("started below the floor: %v", err)
 	}
+}
+
+// belowFor watches how long f's disk has less than floor free, at one stretch, until the
+// function that it returns is called.
+func belowFor(f *os.File, floor int64) func() time.Duration {
+	stop, longest := make(chan struct{}), make(chan time.Duration)
+	go func() {
+		var most time.Duration
+		since := time.Now()
+		for {
+			if free, err := freeBytes(f); err != nil || free >= floor {
+				since = time.Now()
+			}
+			most = max(most, time.Since(since))
+			select {
+			case <-stop:
+				longest <- most
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	return func() time.Duration { close(stop); return <-longest }
 }
 
 // Finding 2: /dev is read-only and /dev/shm capped; the only writable
