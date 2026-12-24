@@ -89,7 +89,9 @@ export interface UnitApply {
 }
 export interface Apply { commit: string; ok: boolean; units: UnitApply[];
 	/** why no unit was tried at all; units is then what an earlier result said */
-	error?: string }
+	error?: string;
+	/** Cuttle ended in the middle of the apply, and this is what its next start did */
+	at_start?: boolean }
 
 export interface Detail {
 	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;

@@ -32,6 +32,8 @@ type Start struct {
 	Holds func(commit, old string) bool
 	// Wants: system.yaml at commit has unit on this instance.
 	Wants func(commit, unit string) bool
+	// Units are the units that system.yaml at commit has on this instance.
+	Units func(commit string) []string
 	// Last is the commit of the last apply in which every unit was OK, "" for unknown.
 	Last string
 	// Forget drops what Last came from; a start whose plan is Below calls it before it applies.
@@ -53,6 +55,8 @@ type StartPlan struct {
 	// arrived are requests that the remote turned out to have: their records don't say so yet.
 	arrived []string
 	newest  *store.Request // of the newest merge that Commit holds
+	cut     *store.Request // whose apply Cuttle's end cut off, and whose merge Commit is; nil: none
+	since   string         // what a unit's way back is from: "the restart", or "the change" that was cut off
 	undone  map[string]string
 }
 
@@ -71,7 +75,7 @@ func (p StartPlan) Request() contract.ApplyRequest {
 //
 // With a remote, a store that can't be read is an error: the start doesn't guess.
 func (s Start) Plan(ctx context.Context) (StartPlan, error) {
-	p := StartPlan{Commit: s.Head}
+	p := StartPlan{Commit: s.Head, since: "the restart"}
 	all, err := s.List()
 	if err != nil {
 		if s.Remote != nil {
@@ -294,6 +298,10 @@ func onPlant(r store.Request) bool {
 // the newest apply in it put the unit back on. A merge whose saved result names no unit (its
 // push was refused or stopped, or its apply gave up) changed nothing on the plant, and neither
 // did one whose push still waits, so the one below it counts. A later apply that was OK everywhere makes the result old.
+//
+// The newest merge can have no result because Cuttle ended in the middle of its apply. A unit
+// then goes back to what it ran below that merge: Last, if that is the newer word, or what the
+// newest apply there left it on.
 func (s Start) back(all []store.Request, p *StartPlan) {
 	ms, err := s.Merges()
 	if err != nil {
@@ -307,8 +315,24 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 	by := byID(all)
 	in := ms[i:]
 	p.newest = by[ms[i].ID]
-	var r *store.Request
+	var r, cut *store.Request
+	if r = p.newest; r != nil && r.State == store.Applying && !pushWaits(*r) && (r.Apply == nil || r.AppliesAgain()) {
+		if r.Merge == p.Commit {
+			p.cut = r
+		}
+		if r.Apply == nil {
+			cut, p.since = r, "the change"
+			i++
+		}
+	}
+	if cut != nil && s.Last != "" && s.Holds(p.Commit, s.Last) && s.Holds(s.Last, cut.Merge) {
+		return // it was OK everywhere, only that wasn't saved
+	}
+	below := cut != nil && s.Last != "" && s.Holds(cut.Merge, s.Last)
 	for ; i < len(ms); i++ {
+		if below && s.Holds(s.Last, ms[i].Commit) {
+			break
+		}
 		r = by[ms[i].ID]
 		if r != nil && r.Apply == nil && pushWaits(*r) {
 			continue
@@ -320,6 +344,14 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 			break
 		}
 	}
+	if below && (i == len(ms) || s.Holds(s.Last, ms[i].Commit)) {
+		if s.Units != nil {
+			for _, u := range s.Units(s.Last) {
+				s.goesBack(p, u, s.Last, in, by)
+			}
+		}
+		return
+	}
 	if i == len(ms) {
 		return
 	}
@@ -327,16 +359,23 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 		return
 	}
 	for _, u := range r.Apply.Units {
-		if !u.RolledBack || u.Commit == p.Commit ||
-			!s.Holds(s.Head, u.Commit) || !s.Holds(p.Commit, u.Commit) || !s.Wants(u.Commit, u.Unit) {
-			continue
+		if u.RolledBack || cut != nil && u.OK {
+			s.goesBack(p, u.Unit, u.Commit, in, by)
 		}
-		if p.Back == nil {
-			p.Back, p.undone = map[string]string{}, map[string]string{}
-		}
-		p.Back[u.Unit] = u.Commit
-		p.undone[u.Unit] = s.undoneIn(u.Commit, in, by)
 	}
+}
+
+// goesBack notes that unit goes back to commit, if that is on main, below the start's commit,
+// and has the unit here.
+func (s Start) goesBack(p *StartPlan, unit, commit string, in []Merge, by map[string]*store.Request) {
+	if commit == "" || commit == p.Commit || !s.Holds(s.Head, commit) || !s.Holds(p.Commit, commit) || !s.Wants(commit, unit) {
+		return
+	}
+	if p.Back == nil {
+		p.Back, p.undone = map[string]string{}, map[string]string{}
+	}
+	p.Back[unit] = commit
+	p.undone[unit] = s.undoneIn(commit, in, by)
 }
 
 // pushWaits: r is merged and its push of main isn't through, so its apply can't have begun.
@@ -391,11 +430,11 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 		text := u.Unit + " is down"
 		switch {
 		case !u.RolledBack && f.back != "" && runs != nil && runs[u.Unit] == "":
-			text = u.Unit + " is down: it can't run " + f.back + " either, which it ran before the restart"
+			text = u.Unit + " is down: it can't run " + f.back + " either, which it ran before " + p.since
 		case !u.RolledBack && f.back != "":
-			text = u.Unit + " isn't well on " + f.back + " either, which it ran before the restart"
+			text = u.Unit + " isn't well on " + f.back + " either, which it ran before " + p.since
 		case u.RolledBack:
-			text = u.Unit + " runs " + u.Commit + ", as before the restart"
+			text = u.Unit + " runs " + u.Commit + ", as before " + p.since
 			if f.undone != "" {
 				text += ", and still has the change " + f.undone + " that was undone"
 			}
@@ -404,6 +443,10 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 	}
 	b.mu.Lock()
 	b.unpushed, b.startFailed = p.Unpushed, failed
+	b.startApply = nil
+	if p.cut != nil && covers(res, runs) {
+		b.startApply = &startApply{id: p.cut.ID, again: againAt(*p.cut), res: res}
+	}
 	b.mu.Unlock()
 
 	if v := p.Unpushed; v != nil {
@@ -431,6 +474,54 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 			b.Logf("builder: %s: noting that the remote has it: %v", id, err)
 		}
 	}
+}
+
+// startApply is the start's result, for the request whose apply it was too: Cuttle ended in
+// the middle of that, and the start ran the same merge.
+type startApply struct {
+	id    string
+	again time.Time // of the click that the start answered, zero for none
+	res   contract.ApplyResult
+}
+
+// covers: res says of every unit that runs has, which are all that an apply would touch, what
+// it runs now. One that is down doesn't count: trying it once more stops nothing.
+func covers(res contract.ApplyResult, runs map[string]string) bool {
+	if runs == nil || res.Error != "" {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, u := range res.Units {
+		seen[u.Unit] = u.OK || u.RolledBack
+	}
+	for u := range runs {
+		if !seen[u] {
+			return false
+		}
+	}
+	return true
+}
+
+func againAt(r store.Request) time.Time {
+	if r.AppliesAgain() {
+		return r.Decision.ApplyNow.Again.At
+	}
+	return time.Time{}
+}
+
+// byStart is the result that the start had for r, nil when r has to be applied. Another
+// apply, or a person who sends r onto the plant again, makes it old for good.
+func (b *Builder) byStart(r store.Request) *contract.ApplyResult {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.startApply
+	if s == nil || s.id != r.ID || s.res.Commit != r.Merge || !s.again.Equal(againAt(r)) {
+		b.startApply = nil
+		return nil
+	}
+	res := s.res
+	res.AtStart = true
+	return &res
 }
 
 // startFailed is a unit that couldn't run the start's commit.

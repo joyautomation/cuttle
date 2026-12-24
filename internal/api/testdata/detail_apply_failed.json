@@ -236,7 +236,8 @@
         "rolled_back": true,
         "at": "2026-12-09T18:12:30Z"
       }
-    ]
+    ],
+    "at_start": true
   },
   "record": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b"
 }

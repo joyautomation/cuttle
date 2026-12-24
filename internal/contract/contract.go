@@ -55,6 +55,9 @@ type ApplyResult struct {
 	// Error is why no unit was tried at all. Units is then what an earlier result said, if
 	// there is one.
 	Error string `json:"error,omitempty"`
+	// AtStart: Cuttle ended in the middle of the apply, and this is what its next start did
+	// with the same commit. Nothing was tried after that.
+	AtStart bool `json:"at_start,omitempty"`
 }
 
 // Applier is implemented by the reconciler. Apply returns after the
