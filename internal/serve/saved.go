@@ -1,0 +1,462 @@
+package serve
+
+// Copies of a unit's saved state, so that a change that fails loses nothing.
+//
+// A controller overwrites its saved state 2 s after its start, with what it made of it: a
+// value that doesn't fit a retyped tag is gone then, and a program may have written others.
+// So Start keeps a copy when another commit than the one that wrote the file is about to
+// run, and a roll-back starts the old version on that copy, whole.
+//
+// The copies are in retain/<unit>.before/, each named
+//
+//	<number>.<wrote it>.<was to run>.<kind>.json
+//
+// The newest one also says whose file retain/<unit>.json is now: the commit that was to run.
+// Name and copy are there in one rename, so nothing can come between the two. An empty file
+// says that there was no saved state, or, of kind "nocopy", that no copy could be made, or, of
+// kind "notrun", that the version that was to run didn't start.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
+)
+
+var _ reconcile.Keeper = (*NautHost)(nil)
+
+// putBackWhole is the one place that decides what a roll-back starts on: the copy from
+// before the failed version's start, whole. False: the file that the failed version left,
+// and people get the list of what differs.
+const putBackWhole = true
+
+// keepCopies is how many copies of a version that was replaced stay.
+const keepCopies = 5
+
+const (
+	kindStart  = "start"  // from before a start; counted
+	kindFailed = "failed" // what a version that failed left; the newest one stays
+	kindNoCopy = "nocopy" // only says who writes the file from here on
+	kindNotRun = "notrun" // the same: the version named before it never ran
+)
+
+const (
+	trialFile = "trial.json"
+	noteFile  = "restoring" // names the copy that is being put back
+	pinFile   = "pinned"    // names the first copy put back since the last apply that was OK
+)
+
+// Test hooks: a write that fails, and a crash between two steps.
+var (
+	testHookWrite = func(path string) error { return nil }
+	testHookStep  = func(step string) {}
+)
+
+type savedCopy struct {
+	name     string
+	n        int
+	from, to string
+	kind     string
+	size     int64
+	at       time.Time
+}
+
+func (h *NautHost) beforeDir(unit string) string {
+	return filepath.Join(h.StateDir, "retain", unit+".before")
+}
+
+// savedLock serialises everything that touches retain/<unit>.json and its copies.
+func (h *NautHost) savedLock(unit string) *sync.Mutex {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.saved == nil {
+		h.saved = map[string]*sync.Mutex{}
+	}
+	if h.saved[unit] == nil {
+		h.saved[unit] = &sync.Mutex{}
+	}
+	return h.saved[unit]
+}
+
+var notInLabel = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+// label is commit as a copy's name holds it.
+func label(commit string) string {
+	if commit == "" {
+		return "unknown"
+	}
+	return notInLabel.ReplaceAllString(commit, "_")
+}
+
+// copies are the unit's copies, oldest first.
+func (h *NautHost) copies(unit string) []savedCopy {
+	ents, _ := os.ReadDir(h.beforeDir(unit))
+	var out []savedCopy
+	for _, e := range ents {
+		p := strings.Split(e.Name(), ".")
+		if len(p) != 5 || p[4] != "json" || !e.Type().IsRegular() {
+			continue
+		}
+		n, err := strconv.Atoi(p[0])
+		fi, ferr := e.Info()
+		if err != nil || ferr != nil {
+			continue
+		}
+		out = append(out, savedCopy{name: e.Name(), n: n, from: p[1], to: p[2], kind: p[3], size: fi.Size(), at: fi.ModTime()})
+	}
+	slices.SortFunc(out, func(a, b savedCopy) int { return a.n - b.n })
+	return out
+}
+
+// wrote is the label of the commit whose controller writes the saved file, "" for unknown.
+func wrote(cs []savedCopy) string {
+	if len(cs) == 0 {
+		return ""
+	}
+	return cs[len(cs)-1].to
+}
+
+// writeSynced puts b at path in one step that a power cut can't halve.
+func writeSynced(path string, b []byte) error {
+	if err := testHookWrite(path); err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// readSaved is the unit's saved file, empty when there is none.
+func (h *NautHost) readSaved(unit string) ([]byte, error) {
+	b, err := readRegular(h.retainPath(unit))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// addCopy keeps the saved file under the next number and returns the copy's name. With
+// trial, a copy made a moment ago takes its place if that fails.
+func (h *NautHost) addCopy(unit, to, kind string, trial bool) (string, error) {
+	cs := h.copies(unit)
+	name := func(kind string) string {
+		n := 1
+		if len(cs) > 0 {
+			n = cs[len(cs)-1].n + 1
+		}
+		return fmt.Sprintf("%06d.%s.%s.%s.json", n, label(wrote(cs)), label(to), kind)
+	}
+	dir := h.beforeDir(unit)
+	b, err := h.readSaved(unit)
+	if err == nil {
+		err = writeSynced(filepath.Join(dir, name(kind)), b)
+	}
+	if err != nil && trial {
+		if rerr := os.Rename(filepath.Join(dir, trialFile), filepath.Join(dir, name(kind))); rerr == nil {
+			log.Printf("cuttle: %s: its saved values could not be copied after the stop (%v): the copy from just before it is used", unit, err)
+			err = syncDir(dir)
+		}
+	}
+	if err != nil {
+		// Still say who writes the file from here on: this takes no room on a full disk.
+		if merr := writeSynced(filepath.Join(dir, name(kindNoCopy)), nil); merr != nil {
+			log.Printf("cuttle: WARNING: %s: %v", unit, merr)
+		}
+		return "", err
+	}
+	h.prune(unit)
+	return name(kind), nil
+}
+
+// prune keeps the newest copy of any kind, the newest of a version that failed, the last
+// keepCopies from before a start, and those that the pin and the note name.
+func (h *NautHost) prune(unit string) {
+	cs := h.copies(unit)
+	named := []string{h.named(unit, pinFile), h.named(unit, noteFile)}
+	starts, failed := 0, 0
+	for i, c := range slices.Backward(cs) {
+		keep := i == len(cs)-1 || slices.Contains(named, c.name)
+		switch {
+		case c.kind == kindFailed:
+			failed++
+			keep = keep || failed == 1
+		case c.kind == kindStart && c.size > 0:
+			starts++
+			keep = keep || starts <= keepCopies
+		}
+		if !keep {
+			os.Remove(filepath.Join(h.beforeDir(unit), c.name))
+		}
+	}
+}
+
+// named is the copy that a note or a pin names, "" for none.
+func (h *NautHost) named(unit, file string) string {
+	b, err := readRegular(filepath.Join(h.beforeDir(unit), file))
+	if err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(string(b))
+	if !slices.ContainsFunc(h.copies(unit), func(c savedCopy) bool { return c.name == name }) {
+		return ""
+	}
+	return name
+}
+
+// TryKeep implements reconcile.Keeper: it copies what the running unit has saved, so that a
+// disk without room is noticed while the unit still runs.
+func (h *NautHost) TryKeep(unit string) error {
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	h.mu.Lock()
+	root := h.roots[unit]
+	h.mu.Unlock()
+	var err error
+	if root != "" {
+		err = h.saveRetain(unit, root)
+	}
+	var b []byte
+	if err == nil {
+		b, err = h.readSaved(unit)
+	}
+	if err == nil {
+		err = writeSynced(filepath.Join(h.beforeDir(unit), trialFile), b)
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.EROFS):
+		return h.plain(fmt.Errorf("%w for a copy of its saved values (%w). Make room there. A restart of Cuttle then tries this again, and the next change brings it along", reconcile.ErrNoRoom, err))
+	default:
+		return h.plain(fmt.Errorf("its saved values could not be copied: %w", err))
+	}
+	h.setTrial(unit, true)
+	return nil
+}
+
+// setTrial notes whether the trial copy is of the run that ends now, and returns what it was.
+func (h *NautHost) setTrial(unit string, on bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	was := h.trials[unit]
+	if h.trials == nil {
+		h.trials = map[string]bool{}
+	}
+	h.trials[unit] = on
+	return was
+}
+
+// keepBefore makes the copy that belongs before unit's start on commit, if another commit
+// wrote the file. need: without a copy it is an error.
+func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.Kept, error) {
+	trial := h.setTrial(unit, false)
+	defer os.Remove(filepath.Join(h.beforeDir(unit), trialFile))
+	if wrote(h.copies(unit)) == label(commit) {
+		return reconcile.Kept{Own: true}, nil
+	}
+	if need {
+		// Whether there is room, before anything says that commit writes the file now.
+		b, err := h.readSaved(unit)
+		if err == nil {
+			err = writeSynced(filepath.Join(h.beforeDir(unit), trialFile), b)
+		}
+		if err != nil {
+			return reconcile.Kept{}, fmt.Errorf("the unit is not started on %s: its saved values could not be copied: %w", short(commit), err)
+		}
+		trial = true
+	}
+	name, err := h.addCopy(unit, commit, kind, trial)
+	if err != nil {
+		log.Printf("cuttle: WARNING: unit %s starts on %s and no copy of its saved values could be made: %v. A value that this version can't take is lost.", unit, short(commit), err)
+		return reconcile.Kept{None: true}, nil
+	}
+	return reconcile.Kept{Copy: name}, nil
+}
+
+// neverRan takes the mark back that keepBefore made for a version whose start then failed: the
+// file is still that of the version before. It returns what is left of k.
+func (h *NautHost) neverRan(unit, commit string, k reconcile.Kept) reconcile.Kept {
+	if k.Copy == "" && !k.None {
+		return k
+	}
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	cs := h.copies(unit)
+	if len(cs) == 0 || cs[len(cs)-1].to != label(commit) {
+		return k
+	}
+	last := cs[len(cs)-1]
+	name := fmt.Sprintf("%06d.%s.%s.%s.json", last.n+1, last.to, last.from, kindNotRun)
+	if err := writeSynced(filepath.Join(h.beforeDir(unit), name), nil); err != nil {
+		log.Printf("cuttle: WARNING: %s: %v", unit, err)
+		return k
+	}
+	return reconcile.Kept{}
+}
+
+// plainErr is an error without the path of the state folder in its text.
+type plainErr struct {
+	text string
+	err  error
+}
+
+func (e plainErr) Error() string { return e.text }
+func (e plainErr) Unwrap() error { return e.err }
+
+// plain is err as an apply result may say it, which reaches main and the git server: it names
+// files as they are called in the state folder, not where that is.
+func (h *NautHost) plain(err error) error {
+	if err == nil || h.StateDir == "" || !strings.Contains(err.Error(), h.StateDir) {
+		return err
+	}
+	s := strings.ReplaceAll(err.Error(), strings.TrimSuffix(h.StateDir, "/")+"/", "")
+	return plainErr{strings.ReplaceAll(s, h.StateDir, "the state folder"), err}
+}
+
+// finishRestore puts back the copy that the note names, also when Cuttle died in the middle
+// of it. Each step can be done twice. It reports whether a copy was put back.
+func (h *NautHost) finishRestore(unit string) bool {
+	note := filepath.Join(h.beforeDir(unit), noteFile)
+	name := h.named(unit, noteFile)
+	if name == "" {
+		os.Remove(note)
+		return false
+	}
+	err := func() error {
+		b, err := readRegular(filepath.Join(h.beforeDir(unit), name))
+		if err != nil {
+			return err
+		}
+		cs := h.copies(unit)
+		c := cs[slices.IndexFunc(cs, func(c savedCopy) bool { return c.name == name })]
+		last := cs[len(cs)-1]
+		if last.n == c.n || last.to != c.from || last.kind == kindStart {
+			// The file is still the failed version's. From here on it is the old one's again.
+			if _, err := h.addCopy(unit, c.from, kindFailed, false); err != nil {
+				log.Printf("cuttle: %s: what the failed version saved could not be copied: %v", unit, err)
+			}
+		}
+		testHookStep("set aside")
+		if len(b) == 0 { // the old version had saved nothing
+			if err := os.Remove(h.retainPath(unit)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return syncDir(filepath.Dir(h.retainPath(unit)))
+		}
+		return writeSynced(h.retainPath(unit), b)
+	}()
+	testHookStep("put back")
+	if err != nil {
+		log.Printf("cuttle: WARNING: %s: its saved values from before the change that failed could not be put back (%v): it starts on what that version left. The copy is %s", unit, err, filepath.Join(h.beforeDir(unit), name))
+	}
+	os.Remove(note)
+	return err == nil
+}
+
+// StartKeep implements reconcile.Keeper.
+func (h *NautHost) StartKeep(ctx context.Context, unit, commit string, need bool) (reconcile.Kept, error) {
+	k, _, err := h.start(ctx, unit, commit, kindStart, need)
+	return k, err
+}
+
+// StartBack implements reconcile.Keeper: the start of a roll-back.
+func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconcile.Kept) (*contract.Undone, error) {
+	l := h.savedLock(unit)
+	l.Lock()
+	var u *contract.Undone
+	kind := kindStart
+	if from := h.copyFor(unit, k); from != nil {
+		kind = kindFailed
+		before, berr := readRegular(filepath.Join(h.beforeDir(unit), from.name))
+		after, aerr := h.readSaved(unit)
+		u = undone(before, after, time.Now())
+		if berr != nil || aerr != nil {
+			u = &contract.Undone{Lines: []contract.UndoneLine{{Kind: contract.UndoneUnknown}}}
+		}
+		if u != nil {
+			u.At = from.at
+		}
+		if k.Copy != "" && putBackWhole {
+			dir := h.beforeDir(unit)
+			if h.named(unit, pinFile) == "" {
+				if err := writeSynced(filepath.Join(dir, pinFile), []byte(from.name)); err != nil {
+					log.Printf("cuttle: %s: %v", unit, err)
+				}
+			}
+			if err := writeSynced(filepath.Join(dir, noteFile), []byte(from.name)); err != nil {
+				log.Printf("cuttle: WARNING: %s: its saved values from before the change that failed are not put back: %v", unit, err)
+			}
+		}
+	}
+	l.Unlock()
+	testHookStep("noted")
+	_, back, err := h.start(ctx, unit, commit, kind, false)
+	if u != nil {
+		u.Back = back
+	}
+	return u, err
+}
+
+// copyFor is the copy to hold a failed version's file against: the one its start made, or,
+// if it ran on a file of its own, the newest from before a start. Nil when the start ended
+// before it touched anything.
+func (h *NautHost) copyFor(unit string, k reconcile.Kept) *savedCopy {
+	for _, c := range slices.Backward(h.copies(unit)) {
+		if c.name == k.Copy || k.Copy == "" && (k.Own || k.None) && c.kind == kindStart {
+			return &c
+		}
+	}
+	return nil
+}
+
+// Well implements reconcile.Keeper: an apply was OK, so the copy that a roll-back once
+// started on counts like any other.
+func (h *NautHost) Well(unit string) {
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	os.Remove(filepath.Join(h.beforeDir(unit), pinFile))
+}

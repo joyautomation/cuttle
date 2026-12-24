@@ -285,6 +285,13 @@ func runServe(args []string) int {
 			sys, err := nauts.System(c)
 			return err == nil && slices.Contains(sys.UnitsOn(name), unit)
 		},
+		Units: func(c string) []string {
+			sys, err := nauts.System(c)
+			if err != nil {
+				return nil
+			}
+			return sys.UnitsOn(name)
+		},
 		Last: inst.Last(), Forget: inst.ForgetLast,
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
 	if err != nil {
@@ -348,7 +355,7 @@ func runServe(args []string) int {
 			return svc.WithRunners(st)
 		}, Assets: front.AssetHandler(overlay.Dist()),
 		SpoolDir: filepath.Join(*state, "spool"), Secure: strings.HasPrefix(frontOrigin, "https://"),
-		Runner: onFront,
+		Runner: onFront, Logf: tokens.Logf,
 		ServiceAPI: (&front.ServiceAPI{Intake: svc, Lookup: serviceLookup(svcTokens),
 			SpoolDir: filepath.Join(*state, "spool")}).Handler(),
 	}

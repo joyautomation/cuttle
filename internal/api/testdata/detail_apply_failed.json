@@ -5,7 +5,8 @@
   "by": "admin",
   "created_at": "2026-12-09T18:02:11Z",
   "updated_at": "2026-12-09T18:12:00Z",
-  "state": "apply-failed", "refs": [],
+  "state": "apply-failed",
+  "refs": [],
   "where": {
     "instance": "dev-1",
     "unit": "lift-station",
@@ -234,9 +235,58 @@
         "error": "health check: programs not running after 30s",
         "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
         "rolled_back": true,
-        "at": "2026-12-09T18:12:30Z"
+        "at": "2026-12-09T18:12:30Z",
+        "undone": {
+          "back": true,
+          "at": "2026-12-09T18:11:58Z",
+          "lines": [
+            {
+              "kind": "substitute-ended",
+              "names": [
+                "PT-101"
+              ]
+            },
+            {
+              "kind": "phone-removed",
+              "more": 1
+            },
+            {
+              "kind": "typed",
+              "names": [
+                "LevelSP"
+              ]
+            },
+            {
+              "kind": "rest",
+              "names": [
+                "Pump1Starts"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "unit": "booster",
+        "action": "restart",
+        "ok": false,
+        "error": "not applied, and the unit was not stopped: its saved values could not be copied: no space left on device",
+        "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+        "rolled_back": true,
+        "at": "2026-12-09T18:12:30Z",
+        "untouched": true
+      },
+      {
+        "unit": "wet-well",
+        "action": "restart",
+        "ok": true,
+        "error": "",
+        "commit": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
+        "rolled_back": false,
+        "at": "2026-12-09T18:12:30Z",
+        "no_copy": true
       }
-    ]
+    ],
+    "at_start": true
   },
   "record": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b"
 }

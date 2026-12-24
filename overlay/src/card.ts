@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AheadRevert, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent } from './types';
+import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -280,6 +280,53 @@ const FIRST: Record<string, string> = {
 const SOME = 5;
 const some = (ids: string[], more = true): string => ids.slice(0, SOME).map(clean).join(', ') + (more && ids.length > SOME ? ` and ${ids.length - SOME} more` : '');
 
+/** What a kind of difference means once the copy is back, and when nothing was put back. */
+const UNDONE: Record<string, [back: string, left: string]> = {
+	'substitute-ended': ['Substitute values that were ended are active again', 'Substitute values that were ended'],
+	'substitute-started': ['Substitute values set since are gone', 'Substitute values set since'],
+	unshelved: ['Alarms that were unshelved are shelved again', 'Alarms that were unshelved'],
+	shelved: ['Alarms shelved since are not shelved any more', 'Alarms shelved since'],
+	'in-service': ['Alarms put back in service are out of service again', 'Alarms put back in service'],
+	'out-of-service': ['Alarms taken out of service since are in service again', 'Alarms taken out of service since'],
+	acked: ['Alarms acknowledged since are not acknowledged any more', 'Alarms acknowledged since'],
+	'phone-removed': ['Phones that were removed get alarm messages again', 'Phones that were removed'],
+	'phone-added': ['Phones added since get no alarm messages any more', 'Phones added since'],
+	typed: ['Values that a person entered since are gone', 'Values that a person entered since'],
+	'io-back': ['I/O settings made on the running unit before are active again', 'I/O settings made on the running unit before are gone'],
+	io: ['I/O settings made on the running unit since are gone', 'I/O settings were made on the running unit since'],
+	'program-back': ['Program edits made on the running unit before are active again', 'Program edits made on the running unit before are gone'],
+	program: ['Program edits made on the running unit since are gone', 'Programs edited on the running unit since'],
+	either: ['Changed since by a person or by the program, now as before', 'Changed since by a person or by the program'],
+	other: ['Other saved state changed too', 'Other saved state differs too'],
+	unknown: ['What this undid can\'t be listed: the saved values can\'t be read', 'What differs can\'t be listed: the saved values can\'t be read'],
+};
+/** What a roll-back did to what the unit had saved: a line for each thing people have to know, and the rest to fold away. */
+export function undoneText(u: UnitApply): { head: string; lines: string[]; rest: string } | undefined {
+	const x = u.undone;
+	if (!x?.lines.length) return undefined;
+	const names = (l: { names?: string[]; more?: number }) => !l.names?.length ? (l.more ? `${l.more}` : '')
+		: l.names.map(clean).join(', ') + (l.more ? ` and ${l.more} more` : '');
+	const rest = x.lines.find((l) => l.kind === 'rest');
+	return {
+		head: x.back ? `Everything that ${clean(u.unit)} had saved is back as it was on ${when(x.at)}, before this version started.`
+			: `Nothing was put back: ${clean(u.unit)} goes on with what the failed version left. What differs from the copy of ${when(x.at)}:`,
+		lines: x.lines.filter((l) => l.kind !== 'rest').map((l) => {
+			const t = UNDONE[l.kind]?.[x.back ? 0 : 1] ?? 'Other changes', n = names(l);
+			return n ? `${t}: ${n}` : `${t}.`;
+		}),
+		rest: rest ? names(rest) : '',
+	};
+}
+export const NO_COPY = 'It was started although no copy of its saved values could be made. A value that didn\'t fit is lost. Is the disk full?';
+
+/** What a unit's part of an apply came to. */
+export const unitOutcome = (u: UnitApply): string => (u.ok ? 'ok' : 'failed')
+	+ (u.untouched ? ', it was not stopped and runs the previous commit' : u.rolled_back ? ', rolled back to the previous commit' : '');
+
+/** Whose result it is when Cuttle ended in the middle of the apply. */
+export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'
+	+ (a.ok ? '' : ' It was not tried again after that. If the machine was still starting up then, that can be why it failed.');
+
 /** What Cuttle's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
 export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	const out: string[] = [];
@@ -294,6 +341,8 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 		out.push(!u.commit ? `${clean(u.unit)} is down: it couldn't run this when Cuttle started.`
 			: `${clean(u.unit)} couldn't run this when Cuttle started. It runs ${clean(u.commit).slice(0, 12)}, as before${well ? '' : ', but isn\'t healthy'}`
 				+ (u.still_has ? `, and still has the change ${clean(u.still_has)}, which was undone.` : '.'));
+		const t = undoneText(i!.units.find((x) => x.unit === u.unit)?.last_apply ?? ({} as UnitApply));
+		if (t) out.push(t.head, ...t.lines, ...(t.rest ? [`Other values that changed: ${t.rest}`] : []));
 	}
 	return out;
 }

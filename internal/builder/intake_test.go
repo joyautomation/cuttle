@@ -307,9 +307,9 @@ func TestIntakeLifecycleAndTrailer(t *testing.T) {
 // The apply's error text may quote a unit's files: a service doesn't get it.
 func TestApplyViewDropsErrors(t *testing.T) {
 	v := applyView(&contract.ApplyResult{Commit: "c", OK: false, Units: []contract.UnitApply{
-		{Unit: "lift", Action: contract.ActionRestart, OK: false, Error: "naut: units/lift/x.st: SECRET", Commit: "b", RolledBack: true, At: time.Now()}}})
+		{Unit: "lift", Action: contract.ActionRestart, OK: false, Error: "naut: units/lift/x.st: SECRET", Commit: "b", RolledBack: true, Untouched: true, At: time.Now()}}})
 	b, _ := json.Marshal(v)
-	if bytes.Contains(b, []byte("SECRET")) || v.Units[0].Unit != "lift" || !v.Units[0].RolledBack {
+	if bytes.Contains(b, []byte("SECRET")) || !v.Units[0].Untouched || v.Units[0].Unit != "lift" || !v.Units[0].RolledBack {
 		t.Errorf("%s", b)
 	}
 	if applyView(nil) != nil {

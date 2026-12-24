@@ -1,13 +1,14 @@
 {
   "id": "r-20261209-0007",
-  "state": "applied",
+  "state": "apply-failed",
   "refs": [{"kind": "reef-gap", "id": "lift-station/req-7.2/trip-latency"}],
   "merge_commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
   "apply": {
     "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
-    "ok": true,
+    "ok": false,
     "units": [
-      {"unit": "lift-station", "action": "activate", "ok": true, "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "rolled_back": false}
+      {"unit": "lift-station", "action": "activate", "ok": true, "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "rolled_back": false},
+      {"unit": "overview", "action": "restart", "ok": false, "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "rolled_back": true, "untouched": true}
     ]
   }
 }

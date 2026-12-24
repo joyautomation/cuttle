@@ -86,10 +86,21 @@ export interface FailedStep { unit: string; step: string; errors: number }
 
 export interface UnitApply {
 	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
+	/** with rolled_back: the unit was never stopped */
+	untouched?: boolean;
+	/** it was started, and no copy of its saved values could be made before */
+	no_copy?: boolean;
+	undone?: Undone;
 }
+/** Where a unit's saved state differs between the copy from before a version that failed and what that version left; names
+ * only. back: the unit runs on the copy again; else nothing was put back. */
+export interface Undone { back: boolean; at: string; lines: UndoneLine[] }
+export interface UndoneLine { kind: string; names?: string[]; more?: number }
 export interface Apply { commit: string; ok: boolean; units: UnitApply[];
 	/** why no unit was tried at all; units is then what an earlier result said */
-	error?: string }
+	error?: string;
+	/** Cuttle ended in the middle of the apply, and this is what its next start did */
+	at_start?: boolean }
 
 export interface Detail {
 	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;
