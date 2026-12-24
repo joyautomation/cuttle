@@ -169,8 +169,8 @@ export function remoteText(d: Detail): string | undefined {
 	if (!g) return undefined;
 	const detail = clean(g.detail ?? '').trim();
 	if (d.state === 'approved') {
-		if (g.phase === 'staged') return 'Approved. On its way to the remote, for CI.';
-		if (g.phase === 'waiting') return 'Approved, waiting for CI.' + (detail ? ' ' + sentence(detail) : '');
+		if (g.phase === 'staged' && !g.trouble) return 'Approved. On its way to the remote, for CI.';
+		if (g.phase === 'waiting' && !g.trouble) return 'Approved, waiting for CI.' + (detail ? ' ' + sentence(detail) : '');
 		return detail ? `Approved; ${sentence(detail)}` : undefined; // behind the request that holds main
 	}
 	// The server's detail says "merged, push pending: <reason>" once a push has failed.

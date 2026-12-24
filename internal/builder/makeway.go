@@ -16,7 +16,8 @@ import (
 
 // goesPast is the approved revert that is next and the request whose commit is out for
 // CI in front of it, nil when there is no such pair. A merged request whose push of main
-// is pending isn't one (its commit is on main), nor is another revert.
+// is pending isn't one (its commit is on main), nor is another revert: revertFirst gives no
+// approved one that is behind it.
 func (b *Builder) goesPast(all []store.Request) (revert, front *store.Request) {
 	first := b.revertFirst(all)
 	if b.Remote == nil || first == nil || first.State != store.Approved || holdsMain(*first) {

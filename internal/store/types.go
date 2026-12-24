@@ -125,7 +125,19 @@ type RemoteGate struct {
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 	// MainPushed is true once the remote's main holds the merge.
 	MainPushed bool `json:"main_pushed,omitempty"`
+	// Trouble is why an approved or merged revert waits for the remote, as its last try
+	// found it, "" when that got an answer. Detail has the words.
+	Trouble Trouble `json:"trouble,omitempty"`
 }
+
+// Trouble is what keeps a revert from getting through the remote. It is Cuttle's own
+// word: the remote's text never decides it.
+type Trouble string
+
+const (
+	TroubleDown     Trouble = "down"     // it gives no answer
+	TroubleDiverged Trouble = "diverged" // its main holds commits that Cuttle doesn't have
+)
 
 // Lease is a runner's hold on one round. The browser API shows
 // the runner's name, the round and the times, never the id, the token id

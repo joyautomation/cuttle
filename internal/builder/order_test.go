@@ -739,18 +739,17 @@ func TestARevertAtTheRemote(t *testing.T) {
 	e.want(x, store.Gating)
 	e.one()
 	quiet("after a restart")
-	// Its own push of main counts too, and the card names the way out.
+	// Its own push of main counts too, when it is due, and the card names the way out.
 	fr.ci, fr.pushMain = []CIResult{{State: CIPass, Seen: true}}, errors.New("no network")
 	ck.add(11 * time.Second)
 	e.one()
 	e.want(rv, store.Applying)
-	quiet("its push is pending")
+	ck.add(time.Hour)
 	all, _ := e.st.List()
 	if w := waitingTurn(all, e.get(x), e.b.turnView(all, x)); w == nil || w.Why != api.WaitRevert || !strings.Contains(w.Text, "Stop the push") {
 		t.Errorf("the card: %+v", w)
 	}
 	fr.pushMain = nil
-	ck.add(time.Hour)
 	e.one()
 	e.want(rv, store.Applied)
 	e.one()
