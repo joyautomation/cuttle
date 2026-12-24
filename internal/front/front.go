@@ -334,7 +334,7 @@ func (f *Front) tellLogin(peer string, now time.Time) {
 		}
 		slices.Sort(who)
 	}
-	f.Logf("cuttle sign-in: %d tries refused since the last line like this. Failed tries in the last minute%s: %s", f.loginRefused, from, strings.Join(who, ", "))
+	f.Logf("cuttle sign-in: tries refused since the last line like this: %d. Failed tries in the last minute%s: %s", f.loginRefused, from, strings.Join(who, ", "))
 	f.loginRefused, f.loginTold = 0, now
 }
 

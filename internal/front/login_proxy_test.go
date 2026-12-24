@@ -187,7 +187,7 @@ func TestRefusedLoginsAreLogged(t *testing.T) {
 	}
 	f.loginTold = f.loginTold.Add(-time.Minute)
 	try(f, "127.0.0.1", good, "100.64.0.1")
-	if len(*log) != 2 || !strings.Contains((*log)[1], " 5 tries refused") {
+	if len(*log) != 2 || !strings.Contains((*log)[1], "like this: 5. ") {
 		t.Errorf("%q", *log)
 	}
 	// One that is over isn't named, and those that are not over count once.
