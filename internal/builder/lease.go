@@ -77,6 +77,7 @@ type waiter struct {
 	left    bool                  // gone because the runner hung up, not because Cuttle was slow
 	retired bool                  // gone because its process took again
 	again   chan struct{}         // closed when it is retired
+	yielded map[string]bool       // requests the loop matched again for, as a personal poll had come
 }
 
 // runnerState is what GET /instance shows of a runner: from its token, and
@@ -717,12 +718,29 @@ func (b *Builder) tryTake(ctx context.Context, all []store.Request) (bool, error
 		b.mu.Unlock()
 		return false, nil
 	}
+	// The match was made on the polls of a moment ago. A personal runner's
+	// that came since is in neither: not in polls, and no longer freed for
+	// hold. It is looked for under the lock that registers a poll, in the
+	// one step with the claim.
+	var tokens []runnerapi.Caller // none when no personal poll goes before w's
+	if b.Tokens != nil && w.c.EffectiveScope() == runnerapi.ScopePool && w.c.TokenID != lastRunner(r) {
+		tokens = b.Tokens.Callers()
+	}
 	b.l.mu.Lock()
 	ended := w.gone
-	w.claimed = !ended
+	// Once for each pool poll and request: a personal runner that polls
+	// and drops over and over must not keep the request from the pool.
+	late := !ended && !w.yielded[r.ID] && b.personalPolls(tokens, r, labels)
+	if late {
+		if w.yielded == nil {
+			w.yielded = map[string]bool{}
+		}
+		w.yielded[r.ID] = true
+	}
+	w.claimed = !ended && !late
 	b.l.mu.Unlock()
-	if ended {
-		return true, nil // its poll ended just now: look again without it
+	if ended || late {
+		return true, nil // look again, without the ended poll or with the new one
 	}
 	lease, err := b.startRound(ctx, r, w)
 	if err != nil || lease == nil {
@@ -858,6 +876,22 @@ func (b *Builder) hold(r store.Request, w *waiter, m labelMap) time.Time {
 		b.l.holds[r.ID] = until
 	}
 	return until
+}
+
+// personalPolls reports whether a personal runner that may take r waits for
+// a round now; tokens are the live ones. b.l.mu is held.
+func (b *Builder) personalPolls(tokens []runnerapi.Caller, r store.Request, m labelMap) bool {
+	for _, w := range b.l.waiters {
+		if w.gone || w.claimed {
+			continue
+		}
+		for _, c := range tokens {
+			if c.TokenID == w.c.TokenID && c.EffectiveScope() == runnerapi.ScopePersonal && mayTake(c, w.body.Leases, r, m) == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // lastRunner is the id of the token whose upload was accepted on r's
