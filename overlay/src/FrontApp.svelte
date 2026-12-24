@@ -4,10 +4,10 @@
 	import { FRONT, loginUrl, makeClient } from './api';
 	import Card from './Card.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
-	import { safeHref } from './card';
+	import { aheadNotice, safeHref } from './card';
 	import { rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
-	import type { AgentEvent, Summary, UnitStatus } from './types';
+	import type { AgentEvent, AheadRevert, Summary, UnitStatus } from './types';
 
 	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
@@ -20,10 +20,18 @@
 	// Unsent text per request id: the card is unmounted on Back, the draft is not.
 	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
 	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
-	onMount(() => { client.instance().then((i) => { stub = !!i.stub; units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); }, () => {}); });
+	let ahead = $state<AheadRevert[]>([]);
+	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
+	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'apply-failed'];
+	let asks = 0;
+	function instance() {
+		const mine = ++asks; // an older answer never shows over a newer one
+		client.instance().then((i) => { if (mine === asks) { stub = !!i.stub; ahead = i.ahead ?? []; units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, () => {});
+	}
+	onMount(instance);
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
-	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => { down = x; if (!x) instance(); },
 		onEvent: (e) => {
 			// Keep events only for the open card; others are fetched when opened.
 			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };
@@ -37,6 +45,7 @@
 	<nav aria-label="Requests">
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
+		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
 		{#if units.length}
 			<div class="screens" aria-label="Plant screens"><b>Plant screens</b>
 				{#each units as u (u.unit)}<a href={safeHref(u.url)}>{u.unit}{u.healthy ? '' : ' (not running)'}</a>{/each}
@@ -61,6 +70,7 @@
 		nav a { padding: 16px; }
 	}
 	.screens { padding: 12px 16px; border-bottom: 1px solid #333; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; } .screens a { border: 0; padding: 0; min-height: 44px; display: inline-flex; align-items: center; }
+	.ahead { margin: 0; padding: 12px 16px; border-left: 4px solid #ff5252; border-bottom: 1px solid #333; background: #232321; overflow-wrap: anywhere; } .ahead a { display: inline; padding: 0; border: 0; text-decoration: underline; }
 	nav { display: grid; align-content: start; border-right: 1px solid #333; } nav a { padding: 12px 16px; gap: 2px; color: #9ecbff; text-decoration: none; display: grid; border-bottom: 1px solid #262624; overflow-wrap: anywhere; }
 	nav a { transition: background-color 120ms; } nav a.cur { background: #232321; }
 	@media (prefers-reduced-motion: reduce) { nav a { transition: none; } } small { opacity: 0.7; font-size: 13px; } .err { color: #ff8a80; padding: 0 16px; } .hint { padding: 16px; opacity: 0.7; }

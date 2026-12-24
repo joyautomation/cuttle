@@ -129,13 +129,20 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-overrode', fixture('detail_overrode'));
 	add('r-unpushed', fixture('detail_applied'), { title: 'Revert: Seal-in rung', revert_of: 'r-applied' });
 	add('r-overfailed', fixture('detail_apply_failed'), { decision: { ...fixture('detail_apply_failed').decision, overrode: { hash: 'h', failed: override.override.failed } } });
+	add('r-now', fixture('detail_remote_down'));
+	add('r-nowblocked', fixture('detail_apply_blocked'));
+	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false } });
 	add('r-gating', fixture('detail_gating'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
 	add('r-withdrawn', fixture('detail_withdrawn'));
 	add('r-rejected', fixture('detail_rejected'));
 	add('r-wordsgone', fixture('detail_withdrawn'), { title: 'Long words', decision: { kind: 'reject', by: W('by'), at: '', round: 1, reason: W('reason'), withdrawn: 'before it was merged; approved by ' + W('approver') + ' (round 1)' } });
 	const withdrawn = { checks: 'while round 1 was being checked', merge: 'before it was merged; approved by admin (round 1)' };
+	// The steps of a revert that goes onto the plant first: another offer, and the units' result.
+	state.offer = (id, more) => { Object.assign(details[id].apply_now, more); state.tell(id); };
+	state.onPlant = (id) => { const x = fixture('detail_ahead'); Object.assign(details[id], { state: x.state, decision: x.decision, merge: x.merge, apply: x.apply, remote: x.remote }); state.tell(id); };
 	const ACTS = {
+		'apply-now': (d, b) => Object.assign(d, { can: undefined, apply_now: undefined, decision: { ...d.decision, apply_now: { by: 'admin', at: '2026-12-15T16:10:00Z', why: b.why, along: b.along } } }),
 		stop: (d, b) => withdrawn[b.phase]
 			? Object.assign(d, { state: 'rejected', can: undefined, waiting: undefined, decision: { kind: 'reject', by: 'admin', at: '', round: 1, reason: b.reason, withdrawn: withdrawn[b.phase] } })
 			: b.phase === 'ci'
@@ -241,7 +248,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (res.destroyed) return;
 			res.writeHead(200, { 'content-type': 'application/json' }).end(body); return;
 		}
-		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|comment|reject|revert|events|stop|pickup|drop))?$/.exec(path);
+		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|apply-now|comment|reject|revert|events|stop|pickup|drop))?$/.exec(path);
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
@@ -268,7 +275,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		}
 		if (path === '/_cuttle/api/instance' && req.method === 'GET') {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: unit }, started.units[1]],
-				unpushed_revert: { ...started.unpushed_revert, request: 'r-unpushed' }, start_failed: [{ ...started.start_failed[0], request: 'r-unpushed' }] })); return;
+				unpushed_revert: { ...started.unpushed_revert, request: 'r-unpushed' }, start_failed: ['r-unpushed', 'r-ahead'].map((request) => ({ ...started.start_failed[0], request })), ahead: state.ahead })); return;
 		}
 		if (path === '/_cuttle/api/requests' && req.method === 'GET') {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'r-1', title: 'Pump trip draft', state: 'working', round: 1, cost_usd: 0.1, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0 }, ...Object.values(details).filter((d) => state.listed(d.id)).map((d) => ({ id: d.id, title: d.title, state: d.state, round: d.round, cost_usd: d.cost_usd, by: d.by, via: d.via, created_at: d.created_at, updated_at: d.updated_at, unit: d.where.unit, flags_count: d.flags.length, picked_by: d.picked_by, waiting: d.waiting?.why,

@@ -457,10 +457,14 @@ type Decision struct {
 type ApplyNow struct {
 	By  string    `json:"by"`
 	At  time.Time `json:"at"`
-	Why Trouble   `json:"why,omitempty"` // what kept the revert waiting, "" when nothing was tried yet
+	Why Trouble   `json:"why,omitempty"` // what kept the revert waiting at the click, "" when nothing was tried yet
 	// Along are the other requests on main that some unit didn't run, newest first: they
 	// reach the plant with this one.
 	Along []string `json:"along,omitempty"`
+	// Starts are the units that didn't run, when nobody knew what they ran last. They start
+	// with everything on main, as it was at Main; Along is only what other units lacked then.
+	Starts []string `json:"starts,omitempty"`
+	Main   string   `json:"main,omitempty"`
 	// AppliedAt is when the units had their result (Request.Apply). From then on only the
 	// push is owed, and nothing applies again.
 	AppliedAt *time.Time `json:"applied_at,omitempty"`

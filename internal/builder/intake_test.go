@@ -104,9 +104,13 @@ func TestIntakeServiceReachesNoDecision(t *testing.T) {
 			return err
 		},
 		"Approve": func(c api.Caller) error { _, err := s.Approve(e.ctx, c, res.ID, ab); return err },
-		"Reject":  func(c api.Caller) error { _, err := s.Reject(e.ctx, c, res.ID, api.RejectBody{}); return err },
-		"Stop":    func(c api.Caller) error { _, err := s.Stop(e.ctx, c, res.ID, api.StopBody{Phase: "ci"}); return err },
-		"Revert":  func(c api.Caller) error { _, err := s.Revert(e.ctx, c, res.ID); return err },
+		"ApplyNow": func(c api.Caller) error {
+			_, err := s.ApplyNow(e.ctx, c, res.ID, api.ApplyNowBody{Round: ab.Round, Commit: ab.Commit, Tree: ab.Tree})
+			return err
+		},
+		"Reject": func(c api.Caller) error { _, err := s.Reject(e.ctx, c, res.ID, api.RejectBody{}); return err },
+		"Stop":   func(c api.Caller) error { _, err := s.Stop(e.ctx, c, res.ID, api.StopBody{Phase: "ci"}); return err },
+		"Revert": func(c api.Caller) error { _, err := s.Revert(e.ctx, c, res.ID); return err },
 		"Pickup": func(c api.Caller) error {
 			_, err := s.Pickup(e.ctx, c, res.ID, api.PickupBody{Text: "mine"})
 			return err

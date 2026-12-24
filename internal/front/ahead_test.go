@@ -9,10 +9,17 @@ import (
 	"testing"
 )
 
-// Putting a revert on the plant before its push has no way in yet: nothing outside the
-// builder calls it, and nothing that the front, the API, the agents' tools or the command
-// line know has a name for it. The change that adds the button changes this test, and says who may.
-func TestNothingOutsideReachesApplyNow(t *testing.T) {
+// A person puts a revert on the plant before its push, on the front page's card, and nobody
+// else. So only these name it, outside the builder and the store: the rule table, the API's
+// types, the route and the card. The agents' tools, the service API, the runners' routes and
+// the command line don't, and one place calls the builder's.
+var namesApplyNow = map[string]bool{
+	"internal/authz/authz.go": true, "internal/api/api.go": true, "internal/front/front.go": true,
+	"overlay/src/Card.svelte": true, "overlay/src/card.ts": true, "overlay/src/api.ts": true, "overlay/src/types.ts": true,
+}
+var callsApplyNow = map[string]bool{"internal/builder/service.go": true, "internal/front/front.go": true}
+
+func TestWhoReachesApplyNow(t *testing.T) {
 	calls := regexp.MustCompile(`\.ApplyNow\(`)
 	names := regexp.MustCompile(`(?i)apply[-_ ]?now|applynow|apply[-_ ]?again|applyseen`)
 	files := 0
@@ -24,7 +31,7 @@ func TestNothingOutsideReachesApplyNow(t *testing.T) {
 			if d.IsDir() && d.Name() == "node_modules" {
 				return filepath.SkipDir
 			}
-			if d.IsDir() || strings.HasSuffix(p, "_test.go") || !strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".svelte") {
+			if d.IsDir() || strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, ".test.ts") || !strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".svelte") {
 				return nil
 			}
 			b, err := os.ReadFile(p)
@@ -32,11 +39,11 @@ func TestNothingOutsideReachesApplyNow(t *testing.T) {
 				return err
 			}
 			files++
-			if m := calls.Find(b); m != nil {
+			rel := filepath.ToSlash(strings.TrimPrefix(p, "../../"))
+			if m := calls.Find(b); m != nil && !callsApplyNow[rel] {
 				t.Errorf("%s calls it", p)
 			}
-			rel := filepath.ToSlash(strings.TrimPrefix(p, "../../"))
-			if !strings.HasPrefix(rel, "internal/builder/") && !strings.HasPrefix(rel, "internal/store/") {
+			if !strings.HasPrefix(rel, "internal/builder/") && !strings.HasPrefix(rel, "internal/store/") && !namesApplyNow[rel] {
 				if m := names.Find(b); m != nil {
 					t.Errorf("%s names it: %s", p, m)
 				}

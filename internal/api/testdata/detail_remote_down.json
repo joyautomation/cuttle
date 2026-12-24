@@ -48,7 +48,7 @@
   "decision": {
     "kind": "approve",
     "by": "admin",
-    "at": "2026-12-15T16:08:00Z",
+    "at": "2026-12-15T16:08:00.123456789Z",
     "round": 1,
     "commit": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
     "tree": "1234567890abcdef1234567890abcdef12345678"
@@ -77,7 +77,19 @@
   },
   "twins": [],
   "can": [
-    "stop-ci"
+    "stop-ci",
+    "apply-now"
   ],
+  "apply_now": {
+    "round": 1,
+    "commit": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
+    "tree": "1234567890abcdef1234567890abcdef12345678",
+    "at": "2026-12-15T16:08:00.123456789Z",
+    "why": "down",
+    "along": [
+      "r-20261212-0003",
+      "r-20261209-0007"
+    ]
+  },
   "revert_of": "r-20261209-0007"
 }

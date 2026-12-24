@@ -1,4 +1,4 @@
-import type { DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, ErrorBody, InstanceEvent, ListResponse, Where } from './types';
+import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, ErrorBody, InstanceEvent, ListResponse, Where } from './types';
 
 /** The cuttle front's origin: where this module was loaded from. A module
  * script has no document.currentScript, so use import.meta.url. */
@@ -28,6 +28,8 @@ export interface Client {
 	approve(id: string, v: { round: number; commit: string; tree: string; override?: string }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
 	revert(id: string): Promise<{ id: string }>;
+	/** Puts an approved revert on the plant before the git server has it: the offer that the card showed, unchanged. */
+	applyNow(id: string, o: ApplyOffer): Promise<Detail>;
 	/** Takes on someone else's queued request; text is the picker's own words, all their runner gets. */
 	pickup(id: string, text: string): Promise<Detail>;
 	drop(id: string): Promise<Detail>;
@@ -77,6 +79,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		comment: (id, text) => call(`/requests/${enc(id)}/comment`, json('POST', { text })),
 		approve: (id, v) => call(`/requests/${enc(id)}/approve`, json('POST', v)),
 		reject: (id, reason) => call(`/requests/${enc(id)}/reject`, json('POST', { reason })),
+		applyNow: (id, o) => call(`/requests/${enc(id)}/apply-now`, json('POST', { round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
 		revert: (id) => call(`/requests/${enc(id)}/revert`, { method: 'POST' }),
 		pickup: (id, text) => call(`/requests/${enc(id)}/pickup`, json('POST', { text })),
 		drop: (id) => call(`/requests/${enc(id)}/drop`, { method: 'POST' }),
