@@ -489,3 +489,46 @@ func TestRuns(t *testing.T) {
 		t.Errorf("one that doesn't run: %v", got)
 	}
 }
+
+// A unit that can't run the commit of a start, whichever way it fails, goes back to the
+// commit it is given for that. Without one it stays down, and one that runs never uses it.
+func TestStartGoesBack(t *testing.T) {
+	for _, how := range []string{"error", "sick"} {
+		start := func(back map[string]string, runs string) (*fakeHost, contract.UnitApply) {
+			h := newHost("a", "b")
+			h.run["b"] = "new"
+			if runs != "" {
+				h.run["a"] = runs
+			}
+			no := func(unit, commit string) error {
+				if unit == "a" && commit == "new" {
+					return errors.New("not this one")
+				}
+				return nil
+			}
+			if how == "error" {
+				h.startErr = no
+			} else {
+				h.healthy = no
+			}
+			r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: time.Millisecond}
+			res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "new", Back: back})
+			if err != nil || res.OK {
+				t.Fatalf("%s: %+v %v", how, res, err)
+			}
+			return h, action(res, "a")
+		}
+		h, ua := start(map[string]string{"a": "old"}, "")
+		if h.run["a"] != "old" || ua.OK || !ua.RolledBack || ua.Commit != "old" || ua.Action != contract.ActionStart || !strings.Contains(ua.Error, "not this one") {
+			t.Errorf("%s: %+v, runs %v", how, ua, h.run)
+		}
+		for _, back := range []map[string]string{nil, {"b": "old"}} {
+			if h, ua = start(back, ""); h.run["a"] != "" || ua.RolledBack || ua.Commit != "" || strings.Contains(ua.Error, "apply failed") {
+				t.Errorf("%s, nothing to go back to: %+v, runs %v", how, ua, h.run)
+			}
+		}
+		if h, ua = start(map[string]string{"a": "old"}, "mine"); h.run["a"] != "mine" || ua.Commit != "mine" {
+			t.Errorf("%s, it ran: %+v, runs %v", how, ua, h.run)
+		}
+	}
+}

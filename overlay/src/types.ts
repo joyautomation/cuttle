@@ -178,5 +178,17 @@ export interface RunnerStatus {
 	/** its runner restarted in the last 10 minutes, or two programs hold its token */
 	two_programs?: boolean;
 }
-export interface InstanceEvent { instance: string; units: UnitStatus[]; runners: RunnerStatus[]; stub?: boolean }
+export interface InstanceEvent { instance: string; units: UnitStatus[]; runners: RunnerStatus[]; stub?: boolean;
+	/** from a start with a remote that isn't known to have a revert which the plant runs, until a push carries it */
+	unpushed_revert?: UnpushedRevert;
+	/** units that couldn't run the commit Cuttle started on, until the next apply */
+	start_failed?: StartFailed[];
+}
+/** along: the other requests the next push takes along. went_back: those after it that the plant ran, and doesn't since this start. */
+export interface UnpushedRevert {
+	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[];
+}
+/** commit: what the unit runs instead, '' when it is down. request: the newest one in the commit that it couldn't run.
+ * still_has: the undone request whose change it runs, when request is a revert. */
+export interface StartFailed { unit: string; commit: string; request: string; still_has?: string }
 export interface EventsResponse { round: number; events: AgentEvent[] }

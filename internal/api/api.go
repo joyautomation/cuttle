@@ -372,6 +372,40 @@ type InstanceStatus struct {
 	// Runners are the runners Cuttle has heard from since it started, for "waiting for a runner". Everything in one but name, auth
 	// and blocked is runner says.
 	Runners []RunnerStatus `json:"runners"`
+	// UnpushedRevert is there from a start with a remote that isn't known to have a revert
+	// which the plant runs, until a push carries it.
+	UnpushedRevert *UnpushedRevert `json:"unpushed_revert,omitempty"`
+	// StartFailed are the units that couldn't run the commit Cuttle started on, until the next apply.
+	StartFailed []StartFailed `json:"start_failed,omitempty"`
+}
+
+// Why the remote isn't known to have a revert that the plant runs.
+const (
+	UnpushedBehind   = "behind"   // its main is behind
+	UnpushedEmpty    = "empty"    // it has no main
+	UnpushedDiverged = "diverged" // its main was changed by hand
+	UnpushedRefused  = "refused"  // it refused the token, or the like
+	UnpushedDown     = "down"     // no answer
+)
+
+// UnpushedRevert is a revert that the plant runs and that the remote isn't known to have.
+type UnpushedRevert struct {
+	Request string `json:"request"`
+	Commit  string `json:"commit"` // its merge
+	Why     string `json:"why"`
+	// Along are the other requests that the next push of main takes along, newest first.
+	Along []string `json:"along"`
+	// WentBack are the requests after it that the plant ran and doesn't since this start.
+	WentBack []string `json:"went_back"`
+}
+
+// StartFailed is a unit that couldn't run the commit Cuttle started on.
+type StartFailed struct {
+	Unit    string `json:"unit"`
+	Commit  string `json:"commit"`  // what it runs instead, "" when it is down
+	Request string `json:"request"` // the newest one in the commit that it couldn't run
+	// StillHas is the undone request whose change it runs, when Request is a revert.
+	StillHas string `json:"still_has,omitempty"`
 }
 
 // RunnerStatus is one runner in GET /instance.

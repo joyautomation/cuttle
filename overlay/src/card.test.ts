@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, withdrawal } from './card';
+import { canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
@@ -240,6 +240,27 @@ describe('runnerText', () => {
 	});
 	it('the fixture carries a last cut', () => {
 		expect(runnerText(fx('detail_queued'))).toBe('dana-laptop took round 2 but never started it; it will run again.');
+	});
+});
+
+describe('startLines', () => {
+	const at = (x: object) => ({ instance: 'a', units: [], runners: [], ...x });
+	const v = { request: 'r-4', commit: 'c', why: 'behind', along: [], went_back: [] };
+	it('says where the revert is, what ends it, and what went back, on its own card only', () => {
+		expect(startLines('r-4', undefined)).toEqual([]);
+		expect(startLines('r-3', at({ unpushed_revert: v }))).toEqual([]);
+		expect(startLines('r-4', at({ unpushed_revert: v }))).toEqual(["On the plant. The git server doesn't have it: its main is behind. The next approved change takes it to the git server."]);
+		const got = startLines('r-4', at({ unpushed_revert: { ...v, why: 'down', along: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], went_back: ['r-5'] } }));
+		expect(got[0]).toContain('no answer when Cuttle started. The next approved change takes it to the git server, together with a, b, c, d, e and 2 more.');
+		expect(got[1]).toContain('have them: r-5.');
+	});
+	it('says what a unit runs that could not run it', () => {
+		const f = { unit: 'tank', commit: '0123456789abcdef', request: 'r-4' };
+		expect(startLines('r-3', at({ start_failed: [f] }))).toEqual([]);
+		expect(startLines('r-4', at({ start_failed: [f, { ...f, still_has: 'r-3' }, { ...f, commit: '' }] }))).toEqual([
+			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before.",
+			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before, and still has the change r-3 that this undoes.",
+			"tank is down: it couldn't run this when Cuttle started."]);
 	});
 });
 

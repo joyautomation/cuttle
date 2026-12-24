@@ -35,6 +35,11 @@ func (r *recApplier) Apply(_ context.Context, q contract.ApplyRequest) (contract
 	return contract.ApplyResult{OK: true}, nil
 }
 
+// requestLister is the store as a start reads it.
+type requestLister interface {
+	List() ([]store.Request, error)
+}
+
 type listed struct {
 	all []store.Request
 	err error
@@ -51,13 +56,19 @@ func req(id, merge, onto string, pushed bool, age time.Duration) store.Request {
 		Remote: &store.RemoteGate{MainPushed: pushed, Onto: onto}}
 }
 
+// startOf is a start whose main is head, with no history but what merges gives.
+func startOf(rem builder.Remote, head string, st requestLister, exists func(string) bool, merges func() ([]builder.Merge, error), logf func(string, ...any)) builder.Start {
+	return builder.Start{Remote: rem, Head: head, List: st.List, Merges: merges, Exists: exists, Logf: logf,
+		Holds: func(c, old string) bool { return c == old }, Wants: func(string, string) bool { return true }}
+}
+
 func runStart(t *testing.T, rem builder.Remote, head string, st requestLister, exists func(string) bool) (string, string, error) {
 	t.Helper()
 	ap := &recApplier{}
 	var log []string
-	_, err := startPlant(context.Background(), ap, rem, head, st, exists, noMerges, func(f string, a ...any) {
+	_, _, err := startPlant(context.Background(), ap, startOf(rem, head, st, exists, func() ([]builder.Merge, error) { return nil, nil }, func(f string, a ...any) {
 		log = append(log, strings.TrimSpace(strings.ReplaceAll(fmt.Sprintf(f, a...), "\n", " ")))
-	})
+	}))
 	if err != nil {
 		return "", strings.Join(log, "|"), err
 	}
@@ -152,8 +163,8 @@ func TestStartPlantSkipsCommitsTheRepoLacks(t *testing.T) {
 // F1: a store that can't be read is an error, never a silent fallback.
 func TestStartPlantStoreUnreadable(t *testing.T) {
 	ap := &recApplier{}
-	_, err := startPlant(context.Background(), ap, heldRemote{err: errors.New("down")}, "m9",
-		listed{err: errors.New("closed")}, everything, noMerges, func(string, ...any) {})
+	_, _, err := startPlant(context.Background(), ap, startOf(heldRemote{err: errors.New("down")}, "m9",
+		listed{err: errors.New("closed")}, everything, noMerges, func(string, ...any) {}))
 	if err == nil || len(ap.got) != 0 {
 		t.Fatalf("started with an unreadable store: %v applies %d", err, len(ap.got))
 	}
@@ -170,8 +181,8 @@ func TestStartPlantProbeIsBounded(t *testing.T) {
 	if err != nil || c != "m1" {
 		t.Fatalf("%q %v", c, err)
 	}
-	if d := time.Since(t0); d > startProbe+5*time.Second || d < startProbe-time.Second {
-		t.Errorf("took %v, the probe is %v", d, startProbe)
+	if d := time.Since(t0); d > builder.StartProbe+5*time.Second || d < builder.StartProbe-time.Second {
+		t.Errorf("took %v, the probe is %v", d, builder.StartProbe)
 	}
 }
 
@@ -191,7 +202,7 @@ func TestStartPlantOnARevertAhead(t *testing.T) {
 	}
 	start := func(rem builder.Remote, x store.Request, merges func() ([]builder.Merge, error)) (string, error) {
 		ap := &recApplier{}
-		_, err := startPlant(context.Background(), ap, rem, "m2", listed{all: []store.Request{x, bad}}, everything, merges, func(string, ...any) {})
+		_, _, err := startPlant(context.Background(), ap, startOf(rem, "m2", listed{all: []store.Request{x, bad}}, everything, merges, func(string, ...any) {}))
 		if len(ap.got) == 0 {
 			return "", err
 		}

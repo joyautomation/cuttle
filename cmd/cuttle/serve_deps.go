@@ -38,16 +38,6 @@ type deps struct {
 	Runner sandbox.Runner
 }
 
-// applyAll is the apply that starts every assigned unit: no Prev, and no
-// changed paths (nothing runs yet, so every assigned unit starts).
-func applyAll(commit string) contract.ApplyRequest {
-	return contract.ApplyRequest{Commit: commit}
-}
-
-// startProbe bounds the start's one question to the remote: a black-holed
-// remote must not hold the plant back for the git timeout.
-const startProbe = 15 * time.Second
-
 // plantStart is the start apply: it ends the controllers that a killed serve left
 // running, every one before the first unit starts, and only once the commit's
 // system.yaml reads. A start that can't happen leaves them controlling.
@@ -64,93 +54,15 @@ func (p plantStart) Apply(ctx context.Context, req contract.ApplyRequest) (contr
 	return p.inst.Apply(ctx, req)
 }
 
-// requestLister is the store as the start reads it.
-type requestLister interface {
-	List() ([]store.Request, error)
-}
-
-// fallbackStart is the commit to start on when the remote can't be asked,
-// and why (for the log). Never a merge that isn't known pushed:
-//   - a request merged here whose push of main never went through: the
-//     commit before the oldest such merge (its Remote.Onto);
-//   - else the newest merge recorded as pushed (by the store's order, and
-//     only a commit the repo holds);
-//   - else local head: no request ever went through the remote.
-func fallbackStart(all []store.Request, head string, exists func(string) bool) (string, string) {
-	var unpushed, pushed *store.Request
-	through := false
-	for i := range all {
-		r := &all[i]
-		if r.Remote == nil || r.Merge == "" {
-			continue
-		}
-		through = true
-		switch {
-		case !r.Remote.MainPushed:
-			if unpushed == nil || r.UpdatedAt.Before(unpushed.UpdatedAt) {
-				unpushed = r
-			}
-		case exists(r.Merge):
-			if pushed == nil || r.UpdatedAt.After(pushed.UpdatedAt) {
-				pushed = r
-			}
-		}
+// startPlant is the start apply: every assigned unit on the commit that builder.Start
+// chooses, and one that can't run it on what it ran before.
+func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (builder.StartPlan, contract.ApplyResult, error) {
+	p, err := s.Plan(ctx)
+	if err != nil {
+		return p, contract.ApplyResult{}, err
 	}
-	if unpushed != nil {
-		if on := unpushed.Remote.Onto; on != "" && exists(on) {
-			return on, "the commit before " + unpushed.ID + ", the oldest merge whose push of main never went through"
-		}
-	}
-	if pushed != nil {
-		return pushed.Merge, "the newest merge recorded as pushed (" + pushed.ID + ")"
-	}
-	if through {
-		return head, "LOCAL HEAD: requests went through the remote but no commit known to be pushed is in the repo"
-	}
-	return head, "local head: no request ever went through the remote"
-}
-
-// startPlant is the start apply: every assigned unit on the commit the
-// remote holds, or on that of a revert that a person sent onto the plant before the remote
-// had it (builder.StartOn): the remote's would bring the bad change back. With a remote
-// that can't be asked (down, token refused, a hand-edited main) the plant still starts, on fallbackStart's commit,
-// and the log says which case it took and both commits. A store that can't
-// be read is an error: the start doesn't guess.
-func startPlant(ctx context.Context, inst interface {
-	Apply(context.Context, contract.ApplyRequest) (contract.ApplyResult, error)
-}, rem builder.Remote, head string, st requestLister, exists func(string) bool, merges func() ([]builder.Merge, error), logf func(string, ...any)) (contract.ApplyResult, error) {
-	commit := head
-	var ahead *store.Request
-	var all []store.Request
-	if rem != nil {
-		var err error
-		if all, err = st.List(); err != nil {
-			return contract.ApplyResult{}, fmt.Errorf("the request store can't be read (%v): not guessing which commit to start on", err)
-		}
-		if ahead, err = builder.StartOn(all, merges); err != nil {
-			return contract.ApplyResult{}, err
-		}
-	}
-	if ahead != nil {
-		commit = ahead.Merge
-		logf("cuttle serve: starting on %s, the revert %s, which went onto the plant before the remote had it", commit, ahead.ID)
-	} else if rem != nil {
-		pctx, cancel := context.WithTimeout(ctx, startProbe)
-		held, err := rem.HeldHead(pctx, head)
-		cancel()
-		switch {
-		case err == nil:
-			if held != head {
-				logf("cuttle serve: local main %s is ahead of the remote's: starting on the remote's %s", head, held)
-			}
-			commit = held
-		default:
-			var why string
-			commit, why = fallbackStart(all, head, exists)
-			logf("cuttle serve: the remote can't be asked (%v): starting on %s, %s; local main is %s", err, commit, why, head)
-		}
-	}
-	return inst.Apply(ctx, applyAll(commit))
+	res, err := inst.Apply(ctx, p.Request())
+	return p, res, err
 }
 
 // newDeps opens the system repo (a bare repo made by gitws.Init, owned by us

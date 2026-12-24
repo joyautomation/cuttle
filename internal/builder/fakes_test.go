@@ -323,6 +323,18 @@ func (w *memWS) Merges(ctx context.Context, without string) ([]Merge, error) {
 	return out, nil
 }
 
+// holds: c is old, or comes after it.
+func (w *memWS) holds(c, old string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for ; c != "" && w.commits[c] != nil; c = w.commits[c].parent {
+		if c == old {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *memWS) Merge(ctx context.Context, m MergeSpec) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

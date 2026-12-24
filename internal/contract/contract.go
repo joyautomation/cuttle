@@ -18,6 +18,9 @@ type ApplyRequest struct {
 	// Commit (relative to the unit's directory). system.yaml changes are
 	// under the unit "". The runtime classifies these itself.
 	Changed map[string][]string
+	// Back is only for the apply of a start, when no unit runs: the commit that a unit
+	// goes back to if it can't run Commit. Without one it stays down.
+	Back map[string]string
 }
 
 // Action is what the runtime did to a unit.

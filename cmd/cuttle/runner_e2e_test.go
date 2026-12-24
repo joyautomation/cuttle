@@ -266,7 +266,8 @@ func (e *e2e) serve(env []string, args ...string) *proc {
 		"CUTTLE_TEST_LEASE_TIMES=heartbeat=1s,ttl=3s,sweep=200ms"}, env...)
 	srv := start(t, "serve", env, e.cuttle, append([]string{"serve", "--repo", e.repo, "--state", e.state, "--addr", addr,
 		"--naut", e.naut, "--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo + 20), "--round-timeout", "2m"}, args...)...)
-	waitFor(t, "serve to listen", 30*time.Second, func() bool {
+	// A unit that isn't well at the start holds it for the reconciler's 30 s.
+	waitFor(t, "serve to listen", 75*time.Second, func() bool {
 		select {
 		case <-srv.done:
 			t.Fatalf("serve exited: %v", srv.cmd.ProcessState)

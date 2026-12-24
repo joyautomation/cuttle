@@ -213,10 +213,14 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		return ua
 	case !isRunning:
 		ua.Action = contract.ActionStart
+		back := req.Back[unit]
 		if err := r.Host.Start(ctx, unit, req.Commit); err != nil {
+			if back != "" {
+				return r.rollback(ctx, ua, back, err)
+			}
 			return fail(err)
 		}
-		return r.settle(ctx, ua, req.Commit, "", false)
+		return r.settle(ctx, ua, req.Commit, back, false)
 	case cur == req.Commit:
 		return ua // idempotent: already there
 	}
