@@ -246,7 +246,7 @@ describe('remoteText', () => {
 		expect(remoteText(at('applying', { detail: 'plant-ci: passed' }))).toBe('Merged. Pushing main to the remote.'); // left from CI
 	});
 	it('says why a revert waits, wherever it is on its way', () => {
-		const detail = 'the git server gives no answer, so this waits and asks again: dial tcp: i/o timeout';
+		const detail = 'the git server or its CI gives no answer, so this waits and asks again: dial tcp: i/o timeout';
 		expect(remoteText(fx('detail_remote_down'))).toBe(`Approved; ${detail}.`);
 		for (const phase of ['failed', 'staged']) expect(remoteText(at('approved', { phase, trouble: 'down', detail }))).toBe(`Approved; ${detail}.`);
 	});

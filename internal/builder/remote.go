@@ -152,6 +152,13 @@ func (b *Builder) waitsForRemote(r store.Request) bool {
 		(r.State == store.Approved || r.State == store.Applying)
 }
 
+// noTrouble is for a request that ends, or goes back: it doesn't wait for the remote any more.
+func noTrouble(x *store.Request) {
+	if x.Remote != nil {
+		x.Remote.Trouble = ""
+	}
+}
+
 // remoteTurn narrows the approvals pick may take: the one holding main,
 // and only when its next CI read is due. Without one, all but the reverts whose next
 // try at the remote isn't due.
@@ -653,7 +660,7 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 // try. That isn't an error of the step, however often it happens: the bad change is on
 // the plant meanwhile, and only the remote, or a person, can end the wait.
 func (b *Builder) waitForRemote(r store.Request, err error) error {
-	trouble, detail := store.TroubleDown, "the git server gives no answer, so this waits and asks again: "+shortText(err.Error())
+	trouble, detail := store.TroubleDown, "the git server or its CI gives no answer, so this waits and asks again: "+shortText(err.Error())
 	var ref *RefusedError
 	if errors.As(err, &ref) {
 		trouble, detail = store.TroubleDiverged, "somebody else changed main at the git server, so this waits and asks again: "+shortText(ref.Why)

@@ -92,6 +92,7 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 			return err
 		}
 		x.Decision = nil
+		noTrouble(x)
 		x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "not merged: " + why})
 		return nil
 	}))

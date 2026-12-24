@@ -60,7 +60,7 @@
     "staged": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
     "pushed_at": "2026-12-15T16:08:10Z",
     "checked_at": "2026-12-15T16:09:10Z",
-    "detail": "the git server gives no answer, so this waits and asks again: dial tcp: i/o timeout",
+    "detail": "the git server or its CI gives no answer, so this waits and asks again: dial tcp: i/o timeout",
     "trouble": "down"
   },
   "round": 1,

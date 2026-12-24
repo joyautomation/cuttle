@@ -464,3 +464,213 @@ func TestAPersonAndARevertThatWaits(t *testing.T) {
 		t.Error("the trouble is no change for the card")
 	}
 }
+
+// A revert that waited, and goes back to review because main moved and its new checks fail,
+// leaves no next try, which would keep the loop awake, and no trouble.
+func TestARevertThatStopsWaitingLeavesNothing(t *testing.T) {
+	e, fr, ck, target := remoteOrder(t)
+	x := e.inReview(over("x"))
+	rv := e.revert(target)
+	e.one()
+	e.ok(e.approve(rv))
+	fr.mainErr = errDown
+	e.one()
+	for _, d := range []time.Duration{11, 21, 41} {
+		ck.add(d * time.Second)
+		e.one()
+	}
+	e.want(rv, store.Approved) // next try in 80 s
+	fr.mainErr = nil
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	e.ok(e.approve(x))
+	e.one()
+	e.one()
+	ck.add(11 * time.Second)
+	e.one()
+	e.want(x, store.Applied)
+	e.want(rv, store.Approved)
+	e.g.held.Store(rv, func(ctx context.Context) ([]store.GateStep, error) {
+		return []store.GateStep{{Unit: "lift", Step: store.StepCheck, OK: false}}, nil
+	})
+	ck.add(80 * time.Second)
+	e.one()
+	r := e.get(rv)
+	if r.State == store.Approved || r.State.Terminal() {
+		t.Fatalf("scenario not reached: %s", r.State)
+	}
+	if d, ok := e.b.ciWait(); ok {
+		t.Errorf("a due time is left for a request in %s; the loop wakes every %v", r.State, d)
+	}
+	if r.Remote != nil && r.Remote.Trouble != "" {
+		t.Errorf("trouble %q stays on a request in %s", r.Remote.Trouble, r.State)
+	}
+}
+
+// A merged revert whose push waits ends when Cuttle runs without the remote. It waits for
+// nothing then, and doesn't say so.
+func TestAMergedRevertThatEndsHasNoTrouble(t *testing.T) {
+	e, fr, ck, rv := approvedRevert(t)
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	e.one()
+	e.one()
+	fr.pushMain = errDown
+	ck.add(11 * time.Second)
+	e.one()
+	e.want(rv, store.Applying)
+	e.b.Remote, e.b.ciDue = nil, map[string]time.Time{}
+	for range MaxErrors {
+		e.b.Step(e.ctx)
+	}
+	r := e.want(rv, store.ApplyFailed)
+	if r.Remote == nil || r.Remote.Trouble != "" {
+		t.Errorf("trouble %+v stays on a request that ended as %s", r.Remote, r.State)
+	}
+}
+
+// A person ends the wait while a try is under way: the click wins, and the try writes nothing.
+func TestAPersonDuringATry(t *testing.T) {
+	for _, down := range []bool{true, false} {
+		e, fr, _, rv := approvedRevert(t)
+		if down {
+			fr.mainErr = errDown
+		}
+		fr.onCheckMain = func() {
+			fr.onCheckMain = nil
+			if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopMerge, Round: 1, Reason: "no"}); err != nil {
+				t.Errorf("withdraw: %v", err)
+			}
+		}
+		did, err := e.b.Step(e.ctx)
+		r := e.want(rv, store.Rejected)
+		if err != nil || !did || e.b.errs[rv] != 0 {
+			t.Errorf("down=%v: %v %v errs %d", down, did, err, e.b.errs[rv])
+		}
+		if r.Remote != nil && r.Remote.Trouble != "" {
+			t.Errorf("down=%v: the try wrote on a withdrawn request: %+v", down, r.Remote)
+		}
+		head, _ := e.ws.Head(e.ctx)
+		for range 3 {
+			e.b.Step(e.ctx)
+		}
+		if h, _ := e.ws.Head(e.ctx); e.ws.merges != 1 || len(e.b.ciDue) != 0 {
+			t.Errorf("down=%v: merges %d, head moved %v, due %v", down, e.ws.merges, h != head, e.b.ciDue)
+		}
+	}
+	// Stop waiting for CI while a read of CI fails.
+	e, fr, ck, rv := approvedRevert(t)
+	e.one()
+	e.one()
+	fr.ciErr = errDown
+	fr.onCI = func() {
+		fr.onCI = nil
+		if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopCI}); err != nil {
+			t.Errorf("stop: %v", err)
+		}
+	}
+	ck.add(11 * time.Second)
+	did, err := e.b.Step(e.ctx)
+	r := e.want(rv, store.Review)
+	if err != nil || !did || e.b.errs[rv] != 0 || r.Remote.Trouble != "" || r.Decision != nil {
+		t.Errorf("%v %v %+v", did, err, r.Remote)
+	}
+	if _, ok := e.b.ciDue[rv]; ok {
+		t.Errorf("a due time is left: the loop wakes for nothing")
+	}
+}
+
+// While a revert waits, another request goes out for CI: the card still says what the
+// revert waits for.
+func TestAWaitingRevertKeepsItsWords(t *testing.T) {
+	e, fr, _, target := remoteOrder(t)
+	x := e.inReview(over("x"))
+	rv := e.revert(target)
+	e.one()
+	e.ok(e.approve(rv))
+	fr.mainErr = errDown
+	e.one()
+	fr.mainErr = nil
+	e.ok(e.approve(x))
+	e.one()
+	e.one()
+	if !holdsMain(e.get(x)) {
+		t.Fatal("x isn't out")
+	}
+	e.b.Step(e.ctx)
+	r := e.get(rv)
+	if r.Remote.Trouble != store.TroubleDown || r.Remote.Detail == "waits for "+x+" to reach the remote" {
+		t.Errorf("the note was written over: %+v", r.Remote)
+	}
+}
+
+// A merged revert whose push is refused, or stopped by a person, waits for nothing any more.
+func TestAPushThatEndsLeavesNoTrouble(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		e, fr, ck, rv := approvedRevert(t)
+		fr.ci = []CIResult{{State: CIPass, Seen: true}}
+		e.one()
+		e.one()
+		fr.pushMain = errDown
+		ck.add(11 * time.Second)
+		e.one()
+		if r := e.want(rv, store.Applying); r.Remote.Trouble != store.TroubleDown {
+			t.Fatalf("%+v", r.Remote)
+		}
+		if stop {
+			if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			fr.pushMain = &RefusedError{Why: "protected"}
+			ck.add(11 * time.Second)
+			e.one()
+		}
+		if r := e.want(rv, store.ApplyFailed); r.Remote.Trouble != "" {
+			t.Errorf("stop=%v: trouble stays: %+v", stop, r.Remote)
+		}
+	}
+}
+
+// Without the remote, another request that is out for CI doesn't merge, and a revert's
+// staged ref is dropped.
+func TestWithoutTheRemoteOnlyARevertGoesOn(t *testing.T) {
+	e, _, _, _ := remoteOrder(t)
+	x := e.inReview(over("x"))
+	e.ok(e.approve(x))
+	e.one()
+	e.one()
+	if !holdsMain(e.get(x)) {
+		t.Fatal("x isn't out")
+	}
+	e.b.Remote, e.b.ciDue = nil, map[string]time.Time{}
+	merges := e.ws.merges
+	e.b.Step(e.ctx)
+	if e.ws.merges != merges || e.get(x).State == store.Applied {
+		t.Errorf("another request merged without the CI it was out for")
+	}
+	e, _, _, rv := approvedRevert(t)
+	e.one()
+	e.one()
+	e.b.Remote, e.b.ciDue = nil, map[string]time.Time{}
+	drops := len(e.ws.drops)
+	e.one()
+	e.want(rv, store.Applied)
+	if len(e.ws.drops) == drops {
+		t.Errorf("the staged ref stays")
+	}
+}
+
+// A push of main that fails isn't trouble for another request.
+func TestOnlyARevertHasTrouble(t *testing.T) {
+	e, fr, ck, _ := remoteOrder(t)
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	x := e.inReview(over("x"))
+	e.ok(e.approve(x))
+	e.one()
+	e.one()
+	fr.pushMain = errDown
+	ck.add(11 * time.Second)
+	e.one()
+	if r := e.want(x, store.Applying); r.Remote.Trouble != "" {
+		t.Errorf("%+v", r.Remote)
+	}
+}

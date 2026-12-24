@@ -443,6 +443,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	switch cur.State {
 	case store.Applying:
 		_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
+			noTrouble(x)
 			x.Apply = &contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
 			return nil
 		}))
@@ -477,6 +478,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		}
 		if !merged {
 			_, gerr = b.Store.Transition(r.ID, store.Failed, store.From(store.Approved, func(x *store.Request) error {
+				noTrouble(x)
 				x.FailedReason = reason
 				return nil
 			}))
@@ -488,6 +490,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		}))
 		if gerr == nil {
 			_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
+				noTrouble(x)
 				x.Apply = &contract.ApplyResult{Commit: m, OK: false, Units: []contract.UnitApply{}}
 				return nil
 			}))
@@ -1077,6 +1080,11 @@ func (b *Builder) revertRound(ctx context.Context, r store.Request, head string)
 // moved, then onto main with the record file, then applied. Nothing
 // is merged whose round has no gate result, even after a restart.
 func (b *Builder) approved(ctx context.Context, r store.Request) error {
+	if !holdsMain(r) {
+		// It was its turn, so a next try that it waited for is due. One that fails again sets
+		// another; without this the time would stay if it goes back to review instead.
+		b.clearDue(r.ID)
+	}
 	if m, ok, err := b.WS.Merged(ctx, r.ID); err != nil {
 		return err
 	} else if ok {
@@ -1112,6 +1120,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				}
 				x.NextRound, x.Conflict, x.Decision = store.RoundRebase, rp.Conflict, nil
 				x.ConflictBase = x.Base
+				noTrouble(x)
 				return nil
 			}))
 			return err
@@ -1176,6 +1185,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 					return err
 				}
 				x.Decision = nil
+				noTrouble(x)
 				x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "the gate fails after rebasing onto main"})
 				return nil
 			}))
@@ -1203,6 +1213,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 					return err
 				}
 				x.Decision = nil
+				noTrouble(x)
 				if len(units) > 0 {
 					x.Flags = addFlag(x.Flags, screensUnseen(units))
 				}
