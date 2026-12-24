@@ -34,6 +34,16 @@ func svcSetup(t *testing.T, script string) (*env, *Service) {
 	return e, s
 }
 
+// fileClock puts the service's clock and the store's, which stamps
+// CreatedAt, on one that only the test moves: what counts requests by day
+// or by age compares the two. It starts at noon, UTC, and is set up before
+// anything is filed.
+func fileClock(e *env, s *Service) *clock {
+	c := &clock{at: time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)}
+	s.Now, e.st.Now = c.now, c.now
+	return c
+}
+
 func code(err error) string {
 	if err == nil {
 		return ""

@@ -102,8 +102,7 @@ func TestAgentFiles(t *testing.T) {
 // another person's agent or a service with the person's name.
 func TestAgentFilingLimits(t *testing.T) {
 	e, s := viaSetup(t, editLift)
-	now := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour) // the store stamps with the real clock
-	s.Now = func() time.Time { return now }
+	c := fileClock(e, s)
 	var n atomic.Int32
 	file := func(c api.Caller) (string, error) {
 		in := api.CreateInput{Text: fmt.Sprint("x", n.Add(1))} // each its own: the same one again files nothing
@@ -170,7 +169,7 @@ func TestAgentFilingLimits(t *testing.T) {
 			t.Errorf("the 21st of the day, restart %v: %v", restart, err)
 		}
 	}
-	now = now.Add(13 * time.Hour)
+	c.add(13 * time.Hour)
 	if _, err := file(agent); err != nil {
 		t.Errorf("the next day: %v", err)
 	}
@@ -181,10 +180,7 @@ func TestAgentFilingLimits(t *testing.T) {
 // that gave up on a call repeats it.
 func TestAgentFilesTheSameAgain(t *testing.T) {
 	e, s := viaSetup(t, editLift)
-	// Noon UTC: the clock moves by minutes below, and the count of requests
-	// filed today starts again at 0 on a new UTC day.
-	noon := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	s.Now = func() time.Time { return noon }
+	clk := fileClock(e, s)
 	in := api.CreateInput{Text: "Trip on high level", Unit: "lift"}
 	first, err := s.Create(e.ctx, agent, in)
 	if err != nil || first.Already != "" {
@@ -202,7 +198,7 @@ func TestAgentFilesTheSameAgain(t *testing.T) {
 		}
 		return res.ID
 	}
-	at := func(d time.Duration) { s.Now = func() time.Time { return was.CreatedAt.Add(d) } }
+	at := func(d time.Duration) { clk.set(was.CreatedAt.Add(d)) }
 	at(refileTime - time.Second)
 	same("again", agent, in, true)
 	same("by another token", agentOf("admin", "desk"), in, true)
@@ -254,12 +250,13 @@ func TestAgentFilesTheSameAgain(t *testing.T) {
 // Ten minutes on, the same words are a new request.
 func TestAgentFilesAgainLater(t *testing.T) {
 	e, s := viaSetup(t, editLift)
+	c := fileClock(e, s)
 	in := api.CreateInput{Text: "Trip on high level", Unit: "lift"}
 	first, err := s.Create(e.ctx, agent, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Now = func() time.Time { return e.get(first.ID).CreatedAt.Add(refileTime) }
+	c.add(refileTime)
 	if res, err := s.Create(e.ctx, agent, in); err != nil || res.ID == first.ID || res.Already != "" {
 		t.Errorf("%+v %v", res, err)
 	}

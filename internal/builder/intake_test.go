@@ -386,8 +386,7 @@ func TestIntakeOpenLimits(t *testing.T) {
 // the count again, and another service's count is its own.
 func TestIntakePerDayCap(t *testing.T) {
 	e, s := svcSetup(t, editLift)
-	now := time.Date(2026, 12, 14, 23, 0, 0, 0, time.UTC)
-	s.Now = func() time.Time { return now }
+	c := fileClock(e, s)
 	file := func(c api.Caller) (string, error) {
 		res, err := s.Create(e.ctx, c, api.CreateInput{Text: "x", Refs: []store.Ref{{Kind: store.RefReefGap, ID: "looping"}}})
 		return res.ID, err
@@ -410,7 +409,7 @@ func TestIntakePerDayCap(t *testing.T) {
 	if _, err := s.Create(e.ctx, front, api.CreateInput{Text: "x", Where: api.WhereInput{Page: "/"}}); err != nil {
 		t.Errorf("a person: %v", err)
 	}
-	now = now.Add(2 * time.Hour) // past midnight UTC
+	c.add(13 * time.Hour) // past midnight UTC
 	if _, err := file(reef); err != nil {
 		t.Errorf("the next day: %v", err)
 	}
@@ -436,10 +435,7 @@ func TestIntakeLimitsSurviveRestart(t *testing.T) {
 // the next UTC day starts the count again.
 func TestIntakeDayCapSurvivesRestart(t *testing.T) {
 	e, s := svcSetup(t, editLift)
-	// Noon of the real UTC day, not a fixed date: the store stamps CreatedAt
-	// with the real clock, and the count after a restart is rebuilt from it.
-	now := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
-	s.Now = func() time.Time { return now }
+	clk := fileClock(e, s)
 	file := func(c api.Caller) error {
 		res, err := s.Create(e.ctx, c, api.CreateInput{Text: "x", Refs: []store.Ref{{Kind: store.RefReefGap, ID: "g"}}})
 		if err == nil && c.Service == "reef" {
@@ -460,7 +456,7 @@ func TestIntakeDayCapSurvivesRestart(t *testing.T) {
 		t.Errorf("another service after a restart: %v", err)
 	}
 	s.filers = nil
-	now = now.Add(13 * time.Hour) // past midnight UTC
+	clk.add(13 * time.Hour) // past midnight UTC
 	if err := file(reef); err != nil {
 		t.Errorf("the next day after a restart: %v", err)
 	}
