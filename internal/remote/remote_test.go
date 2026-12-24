@@ -759,6 +759,31 @@ func TestTheCommandsForAMainChangedByHand(t *testing.T) {
 	}
 }
 
+// Cuttle's branch is gone from the server: the commands stop at their first step, and
+// nothing there changes.
+func TestTheCommandsWithoutTheBranchChangeNothing(t *testing.T) {
+	f := newFixture(t, nil)
+	ours := f.commit(t, "", "a", "one")
+	if err := f.r.PushMain(ctx, ours); err != nil {
+		t.Fatal(err)
+	}
+	staged, theirs := f.commit(t, ours, "b", "revert"), f.commit(t, "", "h", "by hand")
+	git(t, f.sys, "push", "-q", "-f", f.remote, theirs+":refs/heads/main")
+	if err := f.r.PushBranch(ctx, id1, staged); err != nil {
+		t.Fatal(err)
+	}
+	dir := f.clone(t)
+	git(t, f.remote, "update-ref", "-d", "refs/heads/cuttle/"+id1)
+	refs := git(t, f.remote, "for-each-ref")
+	r := store.Request{ID: id1, State: store.Approved, Remote: &store.RemoteGate{Phase: store.RemoteWaiting, Trouble: store.TroubleDiverged, Theirs: theirs, Staged: staged, AtBranch: staged}}
+	if err := typed(t, dir, builder.GitFix(r, ours)); err == nil || !strings.Contains(err.Error(), "couldn't find remote ref") {
+		t.Errorf("%v", err)
+	}
+	if got := git(t, f.remote, "for-each-ref"); got != refs {
+		t.Errorf("the server changed:\n%s\nwas\n%s", got, refs)
+	}
+}
+
 // Main is protected: Cuttle's push of it is refused, its branch gets there, and somebody who
 // may lets that very commit in.
 func TestTheCommandsForAProtectedMain(t *testing.T) {

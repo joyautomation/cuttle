@@ -353,6 +353,47 @@ func TestTheBranchWithOursIsLookedAtAgain(t *testing.T) {
 	}
 }
 
+// A revert that is out for CI doesn't push again, so a branch deleted then stays gone. The
+// way out is on the card: stop waiting for CI, and approve it again. Its first look at main
+// then puts the branch up.
+func TestABranchDeletedWhileOutForCIComesBackAfterAStop(t *testing.T) {
+	theirs := strings.Repeat("a", 40)
+	e := aheadCase(t, "out for CI")
+	_, err := e.st.Update(e.get(e.rv).RevertOf, func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
+	e.ok(err)
+	e.fr.down(nil)
+	e.fr.mainErr = &RefusedError{Why: "changed by hand", Diverged: true, Theirs: theirs}
+	card := func() (store.Request, string) {
+		r := e.get(e.rv)
+		cmd, err := e.b.gitFix(e.ctx, r)
+		e.ok(err)
+		return r, cmd
+	}
+	e.ck.add(6 * time.Minute)
+	e.one()
+	delete(e.fr.branches, e.rv)
+	e.ck.add(6 * time.Minute)
+	e.one()
+	if r, cmd := card(); r.Remote.Phase != store.RemoteWaiting || e.fr.branches[e.rv] != "" || cmd == "" {
+		t.Fatalf("not the case: %+v, branches %v, commands %q", r.Remote, e.fr.branches, cmd)
+	}
+	if s := e.b.remoteWait(e.get(e.rv)); s != api.StopCI {
+		t.Fatalf("the card offers no stop: %q", s)
+	}
+	_, err = e.b.Stop(e.ctx, e.rv, "ben", api.StopBody{Phase: api.StopCI})
+	e.ok(err)
+	e.want(e.rv, store.Review)
+	e.ok(e.approve(e.rv))
+	e.ck.add(6 * time.Minute)
+	e.one()
+	r, cmd := card()
+	ours, err := e.b.ours(e.ctx)
+	e.ok(err)
+	if r.State != store.Approved || ours == "" || e.fr.branches[e.rv] != ours || r.Remote.AtBranch != ours || cmd == "" {
+		t.Errorf("%s %+v, branches %v, commands %q", r.State, r.Remote, e.fr.branches, cmd)
+	}
+}
+
 // The branch goes away with a revert that is withdrawn.
 func TestTheBranchWithOursGoesAwayAfterAWithdrawal(t *testing.T) {
 	e, ours := movedCase(t)
