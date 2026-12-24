@@ -6,7 +6,7 @@
 	import { newDraft, type Draft } from './drafts.svelte';
 	import { aheadNotice, safeHref, NO_COPY } from './card';
 	import { clean } from './safe';
-	import { rowNotes, startFeed } from './panel';
+	import { refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
 	import type { AgentEvent, AheadRevert, Summary, UnitStatus } from './types';
 
@@ -26,20 +26,26 @@
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
 	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'apply-failed'];
 	let asks = 0;
+	let instStale = false; // not read since the page was shown again
+	let instRetry: ReturnType<typeof setTimeout> | undefined;
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
-		client.instance().then((i) => { if (mine === asks) { stub = !!i.stub; ahead = i.ahead ?? []; uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, () => {});
+		clearTimeout(instRetry);
+		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; ahead = i.ahead ?? []; uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
-	onMount(instance);
+	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
-	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => { down = x; if (!x) instance(); },
+	let shown = $state(0); // times the page was shown again after being hidden
+	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => (down = x),
+		// Shown again, everything is read at once, and once more when the stream is back.
+		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
 			// Keep events only for the open card; others are fetched when opened.
 			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };
 		} }));
 	const id = $derived(/^#\/requests\/([^/]+)$/.exec(hash)?.[1] ? decodeURIComponent(/^#\/requests\/([^/]+)$/.exec(hash)![1]) : '');
-	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}/${told}` : ''; })());
+	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return `${r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}` : ''}/${told}`; })()); // the list is capped: told counts for a request it doesn't hold too
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
@@ -58,7 +64,7 @@
 			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small></a>
 		{:else}<p>No requests yet</p>{/each}
 	</nav>
-	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} live={live[id] ?? []} draft={draftOf(id)} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>
+	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>
 </main>
 
 <style>

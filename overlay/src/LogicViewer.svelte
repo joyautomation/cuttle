@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sharedStream } from './stream';
 	import Icon from './Icon.svelte';
 	import { onMount } from 'svelte';
 	import { EDITOR_OPTIONS } from './logic/options';
@@ -95,27 +96,25 @@
 		// Loaded when the panel opens, when the controller's program changes (the poll above) and when an
 		// apply is announced on the stream as a request that reached "applied": the unit restarts, so the
 		// old picture and text go at once and the new ones are read a moment later, again if it is slow.
-		let es: EventSource | undefined, t: ReturnType<typeof setTimeout> | undefined, alive = true, iv: ReturnType<typeof setInterval> | undefined;
+		let t: ReturnType<typeof setTimeout> | undefined, alive = true, iv: ReturnType<typeof setInterval> | undefined;
 		const afterApply = async (n: number) => {
 			if (!alive) return;
 			if (!(await load()) && alive && n < 3) t = setTimeout(() => afterApply(n + 1), 2500 * 2 ** n);
 		};
-		if (typeof EventSource !== 'undefined') {
-			es = new EventSource(`${client.base}/_cuttle/api/stream`, { withCredentials: true });
-			es.addEventListener('request.state', (m) => {
-				try {
-					if ((JSON.parse((m as MessageEvent).data) as { state?: string }).state === 'applied') {
-						clearTimeout(t); ctl?.abort(); seq++; loading = false; busy = false; shown = null; frameFail = ''; updating = true; err = '';
-						t = setTimeout(() => afterApply(0), 2500);
-					}
-				} catch { /* a bad frame */ }
-			});
-		}
+		// An apply announced while the page was hidden is not announced again: check() finds it by the hash.
+		const unsubscribe = typeof EventSource === 'undefined' ? undefined : sharedStream(client.base).subscribe({ on: { 'request.state': (m) => {
+			try {
+				if ((JSON.parse(m.data) as { state?: string }).state === 'applied') {
+					clearTimeout(t); ctl?.abort(); seq++; loading = false; busy = false; shown = null; frameFail = ''; updating = true; err = '';
+					t = setTimeout(() => afterApply(0), 2500);
+				}
+			} catch { /* a bad frame */ }
+		} } });
 		const arm = () => { clearInterval(iv); iv = setInterval(check, POLL_MS); };
 		const vis = () => { if (document.visibilityState === 'visible') { void check(); arm(); } else clearInterval(iv); };
 		document.addEventListener('visibilitychange', vis);
 		if (document.visibilityState === 'visible') arm();
-		return () => { alive = false; es?.close(); clearTimeout(t); clearInterval(iv); document.removeEventListener('visibilitychange', vis); ctl?.abort(); model?.dispose(); editor?.dispose(); };
+		return () => { alive = false; unsubscribe?.(); clearTimeout(t); clearInterval(iv); document.removeEventListener('visibilitychange', vis); ctl?.abort(); model?.dispose(); editor?.dispose(); };
 	});
 
 	// (Re)show the source whenever it changes: read-only, no cursor into the plant.
