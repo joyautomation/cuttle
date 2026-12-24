@@ -305,11 +305,6 @@ func TestOursGoesUpWhenMainIsChangedByHand(t *testing.T) {
 	if holdsMain(r) || e.b.remoteWait(r) != "" || e.fr.count("ci") != asked {
 		t.Errorf("it is taken for the revert's upload: holds %v, stop %q", holdsMain(r), e.b.remoteWait(r))
 	}
-	e.ck.add(6 * time.Minute)
-	e.one()
-	if n := e.fr.count("keepbranch"); n != 1 || e.get(e.rv).Remote.AtBranch != ours {
-		t.Errorf("pushed %d times", n)
-	}
 	e.fr.mainErr = nil // put right, with the command or without
 	for range 3 {
 		e.ck.add(6 * time.Minute)
@@ -321,6 +316,39 @@ func TestOursGoesUpWhenMainIsChangedByHand(t *testing.T) {
 	for _, c := range e.fr.ciAsked {
 		if c == ours {
 			t.Error("CI's word on ours was asked for the revert")
+		}
+	}
+}
+
+// What happens to the branch at the server is seen at the next try: a deleted one is put
+// back, and somebody's commit there stays, with no commands on the card.
+func TestTheBranchWithOursIsLookedAtAgain(t *testing.T) {
+	theirs := strings.Repeat("a", 40)
+	for name, at := range map[string]string{"deleted": "", "somebody's commit": "hand"} {
+		e, ours := movedCase(t)
+		e.fr.mainErr = &RefusedError{Why: "changed by hand", Diverged: true, Theirs: theirs}
+		card := func() (*store.RemoteGate, string) {
+			r := e.want(e.rv, store.Approved)
+			cmd, err := e.b.gitFix(e.ctx, r)
+			e.ok(err)
+			return r.Remote, cmd
+		}
+		e.one()
+		if _, cmd := card(); cmd == "" {
+			t.Fatalf("%s: no commands to begin with", name)
+		}
+		delete(e.fr.branches, e.rv)
+		if at != "" {
+			e.fr.branches[e.rv] = at
+		}
+		e.ck.add(6 * time.Minute)
+		e.one()
+		g, cmd := card()
+		switch {
+		case at == "" && (e.fr.branches[e.rv] != ours || g.AtBranch != ours || cmd == ""):
+			t.Errorf("%s: %+v, branches %v, commands %q", name, g, e.fr.branches, cmd)
+		case at != "" && (e.fr.branches[e.rv] != at || g.AtBranch != "" || cmd != "" || !strings.Contains(g.Detail, noBranch(e.rv))):
+			t.Errorf("%s: %+v, branches %v, commands %q", name, g, e.fr.branches, cmd)
 		}
 	}
 }

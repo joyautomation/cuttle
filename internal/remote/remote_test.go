@@ -834,6 +834,10 @@ func TestKeepBranch(t *testing.T) {
 			t.Fatalf("%v, at %s", err, at())
 		}
 	}
+	git(t, f.remote, "update-ref", "-d", "refs/heads/cuttle/"+id1)
+	if err := f.r.KeepBranch(ctx, id1, two); err != nil || at() != two {
+		t.Fatalf("after it was deleted: %v, at %s", err, at())
+	}
 	git(t, f.sys, "push", "-q", "-f", f.remote, hand+":refs/heads/cuttle/"+id1)
 	var ref *builder.RefusedError
 	if err := f.r.KeepBranch(ctx, id1, two); !errors.As(err, &ref) || at() != hand {
