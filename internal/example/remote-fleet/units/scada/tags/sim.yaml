@@ -2,31 +2,20 @@
 # tags/modbus.yaml declare fleet and analyser values as `input`, owned by the
 # sparkplug-host and modbus drivers (field.yaml). With the memory driver nothing
 # owns an input, so here they are plain `state` tags with starting values.
+# Only the tags this build uses have a stand-in here, plus a few readings an
+# operator looks at; the generated files declare the rest.
 - { name: Booster1_DischargePress, role: state, init: 58.0, unit: "psi", desc: "Booster 1 discharge pressure" }
 - { name: Booster1_FM1_FlowLps, role: state, init: 0.0, unit: "L/s", desc: "Booster 1 discharge flow meter — discharge flow" }
 - { name: Booster1_Pump1, role: state, init: { Run: false, Fault: false, SpeedHz: 0.0, SpeedSP: 0.0 }, type: Pump, desc: "Booster 1 lead pump" }
-- { name: Booster1_Pump1_SpeedSP, role: output, init: 0.0, desc: "Booster 1 lead pump" }
 - { name: Booster1_Pump2, role: state, init: { Run: false, Fault: false, SpeedHz: 0.0, SpeedSP: 0.0 }, type: Pump, desc: "Booster 1 lag pump" }
-- { name: Booster1_Pump2_SpeedSP, role: output, init: 0.0, desc: "Booster 1 lag pump" }
-- { name: Booster1_SuctionPress, role: state, init: 40.0, unit: "psi", desc: "Booster 1 suction pressure" }
 - { name: Booster1_TankLevel, role: state, init: 55.0, unit: "%", desc: "Distribution tank level, at the booster's suction" }
-- { name: Booster1__LastBirthMs, role: state, init: 0 }
 - { name: Booster1__Online, role: state, init: true }
-- { name: Booster1__Outages, role: state, init: 0 }
-- { name: Booster1__Rebirth, role: output, init: false }
 - { name: Well1_Pump1, role: state, init: { Run: false, Fault: false, SpeedHz: 0.0, SpeedSP: 0.0 }, type: Pump, desc: "Well 1 pump" }
 - { name: Well1_Pump1_SpeedSP, role: output, init: 0.0, desc: "Well 1 pump" }
 - { name: Well1_WellLevel, role: state, init: 20.0, unit: "%", desc: "Well 1 wet-well level" }
-- { name: Well1__LastBirthMs, role: state, init: 0 }
 - { name: Well1__Online, role: state, init: true }
-- { name: Well1__Outages, role: state, init: 0 }
-- { name: Well1__Rebirth, role: output, init: false }
 - { name: Well2_Pump1, role: state, init: { Run: false, Fault: false, SpeedHz: 0.0, SpeedSP: 0.0 }, type: Pump, desc: "Well 2 pump" }
-- { name: Well2_Pump1_SpeedSP, role: output, init: 0.0, desc: "Well 2 pump" }
 - { name: Well2_WellLevel, role: state, init: 20.0, unit: "%", desc: "Well 2 wet-well level" }
-- { name: Well2__LastBirthMs, role: state, init: 0 }
 - { name: Well2__Online, role: state, init: true }
-- { name: Well2__Outages, role: state, init: 0 }
-- { name: Well2__Rebirth, role: output, init: false }
 - { name: CL1_Fault, role: state, init: false, desc: "Plant chlorine analyser — analyzer fault" }
 - { name: CL1_ResidualPpm, role: state, init: 0.5, unit: "ppm", desc: "Plant chlorine analyser — chlorine residual" }

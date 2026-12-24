@@ -105,9 +105,8 @@ tests:
 
   - name: overview.fbd flags which well(s) are called, by tank level, only while online
     # Well1Called/Well2Called are informational — see overview.fbd's own
-    # header for why the dispatch does NOT also write
-    # Well1_Pump1_SpeedSP/Well2_Pump1_SpeedSP directly: those generated
-    # NCMD tags are the operator's own write path (the next test), and a
+    # header for why the dispatch does NOT also write a pump's SpeedSP
+    # (Well1_Pump1_SpeedSP) directly: those NCMD tags are the operator's own write path (the next test), and a
     # program racing it every scan would just fight the operator's write
     # on the very next tick.
     given: {

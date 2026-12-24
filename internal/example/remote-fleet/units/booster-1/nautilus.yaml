@@ -72,9 +72,8 @@ driver:
 
 # Sparkplug B: publishes this node's tags to the "Water" group as
 # "Booster1". In this simulated phase the flow meter's tag (FM1_FlowLps)
-# is a plain tag on the node (a host sees Booster1_FM1_FlowLps); only the
-# node's own Booster1__Online and __Outages exist, no device online
-# companion. The node is read-only except for `writable:` — the pump speed setpoints the
+# is a plain tag on the node (a host sees Booster1_FM1_FlowLps); a host sees
+# the node's own Booster1__Online, no device online companion. The node is read-only except for `writable:` — the pump speed setpoints the
 # fleet's dispatch commands.
 sparkplug:
   broker: "tcp://127.0.0.1:1883"   # temporary local broker — see ../../README.md
