@@ -10,21 +10,9 @@ and decision stays in a git repository.
 This page takes a clean Ubuntu 24.04 machine to an example plant running, a first request filed with your own agent,
 approved, and the change live. Count on an hour, most of it builds. Run the commands in one terminal, in order. If you open a new terminal, run the `export` lines again first (`PATH` and `DEMO`). Steps that need you (reading a file, signing in to Claude) are shown as commands too, but are described in the text around them.
 
-## Install from a release
+## With a release, or from source
 
-This works from the first release on; until there is one, build from source as below. A release has `cuttle` and `cuttle-mcp` for Linux on x86-64 and arm64, and `cuttle-mcp` alone for Mac and Windows. Take the version from the [releases page](https://github.com/joyautomation/cuttle/releases), and `arm64` for `amd64` on an arm64 machine:
-
-```sh manual
-v=v0.1.0 a=amd64
-u=https://github.com/joyautomation/cuttle/releases/download/$v
-curl -fsSLO $u/cuttle_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf cuttle_${v}_linux_$a.tar.gz && ./cuttle version
-```
-
-`sha256sum` must print `OK` for the archive. That shows the download is whole. To check also that GitHub's workflow built it from this repository, with the [GitHub CLI](https://cli.github.com): `gh attestation verify cuttle_${v}_linux_$a.tar.gz --repo joyautomation/cuttle`. The archive's `THIRD_PARTY_LICENSES` has the license texts of the other people's code inside the programs.
-
-The walk below has been run on x86-64 only, and its downloads are for it; on arm64 it is CI that runs the sandbox's tests. Cuttle still needs the other programs of step 1 (git, bubblewrap, naut and, for the runner, Claude Code), and step 3.
+You can download `cuttle` from the [releases page](https://github.com/joyautomation/cuttle/releases) or build it from this repository. Steps 1 and 2 say what differs; the rest of the page is the same. A release is read with its own README: after the clone in step 2 it is `~/cuttle-demo/cuttle/README.md`. A release has `cuttle` and `cuttle-mcp` for Linux on x86-64 and arm64 (this page is for x86-64), `cuttle-mcp` alone for Mac and Windows, and in each archive `THIRD_PARTY_LICENSES`, the license texts of the other people's code inside the programs.
 
 ## 0. What you need
 
@@ -39,40 +27,78 @@ sudo apt-get update
 sudo apt-get install -y git curl ca-certificates xz-utils build-essential bubblewrap
 ```
 
-Cuttle needs Go 1.25 or later and Node 22, which Ubuntu 24.04's own packages are too old for. These download
-from the official sites, check their sha256 (the values the sites publish for these two files), then unpack:
+Go (1.25 or later) builds `naut` in step 2, and Cuttle itself if you build from source. Ubuntu 24.04's own
+package is too old. This downloads it from the official site, checks its sha256 (the value the site publishes for
+this file), then unpacks:
 
 ```sh
 mkdir -p $HOME/cuttle-dl
-(cd $HOME/cuttle-dl && curl -fsSLO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz && curl -fsSLO https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz &&
-  printf '%s  %s\n' 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 go1.27.5.linux-amd64.tar.gz 22982235e1b71fa8850f82edd09cdae7e3f32df1764a9ec298c72d25ef2c164f node-v22.12.0-linux-x64.tar.xz | sha256sum -c -)
+(cd $HOME/cuttle-dl && curl -fsSLO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz &&
+  printf '%s  %s\n' 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 go1.27.5.linux-amd64.tar.gz | sha256sum -c -)
 sudo tar -C /usr/local -xzf $HOME/cuttle-dl/go1.27.5.linux-amd64.tar.gz
-sudo mkdir -p /usr/local/node && sudo tar -C /usr/local/node --strip-components=1 -xJf $HOME/cuttle-dl/node-v22.12.0-linux-x64.tar.xz
-export PATH=$PATH:/usr/local/go/bin:/usr/local/node/bin
-go version && node --version
+export PATH=$PATH:/usr/local/go/bin
+go version
 ```
 
 You should see:
 
 ```text
 go1.27.5.linux-amd64.tar.gz: OK
-node-v22.12.0-linux-x64.tar.xz: OK
 go version go1.27.5 linux/amd64
+```
+
+**Only to build from source** (with a release, skip this block): Node 22, which builds Cuttle's viewer.
+
+```sh
+(cd $HOME/cuttle-dl && curl -fsSLO https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz &&
+  printf '%s  %s\n' 22982235e1b71fa8850f82edd09cdae7e3f32df1764a9ec298c72d25ef2c164f node-v22.12.0-linux-x64.tar.xz | sha256sum -c -)
+sudo mkdir -p /usr/local/node && sudo tar -C /usr/local/node --strip-components=1 -xJf $HOME/cuttle-dl/node-v22.12.0-linux-x64.tar.xz
+export PATH=$PATH:/usr/local/node/bin
+node --version
+```
+
+You should see:
+
+```text
+node-v22.12.0-linux-x64.tar.xz: OK
 v22.12.0
 ```
 
 ## 2. Get the programs
 
-Everything goes under `~/cuttle-demo`. Cuttle comes with a viewer built by Node, then Go; `naut` is the Nautilus
-controller that runs the plant's units, built from the Nautilus commit this Cuttle was tested with.
+Everything goes under `~/cuttle-demo`: `cuttle`, and `naut`, the Nautilus controller that runs the plant's
+units, built from the Nautilus commit this Cuttle was tested with.
 
 ```sh
 export DEMO=$HOME/cuttle-demo
 mkdir -p $DEMO/bin
+```
+
+Now get `cuttle`, in **one** of two ways.
+
+**From source** (a viewer built by Node, then Go):
+
+```sh
 git clone https://github.com/joyautomation/cuttle.git $DEMO/cuttle
 (cd $DEMO/cuttle/overlay && npm ci && npm run build && npm run build:diagram)
 (cd $DEMO/cuttle && go build -o $DEMO/bin/cuttle ./cmd/cuttle)
 ```
+
+**With a release:** put the newest version from the [releases page](https://github.com/joyautomation/cuttle/releases) in `v`. The clone is of the same version: it names the Nautilus commit, and has the README and docs that go with it.
+
+```sh manual
+v=v0.1.0 a=amd64
+u=https://github.com/joyautomation/cuttle/releases/download/$v
+(cd $HOME/cuttle-dl && curl -fsSLO $u/cuttle_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS &&
+  sha256sum -c --ignore-missing SHA256SUMS && tar -xzf cuttle_${v}_linux_$a.tar.gz) &&
+  cp $HOME/cuttle-dl/cuttle $HOME/cuttle-dl/cuttle-mcp $DEMO/bin/ &&
+  git clone --branch $v https://github.com/joyautomation/cuttle.git $DEMO/cuttle &&
+  $DEMO/bin/cuttle version
+```
+
+`sha256sum` must print `OK` for the archive (the download is whole), and the last line your version. git's note about a "detached HEAD" is expected. You can also check that GitHub's workflow built the archive from this repository. That needs a current GitHub CLI from [cli.github.com](https://cli.github.com) (Ubuntu's `gh` package is too old), signed in with `gh auth login`: `gh attestation verify ~/cuttle-dl/cuttle_${v}_linux_$a.tar.gz --repo joyautomation/cuttle`.
+
+**Both ways go on here:**
 
 ```sh
 # this file names the Nautilus repository and commit (variables repo and commit) used below
@@ -218,8 +244,8 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
    program does` (fleet.st is the SCADA unit's program), and press **Send request**.
 4. Go back to the front page and open the request. The agent works, then Cuttle checks the change and starts a twin;
    after a few minutes the card says **review** (if it stays on "gating" or "working" for more than ten, look at `~/cuttle-demo/runner.log` and `serve.log`), with the change, the checks and a link to the twin.
-5. Read the change. Press **Approve**. The card says **approved**, the request says **applied**, and the unit
-   restarted on the new program.
+5. Read the change. Press **Approve**. The card says **approved**, then **applied**, and the unit restarts on the
+   new program.
 
 The approved change is a commit in the system repository: `git -C ~/cuttle-demo/system.git log --oneline`.
 
@@ -236,6 +262,7 @@ restart Cuttle.
 
 ```sh manual
 pkill -f "$DEMO/bin/cuttle"
+sleep 10
 pgrep -af "$DEMO/bin/naut"
 ```
 
@@ -246,15 +273,17 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 
 ## What does not work yet
 
-- **Development stage.** Formats and commands change without notice. Downloads, once there is a release, are the archives on the [releases page](https://github.com/joyautomation/cuttle/releases); there is no package for `apt` or another package manager.
+- **Development stage.** Formats and commands change without notice. Downloads are the archives on the [releases page](https://github.com/joyautomation/cuttle/releases); there is no package for `apt` or another package manager.
 - **One person.** One user, `admin`, signs in with one token. Nobody else can be added.
 - **Linux only** for `cuttle` itself: Ubuntu 24.04, and a container does not work. This page has been run on x86-64
   only; on arm64, CI runs tests of the sandbox and of the gate. Releases have `cuttle-mcp` for Mac and Windows too.
   The runner needs Claude Code 2.1.346 exactly.
 - **Screens are not checked as this page sets it up.** The gate opens a changed unit's screens only in a browser
   of its own, which no step above installs; without it the card says that they were not opened. To add it, run
-  `$DEMO/bin/cuttle gate-browser install` (it downloads a pinned Chrome) and restart `cuttle serve`; `serve.log` then
-  says whether it works on your machine. Even with it some screens are left out, and the card says so: open the twin
+  `chmod go-w ~/.local ~/.local/share` (the browser is refused where your group can write, as Claude Code's installer
+  may have left those folders), then `$DEMO/bin/cuttle gate-browser install` (it downloads a pinned Chrome). No restart
+  is needed: the gate looks again before it opens screens, 10 minutes after its last look at the earliest. A restart
+  of `cuttle serve` looks at once. `serve.log` says whether it works, and names any libraries to install. Even with it some screens are left out, and the card says so: open the twin
   and look before you approve.
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
 - The example plant runs simulated; connecting real devices is not part of this page.
