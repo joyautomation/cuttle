@@ -386,6 +386,9 @@ describe('a revert that goes onto the plant before its push', () => {
 		expect(lines(d).slice(1, -1)).toEqual(["lift, tank don't run. They start with this revert and with everything on main.",
 			'r-3 goes along. Not every unit runs it now, and all of its units get it with this revert.', expect.stringMatching(/which this undoes/)]);
 	});
+	it('reads both lists as the server sends them', () => {
+		expect(lines(fx('detail_apply_starts')).slice(1, -1)).toEqual(["pump-station doesn't run. It starts with this revert and with everything on main.", expect.stringMatching(/^r-20261212-0003 goes along\. /)]);
+	});
 	it('offers nothing on another request, and only words on a blocked one', () => {
 		expect(applyNowOf(fx('detail_remote'))).toBeUndefined();
 		expect(applyNowOf(fx('detail_apply_blocked'))).toMatchObject({ lines: [], blocked: "This can't go onto the plant before the git server has it: r-20261212-0003 is merged and still on its way." });

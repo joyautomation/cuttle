@@ -592,14 +592,15 @@ func TestAUnitThatIsDown(t *testing.T) {
 				t.Errorf("another %s: %v", part, err)
 			}
 		}
+		e.b.Sink = e.sink // NewService took it
 		_, err := s.ApplyNow(e.ctx, front, e.rv, overTheWire(t, o))
 		e.ok(err)
 		main, _ := e.ws.Head(e.ctx)
 		if a := e.get(e.rv).Decision.ApplyNow; len(a.Along) != 0 || !slices.Equal(a.Starts, o.Starts) || a.Main != main {
 			t.Errorf("the decision: %+v", a)
 		}
-		if ev := e.sink.events; !strings.Contains(ev[len(ev)-1].Text, "started with everything on main: pump, tank") {
-			t.Errorf("%+v", ev[len(ev)-1])
+		if ev := e.sink.events; len(ev) == 0 || !strings.Contains(ev[len(ev)-1].Text, "started with everything on main: pump, tank") {
+			t.Errorf("the activity: %+v", ev)
 		}
 		c.change(e, before)
 		e.b.Step(e.ctx)

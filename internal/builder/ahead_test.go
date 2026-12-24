@@ -1158,8 +1158,8 @@ func TestAUnitThatIsNewerThanTheRevertIsNamed(t *testing.T) {
 			continue
 		}
 		e.one()
-		if r := e.want(rv, store.Applying); !r.Ahead() || !slices.Contains(r.Decision.ApplyNow.Along, x) || !slices.Equal(h.got["tank"], []string{"started"}) {
-			t.Errorf("%s isn't named: %+v, got %v", x, r.Decision.ApplyNow, h.got)
+		if r := e.want(rv, store.Applying); !r.Ahead() || !slices.Contains(along, x) || !slices.Equal(r.Decision.ApplyNow.Starts, []string{"tank"}) || !slices.Equal(h.got["tank"], []string{"started"}) {
+			t.Errorf("tank or %s isn't named: %v, %+v, got %v", x, along, r.Decision.ApplyNow, h.got)
 		}
 	}
 }

@@ -565,8 +565,10 @@ func TestRan(t *testing.T) {
 	want("nothing yet", "", false)
 	apply("1", "", "1")
 	want("it never ran", "", false)
-	apply("1", "0", "1", "0")
+	h.startErr = func(_, c string) error { return errors.New("no") }
+	apply("1", "0")
 	want("it ran before the start", "0", false)
+	h.startErr = nil
 	apply("2", "0")
 	want("it runs", "2", true)
 	apply("3", "", "3")
