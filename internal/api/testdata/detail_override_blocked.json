@@ -186,6 +186,6 @@
   "revert_of": "r-20261209-0007",
   "refs": [],
   "override": {
-    "blocked": "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus f036cbe3c49b in a clean clone, restart Cuttle with it, then reject this revert and file it again"
+    "blocked": "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus 4138e8e9796b in a clean clone, restart Cuttle with it, then reject this revert and file it again"
   }
 }

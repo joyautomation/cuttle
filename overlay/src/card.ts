@@ -61,10 +61,12 @@ const opened = (g: GateResult): boolean => g.diagnostics.some((x) => x.id === SC
 const blind = (g: GateResult): boolean => notices(g).length > 0 || (g.step === 'screens' && !opened(g));
 /** The gate's notice that a unit keeps naut from saying something about its screens (internal/gate/verdict.go). */
 const RULE_OFF = 'cuttle/rule-off';
-/** What the person who approves must know of the screens, per unit: what was not looked at, and what the unit keeps naut from saying. */
+/** The gate's notice that a project in a folder of a unit was not checked (internal/gate/incomplete.go). */
+const PROJECT_NOT_CHECKED = 'cuttle/project-not-checked';
+/** What the person who approves must know of what was not looked at, per unit: screens, a project in a folder of the unit, and what the unit keeps naut from saying. */
 export const screenNotices = (r: Round | undefined): { unit: string; message: string }[] =>
 	(r?.gate ?? []).flatMap((g) => [
-		...g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF).map((n) => ({ unit: g.unit, message: n.message })),
+		...g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF || x.id === PROJECT_NOT_CHECKED).map((n) => ({ unit: g.unit, message: n.message })),
 		// The gate always gives a reason. Should it not, the person still learns that nobody looked.
 		...(g.ok && blind(g) && !notices(g).length ? [{ unit: g.unit, message: "The unit's own screens were NOT checked, and the gate gave no reason." }] : []),
 	]);

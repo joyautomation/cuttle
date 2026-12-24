@@ -15,7 +15,7 @@ import (
 // NautPin is the Nautilus commit that the two lists below were judged for (the pin,
 // overlay/diagram/NAUTILUS_PIN). Another naut can give the same ID from another place,
 // or stop after it, so its findings are nobody's to take.
-const NautPin = "f036cbe3c49b917cb57e6a221758a4e9dcb4859e"
+const NautPin = "4138e8e9796b6553a2780e93790edea8f14b848c"
 
 // CanOverride says whether a person could take this failed step's findings upon
 // themselves: only rules failed, and the naut of that run was the one the lists are for.
@@ -172,7 +172,8 @@ func set(ids []string) map[string]bool {
 
 // nautRules are the errors that naut check gives with every file compiled and the
 // project loaded, and goes on after, and with which naut run starts and every scan runs
-// to its end. That is so for the call that the gate makes, naut check --json . (checkArgs
+// to its end. Whether the check got to the end, naut says itself (complete), and the
+// gate asks for that too; whether naut run starts, it doesn't say. That is so for the call that the gate makes, naut check --json . (checkArgs
 // in internal/gate). Other flags give other severities: with -m, a mimic's undeclared tag
 // is an error and not a warning. Look at this list again before that call changes.
 var nautRules = []string{

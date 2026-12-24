@@ -13,6 +13,7 @@ const (
 	ScreensNotChecked = "cuttle/screens-not-checked"
 	ScreensOpened     = "cuttle/screens-opened"
 	RuleOff           = "cuttle/rule-off"
+	ProjectNotChecked = "cuttle/project-not-checked" // a project in a folder of the unit, which naut left out
 )
 
 // unseenNotices are the units of which now, the gate of a rebased round, has a
@@ -36,7 +37,7 @@ func unseenNotices(seen, now []store.GateStep) (units []string) {
 	for _, s := range now {
 		for _, d := range s.Diagnostics {
 			switch {
-			case d.ID != ScreensNotChecked && d.ID != RuleOff, had[notice{s.Unit, d.ID, d.Message}]:
+			case d.ID != ScreensNotChecked && d.ID != RuleOff && d.ID != ProjectNotChecked, had[notice{s.Unit, d.ID, d.Message}]:
 			case d.ID == ScreensNotChecked && blind[s.Unit]:
 			case !slices.Contains(units, s.Unit):
 				units = append(units, s.Unit)
@@ -59,6 +60,6 @@ func gateSeen(r store.Request) []store.GateStep {
 
 func screensUnseen(units []string) store.Flag {
 	return store.Flag{Kind: store.FlagScreensUnseen, Severity: store.Red,
-		Detail: "main moved, so the checks ran again, and they now say something about the screens of " + strings.Join(units, ", ") +
+		Detail: "main moved, so the checks ran again, and they now say something about what wasn't looked at in " + strings.Join(units, ", ") +
 			" that they didn't say when this was approved. Read the notice at Approve. Approve this round to merge it."}
 }

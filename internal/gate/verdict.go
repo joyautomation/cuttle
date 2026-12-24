@@ -50,6 +50,9 @@ type renderRun struct {
 	own   string
 	// before are the screens that the check without a browser left out.
 	before []skipped
+	// second says that the check before let a second project of the unit through,
+	// so that this run of naut, over the same files, isn't complete either.
+	second bool
 	// pages are all pages of the unit's own app, and hidden those that no browser
 	// opens, whatever naut says of them: both from unitPages.
 	pages, hidden []string
@@ -167,7 +170,7 @@ func (r renderRun) answer() verdict {
 		return verdict{diags: shown(errs, nil)}
 	}
 	if len(errs) != *res.Errors || r.code != min(len(errs), 1) ||
-		res.OK != nil && *res.OK != (len(errs) == 0) || res.Complete != nil && !*res.Complete {
+		res.OK != nil && *res.OK != (len(errs) == 0) || res.Complete != nil && !*res.Complete && !r.second {
 		return fails(fmt.Sprintf("naut's answer about the screens contradicts itself (exit %d, %d errors said, %d listed)", r.code, *res.Errors, len(errs)))
 	}
 

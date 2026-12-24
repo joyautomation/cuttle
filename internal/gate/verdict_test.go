@@ -293,6 +293,7 @@ func TestVerdict(t *testing.T) {
 		{"an error that isn't listed, and exit 0", renderRun{out: edit(said("done", nil), `"errors":0`, `"errors":1`)}, renderFails, "", []string{"contradicts itself"}, ""},
 		{"not ok", renderRun{out: edit(said("done", nil), `"files"`, `"ok":false,"files"`)}, renderFails, "", []string{"contradicts itself"}, ""},
 		{"not complete", renderRun{out: edit(said("done", nil), `"files"`, `"complete":false,"files"`)}, renderFails, "", []string{"contradicts itself"}, ""},
+		{"not complete, for the second project that the check let through", renderRun{second: true, out: edit(said("done", nil), `"files"`, `"complete":false,"files"`)}, renderPasses, allOpened, nil, ""},
 		{"done, and a page left out", renderRun{built: built("3 pages"), out: said("done", []skipped{param})}, renderFails, "", []string{`says "done"`, "lists 1"}, "NOT"},
 		{"incomplete, and none left out", renderRun{built: built("3 pages"), out: said("incomplete", nil)}, renderFails, "", []string{"lists 0"}, ""},
 		{"done, and none opened", renderRun{out: said("done", nil, finding(notRendered, "info", "x"))}, renderFails, "", []string{"opened none"}, ""},
