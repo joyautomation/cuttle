@@ -542,6 +542,8 @@ type UnitApplyView struct {
 	OK         bool            `json:"ok"`
 	Commit     string          `json:"commit"`
 	RolledBack bool            `json:"rolled_back"`
+	// Untouched, with RolledBack: the change was never tried on the unit, which wasn't stopped.
+	Untouched bool `json:"untouched,omitempty"`
 }
 
 // Lifecycle event kinds.
@@ -593,7 +595,7 @@ type InstanceV1 struct {
 // a reader treats every other value as not ok.
 const (
 	OK              = "ok"
-	ApplyFailed     = "failed"      // the last apply failed, and the unit didn't roll back
+	ApplyFailed     = "failed"      // the last apply failed, and the unit didn't roll back or was never stopped
 	ApplyRolledBack = "rolled-back" // the last apply failed and the unit went back
 	ApplyNone       = "none"        // no apply since serve started
 	HealthDown      = "unhealthy"   // running, its health check fails
@@ -806,7 +808,7 @@ func UnitsV1(units []UnitStatus) []UnitV1 {
 			switch {
 			case a.OK:
 				v.ApplyResult = OK
-			case a.RolledBack:
+			case a.RolledBack && !a.Untouched:
 				v.ApplyResult = ApplyRolledBack
 			default:
 				v.ApplyResult = ApplyFailed

@@ -44,12 +44,27 @@ func endsInTheHealthWait(t *testing.T, how syscall.Signal) {
 	}
 	good := until(approved(), store.Applied).Merge
 
+	// What the unit has saved, and later what the change makes of it.
+	saves := func(pid int, v string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join("/proc", fmt.Sprint(pid), "cwd", "retain.json"), []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const before = `{"tags":{"SP":71.5}}`
+	pids := controllers(t, e.state)
+	if len(pids) != 1 {
+		t.Fatalf("controllers %v", pids)
+	}
+	saves(pids[0], before)
+
 	sick := approved()
 	// Its controller runs: from here on serve waits 30 s for it.
 	waitFor(t, "the change's controller", 60*time.Second, func() bool {
 		for _, pid := range controllers(t, e.state) {
 			b, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(pid), "cwd", "programs", "main.st"))
 			if strings.Count(string(b), "(* edited *)") >= 2 {
+				saves(pid, `{"tags":{"SP":62}}`)
 				return true
 			}
 		}
@@ -84,7 +99,11 @@ func endsInTheHealthWait(t *testing.T, how syscall.Signal) {
 	if n := strings.Count(srv.out.String(), "lift can't run "+d.Merge); n != 1 {
 		t.Errorf("it was tried %d times:\n%s", n, srv.out)
 	}
-	if pids := controllers(t, e.state); len(pids) != 1 {
-		t.Errorf("controllers %v", pids)
+	if pids = controllers(t, e.state); len(pids) != 1 {
+		t.Fatalf("controllers %v", pids)
+	}
+	// After a kill the values can be the change's: only a stop has time to put the copy back.
+	if b, err := os.ReadFile(filepath.Join("/proc", fmt.Sprint(pids[0]), "cwd", "retain.json")); how == syscall.SIGTERM && (err != nil || string(b) != before) {
+		t.Errorf("the lift runs on %s %v, want %s", b, err, before)
 	}
 }

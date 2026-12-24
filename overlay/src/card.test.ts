@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, undoneText, unitOutcome, withdrawal } from './card';
 import { screenNotices } from './card';
-import type { Detail, RemoteGate } from './types';
+import type { Detail, RemoteGate, UnitApply } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
 
@@ -279,6 +279,41 @@ describe('startLines', () => {
 			"tank is down: it couldn't run this when Cuttle started."]);
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
+	});
+});
+
+describe('undoneText', () => {
+	const failed = fx('detail_apply_failed').apply!.units[0];
+	it('names what people did first, and leaves the rest to be folded', () => {
+		const t = undoneText(failed)!;
+		expect(t.head).toMatch(/^Everything that lift-station had saved is back as it was on .+, before this version started\.$/);
+		expect(t.lines).toEqual(['Substitute values that were ended are active again: PT-101',
+			'Phones that were removed get alarm messages again: 1', 'Values that a person entered since are gone: LevelSP']);
+		expect(t.rest).toBe('Pump1Starts');
+	});
+	it('says so when nothing was put back', () => {
+		const t = undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines: [{ kind: 'typed', names: ['A', 'B'], more: 3 }, { kind: 'io' }, { kind: 'later' }] } })!;
+		expect(t.head).toMatch(/^Nothing was put back: lift-station goes on with what the failed version left\./);
+		expect(t.lines).toEqual(['Values that a person entered since: A, B and 3 more', 'I/O settings were made on the running unit since.', 'Other changes.']);
+	});
+	it('tells an edit that is active again from one that is gone', () => {
+		const lines = [{ kind: 'io-back' }, { kind: 'io' }, { kind: 'program-back', names: ['main'] }, { kind: 'program', names: ['main'] }, { kind: 'other' }];
+		expect(undoneText({ ...failed, undone: { ...failed.undone!, back: true, lines } })!.lines).toEqual(['I/O settings made on the running unit before are active again.', 'I/O settings made on the running unit since are gone.',
+			'Program edits made on the running unit before are active again: main', 'Program edits made on the running unit since are gone: main', 'Other saved state changed too.']);
+	});
+	it('is silent without a list', () => {
+		expect(undoneText({ ...failed, undone: undefined })).toBeUndefined();
+		expect(undoneText({ ...failed, undone: { back: true, at: '', lines: [] } })).toBeUndefined();
+	});
+	it('is on the card of a start that failed', () => {
+		const unit = { unit: 'lift-station', commit: 'c', tree: '', healthy: true, port: 0, url: '', last_apply: failed };
+		const got = startLines('r-4', { instance: 'a', runners: [], units: [unit], start_failed: [{ unit: 'lift-station', commit: 'c', request: 'r-4' }] });
+		expect(got[1]).toContain('is back as it was');
+		expect(got.at(-1)).toBe('Other values that changed: Pump1Starts');
+	});
+	it('tells a unit that was not stopped from one that was rolled back', () => {
+		expect(unitOutcome(failed)).toBe('failed, rolled back to the previous commit');
+		expect(unitOutcome({ ...failed, untouched: true } as UnitApply)).toBe('failed, it was not stopped and runs the previous commit');
 	});
 });
 

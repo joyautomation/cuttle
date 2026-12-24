@@ -131,6 +131,11 @@ test('typed answers survive a reload with the same questions', async ({ page }) 
 	await expect(boxes.nth(0)).toHaveValue('Yes, latch it');
 });
 
+test('the front page names a unit that was started without a copy of its saved values', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/');
+	await expect(page.getByRole('status').filter({ hasText: 'no copy of its saved values' })).toHaveText(/^overview: It was started although/);
+});
+
 test('an apply failure shows the per-unit outcome and offers a revert that files a request', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
 	const res = page.locator('section[aria-label="Result"]');
@@ -138,6 +143,11 @@ test('an apply failure shows the per-unit outcome and offers a revert that files
 	await expect(res).toContainText('lift-station');
 	await expect(res).toContainText('rolled back');
 	await expect(res).toContainText('health check: programs not running');
+	const saved = res.getByRole('note', { name: 'Saved values of lift-station' });
+	await expect(saved.getByRole('listitem')).toHaveText([/^Substitute .*: PT-101$/, /^Phones .*: 1$/, /^Values .*: LevelSP$/]);
+	await expect(saved.getByText('Pump1Starts')).toBeHidden();
+	await saved.getByText('Other values that changed').click();
+	await expect(saved.getByText('Pump1Starts')).toBeVisible();
 	await page.getByRole('button', { name: 'Revert this change' }).click();
 	await expect(page).toHaveURL(/#\/requests\/r-rev$/);
 	expect(fake.state.decisions.some((x: { id: string; action: string }) => x.id === 'r-applyfail' && x.action === 'revert')).toBe(true);

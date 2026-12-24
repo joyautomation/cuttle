@@ -14,6 +14,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -499,6 +500,20 @@ func TestServiceInstance(t *testing.T) {
 		t.Fatal(st, err)
 	}
 	noNull(t, st)
+	// Which alarms are shelved and what is substituted is for people at the front only.
+	last := &contract.UnitApply{Unit: "lift", RolledBack: true, Undone: &contract.Undone{Back: true, Lines: []contract.UndoneLine{{Kind: contract.UndoneShelved, Names: []string{"A1"}}}}}
+	s.Status = func(context.Context) (api.InstanceStatus, error) {
+		return api.InstanceStatus{Units: []api.UnitStatus{{Unit: "lift", LastApply: last}}}, nil
+	}
+	for _, c := range []struct {
+		c    api.Caller
+		want bool
+	}{{agent, false}, {front, true}} {
+		st, err := s.Instance(e.ctx, c.c)
+		if err != nil || st.Units[0].LastApply == nil || !st.Units[0].LastApply.RolledBack || (st.Units[0].LastApply.Undone != nil) != c.want {
+			t.Errorf("%s: %+v %v", c.c.From, st.Units, err)
+		}
+	}
 	s.Status = func(context.Context) (api.InstanceStatus, error) { return api.InstanceStatus{}, errors.New("down") }
 	if _, err := s.Instance(e.ctx, front); code(err) != api.CodeInternal {
 		t.Errorf("err %v", err)

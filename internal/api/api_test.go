@@ -71,12 +71,14 @@ func TestUnitsV1(t *testing.T) {
 		{Unit: "b", Commit: "c", Tree: "t", Healthy: false, LastApply: &contract.UnitApply{OK: false, RolledBack: true, At: at}},
 		{Unit: "c", Commit: "", Tree: "stale", LastApply: &contract.UnitApply{OK: false, At: at}},
 		{Unit: "d", Commit: "c", Tree: "t", Healthy: true},
+		{Unit: "e", Commit: "c", Tree: "t", Healthy: true, LastApply: &contract.UnitApply{RolledBack: true, Untouched: true, At: at}},
 	}
 	want := []UnitV1{
 		{Unit: "a", Commit: "c", Tree: "t", AppliedAt: &at, ApplyResult: "ok", Health: "ok"},
 		{Unit: "b", Commit: "c", Tree: "t", AppliedAt: &at, ApplyResult: "rolled-back", Health: "unhealthy"},
 		{Unit: "c", Commit: "", Tree: "", AppliedAt: &at, ApplyResult: "failed", Health: "stopped"},
 		{Unit: "d", Commit: "c", Tree: "t", ApplyResult: "none", Health: "ok"},
+		{Unit: "e", Commit: "c", Tree: "t", AppliedAt: &at, ApplyResult: "failed", Health: "ok"},
 	}
 	got := UnitsV1(in)
 	if !reflect.DeepEqual(got, want) {
