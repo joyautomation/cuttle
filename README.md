@@ -258,14 +258,9 @@ can't be approved.
 `cuttle serve` looks up `--naut` for its checks once, when it starts: after you point it at another `naut`, a link too,
 restart Cuttle.
 
-With a git server (`cuttle serve --remote`), an approved change goes there first and onto the plant after it. A revert
-doesn't have to wait for that: while its push isn't through, its card offers **Apply now, push later**. The second step
-says why it waits and which other changes go along. Then the plant runs a commit that the git server doesn't have, the
-front page says so in red, and Cuttle changes nothing else on the plant until its push is through, which it tries by
-itself. In that time don't go back to an older version of Cuttle: that one starts the plant on the git server's commit,
-which still has the change that you took out. And don't move `main` of the system repository back: `cuttle serve` doesn't
-start when `main` lacks such a revert. Put `main` on a commit that has it again (its card, and `merge` in its file under
-`requests` in the state folder, have the id).
+`cuttle serve --remote <url>` pushes every approved change to a git server of yours before it goes onto the plant. A revert
+can go the other way round, with **Apply now, push later** on its card. Read
+[docs/Git-server.md](docs/Git-server.md) first: until the push is through, there are two things not to do.
 
 ## 8. Stop it, start it again
 
@@ -302,3 +297,4 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 - [Connect your own agent over MCP](docs/MCP-setup.md) (Claude Code, Claude Desktop, Codex)
 - [Cuttle on Ubuntu 24.04](docs/Ubuntu-setup.md)
 - [A runner on another machine](docs/Remote-runner.md)
+- [A revert before the git server has it](docs/Git-server.md)
