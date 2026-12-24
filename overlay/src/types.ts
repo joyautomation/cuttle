@@ -68,15 +68,16 @@ export interface Diff { screens: FileDiff[]; logic: FileDiff[]; tests: FileDiff[
 export interface Twin { unit: string; url: string }
 /** what putting an approved revert on the plant before its push takes upon the person: it goes back unchanged, so at stays the
  * server's text (a Date would drop its last digits). blocked: why nobody can now, and dropped: why the last word on it wasn't
- * followed; sentences without a full stop */
-export interface ApplyOffer { round: number; commit: string; tree: string; at: string; why?: string; along: string[]; blocked?: string; dropped?: string }
+ * followed; sentences without a full stop. starts: the units that are down and start with everything on main, which is what along
+ * is then; named: what of it another unit lacks */
+export interface ApplyOffer { round: number; commit: string; tree: string; at: string; why?: string; along: string[]; starts?: string[]; named?: string[]; blocked?: string; dropped?: string }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
 	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Cuttle's words */
 	withdrawn?: string;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
 	overrode?: { hash: string; failed: FailedStep[] };
 	/** on the approval of a revert that a person put on the plant before its push; applied_at once the units had their result */
-	apply_now?: { by: string; at: string; why?: string; along?: string[]; applied_at?: string };
+	apply_now?: { by: string; at: string; why?: string; along?: string[]; starts?: string[]; main?: string; applied_at?: string };
 }
 /** unit is "" for the check of the system */
 export interface FailedStep { unit: string; step: string; errors: number }

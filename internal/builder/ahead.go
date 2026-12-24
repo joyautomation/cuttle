@@ -21,7 +21,7 @@ import (
 // Each step is saved before the next, and a restart goes on after the last one saved.
 
 // ApplySeen is what the person saw when they sent r onto the plant: the approval, what
-// kept it waiting, and the requests that go along (goesAlong).
+// kept it waiting, and what goes along (goesAlong).
 type ApplySeen struct {
 	Round  int
 	Commit string
@@ -29,6 +29,8 @@ type ApplySeen struct {
 	At     time.Time // the approval's
 	Why    store.Trouble
 	Along  []string
+	Starts []string
+	Named  []string
 }
 
 // of refuses x when it isn't what was seen, or can't go onto the plant now.
@@ -66,24 +68,57 @@ func troubleOf(x store.Request) store.Trouble {
 	return x.Remote.Trouble
 }
 
+// inTheWay is why r can't go onto the plant now because of another request, "" for no
+// reason: one that a person sent there and that hasn't ended, or one that is merged and
+// whose push is owed.
+func inTheWay(all []store.Request, r store.Request) string {
+	for _, x := range all {
+		if x.ID != r.ID && !x.State.Terminal() && x.Decision != nil && x.Decision.ApplyNow != nil {
+			return x.ID + " is on its way to the plant, and nothing else goes until the git server has it"
+		}
+	}
+	if id := pushHolder(all, r); id != "" {
+		return id + " is merged and still on its way"
+	}
+	return ""
+}
+
+// pushHolder is another request that is merged and whose push of main is owed: nothing
+// lands on it. "": none.
+func pushHolder(all []store.Request, r store.Request) string {
+	for _, x := range all {
+		if x.ID != r.ID && x.State == store.Applying && holdsMain(x) {
+			return x.ID
+		}
+	}
+	return ""
+}
+
 // mayGoNow refuses r when git, or another request, keeps it from the plant until its push
-// is through. along is what goes with it otherwise.
-func (b *Builder) mayGoNow(ctx context.Context, r store.Request) (along []string, err error) {
+// is through. g is what goes with it otherwise.
+func (b *Builder) mayGoNow(ctx context.Context, r store.Request) (g goes, err error) {
+	all, err := b.Store.List()
+	if err != nil {
+		return goes{}, err
+	}
+	if why := inTheWay(all, r); why != "" {
+		return goes{}, &store.WrongStateError{State: r.State, Why: why}
+	}
 	plain, err := b.plainUndo(ctx, r)
 	if err != nil {
-		return nil, err
+		return goes{}, err
 	}
 	if !plain {
-		return nil, &store.WrongStateError{State: r.State, Why: notPlain(r)}
+		return goes{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
 	}
-	along, busy, err := b.goesAlong(ctx, r)
+	g, busy, err := b.goesAlong(ctx, r)
 	if err != nil {
-		return nil, err
+		return goes{}, err
 	}
 	if busy != "" {
-		return nil, &store.WrongStateError{State: r.State, Why: busy + " is merged and still on its way"}
+		return goes{}, &store.WrongStateError{State: r.State, Why: busy + " is merged and still on its way"}
 	}
-	return along, nil
+	return g, nil
 }
 
 // ApplyOffer is what the card shows a person before they send r onto the plant (ApplyNow),
@@ -93,9 +128,12 @@ func (b *Builder) ApplyOffer(ctx context.Context, r store.Request) (*api.ApplyOf
 		return nil, nil
 	}
 	b.mu.Lock()
-	dropped := b.dropped[r.ID]
+	dropped := ""
+	if x := b.dropped[r.ID]; x.approved.Equal(r.Decision.At) {
+		dropped = x.why
+	}
 	b.mu.Unlock()
-	along, err := b.mayGoNow(ctx, r)
+	g, err := b.mayGoNow(ctx, r)
 	var no *store.WrongStateError
 	if errors.As(err, &no) {
 		return &api.ApplyOffer{Blocked: no.Why, Along: []string{}, Dropped: dropped}, nil
@@ -104,7 +142,8 @@ func (b *Builder) ApplyOffer(ctx context.Context, r store.Request) (*api.ApplyOf
 		return nil, err
 	}
 	d := r.Decision
-	return &api.ApplyOffer{Round: d.Round, Commit: d.Commit, Tree: d.Tree, At: d.At, Why: troubleOf(r), Along: append([]string{}, along...), Dropped: dropped}, nil
+	return &api.ApplyOffer{Round: d.Round, Commit: d.Commit, Tree: d.Tree, At: d.At, Why: troubleOf(r),
+		Along: append([]string{}, g.along...), Starts: g.starts, Named: g.named, Dropped: dropped}, nil
 }
 
 // ApplyNow is a person's word that the approved revert id goes onto the plant before the
@@ -122,32 +161,18 @@ func (b *Builder) ApplyNow(ctx context.Context, id, by string, seen ApplySeen) (
 	if err := seen.of(r); err != nil {
 		return store.Request{}, err
 	}
-	along, err := b.mayGoNow(ctx, r)
+	g, err := b.mayGoNow(ctx, r)
 	if err != nil {
 		return store.Request{}, err
 	}
-	if !slices.Equal(along, seen.Along) {
+	if !slices.Equal(g.along, seen.Along) || !slices.Equal(g.starts, seen.Starts) || !slices.Equal(g.named, seen.Named) {
 		return store.Request{}, &store.WrongStateError{State: r.State, Why: "what goes along isn't what the card showed"}
 	}
-	b.clickMu.Lock()
-	out, err := b.Store.UpdateApplyNow(id, func(x *store.Request) error {
-		if err := seen.of(*x); err != nil {
-			return err
-		}
-		if x.State != r.State {
-			// What goes along was read before it was merged. Read again.
-			return &store.WrongStateError{State: x.State, Why: "it was merged just now"}
-		}
-		d := *x.Decision
-		d.ApplyNow = &store.ApplyNow{By: by, At: b.now().UTC(), Why: seen.Why, Along: along}
-		x.Decision = &d
-		return nil
-	})
-	b.clickMu.Unlock()
+	out, err := b.saveClick(r, by, seen, g)
 	if err != nil {
 		return store.Request{}, err
 	}
-	b.say(out, oneLine(by)+" puts this revert on the plant before the git server has it ("+whyNow(seen.Why)+")"+alongText(along))
+	b.say(out, oneLine(by)+" puts this revert on the plant before the git server has it ("+whyNow(seen.Why)+")"+g.text())
 	b.mu.Lock()
 	b.hurry = true
 	delete(b.dropped, id)
@@ -157,6 +182,36 @@ func (b *Builder) ApplyNow(ctx context.Context, id, by string, seen ApplySeen) (
 	b.mu.Unlock()
 	b.Wake()
 	return out, nil
+}
+
+// saveClick saves a person's ApplyNow of r, if nothing came in its way since r was read:
+// of two clicks at the same moment, or a click and a commit that lands, one is first.
+func (b *Builder) saveClick(r store.Request, by string, seen ApplySeen, g goes) (store.Request, error) {
+	b.clickMu.Lock()
+	defer b.clickMu.Unlock()
+	all, err := b.Store.List()
+	if err != nil {
+		return store.Request{}, err
+	}
+	if why := inTheWay(all, r); why != "" {
+		return store.Request{}, &store.WrongStateError{State: r.State, Why: why}
+	}
+	return b.Store.UpdateApplyNow(r.ID, func(x *store.Request) error {
+		if err := seen.of(*x); err != nil {
+			return err
+		}
+		if x.State != r.State {
+			// What goes along was read before it was merged. Read again.
+			return &store.WrongStateError{State: x.State, Why: "it was merged just now"}
+		}
+		d := *x.Decision
+		d.ApplyNow = &store.ApplyNow{By: by, At: b.now().UTC(), Why: seen.Why, Along: g.along}
+		if len(g.starts) > 0 {
+			d.ApplyNow.Along, d.ApplyNow.Starts, d.ApplyNow.Main = g.named, g.starts, g.main
+		}
+		x.Decision = &d
+		return nil
+	})
 }
 
 // whyNow is Cuttle's words for what kept the revert waiting: they go into a commit.
@@ -172,11 +227,25 @@ func whyNow(t store.Trouble) string {
 	return "not pushed yet"
 }
 
-func alongText(ids []string) string {
-	if len(ids) == 0 {
-		return ""
+// goes is what reaches the plant with a revert.
+type goes struct {
+	along []string // the other requests that some unit doesn't run yet, newest first
+	// starts are the units that don't run, and nobody knows what they ran last. They start
+	// with the revert and with everything on main, so along is all of main then. named are
+	// those of it that another unit lacks, and main is the head that it was read at.
+	starts, named []string
+	main          string
+}
+
+func (g goes) text() string {
+	ids, text := g.along, ""
+	if len(g.starts) > 0 {
+		ids, text = g.named, ". Down, and started with everything on main: "+strings.Join(g.starts, ", ")
 	}
-	return ". Along with it: " + strings.Join(ids, ", ")
+	if len(ids) > 0 {
+		text += ". Along with it: " + strings.Join(ids, ", ")
+	}
+	return text
 }
 
 // say puts one line on the log and on the request's activity.
@@ -189,41 +258,49 @@ func (b *Builder) say(r store.Request, text string) {
 
 // goesAlong lists the requests on main, besides r, that some unit doesn't run yet, newest
 // first, whatever their state and whatever the remote has: the reconciler brings a unit
-// everything between its own commit and r. When it isn't known what a unit runs, it is all
-// of them: the list may be too long, never too short.
+// everything between its own commit and r. A unit that is down counts from the commit that
+// it ran last. When that isn't known, or what a unit runs can't be read, it is all of them:
+// the list may be too long, never too short.
 // busy is one that is merged and hasn't ended: it would be applied later with its own,
 // older commit, and put the plant back behind r.
-func (b *Builder) goesAlong(ctx context.Context, r store.Request) (along []string, busy string, err error) {
+func (b *Builder) goesAlong(ctx context.Context, r store.Request) (g goes, busy string, err error) {
+	// Main is read first: what lands after it isn't in what the click was about (stillAlone).
+	lacks, known := b.unitsLack(ctx, r, &g)
 	merges, err := b.WS.Merges(ctx, "")
 	if err != nil {
-		return nil, "", err
+		return goes{}, "", err
 	}
 	all, err := b.Store.List()
 	if err != nil {
-		return nil, "", err
+		return goes{}, "", err
 	}
 	open := map[string]bool{}
 	for _, x := range all {
 		open[x.ID] = !x.State.Terminal()
 	}
-	lacks, known := b.unitsLack(ctx, r)
 	for _, m := range merges {
-		switch {
-		case m.ID == r.ID:
-		case open[m.ID]:
-			return nil, m.ID, nil
-		case !known || lacks[m.ID]:
-			along = append(along, m.ID)
+		if m.ID == r.ID {
+			continue
+		}
+		if open[m.ID] {
+			return goes{}, m.ID, nil
+		}
+		if !known || len(g.starts) > 0 || lacks[m.ID] {
+			g.along = append(g.along, m.ID)
+		}
+		if len(g.starts) > 0 && lacks[m.ID] {
+			g.named = append(g.named, m.ID)
 		}
 	}
-	return along, "", nil
+	return g, "", nil
 }
 
 // unitsLack is every request on main that one of the units lacks which r or main wants or
 // which run now. r alone doesn't do: it is merged onto main as it is by then, which can want
-// a unit that main didn't know when r was made. known is false when a unit doesn't run, or
-// it can't be read.
-func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[string]bool, known bool) {
+// a unit that main didn't know when r was made. One that is down lacks what came after the
+// commit that it ran last; when nobody knows that, it is in g.starts. known is false when
+// something can't be read.
+func (b *Builder) unitsLack(ctx context.Context, r store.Request, g *goes) (lacks map[string]bool, known bool) {
 	if b.Runs == nil {
 		return nil, false
 	}
@@ -236,6 +313,7 @@ func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[str
 		b.Logf("builder: %s: main can't be read: %v", r.ID, err)
 		return nil, false
 	}
+	var starts []string
 	lacks, seen := map[string]bool{}, map[string]bool{}
 	for _, wants := range []string{commit, head} {
 		runs, err := b.Runs(wants)
@@ -244,8 +322,14 @@ func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[str
 			return nil, false
 		}
 		for unit, c := range runs {
+			if c == "" && b.Ran != nil {
+				c = b.Ran(unit)
+			}
 			if c == "" { // no line in the log: an open card asks again and again
-				return nil, false
+				if !slices.Contains(starts, unit) {
+					starts = append(starts, unit)
+				}
+				continue
 			}
 			if seen[c] {
 				continue
@@ -261,25 +345,81 @@ func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[str
 			}
 		}
 	}
+	slices.Sort(starts)
+	g.starts, g.main = starts, head
 	return lacks, true
 }
 
 // stillAlone is the look right before the merge, under landMu: nothing goes along with r
 // that the person wasn't told of. Otherwise their word is dropped, and r waits on.
 func (b *Builder) stillAlone(ctx context.Context, r store.Request) (bool, error) {
-	along, busy, err := b.goesAlong(ctx, r)
+	g, busy, err := b.goesAlong(ctx, r)
 	if err != nil {
 		return false, err
 	}
 	if busy != "" {
-		return false, b.dropApplyNow(r, busy+" was merged meanwhile and is still on its way")
+		return false, b.dropApplyNow(r, busyMeanwhile(busy))
 	}
-	for _, id := range along {
-		if !slices.Contains(r.Decision.ApplyNow.Along, id) {
+	told, ids := r.Decision.ApplyNow, g.along
+	if len(g.starts) > 0 {
+		ids = g.named
+	}
+	for _, u := range g.starts {
+		if !slices.Contains(told.Starts, u) {
+			return false, b.dropApplyNow(r, u+" doesn't run now. It would have started with everything on main, and that wasn't in the warning")
+		}
+	}
+	if len(told.Starts) > 0 {
+		// The warning said "everything on main", which was main as it was then.
+		ms, err := b.WS.Merges(ctx, told.Main)
+		if err != nil {
+			return false, err
+		}
+		for _, m := range ms {
+			ids = append(ids, m.ID)
+		}
+	}
+	for _, id := range ids {
+		if !slices.Contains(told.Along, id) {
 			return false, b.dropApplyNow(r, id+" would have gone along, and that wasn't in the warning")
 		}
 	}
 	return true, nil
+}
+
+func busyMeanwhile(id string) string { return id + " was merged meanwhile and is still on its way" }
+
+// dropHeld drops the ApplyNow of an approved revert that pick can't take, because another
+// request is merged and owes its push: that has no limit, and the click was about how
+// things were then. It says whether it dropped one.
+func (b *Builder) dropHeld(ctx context.Context, all []store.Request) (dropped bool) {
+	if b.Remote == nil {
+		return false
+	}
+	for _, r := range all {
+		if r.State != store.Approved || !r.GoesNow() {
+			continue
+		}
+		id := pushHolder(all, r)
+		if id == "" {
+			continue
+		}
+		if _, merged, err := b.WS.Merged(ctx, r.ID); err != nil || merged {
+			continue // on main already: only the note of it is missing
+		}
+		if err := b.dropApplyNow(r, busyMeanwhile(id)); err != nil {
+			b.Logf("builder: %s: its way to the plant isn't ended: %v", r.ID, err)
+			continue
+		}
+		dropped = true
+	}
+	return dropped
+}
+
+// droppedClick is an ApplyNow that wasn't followed, and the approval that it was on.
+type droppedClick struct {
+	approved time.Time
+	why      string
 }
 
 // dropApplyNow takes the person's word back: r stays approved and waits for the remote.
@@ -295,7 +435,7 @@ func (b *Builder) dropApplyNow(r store.Request, why string) error {
 	})
 	if err == nil {
 		b.mu.Lock()
-		b.dropped[r.ID] = why
+		b.dropped[r.ID] = droppedClick{r.Decision.At, why}
 		b.mu.Unlock()
 		b.say(r, "Not applied before the push: "+why)
 	}
@@ -390,17 +530,22 @@ func (b *Builder) neverPushed(r store.Request) error {
 	_, err := b.Store.Transition(r.ID, endState(r.Apply), store.From(store.Applying, func(x *store.Request) error {
 		noTrouble(x)
 		x.Remote.Detail = "applied here, never pushed: Cuttle runs without a git server"
+		if !allRunIt(x.Apply) {
+			x.Remote.Detail = "not on every unit, and never pushed: Cuttle runs without a git server"
+		}
 		return nil
 	}))
 	return err
 }
 
 func endState(res *contract.ApplyResult) store.State {
-	if res != nil && res.OK {
+	if allRunIt(res) {
 		return store.Applied
 	}
 	return store.ApplyFailed
 }
+
+func allRunIt(res *contract.ApplyResult) bool { return res != nil && res.OK }
 
 // pushAhead brings the remote's main to r, which is on the plant already. It asks first:
 // a push can have arrived although it seemed to fail, and a remote that is down answers
@@ -473,7 +618,8 @@ func (b *Builder) resting(r store.Request) *api.Waiting {
 		max(left.Round(time.Second), time.Second))}
 }
 
-// aheadNews adds to st the reverts that go onto the plant first, until their push is through.
+// aheadNews adds to st the reverts that go onto the plant first, until their push is
+// through. One that another request holds up isn't on its way (dropHeld).
 func (b *Builder) aheadNews(st *api.InstanceStatus) {
 	all, err := b.Store.List()
 	if err != nil {
@@ -484,14 +630,13 @@ func (b *Builder) aheadNews(st *api.InstanceStatus) {
 		if !r.GoesNow() && !r.PushOwed() {
 			continue
 		}
+		if r.State == store.Approved && pushHolder(all, r) != "" {
+			continue
+		}
 		a := r.Decision.ApplyNow
 		x := api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt,
-			OK: a.AppliedAt != nil && r.Apply != nil && r.Apply.OK}
-		if r.PushOwed() {
-			st.Ahead = slices.Insert(st.Ahead, 0, x)
-		} else {
-			st.Ahead = append(st.Ahead, x)
-		}
+			OK: a.AppliedAt != nil && allRunIt(r.Apply)}
+		st.Ahead = append(st.Ahead, x)
 		if st.UnpushedRevert != nil && st.UnpushedRevert.Request == r.ID {
 			st.UnpushedRevert = nil // the same news twice
 		}
@@ -520,5 +665,10 @@ func StartOn(all []store.Request, merges func() ([]Merge, error)) (*store.Reques
 			return r, nil
 		}
 	}
-	return nil, errors.New("a revert is on the plant that the remote lacks, and main doesn't hold it")
+	var names []string
+	for id, r := range owed {
+		names = append(names, id+", commit "+r.Merge)
+	}
+	slices.Sort(names)
+	return nil, fmt.Errorf("a revert is on the plant that the remote lacks, and main doesn't hold it (%s): put main on that commit again, or on one after it", strings.Join(names, "; "))
 }

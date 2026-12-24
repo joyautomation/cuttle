@@ -130,7 +130,7 @@ func TestARevertGoesOntoThePlantBeforeItsPush(t *testing.T) {
 	if a := inst().Ahead; len(a) != 1 || a[0].Request != rv || !a[0].OK {
 		t.Errorf("instance says %+v", a)
 	}
-	if got := gitOut(t, e.repo, "log", "-1", "--format=%B", rvMerge); !strings.Contains(got, "Cuttle-Sent-Before-Push: admin (remote down)") {
+	if got := gitOut(t, e.repo, "log", "-1", "--format=%B", rvMerge); !strings.Contains(got, "Cuttle-Sent-Before-Push: admin (at the click: remote down)") {
 		t.Errorf("the merge says %q", got)
 	}
 

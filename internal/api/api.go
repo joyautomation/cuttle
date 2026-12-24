@@ -165,9 +165,13 @@ type ApplyOffer struct {
 	Why    store.Trouble `json:"why,omitempty"` // what the last try at the git server ran into
 	// Along are the other requests that reach the plant with it, newest first. The change
 	// that it undoes is one of them while no unit runs that.
-	Along   []string `json:"along"`
+	Along []string `json:"along"`
+	// Starts are the units that don't run, and nobody knows what they ran last. They start
+	// with everything on main, so Along is all of it, and Named is what of it another unit lacks.
+	Starts  []string `json:"starts,omitempty"`
+	Named   []string `json:"named,omitempty"`
 	Blocked string   `json:"blocked,omitempty"`
-	// Dropped is why Cuttle didn't follow the last ApplyNowBody after all.
+	// Dropped is why Cuttle didn't follow the last ApplyNowBody on this approval after all.
 	Dropped string `json:"dropped,omitempty"`
 }
 
@@ -354,6 +358,8 @@ type ApplyNowBody struct {
 	At     time.Time     `json:"at"`
 	Why    store.Trouble `json:"why"`
 	Along  []string      `json:"along"`
+	Starts []string      `json:"starts,omitempty"`
+	Named  []string      `json:"named,omitempty"`
 }
 
 // RejectBody is POST /requests/{id}/reject.

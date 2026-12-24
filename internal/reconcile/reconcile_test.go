@@ -532,3 +532,51 @@ func TestStartGoesBack(t *testing.T) {
 		}
 	}
 }
+
+// Ran knows the commit that a unit ran last, also when it is down, and never one that it
+// couldn't run.
+func TestRan(t *testing.T) {
+	h := newHost("a")
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: time.Millisecond}
+	apply := func(commit, back string, sick ...string) {
+		t.Helper()
+		h.healthy = func(_, c string) error {
+			for _, s := range sick {
+				if c == s {
+					return errors.New("sick")
+				}
+			}
+			return nil
+		}
+		req := contract.ApplyRequest{Commit: commit, Prev: h.run["a"], Changed: map[string][]string{"a": {"units/a/nautilus.yaml"}}}
+		if back != "" {
+			req.Back = map[string]string{"a": back}
+		}
+		if _, err := r.Apply(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(what, commit string, runs bool) {
+		t.Helper()
+		if got := r.Ran("a"); got != commit || (h.run["a"] != "") != runs {
+			t.Errorf("%s: ran %q, want %q; runs %q", what, got, commit, h.run["a"])
+		}
+	}
+	want("nothing yet", "", false)
+	apply("1", "", "1")
+	want("it never ran", "", false)
+	apply("1", "0", "1", "0")
+	want("it ran before the start", "0", false)
+	apply("2", "0")
+	want("it runs", "2", true)
+	apply("3", "", "3")
+	want("put back", "2", true)
+	h.startErr = func(_, c string) error { return errors.New("no") }
+	apply("4", "")
+	want("down, and not put back either", "2", false)
+	apply("5", "")
+	want("down before that", "2", false)
+	h.startErr = nil
+	apply("5", "")
+	want("it runs again", "5", true)
+}

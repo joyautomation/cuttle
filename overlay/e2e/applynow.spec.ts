@@ -20,7 +20,7 @@ test('the second step warns, and only it sends what the card got', async ({ page
 	const warn = box.getByRole('alert');
 	await expect(warn).toContainText('Put this revert on the plant before the git server has it?');
 	await expect(warn).toContainText("Cuttle can't reach the git server. It keeps trying.");
-	await expect(warn).toContainText('r-20261212-0003 goes along');
+	await expect(warn).toContainText('r-20261212-0003 goes along.');
 	await expect(warn).toContainText("r-20261209-0007, which this undoes, doesn't run on every unit now. It doesn't come back.");
 	await fits(page);
 	await box.getByRole('button', { name: 'Back' }).click();
@@ -51,7 +51,7 @@ test('another offer asks again', async ({ page }) => {
 	fake.state.offer('r-now', { along: ['r-20261212-0003', 'r-other'] });
 	await expect(box.getByRole('alert')).toHaveCount(0);
 	await box.getByRole('button', { name: 'Apply now, push later' }).click();
-	await expect(box.getByRole('alert')).toContainText('r-20261212-0003, r-other go along');
+	await expect(box.getByRole('alert')).toContainText('r-20261212-0003, r-other go along.');
 });
 
 test('the card reads a changed offer, and then the plant, by itself', async ({ page }) => {

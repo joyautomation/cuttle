@@ -769,7 +769,11 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		reason, trouble := "merged, push pending: "+shortText(err.Error()), store.TroubleDown
 		if ahead {
 			trouble, reason = b.aheadTrouble(ctx, r, err)
-			reason = "on the plant, push pending: " + shortText(reason)
+			where := "on the plant"
+			if !allRunIt(r.Apply) {
+				where = "not on every unit"
+			}
+			reason = where + ", push pending: " + shortText(reason)
 			if r.Remote.Trouble != trouble {
 				b.say(r, "Its push to the git server didn't go through ("+whyNow(trouble)+")")
 			}
