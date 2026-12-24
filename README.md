@@ -296,7 +296,7 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   the new type, the unit starts with that tag at its initial value; a struct with one such member starts whole at its
   initial value. The card doesn't say so, and reverting the change doesn't bring the value back. Write such values down
   before you approve. A change that fails is another matter: Cuttle then starts the old version on a copy of everything
-  that the unit had saved, and the card names what that undid. If Cuttle itself is stopped or killed while the new version
+  that the unit had saved, and the card names what that undid. If Cuttle itself is killed while the new version
   is being tried, nothing is put back by itself; the copy stays in the state directory, under `retain/`.
 - The example plant runs simulated; connecting real devices is not part of this page.
 
