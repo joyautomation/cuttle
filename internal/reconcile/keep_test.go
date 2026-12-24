@@ -107,3 +107,13 @@ func TestNoCopyNoChange(t *testing.T) {
 		t.Fatalf("%+v, well %d", ua, h.well)
 	}
 }
+
+// A start with nothing to go back to doesn't insist on a copy, and says that there is none.
+func TestAStartWithNothingToGoBackTo(t *testing.T) {
+	h, r := keepRig("")
+	h.kept = Kept{None: true}
+	res, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b"})
+	if ua := res.Units[0]; !ua.OK || !ua.NoCopy || !reflect.DeepEqual(h.calls, []string{"start u b"}) {
+		t.Fatalf("%+v, calls %q", ua, h.calls)
+	}
+}

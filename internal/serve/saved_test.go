@@ -254,6 +254,57 @@ func TestAStartThatMadeNoCopyPutsNothingBack(t *testing.T) {
 	if got := s.has(); got != stateB {
 		t.Fatalf("started on %s", got)
 	}
+	if cs := s.h.copies("u"); cs[len(cs)-1].kind != kindFailed {
+		t.Fatalf("the failed version's file counts as a good one: %s", s.kinds())
+	}
+}
+
+// The copy that a list is made from: the start's own, or the newest from before a start,
+// however many of other kinds came after it. A start that touched nothing has none.
+func TestWhichCopyAListIsMadeFrom(t *testing.T) {
+	h := &NautHost{StateDir: t.TempDir(), Sup: NewSupervisor(nil)}
+	os.MkdirAll(filepath.Dir(h.retainPath("u")), 0o700)
+	os.WriteFile(h.retainPath("u"), []byte(stateA), 0o600)
+	first, _ := h.keepBefore("u", "c1", kindStart, false)
+	second, _ := h.keepBefore("u", "c2", kindStart, false)
+	h.keepBefore("u", "c1", kindFailed, false)
+	on := true
+	full(t, &on)
+	if k, err := h.keepBefore("u", "c2", kindStart, false); err != nil || !k.None {
+		t.Fatalf("%+v %v", k, err)
+	}
+	for k, want := range map[reconcile.Kept]string{first: first.Copy, {Own: true}: second.Copy, {None: true}: second.Copy, {}: ""} {
+		got := ""
+		if c := h.copyFor("u", k); c != nil {
+			got = c.name
+		}
+		if got != want {
+			t.Errorf("%+v: %q, want %q", k, got, want)
+		}
+	}
+}
+
+// The first copy that a roll-back started on since the last apply that was OK stays, through
+// any number of tries.
+func TestTheFirstCopyPutBackIsPinned(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	var first string
+	for i := range 2 {
+		if ua := s.apply("c2", "c1", nil); !ua.RolledBack {
+			t.Fatalf("%+v", ua)
+		}
+		pin := s.h.named("u", pinFile)
+		if i == 0 {
+			first = pin
+		}
+		if pin == "" || pin != first {
+			t.Fatalf("try %d: pinned %q, first %q", i+1, pin, first)
+		}
+	}
+	if ua := s.apply("c3", "c1", nil); !ua.OK || s.h.named("u", pinFile) != "" {
+		t.Fatalf("after an apply that was OK: %+v, pinned %q", ua, s.h.named("u", pinFile))
+	}
 }
 
 var errFull = errors.New("no space left on device")
@@ -429,16 +480,16 @@ func TestWhichCopiesStay(t *testing.T) {
 
 func TestUndone(t *testing.T) {
 	now := time.UnixMilli(1_000_000)
-	const before = `{"tags":{"SP":71.5,"Gone":1,"Big":9007199254740993,"Tbl":[7, 8],"Count":1,"Same":2},
+	const before = `{"tags":{"SP":71.5,"Gone":1,"Big":9007199254740993,"Tbl":[7, 8],"Count":1,"Same":2,"Spaced":[1, 2]},
 		"members":{"Pump":{"Limits.Hi":{"type":"REAL","value":1}}},"locals":{"main":{"Total":5}},
 		"paramEdits":{"Same":{"by":"kim","atMs":5}},
-		"alarms":{"A1":{"shelfUntilMs":2000000,"shelfBy":"kim"},"A2":{"shelfUntilMs":10},"A3":{"oosUntilMs":2000000},"A4":{"acked":true}},
+		"alarms":{"A1":{"shelfUntilMs":2000000,"shelfBy":"kim"},"A2":{"shelfUntilMs":10},"A3":{"oosUntilMs":2000000},"A4":{"acked":true},"A8":{"acked":true,"occurrence":"o1"}},
 		"substitutes":{"entries":[{"id":1,"name":"PT-1","value":4,"untilMs":2000000},{"id":2,"name":"PT-2","value":4,"untilMs":2000000,"deadlineMs":900000}]},
 		"push":{"rows":[{"id":"p1","principal":"kim"}]}}`
-	const after = `{"tags":{"SP":62,"Big":9007199254740992,"Tbl":[7,9],"Count":2,"Same":2,"New":1},
+	const after = `{"tags":{"SP":62,"Big":9007199254740992,"Tbl":[7,9],"Count":2,"Same":2,"Spaced":[1,2],"New":1},
 		"members":{"Pump":{"Limits.Hi":{"type":"REAL","value":3}}},"locals":{"main":{"Total":6}},"io":{"x":1},"programs":{"main":"PROGRAM"},
 		"paramEdits":{"SP":{"by":"kim","atMs":9},"Same":{"by":"kim","atMs":5}},
-		"alarms":{"A4":{"acked":true},"A5":{"acked":true},"A6":{"shelfUntilMs":2000000},"A7":{"oosUntilMs":2000000}},
+		"alarms":{"A4":{"acked":true},"A5":{"acked":true},"A6":{"shelfUntilMs":2000000},"A7":{"oosUntilMs":2000000},"A8":{"acked":true,"occurrence":"o2"}},
 		"substitutes":{"entries":[{"id":3,"name":"PT-3","value":4,"untilMs":2000000}]},
 		"push":{"rows":[{"id":"p2","principal":"lee"},{"id":"p3","principal":"lee"}]}}`
 	u := undone([]byte(before), []byte(after), now)
@@ -450,7 +501,7 @@ func TestUndone(t *testing.T) {
 		{Kind: contract.UndoneShelved, Names: n("A6")},
 		{Kind: contract.UndoneInService, Names: n("A3")},
 		{Kind: contract.UndoneOutOfService, Names: n("A7")},
-		{Kind: contract.UndoneAcked, Names: n("A5")},
+		{Kind: contract.UndoneAcked, Names: n("A5", "A8")},
 		{Kind: contract.UndonePhoneRemoved, More: 1},
 		{Kind: contract.UndonePhoneAdded, More: 2},
 		{Kind: contract.UndoneTyped, Names: n("SP")},
