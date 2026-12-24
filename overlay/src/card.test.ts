@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
+import { aheadLines, aheadNotice, applyNowOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
@@ -356,5 +356,50 @@ describe('withdrawal', () => {
 		expect(endedText(fx('detail_withdrawn'))).toBe('Withdrawn by ana before it was merged; approved by admin (round 1).');
 		expect(endedText(fx('detail_rejected'))).toBe('Rejected by admin.');
 		expect(endedText(fx('detail_remote'))).toBeUndefined();
+	});
+});
+
+describe('a revert that goes onto the plant before its push', () => {
+	const lines = (d: Detail) => applyNowOf(d)!.lines;
+	it('says why it waits, whatever the state is', () => {
+		const d = fx('detail_remote_down'), o = d.apply_now!;
+		expect(lines(d)[0]).toBe("Cuttle can't reach the git server. It keeps trying.");
+		o.why = 'diverged'; expect(lines(d)[0]).toBe('Somebody changed main on the git server by hand.');
+		o.why = undefined; expect(lines(d)[0]).toBe("The git server's own checks are still running.");
+		d.remote!.phase = 'staged'; expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
+		d.state = 'applying'; expect(lines(d)[0]).toBe('Cuttle is still pushing it to the git server.');
+	});
+	it('tells the change that is undone from what goes along, and counts failed checks', () => {
+		const d = fx('detail_remote_down');
+		expect(lines(d)).toHaveLength(4);
+		d.apply_now!.along = [d.revert_of!]; expect(lines(d).join(' ')).not.toMatch(/along/);
+		d.apply_now!.along = []; expect(lines(d)).toHaveLength(2);
+		d.decision!.overrode = { hash: 'h', failed: [{ unit: 'a', step: 'test', errors: 1 }] };
+		expect(lines(d)[1]).toBe('1 check failed on this revert, and the screens were not looked at.');
+	});
+	it('offers nothing on another request, and only words on a blocked one', () => {
+		expect(applyNowOf(fx('detail_remote'))).toBeUndefined();
+		expect(applyNowOf(fx('detail_apply_blocked'))).toMatchObject({ lines: [], blocked: "This can't go onto the plant before the git server has it: r-20261212-0003 is merged and still on its way." });
+	});
+	it('says that the plant had it first only once it had', () => {
+		const d = fx('detail_ahead'), a = d.decision!.apply_now!;
+		expect(aheadLines(d)).toMatchObject({ red: true, lines: [expect.stringMatching(/^The plant runs this revert/), expect.anything(), expect.stringMatching(/can't reach/)] });
+		expect(remoteText(d)).toBeUndefined();
+		d.apply!.ok = false; expect(aheadLines(d)!.lines[0]).toMatch(/^This revert did not go onto every unit/);
+		d.remote!.trouble = 'refused'; expect(aheadLines(d)!.lines[2]).toBe('The git server refuses the push: dial tcp: i/o timeout. Cuttle keeps trying.');
+		d.remote!.trouble = 'diverged'; expect(aheadLines(d)!.lines[2]).toMatch(/by hand/);
+		d.remote!.trouble = undefined; expect(aheadLines(d)!.lines[2]).toBe('Its push comes next.');
+		d.state = 'applied'; d.remote!.main_pushed = true; expect(aheadLines(d)).toMatchObject({ red: false, lines: [expect.stringMatching(/before its push to the git server was through\.$/)] });
+		delete a.applied_at; expect(aheadLines(d)).toBeUndefined();
+		d.state = 'applying'; expect(aheadLines(d)).toBeUndefined();
+		d.remote!.main_pushed = false; d.waiting = { why: 'local', text: 'a step failed here' };
+		expect(aheadLines(d)!.lines).toEqual([expect.stringMatching(/^admin is putting/), 'a step failed here.']);
+		expect(aheadLines(fx('detail_remote_down'))).toBeUndefined();
+	});
+	it('has a line for the whole plant', () => {
+		const a = { request: 'r-1', by: 'ana', at: '2026-12-15T16:10:00Z' }, all = (x: object) => { const n = aheadNotice({ ...a, ...x }); return n.before + a.request + n.after; };
+		expect(all({})).toMatch(/^ana is putting the revert r-1 on the plant/);
+		expect(all({ applied_at: a.at, ok: true })).toMatch(/^The plant runs the revert r-1, which/);
+		expect(all({ applied_at: a.at })).toMatch(/^The revert r-1 did not go onto every unit/);
 	});
 });

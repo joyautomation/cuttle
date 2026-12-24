@@ -1,0 +1,87 @@
+import { expect, test } from '@playwright/test';
+// @ts-expect-error plain module
+import { start } from './fake.mjs';
+
+// An approved revert that waits for the git server can go onto the plant first, in two steps, and both pages then say so.
+let fake: Awaited<ReturnType<typeof start>>;
+test.beforeEach(async () => { fake = await start(18093, 18113); });
+test.afterEach(() => fake.close());
+const open = async (page: import('@playwright/test').Page, id: string) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+	return page.locator('article.card');
+};
+const fits = async (page: import('@playwright/test').Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+test('the second step warns, and only it sends what the card got', async ({ page }) => {
+	const card = await open(page, 'r-now'), box = card.getByLabel('Apply now', { exact: true });
+	const first = box.getByRole('button', { name: 'Apply now, push later' });
+	await first.click();
+	const warn = box.getByRole('alert');
+	await expect(warn).toContainText('Put this revert on the plant before the git server has it?');
+	await expect(warn).toContainText("Cuttle can't reach the git server. It keeps trying.");
+	await expect(warn).toContainText('r-20261212-0003 goes along');
+	await expect(warn).toContainText("r-20261209-0007, which this undoes, doesn't run on every unit now. It doesn't come back.");
+	await fits(page);
+	await box.getByRole('button', { name: 'Back' }).click();
+	await expect(warn).toHaveCount(0);
+	expect(fake.state.decisions).toEqual([]);
+	await first.click();
+	const sure = box.getByRole('button', { name: 'Apply now', exact: true });
+	expect((await sure.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	await sure.click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	const sent = fake.state.decisions[0];
+	expect([sent.action, JSON.parse(sent.body)]).toEqual(['apply-now', { round: 1, commit: '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432', tree: '1234567890abcdef1234567890abcdef12345678',
+		at: '2026-12-15T16:08:00.123456789Z', why: 'down', along: ['r-20261212-0003', 'r-20261209-0007'] }]);
+	// The card goes on by itself: on its way, then on the plant.
+	const red = card.getByLabel('Ahead of the git server');
+	await expect(red).toContainText('admin is putting this revert on the plant before the git server has it');
+	await expect(box).toHaveCount(0);
+	fake.state.onPlant('r-now');
+	await expect(red).toContainText("The plant runs this revert, and the git server isn't known to have it.");
+	await expect(red).toContainText('If it is gone for good, start Cuttle with another one, or with none.');
+	await fits(page);
+});
+
+test('another offer asks again', async ({ page }) => {
+	const card = await open(page, 'r-now'), box = card.getByLabel('Apply now', { exact: true });
+	await box.getByRole('button', { name: 'Apply now, push later' }).click();
+	await expect(box.getByRole('alert')).toBeVisible();
+	fake.state.offer('r-now', { along: ['r-20261212-0003', 'r-other'] });
+	await expect(box.getByRole('alert')).toHaveCount(0);
+	await box.getByRole('button', { name: 'Apply now, push later' }).click();
+	await expect(box.getByRole('alert')).toContainText('r-20261212-0003, r-other go along');
+});
+
+test('one that has to wait says for what, and why the last word was dropped', async ({ page }) => {
+	const card = await open(page, 'r-nowblocked'), box = card.getByLabel('Apply now', { exact: true });
+	await expect(box).toContainText('r-20261212-0003 is merged and still on its way.');
+	await expect(box).toContainText('Not applied: r-20261212-0003 was merged meanwhile and is still on its way. Look at it again.');
+	await expect(box.getByRole('button')).toHaveCount(0);
+	await fits(page);
+});
+
+test('a unit that could not run it when Cuttle started is on the card before the push', async ({ page }) => {
+	const card = await open(page, 'r-ahead');
+	await expect(card.getByLabel('Result')).toContainText("overview couldn't run this when Cuttle started.");
+	await expect(card.getByLabel('Result')).not.toContainText('A revert files a new request');
+	await expect(card.getByRole('button', { name: 'Stop the push' })).toHaveCount(0);
+});
+
+test('the list says it to everybody, until the push', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/');
+	const top = page.getByLabel('Requests').getByLabel('Ahead of the git server');
+	await expect(top).toHaveCount(0);
+	fake.state.ahead = { request: 'r-ahead', by: 'admin', at: '2026-12-15T16:10:00Z' };
+	fake.state.tell('r-ahead');
+	await expect(top).toContainText('admin is putting the revert r-ahead on the plant before the git server has it');
+	fake.state.ahead = { ...fake.state.ahead, applied_at: '2026-12-15T16:10:20Z', ok: true };
+	fake.state.tell('r-ahead');
+	await expect(top).toContainText("The plant runs the revert r-ahead, which the git server isn't known to have.");
+	await fits(page);
+	fake.state.ahead = undefined;
+	fake.state.tell('r-ahead');
+	await expect(top).toHaveCount(0);
+});

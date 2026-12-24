@@ -525,7 +525,7 @@ func (f *Front) request(w http.ResponseWriter, r *http.Request) {
 }
 
 var opActions = map[string]authz.Action{
-	"answer": authz.Answer, "comment": authz.Comment, "approve": authz.Approve,
+	"answer": authz.Answer, "comment": authz.Comment, "approve": authz.Approve, "apply-now": authz.ApplyNow,
 	"reject": authz.Reject, "stop": authz.Stop, "revert": authz.Revert, "events": authz.Events, "diagram": authz.Diagram,
 	"pickup": authz.Pickup, "drop": authz.Drop, "share": authz.Share,
 }
@@ -572,6 +572,12 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 		var b api.ApproveBody
 		if decode(w, r, &b) {
 			res, err := f.Service.Approve(ctx, c, id, b)
+			reply(w, http.StatusOK, res, err)
+		}
+	case "apply-now":
+		var b api.ApplyNowBody
+		if decode(w, r, &b) {
+			res, err := f.Service.ApplyNow(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "reject":

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -32,6 +33,19 @@ type ApplySeen struct {
 
 // of refuses x when it isn't what was seen, or can't go onto the plant now.
 func (s ApplySeen) of(x store.Request) error {
+	if err := waitsForPush(x); err != nil {
+		return err
+	}
+	d := x.Decision
+	if d.Round != s.Round || d.Commit != s.Commit || d.Tree != s.Tree || !d.At.Equal(s.At) || troubleOf(x) != s.Why {
+		return &store.WrongStateError{State: x.State, Why: "the request has moved on from what the card showed"}
+	}
+	return nil
+}
+
+// waitsForPush refuses x unless it is an approved revert whose push isn't through and that
+// nobody sent onto the plant yet.
+func waitsForPush(x store.Request) error {
 	no := func(why string) error { return &store.WrongStateError{State: x.State, Why: why} }
 	d := x.Decision
 	switch {
@@ -42,14 +56,55 @@ func (s ApplySeen) of(x store.Request) error {
 	case d.ApplyNow != nil:
 		return no("it is on its way to the plant already")
 	}
-	why := store.Trouble("")
-	if x.Remote != nil {
-		why = x.Remote.Trouble
-	}
-	if d.Round != s.Round || d.Commit != s.Commit || d.Tree != s.Tree || !d.At.Equal(s.At) || why != s.Why {
-		return no("the request has moved on from what the card showed")
-	}
 	return nil
+}
+
+func troubleOf(x store.Request) store.Trouble {
+	if x.Remote == nil {
+		return ""
+	}
+	return x.Remote.Trouble
+}
+
+// mayGoNow refuses r when git, or another request, keeps it from the plant until its push
+// is through. along is what goes with it otherwise.
+func (b *Builder) mayGoNow(ctx context.Context, r store.Request) (along []string, err error) {
+	plain, err := b.plainUndo(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if !plain {
+		return nil, &store.WrongStateError{State: r.State, Why: notPlain(r)}
+	}
+	along, busy, err := b.goesAlong(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if busy != "" {
+		return nil, &store.WrongStateError{State: r.State, Why: busy + " is merged and still on its way"}
+	}
+	return along, nil
+}
+
+// ApplyOffer is what the card shows a person before they send r onto the plant (ApplyNow),
+// or why they can't yet. nil: r isn't a revert that waits for its push.
+func (b *Builder) ApplyOffer(ctx context.Context, r store.Request) (*api.ApplyOffer, error) {
+	if b.Remote == nil || waitsForPush(r) != nil {
+		return nil, nil
+	}
+	b.mu.Lock()
+	dropped := b.dropped[r.ID]
+	b.mu.Unlock()
+	along, err := b.mayGoNow(ctx, r)
+	var no *store.WrongStateError
+	if errors.As(err, &no) {
+		return &api.ApplyOffer{Blocked: no.Why, Along: []string{}, Dropped: dropped}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d := r.Decision
+	return &api.ApplyOffer{Round: d.Round, Commit: d.Commit, Tree: d.Tree, At: d.At, Why: troubleOf(r), Along: append([]string{}, along...), Dropped: dropped}, nil
 }
 
 // ApplyNow is a person's word that the approved revert id goes onto the plant before the
@@ -67,17 +122,9 @@ func (b *Builder) ApplyNow(ctx context.Context, id, by string, seen ApplySeen) (
 	if err := seen.of(r); err != nil {
 		return store.Request{}, err
 	}
-	if plain, err := b.plainUndo(ctx, r); err != nil {
-		return store.Request{}, err
-	} else if !plain {
-		return store.Request{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
-	}
-	along, busy, err := b.goesAlong(ctx, r)
+	along, err := b.mayGoNow(ctx, r)
 	if err != nil {
 		return store.Request{}, err
-	}
-	if busy != "" {
-		return store.Request{}, &store.WrongStateError{State: r.State, Why: busy + " is merged and still on its way"}
 	}
 	if !slices.Equal(along, seen.Along) {
 		return store.Request{}, &store.WrongStateError{State: r.State, Why: "what goes along isn't what the card showed"}
@@ -103,6 +150,7 @@ func (b *Builder) ApplyNow(ctx context.Context, id, by string, seen ApplySeen) (
 	b.say(out, oneLine(by)+" puts this revert on the plant before the git server has it ("+whyNow(seen.Why)+")"+alongText(along))
 	b.mu.Lock()
 	b.hurry = true
+	delete(b.dropped, id)
 	if b.asking != nil {
 		b.asking()
 	}
@@ -247,6 +295,9 @@ func (b *Builder) dropApplyNow(r store.Request, why string) error {
 		return nil
 	})
 	if err == nil {
+		b.mu.Lock()
+		b.dropped[r.ID] = why
+		b.mu.Unlock()
 		b.say(r, "Not applied before the push: "+why)
 	}
 	return err
@@ -328,9 +379,9 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	delete(b.pushTries, r.ID)
 	b.mu.Unlock()
 	if res.OK {
-		b.say(r, "On the plant. The git server doesn't have it yet")
+		b.say(r, "On the plant. Its push to the git server comes next")
 	} else {
-		b.say(r, "It did not go onto the plant. The git server doesn't have it yet either")
+		b.say(r, "It did not go onto the plant. Its push to the git server comes next")
 	}
 	return r, nil
 }
@@ -403,6 +454,45 @@ func (b *Builder) keepsGoing(cur store.Request) bool {
 	b.mu.Unlock()
 	b.Logf("builder: %s: it stays on its way to the plant and is tried again in %s", cur.ID, d)
 	return true
+}
+
+// resting says on the card of a revert that goes onto the plant first that a step of it
+// kept failing here, and when it is tried again. nil: it doesn't rest.
+func (b *Builder) resting(r store.Request) *api.Waiting {
+	if !r.GoesNow() {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	due, ok := b.ciDue[r.ID]
+	left := due.Sub(b.now())
+	if !b.rest[r.ID] || !ok || left <= 0 {
+		return nil
+	}
+	return &api.Waiting{Why: api.WaitLocal, Text: fmt.Sprintf(
+		"a step failed on Cuttle's own machine (a full disk, for example), so this is tried again in %s. The log of cuttle serve says what it was",
+		max(left.Round(time.Second), time.Second))}
+}
+
+// aheadNews adds to st the revert that goes onto the plant first, until its push is through.
+func (b *Builder) aheadNews(st *api.InstanceStatus) {
+	all, err := b.Store.List()
+	if err != nil {
+		b.Logf("builder: what the git server lacks is unread: %v", err)
+		return
+	}
+	for _, r := range all {
+		if !r.GoesNow() && !r.PushOwed() {
+			continue
+		}
+		a := r.Decision.ApplyNow
+		st.Ahead = &api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt,
+			OK: a.AppliedAt != nil && r.Apply != nil && r.Apply.OK}
+		if st.UnpushedRevert != nil && st.UnpushedRevert.Request == r.ID {
+			st.UnpushedRevert = nil // the same news twice
+		}
+		return
+	}
 }
 
 // StartOn is the revert whose commit the plant starts on, whatever the remote holds: the

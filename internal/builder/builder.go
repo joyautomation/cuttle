@@ -89,6 +89,7 @@ type Builder struct {
 	clickMu   sync.Mutex                     // Land and a person's ApplyNow; taken after landMu, never held in a call of the remote's
 	asking    context.CancelFunc             // ends the call of the remote's that the loop is in, nil for none (ask)
 	hurry     bool                           // an ApplyNow came since the step began
+	dropped   map[string]string              // why a person's ApplyNow wasn't followed, by request, until the next one
 	rest      map[string]bool                // requests on their way to the plant whose step kept failing: ciDue counts for them too
 	errs      map[string]int                 // consecutive step errors per request
 	skip      map[string]bool                // rejections whose record keeps failing: left for a restart
@@ -187,6 +188,7 @@ func (b *Builder) init() {
 		b.ciDue = map[string]time.Time{}
 		b.pushTries = map[string]int{}
 		b.rest = map[string]bool{}
+		b.dropped = map[string]string{}
 		b.RemoteTimes = b.RemoteTimes.withDefaults()
 		b.skip = map[string]bool{}
 		b.twinOf = map[string][]contract.TwinLink{}

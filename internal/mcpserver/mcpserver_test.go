@@ -521,7 +521,7 @@ func TestNoCallerRefused(t *testing.T) {
 // The tools can reach no decision: what they hold has no such method.
 func TestCuttleHoldsNoDecision(t *testing.T) {
 	it := reflect.TypeFor[Cuttle]()
-	for _, m := range []string{"Approve", "Reject", "Stop", "Revert", "Pickup", "Drop", "Share", "Subscribe", "Attachment"} {
+	for _, m := range []string{"Approve", "ApplyNow", "Reject", "Stop", "Revert", "Pickup", "Drop", "Share", "Subscribe", "Attachment"} {
 		if _, ok := it.MethodByName(m); ok {
 			t.Errorf("Cuttle has %s", m)
 		}

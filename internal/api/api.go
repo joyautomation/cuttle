@@ -149,6 +149,26 @@ type Detail struct {
 	// Override is set on a revert in review whose checks failed, for a person: what
 	// approving it anyway takes upon them, or why nobody can. Empty for an agent.
 	Override *Override `json:"override,omitempty"`
+	// ApplyNow is set on an approved revert whose push isn't through, for a person: what
+	// they send back to put it on the plant before the git server has it, or why they
+	// can't yet. Empty for an agent.
+	ApplyNow *ApplyOffer `json:"apply_now,omitempty"`
+}
+
+// ApplyOffer is what an ApplyNowBody sends back unchanged. With Blocked, a sentence
+// without its full stop, there is nothing to send.
+type ApplyOffer struct {
+	Round  int           `json:"round"`
+	Commit string        `json:"commit"`
+	Tree   string        `json:"tree"`
+	At     time.Time     `json:"at"`            // the approval's
+	Why    store.Trouble `json:"why,omitempty"` // what the last try at the git server ran into
+	// Along are the other requests that reach the plant with it, newest first. The change
+	// that it undoes is one of them while no unit runs that.
+	Along   []string `json:"along"`
+	Blocked string   `json:"blocked,omitempty"`
+	// Dropped is why Cuttle didn't follow the last ApplyNowBody after all.
+	Dropped string `json:"dropped,omitempty"`
 }
 
 // Override: Hash goes back in ApproveBody.Override. With Blocked, a sentence without its
@@ -167,6 +187,7 @@ const (
 	CanStopPush   = "stop-push"   // the same, phase StopPush
 	CanStopChecks = "stop-checks" // the same, phase StopChecks
 	CanStopMerge  = "stop-merge"  // the same, phase StopMerge
+	CanApplyNow   = "apply-now"   // POST /requests/{id}/apply-now, with Detail.ApplyNow
 )
 
 // Waiting.Why.
@@ -178,6 +199,7 @@ const (
 	WaitRunner     = "runner"      // no runner that could take it is connected
 	WaitChecks     = "checks"      // an approval, a revert or a request in its checks: the checks of a request are running, which are one at a time
 	WaitRevert     = "revert"      // an approval, a revert or a request in its checks: a revert goes first
+	WaitLocal      = "local"       // a revert on its way to the plant: a step failed on Cuttle's own machine
 	WaitRound      = "round"       // an approval or a revert: a runner is at work on another request
 )
 
@@ -323,6 +345,17 @@ type ApproveBody struct {
 	Override string `json:"override,omitempty"`
 }
 
+// ApplyNowBody is POST /requests/{id}/apply-now: the ApplyOffer that the card showed. If
+// anything in it isn't so any more, the answer is wrong_state and nothing changes.
+type ApplyNowBody struct {
+	Round  int           `json:"round"`
+	Commit string        `json:"commit"`
+	Tree   string        `json:"tree"`
+	At     time.Time     `json:"at"`
+	Why    store.Trouble `json:"why"`
+	Along  []string      `json:"along"`
+}
+
 // RejectBody is POST /requests/{id}/reject.
 type RejectBody struct {
 	Reason string `json:"reason"`
@@ -377,6 +410,20 @@ type InstanceStatus struct {
 	UnpushedRevert *UnpushedRevert `json:"unpushed_revert,omitempty"`
 	// StartFailed are the units that couldn't run the commit Cuttle started on, until the next apply.
 	StartFailed []StartFailed `json:"start_failed,omitempty"`
+	// Ahead is the revert that a person put on the plant before the git server has it, or
+	// that is on its way there, until its push is through.
+	Ahead *AheadRevert `json:"ahead,omitempty"`
+}
+
+// AheadRevert is a revert that goes onto the plant first and to the git server after it.
+type AheadRevert struct {
+	Request string    `json:"request"`
+	By      string    `json:"by"` // whose word it was
+	At      time.Time `json:"at"`
+	// AppliedAt is when the units had their result, and OK whether all of them run it.
+	// Both are absent until then.
+	AppliedAt *time.Time `json:"applied_at,omitempty"`
+	OK        bool       `json:"ok,omitempty"`
 }
 
 // Why the remote isn't known to have a revert that the plant runs.
@@ -675,6 +722,9 @@ type Service interface {
 	// wrong_state wins over stale_round. A double click or a comment
 	// landing mid-approve gets one of the two; it can't approve unseen.
 	Approve(ctx context.Context, c Caller, id string, b ApproveBody) (Detail, error)
+	// ApplyNow puts an approved revert on the plant before the git server has it, if all
+	// that the card showed still holds; wrong_state otherwise. Same rights as a decision.
+	ApplyNow(ctx context.Context, c Caller, id string, b ApplyNowBody) (Detail, error)
 	Reject(ctx context.Context, c Caller, id string, b RejectBody) (Detail, error)
 	// Stop is a person ending a wait on the remote (CI/CD mode): an
 	// approved request waiting for CI goes back to review, and a merged one
