@@ -424,12 +424,37 @@ func (b *Builder) pushAhead(ctx context.Context, r store.Request) error {
 
 // pushTrouble is why the push of the merged revert r was refused. The remote's text
 // doesn't tell a main that was moved from one that is protected: asking for it does.
-func (b *Builder) pushTrouble(ctx context.Context, r store.Request, ref *RefusedError) (store.Trouble, string) {
+func (b *Builder) pushTrouble(ctx context.Context, r store.Request, ref *RefusedError) (trouble store.Trouble, why, theirs string) {
 	var moved *RefusedError
 	if errors.As(b.checkMain(ctx, r, r.Merge), &moved) && moved.Diverged {
-		return store.TroubleDiverged, moved.Why
+		return store.TroubleDiverged, moved.Why, moved.Theirs
 	}
-	return store.TroubleRefused, ref.Why
+	return store.TroubleRefused, ref.Why, ""
+}
+
+// offerBranch pushes the merged revert r, whose push of main was refused, as cuttle/<id>.
+// A protected main can want CI's yes to this very commit, and somebody who may let it in
+// finds it there (GitFix). up: it is there. checks is what CI says of it, for the card. A
+// failure is no news: the push of main was refused already.
+func (b *Builder) offerBranch(ctx context.Context, r store.Request) (up bool, checks, url string) {
+	if err := b.ask(ctx, func(ctx context.Context) error { return b.Remote.PushBranch(ctx, r.ID, r.Merge) }); err != nil {
+		b.Logf("builder: %s: pushing its branch: %v", r.ID, err)
+		return false, "", ""
+	}
+	var res CIResult
+	if err := b.ask(ctx, func(ctx context.Context) (err error) { res, err = b.Remote.CI(ctx, r.Merge); return err }); err != nil {
+		b.Logf("builder: %s: reading CI: %v", r.ID, err)
+		return true, "", ""
+	}
+	switch {
+	case res.State == CIPass:
+		checks = ". The git server's own checks passed on it"
+	case res.State == CIFail:
+		checks = ". The git server's own checks failed on it: " + shortText(res.Detail)
+	case res.Seen:
+		checks = ". The git server's own checks still run"
+	}
+	return true, checks, safeURL(res.URL)
 }
 
 // keepsGoing is giveUp for a request that a person sent onto the plant, that is on main,

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/store"
 )
 
 var ctx = context.Background()
@@ -680,5 +682,116 @@ func TestDivergedNamesTheirCommit(t *testing.T) {
 	var ref *builder.RefusedError
 	if err := f.r.CheckMain(ctx, f.commit(t, c1, "b", "two")); !errors.As(err, &ref) || ref.Theirs != foreign {
 		t.Errorf("%+v", ref)
+	}
+}
+
+// ----- the commands that the card gives, typed in a clone of the customer's remote -----
+
+func typed(t *testing.T, dir string, commands []string) error {
+	t.Helper()
+	if len(commands) == 0 {
+		t.Fatal("the card has no commands")
+	}
+	for _, c := range commands {
+		cmd := exec.Command("/bin/sh", "-c", c)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%s: %w: %s", c, err, out)
+		}
+	}
+	return nil
+}
+
+func (f *fixture) clone(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "clone", "-q", f.remote, "c")
+	return filepath.Join(dir, "c")
+}
+
+// Main was changed by hand: added to, or replaced so that a fresh clone lacks Cuttle's
+// commits. The commands put it back, keep what was there, and refuse when it moved again.
+func TestTheCommandsForAMainChangedByHand(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		for _, again := range []bool{false, true} {
+			f := newFixture(t, nil)
+			ours := f.commit(t, "", "a", "one")
+			if err := f.r.PushMain(ctx, ours); err != nil {
+				t.Fatal(err)
+			}
+			rv := f.commit(t, ours, "b", "revert")
+			on := ours
+			if replaced {
+				on = ""
+				if err := f.r.PushBranch(ctx, id1, rv); err != nil {
+					t.Fatal(err)
+				}
+			}
+			theirs := f.commit(t, on, "h", "by hand")
+			git(t, f.sys, "push", "-q", "-f", f.remote, theirs+":refs/heads/main")
+			git(t, f.remote, "tag", "main", theirs) // a short name would mean two things
+			var ref *builder.RefusedError
+			if err := f.r.CheckMain(ctx, rv); !errors.As(err, &ref) {
+				t.Fatal(err)
+			}
+			r := store.Request{ID: id1, State: store.Approved, Merge: rv, Remote: &store.RemoteGate{Trouble: store.TroubleDiverged, Theirs: ref.Theirs}}
+			if replaced {
+				r.Remote.Phase = store.RemoteWaiting
+			}
+			dir := f.clone(t)
+			want := ours
+			if again {
+				want = f.commit(t, theirs, "h2", "by hand, once more")
+				git(t, f.sys, "push", "-q", f.remote, want+":refs/heads/main")
+			}
+			err := typed(t, dir, builder.GitFix(r, ours))
+			if (err != nil) != again || again && !strings.Contains(err.Error(), "stale info") {
+				t.Errorf("replaced %v, moved again %v: %v", replaced, again, err)
+			}
+			if got := git(t, f.remote, "rev-parse", "refs/heads/main"); got != want {
+				t.Errorf("replaced %v, moved again %v: main is %s, want %s", replaced, again, got, want)
+			}
+			if got := git(t, f.remote, "rev-parse", "refs/heads/by-hand-"+theirs[:12]); got != theirs {
+				t.Errorf("what was there is lost: %s", got)
+			}
+			if err := f.r.PushMain(ctx, rv); (err != nil) != again {
+				t.Errorf("replaced %v, moved again %v: the push then: %v", replaced, again, err)
+			}
+		}
+	}
+}
+
+// Main is protected: Cuttle's push of it is refused, its branch gets there, and somebody who
+// may lets that very commit in.
+func TestTheCommandsForAProtectedMain(t *testing.T) {
+	f := newFixture(t, nil)
+	one := f.commit(t, "", "a", "one")
+	if err := f.r.PushMain(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(f.remote, "hooks", "update")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n[ \"$1\" != refs/heads/main ] || [ -n \"$MAY\" ] || { echo protected branch >&2; exit 1; }\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rv := f.commit(t, one, "b", "revert")
+	var ref *builder.RefusedError
+	if err := f.r.PushMain(ctx, rv); !errors.As(err, &ref) || ref.Diverged {
+		t.Fatalf("%v", err)
+	}
+	if err := f.r.PushBranch(ctx, id1, rv); err != nil {
+		t.Fatal(err)
+	}
+	r := store.Request{ID: id1, State: store.Applying, Merge: rv, Remote: &store.RemoteGate{Phase: store.RemoteWaiting, Trouble: store.TroubleRefused}}
+	fix := builder.GitFix(r, "")
+	fix[len(fix)-1] = "MAY=1 " + fix[len(fix)-1] // the person who may
+	if err := typed(t, f.clone(t), fix); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := f.r.MainHolds(ctx, rv); err != nil || !held {
+		t.Errorf("the remote's main has it: %v %v", held, err)
 	}
 }

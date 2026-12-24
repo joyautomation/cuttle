@@ -81,6 +81,20 @@ test('one that has to wait says for what, and why the last word was dropped', as
 	await fits(page);
 });
 
+test('a main that was changed by hand comes with the commands that put it back', async ({ page }) => {
+	await page.clock.install();
+	const card = await open(page, 'r-now'), there = card.getByLabel('At the git server');
+	await expect(card.getByLabel('Apply now', { exact: true })).toBeVisible();
+	await expect(there).toHaveCount(0);
+	const a = 'a'.repeat(40), b = 'b'.repeat(40);
+	const commands = ['git fetch origin refs/heads/main', `git push --force-with-lease=refs/heads/main:${a} origin ${b}:refs/heads/main`];
+	Object.assign(fake.details['r-now'], { git_fix: commands, remote: { ...fake.details['r-now'].remote, trouble: 'diverged' } });
+	await page.clock.runFor(21_000); // the open card reads it by itself
+	await expect(there).toContainText('Somebody who may change main on the git server can put it back.');
+	expect(await there.locator('pre').textContent()).toBe(commands.join('\n'));
+	await fits(page);
+});
+
 test('a unit that could not run it when Cuttle started is on the card before the push', async ({ page }) => {
 	const card = await open(page, 'r-ahead');
 	await expect(card.getByLabel('Result')).toContainText("overview couldn't run this when Cuttle started.");

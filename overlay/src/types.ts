@@ -131,6 +131,8 @@ export interface Detail {
 	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | string)[];
 	/** on an approved revert whose push isn't through */
 	apply_now?: ApplyOffer;
+	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, a command each */
+	git_fix?: string[];
 	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the
 	 * approval), or, in blocked, why nobody can: a sentence without its full stop */
 	override?: { hash?: string; failed?: FailedStep[]; blocked?: string };

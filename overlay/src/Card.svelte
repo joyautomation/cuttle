@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, type Client } from './api';
-	import { aheadLines, applyNowOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
+	import { aheadLines, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -59,7 +59,7 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now; d.git_fix = r.git_fix;
 	}
 	const watching = $derived(d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
@@ -115,6 +115,7 @@
 	const override = $derived(d ? overrideOf(d) : undefined);
 	const overrode = $derived(d ? overrodeText(d) : undefined);
 	const ahead = $derived(d ? aheadLines(d) : undefined);
+	const fix = $derived(d ? gitFixOf(d) : undefined);
 	const now = $derived(d ? applyNowOf(d) : undefined);
 	let sureNow = $state(''); // the offer that the second step is about
 	const applyNow = () => { const o = d?.apply_now; sureNow = ''; return o && act(() => client.applyNow(d!.id, o)); };
@@ -250,6 +251,12 @@
 			{#if stop}<button disabled={busy} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stop.label}</button><small>{stop.what}</small>{/if}
 		</section>
 	{/if}
+	{#if fix}
+		<section aria-label="At the git server">
+			<p>{fix.say}</p>
+			<pre class="commands">{fix.commands}</pre>
+		</section>
+	{/if}
 	{#if now}
 		<section class="actions" aria-label="Apply now">
 			{#if now.dropped}<p class="flag red">{now.dropped}</p>{/if}
@@ -367,6 +374,7 @@
 {/if}
 
 <style>
+	.commands { background: #111; padding: 8px; overflow: auto; margin: 8px 0; border-radius: 6px; }
 	/* Type scale: 13 small, 15 body, 17 section, 22 title. Space scale: 4 8 12 16 24. Touch targets 44. */
 	/* No word may make the page wider than a phone: what lies beside the screen is not seen. */
 	.card { font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; max-width: 900px; margin: 0 auto; padding: 16px; overflow-wrap: anywhere; }

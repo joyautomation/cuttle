@@ -715,15 +715,17 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 // try. That isn't an error of the step, however often it happens: the bad change is on
 // the plant meanwhile, and only the remote, or a person, can end the wait.
 func (b *Builder) waitForRemote(r store.Request, err error) error {
+	theirs := ""
 	trouble, detail := store.TroubleDown, "the git server or its CI gives no answer, so this waits and asks again: "+shortText(err.Error())
 	var ref *RefusedError
 	switch {
 	case errors.As(err, &ref) && ref.Diverged:
+		theirs = ref.Theirs
 		trouble, detail = store.TroubleDiverged, "somebody else changed main at the git server, so this waits and asks again: "+shortText(ref.Why)
 	case ref != nil:
 		trouble, detail = store.TroubleRefused, "the git server refuses it, so this waits and asks again: "+shortText(ref.Why)
 	}
-	return b.keepWaiting(r, trouble, detail, nil)
+	return b.keepWaiting(r, trouble, detail, func(g *store.RemoteGate) { g.Theirs = theirs })
 }
 
 // keepWaiting saves why the approved revert r waits, and when it is tried again. also: what
@@ -741,9 +743,7 @@ func (b *Builder) keepWaiting(r store.Request, trouble store.Trouble, detail str
 			x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID)}
 		}
 		x.Remote.Trouble, x.Remote.Detail = trouble, detail
-		if also != nil {
-			also(x.Remote)
-		}
+		also(x.Remote)
 		return nil
 	})
 	if uerr == nil {
@@ -795,9 +795,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		// count toward MaxErrors, nothing applied, the card says why. A revert waits after
 		// a refusal too: a person can put that right, or send it onto the plant.
 		b.Logf("builder: %s: pushing main: %v", r.ID, err)
-		trouble, reason := store.TroubleDown, err.Error()
+		trouble, reason, theirs := store.TroubleDown, err.Error(), ""
 		if ref != nil {
-			trouble, reason = b.pushTrouble(ctx, r, ref)
+			trouble, reason, theirs = b.pushTrouble(ctx, r, ref)
 		}
 		where := "merged"
 		if ahead {
@@ -807,13 +807,21 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 			}
 		}
 		reason = where + ", push pending: " + shortText(reason)
+		up, checks, url := false, "", ""
+		if ref != nil {
+			up, checks, url = b.offerBranch(ctx, r)
+		}
 		_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 			if x.Remote == nil {
 				return errNoChange
 			}
-			x.Remote.Detail = reason
+			x.Remote.Detail = reason + checks
 			if x.RevertOf != "" {
-				x.Remote.Trouble = trouble
+				x.Remote.Trouble, x.Remote.Theirs = trouble, theirs
+			}
+			if up {
+				now := b.now().UTC()
+				x.Remote.Phase, x.Remote.Staged, x.Remote.PushedAt, x.Remote.URL = store.RemoteWaiting, r.Merge, &now, url
 			}
 			return nil
 		})

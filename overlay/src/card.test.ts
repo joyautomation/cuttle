@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { aheadLines, aheadNotice, applyNowOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
+import { aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
@@ -381,6 +381,13 @@ describe('a revert that goes onto the plant before its push', () => {
 		d.apply_now!.along = []; expect(lines(d)).toHaveLength(2);
 		d.decision!.overrode = { hash: 'h', failed: [{ unit: 'a', step: 'test', errors: 1 }] };
 		expect(lines(d)[1]).toBe('1 check failed on this revert, and the screens were not looked at.');
+	});
+	it('gives the commands for the git server, with what they do', () => {
+		const d = fx('detail_remote_down');
+		expect(gitFixOf(d)).toBeUndefined();
+		d.git_fix = ['git fetch origin x', 'git push origin y']; d.remote!.trouble = 'diverged';
+		expect(gitFixOf(d)).toEqual({ say: expect.stringMatching(/put it back.*on a branch of its own:$/), commands: 'git fetch origin x\ngit push origin y' });
+		d.remote!.trouble = 'refused'; expect(gitFixOf(d)!.say).toMatch(/^If main is protected.*Merging the branch there doesn't do it/);
 	});
 	it('offers nothing on another request, and only words on a blocked one', () => {
 		expect(applyNowOf(fx('detail_remote'))).toBeUndefined();

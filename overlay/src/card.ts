@@ -239,6 +239,17 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	] };
 }
 
+/** The commands that let a revert through at the git server, and what is said above them. */
+export function gitFixOf(d: Detail): { say: string; commands: string } | undefined {
+	if (!d.git_fix?.length) return undefined;
+	return {
+		say: d.remote?.trouble === 'diverged'
+			? 'Somebody who may change main on the git server can put it back. They type this in their clone of it. What was put on main stays, on a branch of its own:'
+			: 'If main is protected on the git server, somebody who may change it can let this commit in. They type this in their clone of it. Merging the branch there doesn\'t do it: that makes another commit, and Cuttle then sees a main that was changed by hand.',
+		commands: d.git_fix.map(clean).join('\n'),
+	};
+}
+
 /** The same for the whole plant, above the list. The request's own id is a link. */
 export const aheadNotice = (a: AheadRevert): { before: string; after: string } =>
 	!a.applied_at ? { before: `${clean(a.by)} is putting the revert `, after: ` on the plant before the git server has it (since ${when(a.at)}).` }

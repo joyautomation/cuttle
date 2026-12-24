@@ -583,6 +583,9 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		} else if d.ApplyNow != nil && d.ApplyNow.Blocked == "" {
 			d.Can = append(d.Can, api.CanApplyNow)
 		}
+		if d.GitFix, err = s.Builder.gitFix(ctx, r); err != nil {
+			s.Logf("service: %s: how to let it through at the git server is unread: %v", r.ID, err)
+		}
 	}
 	d.Waiting = s.Builder.resting(r)
 	if r.State == store.Queued {

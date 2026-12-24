@@ -128,6 +128,8 @@ type RemoteGate struct {
 	// Trouble is why an approved or merged revert waits for the remote, as its last try
 	// found it, "" when that got an answer. Detail has the words.
 	Trouble Trouble `json:"trouble,omitempty"`
+	// Theirs is the commit that the remote's main was at, with Trouble diverged.
+	Theirs string `json:"theirs,omitempty"`
 }
 
 // Trouble is what keeps a revert from getting through the remote. It is Cuttle's own
