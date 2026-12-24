@@ -35,6 +35,12 @@ func (r *recApplier) Apply(_ context.Context, q contract.ApplyRequest) (contract
 	return contract.ApplyResult{OK: true}, nil
 }
 
+type cutApplier struct{}
+
+func (cutApplier) Apply(context.Context, contract.ApplyRequest) (contract.ApplyResult, error) {
+	return contract.ApplyResult{}, errors.New("cut off")
+}
+
 // requestLister is the store as a start reads it.
 type requestLister interface {
 	List() ([]store.Request, error)
@@ -277,5 +283,21 @@ func TestStartPlantForgetsWhatItLeaves(t *testing.T) {
 		if _, _, err := startPlant(context.Background(), ap, s); err != nil || len(ap.got) != 1 || ap.got[0].Commit != c.on || (n == 1) != c.forgets {
 			t.Errorf("%s: %v, %+v, forgot %d times", name, err, ap.got, n)
 		}
+	}
+	// Cut off between the two: nothing was applied. The next start gets no answer, and
+	// doesn't go back up to what this one left.
+	last := "m3"
+	start := func(rem builder.Remote, ap contract.Applier) {
+		s := startOf(rem, "m3", listed{all: []store.Request{rv, bad}}, everything,
+			func() ([]builder.Merge, error) {
+				return []builder.Merge{{ID: "r-2", Commit: "m2"}, {ID: "r-1", Commit: "m1"}}, nil
+			}, t.Logf)
+		s.Last, s.Forget = last, func() error { last = ""; return nil }
+		startPlant(context.Background(), ap, s)
+	}
+	start(heldRemote{held: "m1"}, cutApplier{})
+	ap := &recApplier{}
+	if start(heldRemote{err: errors.New("down")}, ap); last != "" || len(ap.got) != 1 || ap.got[0].Commit != "m2" {
+		t.Errorf("after the cut: last %q, %+v", last, ap.got)
 	}
 }

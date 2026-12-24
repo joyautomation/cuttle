@@ -56,13 +56,17 @@ func TestRestartsKeepWhatThePlantRuns(t *testing.T) {
 		waitFor(t, id+" "+string(s), 90*time.Second, func() bool { d = c.detail(id); return d.State == s })
 		return d
 	}
-	land := func(id string, s store.State) string {
+	approve := func(id string) {
 		t.Helper()
 		d := until(id, store.Review)
 		if st, b := c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
 			strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
 			t.Fatalf("approve %s: %d %s", id, st, b)
 		}
+	}
+	land := func(id string, s store.State) string {
+		t.Helper()
+		approve(id)
 		return until(id, s).Merge
 	}
 	change := func() (id string) { c, id = e.fileRequestText("make the lift faster"); return id }
@@ -136,10 +140,35 @@ func TestRestartsKeepWhatThePlantRuns(t *testing.T) {
 		t.Errorf("last-applied %s", last())
 	}
 
+	// The server's side of a push of main dies: that is no refusal, so the next merge waits,
+	// applied nowhere. Started without the server, on that merge, the lift runs what it ran.
+	hookFile := filepath.Join(remoteDir, "hooks", "pre-receive")
+	dies := "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/main ] && kill -9 $PPID; done\nexit 0\n"
+	if err := os.WriteFile(hookFile, []byte(dies), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waits := change()
+	approve(waits)
+	waitFor(t, "the push waits", 90*time.Second, func() bool {
+		d := c.detail(waits)
+		return d.State == store.Applying && d.Remote != nil && strings.Contains(d.Remote.Detail, "push pending")
+	})
+	if d := c.detail(waits); d.Apply != nil {
+		t.Fatalf("it was applied: %+v", d.Apply)
+	}
+	serve(args)
+	change()
+	lift(next)
+	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: waits}) {
+		t.Errorf("start_failed %+v", f)
+	}
+	until(waits, store.ApplyFailed) // without a remote it gives up
+	serve(with)
+
 	// Main is protected at the server from now on: the next change is merged and applied
-	// nowhere. Started without the server, on that merge, the lift runs what it ran.
+	// nowhere either.
 	hook := "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/main ] && { echo 'protected branch' >&2; exit 1; }; done\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(remoteDir, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+	if err := os.WriteFile(hookFile, []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	refused := change()

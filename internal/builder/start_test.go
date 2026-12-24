@@ -102,6 +102,13 @@ func nothing(i int) store.Request {
 	return r
 }
 
+// waiting is request r-i, merged, with its push of main still to come.
+func waiting(i int) store.Request {
+	r := done(i, &no)
+	r.State, r.Apply, r.Decision = store.Applying, nil, &store.Decision{Kind: store.Approve}
+	return r
+}
+
 func undoes(r store.Request, id string) store.Request { r.RevertOf = id; return r }
 
 var yes, no = true, false
@@ -327,6 +334,25 @@ func TestStartIsBeforeTheOldestThatWasNotPushed(t *testing.T) {
 	}
 }
 
+// A merge that main lost isn't one to start on, or before, wherever the store lists it.
+func TestStartLeavesOutWhatMainLost(t *testing.T) {
+	for name, c := range map[string]struct {
+		lost   *bool
+		pushed *bool
+		want   string
+	}{"pushed": {&yes, &yes, "m3"}, "not pushed": {&no, &no, "m2"}, "the only one not pushed": {&no, &yes, "m3"}} {
+		x := done(9, c.lost)
+		x.Remote.Onto = "m1"
+		for _, reqs := range [][]store.Request{{x, done(3, c.pushed), done(1, &yes)}, {done(1, &yes), done(3, c.pushed), x}} {
+			h := &history{t: t, n: 4, reqs: reqs, remote: asked{err: errors.New("down")}}
+			s := Start{Head: "m4", Holds: h.holds, Exists: func(string) bool { return true }}
+			if got, why := s.fallbackStart(reqs); got != c.want {
+				t.Errorf("%s: starts on %s, %s", name, got, why)
+			}
+		}
+	}
+}
+
 // Below is only a start that leaves a known last commit.
 func TestWhenAStartIsBelowTheLast(t *testing.T) {
 	for last, below := range map[string]bool{"": false, "m1": false, "m2": false, "m3": true, "junk": true} {
@@ -379,6 +405,11 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 	crashed.Apply = nil
 	crashed3 := done(3, nil)
 	crashed3.Apply = nil
+	ended, noRecord, through, sent := waiting(3), waiting(3), waiting(3), waiting(3)
+	ended.State = store.ApplyFailed
+	noRecord.Remote = nil
+	through.Remote.MainPushed = true
+	sent.Decision = &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{}}
 	for name, c := range map[string]struct {
 		h    history
 		back string
@@ -397,6 +428,14 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 		"and last is before it":           {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, nothing(3)}, last: "m1"}, "m1"},
 		"a good one between":              {history{n: 4, reqs: []store.Request{done(1, nil), ordinary, done(3, nil), nothing(4)}}, ""},
 		"no record above it":              {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, crashed3}}, ""},
+		"the push of one above it waits":  {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, waiting(3)}}, "m1"},
+		"the pushes of two above it wait": {history{n: 4, reqs: []store.Request{done(1, nil), ordinary, waiting(3), waiting(4)}}, "m1"},
+		"one waits, one changed nothing":  {history{n: 4, reqs: []store.Request{done(1, nil), ordinary, nothing(3), waiting(4)}}, "m1"},
+		"one waits, and it all ran":       {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, waiting(3)}, last: "m2"}, ""},
+		"no result, ended":                {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, ended}}, ""},
+		"no result, no push record":       {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, noRecord}}, ""},
+		"no result, pushed":               {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, through}}, ""},
+		"no result, sent ahead":           {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, sent}}, ""},
 		"nothing ever changed":            {history{n: 2, reqs: []store.Request{nothing(1), nothing(2)}, last: "m1"}, ""},
 		"it all ran later":                {history{n: 2, reqs: []store.Request{ordinary}, last: "m2"}, ""},
 		"it all ran, and a record on top": {history{n: 3, reqs: []store.Request{ordinary}, last: "m2"}, ""},

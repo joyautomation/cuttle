@@ -177,7 +177,8 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 //   - else the newest merge recorded as pushed (only a commit the repo holds);
 //   - else local head: no request ever went through the remote.
 //
-// Oldest and newest are by main's order: a request can be saved again at any time later.
+// Oldest and newest are by main's order: a request can be saved again at any time later. A
+// merge that main doesn't hold (it was changed by hand) has no place in it and doesn't count.
 func (s Start) fallbackStart(all []store.Request) (string, string) {
 	var unpushed, pushed *store.Request
 	through := false
@@ -189,11 +190,11 @@ func (s Start) fallbackStart(all []store.Request) (string, string) {
 		through = true
 		switch {
 		case !r.Remote.MainPushed:
-			if unpushed == nil || s.Holds(unpushed.Merge, r.Merge) {
+			if (unpushed == nil || s.Holds(unpushed.Merge, r.Merge)) && s.Holds(s.Head, r.Merge) {
 				unpushed = r
 			}
 		case s.Exists(r.Merge):
-			if pushed == nil || s.Holds(r.Merge, pushed.Merge) {
+			if (pushed == nil || s.Holds(r.Merge, pushed.Merge)) && s.Holds(s.Head, r.Merge) {
 				pushed = r
 			}
 		}
@@ -291,8 +292,8 @@ func onPlant(r store.Request) bool {
 
 // back finds what a unit that can't run the start's commit goes back to: the commit that
 // the newest apply in it put the unit back on. A merge whose saved result names no unit (its
-// push was refused or stopped, or its apply gave up) changed nothing on the plant, so the one
-// below it counts. A later apply that was OK everywhere makes the result old.
+// push was refused or stopped, or its apply gave up) changed nothing on the plant, and neither
+// did one whose push still waits, so the one below it counts. A later apply that was OK everywhere makes the result old.
 func (s Start) back(all []store.Request, p *StartPlan) {
 	ms, err := s.Merges()
 	if err != nil {
@@ -308,7 +309,11 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 	p.newest = by[ms[i].ID]
 	var r *store.Request
 	for ; i < len(ms); i++ {
-		if r = by[ms[i].ID]; r == nil || r.Apply == nil {
+		r = by[ms[i].ID]
+		if r != nil && r.Apply == nil && pushWaits(*r) {
+			continue
+		}
+		if r == nil || r.Apply == nil {
 			return // nobody knows what it did
 		}
 		if len(r.Apply.Units) > 0 {
@@ -332,6 +337,12 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 		p.Back[u.Unit] = u.Commit
 		p.undone[u.Unit] = s.undoneIn(u.Commit, in, by)
 	}
+}
+
+// pushWaits: r is merged and its push of main isn't through, so its apply can't have begun.
+// One that a person sent onto the plant before its push is no such request.
+func pushWaits(r store.Request) bool {
+	return r.State == store.Applying && r.Remote != nil && !r.Remote.MainPushed && (r.Decision == nil || r.Decision.ApplyNow == nil)
 }
 
 // undoneIn is the newest request that commit has and that a revert after it undoes, "" for
