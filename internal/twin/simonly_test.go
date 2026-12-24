@@ -332,3 +332,25 @@ func TestOneOfTwoRefused(t *testing.T) {
 		t.Errorf("left behind: the good unit stopped %d times, ports %v, origins %v", good.stopped, m.Pool.Owners(), m.Origins())
 	}
 }
+
+// The refusal is found also behind another unit's fault of another kind.
+func TestARefusalBehindAnotherFault(t *testing.T) {
+	bad := &fakeRunner{exit: true, output: "boom\n"}
+	m := manager(t, byUnit{"well": bad}, time.Hour)
+	m.startLimit = 2 * time.Second
+	t.Cleanup(m.StopAll)
+	exp := export(t)
+	for _, u := range []string{"empty", "well"} {
+		if err := os.MkdirAll(filepath.Join(exp, "units", u), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(exp, "units", "well", "nautilus.yaml"), []byte("name: well\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r", ExportDir: exp, Units: []string{"empty", "well"}})
+	var no *contract.TwinRefused
+	if !errors.As(err, &no) || no.Unit != "well" {
+		t.Fatal(err)
+	}
+}

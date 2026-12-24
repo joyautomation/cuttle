@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -164,4 +165,19 @@ func TestATwinThatIsDueEndsWithItsRequest(t *testing.T) {
 	if n := len(e.b.twinDue); n != 0 || len(e.b.TwinLinks(x)) != 0 {
 		t.Errorf("%d due, %+v", n, e.b.TwinLinks(x))
 	}
+}
+
+// A revert that is already first when the twin's turn comes: nothing is started.
+func TestNoTwinIsStartedWhileARevertIsFirst(t *testing.T) {
+	e := orderSetup(t)
+	target := e.onPlant(lift("new"))
+	x := e.inReview(over("x"))
+	rv := e.revert(target)
+	before := e.twins.started[x]
+	e.b.stopTwin(x)
+	e.b.startTwin(e.ctx, e.get(x), contract.TwinSpec{RequestID: x, Commit: lastCommit(e.get(x)), Units: []string{"overview"}})
+	if e.twins.started[x] != before {
+		t.Error("a twin was started")
+	}
+	e.noTwinYet(x, rv)
 }
