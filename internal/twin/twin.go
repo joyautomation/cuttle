@@ -11,12 +11,14 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -249,7 +251,25 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 		px.ServeHTTP(w, r)
 	}), ReadHeaderTimeout: 10 * time.Second}
 	go u.srv.Serve(ln)
+	if spec.Ended != nil {
+		go watchEnd(ctx, t, u, out, spec.Ended)
+	}
 	return u, contract.TwinLink{Unit: name, URL: own + "/", Notes: f.notes()}, nil
+}
+
+// watchEnd tells when u's naut ends by itself. An end that Cuttle brought about is
+// none: a teardown closes t.stop first, and ctx's end kills the sandbox.
+func watchEnd(ctx context.Context, t *twin, u *unit, out *said, ended func(string, contract.TwinNote)) {
+	<-u.exited
+	if ctx.Err() != nil || t.stopping() {
+		return
+	}
+	log.Printf("cuttle: twin %s/%s: naut ended: %s", t.req, u.name, out.last())
+	words := out.ending()
+	ended(u.name, contract.TwinNote{
+		Text: "naut ended after this twin had started, so the twin no longer answers. Cuttle does not start it again.",
+		Naut: words,
+	})
 }
 
 func (m *Manager) closeUnit(u *unit) {
@@ -315,12 +335,33 @@ func (m *Manager) teardown(t *twin) {
 func (m *Manager) Stop(requestID string) error {
 	m.mu.Lock()
 	t := m.twins[requestID]
-	delete(m.twins, requestID)
 	m.mu.Unlock()
 	if t != nil {
-		m.teardown(t)
+		m.end(t)
 	}
 	return nil
+}
+
+// end tears t down and then forgets it. Until then it stays in m.twins, so that a
+// Stop or a Start that comes meanwhile waits for the teardown under way (teardown
+// does its work once) instead of having its folder removed by it.
+func (m *Manager) end(t *twin) {
+	m.teardown(t)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.twins[t.req] == t {
+		delete(m.twins, t.req)
+	}
+}
+
+// stopping says whether Cuttle is ending t, or has ended it.
+func (t *twin) stopping() bool {
+	select {
+	case <-t.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 // Origins lists the origin of every running twin listener, with its
@@ -334,6 +375,9 @@ func (m *Manager) Origins() map[string]string {
 	defer m.mu.Unlock()
 	out := map[string]string{}
 	for req, t := range m.twins {
+		if t.stopping() {
+			continue // its ports are given back one by one, and may be another's
+		}
 		for _, u := range t.units {
 			if u.lease != nil {
 				out[serve.Origin(host, u.lease.Port)] = req
@@ -346,12 +390,11 @@ func (m *Manager) Origins() map[string]string {
 // StopAll stops every twin (cuttle stopping).
 func (m *Manager) StopAll() {
 	m.mu.Lock()
-	all := m.twins
-	m.twins = nil
+	all := slices.Collect(maps.Values(m.twins))
 	m.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, t := range all {
-		wg.Go(func() { m.teardown(t) })
+		wg.Go(func() { m.end(t) })
 	}
 	wg.Wait()
 }
@@ -377,12 +420,7 @@ func (m *Manager) watchIdle(t *twin) {
 		case <-tk.C:
 			if t.inflight.Load() == 0 && time.Since(time.Unix(0, t.last.Load())) >= idle {
 				log.Printf("cuttle: twin %s idle for %s, stopping", t.req, idle)
-				m.mu.Lock()
-				if m.twins[t.req] == t {
-					delete(m.twins, t.req)
-				}
-				m.mu.Unlock()
-				m.teardown(t)
+				m.end(t)
 				return
 			}
 		}

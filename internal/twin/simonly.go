@@ -94,8 +94,11 @@ type said struct {
 	line   []byte
 	f      facts // from the lines, for a unit whose /api/state needs a sign-in
 	tail   []string
-	flag   string // the line of a naut that doesn't know one of simArgs
-	inHMI  int    // 1 the next indented line says why there are no screens, 2 in the list of pages
+	up     bool     // its banner has come: what follows it says while it runs
+	ran    []string // the last of that
+	died   string   // Go's own line of a crash, the first: the trace after it says less
+	flag   string   // the line of a naut that doesn't know one of simArgs
+	inHMI  int      // 1 the next indented line says why there are no screens, 2 in the list of pages
 	banner chan struct{}
 	once   sync.Once
 }
@@ -130,8 +133,12 @@ func (s *said) read(l string) {
 	if s.flag == "" && strings.HasPrefix(l, unknownFlag) {
 		s.flag = clip(l)
 	}
-	if s.tail = append(s.tail, clip(l)); len(s.tail) > 3 {
-		s.tail = s.tail[1:]
+	s.tail = keepLast(s.tail, clip(l))
+	if s.up {
+		s.ran = keepLast(s.ran, clip(l))
+	}
+	if s.died == "" && (strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ")) {
+		s.died = clip(l)
 	}
 	if in := s.inHMI; in != 0 {
 		if rest, ok := strings.CutPrefix(l, "  "); ok {
@@ -185,7 +192,7 @@ func (s *said) readBanner(l string) {
 		// Cut inside quotes, or worded another way: not "on".
 		if strings.Contains(rest, " sim-only: ") {
 			s.f.backstop = false
-			s.once.Do(func() { close(s.banner) })
+			s.isUp()
 		}
 		return
 	}
@@ -201,7 +208,35 @@ func (s *said) readBanner(l string) {
 	}
 	// Missing is not "on": only a whole banner that doesn't say otherwise.
 	s.f.backstop = !off && len(l) < maxLine && strings.HasSuffix(l, "Ctrl+C to stop")
+	s.isUp()
+}
+
+func (s *said) isUp() {
+	s.up = true
 	s.once.Do(func() { close(s.banner) })
+}
+
+// keepLast is the last three of lines and l.
+func keepLast(lines []string, l string) []string {
+	if lines = append(lines, l); len(lines) > 3 {
+		lines = lines[1:]
+	}
+	return lines
+}
+
+// ending is what naut said as it ended, having run: its crash, or else the last
+// that it printed after its start, and "" when that is nothing.
+func (s *said) ending() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.died != "" {
+		return s.died
+	}
+	t := s.ran
+	if s.up && len(s.line) > 0 {
+		t = append(slices.Clone(t), clip(string(s.line)))
+	}
+	return clip(strings.Join(t, " / "))
 }
 
 // bannerParts splits s at every " — " that is not inside quotes. false: a quote

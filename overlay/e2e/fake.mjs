@@ -31,6 +31,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	q.round = 1;
 	const details = { [review.id]: review, 'r-nochange': nochange, 'r-hostile': hostile, 'r-stale': stale, 'r-q': q,
 		'r-applied': fixture('detail_applied'), 'r-applyfail': fixture('detail_apply_failed'), 'r-queued': fixture('detail_queued') };
+	state.details = details;
 	details['r-applied'].id = 'r-applied'; details['r-applyfail'].id = 'r-applyfail'; details['r-queued'].id = 'r-queued';
 	const w = 'w'.repeat(63);
 	const longvia = clone(details['r-applied']); Object.assign(longvia, { id: 'r-longvia', via: w });
