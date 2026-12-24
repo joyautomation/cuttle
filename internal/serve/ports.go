@@ -5,8 +5,11 @@ package serve
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -23,6 +26,7 @@ type Pool struct {
 	mu     sync.Mutex
 	lo, hi int
 	used   map[int]*Lease
+	kept   map[int]string // never handed out: port to the flag that names it
 }
 
 // Lease is one reserved port. Releasing a lease frees the port only if the
@@ -39,7 +43,18 @@ func NewPool(lo, hi int) (*Pool, error) {
 	if lo <= 0 || hi > 65535 || lo > hi {
 		return nil, fmt.Errorf("port pool: invalid range %d-%d", lo, hi)
 	}
-	return &Pool{lo: lo, hi: hi, used: map[int]*Lease{}}, nil
+	return &Pool{lo: lo, hi: hi, used: map[int]*Lease{}, kept: map[int]string{}}, nil
+}
+
+// Keep makes Acquire pass over port, which the flag why names: a listener
+// that opens after the first ports are handed out finds its port free.
+func (p *Pool) Keep(port int, why string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if had := p.kept[port]; had != "" {
+		why = had + " and " + why
+	}
+	p.kept[port] = why
 }
 
 // Acquire reserves a free port for owner.
@@ -50,6 +65,9 @@ func (p *Pool) Acquire(owner string) (*Lease, error) {
 		if _, ok := p.used[port]; ok {
 			continue
 		}
+		if _, ok := p.kept[port]; ok {
+			continue
+		}
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
 			continue
@@ -58,6 +76,15 @@ func (p *Pool) Acquire(owner string) (*Lease, error) {
 		l := &Lease{Port: port, Owner: owner, pool: p}
 		p.used[port] = l
 		return l, nil
+	}
+	var kept []string
+	for _, port := range slices.Sorted(maps.Keys(p.kept)) {
+		if port >= p.lo && port <= p.hi {
+			kept = append(kept, fmt.Sprintf("%d for %s", port, p.kept[port]))
+		}
+	}
+	if kept != nil {
+		return nil, fmt.Errorf("port pool exhausted: of %d-%d, kept free are %s", p.lo, p.hi, strings.Join(kept, ", "))
 	}
 	return nil, errors.New("port pool exhausted")
 }

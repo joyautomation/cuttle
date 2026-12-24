@@ -2,7 +2,9 @@ package serve
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -93,4 +95,69 @@ func TestPoolConcurrentAcquireUnique(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// freeRange is the first of n loopback ports in a row that are all free now.
+func freeRange(t *testing.T, n int) int {
+	t.Helper()
+next:
+	for i := 0; i < 50; i++ {
+		lo := 20000 + rand.IntN(10000)
+		for port := lo; port < lo+n; port++ {
+			l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil {
+				continue next
+			}
+			l.Close()
+		}
+		return lo
+	}
+	t.Skip("no free ports in a row")
+	return 0
+}
+
+func TestPoolNeverHandsOutAKeptPort(t *testing.T) {
+	lo := freeRange(t, 3)
+	for _, kept := range []int{lo, lo + 1, lo + 2} {
+		p, _ := NewPool(lo, lo+2)
+		p.Keep(kept, "--addr")
+		var got []int
+		for {
+			l, err := p.Acquire("x")
+			if err != nil {
+				want := fmt.Sprintf("port pool exhausted: of %d-%d, kept free are %d for --addr", lo, lo+2, kept)
+				if err.Error() != want {
+					t.Errorf("kept %d: %q, want %q", kept, err, want)
+				}
+				break
+			}
+			got = append(got, l.Port)
+		}
+		want := slices.DeleteFunc([]int{lo, lo + 1, lo + 2}, func(port int) bool { return port == kept })
+		if !slices.Equal(got, want) {
+			t.Errorf("kept %d: handed out %v, want %v", kept, got, want)
+		}
+	}
+}
+
+// Only the ports of the range are named, and each with every flag that has it.
+func TestPoolSaysWhatItKeeps(t *testing.T) {
+	lo := freeRange(t, 2)
+	p, _ := NewPool(lo, lo+1)
+	p.Keep(lo+1, "--runner-addr")
+	p.Keep(lo, "--addr")
+	p.Keep(lo, "--runner-addr")
+	p.Keep(lo-1, "--below")
+	p.Keep(lo+2, "--above")
+	_, err := p.Acquire("x")
+	want := fmt.Sprintf("port pool exhausted: of %d-%d, kept free are %d for --addr and --runner-addr, %d for --runner-addr", lo, lo+1, lo, lo+1)
+	if err == nil || err.Error() != want {
+		t.Errorf("%v, want %q", err, want)
+	}
+	out, _ := NewPool(lo, lo)
+	out.Keep(lo+1, "--addr")
+	out.Acquire("a")
+	if _, err := out.Acquire("b"); err == nil || err.Error() != "port pool exhausted" {
+		t.Errorf("a kept port outside the range: %v", err)
+	}
 }

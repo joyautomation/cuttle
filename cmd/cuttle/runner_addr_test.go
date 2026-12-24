@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -298,4 +299,40 @@ func runServeOnce(t *testing.T, e *e2e, args ...string) (string, int) {
 		t.Fatalf("serve did not exit: %s", out)
 	}
 	return string(out), code
+}
+
+// The front's and the runners' ports inside the units' range: the units start
+// first and don't take them, so serve comes up. With a range of just these two,
+// no unit gets a port, and the line says why.
+func TestServeKeepsItsOwnPortsFromTheUnits(t *testing.T) {
+	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
+	var lo int
+	for lo == 0 {
+		n := unitPorts()
+		a, aerr := net.Listen("tcp", "127.0.0.1:"+itoa(n))
+		b, berr := net.Listen("tcp", "127.0.0.1:"+itoa(n+1))
+		if aerr == nil && berr == nil {
+			lo = n
+		}
+		for _, l := range []net.Listener{a, b} {
+			if l != nil {
+				l.Close()
+			}
+		}
+	}
+	srv := start(t, "serve", []string{"CUTTLE_INSTANCE=a", "CUTTLE_TOKEN=" + e.frontToken}, e.cuttle, "serve",
+		"--repo", e.repo, "--state", e.state, "--naut", e.naut, "--addr", "127.0.0.1:"+itoa(lo),
+		"--runner-addr", "127.0.0.1:"+itoa(lo+1), "--port-lo", itoa(lo), "--port-hi", itoa(lo+1))
+	waitFor(t, "serve to say where runners go", 90*time.Second, func() bool {
+		select {
+		case <-srv.done:
+			t.Fatalf("serve exited: %v\n%s", srv.cmd.ProcessState, srv.out)
+		default:
+		}
+		return strings.Contains(srv.out.String(), "cuttle serve: runners: ")
+	})
+	want := fmt.Sprintf("kept free are %d for --addr, %d for --runner-addr", lo, lo+1)
+	if out := srv.out.String(); !strings.Contains(out, want) {
+		t.Errorf("no %q in:\n%s", want, out)
+	}
 }
