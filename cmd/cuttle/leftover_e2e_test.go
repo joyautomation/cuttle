@@ -28,7 +28,7 @@ func TestSecondServeIsRefusedBeforeItTouchesTheState(t *testing.T) {
 	if err := os.WriteFile(scratch, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lo := freePort(t)
+	lo := unitPorts()
 	second := start(t, "second serve", []string{"CUTTLE_INSTANCE=a", "CUTTLE_TOKEN=" + e.frontToken}, e.cuttle, "serve",
 		"--repo", e.repo, "--state", e.state, "--addr", fmt.Sprintf("127.0.0.1:%d", freePort(t)), "--naut", e.naut,
 		"--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo+20))
@@ -61,7 +61,7 @@ func TestUnassignedUnitsLeftoverEnds(t *testing.T) {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
 	})
-	lo := freePort(t)
+	lo := unitPorts()
 	srv := start(t, "first serve", []string{"CUTTLE_INSTANCE=a", "CUTTLE_TOKEN=" + e.frontToken}, e.cuttle, "serve",
 		"--repo", e.repo, "--state", e.state, "--addr", fmt.Sprintf("127.0.0.1:%d", freePort(t)), "--naut", e.naut,
 		"--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo+20))
