@@ -163,6 +163,7 @@ made the system repo
 
 `CUTTLE_TOKEN` is the password of the front page: any string of 16 or more characters that you will paste into
 the sign-in page. This makes a random one the first time and keeps it in a file only you can read.
+Behind a proxy on this machine, all browsers together have 8 failed tries a minute, and each address 4 of them.
 
 ```sh
 export CUTTLE_INSTANCE=dev-1   # the name of this plant in the example's system.yaml

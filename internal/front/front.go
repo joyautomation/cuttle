@@ -16,8 +16,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,14 +64,18 @@ type Front struct {
 	// route is 404, as it is on an address a personal access token may not
 	// cross in the clear (serve's mcpAddr).
 	Agent http.Handler
+	// Logf gets a line when logins are refused for too many tries. Nil: none.
+	Logf func(string, ...any)
 
-	once     sync.Once
-	mu       sync.Mutex
-	sessions map[string]time.Time   // random session id -> expiry
-	fails    map[string][]time.Time // recent login attempts by source IP, for the limiter
-	allFails []time.Time            // the same, all sources
-	streams  int                    // open /stream subscriptions
-	creates  chan struct{}          // create semaphore
+	once         sync.Once
+	mu           sync.Mutex
+	sessions     map[string]time.Time   // random session id -> expiry
+	fails        map[string][]time.Time // recent login attempts by source IP, for the limiter
+	allFails     []time.Time            // the same, all sources
+	loginRefused int                    // logins refused since loginTold, for tellLogin
+	loginTold    time.Time
+	streams      int           // open /stream subscriptions
+	creates      chan struct{} // create semaphore
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -78,8 +85,10 @@ const (
 	maxLastEvent = 128
 	maxSessions  = 64
 	sessionTTL   = 7 * 24 * time.Hour
-	loginPerIP   = 8   // attempts a minute from one source address
-	loginGlobal  = 200 // attempts a minute from everyone: a ceiling, not the guard
+	loginPerIP   = 8        // attempts a minute from one source address
+	loginPerPart = 4        // of these, for one address that a proxy on this machine gives
+	proxied      = "proxy " // the bucket of all that comes through such a proxy, and how those addresses' begin
+	loginGlobal  = 200      // attempts a minute from everyone: a ceiling, not the guard
 	maxStreams   = 32
 	loginWindow  = time.Minute
 	maxCreates   = 4
@@ -231,43 +240,112 @@ func prune(ts []time.Time, now time.Time) []time.Time {
 	return keep
 }
 
-// reserveLogin takes a login attempt slot for ip, before the body is read, so
+// loginFrom says whose tries a login counts as. A proxy on this machine has one address for
+// everybody behind it, so there each address that it gives has a share of the tries (part).
+// That address counts only from a loopback peer, and only when browsers reach the front by
+// another name than loopback: they don't get in otherwise. Everything on this machine can
+// still make it up, which is why the tries of all of them together stay limited as those of
+// one address are.
+func loginFrom(r *http.Request, front string) (peer, part string) {
+	ip := clientIP(r)
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip, ""
+	}
+	a = a.Unmap().WithZone("")
+	u, err := url.Parse(front)
+	if !a.IsLoopback() || err != nil || loopbackHost(u.Host) {
+		return a.String(), ""
+	}
+	// Each proxy puts what it saw at the end. What comes before that, the browser can have sent.
+	all := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	if a, err = netip.ParseAddr(strings.TrimSpace(all[strings.LastIndex(all, ",")+1:])); err != nil {
+		return proxied, proxied + "no address"
+	}
+	return proxied, proxied + a.Unmap().WithZone("").String()
+}
+
+// reserveLogin takes a login attempt slot, before the body is read, so
 // a burst of connections can't be evaluated unmetered. Each source address
 // has its own bucket (a flood from one address can't lock out another), and
-// a much higher global ceiling stops a spread of addresses. It returns the
+// a much higher global ceiling stops a spread of addresses. part, if there is one, is a
+// share of peer's bucket. It returns the
 // seconds to wait if the attempt is refused.
-func (f *Front) reserveLogin(ip string) (bool, int) {
+func (f *Front) reserveLogin(peer, part string) (bool, int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
-	mine := prune(f.fails[ip], now)
 	f.allFails = prune(f.allFails, now)
-	if len(mine) >= loginPerIP {
-		f.fails[ip] = mine
-		return false, int((loginWindow-now.Sub(mine[0]))/time.Second) + 1
-	}
-	if len(f.allFails) >= loginGlobal {
-		f.fails[ip] = mine
-		return false, int((loginWindow-now.Sub(f.allFails[0]))/time.Second) + 1
-	}
-	f.fails[ip] = append(mine, now)
-	f.allFails = append(f.allFails, now)
-	if len(f.fails) > 4096 {
-		for k, v := range f.fails {
-			if v = prune(v, now); len(v) == 0 {
-				delete(f.fails, k)
-			}
+	keys, wait := []string{peer}, 0
+	full := func(ts []time.Time, limit int) {
+		if len(ts) >= limit {
+			wait = max(wait, int((loginWindow-now.Sub(ts[0]))/time.Second)+1)
 		}
 	}
-	return true, 0
+	f.fails[peer] = prune(f.fails[peer], now)
+	full(f.fails[peer], loginPerIP)
+	if part != "" {
+		keys = append(keys, part)
+		f.fails[part] = prune(f.fails[part], now)
+		full(f.fails[part], loginPerPart)
+	}
+	full(f.allFails, loginGlobal)
+	if wait > 0 {
+		f.tellLogin(peer, now)
+	} else {
+		for _, k := range keys {
+			f.fails[k] = append(f.fails[k], now)
+		}
+		f.allFails = append(f.allFails, now)
+	}
+	if len(f.fails) > 4096 {
+		f.sweepLogins(now)
+	}
+	return wait == 0, wait
+}
+
+// sweepLogins drops what is older than a minute. f.mu is held.
+func (f *Front) sweepLogins(now time.Time) {
+	for k, v := range f.fails {
+		if v = prune(v, now); len(v) == 0 {
+			delete(f.fails, k)
+		} else {
+			f.fails[k] = v // prune moved them within the old one
+		}
+	}
+}
+
+// tellLogin logs that logins are refused, and who used up the tries, at most once a minute.
+// f.mu is held.
+func (f *Front) tellLogin(peer string, now time.Time) {
+	f.loginRefused++
+	if f.Logf == nil || !f.loginTold.IsZero() && now.Sub(f.loginTold) < time.Minute {
+		return
+	}
+	f.sweepLogins(now)
+	who := []string{fmt.Sprintf("%s (%d)", peer, len(f.fails[peer]))}
+	from := ""
+	if peer == proxied {
+		who, from = nil, ", by the addresses that the proxy on this machine gives"
+		for k, v := range f.fails {
+			if k, ok := strings.CutPrefix(k, proxied); ok && k != "" {
+				who = append(who, fmt.Sprintf("%s (%d)", k, len(v)))
+			}
+		}
+		slices.Sort(who)
+	}
+	f.Logf("cuttle sign-in: %d tries refused since the last line like this. Failed tries in the last minute%s: %s", f.loginRefused, from, strings.Join(who, ", "))
+	f.loginRefused, f.loginTold = 0, now
 }
 
 // releaseLogin gives back the slot of a login that succeeded.
-func (f *Front) releaseLogin(ip string) {
+func (f *Front) releaseLogin(peer, part string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if v := f.fails[ip]; len(v) > 0 {
-		f.fails[ip] = v[:len(v)-1]
+	for _, k := range []string{peer, part} {
+		if v := f.fails[k]; len(v) > 0 {
+			f.fails[k] = v[:len(v)-1]
+		}
 	}
 	if len(f.allFails) > 0 {
 		f.allFails = f.allFails[:len(f.allFails)-1]
@@ -390,8 +468,8 @@ func (f *Front) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, &api.Error{Code: api.CodeWrongOrigin, Message: "login is from the front only"})
 		return
 	}
-	ip := clientIP(r)
-	if ok, wait := f.reserveLogin(ip); !ok {
+	peer, part := loginFrom(r, o.Front)
+	if ok, wait := f.reserveLogin(peer, part); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(wait))
 		writeJSON(w, http.StatusTooManyRequests, api.ErrorBody{Error: api.Error{Code: "rate_limited", Message: "too many failed logins"}})
 		return
@@ -408,7 +486,7 @@ func (f *Front) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, &api.Error{Code: api.CodeUnauthenticated, Message: "wrong token"})
 		return
 	}
-	f.releaseLogin(ip)
+	f.releaseLogin(peer, part)
 	http.SetCookie(w, &http.Cookie{Name: session.CookieName, Value: f.newSession(), Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || f.Secure, MaxAge: int(sessionTTL / time.Second)})
 	w.Header().Set("Cache-Control", "no-store")
