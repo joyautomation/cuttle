@@ -1,9 +1,11 @@
 package reconcile
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +128,35 @@ func TestActivate404FallsBackToRestart(t *testing.T) {
 	res := apply(t, h, map[string][]string{"a": {"x.st"}})
 	if ua := action(res, "a"); ua.Action != contract.ActionRestart || !ua.OK {
 		t.Fatalf("%+v calls=%v", ua, h.calls)
+	}
+}
+
+// The log says a restart is a restart where no swap was possible, and keeps
+// "failed" for a swap that was tried.
+func TestActivateLogWords(t *testing.T) {
+	var out bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(old)
+	for _, c := range []struct {
+		err    error
+		want   string
+		failed bool
+	}{
+		{fmt.Errorf("no swap here: %w", ErrNotActivatable), "a: restarting to apply new: no swap here: ", false},
+		{errors.New("connection reset"), "a: activate new failed (connection reset); restarting instead", true},
+	} {
+		out.Reset()
+		h := newHost("a")
+		h.run["a"] = "old"
+		h.activate = func(string, string) error { return c.err }
+		res := apply(t, h, map[string][]string{"a": {"x.st"}})
+		if ua := action(res, "a"); ua.Action != contract.ActionRestart || !ua.OK {
+			t.Errorf("%v: %+v calls=%v", c.err, ua, h.calls)
+		}
+		if s := out.String(); !strings.Contains(s, c.want) || strings.Contains(s, "failed") != c.failed {
+			t.Errorf("%v: the log says %q", c.err, s)
+		}
 	}
 }
 

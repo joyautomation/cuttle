@@ -417,7 +417,7 @@ func (h *NautHost) Stop(unit string) error {
 // around it, and naut's activate needs git history. The
 // reconciler restarts instead.
 func (h *NautHost) Activate(ctx context.Context, unit, commit string) error {
-	return fmt.Errorf("activate unavailable (no git around the export): %w", reconcile.ErrNotActivatable)
+	return fmt.Errorf("this host can't swap a running program yet (no git around the export): %w", reconcile.ErrNotActivatable)
 }
 
 // Port returns the unit's current naut port, 0 if it isn't running.
