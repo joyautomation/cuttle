@@ -156,7 +156,7 @@ func holding(all []store.Request) bool {
 // waitsForRemote is a revert that the remote's trouble keeps waiting. An ordinary
 // request never does: it ends.
 func (b *Builder) waitsForRemote(r store.Request) bool {
-	return b.Remote != nil && !r.GoesNow() && r.RevertOf != "" && r.Remote != nil && r.Remote.Trouble != "" &&
+	return b.Remote != nil && !r.PlantNext() && r.RevertOf != "" && r.Remote != nil && r.Remote.Trouble != "" &&
 		(r.State == store.Approved || r.State == store.Applying)
 }
 
@@ -241,7 +241,7 @@ func (b *Builder) pushWaits(r store.Request) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	due, ok := b.ciDue[r.ID]
-	if r.GoesNow() && !b.rest[r.ID] {
+	if r.PlantNext() && !b.rest[r.ID] {
 		return false
 	}
 	return ok && b.now().Before(due)
@@ -770,7 +770,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 	}
 	ahead := r.Ahead()
 	if ahead {
-		err = b.pushAhead(ctx, r)
+		err = b.ask(ctx, func(ctx context.Context) error { return b.pushAhead(ctx, r) })
 	} else {
 		err = b.ask(ctx, func(ctx context.Context) error { return b.Remote.PushMain(ctx, r.Merge) })
 	}

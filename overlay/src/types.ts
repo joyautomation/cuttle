@@ -76,7 +76,7 @@ export interface Decision { kind: string; by: string; at: string; round: number;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
 	overrode?: { hash: string; failed: FailedStep[] };
 	/** on the approval of a revert that a person put on the plant before its push; applied_at once the units had their result */
-	apply_now?: { by: string; at: string; why?: string; along?: string[]; applied_at?: string };
+	apply_now?: { by: string; at: string; why?: string; along?: string[]; applied_at?: string; again?: Again };
 }
 /** unit is "" for the check of the system */
 export interface FailedStep { unit: string; step: string; errors: number }
@@ -128,7 +128,7 @@ export interface Detail {
 	/** the wait on the remote's CI, and how it ended; absent without a remote */
 	remote?: RemoteGate;
 	/** what the person reading may do now; the server checks again. The card has no other way to know who reads it. */
-	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | string)[];
+	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | 'apply-again' | string)[];
 	/** on an approved revert whose push isn't through */
 	apply_now?: ApplyOffer;
 	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, a command each */
@@ -197,7 +197,9 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	ahead?: AheadRevert[];
 }
 /** applied_at and ok: absent until the units had their result */
-export interface AheadRevert { request: string; by: string; at: string; applied_at?: string; ok?: boolean }
+export interface AheadRevert { request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }
+/** Who has a revert put on the plant once more; there until the new result is. */
+export interface Again { by: string; at: string }
 /** along: the other requests the next push takes along. went_back: those after it that ended on the plant, and that it doesn't run since a start. */
 export interface UnpushedRevert {
 	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[];

@@ -1445,7 +1445,7 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if r.GoesNow() {
+	if r.PlantNext() {
 		if r, err = b.applyFirst(ctx, r); err != nil {
 			return err
 		}
@@ -1457,6 +1457,16 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 		return err
 	}
 	if n := r.Decision; n != nil && n.ApplyNow != nil && n.ApplyNow.AppliedAt != nil {
+		// A person can have sent it there again during the push that went through. Nobody can
+		// any more, so it ends by the result that is saved now.
+		if r, err = b.Store.Get(id); err != nil {
+			return err
+		}
+		if r.AppliesAgain() {
+			if r, err = b.applyFirst(ctx, r); err != nil {
+				return err
+			}
+		}
 		_, err = b.Store.Transition(id, endState(r.Apply), store.From(store.Applying, nil))
 		return err
 	}

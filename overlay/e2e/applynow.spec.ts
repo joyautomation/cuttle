@@ -102,6 +102,32 @@ test('a unit that could not run it when Cuttle started is on the card before the
 	await expect(card.getByRole('button', { name: 'Stop the push' })).toHaveCount(0);
 });
 
+test('a revert that a unit did not take goes there once more, in two steps', async ({ page }) => {
+	const card = await open(page, 'r-ahead'), box = card.getByLabel('Try again', { exact: true });
+	const red = card.getByLabel('Ahead of the git server');
+	await expect(red).toContainText('This revert did not go onto every unit');
+	const first = box.getByRole('button', { name: 'Try again' });
+	await first.click();
+	await expect(box.getByRole('alert')).toContainText('Put this revert on the plant once more?');
+	await fits(page);
+	await box.getByRole('button', { name: 'Back' }).click();
+	expect(fake.state.decisions).toEqual([]);
+	await first.click();
+	fake.details['r-ahead'].decision.apply_now.applied_at = '2026-12-15T16:15:00.123456789Z'; // another result asks again
+	fake.state.tell('r-ahead');
+	await expect(box.getByRole('alert')).toHaveCount(0);
+	await first.click();
+	const sure = box.getByRole('button', { name: 'Put it on the plant' });
+	expect((await sure.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	await sure.click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	const sent = fake.state.decisions[0];
+	expect([sent.action, JSON.parse(sent.body)]).toEqual(['apply-again', { applied_at: '2026-12-15T16:15:00.123456789Z' }]);
+	await expect(red).toContainText('admin is putting this revert on the plant once more');
+	await expect(box).toHaveCount(0);
+	await fits(page);
+});
+
 test('the list says it to everybody, until the push', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(fake.front + '/_cuttle/');

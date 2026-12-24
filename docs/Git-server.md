@@ -4,6 +4,9 @@ With `cuttle serve --remote`, an approved change is pushed to your git server fi
 revert doesn't have to wait for that: while its push isn't through, its card on the front page offers **Apply now, push
 later**. The second step says why it waits and which other changes go along.
 
+A unit that can't run the revert is put back to what it ran. The card then offers **Try again**, which puts the same
+revert on the plant once more, until the push is through.
+
 Until the push is through:
 
 - The plant runs a commit that the git server doesn't have. The front page says so in red.

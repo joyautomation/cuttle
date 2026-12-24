@@ -119,6 +119,9 @@
 	const now = $derived(d ? applyNowOf(d) : undefined);
 	let sureNow = $state(''); // the offer that the second step is about
 	const applyNow = () => { const o = d?.apply_now; sureNow = ''; return o && act(() => client.applyNow(d!.id, o)); };
+	const again = $derived(d?.can?.includes('apply-again') ? d.decision?.apply_now?.applied_at : undefined);
+	let sureAgain = $state(''); // the result that the second step is about
+	const applyAgain = () => { const at = again; sureAgain = ''; return at && act(() => client.applyAgain(d!.id, at)); };
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
@@ -266,6 +269,15 @@
 				<button class="reject" disabled={busy} onclick={applyNow}>Apply now</button>
 				<button disabled={busy} onclick={() => (sureNow = '')}>Back</button>
 			{:else}<button disabled={busy} onclick={() => (sureNow = now.key)}>Apply now, push later</button>{/if}
+		</section>
+	{/if}
+	{#if again}
+		<section class="actions" aria-label="Try again">
+			{#if sureAgain === again}
+				<div class="flag red" role="alert"><p><b>Put this revert on the plant once more?</b></p><p>A unit that runs it already isn't touched. The others are changed over or restarted, and one that can't run it is put back again.</p></div>
+				<button class="reject" disabled={busy} onclick={applyAgain}>Put it on the plant</button>
+				<button disabled={busy} onclick={() => (sureAgain = '')}>Back</button>
+			{:else}<button disabled={busy} onclick={() => (sureAgain = again)}>Try again</button>{/if}
 		</section>
 	{/if}
 	{#if d.can?.includes('pickup')}

@@ -469,8 +469,17 @@ type ApplyNow struct {
 	// reach the plant with this one.
 	Along []string `json:"along,omitempty"`
 	// AppliedAt is when the units had their result (Request.Apply). From then on only the
-	// push is owed, and nothing applies again.
+	// push is owed, and nothing applies again unless Again says so.
 	AppliedAt *time.Time `json:"applied_at,omitempty"`
+	// Again is set while it is to go onto the plant once more. The new result takes the
+	// place of the old one, and clears this.
+	Again *Again `json:"again,omitempty"`
+}
+
+// Again is a person's word that a revert which some unit didn't take goes there once more.
+type Again struct {
+	By string    `json:"by"`
+	At time.Time `json:"at"`
 }
 
 // Overrode names one result of the gate exactly, and what failed in it.

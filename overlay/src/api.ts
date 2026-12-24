@@ -30,6 +30,8 @@ export interface Client {
 	revert(id: string): Promise<{ id: string }>;
 	/** Puts an approved revert on the plant before the git server has it: the offer that the card showed, unchanged. */
 	applyNow(id: string, o: ApplyOffer): Promise<Detail>;
+	/** Puts a revert that is ahead of the git server on the plant once more. appliedAt names the result that the card showed. */
+	applyAgain(id: string, appliedAt: string): Promise<Detail>;
 	/** Takes on someone else's queued request; text is the picker's own words, all their runner gets. */
 	pickup(id: string, text: string): Promise<Detail>;
 	drop(id: string): Promise<Detail>;
@@ -80,6 +82,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		approve: (id, v) => call(`/requests/${enc(id)}/approve`, json('POST', v)),
 		reject: (id, reason) => call(`/requests/${enc(id)}/reject`, json('POST', { reason })),
 		applyNow: (id, o) => call(`/requests/${enc(id)}/apply-now`, json('POST', { round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along })),
+		applyAgain: (id, appliedAt) => call(`/requests/${enc(id)}/apply-again`, json('POST', { applied_at: appliedAt })),
 		revert: (id) => call(`/requests/${enc(id)}/revert`, { method: 'POST' }),
 		pickup: (id, text) => call(`/requests/${enc(id)}/pickup`, json('POST', { text })),
 		drop: (id) => call(`/requests/${enc(id)}/drop`, { method: 'POST' }),

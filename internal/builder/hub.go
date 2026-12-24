@@ -201,9 +201,10 @@ func remoteStep(r store.Request) (s struct {
 	trouble store.Trouble
 	now     bool // a person sent it onto the plant before its push
 	onPlant bool // and it has been there
+	again   bool // and is to go there once more
 }) {
 	if r.Decision != nil && r.Decision.ApplyNow != nil {
-		s.now, s.onPlant = true, r.Decision.ApplyNow.AppliedAt != nil
+		s.now, s.onPlant, s.again = true, r.Decision.ApplyNow.AppliedAt != nil, r.Decision.ApplyNow.Again != nil
 	}
 	if r.Remote != nil {
 		s.phase, s.pushed, s.trouble = r.Remote.Phase, r.Remote.MainPushed, r.Remote.Trouble

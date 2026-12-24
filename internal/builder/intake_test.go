@@ -108,6 +108,10 @@ func TestIntakeServiceReachesNoDecision(t *testing.T) {
 			_, err := s.ApplyNow(e.ctx, c, res.ID, api.ApplyNowBody{Round: ab.Round, Commit: ab.Commit, Tree: ab.Tree})
 			return err
 		},
+		"ApplyAgain": func(c api.Caller) error {
+			_, err := s.ApplyAgain(e.ctx, c, res.ID, api.ApplyAgainBody{})
+			return err
+		},
 		"Reject": func(c api.Caller) error { _, err := s.Reject(e.ctx, c, res.ID, api.RejectBody{}); return err },
 		"Stop":   func(c api.Caller) error { _, err := s.Stop(e.ctx, c, res.ID, api.StopBody{Phase: "ci"}); return err },
 		"Revert": func(c api.Caller) error { _, err := s.Revert(e.ctx, c, res.ID); return err },

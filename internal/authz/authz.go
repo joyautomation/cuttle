@@ -25,25 +25,26 @@ import (
 type Action string
 
 const (
-	Login    Action = "login"     // POST /_cuttle/login
-	Create   Action = "create"    // POST /requests
-	List     Action = "list"      // GET  /requests
-	Get      Action = "get"       // GET  /requests/{id}
-	Answer   Action = "answer"    // POST /requests/{id}/answer
-	Comment  Action = "comment"   // POST /requests/{id}/comment
-	Approve  Action = "approve"   // POST /requests/{id}/approve
-	ApplyNow Action = "apply-now" // POST /requests/{id}/apply-now
-	Reject   Action = "reject"    // POST /requests/{id}/reject
-	Stop     Action = "stop"      // POST /requests/{id}/stop
-	Revert   Action = "revert"    // POST /requests/{id}/revert
-	Pickup   Action = "pickup"    // POST /requests/{id}/pickup
-	Drop     Action = "drop"      // POST /requests/{id}/drop
-	Share    Action = "share"     // POST /requests/{id}/share
-	Events   Action = "events"    // GET  /requests/{id}/events
-	Diagram  Action = "diagram"   // GET  /requests/{id}/diagram?path=
-	Logic    Action = "logic"     // GET  /logic/diagram?unit=&task=
-	Stream   Action = "stream"    // GET  /stream
-	Instance Action = "instance"  // GET  /instance
+	Login      Action = "login"       // POST /_cuttle/login
+	Create     Action = "create"      // POST /requests
+	List       Action = "list"        // GET  /requests
+	Get        Action = "get"         // GET  /requests/{id}
+	Answer     Action = "answer"      // POST /requests/{id}/answer
+	Comment    Action = "comment"     // POST /requests/{id}/comment
+	Approve    Action = "approve"     // POST /requests/{id}/approve
+	ApplyNow   Action = "apply-now"   // POST /requests/{id}/apply-now
+	ApplyAgain Action = "apply-again" // POST /requests/{id}/apply-again
+	Reject     Action = "reject"      // POST /requests/{id}/reject
+	Stop       Action = "stop"        // POST /requests/{id}/stop
+	Revert     Action = "revert"      // POST /requests/{id}/revert
+	Pickup     Action = "pickup"      // POST /requests/{id}/pickup
+	Drop       Action = "drop"        // POST /requests/{id}/drop
+	Share      Action = "share"       // POST /requests/{id}/share
+	Events     Action = "events"      // GET  /requests/{id}/events
+	Diagram    Action = "diagram"     // GET  /requests/{id}/diagram?path=
+	Logic      Action = "logic"       // GET  /logic/diagram?unit=&task=
+	Stream     Action = "stream"      // GET  /stream
+	Instance   Action = "instance"    // GET  /instance
 	// ReadUnit is reading a unit's own controller: tags, alarms, the
 	// running program. It has no route: only the MCP server's tools do it.
 	ReadUnit Action = "read-unit"
@@ -56,26 +57,27 @@ const (
 // What protects a GET is that it changes nothing and that its answer can't
 // be read cross-origin (no CORS grant). The HTTP layer must keep both true.
 var methods = map[Action]string{
-	Login:    http.MethodPost,
-	Create:   http.MethodPost,
-	List:     http.MethodGet,
-	Get:      http.MethodGet,
-	Answer:   http.MethodPost,
-	Comment:  http.MethodPost,
-	Approve:  http.MethodPost,
-	ApplyNow: http.MethodPost,
-	Reject:   http.MethodPost,
-	Stop:     http.MethodPost,
-	Revert:   http.MethodPost,
-	Pickup:   http.MethodPost,
-	Drop:     http.MethodPost,
-	Share:    http.MethodPost,
-	Events:   http.MethodGet,
-	Diagram:  http.MethodGet,
-	Logic:    http.MethodGet,
-	Stream:   http.MethodGet,
-	Instance: http.MethodGet,
-	ReadUnit: http.MethodGet,
+	Login:      http.MethodPost,
+	Create:     http.MethodPost,
+	List:       http.MethodGet,
+	Get:        http.MethodGet,
+	Answer:     http.MethodPost,
+	Comment:    http.MethodPost,
+	Approve:    http.MethodPost,
+	ApplyNow:   http.MethodPost,
+	ApplyAgain: http.MethodPost,
+	Reject:     http.MethodPost,
+	Stop:       http.MethodPost,
+	Revert:     http.MethodPost,
+	Pickup:     http.MethodPost,
+	Drop:       http.MethodPost,
+	Share:      http.MethodPost,
+	Events:     http.MethodGet,
+	Diagram:    http.MethodGet,
+	Logic:      http.MethodGet,
+	Stream:     http.MethodGet,
+	Instance:   http.MethodGet,
+	ReadUnit:   http.MethodGet,
 }
 
 // Kind is the kind of an origin or a listener.
@@ -107,7 +109,7 @@ const (
 // rights is the rule table Twin origins get nothing.
 var rights = map[Kind]map[Action]bool{
 	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true,
-		Approve: true, ApplyNow: true, Reject: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Diagram: true, Logic: true, Stream: true, Instance: true},
+		Approve: true, ApplyNow: true, ApplyAgain: true, Reject: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Diagram: true, Logic: true, Stream: true, Instance: true},
 	// A live unit's pages may create and list requests. Stream is the
 	// list's live updates for the requests panel, and carries only
 	// request.state to a unit page (api.Visible). Logic is "Show logic":

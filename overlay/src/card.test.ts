@@ -410,10 +410,18 @@ describe('a revert that goes onto the plant before its push', () => {
 		d.state = 'approved'; expect(runnerText(d)).toBeUndefined(); // once is enough
 		expect(aheadLines(fx('detail_remote_down'))).toBeUndefined();
 	});
+	it('says that it goes there once more, also after its push', () => {
+		const d = fx('detail_ahead_again');
+		expect(aheadLines(d)).toEqual({ red: true, lines: [expect.stringMatching(/^admin is putting this revert on the plant once more \(since /), expect.stringMatching(/nothing else/)] });
+		d.waiting = { why: 'local', text: 'a step failed here' }; expect(aheadLines(d)!.lines[1]).toBe('a step failed here.');
+		d.remote!.main_pushed = true; expect(aheadLines(d)!.lines).toHaveLength(2);
+		d.state = 'apply-failed'; expect(aheadLines(d)!.red).toBe(false);
+	});
 	it('has a line for the whole plant', () => {
 		const a = { request: 'r-1', by: 'ana', at: '2026-12-15T16:10:00Z' }, all = (x: object) => { const n = aheadNotice({ ...a, ...x }); return n.before + a.request + n.after; };
 		expect(all({})).toMatch(/^ana is putting the revert r-1 on the plant/);
 		expect(all({ applied_at: a.at, ok: true })).toMatch(/^The plant runs the revert r-1, which/);
 		expect(all({ applied_at: a.at })).toMatch(/^The revert r-1 did not go onto every unit/);
+		expect(all({ applied_at: a.at, again: { by: 'ben', at: a.at } })).toMatch(/^ben is putting the revert r-1 on the plant once more/);
 	});
 });

@@ -20,7 +20,7 @@ var namesApplyNow = map[string]bool{
 var callsApplyNow = map[string]bool{"internal/builder/service.go": true, "internal/front/front.go": true}
 
 func TestWhoReachesApplyNow(t *testing.T) {
-	calls := regexp.MustCompile(`\.ApplyNow\(`)
+	calls := regexp.MustCompile(`\.Apply(Now|Again)\(`)
 	names := regexp.MustCompile(`(?i)apply[-_ ]?now|applynow|apply[-_ ]?again|applyseen`)
 	files := 0
 	for _, root := range []string{"../../internal", "../../cmd", "../../overlay/src"} {

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/joyautomation/cuttle/internal/contract"
 )
 
 // Only ApplyNow of an approval that is there can change without a transition: nothing of
@@ -76,6 +78,37 @@ func TestUpdateApplyNowChangesNothingElse(t *testing.T) {
 		}
 		if _, err := f.UpdateApplyNow(id, ahead); (err == nil) != c.ok || err != nil && !errors.As(err, &wrong) {
 			t.Errorf("%s: %v", c.to, err)
+		}
+	}
+}
+
+// Once more is a state of its own: it changes none of the others, and a push that gets
+// through doesn't end it.
+func TestOnceMoreIsItsOwnState(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name            string
+		change          func(*Request)
+		can, again, was bool // was: ahead
+	}{
+		{name: "some unit didn't take it", can: true, was: true},
+		{name: "every unit did", change: func(r *Request) { r.Apply.OK = true }, was: true},
+		{name: "no result", change: func(r *Request) { r.Apply = nil }, was: true},
+		{name: "not there yet", change: func(r *Request) { r.Decision.ApplyNow.AppliedAt = nil }},
+		{name: "pushed", change: func(r *Request) { r.Remote.MainPushed = true }},
+		{name: "sent", change: func(r *Request) { r.Decision.ApplyNow.Again = &Again{} }, again: true, was: true},
+		{name: "sent, then pushed", change: func(r *Request) { r.Decision.ApplyNow.Again, r.Remote.MainPushed = &Again{}, true }, again: true},
+		{name: "ended", change: func(r *Request) { r.Decision.ApplyNow.Again, r.State = &Again{}, ApplyFailed }},
+		{name: "no approval", change: func(r *Request) { r.Decision.ApplyNow.Again, r.Decision.Kind = &Again{}, Reject }},
+		{name: "never there", change: func(r *Request) { r.Decision.ApplyNow = &ApplyNow{Again: &Again{}} }},
+	} {
+		r := Request{State: Applying, Remote: &RemoteGate{}, Apply: &contract.ApplyResult{},
+			Decision: &Decision{Kind: Approve, ApplyNow: &ApplyNow{AppliedAt: &now}}}
+		if c.change != nil {
+			c.change(&r)
+		}
+		if r.CanApplyAgain() != c.can || r.AppliesAgain() != c.again || r.Ahead() != c.was || c.again && (r.GoesNow() || !r.PlantNext()) {
+			t.Errorf("%s: can %v, again %v, ahead %v", c.name, r.CanApplyAgain(), r.AppliesAgain(), r.Ahead())
 		}
 	}
 }

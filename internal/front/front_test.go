@@ -36,6 +36,7 @@ type fakeSvc struct {
 	events   chan api.StreamEvent
 	approved api.ApproveBody
 	applied  api.ApplyNowBody
+	again    api.ApplyAgainBody
 	stopped  api.StopBody
 }
 
@@ -78,6 +79,11 @@ func (s *fakeSvc) Approve(_ context.Context, c api.Caller, _ string, b api.Appro
 func (s *fakeSvc) ApplyNow(_ context.Context, c api.Caller, _ string, b api.ApplyNowBody) (api.Detail, error) {
 	s.rec(c, "apply-now")
 	s.applied = b
+	return api.Detail{}, nil
+}
+func (s *fakeSvc) ApplyAgain(_ context.Context, c api.Caller, _ string, b api.ApplyAgainBody) (api.Detail, error) {
+	s.rec(c, "apply-again")
+	s.again = b
 	return api.Detail{}, nil
 }
 func (s *fakeSvc) Reject(_ context.Context, c api.Caller, _ string, _ api.RejectBody) (api.Detail, error) {
@@ -242,6 +248,16 @@ func TestOriginRulesReachService(t *testing.T) {
 	if r := post("/_cuttle/api/requests/r1/apply-now", frontO, saw); r.StatusCode != 200 || svc.applied.Round != 2 || svc.applied.Commit != "c" ||
 		svc.applied.Tree != "t" || svc.applied.At.Nanosecond() != 123456789 || svc.applied.Why != "down" || len(svc.applied.Along) != 1 {
 		t.Fatalf("front apply-now: %d %+v", r.StatusCode, svc.applied)
+	}
+	// And once more: the front only, with the result that it saw.
+	saw = `{"applied_at":"2026-12-24T01:02:03.123456789Z"}`
+	for _, o := range []string{twinO, unitO, "", "null"} {
+		if r := post("/_cuttle/api/requests/r1/apply-again", o, saw); r.StatusCode != 403 {
+			t.Errorf("apply-again from %q: %d", o, r.StatusCode)
+		}
+	}
+	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, saw); r.StatusCode != 200 || svc.again.AppliedAt.Nanosecond() != 123456789 {
+		t.Fatalf("front apply-again: %d %+v", r.StatusCode, svc.again)
 	}
 	// The share route: the front only.
 	for _, o := range []string{twinO, unitO, ""} {
