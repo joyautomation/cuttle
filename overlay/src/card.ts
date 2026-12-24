@@ -323,6 +323,9 @@ export const NO_COPY = 'It was started although no copy of its saved values coul
 export const unitOutcome = (u: UnitApply): string => (u.ok ? 'ok' : 'failed')
 	+ (u.untouched ? ', it was not stopped and runs the previous commit' : u.rolled_back ? ', rolled back to the previous commit' : '');
 
+/** A unit's line under its name: one the apply did nothing to says so; a failure keeps its action and outcome. */
+export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ? 'unchanged' : `${u.action}: ${unitOutcome(u)}`);
+
 /** Whose result it is when Cuttle ended in the middle of the apply. */
 export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'
 	+ (a.ok ? '' : ' It was not tried again after that. If the machine was still starting up then, that can be why it failed.');
