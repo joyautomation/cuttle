@@ -1,5 +1,6 @@
 # well-1 — a Sparkplug B edge node: one well pump, called on rising wet-
-# well level with hysteresis, publishing to the "Water" group as "Well1".
+# well level with hysteresis. In the field it publishes to the "Water" group as
+# "Well1" (field.yaml).
 # The plant itself is simulated (sim.st) so this runs standalone with
 # nothing wired up; see ../booster-1 for the same fleet's Modbus-backed
 # site. See ../../README.md for the fleet story.
@@ -55,18 +56,5 @@ tags:
 driver:
   type: memory
 
-# Sparkplug B: publishes this node's tags to the "Water" group as "Well1".
-# store-forward buffers data through a broker outage, replayed as
-# historical on reconnect — see the README's store-and-forward demo.
-sparkplug:
-  broker: "tcp://127.0.0.1:1883"   # temporary local broker — see README.md
-  group-id: Water
-  edge-node: Well1
-  bdseq-file: .bdseq
-  store-forward: 2000
-  writable: ["Pump1.SpeedSP"]   # the setpoint the SCADA dispatch commands; every other write is refused
-  default-class: { deadband: 0.1, max-interval: 30s }
-  classes:
-    fast: { deadband: 0.0, max-interval: 5s }   # level: no deadband, tight heartbeat
-  metric-classes:
-    fast: ["WellLevel"]
+# The Sparkplug publish to the plant's broker is in field.yaml: the simulated
+# build names no broker.

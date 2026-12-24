@@ -9,7 +9,8 @@ drivers, one scan. See `../README.md` for the fleet story.
 ```sh
 naut check .   # compile + verify the generated tags agree with fleet.st
 naut test  .   # acceptance tests, virtual time, no broker
-naut run   .   # connect to the broker + the analyser and go live
+naut run   .   # the simulated plant: no broker, no devices
+naut run -m field.yaml .   # connect to the broker + the analyser and go live
 ```
 
 **Needs naut ≥ 0.12.0.** `naut check .`/`naut test .` pass clean on the
@@ -25,6 +26,11 @@ already released. See `../README.md` for the fleet-wide version check.
 - `overview.fbd` — the informational well-dispatch flags
   (`Well1Called`/`Well2Called`), by tank level. *Open With → Function
   Block Diagram*.
+- `sim.st` — the simulated plant, run by `nautilus.yaml` only. The well
+  pumps follow `Well1Called`/`Well2Called` and the tank balances them
+  against a demand that rises and falls every six minutes, so the screen
+  moves with no field unit connected. A test that sets these values says
+  `suspend: [sim]`.
 - `sites.yaml` — the committed description of the whole fleet: one
   shared `Pump` Template, three sites, the write path.
 - `fleet.mimic.json` — a P&ID overview of the fleet, built entirely from
@@ -158,19 +164,16 @@ member, so there's no rule to write them as.
 ## `naut check` warnings, explained
 
 ```
-naut check: 3 file(s), 0 with errors, 5 warning(s)
+naut check: 5 file(s), 0 with errors, 1 warning(s)
 ```
 
-The five are tags that no program binds, and that are used anyway:
-`Booster1_DischargePress`, `Well1_WellLevel` and `Well2_WellLevel` are
-shown on `fleet.mimic.json`; `CL1_Fault` raises the analyser fault alarm;
-`Well1_Pump1_SpeedSP` is the operator's write path (see "Reading the
-fleet" above). Zero *errors* is the bar that must hold.
+The one is `CL1_Fault`: no program binds it, and it is used anyway, by the
+analyser fault alarm. Zero *errors* is the bar that must hold.
 
-The simulated build stands in for only these and the tags the programs,
-screen and alarms need. The generated `tags/sparkplug.yaml`, used by
-`field.yaml`, declares all of the fleet's tags, including every pump's
-speed setpoint and each site's `__Rebirth`.
+The simulated build stands in for only the tags the programs, screen and
+alarms need. The generated `tags/sparkplug.yaml`, used by `field.yaml`,
+declares all of the fleet's tags, including every pump's speed setpoint and
+each site's `__Rebirth`.
 
 ## Redundancy, retain, and the historian
 
@@ -197,6 +200,6 @@ project alone:
 
 ```sh
 docker run --rm -d --name fleet-mosquitto -p 1883:1883 eclipse-mosquitto
-naut run .
+naut run -m field.yaml .
 curl localhost:8080/api/state | jq '.SitesOnline, .TankLevelPct'
 ```

@@ -1,6 +1,6 @@
 # well-2 — the same pattern as ../well-1, deliberately not a shared
 # library: a second, standalone copy with different setpoints and well
-# geometry, publishing to the "Water" group as "Well2". Each site in this
+# geometry, publishing to the "Water" group as "Well2" in the field. Each site in this
 # fleet deploys alone. See ../../README.md for the fleet story.
 #
 #   naut check .    validate offline
@@ -44,15 +44,5 @@ tags:
 driver:
   type: memory
 
-sparkplug:
-  broker: "tcp://127.0.0.1:1883"   # temporary local broker — see ../../README.md
-  group-id: Water
-  edge-node: Well2
-  bdseq-file: .bdseq
-  store-forward: 2000
-  writable: ["Pump1.SpeedSP"]   # the setpoint the SCADA dispatch commands; every other write is refused
-  default-class: { deadband: 0.1, max-interval: 30s }
-  classes:
-    fast: { deadband: 0.0, max-interval: 5s }
-  metric-classes:
-    fast: ["WellLevel"]
+# The Sparkplug publish to the plant's broker is in field.yaml: the simulated
+# build names no broker.
