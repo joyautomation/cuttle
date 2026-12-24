@@ -28,6 +28,7 @@ type fakeRunner struct {
 	handler http.HandlerFunc
 	output  string // what it prints as it starts
 	exit    bool   // it ends without answering
+	waitErr error  // what Wait gives once it has ended
 	late    string // what it prints a moment after it starts to answer
 }
 
@@ -81,7 +82,7 @@ func (r *fakeRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, e
 	return h, nil
 }
 
-func (h *fakeHandle) Wait() (int, error) { <-h.done; return 0, nil }
+func (h *fakeHandle) Wait() (int, error) { <-h.done; return 0, h.r.waitErr }
 func (h *fakeHandle) Stop(time.Duration) error {
 	h.r.mu.Lock()
 	h.r.stopped++

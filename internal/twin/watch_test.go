@@ -64,8 +64,11 @@ func TestANautThatEndsIsTold(t *testing.T) {
 		"nothing": {"", ""},
 		"words":   {"one\ntwo\nthree\nlost the bus\n", "two / three / lost the bus"},
 		"half":    {"killed", "killed"},
-		"panic":   {"panic: index out of range\n\ngoroutine 1 [running]:\nmain.main()\n\t/x.go:1\n", "panic: index out of range"},
-		"fatal":   {"fatal error: concurrent map writes\ngoroutine 7:\na\nb\nc\n", "fatal error: concurrent map writes"},
+		// Cuttle's sandbox helper, not naut.
+		"killed":          {"cuttle-sandbox-init: the command was killed by signal 9, core dumped: no\n", ""},
+		"killed mid-line": {"one\nhalfcuttle-sandbox-init: the command was killed by signal 9, core dumped: no\n", "one / half"},
+		"panic":           {"panic: index out of range\n\ngoroutine 1 [running]:\nmain.main()\n\t/x.go:1\n", "panic: index out of range"},
+		"fatal":           {"fatal error: concurrent map writes\ngoroutine 7:\na\nb\nc\n", "fatal error: concurrent map writes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, r, _, ch := watched(t, context.Background())
@@ -84,6 +87,54 @@ func TestANautThatEndsIsTold(t *testing.T) {
 			// No restart.
 			if len(r.specs) != 1 {
 				t.Errorf("%d starts", len(r.specs))
+			}
+		})
+	}
+}
+
+// A crash line of the start is not what ended it later.
+func TestACrashLineOfTheStartIsNotTheEnd(t *testing.T) {
+	r := &keptRunner{fakeRunner: fakeRunner{output: "panic: recovered at start\n" + banner}}
+	m := manager(t, r, time.Hour)
+	t.Cleanup(m.StopAll)
+	ch := make(chan ending, 1)
+	if _, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r1", ExportDir: export(t), Units: []string{"lift"},
+		Ended: func(u string, n contract.TwinNote) { ch <- ending{u, n} }}); err != nil {
+		t.Fatal(err)
+	}
+	io.WriteString(r.specs[0].Stdout, "lost the bus\n")
+	r.handles[0].Stop(0)
+	select {
+	case e := <-ch:
+		if e.note.Naut != "lost the bus" {
+			t.Errorf("%q", e.note.Naut)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("not told")
+	}
+}
+
+// When Cuttle's own limit ended it, the card says which, in Cuttle's words.
+func TestALimitThatEndsATwinIsNamed(t *testing.T) {
+	for limit, err := range map[string]error{"memory": sandbox.ErrOOM, "disk": sandbox.ErrDiskCap} {
+		t.Run(limit, func(t *testing.T) {
+			r := &keptRunner{fakeRunner: fakeRunner{output: banner, waitErr: err}}
+			m := manager(t, r, time.Hour)
+			t.Cleanup(m.StopAll)
+			ch := make(chan ending, 1)
+			if _, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r1", ExportDir: export(t), Units: []string{"lift"},
+				Ended: func(u string, n contract.TwinNote) { ch <- ending{u, n} }}); err != nil {
+				t.Fatal(err)
+			}
+			r.handles[0].Stop(0)
+			select {
+			case e := <-ch:
+				want := note("Cuttle ended this twin after it had started, because it passed its "+limit+" limit, so the twin no longer answers. Cuttle does not start it again.", "")
+				if e.note != want {
+					t.Errorf("%+v", e.note)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("not told")
 			}
 		})
 	}

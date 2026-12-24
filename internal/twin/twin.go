@@ -82,6 +82,7 @@ type unit struct {
 	scr     string
 	sockDir string
 	exited  chan struct{}
+	waitErr error // from Wait; set before exited closes
 }
 
 // Start replaces any twin the request has and starts one per unit. It is
@@ -220,11 +221,14 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 		return fail(err)
 	}
 	u.h = h
-	go func() { h.Wait(); close(u.exited) }()
+	go func() { _, u.waitErr = h.Wait(); close(u.exited) }()
 	// Nobody reaches the twin before its naut has said what it runs as.
 	f, no := m.started(ctx, sock, out, u.exited)
 	if no != nil {
 		no.Unit = name
+		if h := out.helperSaid(); h != "" {
+			log.Printf("cuttle: twin %s/%s: no start: %s", spec.RequestID, name, h)
+		}
 		return fail(no)
 	}
 	host := m.Host
@@ -264,12 +268,24 @@ func watchEnd(ctx context.Context, t *twin, u *unit, out *said, ended func(strin
 	if ctx.Err() != nil || t.stopping() {
 		return
 	}
-	log.Printf("cuttle: twin %s/%s: naut ended: %s", t.req, u.name, out.last())
 	words := out.ending()
-	ended(u.name, contract.TwinNote{
-		Text: "naut ended after this twin had started, so the twin no longer answers. Cuttle does not start it again.",
-		Naut: words,
-	})
+	// words apart from the rest: the log's cut must not take their end.
+	log.Printf("cuttle: twin %s/%s: naut ended: %s", t.req, u.name, words)
+	log.Printf("cuttle: twin %s/%s: wait: %v; its last lines: %s; helper: %s", t.req, u.name, u.waitErr, out.last(), out.helperSaid())
+	ended(u.name, contract.TwinNote{Text: endText(u.waitErr), Naut: words})
+}
+
+// endText is the card's line for a unit that ended by itself, with Cuttle's
+// reason when its own limit ended it.
+func endText(err error) string {
+	how := "naut ended after this twin had started"
+	switch {
+	case errors.Is(err, sandbox.ErrOOM):
+		how = "Cuttle ended this twin after it had started, because it passed its memory limit"
+	case errors.Is(err, sandbox.ErrDiskCap):
+		how = "Cuttle ended this twin after it had started, because it passed its disk limit"
+	}
+	return how + ", so the twin no longer answers. Cuttle does not start it again."
 }
 
 func (m *Manager) closeUnit(u *unit) {

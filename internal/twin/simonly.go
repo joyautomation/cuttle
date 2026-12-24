@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
 // simArgs are naut's arguments for a twin. The units of the plant run without
@@ -96,7 +97,8 @@ type said struct {
 	tail   []string
 	up     bool     // its banner has come: what follows it says while it runs
 	ran    []string // the last of that
-	died   string   // Go's own line of a crash, the first: the trace after it says less
+	died   string   // Go's own line of a crash after the start, the first: the trace after it says less
+	helper []string // the last lines of Cuttle's sandbox helper: for the log, never naut's words
 	flag   string   // the line of a naut that doesn't know one of simArgs
 	inHMI  int      // 1 the next indented line says why there are no screens, 2 in the list of pages
 	banner chan struct{}
@@ -128,7 +130,27 @@ func (s *said) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// helperLine starts what Cuttle's sandbox helper prints into naut's output.
+const helperLine = sandbox.HelperName + ": "
+
+// nauts is l without what the helper said, which is at its end when naut had not
+// ended its own line. false: nothing of it is naut's.
+func nauts(l string) (string, bool) {
+	i := strings.Index(l, helperLine)
+	if i < 0 {
+		return l, true
+	}
+	return l[:i], i > 0
+}
+
 func (s *said) read(l string) {
+	if i := strings.Index(l, helperLine); i >= 0 {
+		s.helper = keepLast(s.helper, clip(l[i:]))
+	}
+	l, ok := nauts(l)
+	if !ok {
+		return
+	}
 	// naut says this first, and its usage after: it would leave the tail.
 	if s.flag == "" && strings.HasPrefix(l, unknownFlag) {
 		s.flag = clip(l)
@@ -137,7 +159,7 @@ func (s *said) read(l string) {
 	if s.up {
 		s.ran = keepLast(s.ran, clip(l))
 	}
-	if s.died == "" && (strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ")) {
+	if s.up && s.died == "" && (strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ")) {
 		s.died = clip(l)
 	}
 	if in := s.inHMI; in != 0 {
@@ -233,8 +255,8 @@ func (s *said) ending() string {
 		return s.died
 	}
 	t := s.ran
-	if s.up && len(s.line) > 0 {
-		t = append(slices.Clone(t), clip(string(s.line)))
+	if l, ok := nauts(string(s.line)); ok && s.up && l != "" {
+		t = append(slices.Clone(t), clip(l))
 	}
 	return clip(strings.Join(t, " / "))
 }
@@ -300,10 +322,17 @@ func (s *said) last() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.tail
-	if len(s.line) > 0 {
-		t = append(slices.Clone(t), clip(string(s.line)))
+	if l, ok := nauts(string(s.line)); ok && l != "" {
+		t = append(slices.Clone(t), clip(l))
 	}
 	return clip(strings.Join(t, " / "))
+}
+
+// helperSaid is what Cuttle's sandbox helper last printed, "" when nothing.
+func (s *said) helperSaid() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.helper, " / ")
 }
 
 // plumbing is what sim-only replaces in nearly every unit and nobody looks

@@ -71,6 +71,8 @@ func TestTwinNotStarted(t *testing.T) {
 		"old naut": {&fakeRunner{exit: true, output: old},
 			"it doesn't know a flag that a twin needs. Cuttle needs one built from Nautilus ebe6bf2b0 or newer.", "flag provided but not defined: -sim-drivers"},
 		"ends": {&fakeRunner{exit: true, output: "nautilus.yaml: field nosuchkey not found\n"}, "naut ended before it answered.", "field nosuchkey not found"},
+		"killed": {&fakeRunner{exit: true, output: "field nosuchkey not found\ncuttle-sandbox-init: the command was killed by signal 9, core dumped: no\n"},
+			"naut ended before it answered.", "field nosuchkey not found"},
 		"never": {&fakeRunner{handler: func(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 		}}, "naut took longer than 2s to start.", ""},
@@ -80,6 +82,9 @@ func TestTwinNotStarted(t *testing.T) {
 			var no *contract.TwinRefused
 			if !errors.As(err, &no) || no.Unit != "lift" || !strings.Contains(no.Why, c.why) || !strings.Contains(no.Naut, c.naut) || links != nil {
 				t.Fatalf("%v %v", links, err)
+			}
+			if strings.Contains(no.Naut, "cuttle-sandbox-init") {
+				t.Errorf("naut: %q", no.Naut)
 			}
 			// What naut said is never in Cuttle's words, and an older naut is
 			// only blamed when it named a flag.
