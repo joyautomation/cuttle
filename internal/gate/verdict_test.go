@@ -623,7 +623,7 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 			}
 			if name == "as it is" {
 				v := judge(t, dir)
-				if v.is != renderPasses || v.opened != otherOpened || len(v.diags) == 0 || !strings.Contains(v.diags[0].Message, `got no WebGL, which the gate's browser doesn't have: "/3d" (1 other finding on it was set aside).`) ||
+				if v.is != renderPasses || v.opened != otherOpened || len(v.diags) == 0 || !strings.Contains(v.diags[0].Message, `got no WebGL, which the gate's browser doesn't have: "/3d".`) ||
 					slices.ContainsFunc(v.diags[1:], func(d store.Diagnostic) bool { return d.ID == ScreensNotChecked }) {
 					t.Errorf("%+v", v)
 				}
