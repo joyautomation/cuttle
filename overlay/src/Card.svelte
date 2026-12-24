@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
-	import { ApiError, type Client } from './api';
+	import { ApiError, NoAnswer, type Client } from './api';
 	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, undoneText, unitOutcome, NO_COPY, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -25,11 +25,19 @@
 	let seq = 0;
 	let notice = $state('');
 	let settling = $state(false);
-	// The card may be old from when the page is shown again until a read that began after that answers: no
-	// action meanwhile. What is typed stays.
-	let readAt = $state(untrack(() => shown));
-	const held = $derived(shown !== readAt);
-	const wait = $derived(busy || held);
+	// The card may be old from when the page is shown again, or an action got no answer, until a read that
+	// began after that answers: no action meanwhile. What is typed stays.
+	let readAt = $state(untrack(() => shown + draft.lost));
+	const held = $derived(shown + draft.lost !== readAt);
+	let lineH = $state(0); // of the pinned no-answer line
+	// The line and its room go with the tap on Dismiss: the second tap of a double one would reach a button.
+	let dismissed = $state(false);
+	function dismiss() {
+		draft.noAnswer = '';
+		dismissed = true;
+		setTimeout(() => (dismissed = false), 700);
+	}
+	const wait = $derived(busy || held || dismissed);
 	let slow = $state(false); // held long enough to say so
 	$effect(() => {
 		if (!held) { slow = false; return; }
@@ -40,7 +48,7 @@
 	let readFailed = '';
 	$effect(() => () => clearTimeout(retry));
 	async function load() {
-		const mine = ++seq, at = untrack(() => shown);
+		const mine = ++seq, at = untrack(() => shown + draft.lost);
 		clearTimeout(retry);
 		try {
 			const r = await client.get(id);
@@ -73,7 +81,7 @@
 	async function loadEvents() {
 		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
 	}
-	$effect(() => { void id; void tick; load(); loadEvents(); });
+	$effect(() => { void id; void tick; void draft.lost; load(); loadEvents(); });
 
 	// What a request waits for, and what the remote says, change without a new state or
 	// round, so nothing on the stream tells of it: read them again every 20 s while they show.
@@ -101,16 +109,25 @@
 	const events = $derived(mergeEvents(fetched, live));
 
 	async function act(f: () => Promise<Detail | { id: string }>) {
-		busy = true; msg = '';
+		// Held on to: the card may be gone when the call ends, and what it left belongs to this request.
+		const kept = draft;
+		busy = true; msg = ''; kept.noAnswer = '';
 		try {
 			const r = await f();
 			if ('state' in r) d = r;
 		} catch (e) {
-			if (e instanceof ApiError && (e.body.code === 'stale_round' || e.body.code === 'wrong_state')) {
+			if (e instanceof NoAnswer) unanswered(kept);
+			else if (e instanceof ApiError && (e.body.code === 'stale_round' || e.body.code === 'wrong_state')) {
 				msg = e.body.code === 'stale_round' ? 'A newer round arrived. Review it before approving.' : clean(e.message);
 				await load();
 			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
 		} finally { busy = false; }
+	}
+
+	// Nothing is tried again by itself: the request is read, and the person goes by what it says.
+	function unanswered(kept: Draft, more = '') {
+		kept.noAnswer = `No answer from Cuttle: this may or may not have reached it. Look at what the request says before you try again.${more}`;
+		kept.lost++;
 	}
 
 	// A diagram file's code change stays open until its diagram is drawn and shows the whole change; only then
@@ -159,9 +176,13 @@
 
 	async function revert() {
 		if (!d) return;
-		busy = true; msg = '';
+		const kept = draft;
+		busy = true; msg = ''; kept.noAnswer = '';
 		try { const r = await client.revert(d.id); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
-		catch (e) { msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle'; }
+		catch (e) {
+			if (e instanceof NoAnswer) unanswered(kept, ' A revert that was filed is in the list.');
+			else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
+		}
 		finally { busy = false; }
 	}
 	// A panel the reader taps open fades its content in; one the card opens by itself (a failed check, a change the diagram
@@ -420,8 +441,16 @@
 			<button class="reject" disabled={wait} onclick={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}>Reject</button>
 		</section>
 	{/if}
-	<!-- Laid over the page, at the bottom: it moves no button, and is seen however far down the card is read. -->
-	{#if slow}<p class="notice unread" role="status">Not read again since this tab was shown.</p>{/if}
+	<!-- Laid over the page, at the bottom: it moves no button, and is seen however far down the card is read.
+	     What got no answer stays until the next action or its dismiss: it takes the taps on it, which must not
+	     reach a button underneath, and the card gets room to scroll clear of it. -->
+	{#if draft.noAnswer}
+		<div style:height="{lineH + 24}px"></div>
+		<div class="unread lost" bind:offsetHeight={lineH}>
+			<p class="err" role="alert">{draft.noAnswer}{held ? ' The request is not read again yet.' : ''}</p>
+			<button type="button" aria-label="Dismiss" onclick={dismiss}><Icon name="x-mark" /></button>
+		</div>
+	{:else if slow}<p class="notice unread" role="status">Not read again since this tab was shown.</p>{/if}
 </article>
 {/if}
 
@@ -457,6 +486,8 @@
 	button.primary { background: #1d4d2b; border-color: #2f7a45; } button[disabled] { opacity: 0.5; cursor: default; }
 	.notice { color: #f0b429; }
 	.unread { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; margin: 0; padding: 10px 12px; background: #232321; border: 1px solid #666; border-radius: 8px; pointer-events: none; }
+	.unread.lost { pointer-events: auto; display: flex; gap: 8px; align-items: flex-start; }
+	.lost p { margin: 0; flex: 1; } .lost button { flex: none; min-width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; }
 	.log { list-style: none; padding: 0; margin: 0; max-height: 200px; overflow: auto; font-size: 13px; } .unit { margin: 4px 0; }
 	.err, .why { color: #ff8a80; } a { color: #9ecbff; }
 	.spin { width: 28px; height: 28px; margin: 64px auto; border: 3px solid #3a3a37; border-top-color: #9ecbff; border-radius: 50%; animation: spin 0.8s linear infinite; }
