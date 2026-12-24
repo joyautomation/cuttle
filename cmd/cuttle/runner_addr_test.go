@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/cuttle/internal/serve"
 )
 
 func TestRunnerListenAddr(t *testing.T) {
@@ -299,6 +300,21 @@ func runServeOnce(t *testing.T, e *e2e, args ...string) (string, int) {
 		t.Fatalf("serve did not exit: %s", out)
 	}
 	return string(out), code
+}
+
+// The port is kept whatever host names it; no address keeps nothing.
+func TestKeepPortTakesAnyHost(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:20001", "100.64.1.2:20001", "[::1]:20001", "0.0.0.0:20001", ""} {
+		pool, err := serve.NewPool(20001, 20001)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keepPort(pool, addr, "--addr")
+		_, err = pool.Acquire("x")
+		if kept := err != nil && strings.Contains(err.Error(), "kept free"); kept != (addr != "") {
+			t.Errorf("%q: %v", addr, err)
+		}
+	}
 }
 
 // The front's and the runners' ports inside the units' range: the units start

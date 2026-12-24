@@ -154,6 +154,12 @@ func TestPoolSaysWhatItKeeps(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Errorf("%v, want %q", err, want)
 	}
+	one, _ := NewPool(lo, lo)
+	one.Keep(lo, "--addr")
+	want = fmt.Sprintf("port pool exhausted: of %d-%d, kept free are %d for --addr", lo, lo, lo)
+	if _, err := one.Acquire("a"); err == nil || err.Error() != want {
+		t.Errorf("a range of the front's port alone: %v, want %q", err, want)
+	}
 	out, _ := NewPool(lo, lo)
 	out.Keep(lo+1, "--addr")
 	out.Acquire("a")
