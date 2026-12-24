@@ -26,8 +26,10 @@ const tree = join(cache, 'tree');
 const ui = join(tree, 'tools/vscode-iec/webview-ui');
 const paths = ['tools/vscode-iec/webview-ui', 'tools/vscode-iec/src', 'hmi', 'hmi-3d'];
 const built = join(tree, 'tools/vscode-iec/media/dist');
+// What the viewer's build put into its bundle (../bundledList.ts).
+const list = join(cache, 'bundled.json');
 
-if (!existsSync(join(built, 'fbd-flow.js'))) {
+if (!existsSync(join(built, 'fbd-flow.js')) || !existsSync(list)) {
 	rmSync(cache, { recursive: true, force: true });
 	mkdirSync(tree, { recursive: true });
 	let src = process.env.NAUTILUS_SRC;
@@ -37,11 +39,26 @@ if (!existsSync(join(built, 'fbd-flow.js'))) {
 		sh('git', ['init', '-q', src]);
 		sh('git', ['-C', src, 'fetch', '-q', '--depth', '1', pin.repo, pin.commit]);
 	}
-	const tar = out('git', ['-C', src, 'archive', pin.commit, ...paths], { encoding: 'buffer', maxBuffer: 256 << 20 });
+	// The license files of Nautilus go into the release's archives with it.
+	const licenses = out('git', ['-C', src, 'ls-tree', '--name-only', pin.commit, 'LICENSE', 'NOTICE']).split('\n').filter(Boolean);
+	const tar = out('git', ['-C', src, 'archive', pin.commit, ...paths, ...licenses], { encoding: 'buffer', maxBuffer: 256 << 20 });
 	execFileSync('tar', ['-x', '-C', tree], { input: tar });
 	sh('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: ui });
-	sh('npx', ['vite', 'build'], { cwd: ui });
+	// Nautilus's own build, with one plugin more.
+	writeFileSync(join(ui, 'vite.cuttle.config.ts'), `import base from './vite.config';
+import { bundledList } from ${JSON.stringify(join(root, 'bundledList.ts'))};
+const list = ${JSON.stringify(list)};
+export default {
+	...base,
+	plugins: [...(base.plugins ?? []), bundledList(list)],
+	worker: { ...base.worker, plugins: () => [...(base.worker?.plugins?.() ?? []), bundledList(list)] },
+};
+`);
+	sh('npx', ['vite', 'build', '--config', 'vite.cuttle.config.ts'], { cwd: ui });
 }
+
+mkdirSync(join(root, '.bundled'), { recursive: true });
+copyFileSync(list, join(root, '.bundled', 'diagram.json'));
 
 const dest = join(root, 'dist', 'diagram');
 rmSync(dest, { recursive: true, force: true });
