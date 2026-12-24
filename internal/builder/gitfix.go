@@ -86,6 +86,10 @@ func (b *Builder) ours(ctx context.Context) (string, error) {
 // hand before its own commit went up: main may have been replaced there, and then no clone
 // has ours. Its record exists by now, so the branch goes away with it. It isn't the revert's
 // upload: Phase stays, and nothing asks CI about it. The revert's own upload replaces it.
+//
+// It is pushed at every try, also when AtBranch says that it is there: somebody may have
+// deleted or replaced it since, or the git server may be another one. The push isn't forced,
+// so a commit of somebody's stays, and the card then has no commands.
 func (b *Builder) keepOurs(ctx context.Context, id string) error {
 	r, err := b.Store.Get(id)
 	if err != nil || r.Remote == nil || r.Remote.Phase != store.RemoteFailed {
@@ -96,7 +100,7 @@ func (b *Builder) keepOurs(ctx context.Context, id string) error {
 		b.Logf("builder: %s: which commit the git server's main had is unread: %v", id, err)
 		return nil
 	}
-	if ours == "" || ours == r.Remote.AtBranch {
+	if ours == "" {
 		return nil
 	}
 	err = b.ask(ctx, func(ctx context.Context) error {
