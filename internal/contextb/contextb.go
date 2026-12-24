@@ -10,6 +10,7 @@ package contextb
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -42,8 +43,8 @@ const (
 
 // Builder implements builder.ContextBuilder.
 type Builder struct {
-	// Live reads the current values of a unit's tags from its running
-	// controller (GET /api/state). Nil, or an error, leaves the section
+	// Live reads the current values of a unit's tags, by name, from its
+	// running controller. Nil, or an error, leaves the section
 	// out with a note.
 	Live func(ctx context.Context, unit string) (map[string]any, error)
 }
@@ -489,7 +490,7 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 	}
 	vals, err := b.Live(ctx, unit)
 	if err != nil {
-		w.WriteString("The unit's controller did not answer: " + val(err.Error()) + "\n\n")
+		w.WriteString("No live values: " + val(err.Error()) + "\n\n")
 		return
 	}
 	n := 0
@@ -502,12 +503,29 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 			w.WriteString("- more values not shown\n")
 			break
 		}
-		fmt.Fprintf(w, "- %s = %s\n", val(t.Name), val(fmt.Sprint(v)))
+		fmt.Fprintf(w, "- %s = %s\n", val(t.Name), val(liveText(v)))
 	}
 	if n == 0 {
 		w.WriteString("No values for the unit's tags.\n")
 	}
 	w.WriteString("\n")
+}
+
+// liveText is one value as the agent reads it: a structure or an array as
+// JSON, and no key-shaped string, as the unit tools show it.
+func liveText(v any) string {
+	s, ok := v.(string)
+	if !ok {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Sprint(v)
+		}
+		s = string(b)
+	}
+	if builder.KeyShapedString(s) {
+		return "[key-shaped string hidden]"
+	}
+	return s
 }
 
 func writable(role string) string {
