@@ -116,9 +116,15 @@ func TestACrashLineOfTheStartIsNotTheEnd(t *testing.T) {
 
 // When Cuttle's own limit ended it, the card says which, in Cuttle's words.
 func TestALimitThatEndsATwinIsNamed(t *testing.T) {
-	for limit, err := range map[string]error{"memory": sandbox.ErrOOM, "disk": sandbox.ErrDiskCap} {
+	for limit, c := range map[string]struct {
+		err  error
+		says string
+	}{
+		"memory": {sandbox.ErrOOM, "This twin was ended after it had started, because memory ran out: it passed its limit, or the machine had too little left"},
+		"disk":   {sandbox.ErrDiskCap, "Cuttle ended this twin after it had started, because its files passed their size limit, or the disk under them ran too low on free space"},
+	} {
 		t.Run(limit, func(t *testing.T) {
-			r := &keptRunner{fakeRunner: fakeRunner{output: banner, waitErr: err}}
+			r := &keptRunner{fakeRunner: fakeRunner{output: banner, waitErr: c.err}}
 			m := manager(t, r, time.Hour)
 			t.Cleanup(m.StopAll)
 			ch := make(chan ending, 1)
@@ -129,7 +135,7 @@ func TestALimitThatEndsATwinIsNamed(t *testing.T) {
 			r.handles[0].Stop(0)
 			select {
 			case e := <-ch:
-				want := note("Cuttle ended this twin after it had started, because it passed its "+limit+" limit, so the twin no longer answers. Cuttle does not start it again.", "")
+				want := note(c.says+", so the twin no longer answers. Cuttle does not start it again.", "")
 				if e.note != want {
 					t.Errorf("%+v", e.note)
 				}

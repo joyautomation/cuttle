@@ -115,6 +115,18 @@ var (
 	offline   = note("No device is connected: inputs that nothing in the program writes read their initial values, and on the plant the logic can fault until the device answers. I/O settings can't be opened.")
 )
 
+// Printed by naut at Cuttle's pin for a unit with the service tokens hist and
+// plant_sync2.
+const tokenLines = "sim-only: auth.service-tokens.hist has no effect: NAUTILUS_TOKEN_HIST is not set\n" +
+	"sim-only: auth.service-tokens.plant_sync2 has no effect: NAUTILUS_TOKEN_PLANT_SYNC2 is not set\n"
+
+func many(names ...string) (lines string) {
+	for _, n := range names {
+		lines += tokenOff + n + " has no effect: NAUTILUS_TOKEN_" + strings.ToUpper(n) + " is not set\n"
+	}
+	return lines
+}
+
 func TestNotes(t *testing.T) {
 	banner := func(more string) string {
 		return "nautilus · \"u\" — tag API on http://127.0.0.1:18080 — sim-only: drivers not connected, nothing real is reached" + more + " — Ctrl+C to stop\n"
@@ -164,6 +176,17 @@ func TestNotes(t *testing.T) {
 				note("The committed retained values are not used.", "retain.json: bad")}},
 		"sign-in, no screens": {signIn, "naut run: hmi: hmi/ is not judged in sim-only, so the built-in dashboard has \"/\":\n  layout: why\n  more\n" + banner(""),
 			[]contract.TwinNote{note("This unit's own screens are not shown at all, only the built-in dashboard.", "layout: why")}},
+		"tokens": {state(`{"simOnly":{"kernelBackstop":"on"}}`), tokenLines + banner(""),
+			[]contract.TwinNote{note("The unit's service tokens are off in this twin: none can be used to sign in.", "hist, plant_sync2")}},
+		"sign-in, tokens": {signIn, tokenLines + banner(""),
+			[]contract.TwinNote{note("The unit's service tokens are off in this twin: none can be used to sign in. Requests without a sign-in get 401.", "hist, plant_sync2")}},
+		// Only a name is taken from the line.
+		"token line, not a name": {signIn, "sim-only: auth.service-tokens.a b has no effect: NAUTILUS_TOKEN_A is not set\n" +
+			"sim-only: auth.service-tokens. has no effect: NAUTILUS_TOKEN_ is not set\n" +
+			"sim-only: auth.service-tokens.x is s3cret\n" + banner(""), nil},
+		// Each named once, and no more than a card holds.
+		"many tokens": {signIn, many("a", "b", "c", "d", "e", "a") + banner(""),
+			[]contract.TwinNote{note("The unit's service tokens are off in this twin (2 more than are named here): none can be used to sign in. Requests without a sign-in get 401.", "a, b, c")}},
 		// Redirects are not followed, and no more of a state is read than 16 MiB.
 		"redirect": {func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Naut-Sim-Only", "1")
@@ -305,6 +328,7 @@ func TestNoListenerBeforeTheCheck(t *testing.T) {
 func TestCancelledDuringTheBannerWait(t *testing.T) {
 	m := manager(t, &fakeRunner{handler: signIn}, time.Hour)
 	t.Cleanup(m.StopAll)
+	m.bannerWait = time.Minute
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(300*time.Millisecond, cancel)
 	links, err := m.Start(ctx, contract.TwinSpec{RequestID: "r", ExportDir: export(t), Units: []string{"lift"}})
