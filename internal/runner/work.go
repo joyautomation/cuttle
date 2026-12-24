@@ -473,7 +473,13 @@ func (l *lease) upload(ctx context.Context, n int, archive string) (err error, r
 		case err != nil && l.has(n):
 			return nil
 		case err != nil && ctx.Err() != nil:
-			return err // cut short: it says nothing new
+			// Cut short, or answered as the round ended. A refusal that
+			// isn't Cuttle's says nothing new then, and what ended the
+			// round does. Cuttle's own answer stands.
+			if errors.As(err, &a) && a.foreign() {
+				return context.Cause(ctx)
+			}
+			return err
 		case !errors.As(err, &a) || !a.foreign():
 			refused = nil
 			return err

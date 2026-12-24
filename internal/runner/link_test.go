@@ -760,6 +760,112 @@ func TestDeadlinePassesDuringAnUpload(t *testing.T) {
 	}
 }
 
+// answered runs hook on the at-th upload's error answer: it has arrived, and
+// the runner has not acted on it yet. The answer is the runner's once hook
+// returns, which is after hook's round has ended.
+type answered struct {
+	at   int32
+	n    atomic.Int32
+	hook func()
+}
+
+func (a *answered) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil && r.Method == http.MethodPut && a.n.Add(1) == a.at {
+		resp.Body = &heldBody{resp.Body, func() { a.hook(); <-r.Context().Done() }}
+	}
+	return resp, err
+}
+
+type heldBody struct {
+	io.ReadCloser
+	hold func()
+}
+
+func (b *heldBody) Close() error { b.hold(); return b.ReadCloser.Close() }
+
+// The round ends between the answer to an upload and the runner's look at it.
+// A proxy's refusal then says nothing: the round ends for what ended it, and
+// the runner stops only for a refusal from before. Cuttle's own answer stands.
+func TestRoundEndsAsTheUploadIsAnswered(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		at   int    // the upload whose answer the round ends on
+		by   string // what ends it
+		own  bool   // that answer is Cuttle's, not a proxy's
+		stop bool   // the runner stops
+		why  string // the release's reason; none when empty
+		log  string
+	}{
+		{name: "a refusal, then the deadline", at: 2, by: "deadline", stop: true, why: "403 Forbidden"},
+		{name: "the first refusal", at: 1, by: "deadline", why: errDeadline.Error(), log: "passed its deadline"},
+		{name: "Cuttle's own answer", at: 1, by: "deadline", own: true, log: "refused for good"},
+		{name: "the lease is lost", at: 2, by: "lost", log: "lost (expired); the round is discarded"},
+		{name: "the runner is stopped", at: 2, by: "shutdown", why: errShutdown.Error()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+			oneLease(t, h.srv, map[string]string{"b.st": "b"})
+			var end atomic.Int64 // the deadline, once it is near
+			var lost, stopped atomic.Bool
+			h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+				if lost.Load() {
+					return apiErr(runnerapi.CodeLeaseLost, func(e *runnerapi.Error) { e.Reason = "expired" })
+				}
+				a := runnerapi.HeartbeatAnswer{Round: b.Round, Status: runnerapi.StatusWorking, Deadline: time.Now().Add(time.Hour)}
+				if e := end.Load(); e != 0 {
+					a.Deadline = time.Unix(0, e)
+				}
+				if b.Phase == runnerapi.PhaseWaiting {
+					a.Status = runnerapi.StatusEnded
+				}
+				return 200, a
+			}
+			h.through(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method != http.MethodPut:
+					h.srv.ServeHTTP(w, r)
+				case c.own:
+					st, v := apiErr(runnerapi.CodeAlreadyUploaded, nil)
+					writeJSON(w, st, v)
+				default:
+					http.Error(w, "the proxy's own page", http.StatusForbidden)
+				}
+			})
+			up := &answered{at: int32(c.at), hook: func() {
+				switch c.by {
+				case "deadline":
+					end.Store(time.Now().Add(100 * time.Millisecond).UnixNano())
+				case "lost":
+					lost.Store(true)
+				case "shutdown":
+					stopped.Store(true)
+				}
+			}}
+			h.runner.Client.HTTP.Transport = up
+			err := h.run(t, func() bool {
+				return stopped.Load() || len(h.srv.takes) > 1 && (c.log == "" || h.logged(c.log))
+			})
+			var stop *ErrStopTaking
+			if errors.As(err, &stop) != c.stop || !c.stop && err != nil {
+				t.Errorf("got %v", err)
+			}
+			switch {
+			case c.why == "":
+				if len(h.srv.releases) != 0 {
+					t.Errorf("releases %+v", h.srv.releases)
+				}
+			case len(h.srv.releases) != 1 || !h.srv.releases[0].Started || !strings.Contains(h.srv.releases[0].Reason, c.why):
+				t.Errorf("releases %+v, want one for %q", h.srv.releases, c.why)
+			}
+			if int(up.n.Load()) != c.at || c.log != "" && !h.logged(c.log) {
+				t.Errorf("%d uploads; log:\n%s", up.n.Load(), h.logs.String())
+			}
+		})
+	}
+}
+
 // Something in between refuses the upload for good: the round is given back
 // as started, once, and the runner stops before it pays for another. A 413
 // is for good at once.
