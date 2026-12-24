@@ -11,6 +11,10 @@ The commit on `main` names who did it and why the revert was waiting **when they
 A unit that can't run the revert is put back to what it ran. The card then offers **Try again**, which puts the same
 revert on the plant once more, until the push is through.
 
+Whatever keeps a revert from the git server, its approval stays and it waits: no answer, a refused token, a protected
+`main`, checks there that failed or never ran. When its push of `main` is refused, or somebody changed `main` there by
+hand, the card shows the git commands that let the revert through, for somebody who may change `main`.
+
 Until the push is through:
 
 - The plant runs a commit that the git server doesn't have. The front page says so in red.
