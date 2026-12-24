@@ -1,8 +1,8 @@
 # booster-1 — a pressure-boosting station: two pumps under one PID
 # (pressure.fbd), a live Modbus discharge flow meter, and in the field
 # (field.yaml) a Sparkplug B publish where the flow meter is its own
-# Sparkplug DEVICE ("FM1", its
-# Modbus source id) — DBIRTH/DDEATH tracking that meter's own connection
+# Sparkplug DEVICE ("FM1", its Modbus source id) — DBIRTH/DDEATH tracking
+# that meter's own connection
 # health. Everything else (the pumps, pressure, the shared tank level) is
 # simulated (sim.st). The field build publishes to the "Water" group as
 # "Booster1".
