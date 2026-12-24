@@ -168,6 +168,12 @@ func whyNow(t store.Trouble) string {
 		return "main changed by hand at the remote"
 	case store.TroubleRefused:
 		return "remote refused"
+	case store.TroubleCIRed:
+		return "CI failed"
+	case store.TroubleCINone:
+		return "CI never started"
+	case store.TroubleCIRunning:
+		return "CI not finished"
 	}
 	return "not pushed yet"
 }

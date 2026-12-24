@@ -141,7 +141,7 @@ export interface RemoteGate {
 	phase: 'staged' | 'waiting' | 'failed' | string; branch: string; onto?: string; staged?: string;
 	url?: string; detail?: string; pushed_at?: string; checked_at?: string; main_pushed?: boolean;
 	/** why a revert waits for the remote; detail has the words */
-	trouble?: 'down' | 'diverged' | string;
+	trouble?: 'down' | 'diverged' | 'refused' | 'ci-red' | 'ci-none' | 'ci-running' | string;
 }
 /** text is Cuttle's, one line, for the person reading. */
 export interface Waiting {

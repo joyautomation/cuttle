@@ -271,19 +271,26 @@ func aheadCase(t *testing.T, where string) *cutEnv {
 	fr.ci = []CIResult{{State: CIPass, Seen: true}}
 	e.ok(e.approve(e.rv))
 	ck.add(time.Second)
-	steps := map[string]int{"nothing tried": 0, "checkmain": 0, "out for CI": 2, "merged": 2}[where]
+	steps := map[string]int{"nothing tried": 0, "checkmain": 0, "refused": 0, "out for CI": 2, "red CI": 2, "merged": 2}[where]
 	for range steps {
 		e.one()
 	}
 	fr.down(errDown)
-	if where == "merged" {
+	switch where {
+	case "merged":
 		fr.mainErr, fr.ciErr = nil, nil
+	case "refused":
+		fr.down(&RefusedError{Why: "401"})
+	case "red CI":
+		fr.down(nil)
+		fr.ci = []CIResult{{State: CIFail, Seen: true}}
 	}
 	ck.add(11 * time.Second)
 	if where != "nothing tried" {
 		e.one()
 	}
 	fr.down(errDown)
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
 	if s := e.get(e.rv).State; (s == store.Applying) != (where == "merged") {
 		t.Fatalf("%s: %s", where, s)
 	}
@@ -309,7 +316,7 @@ func shards(t *testing.T, name string, f func(t *testing.T, at int) (more bool))
 	}
 }
 
-var waits = []string{"nothing tried", "checkmain", "out for CI", "merged"}
+var waits = []string{"nothing tried", "checkmain", "refused", "out for CI", "red CI", "merged"}
 
 // drive steps until both requests have ended. The remote is down until step back.
 func (e *cutEnv) drive(at string, back int, restartWith bool) {

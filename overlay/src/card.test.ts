@@ -365,6 +365,10 @@ describe('a revert that goes onto the plant before its push', () => {
 		const d = fx('detail_remote_down'), o = d.apply_now!;
 		expect(lines(d)[0]).toBe("Cuttle can't reach the git server. It keeps trying.");
 		o.why = 'diverged'; expect(lines(d)[0]).toBe('Somebody changed main on the git server by hand.');
+		o.why = 'refused'; expect(lines(d)[0]).toBe('The git server refuses it.');
+		o.why = 'ci-red'; expect(lines(d)[0]).toBe("The git server's own checks failed on it.");
+		o.why = 'ci-none'; expect(lines(d)[0]).toBe("The git server's own checks never started.");
+		o.why = 'ci-running'; expect(lines(d)[0]).toBe("The git server's own checks take longer than they may, and still run.");
 		o.why = undefined; expect(lines(d)[0]).toBe("The git server's own checks are still running.");
 		d.remote!.phase = 'staged'; expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
 		d.state = 'applying'; expect(lines(d)[0]).toBe('Cuttle is still pushing it to the git server.');

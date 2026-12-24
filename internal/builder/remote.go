@@ -40,7 +40,7 @@ type CIResult struct {
 
 // RefusedError is a refusal that retrying doesn't change: a bad or
 // unauthorised credential, a protected branch, a remote that holds commits
-// Cuttle doesn't. The request goes back to review.
+// Cuttle doesn't. The request goes back to review; a revert waits.
 type RefusedError struct {
 	Why      string
 	Diverged bool
@@ -409,8 +409,10 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		}
 	}
 	since := *rg.PushedAt
-	if rg.Trouble != "" {
-		since = now // the remote answers again: what CI had no chance to say doesn't count
+	if rg.Trouble != "" && !stillCI(rg.Trouble, res) {
+		// The remote answers again, or CI has begun, or runs once more: what CI had no
+		// chance to say doesn't count.
+		since = now
 		b.clearPushTries(r.ID)
 	}
 	elapsed := now.Sub(since)
@@ -461,11 +463,11 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		}
 		return b.apply(ctx, r.ID)
 	case res.State == CIFail:
-		return b.ciFailed(ctx, r, shortText(res.Detail), res.URL)
+		return b.ciFailed(ctx, r, store.TroubleCIRed, shortText(res.Detail), res.URL)
 	case !res.Seen && err == nil && elapsed > b.RemoteTimes.Start:
-		return b.ciFailed(ctx, r, fmt.Sprintf("no required check appeared within %s: is the workflow on this branch?", b.RemoteTimes.Start), "")
+		return b.ciFailed(ctx, r, store.TroubleCINone, fmt.Sprintf("no required check appeared within %s: is the workflow on this branch?", b.RemoteTimes.Start), "")
 	case elapsed > b.RemoteTimes.Timeout:
-		return b.ciFailed(ctx, r, fmt.Sprintf("CI didn't finish within %s", b.RemoteTimes.Timeout), res.URL)
+		return b.ciFailed(ctx, r, store.TroubleCIRunning, fmt.Sprintf("CI didn't finish within %s", b.RemoteTimes.Timeout), res.URL)
 	}
 	_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 		if err := stillGoing(*x, r); err != nil {
@@ -482,9 +484,29 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 	return uerr
 }
 
+// stillCI: CI's answer is the one that t, the revert's trouble, already says.
+func stillCI(t store.Trouble, res CIResult) bool {
+	switch t {
+	case store.TroubleCIRed:
+		return res.State == CIFail
+	case store.TroubleCINone:
+		return res.State == CIPending && !res.Seen
+	case store.TroubleCIRunning:
+		return res.State == CIPending && res.Seen
+	}
+	return false
+}
+
 // ciFailed sends the request back to review: the person approved, the
-// second gate said no. Main and the remote's main are untouched.
-func (b *Builder) ciFailed(ctx context.Context, r store.Request, detail, url string) error {
+// second gate said no. Main and the remote's main are untouched. A revert waits where it
+// is, with its branch, and CI is read again: somebody can run it once more there.
+func (b *Builder) ciFailed(ctx context.Context, r store.Request, trouble store.Trouble, detail, url string) error {
+	if r.RevertOf != "" {
+		now := b.now().UTC()
+		return b.keepWaiting(r, trouble, "the git server's CI didn't let this through, so this waits and asks again: "+detail, func(g *store.RemoteGate) {
+			g.CheckedAt, g.URL = &now, safeURL(url)
+		})
+	}
 	return b.backToReview(ctx, r, store.FlagCIFailed, "CI failed: "+detail, detail, url)
 }
 
@@ -666,8 +688,8 @@ func (b *Builder) noteWaiting(all []store.Request) {
 }
 
 // remoteStop handles an error from the remote step: a refusal goes back to
-// review with a flag; anything else is a step error (retried). A revert waits instead
-// when the remote gives no answer, or when its main was moved by hand. A call that a
+// review with a flag; anything else is a step error (retried). A revert waits instead,
+// whatever the remote said. A call that a
 // person's ApplyNow ended says nothing of the remote, and leaves no word on r.
 func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) error {
 	if errors.Is(err, errPutOff) {
@@ -675,7 +697,7 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 	}
 	var ref *RefusedError
 	refused := errors.As(err, &ref)
-	if r.RevertOf != "" && ctx.Err() == nil && (!refused || ref.Diverged) {
+	if r.RevertOf != "" && ctx.Err() == nil {
 		return b.waitForRemote(r, err)
 	}
 	if !refused {
@@ -695,10 +717,19 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 func (b *Builder) waitForRemote(r store.Request, err error) error {
 	trouble, detail := store.TroubleDown, "the git server or its CI gives no answer, so this waits and asks again: "+shortText(err.Error())
 	var ref *RefusedError
-	if errors.As(err, &ref) {
+	switch {
+	case errors.As(err, &ref) && ref.Diverged:
 		trouble, detail = store.TroubleDiverged, "somebody else changed main at the git server, so this waits and asks again: "+shortText(ref.Why)
+	case ref != nil:
+		trouble, detail = store.TroubleRefused, "the git server refuses it, so this waits and asks again: "+shortText(ref.Why)
 	}
-	b.Logf("builder: %s: the revert waits for the remote: %v", r.ID, err)
+	return b.keepWaiting(r, trouble, detail, nil)
+}
+
+// keepWaiting saves why the approved revert r waits, and when it is tried again. also: what
+// else is new in its record.
+func (b *Builder) keepWaiting(r store.Request, trouble store.Trouble, detail string, also func(*store.RemoteGate)) error {
+	b.Logf("builder: %s: the revert waits (%s): %s", r.ID, trouble, detail)
 	_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 		if err := stillGoing(*x, r); err != nil {
 			return err
@@ -710,6 +741,9 @@ func (b *Builder) waitForRemote(r store.Request, err error) error {
 			x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID)}
 		}
 		x.Remote.Trouble, x.Remote.Detail = trouble, detail
+		if also != nil {
+			also(x.Remote)
+		}
 		return nil
 	})
 	if uerr == nil {

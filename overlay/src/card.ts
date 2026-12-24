@@ -190,6 +190,9 @@ function whyWaits(d: Detail, why: string | undefined): string {
 	if (why === 'down') return 'Cuttle can\'t reach the git server. It keeps trying.';
 	if (why === 'diverged') return 'Somebody changed main on the git server by hand.';
 	if (why === 'refused') return 'The git server refuses it.';
+	if (why === 'ci-red') return 'The git server\'s own checks failed on it.';
+	if (why === 'ci-none') return 'The git server\'s own checks never started.';
+	if (why === 'ci-running') return 'The git server\'s own checks take longer than they may, and still run.';
 	if (d.state === 'applying') return 'Cuttle is still pushing it to the git server.';
 	return d.remote?.phase === 'waiting' ? 'The git server\'s own checks are still running.' : 'Cuttle has no answer from the git server about it yet.';
 }

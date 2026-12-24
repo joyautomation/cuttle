@@ -138,6 +138,11 @@ const (
 	TroubleDown     Trouble = "down"     // it gives no answer
 	TroubleDiverged Trouble = "diverged" // its main holds commits that Cuttle doesn't have
 	TroubleRefused  Trouble = "refused"  // it refuses the credential, or the push
+
+	// It answers, and its CI doesn't let the revert's commit through.
+	TroubleCIRed     Trouble = "ci-red"     // a required check failed
+	TroubleCINone    Trouble = "ci-none"    // no required check has appeared
+	TroubleCIRunning Trouble = "ci-running" // the checks take longer than they may
 )
 
 // Lease is a runner's hold on one round. The browser API shows

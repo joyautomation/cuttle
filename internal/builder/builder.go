@@ -1419,6 +1419,7 @@ func (b *Builder) markApplying(id, merge string) error {
 	b.stopTwin(id)
 	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = merge, merge
+		noTrouble(x) // what kept it from main is over
 		if x.GoesNow() {
 			// Its push is owed, whichever way it came here and whatever the record says of an
 			// earlier try: without one nothing would hold main, and nobody would push it.
