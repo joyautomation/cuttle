@@ -115,6 +115,27 @@ describe('one stream for the page', () => {
 		expect(f.timers.length).toBe(0);
 		expect(ES.all.length).toBe(1);
 	});
+	it('a second visibility event while the stream is about to open adds none', () => {
+		const f = setup();
+		f.stream.subscribe(f.sub('a'));
+		f.show('hidden');
+		f.show('visible');
+		f.show('visible');
+		expect(f.timers.length).toBe(1);
+		expect(f.log).toEqual(['a shown']);
+	});
+	it('a page shown again retries quickly, however long it had backed off', () => {
+		const f = setup();
+		f.stream.subscribe(f.sub('a'));
+		const refuse = () => { f.es().readyState = ES.CLOSED; f.es().fire('error'); };
+		refuse(); f.run(); refuse(); f.run(); refuse();
+		expect(f.timers[0].ms).toBe(4000);
+		f.show('hidden');
+		f.show('visible');
+		f.run();
+		refuse();
+		expect(f.timers[0].ms).toBe(1000);
+	});
 	it('who joins while it is down is told', () => {
 		const f = setup();
 		f.stream.subscribe(f.sub('a'));

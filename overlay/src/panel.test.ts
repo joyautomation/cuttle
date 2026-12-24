@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyState, needsYou, rowNotes, startFeed } from './panel';
+import { ApiError } from './api';
+import { applyState, needsYou, RETRY, rowNotes, startFeed } from './panel';
 import type { Summary } from './types';
 
 const row = (id: string, state: Summary['state'] = 'working'): Summary => ({
@@ -188,11 +189,51 @@ describe('startFeed on a page that was hidden', () => {
 		await new Promise((r) => setTimeout(r, 0));
 		visibility = 'hidden'; change();
 		visibility = 'visible'; change();
-		timers.forEach((f) => f());
-		expect(fetches).toBe(1);
-		FakeES.all.at(-1)!.fire('open');
+		// Read at once, before any stream is open: a session that is gone is found by a read.
 		expect(fetches).toBe(2);
+		await new Promise((r) => setTimeout(r, 0));
+		timers.forEach((f) => f());
+		FakeES.all.at(-1)!.fire('open');
+		expect(fetches).toBe(3);
 		expect(log).toEqual(['shown', 'caught up']);
 		stop();
+	});
+});
+
+describe('a list read that fails after the page was shown again', () => {
+	async function hidden(fail: () => Error) {
+		FakeES.all = [];
+		let visibility = 'visible', change = () => {};
+		const doc = { get visibilityState() { return visibility as DocumentVisibilityState; }, addEventListener: (_: string, f: unknown) => { change = f as () => void; }, removeEventListener: () => {} };
+		const timers: { fn: () => void; ms: number }[] = [];
+		const c = { fetches: 0, broken: false };
+		const stop = startFeed({
+			base: 'http://front', ES: FakeES as never, doc,
+			list: () => { c.fetches++; return c.broken ? Promise.reject(fail()) : Promise.resolve({ requests: [] }); },
+			onRows: () => {}, onDown: () => {}, schedule: (fn, ms) => { timers.push({ fn, ms }); return () => {}; },
+		});
+		const flush = () => new Promise((r) => setTimeout(r, 0));
+		const show = async () => { visibility = 'hidden'; change(); visibility = 'visible'; change(); await flush(); };
+		const retries = () => timers.filter((t) => t.ms === RETRY);
+		await flush();
+		return { c, stop, show, flush, retries };
+	}
+	it('is asked again until one answers', async () => {
+		const f = await hidden(() => new TypeError('down'));
+		f.c.broken = true;
+		await f.show();
+		expect(f.retries().length).toBe(1);
+		f.c.broken = false;
+		f.retries()[0].fn(); await f.flush();
+		expect(f.c.fetches).toBe(3);
+		expect(f.retries().length).toBe(1);
+		f.stop();
+	});
+	it('is not asked again when the server said no', async () => {
+		const f = await hidden(() => new ApiError(401, { code: 'unauthenticated', message: 'no session' }));
+		f.c.broken = true;
+		await f.show();
+		expect(f.retries()).toEqual([]);
+		f.stop();
 	});
 });

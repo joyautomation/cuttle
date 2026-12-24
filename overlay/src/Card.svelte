@@ -191,7 +191,6 @@
 	<h2>{clean(d.title)}{#if cut}…{/if}</h2>
 	<p class="meta">{clean(d.state)} · round {d.round} · ${d.cost_usd.toFixed(2)} · {clean(d.where.unit || d.where.page)}{d.timed_out ? ' · timed out' : ''}</p>
 	{#if msg}<p class="err" role="alert">{msg}</p>{/if}
-	{#if slow}<p class="notice" role="status">Not read again since this tab was shown.</p>{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}
@@ -421,6 +420,8 @@
 			<button class="reject" disabled={wait} onclick={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}>Reject</button>
 		</section>
 	{/if}
+	<!-- Laid over the page, at the bottom: it moves no button, and is seen however far down the card is read. -->
+	{#if slow}<p class="notice unread" role="status">Not read again since this tab was shown.</p>{/if}
 </article>
 {/if}
 
@@ -455,6 +456,7 @@
 	button.reject { color: #ff8a80; border-color: #6b3a37; background: transparent; }
 	button.primary { background: #1d4d2b; border-color: #2f7a45; } button[disabled] { opacity: 0.5; cursor: default; }
 	.notice { color: #f0b429; }
+	.unread { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; margin: 0; padding: 10px 12px; background: #232321; border: 1px solid #666; border-radius: 8px; pointer-events: none; }
 	.log { list-style: none; padding: 0; margin: 0; max-height: 200px; overflow: auto; font-size: 13px; } .unit { margin: 4px 0; }
 	.err, .why { color: #ff8a80; } a { color: #9ecbff; }
 	.spin { width: 28px; height: 28px; margin: 64px auto; border: 3px solid #3a3a37; border-top-color: #9ecbff; border-radius: 50%; animation: spin 0.8s linear infinite; }

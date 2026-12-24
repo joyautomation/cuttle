@@ -6,7 +6,7 @@
 	import { newDraft, type Draft } from './drafts.svelte';
 	import { aheadNotice, safeHref, NO_COPY } from './card';
 	import { clean } from './safe';
-	import { rowNotes, startFeed } from './panel';
+	import { refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
 	import type { AgentEvent, AheadRevert, Summary, UnitStatus } from './types';
 
@@ -26,16 +26,20 @@
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
 	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'apply-failed'];
 	let asks = 0;
+	let instStale = false; // not read since the page was shown again
+	let instRetry: ReturnType<typeof setTimeout> | undefined;
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
-		client.instance().then((i) => { if (mine === asks) { stub = !!i.stub; ahead = i.ahead ?? []; uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, () => {});
+		clearTimeout(instRetry);
+		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; ahead = i.ahead ?? []; uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
-	onMount(instance);
+	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
 	let shown = $state(0); // times the page was shown again after being hidden
 	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => (down = x),
-		onShown: () => shown++, onCaughtUp: () => { told++; instance(); },
+		// Shown again, everything is read at once, and once more when the stream is back.
+		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
 			// Keep events only for the open card; others are fetched when opened.
 			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };

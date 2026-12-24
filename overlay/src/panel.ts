@@ -1,3 +1,4 @@
+import { ApiError } from './api';
 import { clean } from './safe';
 import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
 import type { AgentEvent, ListResponse, StateEvent, Summary } from './types';
@@ -36,6 +37,11 @@ export function rowNotes(r: Summary): string[] {
 	return out;
 }
 
+/** A read that failed after the page was shown again is asked again after this long. */
+export const RETRY = 3000;
+/** The server answered, and said no. */
+export const refused = (e: unknown) => e instanceof ApiError && e.status < 500;
+
 /** A runner that comes or goes sends no event of its own: while a row is queued, the list is read again. */
 const QUEUED_RELOAD = 30_000;
 
@@ -49,7 +55,8 @@ export interface FeedOpts {
 	onState?: (e: StateEvent) => void;
 	/** request.event frames (agent activity). Front origin only: unit pages are not sent them. */
 	onEvent?: (e: AgentEvent) => void;
-	/** the page is shown again after being hidden: what it shows may be old */
+	/** the page is shown again after being hidden: what it shows may be old. The list is read here, the rest
+	 * by the caller, at once: no stream may open, and a read is also what finds a session that is gone. */
 	onShown?: () => void;
 	/** the stream is back after a time without one: the list is read again here, the rest by the caller */
 	onCaughtUp?: () => void;
@@ -69,6 +76,9 @@ export function startFeed(o: FeedOpts): () => void {
 	let inflight = false, again = false, touched = false, stopped = false;
 	let recheck: (() => void) | null = null;
 
+	// Since the page was shown again the list has not been read: a read that fails is asked again, as no
+	// event may come to ask it.
+	let stale = false;
 	async function load() {
 		if (inflight) { again = true; return; }
 		recheck?.(); recheck = null;
@@ -77,20 +87,24 @@ export function startFeed(o: FeedOpts): () => void {
 			const r = await o.list();
 			if (stopped) return;
 			rows = r.requests;
+			stale = false;
 			o.onRows(rows, !!r.next_cursor);
 			// An event landed while the list was in flight: the list may predate it.
 			if (touched) again = true;
-		} catch { /* the stream's state shows the outage */ }
-		finally { inflight = false; }
+		} catch (e) {
+			// The stream's state shows an outage. An answer that says no is not asked for again.
+			if (stale && !stopped && !refused(e)) recheck = schedule(() => { recheck = null; void load(); }, RETRY);
+		} finally { inflight = false; }
 		if (stopped) return;
 		if (again) { again = false; void load(); }
-		else if (rows.some((r) => r.state === 'queued')) recheck = schedule(() => { recheck = null; void load(); }, QUEUED_RELOAD);
+		else if (!recheck && rows.some((r) => r.state === 'queued')) recheck = schedule(() => { recheck = null; void load(); }, QUEUED_RELOAD);
 	}
 
+	const reread = () => { stale = true; void load(); };
 	const sub: StreamSub = {
 		down: o.onDown,
-		shown: o.onShown,
-		caughtUp: () => { void load(); o.onCaughtUp?.(); },
+		shown: () => { reread(); o.onShown?.(); },
+		caughtUp: () => { reread(); o.onCaughtUp?.(); },
 		on: {
 			...(o.onEvent && { 'request.event': (m: MessageEvent) => {
 				try { o.onEvent!(JSON.parse(m.data) as AgentEvent); } catch { /* ignore a bad frame */ }
