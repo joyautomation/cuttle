@@ -22,8 +22,8 @@ import (
 const StartProbe = 15 * time.Second
 
 // Ending reports whether ctx is over, or is a moment later. A stop can reach git before Cuttle
-// (systemd and Ctrl-C signal both at once), and what git says then is no answer. Ask it only
-// about an answer that would do harm: it takes a moment if nothing ends.
+// (systemd and Ctrl-C signal both at once), and what git says then is no answer. It takes a
+// moment if nothing ends, so ask it once: at every start, and about an error in an apply.
 func Ending(ctx context.Context) bool {
 	select {
 	case <-ctx.Done():

@@ -397,6 +397,111 @@ func TestWhatARollBackStartsOnAfterADeath(t *testing.T) {
 	}
 }
 
+// A start's list is lost when Cuttle dies again before the result is saved. The next start's
+// has it too: what people typed on the failed version is undone, and that must be said.
+func TestTheListOfALostResultComesBack(t *testing.T) {
+	const (
+		before = `{"tags":{"SP":71.5,"Typed":1}}`
+		typed  = `{"tags":{"SP":62,"Typed":5}}`
+		failed = `{"tags":{"SP":62,"Typed":1}}` // what c2 makes of the copy by itself
+	)
+	back := map[string]string{"u": "c1"}
+	putBack := func(s *savedHost) { s.apply("c2", "", back) }
+	for name, tc := range map[string]struct {
+		first func(s *savedHost)
+		again bool // Cuttle died after that
+		age   time.Duration
+		names string
+	}{
+		"dead before the result was saved": {putBack, true, 0, "SP Typed"},
+		"dead at the note": {func(s *savedHost) {
+			defer func() { recover() }()
+			onStep(s.t, "noted", func() { panic("died") })
+			putBack(s)
+		}, true, 0, "SP Typed"},
+		"the same Cuttle, which gave the list": {putBack, false, 0, "SP"},
+		"11 minutes later":                     {putBack, true, 11 * time.Minute, "SP"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			s.saves(before)
+			s.dies()
+			s.leftover(typed)
+			s.again()
+			tc.first(s)
+			if tc.age > 0 {
+				for _, c := range s.h.copies("u") {
+					os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), time.Now(), time.Now().Add(-tc.age))
+				}
+			}
+			prev := "c1"
+			if tc.again {
+				s.again()
+				prev = ""
+			}
+			s.waitSaves(failed)
+			ua := s.apply("c2", prev, map[string]string{"u": "c1"})
+			if ua.Undone == nil || !ua.Undone.Back || s.has() != before {
+				t.Fatalf("%+v, runs on %s (%s)", ua, s.has(), s.kinds())
+			}
+			if l := ua.Undone.Lines; len(l) != 1 || strings.Join(l[0].Names, " ") != tc.names {
+				t.Errorf("the list: %+v, want %s (%s)", l, tc.names, s.kinds())
+			}
+			kept := false
+			for _, c := range s.h.copies("u") {
+				b, _ := os.ReadFile(filepath.Join(s.h.beforeDir("u"), c.name))
+				kept = kept || string(b) == typed
+			}
+			if !kept {
+				t.Errorf("what was typed is in no copy: %s", s.kinds())
+			}
+		})
+	}
+}
+
+// leftover is what people typed on the failed version while Cuttle was dead.
+func (s *savedHost) leftover(b string) {
+	s.saves(b)
+	os.WriteFile(s.h.retainPath("u"), []byte(b), 0o600)
+}
+
+// A state folder that was copied without its files' times makes no old copy new, and neither
+// does one of a Cuttle that wrote no time into the name.
+func TestAnOldCopyIsNotMadeNew(t *testing.T) {
+	for name, stamp := range map[string]string{"3 days old": fmt.Sprintf("-%d", time.Now().Add(-72*time.Hour).Unix()), "no time": ""} {
+		t.Run(name, func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			s.dies()
+			cs := s.h.copies("u")
+			c := cs[len(cs)-1]
+			old := filepath.Join(s.h.beforeDir("u"), c.name)
+			if err := os.Rename(old, filepath.Join(s.h.beforeDir("u"), fmt.Sprintf("%06d%s.c1.c2.start.json", c.n, stamp))); err != nil {
+				t.Fatal(err)
+			}
+			s.again()
+			if ua := s.apply("c2", "", map[string]string{"u": "c1"}); ua.Undone == nil || ua.Undone.Back || s.has() != stateB {
+				t.Fatalf("%+v, runs on %s", ua, s.has())
+			}
+		})
+	}
+}
+
+// A try that no copy could be made for, not even the mark that says so, has none: the newest
+// one is from before the old version's own start.
+func TestNoCopyAndNoMarkPutNothingBack(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(s.h.retainPath("u"), []byte(stateB), 0o600)
+	if u, err := s.h.StartBack(s.h.Ctx, "u", "c9", reconcile.Kept{None: true}); err != nil || u != nil && u.Back || s.has() != stateB {
+		t.Fatalf("%+v %v, runs on %s", u, err, s.has())
+	}
+}
+
 // dies ends Cuttle in the health wait of c2, which has saved stateB.
 func (s *savedHost) dies() {
 	h := s.h
@@ -739,7 +844,8 @@ func TestWhichCopiesStay(t *testing.T) {
 		}
 		return
 	}
-	if s, f, p := count(); s != keepCopies || f != 1 || !p {
+	// Of what failed versions left: the first since the pin, and the newest ones.
+	if s, f, p := count(); s != keepCopies || f != 1+keepCopies || !p || h.copies("u")[1].kind != kindFailed {
 		t.Fatalf("%d from before a start, %d of a failed version, the pinned one: %v", s, f, p)
 	}
 	h.Well("u")

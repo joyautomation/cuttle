@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -176,6 +177,23 @@ func undone(before, after []byte, now time.Time) *contract.Undone {
 			return nil
 		}
 		u.Lines = []contract.UndoneLine{{Kind: contract.UndoneOther}}
+	}
+	return u
+}
+
+// addUndone is u with what only x names.
+func addUndone(u, x *contract.Undone) *contract.Undone {
+	if u == nil || x == nil {
+		return cmp.Or(u, x)
+	}
+	for _, l := range x.Lines {
+		i := slices.IndexFunc(u.Lines, func(o contract.UndoneLine) bool { return o.Kind == l.Kind })
+		if i < 0 {
+			u.Lines = append(u.Lines, l)
+			continue
+		}
+		o := &u.Lines[i]
+		o.Names, o.More = slices.Compact(slices.Sorted(slices.Values(slices.Concat(o.Names, l.Names)))), max(o.More, l.More)
 	}
 	return u
 }

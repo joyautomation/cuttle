@@ -53,6 +53,7 @@ type NautHost struct {
 	warned  map[string]string      // unit -> the last reason logged for not starting it
 	saved   map[string]*sync.Mutex // unit -> the lock on its saved file and the copies (saved.go)
 	trials  map[string]bool        // unit -> its trial copy is of the run that just ended
+	told    sync.Map               // the units of which this process gave a roll-back's list
 }
 
 var _ reconcile.Host = (*NautHost)(nil)
