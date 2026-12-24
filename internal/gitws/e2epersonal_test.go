@@ -162,6 +162,27 @@ func (k token) take(ctx context.Context, t *testing.T, base string) *runnerapi.L
 	return &l
 }
 
+// started waits until Cuttle serves runner calls: Run answers each with a 500
+// "cuttle is starting" until it has read the saved leases. It asks with a lease
+// that nobody holds, which changes nothing, and takes no other answer for a
+// start that is still under way.
+func started(ctx context.Context, t *testing.T, base string, k token) {
+	t.Helper()
+	h := &e2eHTTP{base: base, bearer: k.bearer}
+	none := runnerapi.ContextPath(runnerapi.LeasePrefix+strings.Repeat("a", 26), 1)
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		code, err := h.call(ctx, "GET", none, "", nil, nil)
+		switch {
+		case err == nil:
+			t.Fatalf("a lease that nobody holds: %d", code)
+		case strings.Contains(err.Error(), runnerapi.CodeLeaseLost):
+			return
+		case !strings.Contains(err.Error(), "cuttle is starting") || time.Now().After(end):
+			t.Fatalf("waiting for Cuttle to start: %v", err)
+		}
+	}
+}
+
 // contextOf fetches a lease's context.tar over the route, as name → body.
 func contextOf(ctx context.Context, t *testing.T, base string, k token, l *runnerapi.Lease) map[string]string {
 	t.Helper()
@@ -288,6 +309,7 @@ echo "## Summary"; echo "Changed."
 	done := make(chan struct{})
 	go func() { b.Run(runCtx); close(done) }()
 	defer func() { stop(); <-done }()
+	started(ctx, t, base, pool)
 
 	until := func(id string, want store.State) {
 		t.Helper()
