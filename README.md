@@ -244,7 +244,7 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
    program does` (fleet.st is the SCADA unit's program), and press **Send request**.
 4. Go back to the front page and open the request. The agent works, then Cuttle checks the change and starts a twin;
    after a few minutes the card says **review** (if it stays on "gating" or "working" for more than ten, look at `~/cuttle-demo/runner.log` and `serve.log`), with the change, the checks and a link to the twin.
-5. Read the change. Press **Approve**. The card says **approved**, then **applied**, and the unit restarts on the
+5. Read the change. Press **Approve**. The card says **approved**, **applying**, then **applied**, and the unit restarts on the
    new program.
 
 The approved change is a commit in the system repository: `git -C ~/cuttle-demo/system.git log --oneline`.
@@ -266,7 +266,7 @@ sleep 10
 pgrep -af "$DEMO/bin/naut"
 ```
 
-The second line should print nothing; if it prints something, `pkill -f "$DEMO/bin/naut"`. To start again in a new
+The last line should print nothing; if it prints something, `pkill -f "$DEMO/bin/naut"`. To start again in a new
 terminal, run the `export` lines of step 1 and 2 (`PATH`, `DEMO`), then the blocks of step 5 and step 6's last block.
 They keep the sign-in token and the runner token you already have, and skip `init` (step 4). To remove the sandbox setup:
 [docs/Ubuntu-setup.md](docs/Ubuntu-setup.md).
