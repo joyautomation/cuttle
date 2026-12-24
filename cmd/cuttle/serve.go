@@ -217,6 +217,9 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
 	}
+	// The units start before the front and the runners listen.
+	keepPort(pool, *addr, "--addr")
+	keepPort(pool, runnerAddr, "--runner-addr")
 	sup := serve.NewSupervisor(pool)
 	frontOrigin := origin
 	nauts := &serve.NautHost{Naut: *naut, StateDir: *state, Export: deps.Export, Sup: sup, Ctx: ctx}
@@ -531,4 +534,16 @@ func runnerListenAddr(addr, flagVal string) (string, error) {
 	}
 	// The plain form (127.0.0.1:08081 is port 8081, and a client's Host says 8081): Host is compared as text.
 	return net.JoinHostPort(rip.String(), strconv.Itoa(portN)), nil
+}
+
+// keepPort keeps addr's port out of the units' pool, whatever host addr names.
+// An addr that has none (no --runner-addr) keeps nothing.
+func keepPort(pool *serve.Pool, addr, flagName string) {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return
+	}
+	if port, err := net.LookupPort("tcp", p); err == nil {
+		pool.Keep(port, flagName)
+	}
 }
