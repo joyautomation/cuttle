@@ -89,9 +89,9 @@ and the three sites.
 ## Sparkplug
 
 In this simulated phase the flow meter's tag (`FM1_FlowLps`) is a plain
-tag on the node, published as `Booster1_FM1_FlowLps` on the host. Only the
-node's own `Booster1__Online` and `Booster1__Outages` exist; there is no
-device online companion. With real field I/O the meter would be its own
+tag on the node, published as `Booster1_FM1_FlowLps` on the host. The host
+sees the node's own `Booster1__Online`; there is no device online
+companion. With real field I/O the meter would be its own
 Sparkplug DEVICE `FM1`, named after its Modbus source, with
 DBIRTH/DDEATH tracking its connection. This is
 the same mechanism a Sparkplug retransmit of EIP-polled tags would use
