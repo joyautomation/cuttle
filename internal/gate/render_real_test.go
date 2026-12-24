@@ -46,24 +46,25 @@ func realUnits() map[string]map[string]string {
 	}
 	const app, page = "server: { hmi: hmi }\n", "hmi/src/routes/+page.svelte"
 	return map[string]map[string]string{
-		"page":   unit(app, map[string]string{page: "<h1>x</h1>\n"}),
-		"param":  unit(app, map[string]string{page: "<h1>x</h1>\n", "hmi/src/routes/[id]/+page.svelte": "<h1>y</h1>\n"}),
-		"throws": unit(app, map[string]string{page: "<script>throw new Error('boom')</script>\n<h1>x</h1>\n"}),
-		"broken": unit(app, map[string]string{page: "<h1>{</h1>\n"}),
-		"pre":    unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n"}),
-		"nested": unit("", map[string]string{"sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
-		"hides":  unit(app, map[string]string{page: "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
-		"number": unit("server: { hmi: 1e3 }\n", map[string]string{"1e3/src/routes/+page.svelte": "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
-		"stale":  unit("server: { hmi: hmi/build }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
-		"slash":  unit("server: { hmi: hmi/build/ }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
-		"deep":   unit("server: { hmi: hmi/build/client }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/client/index.html": "<h1>old</h1>\n"}),
-		"mimic":  unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "pump.mimic.json": "{}\n"}),
-		"other":  unit("server: { hmi: out }\n", map[string]string{"out/index.html": "<h1>x</h1>\n", "ui/src/routes/+page.svelte": "<h1>y</h1>\n"}),
-		"both":   unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
-		"none":   unit("", nil),
-		"file":   unit(app, map[string]string{page: "<h1>x</h1>\n", "hmi/src/routes/x.html/+page.svelte": "<h1>y</h1>\n", "hmi/static/x.html": "<h1>z</h1>\n"}),
-		"beside": unit(app, map[string]string{page: "<script>import { t } from '../../../shared/t.js'</script>\n<h1>{t}</h1>\n", "shared/t.js": "export const t = 'x';\n"}),
-		"marked": {"nautilus.yaml": realManifest, "main.st": strings.Replace(st, "VAR x", "(* @generated *) VAR x", 1)},
+		"page":    unit(app, map[string]string{page: "<h1>x</h1>\n"}),
+		"param":   unit(app, map[string]string{page: "<h1>x</h1>\n", "hmi/src/routes/[id]/+page.svelte": "<h1>y</h1>\n"}),
+		"throws":  unit(app, map[string]string{page: "<script>throw new Error('boom')</script>\n<h1>x</h1>\n"}),
+		"broken":  unit(app, map[string]string{page: "<h1>{</h1>\n"}),
+		"pre":     unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n"}),
+		"nested":  unit("", map[string]string{"sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
+		"hides":   unit(app, map[string]string{page: "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
+		"number":  unit("server: { hmi: 1e3 }\n", map[string]string{"1e3/src/routes/+page.svelte": "<h1>x</h1>\n", ".naut/hmi/index.html": "<h1>another</h1>\n"}),
+		"stale":   unit("server: { hmi: hmi/build }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
+		"slash":   unit("server: { hmi: hmi/build/ }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
+		"deep":    unit("server: { hmi: hmi/build/client }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/client/index.html": "<h1>old</h1>\n"}),
+		"mimic":   unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "pump.mimic.json": "{}\n"}),
+		"other":   unit("server: { hmi: out }\n", map[string]string{"out/index.html": "<h1>x</h1>\n", "ui/src/routes/+page.svelte": "<h1>y</h1>\n"}),
+		"both":    unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
+		"none":    unit("", nil),
+		"file":    unit(app, map[string]string{page: "<h1>x</h1>\n", "hmi/src/routes/x.html/+page.svelte": "<h1>y</h1>\n", "hmi/static/x.html": "<h1>z</h1>\n"}),
+		"beside":  unit(app, map[string]string{page: "<script>import { t } from '../../../shared/t.js'</script>\n<h1>{t}</h1>\n", "shared/t.js": "export const t = 'x';\n"}),
+		"another": unit(app, map[string]string{page: "<script>import { t } from '../../../../beside/shared/t.js'</script>\n<h1>{t}</h1>\n"}),
+		"marked":  {"nautilus.yaml": realManifest, "main.st": strings.Replace(st, "VAR x", "(* @generated *) VAR x", 1)},
 	}
 }
 
@@ -233,7 +234,16 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 		"marked": {say: "(* @generated *) is reserved to the compiler"},
 		// A screen may use a folder of its unit beside the hmi folder.
 		"beside": {ok: true, say: noBrowser},
+		// But no file of another unit: naut builds a screen from its project only.
+		"another": {say: "beside/shared/t.js"},
 	})
+	st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"another"}, Changed: []string{"units/another/x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := findDiag(only(st, store.StepCheck)[0], "hmi/outside-project"); d == nil || d.Severity != store.SevError {
+		t.Errorf("a screen that uses another unit's file: %+v", st)
+	}
 }
 
 func TestRealNautScreensWithABrowser(t *testing.T) {
