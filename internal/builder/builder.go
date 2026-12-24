@@ -1656,8 +1656,10 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 
 // converge asks the runtime to bring the plant to the merge.
 func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
-	if res := b.byStart(r); res != nil {
-		b.say(r, "Cuttle ended in the middle of its apply. This result is from the start after that")
+	if res, first := b.byStart(r); res != nil {
+		if first {
+			b.say(r, "Cuttle ended in the middle of its apply. This result is from the start after that")
+		}
 		return *res, nil
 	}
 	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
@@ -1669,6 +1671,9 @@ func (b *Builder) converge(ctx context.Context, r store.Request) (contract.Apply
 		paths[i] = f.Path
 	}
 	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: r.ID, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
+	if errors.Is(aerr, contract.ErrCutOff) {
+		return contract.ApplyResult{}, aerr // it stays applying, and the next start goes on with it
+	}
 	if aerr != nil {
 		b.Logf("builder: %s: apply: %v", r.ID, aerr)
 		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}, Error: shortText(aerr.Error())}

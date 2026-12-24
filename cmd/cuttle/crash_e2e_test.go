@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -14,9 +15,13 @@ import (
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
-// cuttle serve is killed while it waits for a changed unit that never becomes healthy. The
-// next one puts the unit back on what it ran before, and ends the change with that.
-func TestServeKilledInTheHealthWait(t *testing.T) {
+// cuttle serve ends while it waits for a changed unit that never becomes healthy: it is
+// killed, or told to stop. The next one puts the unit back on what it ran before, and ends
+// the change with that.
+func TestServeKilledInTheHealthWait(t *testing.T)  { endsInTheHealthWait(t, syscall.SIGKILL) }
+func TestServeStoppedInTheHealthWait(t *testing.T) { endsInTheHealthWait(t, syscall.SIGTERM) }
+
+func endsInTheHealthWait(t *testing.T, how syscall.Signal) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	args := []string{"--fake-agent", e.script("agent", agentEdits)}
@@ -54,8 +59,13 @@ func TestServeKilledInTheHealthWait(t *testing.T) {
 	if d := c.detail(sick); d.State != store.Applying || d.Apply != nil {
 		t.Fatalf("it isn't in the health wait: %s %+v", d.State, d.Apply)
 	}
-	srv.cmd.Process.Kill()
+	at := time.Now()
+	srv.cmd.Process.Signal(how)
 	<-srv.done
+	t.Logf("%v: serve ended after %v", how, time.Since(at).Round(100*time.Millisecond))
+	if took := time.Since(at); took > 15*time.Second {
+		t.Errorf("serve took %v to end", took)
+	}
 	e.session = nil
 
 	srv = e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, args...)

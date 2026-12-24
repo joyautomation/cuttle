@@ -50,7 +50,7 @@ func (h *history) plan() (StartPlan, error) {
 		wants = func(string, string) bool { return true }
 	}
 	return Start{Remote: h.remote, Head: at(h.n), Last: h.last, Holds: h.holds, Wants: wants,
-		Units:  func(string) []string { return []string{"lift", "tank"} },
+		Units:  func(string) ([]string, error) { return []string{"lift", "tank"}, nil },
 		Exists: func(c string) bool { return h.holds(at(h.n), c) },
 		List:   func() ([]store.Request, error) { return h.reqs, h.listNo },
 		Merges: func() ([]Merge, error) {

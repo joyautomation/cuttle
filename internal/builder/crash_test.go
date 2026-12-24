@@ -21,7 +21,11 @@ type frail struct {
 	*units
 	dies bool // Cuttle ends the first time that it finds the lift sick
 	well bool // it isn't sick any more
+	ends bool // Cuttle is told to stop while it finds the lift sick
+	over bool
 }
+
+func (f *frail) Ending() bool { return f.over }
 
 func (f *frail) Activate(context.Context, string, string) error { return reconcile.ErrNotActivatable }
 func (f *frail) Health(_ context.Context, unit string) error {
@@ -32,6 +36,7 @@ func (f *frail) Health(_ context.Context, unit string) error {
 		runtime.Goexit() // nothing after this line runs, as after a kill: no roll-back, no result
 	}
 	if sick {
+		f.over = f.ends
 		return errors.New("no scans")
 	}
 	return nil
@@ -80,7 +85,7 @@ func (e *crashEnv) starts() (tell func()) {
 	e.ok(err)
 	p, err := Start{Remote: e.b.Remote, Head: head, Last: e.last, List: e.st.List, Merges: func() ([]Merge, error) { return e.ws.Merges(e.ctx, "") },
 		Exists: func(c string) bool { return e.ws.commits[c] != nil }, Holds: e.ws.holds, Wants: func(string, string) bool { return true },
-		Units: func(string) []string { return []string{"lift", "tank"} }, Logf: e.t.Logf}.Plan(e.ctx)
+		Units: func(string) ([]string, error) { return []string{"lift", "tank"}, nil }, Logf: e.t.Logf}.Plan(e.ctx)
 	e.ok(err)
 	var res contract.ApplyResult
 	e.untilDeath(func() { res, err = e.b.Applier.Apply(e.ctx, p.Request()) })
@@ -265,19 +270,19 @@ func TestAClickAfterTheStartIsAppliedAnew(t *testing.T) {
 	first := click(&store.Again{At: at})
 	b := &Builder{startApply: &startApply{id: "r-1", again: againAt(first), res: contract.ApplyResult{Commit: "m1"}}}
 	for range 2 { // a save that failed asks for it again
-		if res := b.byStart(first); res == nil || !res.AtStart {
+		if res := startResult(b, first); res == nil || !res.AtStart {
 			t.Fatalf("the click that the start answered: %+v", res)
 		}
 	}
-	if b.byStart(click(&store.Again{At: at.Add(time.Minute)})) != nil || b.byStart(first) != nil {
+	if startResult(b, click(&store.Again{At: at.Add(time.Minute)})) != nil || startResult(b, first) != nil {
 		t.Error("a later click has the start's result, or that is still kept")
 	}
 	b.startApply = &startApply{id: "r-1", res: contract.ApplyResult{Commit: "m1"}}
-	if b.byStart(store.Request{ID: "r-2", Merge: "m1"}) != nil || b.startApply != nil {
+	if startResult(b, store.Request{ID: "r-2", Merge: "m1"}) != nil || b.startApply != nil {
 		t.Error("another request has it")
 	}
 	b.startApply = &startApply{id: "r-1", res: contract.ApplyResult{Commit: "m1"}}
-	if b.byStart(store.Request{ID: "r-1", Merge: "m2"}) != nil {
+	if startResult(b, store.Request{ID: "r-1", Merge: "m2"}) != nil {
 		t.Error("another merge has it")
 	}
 }
@@ -317,8 +322,9 @@ func TestTheWayBackFromACutApply(t *testing.T) {
 		"one below changed nothing":      {history{n: 3, reqs: []store.Request{done(1, nil), nothing(2), cut(3, nil)}}, all("m1"), true},
 		"the one below has no result":    {history{n: 3, reqs: []store.Request{done(1, nil), lost, cut(3, nil)}, last: "m1"}, nil, true},
 		"but it all ran":                 {history{n: 3, reqs: []store.Request{done(1, nil), lost, cut(3, nil)}, last: "m2"}, all("m2"), true},
-		"it all ran, only not saved":     {history{n: 2, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, nil, true},
-		"a record on top, and all ran":   {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m3"}, nil, false},
+		"it all ran, only not saved":     {history{n: 2, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, all("m1"), true},
+		"it all ran, and nothing below":  {history{n: 2, reqs: []store.Request{cut(2, nil)}, last: "m2"}, nil, true},
+		"a record on top, and all ran":   {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m3"}, all("m1"), false},
 		"a record on top":                {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m1"}, all("m1"), false},
 		"a record on top, and it ran":    {history{n: 3, reqs: []store.Request{done(1, nil), cut(2, nil)}, last: "m2"}, all("m2"), false},
 		"the last is above the start":    {history{n: 3, reqs: []store.Request{done(1, &yes), cut(2, &yes)}, last: "m3", remote: asked{held: "m2"}}, all("m1"), true},
@@ -335,6 +341,58 @@ func TestTheWayBackFromACutApply(t *testing.T) {
 			t.Errorf("%s: back %v, want %v; cut %v", name, p.Back, c.want, p.cut != nil)
 		}
 	}
+}
+
+func startResult(b *Builder, r store.Request) *contract.ApplyResult {
+	res, _ := b.byStart(r)
+	return res
+}
+
+// A save that fails is tried again; whose result it is stands in the activity once.
+func TestTheStartsResultIsToldOnce(t *testing.T) {
+	b := &Builder{startApply: &startApply{id: "r-1", res: contract.ApplyResult{Commit: "m1"}}}
+	for i := range 3 {
+		if res, first := b.byStart(store.Request{ID: "r-1", Merge: "m1"}); res == nil || first != (i == 0) {
+			t.Errorf("try %d: %+v, first %v", i, res, first)
+		}
+	}
+}
+
+// Which units the last good commit had can't be read: the log says why nothing goes back.
+func TestNoWayBackIsLogged(t *testing.T) {
+	r := done(2, nil)
+	r.State, r.Apply = store.Applying, nil
+	var said []string
+	p, err := Start{Head: "m2", Last: "m1", List: func() ([]store.Request, error) { return []store.Request{r}, nil },
+		Merges: func() ([]Merge, error) { return []Merge{{ID: "r-2", Commit: "m2"}, {ID: "r-1", Commit: "m1"}}, nil },
+		Exists: func(string) bool { return true }, Holds: func(c, old string) bool { return c >= old }, Wants: func(string, string) bool { return true },
+		Units: func(string) ([]string, error) { return nil, errors.New("system.yaml: no such file") },
+		Logf:  func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) }}.Plan(t.Context())
+	if err != nil || p.Back != nil || len(said) != 1 || !strings.Contains(said[0], "no such file") || !strings.Contains(said[0], "nothing to go back to") {
+		t.Fatalf("%+v %v, said %q", p, err, said)
+	}
+}
+
+// Cuttle is told to stop in the health wait. That is no result: the request stays applying,
+// and the next start goes back and ends it.
+func TestAStopInTheHealthWaitIsNoResult(t *testing.T) {
+	e := &crashEnv{orderEnv: orderSetup(t)}
+	e.serve(false)
+	e.starts()()
+	good := e.get(e.onPlant(lift("good"))).Merge
+	e.h.ends = true
+	id := e.inReview(both)
+	e.ok(e.approve(id))
+	e.b.Step(e.ctx)
+	if r := e.want(id, store.Applying); r.Apply != nil {
+		t.Fatalf("it has a result: %+v", r.Apply)
+	}
+	e.serve(false)
+	e.starts()()
+	if r := e.ends(id, store.ApplyFailed); r.Apply == nil || !r.Apply.AtStart {
+		t.Fatalf("%+v", r.Apply)
+	}
+	e.runs("after the next start", good, e.get(id).Merge)
 }
 
 // forget is a store that lost what the merges below id did.

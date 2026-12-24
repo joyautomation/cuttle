@@ -33,7 +33,7 @@ type Start struct {
 	// Wants: system.yaml at commit has unit on this instance.
 	Wants func(commit, unit string) bool
 	// Units are the units that system.yaml at commit has on this instance.
-	Units func(commit string) []string
+	Units func(commit string) ([]string, error)
 	// Last is the commit of the last apply in which every unit was OK, "" for unknown.
 	Last string
 	// Forget drops what Last came from; a start whose plan is Below calls it before it applies.
@@ -325,6 +325,11 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 			i++
 		}
 	}
+	if cut != nil && s.Last != "" && s.Holds(s.Last, p.Commit) {
+		// The start's commit itself ran everywhere once, and only its result wasn't saved. That
+		// says nothing of what was there before.
+		s.Last = ""
+	}
 	below := cut != nil && s.Last != "" && s.Holds(cut.Merge, s.Last)
 	for ; i < len(ms); i++ {
 		if below && s.Holds(s.Last, ms[i].Commit) {
@@ -343,7 +348,11 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 	}
 	if below && (i == len(ms) || s.Holds(s.Last, ms[i].Commit)) {
 		if s.Units != nil {
-			for _, u := range s.Units(s.Last) {
+			units, err := s.Units(s.Last)
+			if err != nil {
+				s.Logf("cuttle serve: which units ran %s, the last commit that was well everywhere, can't be read (%v): a unit that can't run %s has nothing to go back to", s.Last, err, p.Commit)
+			}
+			for _, u := range units {
 				s.goesBack(p, u, s.Last, in, by)
 			}
 		}
@@ -479,6 +488,7 @@ type startApply struct {
 	id    string
 	again time.Time // of the click that the start answered, zero for none
 	res   contract.ApplyResult
+	told  bool // the request's activity says so
 }
 
 // covers: res says of every unit that runs has, which are all that an apply would touch, what
@@ -508,17 +518,18 @@ func againAt(r store.Request) time.Time {
 
 // byStart is the result that the start had for r, nil when r has to be applied. Another
 // apply, or a person who sends r onto the plant again, makes it old for good.
-func (b *Builder) byStart(r store.Request) *contract.ApplyResult {
+func (b *Builder) byStart(r store.Request) (res *contract.ApplyResult, first bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.startApply
 	if s == nil || s.id != r.ID || s.res.Commit != r.Merge || !s.again.Equal(againAt(r)) {
 		b.startApply = nil
-		return nil
+		return nil, false
 	}
-	res := s.res
-	res.AtStart = true
-	return &res
+	x := s.res
+	x.AtStart = true
+	first, s.told = !s.told, true
+	return &x, first
 }
 
 // startFailed is a unit that couldn't run the start's commit.

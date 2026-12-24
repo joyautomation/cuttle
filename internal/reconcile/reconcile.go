@@ -47,6 +47,11 @@ type Relabeler interface {
 	Relabel(unit, commit string)
 }
 
+// Ender is an optional Host method: Cuttle is ending, so no unit runs on or becomes healthy.
+type Ender interface {
+	Ending() bool
+}
+
 // Reconciler implements contract.Applier.
 type Reconciler struct {
 	Host     Host
@@ -141,7 +146,13 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 
 	res := contract.ApplyResult{Commit: req.Commit, OK: true}
 	for _, u := range names {
+		if r.ending() {
+			return contract.ApplyResult{}, contract.ErrCutOff
+		}
 		ua := r.applyUnit(ctx, req, u, want[u], running)
+		if !ua.OK && r.ending() {
+			return contract.ApplyResult{}, contract.ErrCutOff
+		}
 		if !ua.OK {
 			res.OK = false
 		}
@@ -367,6 +378,11 @@ func (r *Reconciler) stop(unit string) {
 	}
 }
 
+func (r *Reconciler) ending() bool {
+	e, ok := r.Host.(Ender)
+	return ok && e.Ending()
+}
+
 func (r *Reconciler) healthWait() time.Duration {
 	if r.HealthWait == 0 {
 		return 30 * time.Second
@@ -382,7 +398,7 @@ func (r *Reconciler) waitHealthy(ctx context.Context, unit string) error {
 		if err == nil {
 			return nil
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		if time.Now().After(deadline) || ctx.Err() != nil || r.ending() {
 			return err
 		}
 		select {

@@ -377,6 +377,9 @@ func (h *NautHost) dropExport(unit, root, export string) error {
 	return os.RemoveAll(export)
 }
 
+// Ending implements reconcile.Ender: the children's lifetime is over.
+func (h *NautHost) Ending() bool { return h.Ctx != nil && h.Ctx.Err() != nil }
+
 // StopAll saves every running unit's retain file, then stops them all.
 func (h *NautHost) StopAll() {
 	for u := range h.Running() {
