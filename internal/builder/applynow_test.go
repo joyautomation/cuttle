@@ -307,13 +307,15 @@ func TestTheUnitsResultIsNews(t *testing.T) {
 // Two reverts can both be sent before either is merged. The one on main comes first.
 func TestTheNewsOfTwoReverts(t *testing.T) {
 	e := aheadCase(t, "checkmain")
-	for i, id := range []string{e.x, e.rv} {
-		_, err := e.st.Update(id, func(x *store.Request) error {
-			x.State = map[bool]store.State{true: store.Applying, false: store.Approved}[i == 1]
-			return nil
-		})
-		e.ok(err)
-	}
+	// The older one is on main, so that the order isn't just the list's (newest first).
+	_, err := e.st.Update(e.x, func(x *store.Request) error {
+		x.RevertOf = e.rv
+		x.CreatedAt = e.get(e.rv).CreatedAt.Add(-time.Minute)
+		return nil
+	})
+	e.ok(err)
+	_, err = e.st.Transition(e.x, store.Applying, nil)
+	e.ok(err)
 	for _, id := range []string{e.x, e.rv} {
 		_, err := e.st.UpdateApplyNow(id, func(x *store.Request) error {
 			d := *x.Decision
@@ -327,7 +329,7 @@ func TestTheNewsOfTwoReverts(t *testing.T) {
 	for _, a := range e.service().WithRunners(api.InstanceStatus{}).Ahead {
 		ids = append(ids, a.Request)
 	}
-	if !slices.Equal(ids, []string{e.rv, e.x}) {
-		t.Errorf("%v, want %s first", ids, e.rv)
+	if !slices.Equal(ids, []string{e.x, e.rv}) {
+		t.Errorf("%v, want %s first", ids, e.x)
 	}
 }
