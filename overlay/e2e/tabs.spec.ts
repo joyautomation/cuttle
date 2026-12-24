@@ -361,8 +361,10 @@ test('a new request that gets no answer keeps its text, and Send comes back only
 	await page.clock.runFor(16_000);
 	await expect(page.getByRole('alert')).toContainText('may or may not have been sent');
 	await expect(send).toBeDisabled();
+	await expect(send).toHaveText('Reading the list…');
 	await free(page);
 	await expect(send).toBeEnabled();
+	await expect(send).toHaveText('Send request');
 	await page.waitForTimeout(1000);
 	expect(fake.state.created).toEqual([]);
 	await expect(text).toHaveValue('make it faster');

@@ -15,6 +15,7 @@
 	let where = $state<Where>(viewInfo());
 	let pointing = $state(false);
 	let busy = $state(false);
+	let reading = $state(false); // no answer: the list is read, nothing is sent
 	let needSignIn = $state(false);
 
 	function pick(e: Event) {
@@ -56,7 +57,9 @@
 			if (isUnauth(e)) needSignIn = true;
 			else if (e instanceof NoAnswer) {
 				errors = ['No answer from Cuttle: the request may or may not have been sent. Look in Requests before you send it again.'];
+				reading = true;
 				await readList();
+				reading = false;
 			} else errors = [e instanceof ApiError ? `${e.body.code}: ${e.message}` : 'could not reach Cuttle'];
 		} finally {
 			busy = false;
@@ -86,7 +89,7 @@
 	</div>
 	{#if needSignIn}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>, then send again.</p>{/if}
 	{#each errors as er}<p class="err" role="alert">{er}</p>{/each}
-	<footer><button type="submit" disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send request'}</button></footer>
+	<footer><button type="submit" disabled={busy || !text.trim()}>{reading ? 'Reading the list…' : busy ? 'Sending…' : 'Send request'}</button></footer>
 </form>
 
 <style>

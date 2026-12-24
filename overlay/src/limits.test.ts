@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACT_LIMIT, ApiError, makeClient, NoAnswer, STOP_WAIT_LIMIT, UPLOAD_LIMIT, type Client } from './api';
+import { ACT_LIMIT, ApiError, makeClient, NoAnswer, STOP_WAIT_LIMIT, UPLOAD_LIMIT, WITHDRAW_LIMIT, type Client } from './api';
 import { login } from './login';
 
 // A fetch that answers only when it is given up, as a call does that waits for a connection.
@@ -27,7 +27,7 @@ const changes: [string, number, (c: Client) => Promise<unknown>][] = [
 	['applyAgain', ACT_LIMIT, (c) => c.applyAgain('r', '')],
 	['pickup', ACT_LIMIT, (c) => c.pickup('r', 'x')],
 	['drop', ACT_LIMIT, (c) => c.drop('r')],
-	['withdraw', ACT_LIMIT, (c) => c.withdraw('r', 'checks', 1, '')],
+	['withdraw', WITHDRAW_LIMIT, (c) => c.withdraw('r', 'checks', 1, '')],
 	['stop', STOP_WAIT_LIMIT, (c) => c.stop('r', 'push')],
 	['create', ACT_LIMIT, (c) => c.create({ text: 'x', where, files: [] })],
 	['create with a file', UPLOAD_LIMIT, (c) => c.create({ text: 'x', where, files: [file()] })],
@@ -49,7 +49,8 @@ describe('a call that changes something is given up, once', () => {
 	});
 	it('the limits are what the server may rightly take', () => {
 		expect(ACT_LIMIT).toBe(15_000);
-		expect(STOP_WAIT_LIMIT).toBeGreaterThan(2 * 60_000); // git's limit for the branch's deletion
+		expect(WITHDRAW_LIMIT).toBeGreaterThan(2 * 60_000); // git's limit for a push that holds it up
+		expect(STOP_WAIT_LIMIT).toBeGreaterThan(4 * 60_000); // that, and git's limit for the branch's deletion
 		expect(UPLOAD_LIMIT).toBe(5 * 60_000); // the server's read timeout
 	});
 	it('a refusal stays a refusal, and nothing is left running', async () => {

@@ -17,8 +17,10 @@ export class ApiError extends Error {
 export const ACT_LIMIT = 15_000;
 /** A request with files: the server reads an upload for up to 5 min. */
 export const UPLOAD_LIMIT = 5 * 60_000;
-/** Ending a wait for CI or for the push answers only after git has deleted the branch on the git server, which it may take 2 min for. */
-export const STOP_WAIT_LIMIT = 150_000;
+// While Cuttle pushes to the git server, which git may take 2 min for, a withdrawal or a stop waits for it.
+export const WITHDRAW_LIMIT = 150_000;
+/** Ending a wait for CI or for the push then also deletes the branch on the git server, 2 min more, before it answers. */
+export const STOP_WAIT_LIMIT = 270_000;
 
 /** The call was given up. It may or may not have reached Cuttle. */
 export class NoAnswer extends Error {
@@ -109,7 +111,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		pickup: (id, text) => act(`/requests/${enc(id)}/pickup`, json({ text })),
 		drop: (id) => act(`/requests/${enc(id)}/drop`, {}),
 		stop: (id, phase) => act(`/requests/${enc(id)}/stop`, json({ phase }), STOP_WAIT_LIMIT),
-		withdraw: (id, phase, round, reason) => act(`/requests/${enc(id)}/stop`, json({ phase, round, reason })),
+		withdraw: (id, phase, round, reason) => act(`/requests/${enc(id)}/stop`, json({ phase, round, reason }), WITHDRAW_LIMIT),
 		instance: () => call('/instance'),
 		logicDiagram: (task, signal) => call(`/logic/diagram?task=${enc(task)}`, { signal }),
 		diagram: (id, path, signal) => call(`/requests/${enc(id)}/diagram?path=${enc(path)}`, { signal }),
