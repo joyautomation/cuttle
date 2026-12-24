@@ -1062,6 +1062,17 @@ func (s *Service) Instance(ctx context.Context, c api.Caller) (api.InstanceStatu
 	if st.Units == nil {
 		st.Units = []api.UnitStatus{}
 	}
+	if c.From != authz.Front {
+		// What a roll-back undid says which alarms are shelved and what is substituted now.
+		st.Units = slices.Clone(st.Units)
+		for i, u := range st.Units {
+			if u.LastApply != nil {
+				a := *u.LastApply
+				a.Undone = nil
+				st.Units[i].LastApply = &a
+			}
+		}
+	}
 	return s.WithRunners(st), nil
 }
 

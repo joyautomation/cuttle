@@ -295,10 +295,11 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
 - **Saved values can be lost when a change gives a tag another type.** If the saved value (a setpoint, say) doesn't fit
   the new type, the unit starts with that tag at its initial value; a struct with one such member starts whole at its
-  initial value. The card doesn't say so, and reverting the change doesn't bring the value back. If such a change fails and
-  Cuttle rolls the unit back by itself, the old version can come back without the saved value too, although the card says
-  "rolled back". Values that did fit the new type can be lost this way as well, such as a longer array or a value the
-  failed version wrote over. Write the values of such tags down before you approve.
+  initial value. The card doesn't say so, and reverting the change doesn't bring the value back. Write such values down
+  before you approve. A change that fails is another matter: Cuttle then starts the old version on a copy of everything
+  that the unit had saved, and the card names what that undid. If Cuttle itself is stopped or killed while the new version
+  is being tried (a restart of the machine, say), the unit can be down after the next start, or run without those values.
+  They are then in the copy in the state directory, under `retain/`, and not on the unit.
 - The example plant runs simulated; connecting real devices is not part of this page.
 
 ## More

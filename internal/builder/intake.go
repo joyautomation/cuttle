@@ -52,7 +52,7 @@ func applyView(a *contract.ApplyResult) *api.ApplyView {
 	}
 	v := &api.ApplyView{Commit: a.Commit, OK: a.OK, Units: []api.UnitApplyView{}}
 	for _, u := range a.Units {
-		v.Units = append(v.Units, api.UnitApplyView{Unit: u.Unit, Action: u.Action, OK: u.OK, Commit: u.Commit, RolledBack: u.RolledBack})
+		v.Units = append(v.Units, api.UnitApplyView{Unit: u.Unit, Action: u.Action, OK: u.OK, Commit: u.Commit, RolledBack: u.RolledBack, Untouched: u.Untouched})
 	}
 	return v
 }
