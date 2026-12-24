@@ -181,9 +181,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 		Gate:        g,
 		NautVersion: o.NautVersion, Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,
 		Remote: o.Remote, RemoteTimes: o.RemoteTimes,
-		ContextBuilder: &contextb.Builder{Live: func(ctx context.Context, unit string) (map[string]any, error) {
-			return liveState(ctx, inst.Nauts.Port(unit))
-		}},
+		ContextBuilder: &contextb.Builder{Live: liveValues(inst.Nauts.Port)},
 	}
 	status := func(ctx context.Context) (api.InstanceStatus, error) { return inst.Status(ctx), nil }
 	svc, err := builder.NewService(d.Store, b, name, status)
@@ -198,7 +196,15 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 	return svc, nil
 }
 
-// liveState reads GET /api/state of a unit's controller on a loopback port.
+// liveValues is the context builder's read of a running unit's tags.
+func liveValues(port func(unit string) int) func(context.Context, string) (map[string]any, error) {
+	return func(ctx context.Context, unit string) (map[string]any, error) {
+		return liveState(ctx, port(unit))
+	}
+}
+
+// liveState reads the tags' values from GET /api/state of a unit's controller
+// on a loopback port: the values are under "tags" in its answer.
 func liveState(ctx context.Context, port int) (map[string]any, error) {
 	if port == 0 {
 		return nil, errors.New("the unit is not running")
@@ -214,12 +220,20 @@ func liveState(ctx context.Context, port int) (map[string]any, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, errors.New("the unit asks for a sign-in, and Cuttle has none for it yet")
+	default:
 		return nil, fmt.Errorf("/api/state: %s", resp.Status)
 	}
-	var out map[string]any
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
+	var out struct {
+		Tags map[string]any `json:"tags"`
+	}
+	d := json.NewDecoder(io.LimitReader(resp.Body, 4<<20))
+	d.UseNumber() // a 64-bit integer stays what it is
+	if err := d.Decode(&out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out.Tags, nil
 }

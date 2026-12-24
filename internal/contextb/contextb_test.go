@@ -89,7 +89,7 @@ func TestNoUnitNamedAndLiveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = os.ReadFile(filepath.Join(dir2, "context.md"))
-	if !strings.Contains(string(got), "did not answer: `down`") {
+	if !strings.Contains(string(got), "No live values: `down`") {
 		t.Fatalf("%s", got)
 	}
 }
