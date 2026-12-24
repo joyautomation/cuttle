@@ -61,6 +61,11 @@ func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (bu
 	if err != nil {
 		return p, contract.ApplyResult{}, err
 	}
+	if p.Below && s.Forget != nil {
+		if err := s.Forget(); err != nil {
+			s.Logf("cuttle serve: forgetting that every unit ran %s last: %v", s.Last, err)
+		}
+	}
 	res, err := inst.Apply(ctx, p.Request())
 	return p, res, err
 }

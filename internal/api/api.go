@@ -395,7 +395,7 @@ type UnpushedRevert struct {
 	Why     string `json:"why"`
 	// Along are the other requests that the next push of main takes along, newest first.
 	Along []string `json:"along"`
-	// WentBack are the requests after it that the plant ran and doesn't since this start.
+	// WentBack are the requests after it that ended on the plant and that it doesn't run since a start.
 	WentBack []string `json:"went_back"`
 }
 
@@ -404,7 +404,7 @@ type StartFailed struct {
 	Unit    string `json:"unit"`
 	Commit  string `json:"commit"`  // what it runs instead, "" when it is down
 	Request string `json:"request"` // the newest one in the commit that it couldn't run
-	// StillHas is the undone request whose change it runs, when Request is a revert.
+	// StillHas is the newest request whose change it runs although a later revert undid it.
 	StillHas string `json:"still_has,omitempty"`
 }
 

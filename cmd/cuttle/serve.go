@@ -282,7 +282,7 @@ func runServe(args []string) int {
 			sys, err := nauts.System(c)
 			return err == nil && slices.Contains(sys.UnitsOn(name), unit)
 		},
-		Last: inst.Last(),
+		Last: inst.Last(), Forget: inst.ForgetLast,
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve: starting the units:", err)

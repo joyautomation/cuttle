@@ -184,11 +184,11 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	/** units that couldn't run the commit Cuttle started on, until the next apply */
 	start_failed?: StartFailed[];
 }
-/** along: the other requests the next push takes along. went_back: those after it that the plant ran, and doesn't since this start. */
+/** along: the other requests the next push takes along. went_back: those after it that ended on the plant, and that it doesn't run since a start. */
 export interface UnpushedRevert {
 	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[];
 }
 /** commit: what the unit runs instead, '' when it is down. request: the newest one in the commit that it couldn't run.
- * still_has: the undone request whose change it runs, when request is a revert. */
+ * still_has: the newest request whose change it runs although a later revert undid it. */
 export interface StartFailed { unit: string; commit: string; request: string; still_has?: string }
 export interface EventsResponse { round: number; events: AgentEvent[] }

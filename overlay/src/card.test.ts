@@ -252,14 +252,23 @@ describe('startLines', () => {
 		expect(startLines('r-4', at({ unpushed_revert: v }))).toEqual(["On the plant. The git server doesn't have it: its main is behind. The next approved change takes it to the git server."]);
 		const got = startLines('r-4', at({ unpushed_revert: { ...v, why: 'down', along: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], went_back: ['r-5'] } }));
 		expect(got[0]).toContain('no answer when Cuttle started. The next approved change takes it to the git server, together with a, b, c, d, e and 2 more.');
-		expect(got[1]).toContain('have them: r-5.');
+		expect(got[1]).toBe("Not on the plant, because the git server isn't known to have them: r-5.");
+	});
+	it('says what has to be put right before the next approved change can take it there', () => {
+		const line = (why: string) => startLines('r-4', at({ unpushed_revert: { ...v, why } }))[0];
+		const next = 'next approved change takes it to the git server.';
+		expect(line('behind')).toContain('its main is behind. The ' + next);
+		expect(line('empty')).toContain('it is empty. The ' + next);
+		expect(line('down')).toContain('no answer when Cuttle started. The ' + next);
+		expect(line('diverged')).toContain('changed by hand. First its main has to be put back to a commit that Cuttle made. Then the ' + next);
+		expect(line('refused')).toContain("it refused Cuttle when Cuttle started. First Cuttle's access to it has to be put right: its token, or what that may do. Then the " + next);
 	});
 	it('says what a unit runs that could not run it', () => {
 		const f = { unit: 'tank', commit: '0123456789abcdef', request: 'r-4' };
 		expect(startLines('r-3', at({ start_failed: [f] }))).toEqual([]);
 		expect(startLines('r-4', at({ start_failed: [f, { ...f, still_has: 'r-3' }, { ...f, commit: '' }] }))).toEqual([
 			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before.",
-			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before, and still has the change r-3 that this undoes.",
+			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before, and still has the change r-3, which was undone.",
 			"tank is down: it couldn't run this when Cuttle started."]);
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");

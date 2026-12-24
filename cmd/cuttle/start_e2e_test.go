@@ -135,4 +135,38 @@ func TestRestartsKeepWhatThePlantRuns(t *testing.T) {
 	if last() != next || !strings.Contains(srv.out.String(), "lift can't run "+sickMerge) {
 		t.Errorf("last-applied %s", last())
 	}
+
+	// Main is protected at the server from now on: the next change is merged and applied
+	// nowhere. Started without the server, on that merge, the lift runs what it ran.
+	hook := "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/main ] && { echo 'protected branch' >&2; exit 1; }; done\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(remoteDir, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	refused := change()
+	refusedMerge := land(refused, store.ApplyFailed)
+	if a := c.detail(refused).Apply; a == nil || len(a.Units) != 0 {
+		t.Fatalf("it was applied: %+v", a)
+	}
+	lift(next)
+	serve(args)
+	change()
+	lift(next)
+	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: refused}) {
+		t.Errorf("start_failed %+v", f)
+	}
+	if !strings.Contains(srv.out.String(), "lift can't run "+refusedMerge) {
+		t.Errorf("it didn't start on %s", refusedMerge)
+	}
+
+	// Say that merge once ran everywhere. A start on the server's commit goes below it, and
+	// the lift can't run that one either: it isn't noted as what ran everywhere any more.
+	if err := os.WriteFile(filepath.Join(e.state, "last-applied"), []byte(refusedMerge+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serve(with)
+	change()
+	lift(next)
+	if last() != "" || !strings.Contains(srv.out.String(), "lift can't run "+sickMerge) {
+		t.Errorf("last-applied has %q", last())
+	}
 }

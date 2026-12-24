@@ -34,7 +34,9 @@ type Start struct {
 	Wants func(commit, unit string) bool
 	// Last is the commit of the last apply in which every unit was OK, "" for unknown.
 	Last string
-	Logf func(string, ...any)
+	// Forget drops what Last came from; a start whose plan is Below calls it before it applies.
+	Forget func() error
+	Logf   func(string, ...any)
 }
 
 // StartPlan is that choice.
@@ -44,7 +46,10 @@ type StartPlan struct {
 	Back map[string]string
 	// Unpushed is the revert that the plant runs and the remote lacks, nil for none.
 	Unpushed *api.UnpushedRevert
-	why      string // Unpushed.Why in words
+	// Below: the start leaves Last, so that is no longer what ran everywhere last, also when
+	// this start isn't OK on every unit.
+	Below bool
+	why   string // Unpushed.Why in words
 	// arrived are requests that the remote turned out to have: their records don't say so yet.
 	arrived []string
 	newest  *store.Request // of the newest merge that Commit holds
@@ -80,6 +85,7 @@ func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 			return p, err
 		}
 	}
+	p.Below = s.Last != "" && !s.Holds(p.Commit, s.Last)
 	s.back(all, &p)
 	return p, nil
 }
@@ -104,7 +110,7 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 	if rv == nil {
 		if err != nil {
 			var why string
-			p.Commit, why = fallbackStart(all, s.Head, s.Exists)
+			p.Commit, why = s.fallbackStart(all)
 			s.Logf("cuttle serve: the remote can't be asked (%v): starting on %s, %s; local main is %s", err, p.Commit, why, s.Head)
 			return nil
 		}
@@ -168,10 +174,11 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 // and why (for the log). Never a merge that isn't known pushed:
 //   - a request merged here whose push of main never went through: the
 //     commit before the oldest such merge (its Remote.Onto);
-//   - else the newest merge recorded as pushed (by the store's order, and
-//     only a commit the repo holds);
+//   - else the newest merge recorded as pushed (only a commit the repo holds);
 //   - else local head: no request ever went through the remote.
-func fallbackStart(all []store.Request, head string, exists func(string) bool) (string, string) {
+//
+// Oldest and newest are by main's order: a request can be saved again at any time later.
+func (s Start) fallbackStart(all []store.Request) (string, string) {
 	var unpushed, pushed *store.Request
 	through := false
 	for i := range all {
@@ -182,17 +189,17 @@ func fallbackStart(all []store.Request, head string, exists func(string) bool) (
 		through = true
 		switch {
 		case !r.Remote.MainPushed:
-			if unpushed == nil || r.UpdatedAt.Before(unpushed.UpdatedAt) {
+			if unpushed == nil || s.Holds(unpushed.Merge, r.Merge) {
 				unpushed = r
 			}
-		case exists(r.Merge):
-			if pushed == nil || r.UpdatedAt.After(pushed.UpdatedAt) {
+		case s.Exists(r.Merge):
+			if pushed == nil || s.Holds(r.Merge, pushed.Merge) {
 				pushed = r
 			}
 		}
 	}
 	if unpushed != nil {
-		if on := unpushed.Remote.Onto; on != "" && exists(on) {
+		if on := unpushed.Remote.Onto; on != "" && s.Exists(on) {
 			return on, "the commit before " + unpushed.ID + ", the oldest merge whose push of main never went through"
 		}
 	}
@@ -200,9 +207,9 @@ func fallbackStart(all []store.Request, head string, exists func(string) bool) (
 		return pushed.Merge, "the newest merge recorded as pushed (" + pushed.ID + ")"
 	}
 	if through {
-		return head, "LOCAL HEAD: requests went through the remote but no commit known to be pushed is in the repo"
+		return s.Head, "LOCAL HEAD: requests went through the remote but no commit known to be pushed is in the repo"
 	}
-	return head, "local head: no request ever went through the remote"
+	return s.Head, "local head: no request ever went through the remote"
 }
 
 // lastOr is the last commit that ran everywhere if it is main's and has the revert, else the
@@ -283,8 +290,9 @@ func onPlant(r store.Request) bool {
 }
 
 // back finds what a unit that can't run the start's commit goes back to: the commit that
-// the apply of the newest merge in it put the unit back on. A later apply that was OK
-// everywhere makes that result old.
+// the newest apply in it put the unit back on. A merge whose saved result names no unit (its
+// push was refused or stopped, or its apply gave up) changed nothing on the plant, so the one
+// below it counts. A later apply that was OK everywhere makes the result old.
 func (s Start) back(all []store.Request, p *StartPlan) {
 	ms, err := s.Merges()
 	if err != nil {
@@ -296,8 +304,18 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 		return
 	}
 	by := byID(all)
-	r := by[ms[i].ID]
-	if p.newest = r; r == nil || r.Apply == nil {
+	in := ms[i:]
+	p.newest = by[ms[i].ID]
+	var r *store.Request
+	for ; i < len(ms); i++ {
+		if r = by[ms[i].ID]; r == nil || r.Apply == nil {
+			return // nobody knows what it did
+		}
+		if len(r.Apply.Units) > 0 {
+			break
+		}
+	}
+	if i == len(ms) {
 		return
 	}
 	if s.Last != "" && s.Holds(p.Commit, s.Last) && s.Holds(s.Last, ms[i].Commit) {
@@ -312,10 +330,29 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 			p.Back, p.undone = map[string]string{}, map[string]string{}
 		}
 		p.Back[u.Unit] = u.Commit
-		if bad := by[r.RevertOf]; bad != nil && bad.Merge != "" && s.Holds(u.Commit, bad.Merge) {
-			p.undone[u.Unit] = bad.ID
+		p.undone[u.Unit] = s.undoneIn(u.Commit, in, by)
+	}
+}
+
+// undoneIn is the newest request that commit has and that a revert after it undoes, "" for
+// none. ms are the merges from the start's commit down. A revert that is undone itself
+// doesn't count.
+func (s Start) undoneIn(commit string, ms []Merge, by map[string]*store.Request) string {
+	off := map[string]bool{}
+	for _, m := range ms {
+		if s.Holds(commit, m.Commit) {
+			break
+		}
+		r := by[m.ID]
+		if r == nil || r.RevertOf == "" || off[r.ID] {
+			continue
+		}
+		off[r.RevertOf] = true
+		if bad := by[r.RevertOf]; bad != nil && bad.Merge != "" && s.Holds(commit, bad.Merge) {
+			return bad.ID
 		}
 	}
+	return ""
 }
 
 // Started tells people what the start did: the log, the revert's activity, and, until it
@@ -323,6 +360,14 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 	b.init()
 	failed := map[string]startFailed{}
+	var runs map[string]string // nil: not known
+	if b.Runs != nil {
+		var err error
+		if runs, err = b.Runs(p.Commit); err != nil {
+			b.Logf("cuttle serve: what the units run now isn't known: %v", err)
+			runs = nil
+		}
+	}
 	for _, u := range res.Units {
 		if u.OK {
 			continue
@@ -334,6 +379,8 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 		failed[u.Unit] = f
 		text := u.Unit + " is down"
 		switch {
+		case !u.RolledBack && f.back != "" && runs != nil && runs[u.Unit] == "":
+			text = u.Unit + " is down: it can't run " + f.back + " either, which it ran before the restart"
 		case !u.RolledBack && f.back != "":
 			text = u.Unit + " isn't well on " + f.back + " either, which it ran before the restart"
 		case u.RolledBack:
@@ -354,7 +401,7 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 			text = "On the plant. The git server isn't known to have it (" + p.why + ")"
 		}
 		if len(v.WentBack) > 0 {
-			text += ". Not on the plant since this start: " + strings.Join(v.WentBack, ", ")
+			text += ". Not on the plant, because of that: " + strings.Join(v.WentBack, ", ")
 		}
 		if r, err := b.Store.Get(v.Request); err == nil {
 			b.say(r, text)

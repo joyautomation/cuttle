@@ -95,6 +95,13 @@ func half(r store.Request, on string) store.Request {
 	return r
 }
 
+// nothing is request r-i, merged and never applied.
+func nothing(i int) store.Request {
+	r := done(i, nil)
+	r.State, r.Apply = store.ApplyFailed, &contract.ApplyResult{Commit: r.Merge, Units: []contract.UnitApply{}}
+	return r
+}
+
 func undoes(r store.Request, id string) store.Request { r.RevertOf = id; return r }
 
 var yes, no = true, false
@@ -281,6 +288,55 @@ func TestStartAfterAHandPushAndTheRemoteDown(t *testing.T) {
 	}
 }
 
+// A start notes several requests as pushed, in the store's order. The next one, with the
+// remote down, takes the newest on main, not the one noted last: that can be the undone change.
+func TestStartAfterSeveralArrived(t *testing.T) {
+	bad := done(2, &no)
+	bad.State = store.ApplyFailed
+	rv := undoes(done(3, &no), "r-2")
+	for _, reqs := range [][]store.Request{{rv, bad, done(1, &yes)}, {done(1, &yes), bad, rv}} {
+		h := &history{t: t, n: 3, last: "m3", reqs: reqs, remote: asked{held: "m3", has: func(string) bool { return true }}}
+		p := h.must()
+		if len(p.arrived) != 2 {
+			t.Fatalf("arrived %v", p.arrived)
+		}
+		for k, id := range p.arrived {
+			for i := range h.reqs {
+				if h.reqs[i].ID == id {
+					h.reqs[i].Remote, h.reqs[i].UpdatedAt = &store.RemoteGate{MainPushed: true}, time.Unix(int64(100+k), 0)
+				}
+			}
+		}
+		h.remote = asked{err: errors.New("down")}
+		if p := h.must(); p.Commit != "m3" {
+			t.Errorf("starts on %s, noted in the order %v", p.Commit, p.arrived)
+		}
+	}
+}
+
+// Two merges wait for their push, and the older one was saved again since: the start is
+// before the older one.
+func TestStartIsBeforeTheOldestThatWasNotPushed(t *testing.T) {
+	a, b := done(2, &no), done(3, &no)
+	a.UpdatedAt = time.Unix(100, 0)
+	for _, reqs := range [][]store.Request{{done(1, &yes), a, b}, {b, a, done(1, &yes)}} {
+		h := &history{t: t, n: 3, reqs: reqs, remote: asked{err: errors.New("down")}}
+		if p := h.must(); p.Commit != "m1" {
+			t.Errorf("starts on %s", p.Commit)
+		}
+	}
+}
+
+// Below is only a start that leaves a known last commit.
+func TestWhenAStartIsBelowTheLast(t *testing.T) {
+	for last, below := range map[string]bool{"": false, "m1": false, "m2": false, "m3": true, "junk": true} {
+		h := &history{t: t, n: 3, last: last, reqs: []store.Request{done(1, &yes), done(2, &yes), done(3, &no)}, remote: asked{held: "m2"}}
+		if p := h.must(); p.Commit != "m2" || p.Below != below {
+			t.Errorf("last %q: on %s, below %v", last, p.Commit, p.Below)
+		}
+	}
+}
+
 // The remote's questions share one time limit.
 func TestStartAsksForAWhileOnly(t *testing.T) {
 	rem := &askedAt{}
@@ -321,6 +377,8 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 	newer := half(done(2, &yes), "m3")
 	crashed := done(2, &yes)
 	crashed.Apply = nil
+	crashed3 := done(3, nil)
+	crashed3.Apply = nil
 	for name, c := range map[string]struct {
 		h    history
 		back string
@@ -332,6 +390,14 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 		"a rejection's record on top":     {history{n: 3, reqs: []store.Request{done(1, nil), ordinary}}, "m1"},
 		"the remote is behind it":         {history{n: 2, reqs: []store.Request{done(1, &yes), half(done(2, &no), "m0")}, remote: asked{held: "m1"}}, ""},
 		"one above it ran everywhere":     {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, done(3, nil)}}, ""},
+		"one above it changed nothing":    {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, nothing(3)}}, "m1"},
+		"two above it changed nothing":    {history{n: 4, reqs: []store.Request{done(1, nil), ordinary, nothing(3), nothing(4)}}, "m1"},
+		"and it all ran before those":     {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, nothing(3)}, last: "m2"}, ""},
+		"and it all ran since":            {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, nothing(3)}, last: "m3"}, ""},
+		"and last is before it":           {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, nothing(3)}, last: "m1"}, "m1"},
+		"a good one between":              {history{n: 4, reqs: []store.Request{done(1, nil), ordinary, done(3, nil), nothing(4)}}, ""},
+		"no record above it":              {history{n: 3, reqs: []store.Request{done(1, nil), ordinary, crashed3}}, ""},
+		"nothing ever changed":            {history{n: 2, reqs: []store.Request{nothing(1), nothing(2)}, last: "m1"}, ""},
 		"it all ran later":                {history{n: 2, reqs: []store.Request{ordinary}, last: "m2"}, ""},
 		"it all ran, and a record on top": {history{n: 3, reqs: []store.Request{ordinary}, last: "m2"}, ""},
 		"last is before it":               {history{n: 2, reqs: []store.Request{ordinary}, last: "m1"}, "m1"},
@@ -376,6 +442,9 @@ func (h *history) start(bad map[string]string) (*halfUnits, *reconcile.Reconcile
 	u := &halfUnits{units: units{runs: map[string]string{}, got: map[string][]string{}}, bad: bad}
 	rec := &reconcile.Reconciler{Host: u, Instance: "dev-1", HealthWait: time.Millisecond}
 	p := h.must()
+	if p.Below {
+		h.last = "" // as cmd's startPlant does
+	}
 	res, err := rec.Apply(context.Background(), p.Request())
 	if err != nil {
 		h.t.Fatal(err)
@@ -383,7 +452,7 @@ func (h *history) start(bad map[string]string) (*halfUnits, *reconcile.Reconcile
 	if res.OK {
 		h.last = p.Commit
 	}
-	b := &Builder{Store: noGet{}, Logf: func(f string, a ...any) { h.log = append(h.log, fmt.Sprintf(f, a...)) }}
+	b := &Builder{Store: noGet{}, Runs: rec.Runs, Logf: func(f string, a ...any) { h.log = append(h.log, fmt.Sprintf(f, a...)) }}
 	b.Started(p, res)
 	return u, rec, b, u.status(b, rec)
 }
@@ -471,6 +540,9 @@ func TestAUnitThatCantRunTheStartRunsWhatItRan(t *testing.T) {
 			if u, _, _, st = h.start(map[string]string{"m2": how, "m1": "error"}); u.runs["tank"] != "" || st.StartFailed[0].Commit != "" || st.StartFailed[0].StillHas != "" {
 				t.Errorf("%s, %s: neither runs: %v %+v", name, how, u.runs, st.StartFailed)
 			}
+			if log := strings.Join(h.log, "\n"); !strings.Contains(log, "tank is down: it can't run m1 either") {
+				t.Errorf("%s, %s: neither runs, the log: %s", name, how, log)
+			}
 			// It starts there and isn't well: it is left running and shown as unhealthy, as
 			// after any apply that couldn't put a unit back.
 			if u, _, _, _ = h.start(map[string]string{"m2": how, "m1": "sick"}); u.runs["tank"] != "m1" || h.last != "" ||
@@ -483,6 +555,156 @@ func TestAUnitThatCantRunTheStartRunsWhatItRan(t *testing.T) {
 	h := &history{t: t, n: 2, reqs: []store.Request{done(1, nil), half(undoes(done(2, nil), "r-1"), "m0")}}
 	if _, _, _, st := h.start(map[string]string{"m2": "error"}); len(st.StartFailed) != 1 || st.StartFailed[0].Commit != "m0" || st.StartFailed[0].StillHas != "" {
 		t.Errorf("older: %+v", st.StartFailed)
+	}
+}
+
+// Whatever ended a request with nothing applied, the unit goes back to what the apply before
+// it says: r-2 can't run on the lift, and x comes after it.
+func TestAStartGoesBackPastWhatWasNeverApplied(t *testing.T) {
+	refuse := &RefusedError{Why: "protected branch"}
+	for name, end := range map[string]func(e *orderEnv, fr *fakeRemote, x string){
+		"its push is refused": func(e *orderEnv, fr *fakeRemote, x string) { fr.pushMain = refuse },
+		"its push is stopped": func(e *orderEnv, fr *fakeRemote, x string) {
+			fr.pushMain = errors.New("no network")
+			for i := 0; i < 6 && e.get(x).State != store.Applying; i++ {
+				e.b.Step(e.ctx)
+				e.b.ciDue = map[string]time.Time{}
+			}
+			e.b.Step(e.ctx)
+			_, err := e.b.Stop(e.ctx, x, "ana", api.StopBody{Phase: api.StopPush})
+			e.ok(err)
+		},
+		"it gives up before the apply": func(e *orderEnv, fr *fakeRemote, x string) {
+			e.b.Remote, e.b.Store = nil, &failApplying{Store: e.st, n: MaxErrors}
+		},
+		"it gives up at the apply": func(e *orderEnv, fr *fakeRemote, x string) {
+			e.b.Remote = nil
+			e.b.Applier = applyFunc(func(contract.ApplyRequest) (contract.ApplyResult, error) { panic("applied") })
+			e.b.WS = noDiffAfterMerge{e.ws, x, e}
+		},
+		"the apply is an error": func(e *orderEnv, fr *fakeRemote, x string) {
+			e.b.Remote = nil
+			e.b.Applier = applyFunc(func(contract.ApplyRequest) (contract.ApplyResult, error) {
+				return contract.ApplyResult{}, errors.New("no system.yaml")
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, fr, _, target := remoteOrder(t)
+			good := e.get(target).Merge
+			fr.ci = []CIResult{{State: CIPass, Seen: true}}
+			e.b.Remote = nil
+			e.b.Applier = applyFunc(func(q contract.ApplyRequest) (contract.ApplyResult, error) {
+				return contract.ApplyResult{Commit: q.Commit, Units: []contract.UnitApply{{Unit: "lift", RolledBack: true, Commit: good, Error: "sick"}}}, nil
+			})
+			sick := e.inReview(lift("sick"))
+			e.ok(e.approve(sick))
+			e.one()
+			e.want(sick, store.ApplyFailed)
+			fr.remoteMain, _ = e.ws.Head(e.ctx)
+			e.b.Remote = fr
+			x := e.inReview(map[string]string{"units/lift/programs/x.st": "x"})
+			e.ok(e.approve(x))
+			end(e, fr, x)
+			for i := 0; i < 12 && !e.get(x).State.Terminal(); i++ {
+				e.b.Step(e.ctx)
+				e.b.mu.Lock()
+				e.b.ciDue = map[string]time.Time{}
+				e.b.mu.Unlock()
+			}
+			r := e.want(x, store.ApplyFailed)
+			head, _ := e.ws.Head(e.ctx)
+			if r.Merge != head || r.Apply == nil || len(r.Apply.Units) != 0 {
+				t.Fatalf("%s on %s: %+v", r.Merge, head, r.Apply)
+			}
+			p, err := Start{Head: head, List: e.st.List, Merges: func() ([]Merge, error) { return e.ws.Merges(e.ctx, "") },
+				Holds: e.ws.holds, Wants: func(string, string) bool { return true }, Logf: t.Logf}.Plan(e.ctx)
+			e.ok(err)
+			if p.Commit != head || !maps.Equal(p.Back, map[string]string{"lift": good}) {
+				t.Errorf("starts on %s, back %v, want %s", p.Commit, p.Back, good)
+			}
+		})
+	}
+}
+
+type applyFunc func(contract.ApplyRequest) (contract.ApplyResult, error)
+
+func (f applyFunc) Apply(_ context.Context, q contract.ApplyRequest) (contract.ApplyResult, error) {
+	return f(q)
+}
+
+// noDiffAfterMerge is a git that can't compare commits once id is merged.
+type noDiffAfterMerge struct {
+	*memWS
+	id string
+	e  *orderEnv
+}
+
+func (w noDiffAfterMerge) Diff(ctx context.Context, from, to string) ([]api.FileDiff, error) {
+	if w.e.get(w.id).State == store.Applying {
+		return nil, errors.New("git busy")
+	}
+	return w.memWS.Diff(ctx, from, to)
+}
+
+// A unit that goes back to a commit with an undone change says so, whichever request is the
+// newest on main, and only while the undoing stands.
+func TestWhichUndoneChangeAUnitStillHas(t *testing.T) {
+	for name, c := range map[string]struct {
+		reqs []store.Request
+		want string
+	}{
+		"an ordinary one on top":   {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), half(done(3, nil), "m1")}, "r-1"},
+		"one that changed nothing": {[]store.Request{done(1, nil), half(undoes(done(2, nil), "r-1"), "m1"), nothing(3)}, "r-1"},
+		"the undoing is undone":    {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), half(undoes(done(3, nil), "r-2"), "m1")}, ""},
+		"and that is undone too":   {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), undoes(done(3, nil), "r-2"), half(undoes(done(4, nil), "r-3"), "m1")}, "r-1"},
+		"it has the undoing":       {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), half(done(3, nil), "m2")}, ""},
+		"it never had the change":  {[]store.Request{done(1, nil), done(2, nil), half(undoes(done(3, nil), "r-2"), "m1")}, ""},
+		"nothing was undone":       {[]store.Request{done(1, nil), half(done(2, nil), "m1")}, ""},
+	} {
+		n := len(c.reqs)
+		h := &history{t: t, n: n, reqs: c.reqs}
+		bad := map[string]string{}
+		for i := 2; i <= n; i++ {
+			bad[at(i)] = "error"
+		}
+		if name == "it has the undoing" {
+			delete(bad, "m2")
+		}
+		_, _, _, st := h.start(bad)
+		if len(st.StartFailed) != 1 || st.StartFailed[0].Commit == "" || st.StartFailed[0].StillHas != c.want {
+			t.Errorf("%s: %+v, want %q", name, st.StartFailed, c.want)
+		}
+		if strings.Contains(strings.Join(h.log, "\n"), "still has the change r-1") != (c.want != "") {
+			t.Errorf("%s: the log: %v", name, h.log)
+		}
+	}
+}
+
+// What the units run can't be read: the log doesn't say that one is down.
+func TestStartedDoesNotGuessThatAUnitIsDown(t *testing.T) {
+	var log []string
+	b := &Builder{Store: noGet{}, Logf: func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) },
+		Runs: func(string) (map[string]string, error) { return map[string]string{}, errors.New("no system.yaml") }}
+	b.Started(StartPlan{Commit: "m2", Back: map[string]string{"tank": "m1"}},
+		contract.ApplyResult{Commit: "m2", Units: []contract.UnitApply{{Unit: "tank", Error: "no"}}})
+	if s := strings.Join(log, "\n"); strings.Contains(s, "down") || !strings.Contains(s, "tank isn't well on m1 either") || !strings.Contains(s, "no system.yaml") {
+		t.Errorf("the log: %s", s)
+	}
+}
+
+// A start that went below the last commit that ran everywhere, with a unit that couldn't
+// follow: the next one, with no answer from the remote, doesn't bring back what went off.
+func TestTheNextStartDoesNotGoBackUp(t *testing.T) {
+	h := &history{t: t, n: 3, last: "m3", remote: asked{held: "m1"},
+		reqs: []store.Request{done(1, &yes), half(undoes(done(2, nil), "r-1"), "m1"), done(3, nil)}}
+	u, _, _, _ := h.start(map[string]string{"m2": "error"})
+	if !maps.Equal(u.runs, map[string]string{"lift": "m2", "tank": "m1"}) || h.last != "" {
+		t.Fatalf("runs %v, last %q", u.runs, h.last)
+	}
+	h.remote = asked{err: errors.New("down")}
+	if p := h.must(); p.Commit != "m2" || p.Back["tank"] != "m1" || !slices.Equal(p.Unpushed.WentBack, []string{"r-3"}) {
+		t.Errorf("starts on %s, back %v, %+v", p.Commit, p.Back, p.Unpushed)
 	}
 }
 

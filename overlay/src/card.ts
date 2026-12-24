@@ -187,6 +187,11 @@ const SERVER: Record<string, string> = {
 	refused: 'The git server isn\'t known to have it: it refused Cuttle when Cuttle started.',
 	down: 'The git server isn\'t known to have it: it gave no answer when Cuttle started.',
 };
+/** What has to be put right at the git server before any push of main can go through. */
+const FIRST: Record<string, string> = {
+	diverged: 'First its main has to be put back to a commit that Cuttle made. Then the',
+	refused: 'First Cuttle\'s access to it has to be put right: its token, or what that may do. Then the',
+};
 const some = (ids: string[]): string => ids.slice(0, 5).map(clean).join(', ') + (ids.length > 5 ? ` and ${ids.length - 5} more` : '');
 
 /** What Cuttle's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
@@ -194,15 +199,15 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	const out: string[] = [];
 	const v = i?.unpushed_revert;
 	if (v?.request === id) {
-		out.push(`On the plant. ${SERVER[v.why] ?? SERVER.down} The next approved change takes it to the git server${v.along.length ? `, together with ${some(v.along)}` : ''}.`);
-		if (v.went_back.length) out.push(`Not on the plant since Cuttle's last start, because the git server isn't known to have them: ${some(v.went_back)}.`);
+		out.push(`On the plant. ${SERVER[v.why] ?? SERVER.down} ${FIRST[v.why] ?? 'The'} next approved change takes it to the git server${v.along.length ? `, together with ${some(v.along)}` : ''}.`);
+		if (v.went_back.length) out.push(`Not on the plant, because the git server isn't known to have them: ${some(v.went_back)}.`);
 	}
 	for (const u of i?.start_failed ?? []) {
 		if (u.request !== id) continue;
 		const well = i?.units.find((x) => x.unit === u.unit)?.healthy !== false;
 		out.push(!u.commit ? `${clean(u.unit)} is down: it couldn't run this when Cuttle started.`
 			: `${clean(u.unit)} couldn't run this when Cuttle started. It runs ${clean(u.commit).slice(0, 12)}, as before${well ? '' : ', but isn\'t healthy'}`
-				+ (u.still_has ? `, and still has the change ${clean(u.still_has)} that this undoes.` : '.'));
+				+ (u.still_has ? `, and still has the change ${clean(u.still_has)}, which was undone.` : '.'));
 	}
 	return out;
 }

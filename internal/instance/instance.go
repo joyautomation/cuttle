@@ -106,6 +106,14 @@ func (i *Instance) Last() string {
 	return strings.TrimSpace(string(b))
 }
 
+// ForgetLast removes what saveLast noted.
+func (i *Instance) ForgetLast() error {
+	if err := os.Remove(i.lastPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // syncListeners opens a stable listener for every running unit and closes
 // the ones of units that no longer run.
 func (i *Instance) syncListeners() {
