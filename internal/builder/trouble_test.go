@@ -722,31 +722,72 @@ func TestAWaitingRevertKeepsItsWords(t *testing.T) {
 	}
 }
 
-// A merged revert whose push is refused, or stopped by a person, waits for nothing any more.
-func TestAPushThatEndsLeavesNoTrouble(t *testing.T) {
+// Whatever refuses the push of a merged revert, it waits, says what it is, and nothing is
+// applied until the push is through. A person can stop it meanwhile, and that leaves no trouble.
+func TestAMergedRevertWaitsWhenItsPushIsRefused(t *testing.T) {
 	for _, stop := range []bool{false, true} {
-		e, fr, ck, rv := approvedRevert(t)
-		fr.ci = []CIResult{{State: CIPass, Seen: true}}
-		e.one()
-		e.one()
-		fr.pushMain = errDown
-		ck.add(11 * time.Second)
-		e.one()
-		if r := e.want(rv, store.Applying); r.Remote.Trouble != store.TroubleDown {
-			t.Fatalf("%+v", r.Remote)
-		}
-		if stop {
-			if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			fr.pushMain = &RefusedError{Why: "protected"}
-			ck.add(11 * time.Second)
+		for _, moved := range []bool{false, true} {
+			e, fr, ck, rv := approvedRevert(t)
+			applies := len(e.ap.calls)
+			fr.ci = []CIResult{{State: CIPass, Seen: true}}
 			e.one()
+			e.one()
+			ck.add(11 * time.Second)
+			want, says := store.TroubleRefused, "protected"
+			fr.pushMain = &RefusedError{Why: "protected"}
+			if moved {
+				// Moved after the last look before the merge.
+				want, says = store.TroubleDiverged, "it holds abc"
+				e.b.Remote = &midPush{fakeRemote: fr, err: fr.pushMain, do: func() { fr.mainErr = &RefusedError{Why: "it holds abc", Diverged: true} }}
+			}
+			wait := 10 * time.Second
+			for i := range 5 {
+				e.one()
+				r := e.want(rv, store.Applying)
+				if r.Remote.Trouble != want || !strings.HasPrefix(r.Remote.Detail, "merged, push pending: ") || !strings.Contains(r.Remote.Detail, says) ||
+					r.Apply != nil || len(e.ap.calls) != applies || !holdsMain(r) || e.b.errs[rv] != 0 {
+					t.Fatalf("moved %v, try %d: %+v, %d applies", moved, i+1, r.Remote, len(e.ap.calls)-applies)
+				}
+				ck.add(wait - time.Second)
+				e.quiet("not due yet")
+				ck.add(time.Second)
+				wait *= 2
+			}
+			if stop {
+				if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
+					t.Fatal(err)
+				}
+				if r := e.want(rv, store.ApplyFailed); r.Remote.Trouble != "" || !strings.Contains(r.Remote.Detail, says) {
+					t.Errorf("moved %v: %+v", moved, r.Remote)
+				}
+				continue
+			}
+			e.b.Remote, fr.pushMain, fr.mainErr = fr, nil, nil
+			e.one()
+			if r := e.want(rv, store.Applied); r.Remote.Trouble != "" || !r.Remote.MainPushed || len(e.ap.calls) != applies+1 {
+				t.Errorf("moved %v: %+v, %d applies", moved, r.Remote, len(e.ap.calls)-applies)
+			}
 		}
-		if r := e.want(rv, store.ApplyFailed); r.Remote.Trouble != "" {
-			t.Errorf("stop=%v: trouble stays: %+v", stop, r.Remote)
-		}
+	}
+}
+
+// A merged revert whose push a person stops while the remote is down waits for nothing any more.
+func TestAPushThatEndsLeavesNoTrouble(t *testing.T) {
+	e, fr, ck, rv := approvedRevert(t)
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	e.one()
+	e.one()
+	fr.pushMain = errDown
+	ck.add(11 * time.Second)
+	e.one()
+	if r := e.want(rv, store.Applying); r.Remote.Trouble != store.TroubleDown {
+		t.Fatalf("%+v", r.Remote)
+	}
+	if _, err := e.b.Stop(e.ctx, rv, "ana", api.StopBody{Phase: api.StopPush}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.want(rv, store.ApplyFailed); r.Remote.Trouble != "" {
+		t.Errorf("trouble stays: %+v", r.Remote)
 	}
 }
 

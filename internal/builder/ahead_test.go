@@ -271,7 +271,7 @@ func aheadCase(t *testing.T, where string) *cutEnv {
 	fr.ci = []CIResult{{State: CIPass, Seen: true}}
 	e.ok(e.approve(e.rv))
 	ck.add(time.Second)
-	steps := map[string]int{"nothing tried": 0, "checkmain": 0, "refused": 0, "out for CI": 2, "red CI": 2, "merged": 2}[where]
+	steps := map[string]int{"nothing tried": 0, "checkmain": 0, "refused": 0, "out for CI": 2, "red CI": 2, "merged": 2, "merged, refused": 2}[where]
 	for range steps {
 		e.one()
 	}
@@ -279,6 +279,9 @@ func aheadCase(t *testing.T, where string) *cutEnv {
 	switch where {
 	case "merged":
 		fr.mainErr, fr.ciErr = nil, nil
+	case "merged, refused":
+		fr.down(nil)
+		fr.pushMain = &RefusedError{Why: "protected branch"}
 	case "refused":
 		fr.down(&RefusedError{Why: "401"})
 	case "red CI":
@@ -291,7 +294,7 @@ func aheadCase(t *testing.T, where string) *cutEnv {
 	}
 	fr.down(errDown)
 	fr.ci = []CIResult{{State: CIPass, Seen: true}}
-	if s := e.get(e.rv).State; (s == store.Applying) != (where == "merged") {
+	if s := e.get(e.rv).State; (s == store.Applying) != strings.HasPrefix(where, "merged") {
 		t.Fatalf("%s: %s", where, s)
 	}
 	e.ok(e.approve(x))
@@ -316,7 +319,7 @@ func shards(t *testing.T, name string, f func(t *testing.T, at int) (more bool))
 	}
 }
 
-var waits = []string{"nothing tried", "checkmain", "refused", "out for CI", "red CI", "merged"}
+var waits = []string{"nothing tried", "checkmain", "refused", "out for CI", "red CI", "merged", "merged, refused"}
 
 // drive steps until both requests have ended. The remote is down until step back.
 func (e *cutEnv) drive(at string, back int, restartWith bool) {
@@ -436,21 +439,18 @@ func TestARevertAheadWithoutTheRemote(t *testing.T) {
 
 // The word goes into the commit and the record, whichever way the revert waited.
 func TestTheCommitSaysThatItWasAppliedFirst(t *testing.T) {
-	for _, where := range waits[:3] {
+	for where, why := range map[string]string{"nothing tried": "not pushed yet", "checkmain": "remote down", "refused": "remote refused",
+		"out for CI": "remote down", "red CI": "CI failed"} {
 		e := aheadCase(t, where)
 		e.ok(e.click(e.rv))
 		calls := len(e.fr.log)
 		e.one()
 		r := e.want(e.rv, store.Applying)
 		c := e.ws.commits[r.Merge]
-		why := "ana (remote down)"
-		if where == "nothing tried" {
-			why = "ana (not pushed yet)"
-		}
-		if got := trailer(c, "Cuttle-Sent-Before-Push"); got != why {
+		if got := trailer(c, "Cuttle-Sent-Before-Push"); got != "ana ("+why+")" {
 			t.Errorf("%s: %q", where, got)
 		}
-		if rec := c.files[".cuttle/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") {
+		if rec := c.files[".cuttle/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") || strings.Contains(rec, "401") {
 			t.Errorf("%s: the record: %s", where, rec)
 		}
 		// The push that it owes is on its record.

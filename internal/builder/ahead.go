@@ -422,13 +422,10 @@ func (b *Builder) pushAhead(ctx context.Context, r store.Request) error {
 	return err
 }
 
-// aheadTrouble is why the push of r, which is on the plant, failed. The remote's text
+// pushTrouble is why the push of the merged revert r was refused. The remote's text
 // doesn't tell a main that was moved from one that is protected: asking for it does.
-func (b *Builder) aheadTrouble(ctx context.Context, r store.Request, err error) (store.Trouble, string) {
-	var ref, moved *RefusedError
-	if !errors.As(err, &ref) {
-		return store.TroubleDown, err.Error()
-	}
+func (b *Builder) pushTrouble(ctx context.Context, r store.Request, ref *RefusedError) (store.Trouble, string) {
+	var moved *RefusedError
 	if errors.As(b.checkMain(ctx, r, r.Merge), &moved) && moved.Diverged {
 		return store.TroubleDiverged, moved.Why
 	}

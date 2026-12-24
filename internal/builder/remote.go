@@ -782,32 +782,31 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 			return true, err
 		}
 		var ref *RefusedError
-		if errors.As(err, &ref) && !ahead {
+		if errors.As(err, &ref) && r.RevertOf == "" {
 			_, terr := b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
-				if x.GoesNow() {
-					return errNoChange // a person sent it onto the plant during the push
-				}
 				x.Remote.Trouble, x.Remote.Detail = "", "merged here, not pushed: "+shortText(ref.Why)
 				x.Apply = &contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
 				return nil
 			}))
-			if errors.Is(terr, errNoChange) {
-				terr = nil
-			}
 			return true, terr
 		}
 		// Not a refusal: a network blip, a 5xx. The commit is on local
 		// main and was CI'd, so the request keeps waiting to push it: no
-		// count toward MaxErrors, nothing applied, the card says why.
+		// count toward MaxErrors, nothing applied, the card says why. A revert waits after
+		// a refusal too: a person can put that right, or send it onto the plant.
 		b.Logf("builder: %s: pushing main: %v", r.ID, err)
-		reason, trouble := "merged, push pending: "+shortText(err.Error()), store.TroubleDown
+		trouble, reason := store.TroubleDown, err.Error()
+		if ref != nil {
+			trouble, reason = b.pushTrouble(ctx, r, ref)
+		}
+		where := "merged"
 		if ahead {
-			trouble, reason = b.aheadTrouble(ctx, r, err)
-			reason = "on the plant, push pending: " + shortText(reason)
+			where = "on the plant"
 			if r.Remote.Trouble != trouble {
 				b.say(r, "Its push to the git server didn't go through ("+whyNow(trouble)+")")
 			}
 		}
+		reason = where + ", push pending: " + shortText(reason)
 		_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 			if x.Remote == nil {
 				return errNoChange

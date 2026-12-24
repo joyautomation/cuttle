@@ -37,7 +37,7 @@ func overTheWire(t *testing.T, o *api.ApplyOffer) (b api.ApplyNowBody) {
 // The card offers what the click takes, wherever the revert waits, and nothing after it.
 func TestTheOfferIsWhatTheClickTakes(t *testing.T) {
 	for where, why := range map[string]store.Trouble{"nothing tried": "", "checkmain": store.TroubleDown, "refused": store.TroubleRefused,
-		"out for CI": store.TroubleDown, "red CI": store.TroubleCIRed, "merged": store.TroubleDown} {
+		"out for CI": store.TroubleDown, "red CI": store.TroubleCIRed, "merged": store.TroubleDown, "merged, refused": store.TroubleRefused} {
 		e := aheadCase(t, where)
 		s := e.service()
 		d, err := s.Get(e.ctx, front, e.rv)
