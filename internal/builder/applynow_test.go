@@ -142,7 +142,12 @@ func TestOnlyAPersonAppliesNow(t *testing.T) {
 func TestTheNewsOfARevertAhead(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	s := e.service()
-	ahead := func() *api.AheadRevert { return s.WithRunners(api.InstanceStatus{}).Ahead }
+	ahead := func() *api.AheadRevert {
+		if l := s.WithRunners(api.InstanceStatus{}).Ahead; len(l) > 0 {
+			return &l[0]
+		}
+		return nil
+	}
 	was := e.get(e.rv)
 	step := func(what string) {
 		t.Helper()
@@ -199,7 +204,7 @@ func TestTheNewsOfARevertThatDidNotRun(t *testing.T) {
 			break
 		}
 	}
-	if a := e.service().WithRunners(api.InstanceStatus{}).Ahead; a == nil || a.AppliedAt == nil || a.OK {
+	if a := e.service().WithRunners(api.InstanceStatus{}).Ahead; len(a) != 1 || a[0].AppliedAt == nil || a[0].OK {
 		t.Errorf("%+v", a)
 	}
 }
@@ -296,5 +301,33 @@ func TestTheUnitsResultIsNews(t *testing.T) {
 	r.Decision = &store.Decision{ApplyNow: &store.ApplyNow{AppliedAt: &now}}
 	if remoteStep(r) == was {
 		t.Error("the card isn't told")
+	}
+}
+
+// Two reverts can both be sent before either is merged. The one on main comes first.
+func TestTheNewsOfTwoReverts(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	for i, id := range []string{e.x, e.rv} {
+		_, err := e.st.Update(id, func(x *store.Request) error {
+			x.State = map[bool]store.State{true: store.Applying, false: store.Approved}[i == 1]
+			return nil
+		})
+		e.ok(err)
+	}
+	for _, id := range []string{e.x, e.rv} {
+		_, err := e.st.UpdateApplyNow(id, func(x *store.Request) error {
+			d := *x.Decision
+			d.ApplyNow = &store.ApplyNow{By: "ana"}
+			x.Decision = &d
+			return nil
+		})
+		e.ok(err)
+	}
+	var ids []string
+	for _, a := range e.service().WithRunners(api.InstanceStatus{}).Ahead {
+		ids = append(ids, a.Request)
+	}
+	if !slices.Equal(ids, []string{e.rv, e.x}) {
+		t.Errorf("%v, want %s first", ids, e.rv)
 	}
 }

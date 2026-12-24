@@ -151,6 +151,7 @@ export function runnerText(d: Detail): string | undefined {
 		if (r?.ended_at) return `${clean(d.lease.runner)} finished round ${d.lease.round}; ingesting.`;
 		return `${clean(d.lease.runner)} is working on round ${d.lease.round}.`;
 	}
+	if (d.decision?.apply_now && d.waiting?.why === 'local') return undefined; // aheadLines
 	if (d.state === 'gating' || d.state === 'approved' || (d.state === 'queued' && d.revert_of)) return d.waiting && sentence(d.waiting.text);
 	if (d.state !== 'queued') return undefined;
 	let lost = '';
@@ -206,7 +207,7 @@ export function applyNowOf(d: Detail): { key: string; lines: string[]; dropped?:
 		lines: [
 			whyWaits(d, o.why),
 			...(n ? [`${n === 1 ? '1 check' : `${n} checks`} failed on this revert, and the screens were not looked at.`] : []),
-			...(others.length ? [`${others.map(clean).join(', ')} ${others.length === 1 ? 'goes' : 'go'} along: not every unit runs ${others.length === 1 ? 'it' : 'them'} now, and all of ${others.length === 1 ? 'its' : 'their'} units get ${others.length === 1 ? 'it' : 'them'} with this revert.`] : []),
+			...(others.length ? [`${some(others)} ${others.length === 1 ? 'goes' : 'go'} along: not every unit runs ${others.length === 1 ? 'it' : 'them'} now, and all of ${others.length === 1 ? 'its' : 'their'} units get ${others.length === 1 ? 'it' : 'them'} with this revert.`] : []),
 			...(o.along.length > others.length ? [`${clean(d.revert_of ?? '')}, which this undoes, doesn't run on every unit now. It doesn't come back.`] : []),
 			'Until the git server has this revert, Cuttle changes nothing else on the plant.',
 		],
@@ -223,10 +224,10 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 		return { red: true, lines: [`${by} is putting this revert on the plant before the git server has it (since ${when(a.at)}).`, ...(d.waiting ? [sentence(d.waiting.text)] : [])] };
 	}
 	if (!a.applied_at) return undefined;
-	if (d.state !== 'applying') return { red: false, lines: [`${by} put this on the plant on ${when(a.applied_at)}, before its push to the git server was through.`] };
+	if (d.state !== 'applying') return { red: false, lines: [`${by} put this on the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.`] };
 	if (g?.main_pushed) return undefined;
-	const next = g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Its main has to go back to a commit that Cuttle made; then Cuttle pushes by itself.'
-		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^on the plant, push pending: /, ''))}` : '.'} Cuttle keeps trying.`
+	const next = g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
+		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^on the plant, push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
 		: g?.trouble ? 'Cuttle can\'t reach the git server and keeps trying. If it is gone for good, start Cuttle with another one, or with none.' : 'Its push comes next.';
 	return { red: true, lines: [
 		d.apply?.ok ? `The plant runs this revert, and the git server isn't known to have it. ${by} put it there on ${when(a.applied_at)}.`

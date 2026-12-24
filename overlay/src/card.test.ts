@@ -372,6 +372,7 @@ describe('a revert that goes onto the plant before its push', () => {
 	it('tells the change that is undone from what goes along, and counts failed checks', () => {
 		const d = fx('detail_remote_down');
 		expect(lines(d)).toHaveLength(4);
+		d.apply_now!.along = Array.from({ length: 9 }, (_, i) => `r-${i}`); expect(lines(d)[1]).toMatch(/^r-0, r-1, r-2, r-3, r-4 and 4 more go along/);
 		d.apply_now!.along = [d.revert_of!]; expect(lines(d).join(' ')).not.toMatch(/along/);
 		d.apply_now!.along = []; expect(lines(d)).toHaveLength(2);
 		d.decision!.overrode = { hash: 'h', failed: [{ unit: 'a', step: 'test', errors: 1 }] };
@@ -386,14 +387,16 @@ describe('a revert that goes onto the plant before its push', () => {
 		expect(aheadLines(d)).toMatchObject({ red: true, lines: [expect.stringMatching(/^The plant runs this revert/), expect.anything(), expect.stringMatching(/can't reach/)] });
 		expect(remoteText(d)).toBeUndefined();
 		d.apply!.ok = false; expect(aheadLines(d)!.lines[0]).toMatch(/^This revert did not go onto every unit/);
-		d.remote!.trouble = 'refused'; expect(aheadLines(d)!.lines[2]).toBe('The git server refuses the push: dial tcp: i/o timeout. Cuttle keeps trying.');
+		d.remote!.trouble = 'refused'; expect(aheadLines(d)!.lines[2]).toEqual(expect.stringMatching(/^The git server refuses the push: dial tcp: i\/o timeout\. Cuttle keeps trying: put its token right/));
 		d.remote!.trouble = 'diverged'; expect(aheadLines(d)!.lines[2]).toMatch(/by hand/);
 		d.remote!.trouble = undefined; expect(aheadLines(d)!.lines[2]).toBe('Its push comes next.');
 		d.state = 'applied'; d.remote!.main_pushed = true; expect(aheadLines(d)).toMatchObject({ red: false, lines: [expect.stringMatching(/before its push to the git server was through\.$/)] });
+		d.remote!.main_pushed = false; expect(aheadLines(d)!.lines[0]).toMatch(/and the git server isn't known to have it\.$/); d.remote!.main_pushed = true;
 		delete a.applied_at; expect(aheadLines(d)).toBeUndefined();
 		d.state = 'applying'; expect(aheadLines(d)).toBeUndefined();
 		d.remote!.main_pushed = false; d.waiting = { why: 'local', text: 'a step failed here' };
 		expect(aheadLines(d)!.lines).toEqual([expect.stringMatching(/^admin is putting/), 'a step failed here.']);
+		d.state = 'approved'; expect(runnerText(d)).toBeUndefined(); // once is enough
 		expect(aheadLines(fx('detail_remote_down'))).toBeUndefined();
 	});
 	it('has a line for the whole plant', () => {

@@ -54,6 +54,25 @@ test('another offer asks again', async ({ page }) => {
 	await expect(box.getByRole('alert')).toContainText('r-20261212-0003, r-other go along');
 });
 
+test('the card reads a changed offer, and then the plant, by itself', async ({ page }) => {
+	await page.clock.install();
+	const card = await open(page, 'r-now'), box = card.getByLabel('Apply now', { exact: true });
+	await box.getByRole('button', { name: 'Apply now, push later' }).click();
+	await expect(box.getByRole('alert')).toBeVisible();
+	fake.details['r-now'].apply_now.why = 'diverged'; // nothing on the stream tells of it
+	await page.clock.runFor(21_000);
+	await expect(box.getByRole('alert')).toHaveCount(0);
+	await box.getByRole('button', { name: 'Apply now, push later' }).click();
+	await expect(box.getByRole('alert')).toContainText('Somebody changed main on the git server by hand.');
+	await box.getByRole('button', { name: 'Apply now', exact: true }).click();
+	const red = card.getByLabel('Ahead of the git server');
+	await expect(red).toContainText('is putting this revert on the plant');
+	fake.details['r-now'].decision = { ...fake.details['r-now'].decision, apply_now: { by: 'admin', at: '2026-12-15T16:10:00Z', applied_at: '2026-12-15T16:10:20Z' } };
+	Object.assign(fake.details['r-now'], { state: 'applying', apply: { commit: 'c', ok: true, units: [] } });
+	await page.clock.runFor(21_000);
+	await expect(red).toContainText('The plant runs this revert');
+});
+
 test('one that has to wait says for what, and why the last word was dropped', async ({ page }) => {
 	const card = await open(page, 'r-nowblocked'), box = card.getByLabel('Apply now', { exact: true });
 	await expect(box).toContainText('r-20261212-0003 is merged and still on its way.');
@@ -74,10 +93,10 @@ test('the list says it to everybody, until the push', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/');
 	const top = page.getByLabel('Requests').getByLabel('Ahead of the git server');
 	await expect(top).toHaveCount(0);
-	fake.state.ahead = { request: 'r-ahead', by: 'admin', at: '2026-12-15T16:10:00Z' };
+	fake.state.ahead = [{ request: 'r-ahead', by: 'admin', at: '2026-12-15T16:10:00Z' }];
 	fake.state.tell('r-ahead');
 	await expect(top).toContainText('admin is putting the revert r-ahead on the plant before the git server has it');
-	fake.state.ahead = { ...fake.state.ahead, applied_at: '2026-12-15T16:10:20Z', ok: true };
+	fake.state.ahead = [{ ...fake.state.ahead[0], applied_at: '2026-12-15T16:10:20Z', ok: true }];
 	fake.state.tell('r-ahead');
 	await expect(top).toContainText("The plant runs the revert r-ahead, which the git server isn't known to have.");
 	await fits(page);

@@ -127,7 +127,7 @@ func TestARevertGoesOntoThePlantBeforeItsPush(t *testing.T) {
 	d = until(rv, "ahead of the server", ahead)
 	rvMerge := d.Merge
 	lift(rvMerge)
-	if a := inst().Ahead; a == nil || a.Request != rv || !a.OK {
+	if a := inst().Ahead; len(a) != 1 || a[0].Request != rv || !a[0].OK {
 		t.Errorf("instance says %+v", a)
 	}
 	if got := gitOut(t, e.repo, "log", "-1", "--format=%B", rvMerge); !strings.Contains(got, "Cuttle-Sent-Before-Push: admin (remote down)") {
@@ -160,7 +160,7 @@ func TestARevertGoesOntoThePlantBeforeItsPush(t *testing.T) {
 	if got := gitOut(t, remoteDir, "rev-list", "-3", "main"); got != fmt.Sprintf("%s\n%s\n%s", nextMerge, rvMerge, badMerge) {
 		t.Errorf("the server has %s", got)
 	}
-	if a := inst().Ahead; a != nil {
+	if a := inst().Ahead; len(a) != 0 {
 		t.Errorf("after the push: %+v", a)
 	}
 }

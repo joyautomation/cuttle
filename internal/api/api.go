@@ -410,9 +410,9 @@ type InstanceStatus struct {
 	UnpushedRevert *UnpushedRevert `json:"unpushed_revert,omitempty"`
 	// StartFailed are the units that couldn't run the commit Cuttle started on, until the next apply.
 	StartFailed []StartFailed `json:"start_failed,omitempty"`
-	// Ahead is the revert that a person put on the plant before the git server has it, or
-	// that is on its way there, until its push is through.
-	Ahead *AheadRevert `json:"ahead,omitempty"`
+	// Ahead are the reverts that a person put on the plant before the git server has them,
+	// or that are on their way there, until their push is through: one on main first.
+	Ahead []AheadRevert `json:"ahead,omitempty"`
 }
 
 // AheadRevert is a revert that goes onto the plant first and to the git server after it.

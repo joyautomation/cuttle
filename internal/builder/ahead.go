@@ -244,8 +244,7 @@ func (b *Builder) unitsLack(ctx context.Context, r store.Request) (lacks map[str
 			return nil, false
 		}
 		for unit, c := range runs {
-			if c == "" {
-				b.Logf("builder: %s: %s doesn't run, so all of main counts as going along", r.ID, unit)
+			if c == "" { // no line in the log: an open card asks again and again
 				return nil, false
 			}
 			if seen[c] {
@@ -474,7 +473,7 @@ func (b *Builder) resting(r store.Request) *api.Waiting {
 		max(left.Round(time.Second), time.Second))}
 }
 
-// aheadNews adds to st the revert that goes onto the plant first, until its push is through.
+// aheadNews adds to st the reverts that go onto the plant first, until their push is through.
 func (b *Builder) aheadNews(st *api.InstanceStatus) {
 	all, err := b.Store.List()
 	if err != nil {
@@ -486,12 +485,16 @@ func (b *Builder) aheadNews(st *api.InstanceStatus) {
 			continue
 		}
 		a := r.Decision.ApplyNow
-		st.Ahead = &api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt,
+		x := api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt,
 			OK: a.AppliedAt != nil && r.Apply != nil && r.Apply.OK}
+		if r.PushOwed() {
+			st.Ahead = slices.Insert(st.Ahead, 0, x)
+		} else {
+			st.Ahead = append(st.Ahead, x)
+		}
 		if st.UnpushedRevert != nil && st.UnpushedRevert.Request == r.ID {
 			st.UnpushedRevert = nil // the same news twice
 		}
-		return
 	}
 }
 

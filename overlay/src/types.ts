@@ -191,8 +191,8 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	unpushed_revert?: UnpushedRevert;
 	/** units that couldn't run the commit Cuttle started on, until the next apply */
 	start_failed?: StartFailed[];
-	/** the revert that a person put on the plant, or sends there now, before its push is through */
-	ahead?: AheadRevert;
+	/** the reverts that a person put on the plant, or sends there now, before their push is through; one on main first */
+	ahead?: AheadRevert[];
 }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { request: string; by: string; at: string; applied_at?: string; ok?: boolean }

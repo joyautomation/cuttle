@@ -20,17 +20,18 @@
 	// Unsent text per request id: the card is unmounted on Back, the draft is not.
 	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
 	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
-	let ahead = $state<AheadRevert>();
-	const aheadText = $derived(ahead && aheadNotice(ahead));
+	let ahead = $state<AheadRevert[]>([]);
+	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
+	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'apply-failed'];
 	let asks = 0;
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
-		client.instance().then((i) => { if (mine === asks) { stub = !!i.stub; ahead = i.ahead; units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, () => {});
+		client.instance().then((i) => { if (mine === asks) { stub = !!i.stub; ahead = i.ahead ?? []; units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, () => {});
 	}
 	onMount(instance);
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
-	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => { down = x; if (!x) instance(); },
+	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => { down = x; if (!x) instance(); },
 		onEvent: (e) => {
 			// Keep events only for the open card; others are fetched when opened.
 			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };
@@ -44,7 +45,7 @@
 	<nav aria-label="Requests">
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
-		{#if ahead && aheadText}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{aheadText.before}<a href="#/requests/{encodeURIComponent(ahead.request)}">{ahead.request}</a>{aheadText.after}</b></p>{/if}
+		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
 		{#if units.length}
 			<div class="screens" aria-label="Plant screens"><b>Plant screens</b>
 				{#each units as u (u.unit)}<a href={safeHref(u.url)}>{u.unit}{u.healthy ? '' : ' (not running)'}</a>{/each}

@@ -2,7 +2,7 @@
   "instance": "dev-1",
   "stub": true,
   "unpushed_revert": {"request": "r-20261209-0004", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "why": "behind", "along": ["r-20261209-0002"], "went_back": ["r-20261209-0005"]},
-  "ahead": {"request": "r-20261223-0013", "by": "admin", "at": "2026-12-15T16:10:00Z", "applied_at": "2026-12-15T16:10:20Z", "ok": true},
+  "ahead": [{"request": "r-20261223-0013", "by": "admin", "at": "2026-12-15T16:10:00Z", "applied_at": "2026-12-15T16:10:20Z", "ok": true}],
   "start_failed": [{"unit": "overview", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "request": "r-20261209-0004", "still_has": "r-20261209-0003"}],
   "runners": [
     {"name": "dana-laptop", "auth": "api-key", "agent": "claude-code", "model": "claude-sonnet-5-5", "version": "0.1.0", "seen_at": "2026-12-12T23:59:40Z", "polling": true,
