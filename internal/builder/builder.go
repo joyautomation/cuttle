@@ -1386,6 +1386,12 @@ func (b *Builder) markApplying(id, merge string) error {
 	b.stopTwin(id)
 	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = merge, merge
+		if b.Remote == nil && x.Remote != nil && x.Remote.Phase == store.RemoteFailed {
+			// Cuttle runs without the remote now, and this one wasn't on its way there. What is
+			// left says why it waited, or how an earlier try ended, and would make apply ask for
+			// a push of main that nobody can do.
+			x.Remote = nil
+		}
 		return nil
 	}))
 	return err
