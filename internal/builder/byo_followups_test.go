@@ -556,3 +556,70 @@ func TestStopByRequesterOfPickedUp(t *testing.T) {
 		t.Errorf("picked by %q after the stop", r.PickedBy)
 	}
 }
+
+// An approval that only waited for another at the remote never went there itself. When
+// Cuttle is started again without the remote, it merges and applies as any other.
+func TestAWaitingNoteWithoutTheRemote(t *testing.T) {
+	e, fr, _ := remoteEnv(t)
+	fr.ci = []CIResult{{State: CIPending, Seen: true}}
+	a := toWaiting(t, e)
+	b := e.create("second", "lift")
+	e.step()
+	e.want(b, store.Review)
+	if err := e.approve(b); err != nil {
+		t.Fatal(err)
+	}
+	e.step()
+	if r := e.want(b, store.Approved); r.Remote == nil || r.Remote.Detail != "waits for "+a+" to reach the remote" {
+		t.Fatalf("no note: %+v", r.Remote)
+	}
+	// With the remote, the record stays: main is pushed before anything is applied.
+	kept := e.create("third", "lift")
+	e.step()
+	e.want(kept, store.Review)
+	if err := e.approve(kept); err != nil {
+		t.Fatal(err)
+	}
+	e.step()
+	if err := e.b.markApplying(kept, "m"); err != nil || e.get(kept).Remote == nil {
+		t.Errorf("with the remote: %v %+v", err, e.get(kept).Remote)
+	}
+	if _, err := e.st.Transition(kept, store.ApplyFailed, func(*store.Request) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	e.b.Remote, e.b.ciDue = nil, map[string]time.Time{}
+	for range 10 {
+		e.b.Step(e.ctx) // the first request's own steps give errors
+	}
+	if r := e.want(b, store.Applied); r.Remote != nil || e.b.errs[b] != 0 {
+		t.Errorf("%+v, %d errors", r.Remote, e.b.errs[b])
+	}
+	e.want(a, store.Failed) // its commit was out for CI
+
+	// The same after a red CI, approved again.
+	e, fr, ck := remoteEnv(t)
+	fr.ci = []CIResult{{State: CIFail, Seen: true}}
+	a = toWaiting(t, e)
+	ck.add(11 * time.Second)
+	e.step()
+	e.want(a, store.Review)
+	e.b.Remote, e.b.ciDue = nil, map[string]time.Time{}
+	if err := e.approve(a); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.get(a); r.Remote == nil || r.Remote.Phase != store.RemoteFailed {
+		t.Fatalf("no record of the red CI: %+v", r.Remote)
+	}
+	e.step()
+	e.want(a, store.Applied)
+
+	// One that landed after its CI, right before Cuttle was stopped: main was never pushed,
+	// and that isn't forgotten.
+	e, _, _ = remoteEnv(t)
+	a = toWaiting(t, e)
+	e.b.Remote = nil
+	if err := e.b.markApplying(a, "m"); err != nil || e.get(a).Remote == nil {
+		t.Errorf("landed, not pushed: %v %+v", err, e.get(a).Remote)
+	}
+}
