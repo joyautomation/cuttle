@@ -44,7 +44,10 @@ type Builder struct {
 	Applier contract.Applier
 	// Runs is what each unit runs, of those that commit wants or that run now: its commit,
 	// or "" (reconcile.Reconciler.Runs). Nil: nobody knows.
-	Runs           func(commit string) (map[string]string, error)
+	Runs func(commit string) (map[string]string, error)
+	// Ran is the commit that a unit ran last, "" for unknown (reconcile.Reconciler.Ran).
+	// Nil: nobody knows.
+	Ran            func(unit string) string
 	ContextBuilder ContextBuilder
 	Sink           EventSink
 	State          string // <state>: round dirs under agent/, exports under export/
@@ -89,7 +92,7 @@ type Builder struct {
 	clickMu   sync.Mutex                     // Land and a person's ApplyNow; taken after landMu, never held in a call of the remote's
 	asking    context.CancelFunc             // ends the call of the remote's that the loop is in, nil for none (ask)
 	hurry     bool                           // an ApplyNow came since the step began
-	dropped   map[string]string              // why a person's ApplyNow wasn't followed, by request, until the next one
+	dropped   map[string]droppedClick        // why a person's ApplyNow wasn't followed, by request, until the next one
 	rest      map[string]bool                // requests on their way to the plant whose step kept failing: ciDue counts for them too
 	errs      map[string]int                 // consecutive step errors per request
 	skip      map[string]bool                // rejections whose record keeps failing: left for a restart
@@ -188,7 +191,7 @@ func (b *Builder) init() {
 		b.ciDue = map[string]time.Time{}
 		b.pushTries = map[string]int{}
 		b.rest = map[string]bool{}
-		b.dropped = map[string]string{}
+		b.dropped = map[string]droppedClick{}
 		b.RemoteTimes = b.RemoteTimes.withDefaults()
 		b.skip = map[string]bool{}
 		b.twinOf = map[string][]contract.TwinLink{}
@@ -372,6 +375,11 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 		}
 	}
 	if b.makeWay(ctx, b.live(all)) {
+		if all, err = b.Store.List(); err != nil {
+			return false, err
+		}
+	}
+	if b.dropHeld(ctx, all) {
 		if all, err = b.Store.List(); err != nil {
 			return false, err
 		}
@@ -1333,7 +1341,7 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 		}
 	}
 	if n := r.Decision.ApplyNow; n != nil {
-		t = append(t, [2]string{"Cuttle-Sent-Before-Push", oneLine(n.By) + " (" + whyNow(n.Why) + ")"})
+		t = append(t, [2]string{"Cuttle-Sent-Before-Push", oneLine(n.By) + " (at the click: " + whyNow(n.Why) + ")"})
 	}
 	for _, ref := range r.Refs {
 		t = append(t, [2]string{"Cuttle-Ref", ref.String()})

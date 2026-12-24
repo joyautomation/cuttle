@@ -194,7 +194,7 @@ function whyWaits(d: Detail, why: string | undefined): string {
 	if (why === 'ci-none') return 'The git server\'s own checks never started.';
 	if (why === 'ci-running') return 'The git server\'s own checks take longer than they may, and still run.';
 	if (d.state === 'applying') return 'Cuttle is still pushing it to the git server.';
-	return d.remote?.phase === 'waiting' ? 'The git server\'s own checks are still running.' : 'Cuttle has no answer from the git server about it yet.';
+	return d.remote?.phase === 'waiting' ? 'The git server\'s own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.' : 'Cuttle has no answer from the git server about it yet.';
 }
 
 /** What a person reads before they put an approved revert on the plant ahead of its push. key names what was offered: another
@@ -204,14 +204,16 @@ export function applyNowOf(d: Detail): { key: string; lines: string[]; dropped?:
 	if (!o) return undefined;
 	const dropped = o.dropped && `Not applied: ${sentence(o.dropped)} Look at it again.`;
 	if (o.blocked) return { key: '', lines: [], dropped, blocked: `This can't go onto the plant before the git server has it: ${sentence(o.blocked)}` };
-	const others = o.along.filter((x) => x !== d.revert_of), n = d.decision?.overrode?.failed.length ?? 0;
+	const starts = (o.starts ?? []).map(clean), ids = starts.length ? o.named ?? [] : o.along;
+	const others = ids.filter((x) => x !== d.revert_of), one = others.length === 1, n = d.decision?.overrode?.failed.length ?? 0;
 	return {
 		key: JSON.stringify(o), dropped,
 		lines: [
 			whyWaits(d, o.why),
 			...(n ? [`${n === 1 ? '1 check' : `${n} checks`} failed on this revert, and the screens were not looked at.`] : []),
-			...(others.length ? [`${some(others)} ${others.length === 1 ? 'goes' : 'go'} along: not every unit runs ${others.length === 1 ? 'it' : 'them'} now, and all of ${others.length === 1 ? 'its' : 'their'} units get ${others.length === 1 ? 'it' : 'them'} with this revert.`] : []),
-			...(o.along.length > others.length ? [`${clean(d.revert_of ?? '')}, which this undoes, doesn't run on every unit now. It doesn't come back.`] : []),
+			...(starts.length ? [`${starts.join(', ')} ${starts.length === 1 ? 'doesn\'t run. It starts' : 'don\'t run. They start'} with this revert and with everything on main.`] : []),
+			...(others.length ? [`${others.length > SOME ? `${others.length} other changes go along. The newest ${SOME} are ${some(others, false)}.` : `${some(others)} ${one ? 'goes' : 'go'} along.`} Not every unit runs ${one ? 'it' : 'them'} now, and all of ${one ? 'its' : 'their'} units get ${one ? 'it' : 'them'} with this revert.`] : []),
+			...(ids.length > others.length ? [`${clean(d.revert_of ?? '')}, which this undoes, doesn't run on every unit now. It doesn't come back.`] : []),
 			'Until the git server has this revert, Cuttle changes nothing else on the plant.',
 		],
 	};
@@ -227,14 +229,14 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 		return { red: true, lines: [`${by} is putting this revert on the plant before the git server has it (since ${when(a.at)}).`, ...(d.waiting ? [sentence(d.waiting.text)] : [])] };
 	}
 	if (!a.applied_at) return undefined;
-	if (d.state !== 'applying') return { red: false, lines: [`${by} put this on the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.`] };
+	if (d.state !== 'applying') return { red: false, lines: [`${by} ${d.apply?.ok ? 'put this on' : 'sent this to'} the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.${d.apply?.ok ? '' : ' It did not go onto every unit: the result below says which.'}`] };
 	if (a.again) {
 		return { red: true, lines: [`${clean(a.again.by)} is putting this revert on the plant once more (since ${when(a.again.at)}).`,
 			...(d.waiting ? [sentence(d.waiting.text)] : []), ...(g?.main_pushed ? [] : ['Cuttle changes nothing else on the plant until the git server has it.'])] };
 	}
 	if (g?.main_pushed) return undefined;
 	const next = g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
-		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^on the plant, push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
+		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
 		: g?.trouble ? 'Cuttle can\'t reach the git server and keeps trying. If it is gone for good, start Cuttle with another one, or with none.' : 'Its push comes next.';
 	return { red: true, lines: [
 		d.apply?.ok ? `The plant runs this revert, and the git server isn't known to have it. ${by} put it there on ${when(a.applied_at)}.`
@@ -273,7 +275,8 @@ const FIRST: Record<string, string> = {
 	diverged: 'First its main has to be put back to a commit that Cuttle made. Then the',
 	refused: 'First Cuttle\'s access to it has to be put right: its token, or what that may do. Then the',
 };
-const some = (ids: string[]): string => ids.slice(0, 5).map(clean).join(', ') + (ids.length > 5 ? ` and ${ids.length - 5} more` : '');
+const SOME = 5;
+const some = (ids: string[], more = true): string => ids.slice(0, SOME).map(clean).join(', ') + (more && ids.length > SOME ? ` and ${ids.length - SOME} more` : '');
 
 /** What Cuttle's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
 export function startLines(id: string, i: InstanceEvent | undefined): string[] {

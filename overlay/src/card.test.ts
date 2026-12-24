@@ -369,14 +369,14 @@ describe('a revert that goes onto the plant before its push', () => {
 		o.why = 'ci-red'; expect(lines(d)[0]).toBe("The git server's own checks failed on it.");
 		o.why = 'ci-none'; expect(lines(d)[0]).toBe("The git server's own checks never started.");
 		o.why = 'ci-running'; expect(lines(d)[0]).toBe("The git server's own checks take longer than they may, and still run.");
-		o.why = undefined; expect(lines(d)[0]).toBe("The git server's own checks are still running.");
+		o.why = undefined; expect(lines(d)[0]).toBe("The git server's own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.");
 		d.remote!.phase = 'staged'; expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
 		d.state = 'applying'; expect(lines(d)[0]).toBe('Cuttle is still pushing it to the git server.');
 	});
 	it('tells the change that is undone from what goes along, and counts failed checks', () => {
 		const d = fx('detail_remote_down');
 		expect(lines(d)).toHaveLength(4);
-		d.apply_now!.along = Array.from({ length: 9 }, (_, i) => `r-${i}`); expect(lines(d)[1]).toMatch(/^r-0, r-1, r-2, r-3, r-4 and 4 more go along/);
+		d.apply_now!.along = Array.from({ length: 9 }, (_, i) => `r-${i}`); expect(lines(d)[1]).toBe('9 other changes go along. The newest 5 are r-0, r-1, r-2, r-3, r-4. Not every unit runs them now, and all of their units get them with this revert.');
 		d.apply_now!.along = [d.revert_of!]; expect(lines(d).join(' ')).not.toMatch(/along/);
 		d.apply_now!.along = []; expect(lines(d)).toHaveLength(2);
 		d.decision!.overrode = { hash: 'h', failed: [{ unit: 'a', step: 'test', errors: 1 }] };
@@ -389,6 +389,17 @@ describe('a revert that goes onto the plant before its push', () => {
 		expect(gitFixOf(d)).toEqual({ say: expect.stringMatching(/put it back.*on a branch of its own:$/), commands: 'git fetch origin x\ngit push origin y' });
 		d.remote!.trouble = 'refused'; expect(gitFixOf(d)!.say).toMatch(/^If main is protected.*Merging the branch there doesn't do it/);
 	});
+	it('names a unit that is down, and not everything on main', () => {
+		const d = fx('detail_remote_down'), o = d.apply_now!;
+		o.along = Array.from({ length: 9 }, (_, i) => `r-${i}`); o.starts = ['lift'];
+		expect(lines(d).slice(1, -1)).toEqual(["lift doesn't run. It starts with this revert and with everything on main."]);
+		o.starts = ['lift', 'tank']; o.named = ['r-3', d.revert_of!];
+		expect(lines(d).slice(1, -1)).toEqual(["lift, tank don't run. They start with this revert and with everything on main.",
+			'r-3 goes along. Not every unit runs it now, and all of its units get it with this revert.', expect.stringMatching(/which this undoes/)]);
+	});
+	it('reads both lists as the server sends them', () => {
+		expect(lines(fx('detail_apply_starts')).slice(1, -1)).toEqual(["pump-station doesn't run. It starts with this revert and with everything on main.", expect.stringMatching(/^r-20261212-0003 goes along\. /)]);
+	});
 	it('offers nothing on another request, and only words on a blocked one', () => {
 		expect(applyNowOf(fx('detail_remote'))).toBeUndefined();
 		expect(applyNowOf(fx('detail_apply_blocked'))).toMatchObject({ lines: [], blocked: "This can't go onto the plant before the git server has it: r-20261212-0003 is merged and still on its way." });
@@ -399,9 +410,12 @@ describe('a revert that goes onto the plant before its push', () => {
 		expect(remoteText(d)).toBeUndefined();
 		d.apply!.ok = false; expect(aheadLines(d)!.lines[0]).toMatch(/^This revert did not go onto every unit/);
 		d.remote!.trouble = 'refused'; expect(aheadLines(d)!.lines[2]).toEqual(expect.stringMatching(/^The git server refuses the push: dial tcp: i\/o timeout\. Cuttle keeps trying: put its token right/));
+		d.remote!.detail = 'not on every unit, push pending: no'; expect(aheadLines(d)!.lines[2]).toMatch(/^The git server refuses the push: no\. /);
 		d.remote!.trouble = 'diverged'; expect(aheadLines(d)!.lines[2]).toMatch(/by hand/);
 		d.remote!.trouble = undefined; expect(aheadLines(d)!.lines[2]).toBe('Its push comes next.');
-		d.state = 'applied'; d.remote!.main_pushed = true; expect(aheadLines(d)).toMatchObject({ red: false, lines: [expect.stringMatching(/before its push to the git server was through\.$/)] });
+		d.state = 'apply-failed'; d.remote!.main_pushed = true;
+		expect(aheadLines(d)!.lines[0]).toMatch(/^\w+ sent this to the plant on .*, before its push to the git server was through\. It did not go onto every unit: the result below says which\.$/);
+		d.state = 'applied'; d.apply!.ok = true; expect(aheadLines(d)).toMatchObject({ red: false, lines: [expect.stringMatching(/before its push to the git server was through\.$/)] });
 		d.remote!.main_pushed = false; expect(aheadLines(d)!.lines[0]).toMatch(/and the git server isn't known to have it\.$/); d.remote!.main_pushed = true;
 		delete a.applied_at; expect(aheadLines(d)).toBeUndefined();
 		d.state = 'applying'; expect(aheadLines(d)).toBeUndefined();

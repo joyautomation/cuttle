@@ -310,6 +310,13 @@ func TestNothingLandsBeforeOnceMoreIsDone(t *testing.T) {
 		if w := e.b.resting(e.get(e.rv)); w == nil || w.Why != api.WaitLocal {
 			t.Errorf("%+v: the card doesn't say why: %+v", c, w)
 		}
+		// Nor does the record of a rejection, which is a commit on main as well.
+		_, err := e.st.Transition(e.x, store.Rejected, func(x *store.Request) error {
+			x.Decision = &store.Decision{Kind: store.Reject, By: "ana", At: e.b.now(), Round: 1, Reason: "no"}
+			return nil
+		})
+		e.ok(err)
+		e.quiet(fmt.Sprintf("%+v: it rests, and no record gets past it", c))
 		ns.on = false
 		e.ck.add(e.b.ciDue[e.rv].Sub(e.ck.now()))
 		e.one()

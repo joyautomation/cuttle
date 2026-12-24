@@ -2,7 +2,11 @@
 
 With `cuttle serve --remote`, an approved change is pushed to your git server first and goes onto the plant after it. A
 revert doesn't have to wait for that: while its push isn't through, its card on the front page offers **Apply now, push
-later**. The second step says why it waits and which other changes go along.
+later**. The second step says why it waits and which other changes go along. One revert goes at a time: until the git
+server has it, no other is offered.
+
+The commit on `main` names who did it and why the revert was waiting **when they clicked**
+(`Cuttle-Sent-Before-Push: ana (at the click: remote down)`). The git server can be back by the time the commit is made.
 
 A unit that can't run the revert is put back to what it ran. The card then offers **Try again**, which puts the same
 revert on the plant once more, until the push is through.
@@ -14,5 +18,5 @@ Until the push is through:
 - **Don't go back to an older version of Cuttle.** That one starts the plant on the git server's commit, which still
   has the change that you took out.
 - **Don't move `main` of the system repository back.** `cuttle serve` doesn't start when `main` lacks such a revert. Put
-  `main` on a commit that has it again: its card has the id, and so does `merge` in its file under `requests` in the
-  state folder.
+  `main` on a commit that has it again. The error names the revert and its commit; so does `merge` in the revert's file
+  under `requests` in the state folder.

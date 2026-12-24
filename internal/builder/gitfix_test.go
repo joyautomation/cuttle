@@ -124,6 +124,9 @@ func TestARefusedPushGoesUpAsABranch(t *testing.T) {
 				!strings.Contains(r.Remote.Detail, says) || strings.HasPrefix(r.Remote.Detail, "on the plant") != first || r.Remote.Trouble != store.TroubleRefused || r.Ahead() != first {
 				t.Errorf("first %v, %s: %+v, branches %v", first, says, r.Remote, e.fr.branches)
 			}
+			if !ci.Seen && !strings.HasSuffix(r.Remote.Detail, "protected branch") {
+				t.Errorf("first %v: it says that checks run, and none began: %s", first, r.Remote.Detail)
+			}
 			phase, detail := r.Remote.Phase, "protected branch"
 			e.fr.pushErr = errDown
 			e.ck.add(6 * time.Minute)

@@ -802,6 +802,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		where := "merged"
 		if ahead {
 			where = "on the plant"
+			if !allRunIt(r.Apply) {
+				where = "not on every unit"
+			}
 			if r.Remote.Trouble != trouble {
 				b.say(r, "Its push to the git server didn't go through ("+whyNow(trouble)+")")
 			}
