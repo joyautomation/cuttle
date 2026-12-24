@@ -301,6 +301,7 @@ test('an Approve that gets no answer is given up and never sent, and the card re
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await page.clock.runFor(2_000);
 	await expect(page.getByRole('alert')).toContainText('No answer from Cuttle: this may or may not have reached it.');
+	await expect(page.getByRole('alert')).toContainText('not read again yet');
 	// On the screen wherever the card is read from, and what is under it can be scrolled clear.
 	const said = page.getByRole('alert');
 	await expect(said).toBeInViewport();
@@ -318,10 +319,97 @@ test('an Approve that gets no answer is given up and never sent, and the card re
 	expect(fake.state.decisions).toEqual([]);
 	await expect(page.getByPlaceholder('Comment: another round')).toHaveValue('half a sentence');
 	await expect(page.getByRole('alert')).toContainText('No answer from Cuttle');
+	await expect(page.getByRole('alert')).not.toContainText('not read again yet');
+	// A tap on the line reaches nothing under it: Approve is brought under its middle first.
+	const at = (await page.getByRole('alert').boundingBox())!, under = (await approve.boundingBox())!;
+	await page.evaluate((by) => window.scrollBy(0, by), under.y + under.height / 2 - (at.y + at.height / 2));
+	const [b, line] = [(await approve.boundingBox())!, (await page.getByRole('alert').boundingBox())!];
+	const tap = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+	expect(tap.y > line.y && tap.y < line.y + line.height && tap.x > line.x && tap.x < line.x + line.width).toBe(true);
+	await page.mouse.click(tap.x, tap.y);
+	await page.waitForTimeout(500);
+	expect(fake.state.decisions).toEqual([]);
 	// The person's own second try goes, and takes the old line with it.
 	await approve.click();
 	await expect.poll(() => fake.state.decisions.length).toBe(1);
 	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('no answer to an action on a card that was left is said in the list and on the card, until dismissed, on a phone', async ({ page }) => {
+	await page.clock.install();
+	await page.setViewportSize({ width: 390, height: 844 });
+	const card = '#/requests/r-20261209-0007';
+	await page.goto(fake.front + '/_cuttle/' + card);
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	await useUp(page);
+	await approve.click();
+	await page.evaluate(() => (location.hash = '#/'));
+	const note = page.getByRole('navigation').getByText('no answer to your last action');
+	await expect(note).toHaveCount(0);
+	await page.clock.runFor(16_000);
+	await expect(note).toHaveCount(1);
+	await free(page);
+	await page.evaluate((c) => (location.hash = c), card);
+	await expect(page.getByRole('alert')).toContainText('may or may not have reached it');
+	const dismiss = page.getByRole('button', { name: 'Dismiss' });
+	const size = (await dismiss.boundingBox())!;
+	expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44);
+	await dismiss.click();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.evaluate(() => (location.hash = '#/'));
+	await expect(note).toHaveCount(0);
+	expect(fake.state.decisions).toEqual([]);
+});
+
+test('back on a card before its waiting call is given up, the line comes and the card reads the request again', async ({ page }) => {
+	await page.clock.install();
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	await page.route('**/approve', () => {}); // never answered
+	await approve.click();
+	await page.evaluate(() => (location.hash = '#/'));
+	await page.evaluate(() => (location.hash = '#/requests/r-20261209-0007'));
+	await expect(approve).toBeEnabled();
+	await page.route(one, () => {});
+	await page.clock.runFor(16_000);
+	await expect(page.getByRole('alert')).toContainText('not read again yet');
+	await expect(approve).toBeDisabled();
+});
+
+test('an action answered after its card was left leaves no note', async ({ page }) => {
+	await page.clock.install();
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	let answer = () => {};
+	const answered = new Promise<void>((r) => (answer = r));
+	await page.route('**/approve', async (route) => { await answered; await route.continue(); });
+	await approve.click();
+	await page.evaluate(() => (location.hash = '#/'));
+	answer();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	await page.clock.runFor(20_000);
+	await expect(page.getByRole('navigation')).toContainText('Pump trip draft');
+	await expect(page.getByText('no answer to your last action')).toHaveCount(0);
+});
+
+test('a list read that is refused after no answer frees the new-request form', async ({ page }) => {
+	await page.clock.install();
+	await page.goto(fake.unit + '/');
+	await page.getByRole('button', { name: 'Request', exact: false }).last().click();
+	await page.getByRole('textbox', { name: 'Request text' }).fill('make it faster');
+	await page.route('**/_cuttle/api/requests', (route) => {
+		if (route.request().method() === 'POST') return; // never answered
+		if (route.request().method() !== 'GET') return route.continue();
+		return route.fulfill({ status: 401, contentType: 'application/json', headers: { 'access-control-allow-origin': fake.unit, 'access-control-allow-credentials': 'true' }, body: '{"error":{"code":"unauthenticated","message":"no session"}}' });
+	});
+	const send = page.locator('form.composer button[type="submit"]');
+	await send.click();
+	await page.clock.runFor(16_000);
+	await expect(send).toBeEnabled();
+	await expect(page.getByRole('alert').filter({ hasText: 'signed out' })).toBeVisible();
 });
 
 test('a revert that gets no answer says where a filed one is', async ({ page }) => {
@@ -342,6 +430,7 @@ test('a revert that gets no answer says where a filed one is', async ({ page }) 
 
 test('a new request that gets no answer keeps its text, and Send comes back only with the list', async ({ page }) => {
 	await page.clock.install();
+	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(fake.unit + '/');
 	await page.getByRole('button', { name: 'Request', exact: false }).last().click();
 	const text = page.getByRole('textbox', { name: 'Request text' });
@@ -365,6 +454,13 @@ test('a new request that gets no answer keeps its text, and Send comes back only
 	await free(page);
 	await expect(send).toBeEnabled();
 	await expect(send).toHaveText('Send request');
+	// The form covers the list, so it shows the newest of it itself, above Send.
+	const newest = page.locator('form.composer .newest');
+	await expect(newest.locator('li')).toHaveCount(3);
+	await expect(newest).toContainText('Pump trip draft');
+	await expect(newest).toBeInViewport();
+	await expect(send).toBeInViewport();
+	expect((await newest.boundingBox())!.y).toBeLessThan((await send.boundingBox())!.y);
 	await page.waitForTimeout(1000);
 	expect(fake.state.created).toEqual([]);
 	await expect(text).toHaveValue('make it faster');

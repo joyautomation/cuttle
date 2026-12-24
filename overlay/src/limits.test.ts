@@ -72,9 +72,14 @@ describe('a call that changes something is given up, once', () => {
 
 describe('login', () => {
 	it('is given up too', async () => {
-		const made = vi.spyOn(AbortSignal, 'timeout');
-		await login('t', (async () => new Response(null, { status: 204 })) as typeof fetch);
+		const limit = new AbortController();
+		const made = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+		// Answers only when it is given up.
+		const waits = ((_: string, init: RequestInit) => new Promise<Response>((_, no) => init.signal?.addEventListener('abort', () => no(new DOMException('', 'TimeoutError'))))) as typeof fetch;
+		const got = login('t', waits);
 		expect(made).toHaveBeenCalledWith(ACT_LIMIT);
+		limit.abort();
+		expect(await got).toEqual({ ok: false, message: 'Cannot reach Cuttle' });
 		made.mockRestore();
 	});
 });

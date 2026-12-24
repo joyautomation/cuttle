@@ -4,8 +4,8 @@
 	import { onDestroy } from 'svelte';
 	import { ApiError, FRONT, isUnauth, loginUrl, NoAnswer, type Client } from './api';
 	import { viewInfo, whereFor } from './point';
-	import { refused, RETRY } from './panel';
-	import type { Where } from './types';
+	import { refused, RETRY, stateLabel } from './panel';
+	import type { Summary, Where } from './types';
 
 	let { client, onsent, onclose }: { client: Client; onsent: (id: string) => void; onclose: () => void } = $props();
 
@@ -17,6 +17,7 @@
 	let busy = $state(false);
 	let reading = $state(false); // no answer: the list is read, nothing is sent
 	let needSignIn = $state(false);
+	let newest = $state<Summary[]>(); // after no answer: the list's top, as this form covers the list
 
 	function pick(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
@@ -41,7 +42,8 @@
 	onDestroy(() => { gone = true; clearTimeout(again); });
 	// After no answer, Send is offered again only once the list has answered: a request that did arrive is in it.
 	async function readList(): Promise<void> {
-		try { await client.list(); } catch (e) {
+		try { newest = (await client.list()).requests.slice(0, 3); } catch (e) {
+			if (isUnauth(e)) needSignIn = true;
 			if (!refused(e) && !gone) { await new Promise((r) => (again = setTimeout(r, RETRY))); return readList(); }
 		}
 	}
@@ -49,14 +51,14 @@
 	async function send() {
 		if (!text.trim() || busy) return;
 		busy = true;
-		errors = []; needSignIn = false;
+		errors = []; needSignIn = false; newest = undefined;
 		try {
 			const { id } = await client.create({ text, where, files });
 			onsent(id);
 		} catch (e) {
 			if (isUnauth(e)) needSignIn = true;
 			else if (e instanceof NoAnswer) {
-				errors = ['No answer from Cuttle: the request may or may not have been sent. Look in Requests before you send it again.'];
+				errors = ['No answer from Cuttle: the request may or may not have been sent. Check that it is not among the newest requests before you send it again.'];
 				reading = true;
 				await readList();
 				reading = false;
@@ -89,17 +91,23 @@
 	</div>
 	{#if needSignIn}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>, then send again.</p>{/if}
 	{#each errors as er}<p class="err" role="alert">{er}</p>{/each}
+	{#if newest}
+		<div class="newest" role="status"><b>Newest requests</b>
+			<ul>{#each newest as r (r.id)}<li>{r.title} · <span>{stateLabel(r.state)}</span></li>{:else}<li>None yet</li>{/each}</ul>
+		</div>
+	{/if}
 	<footer><button type="submit" disabled={busy || !text.trim()}>{reading ? 'Reading the list…' : busy ? 'Sending…' : 'Send request'}</button></footer>
 </form>
 
 <style>
-	.composer { position: fixed; right: 16px; bottom: 76px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box;
+	.composer { position: fixed; right: 16px; bottom: 76px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; max-height: calc(100vh - 92px); overflow: auto;
 		background: #1d1d1b; color: #e8e6e0; border: 1px solid #444; border-radius: 8px; padding: 12px; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; z-index: 2147483647; }
 	header, .row, footer { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 10px; font: inherit; }
 	.where { font-size: 12px; opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.err { color: #ff8a80; margin: 4px 0; font-size: 13px; } .err a { color: #9ecbff; }
 	.x { background: none; border: 0; color: inherit; min-width: 44px; min-height: 44px; display: grid; place-items: center; margin: -8px -8px -8px 0; }
+	.newest { font-size: 13px; overflow-wrap: anywhere; } .newest ul { margin: 4px 0; padding-left: 18px; }
 	.file input { display: none; }
 	.file, button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; font: inherit; }
 	button[disabled] { opacity: 0.5; cursor: default; }
