@@ -37,7 +37,7 @@
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -61,7 +61,7 @@
 			</div>
 		{/if}
 		{#each rows as r (r.id)}
-			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small></a>
+			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>
 		{:else}<p>No requests yet</p>{/each}
 	</nav>
 	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>

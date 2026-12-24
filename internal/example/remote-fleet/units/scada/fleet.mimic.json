@@ -6,8 +6,9 @@
 			"id": "WELL1_TANK",
 			"component": "Tank",
 			"x": 40,
-			"y": 40,
+			"y": 20,
 			"width": 140,
+			"ports": [{ "name": "right", "part": "vessel", "x": 1, "y": 0.875 }],
 			"label": "WELL-1",
 			"bind": { "levelPct": "Well1_WellLevel" }
 		},
@@ -15,7 +16,7 @@
 			"id": "WELL1_PUMP1",
 			"component": "Pump",
 			"x": 70,
-			"y": 230,
+			"y": 200,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well1_Pump1.Run", "speedPct": "Well1_Pump1.SpeedHz" }
@@ -24,8 +25,9 @@
 			"id": "WELL2_TANK",
 			"component": "Tank",
 			"x": 40,
-			"y": 340,
+			"y": 300,
 			"width": 140,
+			"ports": [{ "name": "right", "part": "vessel", "x": 1, "y": 0.875 }],
 			"label": "WELL-2",
 			"bind": { "levelPct": "Well2_WellLevel" }
 		},
@@ -33,7 +35,7 @@
 			"id": "WELL2_PUMP1",
 			"component": "Pump",
 			"x": 70,
-			"y": 470,
+			"y": 485,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well2_Pump1.Run", "speedPct": "Well2_Pump1.SpeedHz" }
@@ -44,6 +46,10 @@
 			"x": 400,
 			"y": 220,
 			"width": 170,
+			"ports": [
+				{ "name": "left", "part": "vessel", "x": 0, "y": 0.5 },
+				{ "name": "right", "part": "vessel", "x": 1, "y": 0.875 }
+			],
 			"label": "DIST TANK",
 			"bind": { "levelPct": "TankLevelPct" }
 		},
@@ -69,8 +75,8 @@
 			"id": "BOOSTER1_GAUGE",
 			"component": "Gauge",
 			"x": 820,
-			"y": 30,
-			"width": 170,
+			"y": 130,
+			"width": 130,
 			"label": "DISCH PSI",
 			"props": { "min": 0, "max": 100, "unit": "psi", "decimals": 1 },
 			"bind": { "value": "Booster1_DischargePress" }
@@ -80,7 +86,7 @@
 			"component": "Sparkline",
 			"x": 820,
 			"y": 340,
-			"width": 170,
+			"width": 130,
 			"props": { "values": [], "height": 44, "yMin": 0, "yMax": 20 }
 		}
 	],
@@ -126,7 +132,7 @@
 		},
 		{
 			"id": "booster1pump2-out",
-			"points": [[930, 60]],
+			"points": [[725, 280], [800, 280], [800, 60], [930, 60]],
 			"routing": "orthogonal",
 			"from": { "equip": "BOOSTER1_PUMP2", "port": "out" },
 			"bind": { "flowing": "Booster1__Online" }
@@ -135,9 +141,9 @@
 	"labels": [
 		{ "text": "SITES ONLINE ", "x": 400, "y": 40, "bind": "SitesOnline", "decimals": 0 },
 		{ "text": "SYSTEM DEMAND ", "x": 400, "y": 65, "bind": "SystemDemandLps", "unit": "L/s", "decimals": 1 },
-		{ "text": "WELL-1 ", "x": 200, "y": 60, "bind": "Well1__Online" },
-		{ "text": "WELL-2 ", "x": 200, "y": 360, "bind": "Well2__Online" },
-		{ "text": "BOOSTER-1 ", "x": 680, "y": 60, "bind": "Booster1__Online" },
-		{ "text": "TO SYSTEM", "x": 900, "y": 45 }
+		{ "text": "WELL-1 ", "x": 210, "y": 50, "bind": "Well1__Online" },
+		{ "text": "WELL-2 ", "x": 210, "y": 330, "bind": "Well2__Online" },
+		{ "text": "BOOSTER-1 ", "x": 610, "y": 60, "bind": "Booster1__Online" },
+		{ "text": "TO SYSTEM", "x": 860, "y": 35 }
 	]
 }

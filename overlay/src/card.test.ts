@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, undoneText, unitOutcome, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -314,6 +314,11 @@ describe('undoneText', () => {
 	it('tells a unit that was not stopped from one that was rolled back', () => {
 		expect(unitOutcome(failed)).toBe('failed, rolled back to the previous commit');
 		expect(unitOutcome({ ...failed, untouched: true } as UnitApply)).toBe('failed, it was not stopped and runs the previous commit');
+	});
+	it('calls a unit unchanged only when the apply did nothing to it and did not fail', () => {
+		expect(unitSaid({ ...failed, action: 'none', ok: true, rolled_back: false } as UnitApply)).toBe('unchanged');
+		expect(unitSaid({ ...failed, action: 'none', rolled_back: false } as UnitApply)).toBe('none: failed');
+		expect(unitSaid({ ...failed, action: 'restart', ok: true, rolled_back: false } as UnitApply)).toBe('restart: ok');
 	});
 });
 

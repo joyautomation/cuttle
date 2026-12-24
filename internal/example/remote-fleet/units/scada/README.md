@@ -114,8 +114,8 @@ naut modbus import --map devices.yaml
 (the fixed backup) once it drops further, below `TankLowSP` — both
 guarded on the target well's own `__Online` (a dark well can't
 meaningfully be "called"). These are informational only: `overview.fbd`
-deliberately does **not** also write `Well1_Pump1_SpeedSP`/
-`Well2_Pump1_SpeedSP` — those generated NCMD tags are the fleet's
+deliberately does **not** also write a pump's `SpeedSP` (here
+`Well1_Pump1_SpeedSP`) — those NCMD tags are the fleet's
 operator write path (story beat 4), and a program racing it every scan
 would just fight the operator's own write on the very next tick. Writing
 `Well1_Pump1_SpeedSP` (an ordinary POST /api/tags, or an operator's own
@@ -158,18 +158,19 @@ member, so there's no rule to write them as.
 ## `naut check` warnings, explained
 
 ```
-naut check: 3 file(s), 0 with errors, 7 warning(s)
+naut check: 3 file(s), 0 with errors, 5 warning(s)
 ```
 
-The seven warnings are every writable tag this project does not bind:
-`Well1_Pump1_SpeedSP`, `Well2_Pump1_SpeedSP`, `Booster1_Pump1_SpeedSP`,
-`Booster1_Pump2_SpeedSP` (every pump's speed setpoint — these are the
-fleet's operator/NCMD write path, meant for `/api/tags` or an HMI, not a
-program; see "Reading the fleet" above for why `overview.fbd`
-deliberately leaves them alone) and `Well1__Rebirth`/`Well2__Rebirth`/
-`Booster1__Rebirth` (the operator's forced-resync buttons, same
-rationale). Zero *errors* is the bar that must hold; warnings on
-generated, intentionally-unbound tags like these are expected.
+The five are tags that no program binds, and that are used anyway:
+`Booster1_DischargePress`, `Well1_WellLevel` and `Well2_WellLevel` are
+shown on `fleet.mimic.json`; `CL1_Fault` raises the analyser fault alarm;
+`Well1_Pump1_SpeedSP` is the operator's write path (see "Reading the
+fleet" above). Zero *errors* is the bar that must hold.
+
+The simulated build stands in for only these and the tags the programs,
+screen and alarms need. The generated `tags/sparkplug.yaml`, used by
+`field.yaml`, declares all of the fleet's tags, including every pump's
+speed setpoint and each site's `__Rebirth`.
 
 ## Redundancy, retain, and the historian
 
