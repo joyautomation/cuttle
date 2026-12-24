@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -99,12 +100,35 @@ func TestNoCopyNoChange(t *testing.T) {
 	if ua.OK || !ua.RolledBack || !ua.Untouched || ua.Commit != "a" || !reflect.DeepEqual(h.calls, []string{"try u"}) {
 		t.Fatalf("%+v, calls %q", ua, h.calls)
 	}
-	// A sick unit is replaced all the same.
-	h, r = keepRig("bad")
-	h.tryErr, h.kept = errors.New("no room"), Kept{None: true}
-	res, _ = r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
-	if ua := res.Units[0]; !ua.OK || !ua.NoCopy || h.well != 1 {
-		t.Fatalf("%+v, well %d", ua, h.well)
+	// A sick unit is replaced all the same, also when it runs what main had: the change may be
+	// what cures it. With no room it isn't: neither version could start.
+	for _, prev := range []string{"a", "bad"} {
+		req := contract.ApplyRequest{Commit: "b", Prev: prev, Changed: restartFiles}
+		h, r = keepRig("bad")
+		h.tryErr, h.kept = errors.New("it can't be read"), Kept{None: true}
+		res, _ = r.Apply(context.Background(), req)
+		if ua := res.Units[0]; !ua.OK || !ua.NoCopy || h.well != 1 {
+			t.Fatalf("%+v, well %d", ua, h.well)
+		}
+		h, r = keepRig("bad")
+		h.tryErr = fmt.Errorf("%w: full", ErrNoRoom)
+		res, _ = r.Apply(context.Background(), req)
+		if ua := res.Units[0]; ua.OK || !ua.Untouched || ua.Commit != "bad" || !reflect.DeepEqual(h.calls, []string{"try u"}) {
+			t.Fatalf("no room: %+v, calls %q", ua, h.calls)
+		}
+	}
+}
+
+// Without a copy, a start that fails is no start: it isn't said that the unit was started.
+func TestAStartThatFailsWasNoStart(t *testing.T) {
+	for _, run := range []string{"", "a"} {
+		h, r := keepRig(run)
+		h.kept = Kept{None: true}
+		h.startErr = func(_, c string) error { return errors.New("no export") }
+		res, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: run, Changed: restartFiles})
+		if ua := res.Units[0]; ua.OK || ua.NoCopy {
+			t.Errorf("from %q: %+v", run, ua)
+		}
 	}
 }
 

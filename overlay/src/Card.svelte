@@ -314,7 +314,7 @@
 						<div class="notice" role="note" aria-label="Saved values of {clean(u.unit)}">
 							<p>{undone.head}</p>
 							{#if undone.lines.length}<ul>{#each undone.lines as l}<li>{l}</li>{/each}</ul>{/if}
-							{#if undone.rest}<details><summary>Other values that changed</summary><p>{undone.rest}</p></details>{/if}
+							{#if undone.rest}<details><summary><Icon name="chevron-right" size={18} />Other values that changed</summary><p>{undone.rest}</p></details>{/if}
 						</div>
 					{/if}
 					{#if u.no_copy}<p class="notice">{NO_COPY}</p>{/if}

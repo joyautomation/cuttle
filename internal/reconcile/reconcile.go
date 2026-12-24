@@ -23,6 +23,10 @@ import (
 // it does after a swap that failed, but doesn't call it a failure.
 var ErrNotActivatable = errors.New("commit not activatable")
 
+// ErrNoRoom is in what Keeper.TryKeep returns when nothing more can be written: a unit that is
+// stopped then can't come back either.
+var ErrNoRoom = errors.New("no room on the disk")
+
 // Host is what the reconciler drives: the real implementation supervises
 // naut run children, a fake stands in for tests.
 type Host interface {
@@ -261,7 +265,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		back := req.Back[unit]
 		// With something to go back to, no copy means that: it needs none.
 		k, err := r.start(ctx, unit, req.Commit, back != "")
-		ua.NoCopy = k.None
+		ua.NoCopy = k.None && err == nil
 		if err != nil {
 			if back != "" {
 				return r.rollback(ctx, ua, back, err, &k)
@@ -284,16 +288,16 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		err := r.Host.Health(ctx, unit)
 		if err != nil {
 			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s, and is unhealthy; restarting: %v", unit, short(cur), short(req.Prev), err)
-			return r.restart(ctx, ua, unit, req.Commit, cur, true)
+			return r.restart(ctx, ua, unit, req.Commit, cur)
 		}
 		if all, err = r.changes(ctx, cur, req.Commit); err != nil {
 			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s; restarting: %v", unit, short(cur), short(req.Prev), err)
-			return r.restart(ctx, ua, unit, req.Commit, cur, false)
+			return r.restart(ctx, ua, unit, req.Commit, cur)
 		}
 	}
 	changed := all[unit]
 	if !rootSafe(all[""]) {
-		return r.restart(ctx, ua, unit, req.Commit, cur, false)
+		return r.restart(ctx, ua, unit, req.Commit, cur)
 	}
 	if !touchesRuntime(changed) {
 		// Nothing the running controller reads changed: it keeps running, and
@@ -317,7 +321,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			log.Printf("cuttle: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
 		}
 	}
-	return r.restart(ctx, ua, unit, req.Commit, cur, false)
+	return r.restart(ctx, ua, unit, req.Commit, cur)
 }
 
 func (r *Reconciler) changes(ctx context.Context, from, to string) (map[string][]string, error) {
@@ -335,12 +339,12 @@ func (r *Reconciler) start(ctx context.Context, unit, commit string, need bool) 
 	return Kept{}, r.Host.Start(ctx, unit, commit)
 }
 
-// restart replaces the running version cur. sick: cur isn't healthy, so the change isn't
-// refused for want of a copy.
-func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, commit, cur string, sick bool) contract.UnitApply {
+// restart replaces the running version cur. Without a copy of what it saved it isn't stopped,
+// unless it is sick: the change may be what cures it. With no room it never is.
+func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, commit, cur string) contract.UnitApply {
 	ua.Action = contract.ActionRestart
 	if kp, ok := r.Host.(Keeper); ok {
-		if err := kp.TryKeep(unit); err != nil && !sick {
+		if err := kp.TryKeep(unit); err != nil && (errors.Is(err, ErrNoRoom) || r.Host.Health(ctx, unit) == nil) {
 			// Before the stop: afterwards the old version may not come back either.
 			ua.OK, ua.Error = false, "not applied, and the unit was not stopped: "+err.Error()
 			ua.RolledBack, ua.Untouched, ua.Commit = true, true, cur
@@ -352,7 +356,7 @@ func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, c
 		return ua
 	}
 	k, err := r.start(ctx, unit, commit, false)
-	ua.NoCopy = k.None
+	ua.NoCopy = k.None && err == nil
 	if err != nil {
 		return r.rollback(ctx, ua, cur, err, &k)
 	}

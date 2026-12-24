@@ -292,9 +292,12 @@ const UNDONE: Record<string, [back: string, left: string]> = {
 	'phone-removed': ['Phones that were removed get alarm messages again', 'Phones that were removed'],
 	'phone-added': ['Phones added since get no alarm messages any more', 'Phones added since'],
 	typed: ['Values that a person entered since are gone', 'Values that a person entered since'],
-	io: ['I/O settings made on the running unit since are gone', 'I/O settings were changed on the running unit'],
-	program: ['Program edits made on the running unit since are gone', 'Programs edited on the running unit'],
+	'io-back': ['I/O settings made on the running unit before are active again', 'I/O settings made on the running unit before are gone'],
+	io: ['I/O settings made on the running unit since are gone', 'I/O settings were made on the running unit since'],
+	'program-back': ['Program edits made on the running unit before are active again', 'Program edits made on the running unit before are gone'],
+	program: ['Program edits made on the running unit since are gone', 'Programs edited on the running unit since'],
 	either: ['Changed since by a person or by the program, now as before', 'Changed since by a person or by the program'],
+	other: ['Other saved state changed too', 'Other saved state differs too'],
 	unknown: ['What this undid can\'t be listed: the saved values can\'t be read', 'What differs can\'t be listed: the saved values can\'t be read'],
 };
 /** What a roll-back did to what the unit had saved: a line for each thing people have to know, and the rest to fold away. */

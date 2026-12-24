@@ -80,11 +80,14 @@ const (
 	UndoneAcked             = "acked"         // an alarm, acknowledged since
 	UndonePhoneRemoved      = "phone-removed" // counted only: its row names a person
 	UndonePhoneAdded        = "phone-added"
-	UndoneTyped             = "typed"   // a setpoint that a person wrote since
-	UndoneIO                = "io"      // the I/O configuration set on the running unit
-	UndoneProgram           = "program" // a task's program edited on the running unit
-	UndoneEither            = "either"  // changed by a person or by the program: nothing says which
+	UndoneTyped             = "typed"        // a setpoint that a person wrote since
+	UndoneIOBack            = "io-back"      // the I/O configuration set on the running unit, in the copy
+	UndoneIO                = "io"           // the same, set since
+	UndoneProgramBack       = "program-back" // a task's program edited on the running unit, in the copy
+	UndoneProgram           = "program"      // the same, edited since
+	UndoneEither            = "either"       // changed by a person or by the program: nothing says which
 	UndoneRest              = "rest"
+	UndoneOther             = "other"   // something else, alone: no other line says that anything differs
 	UndoneUnknown           = "unknown" // the two can't be compared
 )
 

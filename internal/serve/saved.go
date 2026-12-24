@@ -13,7 +13,8 @@ package serve
 //
 // The newest one also says whose file retain/<unit>.json is now: the commit that was to run.
 // Name and copy are there in one rename, so nothing can come between the two. An empty file
-// says that there was no saved state, or, of kind "nocopy", that no copy could be made.
+// says that there was no saved state, or, of kind "nocopy", that no copy could be made, or, of
+// kind "notrun", that the version that was to run didn't start.
 
 import (
 	"context"
@@ -27,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -47,6 +49,7 @@ const (
 	kindStart  = "start"  // from before a start; counted
 	kindFailed = "failed" // what a version that failed left; the newest one stays
 	kindNoCopy = "nocopy" // only says who writes the file from here on
+	kindNotRun = "notrun" // the same: the version named before it never ran
 )
 
 const (
@@ -262,8 +265,12 @@ func (h *NautHost) TryKeep(unit string) error {
 	if err == nil {
 		err = writeSynced(filepath.Join(h.beforeDir(unit), trialFile), b)
 	}
-	if err != nil {
-		return fmt.Errorf("its saved values could not be copied: %w", err)
+	switch {
+	case err == nil:
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.EROFS):
+		return h.plain(fmt.Errorf("%w for a copy of its saved values (%w). Make room there. A restart of Cuttle then tries this again, and the next change brings it along", reconcile.ErrNoRoom, err))
+	default:
+		return h.plain(fmt.Errorf("its saved values could not be copied: %w", err))
 	}
 	h.setTrial(unit, true)
 	return nil
@@ -306,6 +313,47 @@ func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.K
 		return reconcile.Kept{None: true}, nil
 	}
 	return reconcile.Kept{Copy: name}, nil
+}
+
+// neverRan takes the mark back that keepBefore made for a version whose start then failed: the
+// file is still that of the version before. It returns what is left of k.
+func (h *NautHost) neverRan(unit, commit string, k reconcile.Kept) reconcile.Kept {
+	if k.Copy == "" && !k.None {
+		return k
+	}
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	cs := h.copies(unit)
+	if len(cs) == 0 || cs[len(cs)-1].to != label(commit) {
+		return k
+	}
+	last := cs[len(cs)-1]
+	name := fmt.Sprintf("%06d.%s.%s.%s.json", last.n+1, last.to, last.from, kindNotRun)
+	if err := writeSynced(filepath.Join(h.beforeDir(unit), name), nil); err != nil {
+		log.Printf("cuttle: WARNING: %s: %v", unit, err)
+		return k
+	}
+	return reconcile.Kept{}
+}
+
+// plainErr is an error without the path of the state folder in its text.
+type plainErr struct {
+	text string
+	err  error
+}
+
+func (e plainErr) Error() string { return e.text }
+func (e plainErr) Unwrap() error { return e.err }
+
+// plain is err as an apply result may say it, which reaches main and the git server: it names
+// files as they are called in the state folder, not where that is.
+func (h *NautHost) plain(err error) error {
+	if err == nil || h.StateDir == "" || !strings.Contains(err.Error(), h.StateDir) {
+		return err
+	}
+	s := strings.ReplaceAll(err.Error(), strings.TrimSuffix(h.StateDir, "/")+"/", "")
+	return plainErr{strings.ReplaceAll(s, h.StateDir, "the state folder"), err}
 }
 
 // finishRestore puts back the copy that the note names, also when Cuttle died in the middle

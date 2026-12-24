@@ -287,7 +287,12 @@ describe('undoneText', () => {
 	it('says so when nothing was put back', () => {
 		const t = undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines: [{ kind: 'typed', names: ['A', 'B'], more: 3 }, { kind: 'io' }, { kind: 'later' }] } })!;
 		expect(t.head).toMatch(/^Nothing was put back: lift-station goes on with what the failed version left\./);
-		expect(t.lines).toEqual(['Values that a person entered since: A, B and 3 more', 'I/O settings were changed on the running unit.', 'Other changes.']);
+		expect(t.lines).toEqual(['Values that a person entered since: A, B and 3 more', 'I/O settings were made on the running unit since.', 'Other changes.']);
+	});
+	it('tells an edit that is active again from one that is gone', () => {
+		const lines = [{ kind: 'io-back' }, { kind: 'io' }, { kind: 'program-back', names: ['main'] }, { kind: 'program', names: ['main'] }, { kind: 'other' }];
+		expect(undoneText({ ...failed, undone: { ...failed.undone!, back: true, lines } })!.lines).toEqual(['I/O settings made on the running unit before are active again.', 'I/O settings made on the running unit since are gone.',
+			'Program edits made on the running unit before are active again: main', 'Program edits made on the running unit since are gone: main', 'Other saved state changed too.']);
 	});
 	it('is silent without a list', () => {
 		expect(undoneText({ ...failed, undone: undefined })).toBeUndefined();

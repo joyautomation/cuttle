@@ -131,6 +131,11 @@ test('typed answers survive a reload with the same questions', async ({ page }) 
 	await expect(boxes.nth(0)).toHaveValue('Yes, latch it');
 });
 
+test('the front page names a unit that was started without a copy of its saved values', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/');
+	await expect(page.getByRole('status').filter({ hasText: 'no copy of its saved values' })).toHaveText(/^overview: It was started although/);
+});
+
 test('an apply failure shows the per-unit outcome and offers a revert that files a request', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
 	const res = page.locator('section[aria-label="Result"]');

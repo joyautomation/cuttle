@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -293,6 +294,11 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		os.RemoveAll(dir)
 		return kept, back, fmt.Errorf("unit %s at %s: no nautilus.yaml", unit, commit)
 	}
+	defer func() {
+		if err != nil {
+			kept, err = h.neverRan(unit, commit, kept), h.plain(err)
+		}
+	}()
 	if kept, err = h.carry(unit, commit, kind, need, udir); err != nil {
 		os.RemoveAll(dir)
 		return kept, back, err
@@ -404,17 +410,10 @@ func (h *NautHost) saveRetain(unit, root string) error {
 		}
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(h.retainPath(unit)), 0o700); err != nil {
-		return err
+	if old, err := readRegular(h.retainPath(unit)); err == nil && bytes.Equal(old, b) {
+		return nil // the timer asks every few seconds
 	}
-	if err := testHookWrite(h.retainPath(unit)); err != nil {
-		return err
-	}
-	tmp := h.retainPath(unit) + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, h.retainPath(unit))
+	return writeSynced(h.retainPath(unit), b)
 }
 
 // dropExport saves what the ended run in export retained and removes the
@@ -460,7 +459,8 @@ func (h *NautHost) Stop(unit string) error {
 		return nil
 	}
 	if err := h.dropExport(unit, root, export); err != nil {
-		return err
+		h.setTrial(unit, false) // no start follows
+		return h.plain(err)
 	}
 	os.Remove(h.recordPath(unit))
 	return nil

@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -318,13 +319,13 @@ func TestTheFirstCopyPutBackIsPinned(t *testing.T) {
 	}
 }
 
-var errFull = errors.New("no space left on device")
+var errFull error = syscall.ENOSPC
 
 // full lets no write through that takes room, from now on.
 func full(t *testing.T, on *bool) {
 	testHookWrite = func(path string) error {
-		if *on && !strings.HasSuffix(path, "."+kindNoCopy+".json") {
-			return errFull
+		if *on && !strings.HasSuffix(path, "."+kindNoCopy+".json") && !strings.HasSuffix(path, "."+kindNotRun+".json") {
+			return fmt.Errorf("%s: %w", path, errFull)
 		}
 		return nil
 	}
@@ -338,7 +339,8 @@ func TestNoRoomForACopy(t *testing.T) {
 		port, on := s.h.Port("u"), true
 		full(t, &on)
 		ua := s.apply("c3", "c1", nil)
-		if ua.OK || !ua.RolledBack || !ua.Untouched || ua.Commit != "c1" || !strings.Contains(ua.Error, "not stopped") {
+		if ua.OK || !ua.RolledBack || !ua.Untouched || ua.Commit != "c1" || !strings.Contains(ua.Error, "not stopped") ||
+			!strings.Contains(ua.Error, "Make room") || strings.Contains(ua.Error, s.h.StateDir) {
 			t.Fatalf("%+v", ua)
 		}
 		if s.h.Port("u") != port || s.h.Running()["u"] != "c1" {
@@ -373,8 +375,16 @@ func TestNoRoomForACopy(t *testing.T) {
 		on := true
 		full(t, &on)
 		ua := s.apply("c3", "", nil)
-		if !ua.OK || !ua.NoCopy || s.has() != stateA {
-			t.Fatalf("%+v, on %s", ua, s.has())
+		if !ua.OK || !ua.NoCopy || s.has() != stateA || !strings.HasSuffix(s.kinds(), "c1>c3 "+kindNoCopy) {
+			t.Fatalf("%+v, on %s: %s", ua, s.has(), s.kinds())
+		}
+		// The file is c3's from here on: it doesn't pass for c1's once there is room.
+		on = false
+		s.saves(stateB)
+		s.h.StopAll()
+		s.again()
+		if ua := s.apply("c3", "", nil); !ua.OK || ua.NoCopy || !strings.HasSuffix(s.kinds(), "c1>c3 "+kindNoCopy) {
+			t.Fatalf("again: %+v, %s", ua, s.kinds())
 		}
 	})
 	t.Run("nothing runs, with something to go back to: that starts", func(t *testing.T) {
@@ -389,6 +399,66 @@ func TestNoRoomForACopy(t *testing.T) {
 			t.Fatalf("%+v, on %s", ua, s.has())
 		}
 	})
+}
+
+// A start that fails after its copy was made, or couldn't be, leaves the file with the version
+// that wrote it: the next start makes its copy.
+func TestAStartThatFailsLeavesTheMark(t *testing.T) {
+	for _, noRoom := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no room %v", noRoom), func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			s.h.StopAll()
+			s.again()
+			on := noRoom
+			full(t, &on)
+			pool := s.h.Sup.Pool
+			onStep(t, "copied", func() { s.h.Sup.Pool = nil }) // no process can start
+			ua := s.apply("c3", "", nil)
+			if ua.OK || ua.NoCopy || s.h.Running()["u"] != "" || wrote(s.h.copies("u")) != "c1" {
+				t.Fatalf("%+v, %s", ua, s.kinds())
+			}
+			s.h.Sup.Pool, on = pool, false
+			before := len(s.h.copies("u"))
+			ua = s.apply("c3", "", nil)
+			cs := s.h.copies("u")
+			last := cs[len(cs)-1]
+			b, _ := os.ReadFile(filepath.Join(s.h.beforeDir("u"), last.name))
+			if !ua.OK || ua.NoCopy || last.kind != kindStart || last.from != "c1" || last.to != "c3" || string(b) != stateA || before == 0 {
+				t.Fatalf("%+v, %s holds %s", ua, s.kinds(), b)
+			}
+		})
+	}
+}
+
+// A stop that fails is followed by no start: the copy from before it isn't for a later one.
+func TestAStopThatFailsDropsTheTrialCopy(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	if err := s.h.TryKeep("u"); err != nil || !s.h.trials["u"] {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.h.StateDir, "exports")
+	os.Chmod(dir, 0o500) // the run's export can't be removed
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	err := s.h.Stop("u")
+	if os.Getuid() == 0 && err == nil {
+		t.Skip("root may remove it all the same")
+	}
+	if err == nil || s.h.trials["u"] || strings.Contains(err.Error(), s.h.StateDir) {
+		t.Fatalf("%v, still there: %v", err, s.h.trials["u"])
+	}
+}
+
+// An error text goes onto main: it names the file and not where the state folder is.
+func TestTheErrorNamesTheFileOnly(t *testing.T) {
+	h := &NautHost{StateDir: t.TempDir(), Sup: NewSupervisor(nil)}
+	os.MkdirAll(filepath.Dir(h.retainPath("u")), 0o700)
+	os.WriteFile(h.retainPath("u"), make([]byte, maxRetain+1), 0o600)
+	err := h.TryKeep("u")
+	if err == nil || errors.Is(err, reconcile.ErrNoRoom) || strings.Contains(err.Error(), h.StateDir) || !strings.Contains(err.Error(), "retain/u.json is larger") {
+		t.Fatal(err)
+	}
 }
 
 func (s *savedHost) waitSaves(b string) {
@@ -408,7 +478,16 @@ func TestASickUnitIsReplacedWithoutACopy(t *testing.T) {
 	s.h.Relabel("u", "c2") // from here on Health says that it is sick
 	on := true
 	full(t, &on)
-	if ua := s.apply("c3", "c1", nil); !ua.OK || !ua.NoCopy || ua.Commit != "c3" {
+	if ua := s.apply("c3", "c2", nil); ua.OK || !ua.Untouched || s.h.Running()["u"] != "c2" {
+		t.Fatalf("no room to start anything: %+v", ua)
+	}
+	testHookWrite = func(path string) error {
+		if strings.Contains(path, ".before/") && !strings.HasSuffix(path, "."+kindNoCopy+".json") {
+			return fs.ErrPermission
+		}
+		return nil
+	}
+	if ua := s.apply("c3", "c2", nil); !ua.OK || !ua.NoCopy || ua.Commit != "c3" {
 		t.Fatalf("%+v", ua)
 	}
 }
@@ -532,6 +611,21 @@ func TestUndone(t *testing.T) {
 	}
 	if u := undone([]byte(before), []byte(before), now); u != nil {
 		t.Errorf("no difference: %+v", u)
+	}
+	const edited = `{"io":{"x":1},"programs":{"main":"PROGRAM"}}`
+	for _, tc := range []struct {
+		before, after string
+		want          []contract.UndoneLine
+	}{
+		{edited, `{"io":null}`, []contract.UndoneLine{{Kind: contract.UndoneIOBack}, {Kind: contract.UndoneProgramBack, Names: n("main")}}},
+		{`{}`, edited, []contract.UndoneLine{{Kind: contract.UndoneIO}, {Kind: contract.UndoneProgram, Names: n("main")}}},
+		{edited, `{"io":{"x":2},"programs":{"main":"PROGRAM"}}`, []contract.UndoneLine{{Kind: contract.UndoneIOBack}, {Kind: contract.UndoneIO}}},
+		{`{"tags":{"A":1}}`, `{"tags":{"A":1},"paramCommitted":{"A":2}}`, []contract.UndoneLine{{Kind: contract.UndoneOther}}},
+		{`{"tags":{"A":1}}`, `{"tags":{"A":2},"paramCommitted":{"A":2}}`, []contract.UndoneLine{{Kind: contract.UndoneRest, Names: n("A")}}},
+	} {
+		if u := undone([]byte(tc.before), []byte(tc.after), now); u == nil || !reflect.DeepEqual(u.Lines, tc.want) {
+			t.Errorf("%s then %s: %+v", tc.before, tc.after, u)
+		}
 	}
 	if u := undone(nil, nil, now); u != nil {
 		t.Errorf("nothing saved: %+v", u)

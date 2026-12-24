@@ -137,9 +137,17 @@ func undone(before, after []byte, now time.Time) *contract.Undone {
 	}
 	add(contract.UndoneTyped, typed)
 	if !same(a.IO, b.IO) {
-		u.Lines = append(u.Lines, contract.UndoneLine{Kind: contract.UndoneIO})
+		for _, x := range []struct {
+			io   json.RawMessage
+			kind string
+		}{{a.IO, contract.UndoneIOBack}, {b.IO, contract.UndoneIO}} {
+			if len(x.io) > 0 && string(x.io) != "null" {
+				u.Lines = append(u.Lines, contract.UndoneLine{Kind: x.kind})
+			}
+		}
 	}
-	add(contract.UndoneProgram, slices.Concat(differ(a.Programs, b.Programs), differ(b.Programs, a.Programs)))
+	add(contract.UndoneProgramBack, differ(a.Programs, b.Programs))
+	add(contract.UndoneProgram, differ(b.Programs, a.Programs))
 
 	// A tag that only the failed version has isn't listed: the old one doesn't know it.
 	for _, n := range differ(a.Tags, b.Tags) {
@@ -164,7 +172,10 @@ func undone(before, after []byte, now time.Time) *contract.Undone {
 	add(contract.UndoneEither, either)
 	add(contract.UndoneRest, rest)
 	if len(u.Lines) == 0 {
-		return nil
+		if same(before, after) {
+			return nil
+		}
+		u.Lines = []contract.UndoneLine{{Kind: contract.UndoneOther}}
 	}
 	return u
 }
