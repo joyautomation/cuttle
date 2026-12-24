@@ -437,6 +437,10 @@ func TestTheCommitSaysThatItWasAppliedFirst(t *testing.T) {
 		if rec := c.files[".cuttle/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") {
 			t.Errorf("%s: the record: %s", where, rec)
 		}
+		// The push that it owes is on its record.
+		if g := r.Remote; g.Branch != remoteBranch(e.rv) || g.Onto != r.Base || g.Staged != r.Merge {
+			t.Errorf("%s: %+v, from %s to %s", where, g, r.Base, r.Merge)
+		}
 		// The plant had it before the remote was asked for anything.
 		if e.p.runs != r.Merge || r.Decision.ApplyNow.AppliedAt == nil || e.fr.log[calls] != "mainholds" {
 			t.Errorf("%s: runs %s, %+v, asked %v", where, e.p.runs, r.Decision.ApplyNow, e.fr.log[calls:])
@@ -619,6 +623,56 @@ func TestApplyNowWhileItLands(t *testing.T) {
 	}
 	if r := e.want(rv, store.Applied); r.Decision.ApplyNow != nil {
 		t.Errorf("%+v", r.Decision.ApplyNow)
+	}
+}
+
+// midCI calls do inside CI, which answers all the same.
+type midCI struct {
+	*fakeRemote
+	do func()
+}
+
+func (m *midCI) CI(ctx context.Context, c string) (CIResult, error) {
+	m.do()
+	return m.fakeRemote.CI(ctx, c)
+}
+
+// The click comes with CI's green answer: what CI saw doesn't land, for it lacks the line.
+func TestApplyNowWithTheGreenAnswer(t *testing.T) {
+	e, fr, ck, rv := approvedRevert(t)
+	fr.ci = []CIResult{{State: CIPass, Seen: true}}
+	e.one()
+	e.one()
+	ck.add(11 * time.Second)
+	e.b.Remote = &midCI{fr, func() { e.ok(e.click(rv)) }}
+	e.one()
+	e.b.Remote = fr
+	if r := e.want(rv, store.Approved); !r.GoesNow() {
+		t.Fatalf("%+v", r.Decision.ApplyNow)
+	}
+	e.one()
+	r := e.want(rv, store.Applied)
+	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Applied-Before-Push"); got != "ana (not pushed yet)" {
+		t.Errorf("%q", got)
+	}
+}
+
+// The click is saved a moment before it is signalled (hurry). A write of the step that is
+// refused in between is no error of the revert's.
+func TestAStepThatAClickOvertookIsNoError(t *testing.T) {
+	e := aheadCase(t, "out for CI")
+	was := e.get(e.rv)
+	wrong := &store.WrongStateError{State: store.Approved, Why: "it goes onto the plant now"}
+	if e.b.personEnded(was, wrong) {
+		t.Error("nobody clicked")
+	}
+	e.ok(e.click(e.rv))
+	e.b.takeHurry()
+	if !e.b.personEnded(was, wrong) {
+		t.Error("it counts as an error")
+	}
+	if e.b.personEnded(e.get(e.rv), wrong) {
+		t.Error("a step after the click has its own errors")
 	}
 }
 
@@ -893,6 +947,16 @@ func TestChecksGoOnWhileARevertIsAhead(t *testing.T) {
 	e.quiet("a rejection's record moves main too")
 	if h, _ := e.ws.Head(e.ctx); h != head {
 		t.Error("main moved")
+	}
+	// Nor when the next try of its push is due.
+	e.ck.add(6 * time.Minute)
+	all, err := e.st.List()
+	e.ok(err)
+	if r := e.get(e.rv); !r.Ahead() || e.b.pushWaits(r) {
+		t.Fatalf("no try is due: %+v", r.Remote)
+	}
+	if first := e.b.revertFirst(all); first != nil {
+		t.Errorf("%s goes before the checks of others", first.ID)
 	}
 }
 
