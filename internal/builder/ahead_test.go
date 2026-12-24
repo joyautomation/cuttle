@@ -233,7 +233,7 @@ func (e *cutEnv) check(at string) {
 	m, merged, _ := e.ws.Merged(e.ctx, e.rv)
 	pushed := merged && e.fr.remoteMain == m
 	switch {
-	case r.Remote != nil && r.Remote.MainPushed && e.fr.remoteMain != m && e.get(e.x).State != store.Applied && e.get(e.x).State != store.Applying:
+	case r.Remote != nil && r.Remote.MainPushed && e.fr.remoteMain != m && e.get(e.x).Merge == "": // the other one, once merged, moves it on
 		e.t.Fatalf("%s: it says pushed, and the remote has %q", at, e.fr.remoteMain)
 	case merged && !pushed && e.b.Remote != nil && head != m && !r.State.Terminal():
 		e.t.Fatalf("%s: something landed on the revert before its push", at)
