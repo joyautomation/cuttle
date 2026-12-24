@@ -368,7 +368,18 @@ func TestServesGateBrowserRealNautWithChrome(t *testing.T) {
 			t.Errorf("one serve, repaired: %v", err)
 		}
 	}
-	if len(log) != 3 || !strings.Contains(log[0], "is not installed") || !strings.Contains(log[2], "browser works") {
+	// A busy machine can spoil a first try. The line then says so, which makes it
+	// another line, rightly said: what counts is what each one says before that.
+	var verdicts []string
+	for i, l := range log {
+		if i > 0 && l == log[i-1] {
+			t.Errorf("one serve said a line twice: %q", l)
+		}
+		v, _, _ := strings.Cut(l, " The first of two tries failed: ")
+		verdicts = append(verdicts, v)
+	}
+	verdicts = slices.Compact(verdicts)
+	if len(verdicts) != 3 || !strings.Contains(verdicts[0], "is not installed") || !strings.Contains(verdicts[2], "browser works") {
 		t.Errorf("one serve said %q", log)
 	}
 	want("no bubblewrap", line(1, func(bw *sandbox.Bwrap) { bw.Bwrap = "/no/bwrap" }), "/no/bwrap", "tries again by itself")

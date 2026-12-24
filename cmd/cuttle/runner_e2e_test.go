@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -197,6 +198,11 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// unitPorts returns the first of the 21 ports that a test gives serve's units.
+// They are below the ports that the kernel picks for a listener on :0, which
+// is where freePort's come from: a unit must never get the front's port.
+func unitPorts() int { return 20000 + rand.IntN(10000) }
+
 // e2e is a built cuttle, a fake naut, a seeded repo and a state dir, all
 // on paths with no symlink (the sandbox binds only those). naut and the
 // agent scripts live outside every state dir: state is refused as a root.
@@ -261,7 +267,7 @@ func (e *e2e) serve(env []string, args ...string) *proc {
 	}
 	addr := net.JoinHostPort(e.host, fmt.Sprint(freePort(t)))
 	e.origin = "http://" + addr
-	lo := freePort(t)
+	lo := unitPorts()
 	env = append([]string{"CUTTLE_INSTANCE=a", "CUTTLE_TOKEN=" + e.frontToken,
 		"CUTTLE_TEST_LEASE_TIMES=heartbeat=1s,ttl=3s,sweep=200ms"}, env...)
 	srv := start(t, "serve", env, e.cuttle, append([]string{"serve", "--repo", e.repo, "--state", e.state, "--addr", addr,
