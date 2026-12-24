@@ -244,7 +244,7 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
    program does` (fleet.st is the SCADA unit's program), and press **Send request**.
 4. Go back to the front page and open the request. The agent works, then Cuttle checks the change and starts a twin;
    after a few minutes the card says **review** (if it stays on "gating" or "working" for more than ten, look at `~/cuttle-demo/runner.log` and `serve.log`), with the change, the checks and a link to the twin.
-5. Read the change. Press **Approve**. The card says **approved**, then **applied**, and the unit restarts on the
+5. Read the change. Press **Approve**. The card says **approved**, **applying**, then **applied**, and the unit restarts on the
    new program.
 
 The approved change is a commit in the system repository: `git -C ~/cuttle-demo/system.git log --oneline`.
@@ -270,7 +270,7 @@ sleep 10
 pgrep -af "$DEMO/bin/naut"
 ```
 
-The second line should print nothing; if it prints something, `pkill -f "$DEMO/bin/naut"`. To start again in a new
+The last line should print nothing; if it prints something, `pkill -f "$DEMO/bin/naut"`. To start again in a new
 terminal, run the `export` lines of step 1 and 2 (`PATH`, `DEMO`), then the blocks of step 5 and step 6's last block.
 They keep the sign-in token and the runner token you already have, and skip `init` (step 4). To remove the sandbox setup:
 [docs/Ubuntu-setup.md](docs/Ubuntu-setup.md).
@@ -290,6 +290,10 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   of `cuttle serve` looks at once. `serve.log` says whether it works, and names any libraries to install. Even with it some screens are left out, and the card says so: open the twin
   and look before you approve.
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
+- **Saved values can be lost when a change gives a tag another type.** If the saved value (a setpoint, say) doesn't fit
+  the new type, the unit starts with that tag at its initial value; a struct with one such member starts whole at its
+  initial value. The card doesn't say so, and reverting the change doesn't bring the value back. Write such values down
+  before you approve.
 - The example plant runs simulated; connecting real devices is not part of this page.
 
 ## More
