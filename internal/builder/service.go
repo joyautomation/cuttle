@@ -590,7 +590,9 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 			s.Logf("service: %s: how to let it through at the git server is unread: %v", r.ID, err)
 		}
 	}
-	d.Waiting = s.Builder.resting(r)
+	if d.Waiting = s.Builder.heldUp(r); d.Waiting == nil {
+		d.Waiting = s.Builder.resting(r)
+	}
 	if r.State == store.Queued {
 		if v, err := s.Builder.waitView(ctx); err != nil {
 			s.Logf("service: %s: why it waits is unread: %v", r.ID, err)

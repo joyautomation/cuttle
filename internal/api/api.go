@@ -208,6 +208,7 @@ const (
 	WaitChecks     = "checks"      // an approval, a revert or a request in its checks: the checks of a request are running, which are one at a time
 	WaitRevert     = "revert"      // an approval, a revert or a request in its checks: a revert goes first
 	WaitLocal      = "local"       // a revert on its way to the plant: a step failed on Cuttle's own machine
+	WaitHeld       = "held"        // a revert that a person sent onto the plant: another request is merged, and its push isn't through
 	WaitRound      = "round"       // an approval or a revert: a runner is at work on another request
 )
 

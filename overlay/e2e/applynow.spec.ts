@@ -76,7 +76,7 @@ test('the card reads a changed offer, and then the plant, by itself', async ({ p
 test('one that has to wait says for what, and why the last word was dropped', async ({ page }) => {
 	const card = await open(page, 'r-nowblocked'), box = card.getByLabel('Apply now', { exact: true });
 	await expect(box).toContainText('r-20261212-0003 is merged and still on its way.');
-	await expect(box).toContainText('Not applied: r-20261212-0003 was merged meanwhile and is still on its way. Look at it again.');
+	await expect(box).toContainText('Not applied: r-20261212-0003 was merged meanwhile and held it up. Look at it again.');
 	await expect(box.getByRole('button')).toHaveCount(0);
 	await fits(page);
 });

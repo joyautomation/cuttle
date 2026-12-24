@@ -430,7 +430,7 @@ func (b *Builder) stillAlone(ctx context.Context, r store.Request) (bool, error)
 	return true, nil
 }
 
-func busyMeanwhile(id string) string { return id + " was merged meanwhile and is still on its way" }
+func busyMeanwhile(id string) string { return id + " was merged meanwhile and held it up" }
 
 // dropHeld drops the ApplyNow of an approved revert that pick can't take, because another
 // request is merged and owes its push: that has no limit, and the click was about how
@@ -447,7 +447,12 @@ func (b *Builder) dropHeld(ctx context.Context, all []store.Request) (dropped bo
 		if id == "" {
 			continue
 		}
-		if _, merged, err := b.WS.Merged(ctx, r.ID); err != nil || merged {
+		_, merged, err := b.WS.Merged(ctx, r.ID)
+		if err != nil {
+			b.Logf("builder: %s: %s holds it up, and whether it is on main can't be read: %v", r.ID, id, err)
+			continue // no reason to take a person's word back; its card says that it waits
+		}
+		if merged {
 			continue // on main already: only the note of it is missing
 		}
 		if err := b.dropApplyNow(r, busyMeanwhile(id)); err != nil {
@@ -666,6 +671,26 @@ func (b *Builder) keepsGoing(cur store.Request) bool {
 	b.mu.Unlock()
 	b.Logf("builder: %s: it stays on its way to the plant and is tried again in %s", cur.ID, d)
 	return true
+}
+
+// heldUp says on the card of a revert that a person sent onto the plant that another
+// request holds main, for as long as dropHeld can't take that word back. It asks how things
+// are now: the note in Remote.Detail can be about a request that has ended. nil: nothing
+// holds it.
+func (b *Builder) heldUp(r store.Request) *api.Waiting {
+	if b.Remote == nil || r.State != store.Approved || !r.GoesNow() {
+		return nil
+	}
+	all, err := b.Store.List()
+	if err != nil {
+		b.Logf("builder: %s: what holds it up is unread: %v", r.ID, err)
+		return nil
+	}
+	id := pushHolder(all, r)
+	if id == "" {
+		return nil
+	}
+	return &api.Waiting{Why: api.WaitHeld, Text: "it waits until the git server has " + id + ", which is merged"}
 }
 
 // resting says on the card of a revert that goes onto the plant first that a step of it

@@ -151,7 +151,7 @@ export function runnerText(d: Detail): string | undefined {
 		if (r?.ended_at) return `${clean(d.lease.runner)} finished round ${d.lease.round}; ingesting.`;
 		return `${clean(d.lease.runner)} is working on round ${d.lease.round}.`;
 	}
-	if (d.decision?.apply_now && d.waiting?.why === 'local') return undefined; // aheadLines
+	if (d.decision?.apply_now && (d.waiting?.why === 'local' || d.waiting?.why === 'held')) return undefined; // aheadLines
 	if (d.state === 'gating' || d.state === 'approved' || (d.state === 'queued' && d.revert_of)) return d.waiting && sentence(d.waiting.text);
 	if (d.state !== 'queued') return undefined;
 	let lost = '';
@@ -226,6 +226,7 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	const by = clean(a.by);
 	if (d.state === 'approved' || (d.state === 'applying' && !a.applied_at)) {
 		if (g?.main_pushed) return undefined;
+		if (d.waiting?.why === 'held') return { red: false, lines: [`${by} sent this revert to the plant on ${when(a.at)}, but it isn't on its way there: ${sentence(d.waiting.text)}`] };
 		return { red: true, lines: [`${by} is putting this revert on the plant before the git server has it (since ${when(a.at)}).`, ...(d.waiting ? [sentence(d.waiting.text)] : [])] };
 	}
 	if (!a.applied_at) return undefined;

@@ -431,6 +431,13 @@ describe('a revert that goes onto the plant before its push', () => {
 		d.remote!.main_pushed = true; expect(aheadLines(d)!.lines).toHaveLength(2);
 		d.state = 'apply-failed'; expect(aheadLines(d)!.red).toBe(false);
 	});
+	it('says that it waits, and not that it goes, when another request holds it up', () => {
+		const d = fx('detail_remote_down');
+		d.apply_now = undefined; d.decision!.apply_now = { by: 'admin', at: '2026-12-15T16:10:00Z', why: 'down' };
+		d.waiting = { why: 'held', text: 'it waits until the git server has r-1, which is merged' };
+		expect(aheadLines(d)).toEqual({ red: false, lines: [expect.stringMatching(/^admin sent this revert to the plant on .*, but it isn't on its way there: it waits until the git server has r-1, which is merged\.$/)] });
+		expect([runnerText(d), remoteText(d)]).toEqual([undefined, undefined]); // once is enough
+	});
 	it('has a line for the whole plant', () => {
 		const a = { request: 'r-1', by: 'ana', at: '2026-12-15T16:10:00Z' }, all = (x: object) => { const n = aheadNotice({ ...a, ...x }); return n.before + a.request + n.after; };
 		expect(all({})).toMatch(/^ana is putting the revert r-1 on the plant/);

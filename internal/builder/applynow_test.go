@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -530,7 +531,7 @@ func TestAClickThatIsHeldUpIsDropped(t *testing.T) {
 		if r := e.want(rv2, store.Approved); r.GoesNow() || r.Decision == nil || r.Merge != "" {
 			t.Fatalf("%s: %+v", first, r.Decision)
 		}
-		if d.ApplyNow == nil || d.ApplyNow.Dropped != holder+" was merged meanwhile and is still on its way" || d.ApplyNow.Blocked == "" {
+		if d.ApplyNow == nil || d.ApplyNow.Dropped != holder+" was merged meanwhile and held it up" || d.ApplyNow.Blocked == "" {
 			t.Errorf("%s: offer %+v", first, d.ApplyNow)
 		}
 	}
@@ -557,6 +558,102 @@ func TestAClickThatIsHeldUpIsDropped(t *testing.T) {
 }
 
 type isMerged struct{ Workspace }
+
+// mergedUnread is a git that can't say what is on main, while on.
+type mergedUnread struct {
+	Workspace
+	on bool
+}
+
+func (w *mergedUnread) Merged(ctx context.Context, id string) (string, bool, error) {
+	if w.on {
+		return "", false, errDisk
+	}
+	return w.Workspace.Merged(ctx, id)
+}
+
+// noDrop refuses every write of a click.
+type noDrop struct {
+	store.Store
+	on bool
+}
+
+func (s *noDrop) UpdateApplyNow(id string, fn func(*store.Request) error) (store.Request, error) {
+	if s.on {
+		return store.Request{}, errDisk
+	}
+	return s.Store.UpdateApplyNow(id, fn)
+}
+
+// A click that is held up and can't be dropped, because something here fails, stays. The
+// log says what failed, and the card that the revert waits, and for which request. Once it
+// can be, it is dropped.
+func TestAHeldClickThatCannotBeDropped(t *testing.T) {
+	for _, fault := range []string{"git", "the store"} {
+		e, rv2 := twoWaiting(t)
+		s := e.service()
+		card := func() api.Detail {
+			t.Helper()
+			d, err := s.Get(e.ctx, front, rv2)
+			e.ok(err)
+			return d
+		}
+		e.ok(e.click(e.rv))
+		for i := 0; i < 4 && !e.get(e.rv).Ahead(); i++ {
+			e.b.Step(e.ctx)
+		}
+		if d := card(); d.Waiting != nil && d.Waiting.Why == api.WaitHeld {
+			t.Errorf("%s: nobody sent it, and it is held up: %+v", fault, d.Waiting)
+		}
+		e.sent(rv2)
+		git, st := &mergedUnread{e.b.WS, fault == "git"}, &noDrop{e.b.Store, fault != "git"}
+		e.b.WS, e.b.Store = git, st
+		var log []string
+		e.b.Logf = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+		for range 3 {
+			e.ck.add(6 * time.Minute)
+			e.b.Step(e.ctx)
+		}
+		if r := e.want(rv2, store.Approved); !r.GoesNow() || r.Merge != "" {
+			t.Fatalf("%s: %+v, merged %q", fault, r.Decision.ApplyNow, r.Merge)
+		}
+		if d := card(); d.Waiting == nil || d.Waiting.Why != api.WaitHeld || !strings.Contains(d.Waiting.Text, e.rv) {
+			t.Errorf("%s: the card: %+v", fault, d.Waiting)
+		}
+		if !slices.ContainsFunc(log, func(l string) bool { return strings.Contains(l, rv2) && strings.Contains(l, errDisk.Error()) }) {
+			t.Errorf("%s: the log: %q", fault, log)
+		}
+		git.on, st.on = false, false
+		e.b.Step(e.ctx)
+		if d := card(); e.get(rv2).GoesNow() || d.ApplyNow == nil || d.ApplyNow.Dropped != e.rv+" was merged meanwhile and held it up" || d.Waiting != nil && d.Waiting.Why == api.WaitHeld {
+			t.Errorf("%s, and it is over: %+v, %+v", fault, d.ApplyNow, d.Waiting)
+		}
+	}
+}
+
+// Nothing is held up once the other request has ended, whatever was noted meanwhile, or
+// without a git server.
+func TestAClickIsNotHeldUpByWhatHasEnded(t *testing.T) {
+	e, rv2 := twoWaiting(t)
+	e.sent(rv2)
+	r, err := e.st.Update(rv2, func(x *store.Request) error {
+		x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Detail: "waits until the git server has the revert " + e.rv}
+		return nil
+	})
+	e.ok(err)
+	if w := e.b.heldUp(r); w != nil {
+		t.Errorf("nothing is merged: %+v", w)
+	}
+	_, err = e.st.Transition(e.rv, store.Applying, func(x *store.Request) error { x.Remote = &store.RemoteGate{}; return nil })
+	e.ok(err)
+	if w := e.b.heldUp(r); w == nil {
+		t.Error("one is merged")
+	}
+	e.b.Remote = nil
+	if w := e.b.heldUp(r); w != nil {
+		t.Errorf("without a git server: %+v", w)
+	}
+}
 
 func (isMerged) Merged(context.Context, string) (string, bool, error) { return "m", true, nil }
 
