@@ -263,7 +263,7 @@ func TestServeRunnerAddrTaken(t *testing.T) {
 	taken := l.Addr().String()
 	if ip := nonLoopback(); ip != "" {
 		e.host = ip
-		lo := freePort(t)
+		lo := unitPorts()
 		out, _ := runServeOnce(t, e, "--addr", ip+":"+itoa(freePort(t)), "--runner-addr", taken, "--port-lo", itoa(lo), "--port-hi", itoa(lo+5))
 		if !strings.Contains(out, "--runner-addr") || !strings.Contains(out, taken) {
 			t.Errorf("a taken port: %q", out)
