@@ -362,6 +362,33 @@ test('no answer to an action on a card that was left is said in the list and on 
 	expect(fake.state.decisions).toEqual([]);
 });
 
+test('a double tap on Dismiss sends nothing, and the buttons come back, on a phone', async ({ page }) => {
+	await page.clock.install();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	await useUp(page);
+	await approve.click();
+	await page.clock.runFor(16_000);
+	await free(page);
+	await expect(page.getByRole('alert')).not.toContainText('not read again yet');
+	await expect(approve).toBeEnabled();
+	// Approve is brought under Dismiss: the second tap lands where the line was.
+	const dismiss = page.getByRole('button', { name: 'Dismiss' });
+	const d = (await dismiss.boundingBox())!, a = (await approve.boundingBox())!;
+	await page.evaluate((by) => window.scrollBy(0, by), a.y + a.height / 2 - (d.y + d.height / 2));
+	const [x, b] = [(await dismiss.boundingBox())!, (await approve.boundingBox())!];
+	const tap = { x: x.x + x.width / 2, y: x.y + x.height / 2 };
+	expect(tap.x > b.x && tap.x < b.x + b.width && tap.y > b.y && tap.y < b.y + b.height).toBe(true);
+	await page.mouse.dblclick(tap.x, tap.y);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.clock.runFor(1_000);
+	await expect(approve).toBeEnabled();
+	await page.waitForTimeout(500);
+	expect(fake.state.decisions).toEqual([]);
+});
+
 test('back on a card before its waiting call is given up, the line comes and the card reads the request again', async ({ page }) => {
 	await page.clock.install();
 	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');

@@ -30,7 +30,14 @@
 	let readAt = $state(untrack(() => shown + draft.lost));
 	const held = $derived(shown + draft.lost !== readAt);
 	let lineH = $state(0); // of the pinned no-answer line
-	const wait = $derived(busy || held);
+	// The line and its room go with the tap on Dismiss: the second tap of a double one would reach a button.
+	let dismissed = $state(false);
+	function dismiss() {
+		draft.noAnswer = '';
+		dismissed = true;
+		setTimeout(() => (dismissed = false), 700);
+	}
+	const wait = $derived(busy || held || dismissed);
 	let slow = $state(false); // held long enough to say so
 	$effect(() => {
 		if (!held) { slow = false; return; }
@@ -441,7 +448,7 @@
 		<div style:height="{lineH + 24}px"></div>
 		<div class="unread lost" bind:offsetHeight={lineH}>
 			<p class="err" role="alert">{draft.noAnswer}{held ? ' The request is not read again yet.' : ''}</p>
-			<button type="button" aria-label="Dismiss" onclick={() => (draft.noAnswer = '')}><Icon name="x-mark" /></button>
+			<button type="button" aria-label="Dismiss" onclick={dismiss}><Icon name="x-mark" /></button>
 		</div>
 	{:else if slow}<p class="notice unread" role="status">Not read again since this tab was shown.</p>{/if}
 </article>
