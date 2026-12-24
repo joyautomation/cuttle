@@ -144,6 +144,24 @@ func TestARefusedPushGoesUpAsABranch(t *testing.T) {
 	}
 }
 
+// A push of main that only got no answer needs nobody at the git server: no branch goes up.
+func TestNoBranchGoesUpWhenItIsOnlyDown(t *testing.T) {
+	for _, first := range []bool{false, true} { // on the plant already
+		e := aheadCase(t, map[bool]string{true: "checkmain", false: "merged"}[first])
+		if first {
+			e.ok(e.click(e.rv))
+		}
+		e.fr.down(nil)
+		e.fr.pushMain = errDown
+		delete(e.fr.branches, e.rv)
+		e.ck.add(6 * time.Minute)
+		e.one()
+		if r := e.want(e.rv, store.Applying); e.fr.branches[e.rv] != "" || r.Remote.Trouble != store.TroubleDown || strings.Contains(r.Remote.Detail, "own checks") {
+			t.Errorf("first %v: %+v, branches %v", first, r.Remote, e.fr.branches)
+		}
+	}
+}
+
 // The record says that the branch is there only when it is, whether CI can be read or not.
 func TestABranchIsThereOnlyWhenItWasPushed(t *testing.T) {
 	for _, up := range []bool{false, true} {
