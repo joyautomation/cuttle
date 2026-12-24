@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { canApprove, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, withdrawal } from './card';
+import { canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate } from './types';
 
@@ -22,6 +22,39 @@ describe('canApprove', () => {
 		expect(canApprove(d).reason).toMatch(/did not pass/);
 		d.rounds[d.rounds.length - 1].gate = [];
 		expect(canApprove(d)).toEqual({ ok: false, reason: 'No checks ran on this round.' });
+	});
+});
+
+describe('a revert whose checks failed', () => {
+	const with_ = (f: (d: Detail) => void) => { const d = fx('detail_override'); f(d); return d; };
+	it('says what failed, with the first five findings', () => {
+		const o = overrideOf(fx('detail_override'))!;
+		expect(o.count).toBe('2 checks failed');
+		expect(o.steps).toEqual(['lift-station: naut check, 2 errors', 'lift-station: tests, 4 errors']);
+		expect(o.findings).toHaveLength(5);
+		expect(o.findings[0]).toBe('lift-station: the channel "sms" of alarm HighLevel isn\'t declared (alarms.yaml)');
+		expect(o.more).toBe(1);
+		expect(canApprove(fx('detail_override')).ok).toBe(false);
+	});
+	it('counts one as one', () => {
+		const o = overrideOf(with_((d) => { d.override!.failed = [{ unit: '', step: 'cuttle-check', errors: 1 }]; }))!;
+		expect([o.count, ...o.steps]).toEqual(['1 check failed', 'the check of the system, 1 error']);
+	});
+	it('is only offered when the server does, in review', () => {
+		expect(overrideOf(fx('detail_review'))).toBeUndefined();
+		expect(overrideOf(with_((d) => { d.state = 'approved'; }))).toBeUndefined();
+		expect(overrideOf(with_((d) => { delete d.override; }))).toBeUndefined();
+	});
+	it('says who approved it so, until it is on the plant and after', () => {
+		const d = fx('detail_overrode');
+		for (const state of ['approved', 'applying', 'applied'] as const) expect(overrodeText({ ...d, state })).toMatch(/^Approved by admin although checks failed \(lift-station: .+, \d errors?.*\)\.$/);
+		expect(overrodeText({ ...d, state: 'apply-failed' })).toBeUndefined();
+		expect(overrodeText(fx('detail_applied'))).toBeUndefined();
+	});
+	it('says why nobody can', () => {
+		const d = with_((d) => { d.override = { blocked: 'the build of the screens of lift failed. File a change that fixes it instead' }; });
+		expect(overrideOf(d)).toBeUndefined();
+		expect(canApprove(d).reason).toBe("Can't be approved: the build of the screens of lift failed. File a change that fixes it instead.");
 	});
 });
 

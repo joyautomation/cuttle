@@ -364,10 +364,21 @@ func TestRebaseRevertMerge(t *testing.T) {
 		t.Errorf("conflict %+v %v", cf, err)
 	}
 
-	// Reverting request 1 undoes its change and keeps its record.
+	// Reverting request 1 undoes its change and keeps its record. The tree alone can be
+	// had before, with no commit and no branch.
+	only, err := r.RevertTree(ctx, m1, m4)
+	if err != nil || only.Conflict != "" || only.Commit != "" {
+		t.Fatalf("the tree of the revert %+v %v", only, err)
+	}
+	if _, err := r.line(ctx, "rev-parse", "--verify", "refs/heads/req/r-20261210-0005"); err == nil {
+		t.Error("the tree of a revert left a branch")
+	}
 	rv, err := r.Revert(ctx, "r-20261210-0005", m1, m4)
-	if err != nil || rv.Conflict != "" {
-		t.Fatalf("revert %+v %v", rv, err)
+	if err != nil || rv.Conflict != "" || rv.Tree != only.Tree {
+		t.Fatalf("revert %+v %v, its tree was %s", rv, err, only.Tree)
+	}
+	if other, err := r.RevertTree(ctx, m2, m4); err != nil || other.Conflict == "" && other.Tree == only.Tree {
+		t.Errorf("the tree of another revert: %+v %v", other, err)
 	}
 	sameMap(t, "reverted", treeFiles(t, r, rv.Commit), map[string]string{
 		"units/a/a.st": "a1\n", "units/b/b.st": "b4\n",

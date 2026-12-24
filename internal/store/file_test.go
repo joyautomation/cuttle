@@ -184,7 +184,7 @@ func raceOnce(t *testing.T, f *File, toReview func() Request) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = f.Transition(r.ID, Approved, Approval("admin", time.Now(), 1, "c1", "t1"))
+			_, errs[i] = f.Transition(r.ID, Approved, Approval("admin", time.Now(), 1, "c1", "t1", ""))
 		}(i)
 	}
 	wg.Wait()
@@ -203,7 +203,7 @@ func raceOnce(t *testing.T, f *File, toReview func() Request) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, approveErr = f.Transition(r.ID, Approved, Approval("admin", time.Now(), 1, "c1", "t1"))
+		_, approveErr = f.Transition(r.ID, Approved, Approval("admin", time.Now(), 1, "c1", "t1", ""))
 	}()
 	go func() {
 		defer wg.Done()

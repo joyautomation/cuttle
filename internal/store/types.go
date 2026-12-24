@@ -314,6 +314,10 @@ type GateStep struct {
 	// Finished is set on a failed step whose run came to its own end, gave a whole
 	// answer, and has every error of it among the diagnostics.
 	Finished bool `json:"finished,omitempty"`
+	// Naut is set on a failed step: the Nautilus commit that the gate's naut was built
+	// from, as the binary says it and as it was when the step ran. "" when it doesn't
+	// say, had changes of its own, or was another file at the end of the run.
+	Naut string `json:"naut,omitempty"`
 }
 
 // DiagSeverity is a diagnostic's severity.
@@ -427,4 +431,20 @@ type Decision struct {
 	// Withdrawn is set on a rejection that ended a request on its way to main: where it
 	// was, and who had approved it. The text is Cuttle's: "while round 2 was being checked".
 	Withdrawn string `json:"withdrawn,omitempty"`
+	// Overrode is set on the approval of a revert whose checks failed: what the person
+	// saw and took upon themselves.
+	Overrode *Overrode `json:"overrode,omitempty"`
+}
+
+// Overrode names one result of the gate exactly, and what failed in it.
+type Overrode struct {
+	Hash   string       `json:"hash"` // Round.GateHash
+	Failed []FailedStep `json:"failed"`
+}
+
+// FailedStep is a step that failed, and how many errors it has.
+type FailedStep struct {
+	Unit   string       `json:"unit"`
+	Step   GateStepName `json:"step"`
+	Errors int          `json:"errors"`
 }

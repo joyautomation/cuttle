@@ -253,6 +253,22 @@ func (w *memWS) Rebase(ctx context.Context, id, commit, onto string) (Replayed, 
 }
 
 func (w *memWS) Revert(ctx context.Context, id, commit, onto string) (Replayed, error) {
+	rp, files := w.undo(commit, onto)
+	if rp.Conflict != "" {
+		return rp, nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	rp.Commit = w.put(onto, files, "round", nil)
+	return rp, nil
+}
+
+func (w *memWS) RevertTree(ctx context.Context, commit, onto string) (Replayed, error) {
+	rp, _ := w.undo(commit, onto)
+	return rp, nil
+}
+
+func (w *memWS) undo(commit, onto string) (Replayed, map[string]string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	c := w.commits[commit]
@@ -263,8 +279,7 @@ func (w *memWS) Revert(ctx context.Context, id, commit, onto string) (Replayed, 
 	if conflict != "" {
 		return Replayed{Conflict: conflict}, nil
 	}
-	n := w.put(onto, files, "round", nil)
-	return Replayed{Commit: n, Tree: treeOf(files)}, nil
+	return Replayed{Tree: treeOf(files)}, files
 }
 
 func trailer(c *memCommit, key string) string {
@@ -386,7 +401,8 @@ func (w *memWS) CaseCollisions(ctx context.Context, from, to string) ([]CaseColl
 type fakeGate struct {
 	mu   sync.Mutex
 	runs []GateSpec
-	err  error // returned once by the next run: the gate couldn't run
+	err  error                           // returned once by the next run: the gate couldn't run
+	says func(GateSpec) []store.GateStep // instead of what it finds; nil from it: as it finds
 }
 
 func (g *fakeGate) Run(ctx context.Context, s GateSpec) ([]store.GateStep, error) {
@@ -397,7 +413,13 @@ func (g *fakeGate) Run(ctx context.Context, s GateSpec) ([]store.GateStep, error
 		return nil, err
 	}
 	g.runs = append(g.runs, s)
+	says := g.says
 	g.mu.Unlock()
+	if says != nil {
+		if st := says(s); st != nil {
+			return st, nil
+		}
+	}
 	ok := true
 	diags := []store.Diagnostic{}
 	filepath.WalkDir(s.Dir, func(p string, d fs.DirEntry, err error) error {

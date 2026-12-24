@@ -146,6 +146,17 @@ type Detail struct {
 	// below: a page can't tell who reads it. It is only for what to offer;
 	// the call itself checks again. Empty for an agent.
 	Can []string `json:"can,omitempty"`
+	// Override is set on a revert in review whose checks failed, for a person: what
+	// approving it anyway takes upon them, or why nobody can. Empty for an agent.
+	Override *Override `json:"override,omitempty"`
+}
+
+// Override: Hash goes back in ApproveBody.Override. With Blocked, a sentence without its
+// full stop, the other two are empty.
+type Override struct {
+	Hash    string             `json:"hash,omitempty"`
+	Failed  []store.FailedStep `json:"failed,omitempty"`
+	Blocked string             `json:"blocked,omitempty"`
 }
 
 // Detail.Can.
@@ -303,7 +314,14 @@ type RoundRef struct {
 // ApproveBody is POST /requests/{id}/approve: the round, commit and tree
 // the reviewer saw. If they aren't the current round's, the answer is 409
 // stale_round with the current ones.
-type ApproveBody = RoundRef
+type ApproveBody struct {
+	Round  int    `json:"round"`
+	Commit string `json:"commit"`
+	Tree   string `json:"tree"`
+	// Override approves a revert although its checks failed: Detail.Override.Hash, which
+	// names the result that the person saw. Another result is stale_round too.
+	Override string `json:"override,omitempty"`
+}
 
 // RejectBody is POST /requests/{id}/reject.
 type RejectBody struct {

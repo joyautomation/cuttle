@@ -2,16 +2,16 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
-
-// nautIDsAt is the Nautilus commit that testdata/naut-check-ids.golden was copied from.
-const nautIDsAt = "ed51cd7f62e449d0d7d7c600dfa332eca7b3ad85"
 
 // Every ID of naut's is in one of the two lists, and in one only. With a new naut, copy
 // its cmd/naut/testdata/check-ids.golden here, and decide for each new ID.
@@ -20,8 +20,8 @@ func TestEveryNautIDIsDecided(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(pin), "\ncommit="+nautIDsAt+"\n") {
-		t.Errorf("Nautilus is pinned at another commit than %s, where the copy of its check IDs is from", nautIDsAt)
+	if !strings.Contains(string(pin), "\ncommit="+NautPin+"\n") {
+		t.Errorf("Nautilus is pinned at another commit than %s, which the lists of its check IDs are for", NautPin)
 	}
 	golden, err := os.ReadFile("testdata/naut-check-ids.golden")
 	if err != nil {
@@ -54,6 +54,33 @@ func TestTheRulesOfNautCheckAreThese(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("the rules are\n%q, want\n%q", got, want)
+	}
+}
+
+// All that can be overridden, by step, written out once more by hand. An ID more in the
+// map lets a person approve what nobody could before: it has to be meant, in two places.
+func TestWhatCanBeOverriddenIsThis(t *testing.T) {
+	want := map[GateStepName][]string{
+		StepCheck: {
+			"IO021", "REQ002", "REQ003", "REQ004", "REQ007",
+			"alarms/contact", "cameras/error", "channels/undeclared", "checkout/error",
+			"mimics/error", "plant/error", "scenes/error", "substitutes/error",
+		},
+		StepTest:        {"cuttle/test-failed"},
+		StepCuttleCheck: {"cuttle/remote-ambiguous", "cuttle/remote-unresolved", "cuttle/remote-unsupported"},
+	}
+	got := map[GateStepName][]string{}
+	for step, ids := range overridable {
+		got[step] = []string{}
+		for id, can := range ids {
+			if can {
+				got[step] = append(got[step], id)
+			}
+		}
+		slices.Sort(got[step])
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("what can be overridden is\n%q, want\n%q", got, want)
 	}
 }
 
@@ -160,8 +187,141 @@ func TestCanOverride(t *testing.T) {
 	add(StepHMIBuild, false, "naut/hmi-build", "cuttle/not-clean", "cuttle/test-failed", rule)
 	add(StepScreens, false, "hmi/render-error", "cuttle/test-failed", rule)
 	for _, x := range cases {
-		if got := x.step.CanOverride(); got != x.want {
-			t.Errorf("%s: %v", x.what, got)
+		if got := x.step.OnlyRules(); got != x.want {
+			t.Errorf("%s: only rules: %v", x.what, got)
 		}
+		for naut, right := range map[string]bool{NautPin: true, "": false, NautPin[:12]: false, strings.Repeat("a", 40): false} {
+			x.step.Naut = naut
+			if got := x.step.CanOverride(); got != (x.want && right) {
+				t.Errorf("%s, by naut %q: %v", x.what, naut, got)
+			}
+		}
+	}
+}
+
+// failed is a revert in review with one failed step, of a rule.
+func failed(more ...GateStep) *Request {
+	gate := append([]GateStep{{Unit: "lift", Step: StepCheck, Finished: true, Naut: NautPin, ReqIDs: []string{},
+		Diagnostics: []Diagnostic{{Severity: SevError, ID: "plant/error", Message: "m"}, {Severity: SevWarning, ID: "st/warning"}}}}, more...)
+	return &Request{ID: "r-2", RevertOf: "r-1", State: Review, Rounds: []Round{{N: 1, Commit: "c", Tree: "t", Gate: gate}}}
+}
+
+func TestOverrideSaysWhatFailedAndWhyNot(t *testing.T) {
+	bad := func(step GateStepName, unit, id string, finished bool) GateStep {
+		return GateStep{Unit: unit, Step: step, Finished: finished, Naut: NautPin, Diagnostics: []Diagnostic{{Severity: SevError, ID: id}}}
+	}
+	other := bad(StepTest, "lift", "cuttle/test-failed", true)
+	other.Naut = ""
+	for _, c := range []struct {
+		what string
+		more []GateStep
+		why  string // a part of it, "" when it can be overridden
+	}{
+		{"a rule", nil, ""},
+		{"with one that passed", []GateStep{{Step: StepTest, OK: true}}, ""},
+		{"with tests and the system", []GateStep{bad(StepTest, "lift", "cuttle/test-failed", true), bad(StepCuttleCheck, "", "cuttle/remote-unresolved", true)}, ""},
+		{"with a failed build", []GateStep{bad(StepHMIBuild, "lift", "naut/hmi-build", false)}, "the build of the screens of lift failed"},
+		{"with a compile error", []GateStep{bad(StepCheck, "rig", "st/compile", true)}, "naut check of rig failed with an error that nobody can take upon themselves (st/compile)"},
+		{"with tests that broke off", []GateStep{bad(StepTest, "lift", "cuttle/test-failed", false)}, "the tests of lift gave no whole result"},
+		{"with another naut", []GateStep{other}, "Build naut from Nautilus " + NautPin[:12] + " in a clean clone"},
+	} {
+		r := failed(c.more...)
+		o, why := r.Override()
+		if (c.why == "") != (why == "") || !strings.Contains(why, c.why) || (o != nil) != (c.why == "") {
+			t.Errorf("%s: %+v, %q", c.what, o, why)
+		}
+		if o != nil && (o.Hash != r.Latest().GateHash() || o.Failed[0] != (FailedStep{"lift", StepCheck, 1})) {
+			t.Errorf("%s: %+v", c.what, o)
+		}
+		r.RevertOf = ""
+		if o, why := r.Override(); o != nil || why != "" {
+			t.Errorf("%s, no revert: %+v, %q", c.what, o, why)
+		}
+	}
+	r := failed()
+	r.Latest().Gate = []GateStep{{Step: StepCheck, OK: true}}
+	if o, why := r.Override(); o != nil || why != "" {
+		t.Errorf("checks that passed: %+v, %q", o, why)
+	}
+}
+
+// An approval of failed checks is of one result, and says so.
+func TestApproveAlthoughChecksFailed(t *testing.T) {
+	at := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
+	seen := failed().Latest().GateHash()
+	for _, c := range []struct {
+		what   string
+		change func(*Request)
+		hash   string
+		stale  bool
+		ok     bool
+	}{
+		{"as it was seen", func(*Request) {}, seen, false, true},
+		{"without a word", func(*Request) {}, "", false, false},
+		{"with another hash", func(*Request) {}, strings.Repeat("0", 64), true, false},
+		{"another round", func(r *Request) { r.Latest().N = 2 }, seen, true, false},
+		{"another commit", func(r *Request) { r.Latest().Commit = "c2" }, seen, true, false},
+		{"one more warning", func(r *Request) {
+			s := &r.Latest().Gate[0]
+			s.Diagnostics = append(s.Diagnostics, Diagnostic{Severity: SevWarning, ID: "x"})
+		}, seen, true, false},
+		{"other words", func(r *Request) { r.Latest().Gate[0].Diagnostics[0].Message = "n" }, seen, true, false},
+		{"it passes now", func(r *Request) { r.Latest().Gate = []GateStep{{Step: StepCheck, OK: true}} }, seen, true, false},
+		{"it can't be overridden now", func(r *Request) { r.Latest().Gate[0].Naut = "" }, seen, false, false},
+		{"no revert", func(r *Request) { r.RevertOf = "" }, seen, false, false},
+		{"it changes nothing", func(r *Request) { r.Flags = []Flag{{Kind: FlagNoChange}} }, seen, false, false},
+	} {
+		r := failed()
+		c.change(r)
+		l := r.Latest()
+		err := Approval("ana", at, l.N, l.Commit, l.Tree, c.hash)(r)
+		var stale *StaleError
+		if (err == nil) != c.ok || errors.As(err, &stale) != c.stale || (r.Decision != nil) != c.ok || r.GateHolds() != (c.ok || c.what == "it passes now") {
+			t.Errorf("%s: %v, %+v, holds %v", c.what, err, r.Decision, r.GateHolds())
+		}
+		if c.ok && (r.Decision.Overrode == nil || r.Decision.Overrode.Hash != seen || len(r.Decision.Overrode.Failed) != 1) {
+			t.Errorf("%s: %+v", c.what, r.Decision.Overrode)
+		}
+	}
+
+	// It holds for that result only, also through the store's JSON.
+	r := failed()
+	if err := Approval("ana", at, 1, "c", "t", seen)(r); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(r)
+	var back Request
+	if err := json.Unmarshal(b, &back); err != nil || !back.GateHolds() {
+		t.Errorf("read again: %v, %+v", err, back.Decision)
+	}
+	r.Latest().Gate[0].Diagnostics[0].Message = "n"
+	if r.GateHolds() {
+		t.Error("another result holds")
+	}
+	// The lists are asked again: a result that nobody could approve now doesn't hold,
+	// although the approval names it.
+	r = failed()
+	r.Latest().Gate[0].Naut = ""
+	r.Decision = &Decision{Kind: Approve, Overrode: &Overrode{Hash: r.Latest().GateHash()}}
+	if r.GateHolds() {
+		t.Error("a result that can't be overridden any more holds")
+	}
+	r.Latest().Gate = nil
+	if r.GateHolds() {
+		t.Error("no result holds")
+	}
+
+	// An approval of checks that passed is written as it always was.
+	r = failed()
+	r.Latest().Gate = []GateStep{{Step: StepCheck, OK: true, ReqIDs: []string{}, Diagnostics: []Diagnostic{}}}
+	if err := Approval("ana", at, 1, "c", "t", "")(r); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(struct {
+		D *Decision
+		G []GateStep
+	}{r.Decision, r.Latest().Gate})
+	if string(b) != `{"D":{"kind":"approve","by":"ana","at":"2026-12-23T14:00:00Z","round":1,"commit":"c","tree":"t"},"G":[{"unit":"","step":"check","ok":true,"req_ids":[],"diagnostics":[]}]}` {
+		t.Errorf("%s", b)
 	}
 }
