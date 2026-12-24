@@ -764,13 +764,14 @@ func TestDeadlinePassesDuringAnUpload(t *testing.T) {
 // the runner has not acted on it yet. The answer is the runner's once hook
 // returns, which is after hook's round has ended.
 type answered struct {
+	next http.RoundTripper
 	at   int32
 	n    atomic.Int32
 	hook func()
 }
 
 func (a *answered) RoundTrip(r *http.Request) (*http.Response, error) {
-	resp, err := http.DefaultTransport.RoundTrip(r)
+	resp, err := a.next.RoundTrip(r)
 	if err == nil && r.Method == http.MethodPut && a.n.Add(1) == a.at {
 		resp.Body = &heldBody{resp.Body, func() { a.hook(); <-r.Context().Done() }}
 	}
@@ -833,7 +834,7 @@ func TestRoundEndsAsTheUploadIsAnswered(t *testing.T) {
 					http.Error(w, "the proxy's own page", http.StatusForbidden)
 				}
 			})
-			up := &answered{at: int32(c.at), hook: func() {
+			up := &answered{next: h.runner.Client.HTTP.Transport, at: int32(c.at), hook: func() {
 				switch c.by {
 				case "deadline":
 					end.Store(time.Now().Add(100 * time.Millisecond).UnixNano())
