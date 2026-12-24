@@ -651,19 +651,19 @@ func TestLoginBurstIsMeteredAndPerIP(t *testing.T) {
 		f.fails["10.9.9.9"] = append(f.fails["10.9.9.9"], time.Now())
 	}
 	f.mu.Unlock()
-	if ok, _ := f.reserveLogin("192.0.2.7"); !ok {
+	if ok, _ := f.reserveLogin("192.0.2.7", ""); !ok {
 		t.Fatal("another IP was locked out")
 	}
-	if ok, _ := f.reserveLogin("10.9.9.9"); ok {
+	if ok, _ := f.reserveLogin("10.9.9.9", ""); ok {
 		t.Fatal("flooding IP not limited")
 	}
 	// A successful login gives its slot back.
 	ip := "192.0.2.8"
 	for i := 0; i < loginPerIP; i++ {
-		f.reserveLogin(ip)
+		f.reserveLogin(ip, "")
 	}
-	f.releaseLogin(ip)
-	if ok, _ := f.reserveLogin(ip); !ok {
+	f.releaseLogin(ip, "")
+	if ok, _ := f.reserveLogin(ip, ""); !ok {
 		t.Fatal("release did not free a slot")
 	}
 }

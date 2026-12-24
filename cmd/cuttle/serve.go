@@ -355,7 +355,7 @@ func runServe(args []string) int {
 			return svc.WithRunners(st)
 		}, Assets: front.AssetHandler(overlay.Dist()),
 		SpoolDir: filepath.Join(*state, "spool"), Secure: strings.HasPrefix(frontOrigin, "https://"),
-		Runner: onFront,
+		Runner: onFront, Logf: tokens.Logf,
 		ServiceAPI: (&front.ServiceAPI{Intake: svc, Lookup: serviceLookup(svcTokens),
 			SpoolDir: filepath.Join(*state, "spool")}).Handler(),
 	}
