@@ -28,22 +28,32 @@ func TestBwrapFreeSpaceFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tf.Close()
-	free, err := freeBytes(tf)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The walk never runs here: only the floor's own fast poll can catch
 	// the writer (a 2 s poll once let 400 MiB
 	// past the floor).
 	b.WatchEvery = time.Hour
+	var free int64
 	// The filesystem is shared with everything else on the host: a floor
 	// a few MiB under what is free now, so only this sandbox's writes
-	// cross it.
-	b.MinFreeBytes = free - 8<<20
-	code, err, out := run(t, b, Spec{Profile: Agent, Argv: probeArgv("fill-unlinked", "/work/gone"),
-		ReadWrite: []Bind{{Src: tree, Dst: "/work"}}, Limits: Limits{DiskBytes: 1 << 30}})
-	if !errors.Is(err, ErrDiskCap) || code == 0 {
-		t.Fatalf("an unlinked file passed the floor: %d %v %s", code, err, out)
+	// cross it. When another program frees more than that meanwhile (the tests of
+	// other packages build and delete whole binaries), they don't, and it is measured again:
+	// without the floor every try fails.
+	for try := 1; ; try++ {
+		if free, err = freeBytes(tf); err != nil {
+			t.Fatal(err)
+		}
+		b.MinFreeBytes = free - 8<<20
+		code, err, out := run(t, b, Spec{Profile: Agent, Argv: probeArgv("fill-unlinked", "/work/gone"),
+			ReadWrite: []Bind{{Src: tree, Dst: "/work"}}, Limits: Limits{DiskBytes: 1 << 30}})
+		if errors.Is(err, ErrDiskCap) && code != 0 {
+			break
+		}
+		now, _ := freeBytes(tf)
+		msg := fmt.Sprintf("an unlinked file passed the floor: %d %v %s; free %d MiB before, %d MiB after it", code, err, out, free>>20, now>>20)
+		if try == 5 {
+			t.Fatal(msg)
+		}
+		t.Log(msg)
 	}
 	// Below the floor, nothing starts.
 	b.MinFreeBytes = free + 1<<40
