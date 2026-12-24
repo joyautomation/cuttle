@@ -1001,6 +1001,8 @@ func TestLeaseEndedBehindRefusedHeartbeats(t *testing.T) {
 	t.Parallel()
 	var stopped atomic.Int64
 	h := newHarness(t, untilStopped(&stopped))
+	// No heartbeat before the one the agent's start asks for: refused earlier, there is no agent to stop.
+	h.runner.Times.Heartbeat = time.Hour
 	n := h.beats(t, func(i int) int {
 		if i <= 3 {
 			return 404
@@ -1024,6 +1026,8 @@ func TestCuttleRefusesTheHeartbeat(t *testing.T) {
 	for _, code := range []string{runnerapi.CodeUnauthenticated, runnerapi.CodeForbidden} {
 		var stopped atomic.Int64
 		h := newHarness(t, untilStopped(&stopped))
+		// No heartbeat before the one the agent's start asks for: refused earlier, there is no agent to stop.
+		h.runner.Times.Heartbeat = time.Hour
 		n := h.beats(t, func(int) int { return 0 })
 		h.srv.heartbeat = func(runnerapi.HeartbeatBody) (int, any) { return apiErr(code, nil) }
 		if err := h.run(t, func() bool { return h.logged(" lost (") }); err != nil {
