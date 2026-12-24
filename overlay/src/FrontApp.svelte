@@ -31,7 +31,9 @@
 	onMount(instance);
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
-	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => { down = x; if (!x) instance(); },
+	let shown = $state(0); // times the page was shown again after being hidden
+	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => (rows = r), onDown: (x) => (down = x),
+		onShown: () => shown++, onCaughtUp: () => { told++; instance(); },
 		onEvent: (e) => {
 			// Keep events only for the open card; others are fetched when opened.
 			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };
@@ -55,7 +57,7 @@
 			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small></a>
 		{:else}<p>No requests yet</p>{/each}
 	</nav>
-	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} live={live[id] ?? []} draft={draftOf(id)} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>
+	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>
 </main>
 
 <style>

@@ -13,7 +13,8 @@
 
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
-	let { client, id, tick = '', live = [], draft: given }: { client: Client; id: string; tick?: string; live?: AgentEvent[]; draft?: Draft } = $props();
+	// `shown` counts the times the page was shown again after being hidden, with no stream meanwhile.
+	let { client, id, tick = '', shown = 0, live = [], draft: given }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft } = $props();
 	const own = newDraft();
 	const draft = $derived(given ?? own);
 
@@ -24,11 +25,29 @@
 	let seq = 0;
 	let notice = $state('');
 	let settling = $state(false);
+	// The card may be old from when the page is shown again until a read that began after that answers: no
+	// action meanwhile. What is typed stays.
+	let readAt = $state(untrack(() => shown));
+	const held = $derived(shown !== readAt);
+	const wait = $derived(busy || held);
+	let slow = $state(false); // held long enough to say so
+	$effect(() => {
+		if (!held) { slow = false; return; }
+		const t = setTimeout(() => (slow = true), 1000);
+		return () => clearTimeout(t);
+	});
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	let readFailed = '';
+	$effect(() => () => clearTimeout(retry));
 	async function load() {
-		const mine = ++seq;
+		const mine = ++seq, at = untrack(() => shown);
+		clearTimeout(retry);
 		try {
 			const r = await client.get(id);
 			if (mine !== seq) return; // a newer load is under way; never let an older answer show
+			readAt = at;
+			if (readFailed && msg === readFailed) msg = '';
+			readFailed = '';
 			if (draft.round && r.round !== draft.round) {
 				notice = `Updated to round ${r.round}. Look it over before approving.`;
 				settling = true;
@@ -36,7 +55,12 @@
 			}
 			draft.round = r.round;
 			d = r;
-		} catch (e) { if (mine === seq) msg = e instanceof ApiError ? clean(e.message) : 'Cannot reach Cuttle'; }
+		} catch (e) {
+			if (mine !== seq) return;
+			msg = readFailed = e instanceof ApiError ? clean(e.message) : 'Cannot reach Cuttle';
+			// Held buttons come back only with a read: ask again.
+			if (at !== untrack(() => readAt)) retry = setTimeout(load, 3000);
+		}
 	}
 	// What Cuttle's last start did is not in the request: only an ended one can have it.
 	let inst = $state<InstanceEvent>();
@@ -166,6 +190,7 @@
 	<h2>{clean(d.title)}{#if cut}…{/if}</h2>
 	<p class="meta">{clean(d.state)} · round {d.round} · ${d.cost_usd.toFixed(2)} · {clean(d.where.unit || d.where.page)}{d.timed_out ? ' · timed out' : ''}</p>
 	{#if msg}<p class="err" role="alert">{msg}</p>{/if}
+	{#if slow}<p class="notice" role="status">Not read again since this tab was shown.</p>{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}
@@ -207,8 +232,8 @@
 			{#each questions as q, i}
 				<label><Prose text={q} /><textarea rows="2" bind:value={draft.answers[i]}></textarea></label>
 			{/each}
-			<button class="primary" disabled={busy} onclick={useProposals}>Use all proposals</button>
-			<button disabled={busy || draft.answers.some((a) => !a.trim())} onclick={() => act(() => client.answer(d!.id, questions.map((q, i) => ({ q, a: draft.answers[i] }))))}>Send answers</button>
+			<button class="primary" disabled={wait} onclick={useProposals}>Use all proposals</button>
+			<button disabled={wait || draft.answers.some((a) => !a.trim())} onclick={() => act(() => client.answer(d!.id, questions.map((q, i) => ({ q, a: draft.answers[i] }))))}>Send answers</button>
 		</section>
 	{/if}
 
@@ -252,7 +277,7 @@
 	{#if remoteLine}
 		<section class="actions" aria-label="Remote">
 			<p class="notice">{remoteLine}{#if d.remote?.url && safeHref(d.remote.url)}{' '}<a href={safeHref(d.remote.url)} target="_blank" rel="noopener">Open the check</a>{/if}</p>
-			{#if stop}<button disabled={busy} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stop.label}</button><small>{stop.what}</small>{/if}
+			{#if stop}<button disabled={wait} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stop.label}</button><small>{stop.what}</small>{/if}
 		</section>
 	{/if}
 	{#if fix}
@@ -267,30 +292,30 @@
 			{#if now.blocked}<p class="meta">{now.blocked}</p>
 			{:else if sureNow === now.key}
 				<div class="flag red" role="alert"><p><b>Put this revert on the plant before the git server has it?</b></p>{#each now.lines as l}<p>{l}</p>{/each}</div>
-				<button class="reject" disabled={busy} onclick={applyNow}>Apply now</button>
-				<button disabled={busy} onclick={() => (sureNow = '')}>Back</button>
-			{:else}<button disabled={busy} onclick={() => (sureNow = now.key)}>Apply now, push later</button>{/if}
+				<button class="reject" disabled={wait} onclick={applyNow}>Apply now</button>
+				<button disabled={wait} onclick={() => (sureNow = '')}>Back</button>
+			{:else}<button disabled={wait} onclick={() => (sureNow = now.key)}>Apply now, push later</button>{/if}
 		</section>
 	{/if}
 	{#if again}
 		<section class="actions" aria-label="Try again">
 			{#if sureAgain === again}
 				<div class="flag red" role="alert"><p><b>Put this revert on the plant once more?</b></p><p>A unit that runs it already isn't touched. The others are changed over or restarted, and one that can't run it is put back again.</p></div>
-				<button class="reject" disabled={busy} onclick={applyAgain}>Put it on the plant</button>
-				<button disabled={busy} onclick={() => (sureAgain = '')}>Back</button>
-			{:else}<button disabled={busy} onclick={() => (sureAgain = again)}>Try again</button>{/if}
+				<button class="reject" disabled={wait} onclick={applyAgain}>Put it on the plant</button>
+				<button disabled={wait} onclick={() => (sureAgain = '')}>Back</button>
+			{:else}<button disabled={wait} onclick={() => (sureAgain = again)}>Try again</button>{/if}
 		</section>
 	{/if}
 	{#if d.can?.includes('pickup')}
 		<section class="actions" aria-label="Pick up">
 			<label for="pick-{d.id}">To take this on yourself, say what you want done. Your runner gets only your words, not {clean(d.by)}'s text or files.</label>
 			<textarea id="pick-{d.id}" rows="3" placeholder="In your own words" bind:value={draft.mine}></textarea>
-			<button disabled={busy || !draft.mine.trim()} onclick={() => act(() => client.pickup(d!.id, draft.mine).then((r) => ((draft.mine = ''), r)))}>Pick up</button>
+			<button disabled={wait || !draft.mine.trim()} onclick={() => act(() => client.pickup(d!.id, draft.mine).then((r) => ((draft.mine = ''), r)))}>Pick up</button>
 		</section>
 	{/if}
 	{#if d.can?.includes('drop')}
 		<section class="actions" aria-label="Drop">
-			<button disabled={busy} onclick={() => act(() => client.drop(d!.id))}>Drop the pickup</button>
+			<button disabled={wait} onclick={() => act(() => client.drop(d!.id))}>Drop the pickup</button>
 			<small>It goes back to the shared queue as {clean(d.by)} wrote it.</small>
 		</section>
 	{/if}
@@ -315,7 +340,7 @@
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}
-			{#if canRevert(d)}<button disabled={busy} onclick={revert}>Revert this change</button>{/if}
+			{#if canRevert(d)}<button disabled={wait} onclick={revert}>Revert this change</button>{/if}
 		</section>
 	{/if}
 
@@ -354,7 +379,7 @@
 	{#if withdraw}
 		<section class="actions" aria-label="Withdraw">
 			<textarea rows="1" aria-label="Reason to withdraw" placeholder="Reason to withdraw (optional)" bind:value={draft.withdraw}></textarea>
-			<button class="reject" disabled={busy || settling} onclick={() => act(() => client.withdraw(d!.id, withdraw.phase, withdraw.round, draft.withdraw).then((r) => ((draft.withdraw = ''), r)))}>Withdraw</button>
+			<button class="reject" disabled={wait || settling} onclick={() => act(() => client.withdraw(d!.id, withdraw.phase, withdraw.round, draft.withdraw).then((r) => ((draft.withdraw = ''), r)))}>Withdraw</button>
 			<small>{withdraw.what}</small>
 		</section>
 	{/if}
@@ -370,19 +395,19 @@
 				</div>
 				{#if sure === override.hash}
 					<p class="flag red" role="alert"><b>{override.count}, listed above. The screens were not looked at by Cuttle.</b> Cuttle puts this revert on the plant anyway. A unit that doesn't start with it is put back as it runs now.</p>
-					<button class="reject" disabled={busy || settling} onclick={() => approveAnyway(override.hash)}>Approve anyway</button>
-					<button disabled={busy} onclick={() => (sure = '')}>Back</button>
+					<button class="reject" disabled={wait || settling} onclick={() => approveAnyway(override.hash)}>Approve anyway</button>
+					<button disabled={wait} onclick={() => (sure = '')}>Back</button>
 				{:else}
-					<button disabled={busy || settling} onclick={() => (sure = override.hash)}>Approve although checks failed</button>
+					<button disabled={wait || settling} onclick={() => (sure = override.hash)}>Approve although checks failed</button>
 				{/if}
 			{:else}
-				<button class="primary" disabled={busy || settling || !gate.ok} onclick={approve}>Approve</button>
+				<button class="primary" disabled={wait || settling || !gate.ok} onclick={approve}>Approve</button>
 				{#if !gate.ok}<span class="why" role="status">{gate.reason}</span>{/if}
 			{/if}
 			<textarea rows="2" placeholder="Comment: another round" bind:value={draft.comment}></textarea>
-			<button disabled={busy || !draft.comment.trim()} onclick={() => act(() => client.comment(d!.id, draft.comment).then((r) => ((draft.comment = ''), r)))}>Comment</button>
+			<button disabled={wait || !draft.comment.trim()} onclick={() => act(() => client.comment(d!.id, draft.comment).then((r) => ((draft.comment = ''), r)))}>Comment</button>
 			<textarea rows="1" placeholder="Reason to reject" bind:value={draft.reason}></textarea>
-			<button class="reject" disabled={busy} onclick={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}>Reject</button>
+			<button class="reject" disabled={wait} onclick={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}>Reject</button>
 		</section>
 	{/if}
 </article>

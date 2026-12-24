@@ -1,4 +1,5 @@
 import { clean } from './safe';
+import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
 import type { AgentEvent, ListResponse, StateEvent, Summary } from './types';
 
 /** Apply a request.state event to the panel's list. An unknown id means a new
@@ -48,23 +49,24 @@ export interface FeedOpts {
 	onState?: (e: StateEvent) => void;
 	/** request.event frames (agent activity). Front origin only: unit pages are not sent them. */
 	onEvent?: (e: AgentEvent) => void;
+	/** the page is shown again after being hidden: what it shows may be old */
+	onShown?: () => void;
+	/** the stream is back after a time without one: the list is read again here, the rest by the caller */
+	onCaughtUp?: () => void;
 	ES?: typeof EventSource;
 	/** schedule(fn, ms) returns a cancel function */
-	schedule?: (fn: () => void, ms: number) => () => void;
+	schedule?: StreamOpts['schedule'];
+	doc?: StreamOpts['doc'];
 }
 
-const defaultSchedule = (fn: () => void, ms: number) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); };
-
 /** The panel's data: one list load at a time (a second ask becomes one trailing
- * reload), state events applied in place, and a stream that reopens itself.
- * EventSource stops retrying after a 401/403 or a bad content type, so a CLOSED
- * stream is reopened here with backoff; after any outage the list is reloaded. */
+ * reload), and state events applied in place. The stream is the page's one
+ * (stream.ts); after any time without it the list is reloaded. */
 export function startFeed(o: FeedOpts): () => void {
-	const ES = o.ES ?? EventSource;
+	const stream = o.ES || o.doc ? newStream(o) : sharedStream(o.base);
 	const schedule = o.schedule ?? defaultSchedule;
 	let rows: Summary[] = [];
 	let inflight = false, again = false, touched = false, stopped = false;
-	let es: EventSource | null = null, wasDown = false, delay = 1000, cancel: (() => void) | null = null;
 	let recheck: (() => void) | null = null;
 
 	async function load() {
@@ -85,40 +87,30 @@ export function startFeed(o: FeedOpts): () => void {
 		else if (rows.some((r) => r.state === 'queued')) recheck = schedule(() => { recheck = null; void load(); }, QUEUED_RELOAD);
 	}
 
-	function connect() {
-		if (stopped) return;
-		const s = new ES(`${o.base}/_cuttle/api/stream`, { withCredentials: true });
-		es = s;
-		s.addEventListener('open', () => {
-			delay = 1000;
-			if (wasDown) { wasDown = false; o.onDown(false); void load(); }
-		});
-		s.addEventListener('error', () => {
-			wasDown = true; o.onDown(true);
-			if (s.readyState === ES.CLOSED) {
-				s.close();
-				cancel = schedule(() => { cancel = null; connect(); }, delay);
-				delay = Math.min(delay * 2, 30000);
-			}
-		});
-		if (o.onEvent) s.addEventListener('request.event', (m) => {
-			try { o.onEvent!(JSON.parse((m as MessageEvent).data) as AgentEvent); } catch { /* ignore a bad frame */ }
-		});
-		// reset: the stream could not resume from our Last-Event-ID; what we show may be stale.
-		s.addEventListener('reset', () => { void load(); });
-		s.addEventListener('request.state', (m) => {
-			let ev: StateEvent;
-			try { ev = JSON.parse((m as MessageEvent).data) as StateEvent; } catch { return; }
-			const next = applyState(rows, ev), old = rows.find((r) => r.id === ev.id);
-			if (next) { rows = next; touched = true; o.onRows(rows); }
-			o.onState?.(ev);
-			// What the event doesn't carry: who picked it up or a wait on the remote (the same state
-			// and round again), and why a request that was just queued waits.
-			if (!next || ev.state === 'queued' || (old?.state === ev.state && old.round === ev.round)) void load();
-		});
-	}
+	const sub: StreamSub = {
+		down: o.onDown,
+		shown: o.onShown,
+		caughtUp: () => { void load(); o.onCaughtUp?.(); },
+		on: {
+			...(o.onEvent && { 'request.event': (m: MessageEvent) => {
+				try { o.onEvent!(JSON.parse(m.data) as AgentEvent); } catch { /* ignore a bad frame */ }
+			} }),
+			// reset: the stream could not resume from our Last-Event-ID; what we show may be stale.
+			reset: () => { void load(); },
+			'request.state': (m) => {
+				let ev: StateEvent;
+				try { ev = JSON.parse(m.data) as StateEvent; } catch { return; }
+				const next = applyState(rows, ev), old = rows.find((r) => r.id === ev.id);
+				if (next) { rows = next; touched = true; o.onRows(rows); }
+				o.onState?.(ev);
+				// What the event doesn't carry: who picked it up or a wait on the remote (the same state
+				// and round again), and why a request that was just queued waits.
+				if (!next || ev.state === 'queued' || (old?.state === ev.state && old.round === ev.round)) void load();
+			},
+		},
+	};
 
 	void load();
-	connect();
-	return () => { stopped = true; cancel?.(); recheck?.(); es?.close(); };
+	const unsubscribe = stream.subscribe(sub);
+	return () => { stopped = true; recheck?.(); unsubscribe(); };
 }

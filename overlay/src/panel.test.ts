@@ -170,3 +170,29 @@ it('a row says whose it is and what it waits for', () => {
 it('flags what needs the person', () => {
 	expect(needsYou('review') && needsYou('questions') && !needsYou('working')).toBe(true);
 });
+
+describe('startFeed on a page that was hidden', () => {
+	it('reads the list again when the stream is back, tells the caller, and says nothing is down', async () => {
+		FakeES.all = [];
+		let visibility = 'visible', change = () => {};
+		const doc = { get visibilityState() { return visibility as DocumentVisibilityState; }, addEventListener: (_: string, f: unknown) => { change = f as () => void; }, removeEventListener: () => {} };
+		const log: string[] = [];
+		let fetches = 0;
+		const timers: (() => void)[] = [];
+		const stop = startFeed({
+			base: 'http://front', ES: FakeES as never, doc,
+			list: () => { fetches++; return Promise.resolve({ requests: [] }); },
+			onRows: () => {}, onDown: (d) => log.push(`down ${d}`), onShown: () => log.push('shown'), onCaughtUp: () => log.push('caught up'),
+			schedule: (fn) => { timers.push(fn); return () => {}; },
+		});
+		await new Promise((r) => setTimeout(r, 0));
+		visibility = 'hidden'; change();
+		visibility = 'visible'; change();
+		timers.forEach((f) => f());
+		expect(fetches).toBe(1);
+		FakeES.all.at(-1)!.fire('open');
+		expect(fetches).toBe(2);
+		expect(log).toEqual(['shown', 'caught up']);
+		stop();
+	});
+});
