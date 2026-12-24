@@ -407,6 +407,52 @@ func TestASecondClickIsRefused(t *testing.T) {
 	}
 }
 
+// One that was sent and has ended is in nobody's way, or the first would be the last.
+func TestASecondClickAfterTheFirstHasEnded(t *testing.T) {
+	r := store.Request{ID: "r-2", State: store.Approved}
+	for state, blocks := range map[store.State]bool{store.Approved: true, store.Applying: true, store.Applied: false, store.ApplyFailed: false, store.Rejected: false} {
+		x := store.Request{ID: "r-1", State: state, Remote: &store.RemoteGate{MainPushed: true},
+			Decision: &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{By: "ana"}}}
+		if why := inTheWay([]store.Request{x, r}, r); (why != "") != blocks {
+			t.Errorf("%s: %q", state, why)
+		}
+	}
+}
+
+// alsoMerged is main with id on it.
+type alsoMerged struct {
+	Workspace
+	id string
+}
+
+func (w alsoMerged) Merges(ctx context.Context, without string) ([]Merge, error) {
+	ms, err := w.Workspace.Merges(ctx, without)
+	return append([]Merge{{ID: w.id}}, ms...), err
+}
+
+// A request whose push is through, and that isn't applied yet, holds no main. It still
+// would put the plant back behind the revert, so nothing is offered.
+func TestNoOfferBehindOneThatIsStillApplied(t *testing.T) {
+	e, rv2 := twoWaiting(t)
+	s := e.service()
+	o, err := s.Get(e.ctx, front, rv2)
+	e.ok(err)
+	_, err = e.st.Transition(e.rv, store.Applying, func(x *store.Request) error {
+		x.RevertOf, x.Merge, x.Remote = "", "m", &store.RemoteGate{Phase: store.RemoteStaged, MainPushed: true}
+		return nil
+	})
+	e.ok(err)
+	e.b.WS = alsoMerged{e.b.WS, e.rv}
+	d, err := s.Get(e.ctx, front, rv2)
+	e.ok(err)
+	if d.ApplyNow == nil || d.ApplyNow.Blocked != e.rv+" is merged and still on its way" || slices.Contains(d.Can, api.CanApplyNow) {
+		t.Errorf("offer %+v, can %v", d.ApplyNow, d.Can)
+	}
+	if _, err := s.ApplyNow(e.ctx, front, rv2, overTheWire(t, o.ApplyNow)); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), e.rv+" is merged") || e.get(rv2).GoesNow() {
+		t.Errorf("the click: %v", err)
+	}
+}
+
 // midClick does something while a click asks what goes along: after its first look at the
 // other requests, and before it is saved.
 type midClick struct {
