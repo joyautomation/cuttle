@@ -50,7 +50,6 @@ type Change struct {
 type File struct {
 	dir  string
 	lock *os.File // flock held while open: one process per state dir
-	now  func() time.Time
 
 	// mu guards locks, and serializes CreateNew's choice of an id.
 	mu sync.Mutex
@@ -64,6 +63,10 @@ type File struct {
 	// change on (enqueue it) and must never call the store, which would
 	// deadlock.
 	OnChange func(Change)
+
+	// Now is the clock behind a new request's id and stamps, and behind
+	// UpdatedAt. Default time.Now; set it before the store is used.
+	Now func() time.Time
 
 	// Logf reports what doesn't fail a call, such as a directory fsync
 	// that failed after a save had already taken effect. Default log.Printf.
@@ -97,7 +100,7 @@ func Open(dir string) (*File, error) {
 		}
 		return nil, err
 	}
-	f := &File{dir: dir, lock: lf, now: time.Now, locks: map[string]*sync.Mutex{}, Logf: log.Printf}
+	f := &File{dir: dir, lock: lf, Now: time.Now, locks: map[string]*sync.Mutex{}, Logf: log.Printf}
 	stale, _ := filepath.Glob(filepath.Join(dir, ".tmp-*"))
 	for _, p := range stale {
 		os.Remove(p)
@@ -147,7 +150,7 @@ func (f *File) lockForLocked(id string) *sync.Mutex {
 // A concurrent Create can take it first; CreateNew allocates and creates
 // in one step.
 func (f *File) NewID() (string, error) {
-	day := f.now().UTC().Format("20060102")
+	day := f.Now().UTC().Format("20060102")
 	names, err := filepath.Glob(filepath.Join(f.dir, "r-"+day+"-*.json"))
 	if err != nil {
 		return "", err
@@ -205,7 +208,7 @@ func (f *File) create(r Request, m *sync.Mutex) (Request, error) {
 	m.Lock()
 	defer m.Unlock()
 	if r.CreatedAt.IsZero() {
-		r.CreatedAt = f.now().UTC()
+		r.CreatedAt = f.Now().UTC()
 	}
 	if r.UpdatedAt.IsZero() {
 		r.UpdatedAt = r.CreatedAt
@@ -329,7 +332,7 @@ func (f *File) change(id string, fn func(*Request) error) (Request, error) {
 	if cur.ID != id {
 		return Request{}, errors.New("store: a change may not alter the id")
 	}
-	cur.UpdatedAt = f.now().UTC()
+	cur.UpdatedAt = f.Now().UTC()
 	cur.Normalize()
 	if err := f.write(cur, false); err != nil {
 		return Request{}, err
