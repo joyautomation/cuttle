@@ -286,6 +286,10 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   of `cuttle serve` looks at once. `serve.log` says whether it works, and names any libraries to install. Even with it some screens are left out, and the card says so: open the twin
   and look before you approve.
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
+- **Saved values can be lost when a change gives a tag another type.** If the saved value (a setpoint, say) doesn't fit
+  the new type, the unit starts with that tag at its initial value; a struct with one such member starts whole at its
+  initial value. The card doesn't say so, and reverting the change doesn't bring the value back. Write such values down
+  before you approve.
 - The example plant runs simulated; connecting real devices is not part of this page.
 
 ## More
