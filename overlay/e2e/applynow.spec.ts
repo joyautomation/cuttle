@@ -87,11 +87,12 @@ test('a main that was changed by hand comes with the commands that put it back',
 	await expect(card.getByLabel('Apply now', { exact: true })).toBeVisible();
 	await expect(there).toHaveCount(0);
 	const a = 'a'.repeat(40), b = 'b'.repeat(40);
-	const commands = ['git fetch origin refs/heads/main', `git push --force-with-lease=refs/heads/main:${a} origin ${b}:refs/heads/main`];
+	const commands = `git fetch origin refs/heads/main && git push --force-with-lease=refs/heads/main:${a} origin ${b}:refs/heads/main`;
 	Object.assign(fake.details['r-now'], { git_fix: commands, remote: { ...fake.details['r-now'].remote, trouble: 'diverged' } });
 	await page.clock.runFor(21_000); // the open card reads it by itself
 	await expect(there).toContainText('Somebody who may change main on the git server can put it back.');
-	expect(await there.locator('pre').textContent()).toBe(commands.join('\n'));
+	expect(await there.locator('pre').textContent()).toBe(commands); // one line, however the card wraps it
+	expect(await there.locator('pre').evaluate((p) => p.scrollWidth <= p.clientWidth)).toBe(true);
 	await fits(page);
 });
 

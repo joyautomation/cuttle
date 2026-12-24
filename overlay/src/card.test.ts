@@ -385,9 +385,17 @@ describe('a revert that goes onto the plant before its push', () => {
 	it('gives the commands for the git server, with what they do', () => {
 		const d = fx('detail_remote_down');
 		expect(gitFixOf(d)).toBeUndefined();
-		d.git_fix = ['git fetch origin x', 'git push origin y']; d.remote!.trouble = 'diverged';
-		expect(gitFixOf(d)).toEqual({ say: expect.stringMatching(/put it back.*on a branch of its own:$/), commands: 'git fetch origin x\ngit push origin y' });
-		d.remote!.trouble = 'refused'; expect(gitFixOf(d)!.say).toMatch(/^If main is protected.*Merging the branch there doesn't do it/);
+		d.git_fix = 'git fetch origin x && git push origin y'; d.remote!.trouble = 'diverged';
+		expect(gitFixOf(d)).toEqual({ say: expect.stringMatching(/put it back.*whose 'origin' is this git server.*on a branch of its own:$/), commands: 'git fetch origin x && git push origin y' });
+		d.remote!.trouble = 'refused'; expect(gitFixOf(d)!.say).toMatch(/^If main is protected.*whose 'origin' is this git server.*Merging the branch there doesn't do it/);
+	});
+	it('says that the git server lacks the branch when there are no commands for a main changed by hand', () => {
+		const d = fx('detail_ahead_again'), all = () => aheadLines(d)!.lines.join(' ');
+		d.decision!.apply_now!.again = undefined;
+		expect(all()).toMatch(/has to put it back to a commit that Cuttle made/);
+		d.remote!.at_branch = undefined; d.git_fix = undefined;
+		expect(all()).toContain("doesn't have the branch that the git commands for this need (cuttle/r-20261215-0013)");
+		expect(all()).not.toMatch(/has to put it back/);
 	});
 	it('names a unit that is down, and not everything on main', () => {
 		const d = fx('detail_remote_down'), o = d.apply_now!;

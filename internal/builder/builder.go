@@ -1502,7 +1502,10 @@ func (b *Builder) converge(ctx context.Context, r store.Request) (contract.Apply
 	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: r.ID, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
 	if aerr != nil {
 		b.Logf("builder: %s: apply: %v", r.ID, aerr)
-		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}}
+		res = contract.ApplyResult{Commit: r.Merge, OK: false, Units: []contract.UnitApply{}, Error: shortText(aerr.Error())}
+		if r.Apply != nil { // once more: no unit was touched, so each is as the last result says
+			res.Units = append(res.Units, r.Apply.Units...)
+		}
 	}
 	return res, nil
 }

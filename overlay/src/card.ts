@@ -236,7 +236,8 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 			...(d.waiting ? [sentence(d.waiting.text)] : []), ...(g?.main_pushed ? [] : ['Cuttle changes nothing else on the plant until the git server has it.'])] };
 	}
 	if (g?.main_pushed) return undefined;
-	const next = g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
+	const next = g?.trouble === 'diverged' && !g.at_branch ? `Somebody changed main on the git server by hand. Cuttle goes on by itself once main there is at a commit that Cuttle made. The git server doesn't have the branch that the git commands for this need (cuttle/${clean(d.id)}); Cuttle keeps trying to put it there.`
+		: g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
 		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
 		: g?.trouble ? 'Cuttle can\'t reach the git server and keeps trying. If it is gone for good, start Cuttle with another one, or with none.' : 'Its push comes next.';
 	return { red: true, lines: [
@@ -248,12 +249,12 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 
 /** The commands that let a revert through at the git server, and what is said above them. */
 export function gitFixOf(d: Detail): { say: string; commands: string } | undefined {
-	if (!d.git_fix?.length) return undefined;
+	if (!d.git_fix) return undefined;
 	return {
 		say: d.remote?.trouble === 'diverged'
-			? 'Somebody who may change main on the git server can put it back. They type this in their clone of it. What was put on main stays, on a branch of its own:'
-			: 'If main is protected on the git server, somebody who may change it can let this commit in. They type this in their clone of it. Merging the branch there doesn\'t do it: that makes another commit, and Cuttle then sees a main that was changed by hand.',
-		commands: d.git_fix.map(clean).join('\n'),
+			? 'Somebody who may change main on the git server can put it back. They type this in a clone of it whose \'origin\' is this git server. What was put on main stays, on a branch of its own:'
+			: 'If main is protected on the git server, somebody who may change it can let this commit in. They type this in a clone of it whose \'origin\' is this git server. Merging the branch there doesn\'t do it: that makes another commit, and Cuttle then sees a main that was changed by hand.',
+		commands: clean(d.git_fix),
 	};
 }
 

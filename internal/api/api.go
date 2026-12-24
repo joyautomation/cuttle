@@ -154,8 +154,8 @@ type Detail struct {
 	// can't yet. Empty for an agent.
 	ApplyNow *ApplyOffer `json:"apply_now,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
-	// it, a command each, when that lets a revert through. Empty for an agent.
-	GitFix []string `json:"git_fix,omitempty"`
+	// it, one line, when that lets a revert through. Empty for an agent.
+	GitFix string `json:"git_fix,omitempty"`
 }
 
 // ApplyOffer is what an ApplyNowBody sends back unchanged. With Blocked, a sentence

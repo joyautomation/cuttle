@@ -85,7 +85,9 @@ export interface FailedStep { unit: string; step: string; errors: number }
 export interface UnitApply {
 	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
 }
-export interface Apply { commit: string; ok: boolean; units: UnitApply[] }
+export interface Apply { commit: string; ok: boolean; units: UnitApply[];
+	/** why no unit was tried at all; units is then what an earlier result said */
+	error?: string }
 
 export interface Detail {
 	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;
@@ -132,8 +134,8 @@ export interface Detail {
 	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | 'apply-again' | string)[];
 	/** on an approved revert whose push isn't through */
 	apply_now?: ApplyOffer;
-	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, a command each */
-	git_fix?: string[];
+	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, one line */
+	git_fix?: string;
 	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the
 	 * approval), or, in blocked, why nobody can: a sentence without its full stop */
 	override?: { hash?: string; failed?: FailedStep[]; blocked?: string };
@@ -145,6 +147,8 @@ export interface RemoteGate {
 	url?: string; detail?: string; pushed_at?: string; checked_at?: string; main_pushed?: boolean;
 	/** why a revert waits for the remote; detail has the words */
 	trouble?: 'down' | 'diverged' | 'refused' | 'ci-red' | 'ci-none' | 'ci-running' | string;
+	/** the commit that Cuttle put on branch there; absent when none got through */
+	at_branch?: string;
 }
 /** text is Cuttle's, one line, for the person reading. */
 export interface Waiting {

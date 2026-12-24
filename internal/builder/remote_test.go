@@ -27,6 +27,8 @@ type fakeRemote struct {
 	branches    map[string]string // id → commit pushed
 	remoteMain  string
 	ciAsked     []string
+	keepLimited bool   // the last KeepBranch had a time limit
+	onKeep      func() // runs inside KeepBranch, outside the lock
 	onCheckMain func() // runs inside CheckMain/HeldHead, outside the lock
 }
 
@@ -67,6 +69,23 @@ func (f *fakeRemote) PushBranch(ctx context.Context, id, c string) error {
 	f.note("pushbranch")
 	if f.pushErr != nil {
 		return f.pushErr
+	}
+	f.branches[id] = c
+	return nil
+}
+func (f *fakeRemote) KeepBranch(ctx context.Context, id, c string) error {
+	if f.onKeep != nil {
+		f.onKeep()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.note("keepbranch")
+	_, f.keepLimited = ctx.Deadline()
+	if f.pushErr != nil {
+		return f.pushErr
+	}
+	if at := f.branches[id]; at != "" && at != c {
+		return &RefusedError{Why: "rejected: " + at + " is there"}
 	}
 	f.branches[id] = c
 	return nil

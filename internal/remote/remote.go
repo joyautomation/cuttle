@@ -289,11 +289,7 @@ func refusal(e *gitErr) error {
 }
 
 func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 300 {
-		s = s[:300]
-	}
-	return s
+	return builder.CutText(strings.Join(strings.Fields(s), " "))
 }
 
 // CheckMain implements builder.Remote.
@@ -375,6 +371,14 @@ func (r *Remote) PushBranch(ctx context.Context, id, commit string) error {
 	// cuttle/<id> is Cuttle's own namespace: a re-stage (a sibling commit
 	// after a failed delete) may replace it. Main is never forced.
 	return r.push(ctx, "+"+commit+":refs/heads/cuttle/"+id)
+}
+
+// KeepBranch implements builder.Remote.
+func (r *Remote) KeepBranch(ctx context.Context, id, commit string) error {
+	if !idRe.MatchString(id) || !oidRe.MatchString(commit) {
+		return errors.New("remote: bad id or commit")
+	}
+	return r.push(ctx, commit+":refs/heads/cuttle/"+id)
 }
 
 // PushMain implements builder.Remote: fast-forward only, never forced.

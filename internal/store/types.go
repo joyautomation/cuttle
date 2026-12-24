@@ -130,6 +130,9 @@ type RemoteGate struct {
 	Trouble Trouble `json:"trouble,omitempty"`
 	// Theirs is the commit that the remote's main was at, with Trouble diverged.
 	Theirs string `json:"theirs,omitempty"`
+	// AtBranch is the commit that Cuttle's last push of Branch put there, "" when none got
+	// through. The commands on the card (GitFix) need it: without it no clone has the commit.
+	AtBranch string `json:"at_branch,omitempty"`
 }
 
 // Trouble is what keeps a revert from getting through the remote. It is Cuttle's own

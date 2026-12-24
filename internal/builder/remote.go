@@ -63,8 +63,11 @@ type Remote interface {
 	// MainHolds says whether the remote's main is commit, or has it as an ancestor. A
 	// remote without a main, or with one that Cuttle's repo lacks, is a no.
 	MainHolds(ctx context.Context, commit string) (bool, error)
-	// PushBranch pushes commit as cuttle/<id>, never forced.
+	// PushBranch pushes commit as cuttle/<id>, in place of what is there.
 	PushBranch(ctx context.Context, id, commit string) error
+	// KeepBranch is PushBranch without force: it never replaces a commit that isn't
+	// below commit.
+	KeepBranch(ctx context.Context, id, commit string) error
 	// CI reads the required checks for commit.
 	CI(ctx context.Context, commit string) (CIResult, error)
 	// PushMain pushes commit to the remote's main, fast-forward only.
@@ -339,7 +342,7 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 			if x.Remote == nil || x.Remote.Staged != rg.Staged {
 				return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
 			}
-			x.Remote.Phase, x.Remote.PushedAt = store.RemoteWaiting, &now
+			x.Remote.Phase, x.Remote.PushedAt, x.Remote.AtBranch = store.RemoteWaiting, &now, rg.Staged
 			x.Remote.Trouble, x.Remote.Detail = "", ""
 			return nil
 		})
@@ -698,7 +701,7 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 	var ref *RefusedError
 	refused := errors.As(err, &ref)
 	if r.RevertOf != "" && ctx.Err() == nil {
-		return b.waitForRemote(r, err)
+		return b.waitForRemote(ctx, r, err)
 	}
 	if !refused {
 		return err
@@ -714,7 +717,7 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 // waitForRemote keeps the revert r approved where it is on its way, and sets its next
 // try. That isn't an error of the step, however often it happens: the bad change is on
 // the plant meanwhile, and only the remote, or a person, can end the wait.
-func (b *Builder) waitForRemote(r store.Request, err error) error {
+func (b *Builder) waitForRemote(ctx context.Context, r store.Request, err error) error {
 	theirs := ""
 	trouble, detail := store.TroubleDown, "the git server or its CI gives no answer, so this waits and asks again: "+shortText(err.Error())
 	var ref *RefusedError
@@ -725,7 +728,10 @@ func (b *Builder) waitForRemote(r store.Request, err error) error {
 	case ref != nil:
 		trouble, detail = store.TroubleRefused, "the git server refuses it, so this waits and asks again: "+shortText(ref.Why)
 	}
-	return b.keepWaiting(r, trouble, detail, func(g *store.RemoteGate) { g.Theirs = theirs })
+	if err := b.keepWaiting(r, trouble, detail, func(g *store.RemoteGate) { g.Theirs = theirs }); err != nil || theirs == "" {
+		return err
+	}
+	return b.keepOurs(ctx, r.ID)
 }
 
 // keepWaiting saves why the approved revert r waits, and when it is tried again. also: what
@@ -812,7 +818,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		reason = where + ", push pending: " + shortText(reason)
 		up, checks, url := false, "", ""
 		if ref != nil {
-			up, checks, url = b.offerBranch(ctx, r)
+			if up, checks, url = b.offerBranch(ctx, r); !up && r.Remote.AtBranch == "" {
+				checks = noBranch(r.ID)
+			}
 		}
 		_, uerr := b.Store.Update(r.ID, func(x *store.Request) error {
 			if x.Remote == nil {
@@ -825,6 +833,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 			if up {
 				now := b.now().UTC()
 				x.Remote.Phase, x.Remote.Staged, x.Remote.PushedAt, x.Remote.URL = store.RemoteWaiting, r.Merge, &now, url
+				x.Remote.AtBranch = r.Merge
 			}
 			return nil
 		})
@@ -870,12 +879,21 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 
 // shortText cleans text from a remote or git for the card: one line, no
 // control characters, at most 300 bytes.
-func shortText(s string) string {
-	s = oneLine(strings.Join(strings.Fields(s), " "))
-	if len(s) > 300 {
-		s = strings.ToValidUTF8(s[:300], "") + "…"
+func shortText(s string) string { return CutText(oneLine(strings.Join(strings.Fields(s), " "))) }
+
+// CutText cuts s to 300 bytes, at a word, with "…" for the rest.
+func CutText(s string) string {
+	const most = 300 - len("…")
+	if len(s) <= 300 {
+		return s
 	}
-	return s
+	cut := strings.ToValidUTF8(s[:most], "")
+	if s[most] != ' ' {
+		if i := strings.LastIndexByte(cut, ' '); i > most/2 { // else one very long word
+			cut = cut[:i]
+		}
+	}
+	return strings.TrimRight(cut, " ") + "…"
 }
 
 // safeURL keeps a remote's link only if it is a plain https URL (or a

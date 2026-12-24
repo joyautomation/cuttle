@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -408,5 +409,25 @@ func TestOnlyAPersonAppliesAgain(t *testing.T) {
 	}
 	if _, err := s.ApplyAgain(e.ctx, front, e.rv, b); code(err) != api.CodeWrongState {
 		t.Errorf("a second click: %v", err)
+	}
+}
+
+type noApply struct{}
+
+func (noApply) Apply(context.Context, contract.ApplyRequest) (contract.ApplyResult, error) {
+	return contract.ApplyResult{}, errors.New("system.yaml can't be read")
+}
+
+// When no unit could even be tried, the card still says what each one runs, and why.
+func TestOnceMoreThatCannotBeMade(t *testing.T) {
+	e := notTaken(t)
+	was := e.get(e.rv).Apply.Units
+	e.ck.add(time.Second)
+	e.ok(e.again())
+	e.b.Applier = noApply{}
+	e.b.Step(e.ctx)
+	r := e.want(e.rv, store.Applying)
+	if len(was) == 0 || !reflect.DeepEqual(r.Apply.Units, was) || r.Apply.OK || r.Apply.Error != "system.yaml can't be read" || r.Decision.ApplyNow.Again != nil {
+		t.Errorf("%+v, before it %+v", r.Apply, was)
 	}
 }

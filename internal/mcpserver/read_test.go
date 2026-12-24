@@ -839,3 +839,15 @@ func TestGetSystemManyUnits(t *testing.T) {
 		t.Errorf("%d units, truncated %v", len(v.Units), v.Truncated)
 	}
 }
+
+// Which commits the git server has isn't an agent's to know.
+func TestAnAgentIsNotToldTheServersCommits(t *testing.T) {
+	d := hostileDetail()
+	theirs, at := strings.Repeat("7a", 20), strings.Repeat("8b", 20)
+	d.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Trouble: store.TroubleDiverged, Theirs: theirs, AtBranch: at}
+	d.GitFix = "git push origin " + theirs + ":refs/heads/main"
+	v, err := json.Marshal(viewRequest(d))
+	if err != nil || strings.Contains(string(v), theirs) || strings.Contains(string(v), at) {
+		t.Errorf("%v %s", err, v)
+	}
+}

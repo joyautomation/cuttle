@@ -305,6 +305,7 @@
 			{#if d.merge}<p>Merged into main as <code>{clean(d.merge).slice(0, 12)}</code>.</p>{/if}
 			{#if d.apply}
 				<p class={d.apply.ok ? 'ok' : 'bad'}>{d.apply.ok ? 'Applied to every unit.' : d.apply.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.'}</p>
+				{#if d.apply.error}<p class="bad">The last try didn't get to any unit: {clean(d.apply.error)}{#if d.apply.units.length}. What each unit runs is from the try before:{/if}</p>{/if}
 				{#each d.apply.units as u}
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(u.action)}: {u.ok ? 'ok' : 'failed'}{u.rolled_back ? ', rolled back to the previous commit' : ''}{u.error ? ` (${clean(u.error)})` : ''}</p>
 				{/each}
@@ -386,7 +387,7 @@
 {/if}
 
 <style>
-	.commands { background: #111; padding: 8px; overflow: auto; margin: 8px 0; border-radius: 6px; }
+	.commands { background: #111; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; border-radius: 6px; }
 	/* Type scale: 13 small, 15 body, 17 section, 22 title. Space scale: 4 8 12 16 24. Touch targets 44. */
 	/* No word may make the page wider than a phone: what lies beside the screen is not seen. */
 	.card { font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; max-width: 900px; margin: 0 auto; padding: 16px; overflow-wrap: anywhere; }
