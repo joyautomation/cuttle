@@ -11,6 +11,20 @@ export class ApiError extends Error {
 	constructor(public status: number, public body: ErrorBody['error']) { super(body.message); }
 }
 
+// A call that changes something is given up after a while without an answer. With the browser's
+// connections all in use it waits in the browser, and without a limit is sent whenever one is free,
+// long after the click. Given up, it is never sent.
+export const ACT_LIMIT = 15_000;
+/** A request with files: the server reads an upload for up to 5 min. */
+export const UPLOAD_LIMIT = 5 * 60_000;
+/** Ending a wait for CI or for the push answers only after git has deleted the branch on the git server, which it may take 2 min for. */
+export const STOP_WAIT_LIMIT = 150_000;
+
+/** The call was given up. It may or may not have reached Cuttle. */
+export class NoAnswer extends Error {
+	constructor() { super('no answer from Cuttle'); }
+}
+
 /** Where to sign in again. On the front: the login page, back to where we were. */
 export const loginUrl = (base: string, here: { pathname: string; search: string; hash: string } = location) =>
 	`${base}/_cuttle/login?next=${encodeURIComponent(here.pathname + here.search + here.hash)}`;
@@ -48,6 +62,14 @@ export interface Client {
 
 export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth?: () => void): Client {
 	const url = (p: string) => `${base}/_cuttle/api${p}`;
+	// Every call that isn't a read has a limit.
+	async function act<T>(p: string, init: RequestInit, limit = ACT_LIMIT): Promise<T> {
+		const ac = new AbortController();
+		const t = setTimeout(() => ac.abort(), limit);
+		try { return await call<T>(p, { method: 'POST', ...init, signal: ac.signal }); }
+		catch (e) { throw ac.signal.aborted && !(e instanceof ApiError) ? new NoAnswer() : e; }
+		finally { clearTimeout(t); }
+	}
 	async function call<T>(p: string, init: RequestInit = {}): Promise<T> {
 		// A custom header makes the request non-simple, so a cross-site form or image can't forge it.
 		const headers = { ...(init.headers as Record<string, string> | undefined), 'X-Cuttle-Req': '1' };
@@ -60,8 +82,8 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		}
 		return (await r.json()) as T;
 	}
-	const json = (method: string, body: unknown): RequestInit => ({
-		method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+	const json = (body: unknown): RequestInit => ({
+		headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 	});
 	const enc = encodeURIComponent;
 	return {
@@ -75,19 +97,19 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 			fd.set('where', JSON.stringify(where));
 			for (const f of files) fd.append('attachments', f, f.name);
 			if (crop) fd.set('crop', crop, 'crop.png');
-			return call('/requests', { method: 'POST', body: fd });
+			return act('/requests', { body: fd }, files.length || crop ? UPLOAD_LIMIT : ACT_LIMIT);
 		},
-		answer: (id, answers) => call(`/requests/${enc(id)}/answer`, json('POST', { answers })),
-		comment: (id, text) => call(`/requests/${enc(id)}/comment`, json('POST', { text })),
-		approve: (id, v) => call(`/requests/${enc(id)}/approve`, json('POST', v)),
-		reject: (id, reason) => call(`/requests/${enc(id)}/reject`, json('POST', { reason })),
-		applyNow: (id, o) => call(`/requests/${enc(id)}/apply-now`, json('POST', { round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
-		applyAgain: (id, appliedAt) => call(`/requests/${enc(id)}/apply-again`, json('POST', { applied_at: appliedAt })),
-		revert: (id) => call(`/requests/${enc(id)}/revert`, { method: 'POST' }),
-		pickup: (id, text) => call(`/requests/${enc(id)}/pickup`, json('POST', { text })),
-		drop: (id) => call(`/requests/${enc(id)}/drop`, { method: 'POST' }),
-		stop: (id, phase) => call(`/requests/${enc(id)}/stop`, json('POST', { phase })),
-		withdraw: (id, phase, round, reason) => call(`/requests/${enc(id)}/stop`, json('POST', { phase, round, reason })),
+		answer: (id, answers) => act(`/requests/${enc(id)}/answer`, json({ answers })),
+		comment: (id, text) => act(`/requests/${enc(id)}/comment`, json({ text })),
+		approve: (id, v) => act(`/requests/${enc(id)}/approve`, json(v)),
+		reject: (id, reason) => act(`/requests/${enc(id)}/reject`, json({ reason })),
+		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
+		applyAgain: (id, appliedAt) => act(`/requests/${enc(id)}/apply-again`, json({ applied_at: appliedAt })),
+		revert: (id) => act(`/requests/${enc(id)}/revert`, {}),
+		pickup: (id, text) => act(`/requests/${enc(id)}/pickup`, json({ text })),
+		drop: (id) => act(`/requests/${enc(id)}/drop`, {}),
+		stop: (id, phase) => act(`/requests/${enc(id)}/stop`, json({ phase }), STOP_WAIT_LIMIT),
+		withdraw: (id, phase, round, reason) => act(`/requests/${enc(id)}/stop`, json({ phase, round, reason })),
 		instance: () => call('/instance'),
 		logicDiagram: (task, signal) => call(`/logic/diagram?task=${enc(task)}`, { signal }),
 		diagram: (id, path, signal) => call(`/requests/${enc(id)}/diagram?path=${enc(path)}`, { signal }),

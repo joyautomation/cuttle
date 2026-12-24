@@ -1,8 +1,10 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { accept } from './attach';
-	import { ApiError, FRONT, isUnauth, loginUrl, type Client } from './api';
+	import { onDestroy } from 'svelte';
+	import { ApiError, FRONT, isUnauth, loginUrl, NoAnswer, type Client } from './api';
 	import { viewInfo, whereFor } from './point';
+	import { refused, RETRY } from './panel';
 	import type { Where } from './types';
 
 	let { client, onsent, onclose }: { client: Client; onsent: (id: string) => void; onclose: () => void } = $props();
@@ -34,6 +36,15 @@
 		where = whereFor(path, viewInfo(), e.pageX, e.pageY);
 	}
 
+	let gone = false, again: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => { gone = true; clearTimeout(again); });
+	// After no answer, Send is offered again only once the list has answered: a request that did arrive is in it.
+	async function readList(): Promise<void> {
+		try { await client.list(); } catch (e) {
+			if (!refused(e) && !gone) { await new Promise((r) => (again = setTimeout(r, RETRY))); return readList(); }
+		}
+	}
+
 	async function send() {
 		if (!text.trim() || busy) return;
 		busy = true;
@@ -43,7 +54,10 @@
 			onsent(id);
 		} catch (e) {
 			if (isUnauth(e)) needSignIn = true;
-			else errors = [e instanceof ApiError ? `${e.body.code}: ${e.message}` : 'could not reach Cuttle'];
+			else if (e instanceof NoAnswer) {
+				errors = ['No answer from Cuttle: the request may or may not have been sent. Look in Requests before you send it again.'];
+				await readList();
+			} else errors = [e instanceof ApiError ? `${e.body.code}: ${e.message}` : 'could not reach Cuttle'];
 		} finally {
 			busy = false;
 		}

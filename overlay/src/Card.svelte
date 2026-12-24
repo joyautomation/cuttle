@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
-	import { ApiError, type Client } from './api';
+	import { ApiError, NoAnswer, type Client } from './api';
 	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, undoneText, unitOutcome, NO_COPY, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -25,10 +25,12 @@
 	let seq = 0;
 	let notice = $state('');
 	let settling = $state(false);
-	// The card may be old from when the page is shown again until a read that began after that answers: no
-	// action meanwhile. What is typed stays.
+	// The card may be old from when the page is shown again, or an action got no answer, until a read that
+	// began after that answers: no action meanwhile. What is typed stays.
+	let lost = $state(0); // actions that got no answer
+	let noAnswer = $state('');
 	let readAt = $state(untrack(() => shown));
-	const held = $derived(shown !== readAt);
+	const held = $derived(shown + lost !== readAt);
 	const wait = $derived(busy || held);
 	let slow = $state(false); // held long enough to say so
 	$effect(() => {
@@ -40,7 +42,7 @@
 	let readFailed = '';
 	$effect(() => () => clearTimeout(retry));
 	async function load() {
-		const mine = ++seq, at = untrack(() => shown);
+		const mine = ++seq, at = untrack(() => shown + lost);
 		clearTimeout(retry);
 		try {
 			const r = await client.get(id);
@@ -101,16 +103,24 @@
 	const events = $derived(mergeEvents(fetched, live));
 
 	async function act(f: () => Promise<Detail | { id: string }>) {
-		busy = true; msg = '';
+		busy = true; msg = ''; noAnswer = '';
 		try {
 			const r = await f();
 			if ('state' in r) d = r;
 		} catch (e) {
-			if (e instanceof ApiError && (e.body.code === 'stale_round' || e.body.code === 'wrong_state')) {
+			if (e instanceof NoAnswer) unanswered();
+			else if (e instanceof ApiError && (e.body.code === 'stale_round' || e.body.code === 'wrong_state')) {
 				msg = e.body.code === 'stale_round' ? 'A newer round arrived. Review it before approving.' : clean(e.message);
 				await load();
 			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
 		} finally { busy = false; }
+	}
+
+	// Nothing is tried again by itself: the request is read, and the person goes by what it says.
+	function unanswered(more = '') {
+		noAnswer = `No answer from Cuttle: this may or may not have reached it. Look at what the request says before you try again.${more}`;
+		lost++;
+		void load();
 	}
 
 	// A diagram file's code change stays open until its diagram is drawn and shows the whole change; only then
@@ -159,9 +169,12 @@
 
 	async function revert() {
 		if (!d) return;
-		busy = true; msg = '';
+		busy = true; msg = ''; noAnswer = '';
 		try { const r = await client.revert(d.id); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
-		catch (e) { msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle'; }
+		catch (e) {
+			if (e instanceof NoAnswer) unanswered(' A revert that was filed is in the list.');
+			else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
+		}
 		finally { busy = false; }
 	}
 	// A panel the reader taps open fades its content in; one the card opens by itself (a failed check, a change the diagram
@@ -420,8 +433,10 @@
 			<button class="reject" disabled={wait} onclick={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}>Reject</button>
 		</section>
 	{/if}
-	<!-- Laid over the page, at the bottom: it moves no button, and is seen however far down the card is read. -->
-	{#if slow}<p class="notice unread" role="status">Not read again since this tab was shown.</p>{/if}
+	<!-- Laid over the page, at the bottom: it moves no button, and is seen however far down the card is read.
+	     What got no answer stays until the next action, so the card gets room to scroll clear of it. -->
+	{#if noAnswer}<div class="covered"></div><p class="err unread" role="alert">{noAnswer}</p>
+	{:else if slow}<p class="notice unread" role="status">Not read again since this tab was shown.</p>{/if}
 </article>
 {/if}
 
@@ -456,6 +471,7 @@
 	button.reject { color: #ff8a80; border-color: #6b3a37; background: transparent; }
 	button.primary { background: #1d4d2b; border-color: #2f7a45; } button[disabled] { opacity: 0.5; cursor: default; }
 	.notice { color: #f0b429; }
+	.covered { height: 160px; }
 	.unread { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; margin: 0; padding: 10px 12px; background: #232321; border: 1px solid #666; border-radius: 8px; pointer-events: none; }
 	.log { list-style: none; padding: 0; margin: 0; max-height: 200px; overflow: auto; font-size: 13px; } .unit { margin: 4px 0; }
 	.err, .why { color: #ff8a80; } a { color: #9ecbff; }

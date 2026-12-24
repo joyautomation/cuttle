@@ -274,3 +274,117 @@ test('every button that changes something is held after a show, and comes back',
 		});
 	}
 });
+
+// Fill the browser's connections to the front: with the page's stream, six. free() gives one back.
+const useUp = (page: Page) => page.evaluate(async () => {
+	const held: AbortController[] = [];
+	for (let n = 0; n < 5; n++) {
+		const ac = new AbortController();
+		held.push(ac);
+		await fetch('/_cuttle/api/stream', { signal: ac.signal, credentials: 'include' }); // answers, and stays open
+	}
+	(window as unknown as { free: () => void }).free = () => held.pop()?.abort();
+});
+const free = (page: Page) => page.evaluate(() => (window as unknown as { free: () => void }).free());
+
+test('an Approve that gets no answer is given up and never sent, and the card reads the request before offering it again, on a phone', async ({ page }) => {
+	await page.clock.install();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	await page.getByPlaceholder('Comment: another round').fill('half a sentence');
+	await useUp(page);
+	await approve.click();
+	await expect(approve).toBeDisabled();
+	await page.clock.runFor(14_000);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.clock.runFor(2_000);
+	await expect(page.getByRole('alert')).toContainText('No answer from Cuttle: this may or may not have reached it.');
+	// On the screen wherever the card is read from, and what is under it can be scrolled clear.
+	const said = page.getByRole('alert');
+	await expect(said).toBeInViewport();
+	await page.evaluate(() => window.scrollTo(0, 0));
+	await expect(said).toBeInViewport();
+	await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+	const reject = await page.getByRole('button', { name: 'Reject' }).boundingBox();
+	expect(reject!.y + reject!.height).toBeLessThanOrEqual((await said.boundingBox())!.y);
+	// Not read yet, so not offered.
+	await expect(approve).toBeDisabled();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await free(page);
+	await expect(approve).toBeEnabled();
+	await page.waitForTimeout(1000); // the freed connection has carried what was waiting
+	expect(fake.state.decisions).toEqual([]);
+	await expect(page.getByPlaceholder('Comment: another round')).toHaveValue('half a sentence');
+	await expect(page.getByRole('alert')).toContainText('No answer from Cuttle');
+	// The person's own second try goes, and takes the old line with it.
+	await approve.click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a revert that gets no answer says where a filed one is', async ({ page }) => {
+	Object.assign(fake.details['r-20261209-0007'], { state: 'applied', merge: 'm'.repeat(40) });
+	await page.clock.install();
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	const revert = page.getByRole('button', { name: 'Revert this change' });
+	await expect(revert).toBeEnabled();
+	await useUp(page);
+	await revert.click();
+	await page.clock.runFor(16_000);
+	await expect(page.getByRole('alert')).toContainText('A revert that was filed is in the list.');
+	await expect(revert).toBeDisabled();
+	await free(page);
+	await expect(revert).toBeEnabled();
+	expect(fake.state.decisions).toEqual([]);
+});
+
+test('a new request that gets no answer keeps its text, and Send comes back only with the list', async ({ page }) => {
+	await page.clock.install();
+	await page.goto(fake.unit + '/');
+	await page.getByRole('button', { name: 'Request', exact: false }).last().click();
+	const text = page.getByRole('textbox', { name: 'Request text' });
+	await text.fill('make it faster');
+	// From the unit's page the calls go to the front: fill the front's connections from here.
+	await page.evaluate(async (front) => {
+		const held: AbortController[] = [];
+		for (let n = 0; n < 6; n++) {
+			const ac = new AbortController();
+			held.push(ac);
+			await fetch(front + '/_cuttle/api/stream', { signal: ac.signal, credentials: 'include' });
+		}
+		(window as unknown as { free: () => void }).free = () => held.pop()?.abort();
+	}, fake.front);
+	const send = page.locator('form.composer button[type="submit"]');
+	await send.click();
+	await page.clock.runFor(16_000);
+	await expect(page.getByRole('alert')).toContainText('may or may not have been sent');
+	await expect(send).toBeDisabled();
+	await free(page);
+	await expect(send).toBeEnabled();
+	await page.waitForTimeout(1000);
+	expect(fake.state.created).toEqual([]);
+	await expect(text).toHaveValue('make it faster');
+});
+
+test('Send is not offered while the list cannot be read', async ({ page }) => {
+	await page.clock.install();
+	await page.goto(fake.unit + '/');
+	await page.getByRole('button', { name: 'Request', exact: false }).last().click();
+	await page.getByRole('textbox', { name: 'Request text' }).fill('make it faster');
+	let reads = 0;
+	await page.route('**/_cuttle/api/requests', (route) => {
+		if (route.request().method() === 'POST') return; // never answered
+		if (route.request().method() !== 'GET') return route.continue();
+		return reads++ === 0 ? route.abort() : route.continue();
+	});
+	const send = page.locator('form.composer button[type="submit"]');
+	await send.click();
+	await page.clock.runFor(16_000);
+	await expect.poll(() => reads).toBe(1);
+	await expect(send).toBeDisabled();
+	await page.clock.runFor(3_500);
+	await expect(send).toBeEnabled();
+	expect(reads).toBe(2);
+});

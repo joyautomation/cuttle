@@ -1,3 +1,4 @@
+import { ACT_LIMIT } from './api';
 import type { InstanceEvent } from './types';
 
 const rooted = (n: string | null): n is string =>
@@ -38,6 +39,7 @@ export async function login(token: string, fetchFn: typeof fetch = fetch): Promi
 			method: 'POST', credentials: 'same-origin',
 			headers: { 'Content-Type': 'application/json', 'X-Cuttle-Req': '1' },
 			body: JSON.stringify({ token }),
+			signal: AbortSignal.timeout(ACT_LIMIT),
 		});
 	} catch { return { ok: false, message: 'Cannot reach Cuttle' }; }
 	if (r.ok) return { ok: true };
