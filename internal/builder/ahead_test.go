@@ -283,7 +283,7 @@ func aheadCase(t *testing.T, where string) *cutEnv {
 		fr.down(nil)
 		fr.pushMain = &RefusedError{Why: "protected branch"}
 	case "refused":
-		fr.down(&RefusedError{Why: "401"})
+		fr.down(&RefusedError{Why: "the token is bad"})
 	case "red CI":
 		fr.down(nil)
 		fr.ci = []CIResult{{State: CIFail, Seen: true}}
@@ -450,7 +450,7 @@ func TestTheCommitSaysThatItWasAppliedFirst(t *testing.T) {
 		if got := trailer(c, "Cuttle-Sent-Before-Push"); got != "ana ("+why+")" {
 			t.Errorf("%s: %q", where, got)
 		}
-		if rec := c.files[".cuttle/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") || strings.Contains(rec, "401") {
+		if rec := c.files[".cuttle/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") || strings.Contains(rec, "token is bad") {
 			t.Errorf("%s: the record: %s", where, rec)
 		}
 		// The push that it owes is on its record.

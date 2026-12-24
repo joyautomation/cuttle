@@ -388,6 +388,12 @@ func TestOnlyAPersonAppliesAgain(t *testing.T) {
 	if e.get(e.rv).AppliesAgain() {
 		t.Fatal("somebody got through")
 	}
+	remote := e.b.Remote
+	e.b.Remote = nil
+	if offered(front) {
+		t.Error("offered without a git server, where it is refused")
+	}
+	e.b.Remote = remote
 	d, err := s.ApplyAgain(e.ctx, front, e.rv, b)
 	e.ok(err)
 	if a := d.Decision.ApplyNow.Again; a == nil || a.By != "admin" || slices.Contains(d.Can, api.CanApplyAgain) {

@@ -39,6 +39,7 @@ func TestGitFix(t *testing.T) {
 		"moved, and the branch is up":   {moved(func(r *store.Request) { r.Remote.Phase = store.RemoteWaiting }), ours, append([]string{fetch}, put...)},
 		"moved, theirs is no id":        {moved(func(r *store.Request) { r.Remote.Theirs = theirs[:39] + ";" }), ours, nil},
 		"moved, theirs has a line more": {moved(func(r *store.Request) { r.Remote.Theirs = theirs + "\nx" }), ours, nil},
+		"moved, a short id":             {moved(func(r *store.Request) { r.Remote.Theirs = theirs[:12] }), ours, nil},
 		"moved, ours isn't known":       {moved(same), "", nil},
 		"protected":                     {protected(same), "", []string{fetch, "git push origin " + merge + ":refs/heads/main"}},
 		"protected, no branch there":    {protected(func(r *store.Request) { r.Remote.Phase = store.RemoteStaged }), "", nil},
@@ -79,6 +80,16 @@ func TestTheCardHasTheCommands(t *testing.T) {
 	if d, err = s.Get(e.ctx, agent, e.rv); err != nil || d.GitFix != nil {
 		t.Errorf("an agent gets %q, %v", d.GitFix, err)
 	}
+	// Nothing for one that has ended, nor when Cuttle runs without the git server.
+	r := e.get(e.rv)
+	r.State = store.Applied
+	if got, err := e.b.gitFix(e.ctx, r); got != nil || err != nil {
+		t.Errorf("ended: %q, %v", got, err)
+	}
+	e.b.Remote = nil
+	if got, err := e.b.gitFix(e.ctx, e.get(e.rv)); got != nil || err != nil {
+		t.Errorf("without a git server: %q, %v", got, err)
+	}
 }
 
 type mergesAre struct {
@@ -110,7 +121,7 @@ func TestARefusedPushGoesUpAsABranch(t *testing.T) {
 			e.one()
 			r := e.want(e.rv, store.Applying)
 			if e.fr.branches[e.rv] != r.Merge || r.Remote.Phase != store.RemoteWaiting || r.Remote.Staged != r.Merge || r.Remote.URL != ci.URL ||
-				!strings.Contains(r.Remote.Detail, says) || r.Remote.Trouble != store.TroubleRefused || r.Ahead() != first {
+				!strings.Contains(r.Remote.Detail, says) || strings.HasPrefix(r.Remote.Detail, "on the plant") != first || r.Remote.Trouble != store.TroubleRefused || r.Ahead() != first {
 				t.Errorf("first %v, %s: %+v, branches %v", first, says, r.Remote, e.fr.branches)
 			}
 			phase, detail := r.Remote.Phase, "protected branch"
@@ -125,6 +136,87 @@ func TestARefusedPushGoesUpAsABranch(t *testing.T) {
 			e.one()
 			if r = e.want(e.rv, store.Applied); e.fr.branches[e.rv] != "" || e.p.swaps[r.Merge] != 1 {
 				t.Errorf("first %v: the branch stays, or applied %v", first, e.p.swaps)
+			}
+		}
+	}
+}
+
+// The record says that the branch is there only when it is, whether CI can be read or not.
+func TestABranchIsThereOnlyWhenItWasPushed(t *testing.T) {
+	for _, up := range []bool{false, true} {
+		e := aheadCase(t, "checkmain")
+		e.ok(e.click(e.rv))
+		e.fr.down(nil)
+		e.fr.pushMain = &RefusedError{Why: "protected branch"}
+		if up {
+			e.fr.ciErr = errDown
+		} else {
+			e.fr.pushErr = errDown
+		}
+		e.one()
+		r := e.want(e.rv, store.Applying)
+		if (r.Remote.Phase == store.RemoteWaiting) != up || (e.fr.branches[e.rv] == r.Merge) != up || r.Remote.Trouble != store.TroubleRefused {
+			t.Errorf("up %v: %+v, branches %v", up, r.Remote, e.fr.branches)
+		}
+	}
+}
+
+// A link that isn't a plain https one never gets onto the card.
+func TestAWaitingRevertKeepsNoOddLink(t *testing.T) {
+	odd := []CIResult{{State: CIFail, Seen: true, URL: "javascript:alert(1)"}}
+	e, fr, ck, rv := approvedRevert(t)
+	e.one()
+	e.one()
+	fr.ci = odd
+	ck.add(11 * time.Second)
+	e.one()
+	if r := e.want(rv, store.Approved); r.Remote.Trouble != store.TroubleCIRed || r.Remote.URL != "" {
+		t.Errorf("%+v", r.Remote)
+	}
+	a := aheadCase(t, "merged")
+	a.fr.down(nil)
+	a.fr.pushMain, a.fr.ci = &RefusedError{Why: "protected branch"}, odd
+	a.ck.add(6 * time.Minute)
+	a.one()
+	if r := a.want(a.rv, store.Applying); r.Remote.Trouble != store.TroubleRefused || r.Remote.URL != "" {
+		t.Errorf("%+v", r.Remote)
+	}
+}
+
+// What kept a revert from main is over once it is merged.
+func TestAMergedRevertStartsWithoutTrouble(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	if r := e.get(e.rv); r.Remote.Trouble == "" {
+		t.Fatal("no trouble: this shows nothing")
+	}
+	e.ok(e.b.markApplying(e.rv, "m"))
+	if r := e.want(e.rv, store.Applying); r.Remote.Trouble != "" {
+		t.Errorf("%+v", r.Remote)
+	}
+}
+
+// Every trouble has words of its own for the commit, and those of CI go on for as long as
+// CI's answer is the same.
+func TestTheWordsForTrouble(t *testing.T) {
+	seen := map[string]store.Trouble{}
+	answers := map[string]CIResult{"red": {State: CIFail, Seen: true}, "none": {State: CIPending}, "running": {State: CIPending, Seen: true}, "green": {State: CIPass, Seen: true}}
+	for trouble, c := range map[store.Trouble]struct{ words, still string }{
+		"":                     {"not pushed yet", ""},
+		store.TroubleDown:      {"remote down", ""},
+		store.TroubleDiverged:  {"main changed by hand at the remote", ""},
+		store.TroubleRefused:   {"remote refused", ""},
+		store.TroubleCIRed:     {"CI failed", "red"},
+		store.TroubleCINone:    {"CI never started", "none"},
+		store.TroubleCIRunning: {"CI not finished", "running"},
+	} {
+		words := whyNow(trouble)
+		if other, twice := seen[words]; twice || words != c.words {
+			t.Errorf("%q: %q, as %q", trouble, words, other)
+		}
+		seen[words] = trouble
+		for name, a := range answers {
+			if stillCI(trouble, a) != (name == c.still) {
+				t.Errorf("%q, CI is %s: still %v", trouble, name, stillCI(trouble, a))
 			}
 		}
 	}
