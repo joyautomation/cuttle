@@ -261,6 +261,8 @@ describe('startLines', () => {
 			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before.",
 			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before, and still has the change r-3 that this undoes.",
 			"tank is down: it couldn't run this when Cuttle started."]);
+		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
+		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
 	});
 });
 

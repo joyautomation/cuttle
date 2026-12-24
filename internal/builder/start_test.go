@@ -169,13 +169,13 @@ func TestStartKeepsARevertThatTheRemoteLacks(t *testing.T) {
 					t.Errorf("%s: starts on %s, want %s (%v)", name, p.Commit, c.commit, h.log)
 				}
 				if c.why == "" {
-					if p.Unpushed != nil || (p.arrived == "r-2") != (record != nil) {
+					if p.Unpushed != nil || slices.Contains(p.arrived, "r-2") != (record != nil) {
 						t.Errorf("%s: %+v, arrived %q", name, p.Unpushed, p.arrived)
 					}
 					continue
 				}
 				u := p.Unpushed
-				if u == nil || p.arrived != "" || p.why == "" {
+				if u == nil || p.arrived != nil || p.why == "" {
 					t.Fatalf("%s: nobody is told: %+v", name, p)
 				}
 				if u.Request != "r-2" || u.Commit != "m2" || u.Why != c.why || !slices.Equal(u.Along, c.along) || !slices.Equal(u.WentBack, c.wentBack) {
@@ -251,6 +251,33 @@ func TestStartKeepsOnlySuchARevert(t *testing.T) {
 	h = &history{t: t, n: 3, remote: asked{asked: &n, err: errors.New("asked")}, last: "m3", reqs: []store.Request{done(1, &yes), clicked, undoes(done(3, nil), "r-2")}}
 	if p := h.must(); p.Commit != "m2" || p.Unpushed != nil || n != 0 {
 		t.Errorf("ahead: %+v", p)
+	}
+}
+
+// A revert was pushed by hand, and the start that found it there noted that. The next start,
+// with the remote down, doesn't go back to before an older merge whose push was stopped.
+func TestStartAfterAHandPushAndTheRemoteDown(t *testing.T) {
+	for _, record := range []*bool{nil, &no} {
+		stopped := done(2, &no)
+		stopped.State = store.ApplyFailed
+		above, open := done(4, &no), done(5, &no)
+		open.State, open.Merge = store.Applying, "m2"
+		h := &history{t: t, n: 3, last: "m3", remote: asked{held: "m3", has: func(string) bool { return true }},
+			reqs: []store.Request{done(1, &yes), stopped, undoes(done(3, record), "r-1"), above, open}}
+		p := h.must()
+		if slices.Contains(p.arrived, "r-4") || slices.Contains(p.arrived, "r-5") {
+			t.Errorf("record %v: one above it, or on its way, counts as pushed: %v", record != nil, p.arrived)
+		}
+		h.reqs = h.reqs[:3]
+		for i, r := range h.reqs {
+			if slices.Contains(p.arrived, r.ID) {
+				h.reqs[i].Remote = &store.RemoteGate{MainPushed: true, Onto: r.Remote.Onto}
+			}
+		}
+		h.remote = asked{err: errors.New("down")}
+		if p := h.must(); p.Commit != "m3" {
+			t.Errorf("record %v: it starts on %s: %v", record != nil, p.Commit, h.log)
+		}
 	}
 }
 
@@ -446,7 +473,8 @@ func TestAUnitThatCantRunTheStartRunsWhatItRan(t *testing.T) {
 			}
 			// It starts there and isn't well: it is left running and shown as unhealthy, as
 			// after any apply that couldn't put a unit back.
-			if u, _, _, _ = h.start(map[string]string{"m2": how, "m1": "sick"}); u.runs["tank"] != "m1" || h.last != "" {
+			if u, _, _, _ = h.start(map[string]string{"m2": how, "m1": "sick"}); u.runs["tank"] != "m1" || h.last != "" ||
+				!strings.Contains(strings.Join(h.log, "\n"), "tank isn't well on m1 either") {
 				t.Errorf("%s, %s: sick there too: %v", name, how, u.runs)
 			}
 		}

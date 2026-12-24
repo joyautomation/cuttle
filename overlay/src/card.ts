@@ -199,8 +199,9 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	}
 	for (const u of i?.start_failed ?? []) {
 		if (u.request !== id) continue;
+		const well = i?.units.find((x) => x.unit === u.unit)?.healthy !== false;
 		out.push(!u.commit ? `${clean(u.unit)} is down: it couldn't run this when Cuttle started.`
-			: `${clean(u.unit)} couldn't run this when Cuttle started. It runs ${clean(u.commit).slice(0, 12)}, as before`
+			: `${clean(u.unit)} couldn't run this when Cuttle started. It runs ${clean(u.commit).slice(0, 12)}, as before${well ? '' : ', but isn\'t healthy'}`
 				+ (u.still_has ? `, and still has the change ${clean(u.still_has)} that this undoes.` : '.'));
 	}
 	return out;

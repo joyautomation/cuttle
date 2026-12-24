@@ -45,8 +45,8 @@ type StartPlan struct {
 	// Unpushed is the revert that the plant runs and the remote lacks, nil for none.
 	Unpushed *api.UnpushedRevert
 	why      string // Unpushed.Why in words
-	// arrived is a revert that the remote turned out to have: its record doesn't say so yet.
-	arrived string
+	// arrived are requests that the remote turned out to have: their records don't say so yet.
+	arrived []string
 	newest  *store.Request // of the newest merge that Commit holds
 	undone  map[string]string
 }
@@ -142,8 +142,12 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 		p.Commit, why = s.lastOr(rv.Merge), api.UnpushedDown
 	}
 	if has {
-		if rv.Remote != nil {
-			p.arrived = rv.ID
+		// What lies below it is there too: a record that says otherwise would take a later
+		// start, one that can't ask, back to before that.
+		for _, r := range all {
+			if r.Remote != nil && !pushed(r) && (r.State == store.Applied || r.State == store.ApplyFailed) && s.Holds(rv.Merge, r.Merge) {
+				p.arrived = append(p.arrived, r.ID)
+			}
 		}
 		s.Logf("cuttle serve: the remote has the revert %s: starting on %s; local main is %s", rv.ID, p.Commit, s.Head)
 		return nil
@@ -329,7 +333,10 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 		}
 		failed[u.Unit] = f
 		text := u.Unit + " is down"
-		if u.RolledBack {
+		switch {
+		case !u.RolledBack && f.back != "":
+			text = u.Unit + " isn't well on " + f.back + " either, which it ran before the restart"
+		case u.RolledBack:
 			text = u.Unit + " runs " + u.Commit + ", as before the restart"
 			if f.undone != "" {
 				text += ", and still has the change " + f.undone + " that was undone"
@@ -353,8 +360,8 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 			b.say(r, text)
 		}
 	}
-	if p.arrived != "" {
-		_, err := b.Store.Update(p.arrived, func(x *store.Request) error {
+	for _, id := range p.arrived {
+		_, err := b.Store.Update(id, func(x *store.Request) error {
 			if x.Remote == nil || x.Remote.MainPushed {
 				return errNoChange
 			}
@@ -363,7 +370,7 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 			return nil
 		})
 		if err != nil && !errors.Is(err, errNoChange) {
-			b.Logf("builder: %s: noting that the remote has it: %v", p.arrived, err)
+			b.Logf("builder: %s: noting that the remote has it: %v", id, err)
 		}
 	}
 }
