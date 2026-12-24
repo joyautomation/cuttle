@@ -5,6 +5,7 @@ package contract
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -105,6 +106,11 @@ type ApplyResult struct {
 	// with the same commit. Nothing was tried after that.
 	AtStart bool `json:"at_start,omitempty"`
 }
+
+// ErrCutOff is what an Applier returns when Cuttle ended before the apply was through. What the
+// units came to then says nothing of the commit, so nobody keeps it as a result: the next start
+// goes on with it.
+var ErrCutOff = errors.New("Cuttle ended before the apply was through")
 
 // Applier is implemented by the reconciler. Apply returns after the
 // health checks. Apply must be idempotent: after a restart the builder

@@ -55,9 +55,14 @@ func (p plantStart) Apply(ctx context.Context, req contract.ApplyRequest) (contr
 }
 
 // startPlant is the start apply: every assigned unit on the commit that builder.Start
-// chooses, and one that can't run it on what it ran before.
+// chooses, and one that can't run it on what it ran before. Told to stop meanwhile, it gives
+// contract.ErrCutOff.
 func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (builder.StartPlan, contract.ApplyResult, error) {
 	p, err := s.Plan(ctx)
+	if ctx.Err() != nil || p.Below && builder.Ending(ctx) {
+		// Holds says no to what it can't ask git, so Below may be wrong: nothing is forgotten.
+		return p, contract.ApplyResult{}, contract.ErrCutOff
+	}
 	if err != nil {
 		return p, contract.ApplyResult{}, err
 	}
@@ -67,6 +72,9 @@ func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (bu
 		}
 	}
 	res, err := inst.Apply(ctx, p.Request())
+	if err != nil && ctx.Err() != nil {
+		err = contract.ErrCutOff
+	}
 	return p, res, err
 }
 

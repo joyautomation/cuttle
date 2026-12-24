@@ -301,3 +301,54 @@ func TestStartPlantForgetsWhatItLeaves(t *testing.T) {
 		t.Errorf("after the cut: last %q, %+v", last, ap.got)
 	}
 }
+
+// Told to stop while the start still plans: git answers nothing any more, so a commit that is
+// above the last good one looks as if it weren't. Nothing is forgotten and nothing applied.
+func TestStartPlantToldToStopForgetsNothing(t *testing.T) {
+	r := req("r-1", "m2", "m1", true, 0)
+	for name, tc := range map[string]struct {
+		list store.Request
+		late time.Duration // git, which got the signal too, went this long before Cuttle knew
+		bad  error
+	}{
+		"in the plan":             {list: r},
+		"git went first":          {list: r, late: 20 * time.Millisecond},
+		"and the plan is no good": {bad: errors.New("closed")},
+	} {
+		ctx, stop := context.WithCancel(context.Background())
+		end := func() {
+			if tc.late > 0 {
+				time.AfterFunc(tc.late, stop)
+			} else {
+				stop()
+			}
+		}
+		s := startOf(heldRemote{held: "m2"}, "m2", listed{all: []store.Request{tc.list}, err: tc.bad}, everything,
+			func() ([]builder.Merge, error) { return []builder.Merge{{ID: "r-1", Commit: "m2"}}, nil }, t.Logf)
+		s.Last = "m1"
+		s.Holds = func(string, string) bool { end(); return false }
+		s.Forget = func() error { t.Errorf("%s: it forgets", name); return nil }
+		if tc.bad != nil {
+			end()
+		}
+		ap := &recApplier{}
+		if _, _, err := startPlant(ctx, ap, s); !errors.Is(err, contract.ErrCutOff) || len(ap.got) != 0 {
+			t.Errorf("%s: %v, applied %+v", name, err, ap.got)
+		}
+		stop()
+	}
+	// The start apply's own read of system.yaml, before the first unit.
+	ctx, stop := context.WithCancel(context.Background())
+	s := startOf(heldRemote{held: "m2"}, "m2", listed{all: []store.Request{r}}, everything,
+		func() ([]builder.Merge, error) { return []builder.Merge{{ID: "r-1", Commit: "m2"}}, nil }, t.Logf)
+	if _, _, err := startPlant(ctx, stoppedApplier(stop), s); !errors.Is(err, contract.ErrCutOff) {
+		t.Errorf("in the apply: %v", err)
+	}
+}
+
+type stoppedApplier func()
+
+func (a stoppedApplier) Apply(context.Context, contract.ApplyRequest) (contract.ApplyResult, error) {
+	a()
+	return contract.ApplyResult{}, errors.New("reading system.yaml")
+}

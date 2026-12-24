@@ -308,6 +308,10 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		os.RemoveAll(dir)
 		return kept, back, err
 	}
+	if h.Ending() { // the supervisor would start nothing, and say no error
+		os.RemoveAll(dir)
+		return kept, back, h.Ctx.Err()
+	}
 	lock := h.lock(unit)
 	err = h.Sup.Start(h.Ctx, Spec{
 		Name:  "unit:" + unit,
@@ -425,6 +429,9 @@ func (h *NautHost) dropExport(unit, root, export string) error {
 	}
 	return os.RemoveAll(export)
 }
+
+// Ending implements reconcile.Ender: the children's lifetime is over.
+func (h *NautHost) Ending() bool { return h.Ctx != nil && h.Ctx.Err() != nil }
 
 // StopAll saves every running unit's retain file, then stops them all.
 func (h *NautHost) StopAll() {

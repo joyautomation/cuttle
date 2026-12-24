@@ -26,6 +26,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/front"
 	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/instance"
@@ -285,15 +286,18 @@ func runServe(args []string) int {
 			sys, err := nauts.System(c)
 			return err == nil && slices.Contains(sys.UnitsOn(name), unit)
 		},
-		Units: func(c string) []string {
+		Units: func(c string) ([]string, error) {
 			sys, err := nauts.System(c)
 			if err != nil {
-				return nil
+				return nil, err
 			}
-			return sys.UnitsOn(name)
+			return sys.UnitsOn(name), nil
 		},
 		Last: inst.Last(), Forget: inst.ForgetLast,
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
+	if errors.Is(err, contract.ErrCutOff) {
+		return 0 // told to stop during the start: the next one does it
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve: starting the units:", err)
 		return 1
