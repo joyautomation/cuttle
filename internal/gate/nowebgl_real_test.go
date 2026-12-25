@@ -38,11 +38,16 @@ func TestRealNautNoWebGLPagesWithChrome(t *testing.T) {
 		"three appends all":   {three + draw + "</script>\n<div bind:this={el} style='height:400px'></div>\n", false, []string{blank, noWebGLToo}},
 		"a renderer that a timer uses": {three + "let r;\n\tonMount(() => { r = new THREE.WebGLRenderer() });\n\tonMount(() => {});\n\tsetTimeout(() => { r.render() }, 100);\n" + page,
 			false, []string{"TypeError", noWebGLToo}},
-		"caught, with a fallback": {three + "let no = $state(false);\n\tonMount(() => { try { new THREE.WebGLRenderer() } catch { no = true } });\n</script>\n<h1>Plant</h1>\n{#if no}<p>No 3D</p>{/if}\n", true, nil},
-		"caught, and logged":      {three + "onMount(() => { try { new THREE.WebGLRenderer() } catch (e) { console.error(e) } });\n" + page, true, []string{notice}},
+		"three in a timer": {three + "onMount(() => { setTimeout(() => { new THREE.WebGLRenderer() }, 50) });\n" + page, true, []string{notice}},
+		"threlte with a scene and extras": {"<script>\n\timport { Canvas, T } from '@threlte/core';\n\timport { OrbitControls } from '@threlte/extras';\n</script>\n<h1>Plant</h1>\n<div style='height:400px'><Canvas><T.PerspectiveCamera makeDefault><OrbitControls /></T.PerspectiveCamera><T.Mesh><T.BoxGeometry /><T.MeshBasicMaterial /></T.Mesh></Canvas></div>\n",
+			true, []string{notice}},
+		"a throw in the same mount before three": {three + "onMount(() => { throw new Error('boom'); new THREE.WebGLRenderer() });\n" + page, false, []string{boom, noWebGL}},
+		"caught, with a fallback":                {three + "let no = $state(false);\n\tonMount(() => { try { new THREE.WebGLRenderer() } catch { no = true } });\n</script>\n<h1>Plant</h1>\n{#if no}<p>No 3D</p>{/if}\n", true, nil},
+		"caught, and logged":                     {three + "onMount(() => { try { new THREE.WebGLRenderer() } catch (e) { console.error(e) } });\n" + page, true, []string{notice}},
 		"three, and another throw": {three + draw + "\tsetTimeout(() => { throw new Error('boom') }, 100);\n" + page,
 			false, []string{boom, noWebGLToo}},
 		"a throw before three": {three + "onMount(() => { throw new Error('boom') });\n\t" + draw + page, false, []string{boom, noWebGL}},
+		"a throw in a child":   {three + "import Child from './Child.svelte';\n\t" + draw + page + "<Child />\n", false, []string{boom + " in a child", blank}},
 		"a throw":              {"<script>throw new Error('boom')</script>\n<h1>x</h1>\n", false, []string{boom}},
 		"a throw and a forged one": {"<script>\n\tsetTimeout(() => { " + forged + " }, 10);\n\tsetTimeout(() => { throw new Error('boom') }, 20);\n</script>\n<h1>x</h1>\n",
 			false, []string{boom, noWebGLToo}},
@@ -57,6 +62,9 @@ func TestRealNautNoWebGLPagesWithChrome(t *testing.T) {
 			t.Parallel()
 			files := maps.Clone(realUnits()["page"])
 			files["hmi/src/routes/+page.svelte"] = c.page
+			if name == "a throw in a child" {
+				files["hmi/src/routes/Child.svelte"] = "<script>throw new Error('boom in a child')</script>\n<p>child</p>\n"
+			}
 			_, v := render(t, strings.ReplaceAll(name, " ", "-"), files)
 			want := renderFails
 			if c.passes {
@@ -78,5 +86,16 @@ func TestRealNautNoWebGLPagesWithChrome(t *testing.T) {
 				t.Errorf("%q: %s", v.opened, text(v))
 			}
 		})
+	}
+}
+
+// The route of a finding is looked up in the unit's pages: naut names them as the
+// gate does, also in folders that aren't plain words.
+func TestRealNautNoWebGLInAFolderWithChrome(t *testing.T) {
+	files := maps.Clone(realUnits()["page"])
+	files["hmi/src/routes/(ops)/pump room/+page.svelte"] = "<script>\n\timport * as THREE from 'three';\n\timport { onMount } from 'svelte';\n\tonMount(() => { new THREE.WebGLRenderer() });\n</script>\n<h1>Plant</h1>\n"
+	_, v := renderReal(t)(t, "u", files)
+	if v.is != renderPasses || !strings.Contains(text(v), "NOT fully checked") || !strings.Contains(text(v), "pump room") {
+		t.Errorf("the verdict is %d: %s", v.is, text(v))
 	}
 }

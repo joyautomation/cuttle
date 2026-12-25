@@ -1,9 +1,11 @@
 package gate
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -165,27 +167,35 @@ func (r renderRun) answer() verdict {
 			broken = broken || stuck(d)
 		}
 	}
+	// The pages that got no WebGL, by naut's finding that says so.
+	no3D := map[string]bool{}
+	for _, d := range errs {
+		if route, ok := gotNoWebGL(d); ok {
+			no3D[route] = true
+		}
+	}
 	if broken { // whatever else it says
 		if len(errs) == 0 {
 			return fails("naut says that a screen doesn't finish loading or fails the browser, but not which")
 		}
 		// These first: not all are shown.
 		slices.SortStableFunc(errs, func(a, b diag) int { return btoi(stuck(b)) - btoi(stuck(a)) })
-		return verdict{diags: shown(errs, nil, nil)}
+		return verdict{diags: shown(errs, nil, no3D)}
 	}
 	if len(errs) != *res.Errors || r.code != min(len(errs), 1) ||
 		res.OK != nil && *res.OK != (len(errs) == 0) || res.Complete != nil && !*res.Complete && !r.second {
 		return fails(fmt.Sprintf("naut's answer about the screens contradicts itself (exit %d, %d errors said, %d listed)", r.code, *res.Errors, len(errs)))
 	}
 
-	// The pages that got no WebGL. naut's finding that says so is set aside, and
-	// nothing else: a page can bring that finding about, so it excuses itself only.
-	no3D := map[string]bool{}
-	errs = slices.DeleteFunc(errs, func(d diag) bool {
-		route, ok := gotNoWebGL(d)
-		if ok {
-			no3D[route] = true
+	// That finding is set aside, and nothing else: a page can bring it about, so
+	// it excuses itself only.
+	for _, d := range errs {
+		if route, ok := gotNoWebGL(d); ok && !slices.Contains(r.pages, route) {
+			return fails("naut names a screen that the unit doesn't have: " + name(route))
 		}
+	}
+	errs = slices.DeleteFunc(errs, func(d diag) bool {
+		_, ok := gotNoWebGL(d)
 		return ok
 	})
 	if len(errs) > 0 {
@@ -386,11 +396,13 @@ func (r renderRun) notice(late, known []string, no3D map[string]bool) []string {
 		}
 		out = lines(fmt.Sprintf("%s NOT opened, the time ran out. The unit's own order of its pages decides which: ", count(n, "screen was", "screens were")), notEither, q)
 	}
+	routes := slices.SortedFunc(maps.Keys(no3D), func(a, b string) int {
+		return cmp.Or(btoi(r.changed[b])-btoi(r.changed[a]), strings.Compare(name(a), name(b)))
+	})
 	var threeD []string
-	for p := range no3D {
+	for _, p := range routes {
 		threeD = append(threeD, name(p))
 	}
-	slices.Sort(threeD)
 	out = append(out, lines("NOT fully checked: these screens got no WebGL, which the gate's browser doesn't have, so their 3D was not drawn and code after it may not have run: ", "NOT fully checked either: ", threeD)...)
 	return append(out, lines("These screens were NOT checked: ", notEither, known)...)
 }
@@ -455,8 +467,9 @@ func shown(errs, warns []diag, no3D map[string]bool) []store.Diagnostic {
 			x.ID, x.Message = d.ID, inBrowser+strconv.Quote(cut(d.Message))
 		}
 		if route, _, text, ok := screenText(d); sev == store.SevError && ok {
+			_, itself := gotNoWebGL(d) // naut's own line needs no advice
 			switch {
-			case no3D[route]:
+			case no3D[route] && !itself:
 				x.Message += ". " + noWebGLToo
 			case strings.HasPrefix(text, "throws:"):
 				x.Message += ". " + noWebGL

@@ -66,6 +66,13 @@ func (r renderRun) withPages() renderRun {
 		for _, s := range res.RenderSkipped {
 			r.pages = append(r.pages, s.Page)
 		}
+		if res.Diagnostics != nil {
+			for _, d := range *res.Diagnostics {
+				if route, ok := gotNoWebGL(d); ok {
+					r.pages = append(r.pages, route)
+				}
+			}
+		}
 		if res.Silenced != nil {
 			for _, s := range *res.Silenced {
 				r.pages = append(r.pages, s.Page)
@@ -171,6 +178,9 @@ func TestVerdict(t *testing.T) {
 		{"3D, and that page is blank", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, other, noGL("/3d", "desktop"))}, renderFails, "", []string{`screen /3d`, "the page is blank", noWebGLToo}, "gave no WebGL"},
 		{"3D, a warning on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), warn("/3d"))}, renderPasses, otherOpened, []string{"NOT fully checked", "screen /3d (desktop): small"}, ""},
 		{"3D, and the same error on a page with 3D and one without", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), throws("/3d", both, "Error: boom"), throws("/a", both, "Error: bang"))}, renderFails, "", []string{`boom". ` + noWebGLToo, `bang". ` + noWebGL}, "gave no WebGL"},
+		{"3D, a changed page first", renderRun{code: 1, built: built("4 pages"), changed: map[string]bool{"/p2": true}, out: said("done", nil, noGL("/p0", both), noGL("/p1", both), noGL("/p2", both))}, renderPasses, otherOpened, []string{`may not have run: "/p2"; "/p0"; "/p1".`}, ""},
+		{"3D on a screen that the unit doesn't have", renderRun{code: 1, pages: []string{"/a"}, built: built("4 pages"), out: said("done", nil, noGL("/all is well", both))}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
+		{"3D with an error, and a page that hangs: the advice for 3D, and none for naut's line", renderRun{code: 1, built: built("4 pages"), out: said("failed", nil, noGL("/3d", both), throws("/3d", both, "Error: x"), hang)}, renderFails, "", []string{`x". ` + noWebGLToo, `was not drawn"`}, `was not drawn". `},
 		{"3D on every page", renderRun{code: 1, built: built("2 pages"), out: said("done", nil, noGL("/", both), noGL("/b", both))}, renderPasses, "", []string{`"/"; "/b".`}, ""},
 		{"3D, and another page throws", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), throws("/a", both, "Error: boom"))}, renderFails, "", []string{"screen /a", "boom"}, "/3d"},
 		{"3D at one size, a hang at the other", renderRun{code: 1, built: built("4 pages"), out: said("failed", nil, noGL("/3d", "desktop"), hang)}, renderFails, "", []string{"fails the browser twice"}, "NOT"},
@@ -417,7 +427,7 @@ func TestVerdictCutsWhatAPageSays(t *testing.T) {
 	for i := range 40 {
 		ds = append(ds, noGL(fmt.Sprintf("/%d", i), "phone"))
 	}
-	v = renderRun{code: 1, built: built("99 pages"), out: said("done", nil, append(ds, last)...)}.judge()
+	v = renderRun{code: 1, built: built("99 pages"), out: said("done", nil, append(ds, last)...)}.withPages().judge()
 	if v.is != renderFails || !strings.Contains(text(v), "screen /z") {
 		t.Errorf("an error behind 40 pages without WebGL: %s", text(v))
 	}
