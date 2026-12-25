@@ -296,3 +296,35 @@ func TestAPutBackNoteIsNotTooBig(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// A revert that never started is rolled back on the copy, so that also works when the choice's file
+// can't be written any more.
+func TestAPutBackOfARevertThatNeverStarted(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	inTheWay := s.h.recordPath("u") + ".tmp"
+	old, in := testHookStep, false
+	defer func() { testHookStep = old; testHookWrite = func(string) error { return nil } }()
+	testHookStep = func(step string) {
+		switch step {
+		case "put in":
+			in = strings.Contains(s.saved(), "71.5")
+			os.MkdirAll(inTheWay, 0o700)
+		case "noted":
+			os.RemoveAll(inTheWay)
+		}
+	}
+	testHookWrite = func(p string) error {
+		if in && strings.HasSuffix(p, ".back") {
+			return syscall.EIO
+		}
+		return nil
+	}
+	ua := s.apply("c2", "c3", nil)
+	if !in || ua.OK || !ua.RolledBack || s.has() != `{"tags":{"SP":86420}}` {
+		t.Errorf("put in: %v; it has %s; %+v", in, s.has(), ua)
+	}
+}
