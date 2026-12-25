@@ -205,14 +205,9 @@ func (h *NautHost) writeRecord(unit, export string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(h.recordPath(unit)), 0o700); err != nil {
-		return err
-	}
-	tmp := h.recordPath(unit) + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, h.recordPath(unit))
+	// Synced: a record that a power cut loses would let the run after it count as coming
+	// right after an older one.
+	return writeSynced(h.recordPath(unit), b)
 }
 
 // endRecord keeps the record of a run that is over under its other name. It is
