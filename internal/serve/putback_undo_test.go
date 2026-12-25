@@ -634,3 +634,41 @@ func TestAPutBackWhoseNotesCannotEnd(t *testing.T) {
 		})
 	}
 }
+
+// The undo was noted and not done. The next start is on a later commit that holds the revert, and finds the
+// value there: it is that commit's from then on, also when nobody ties its next start.
+func TestAPutBackFoundThereIsTheLaterCommits(t *testing.T) {
+	s := diedInARevert(t, "c4", 0, "SP")
+	s.diesAt("undo noted", func() { s.apply("c3", "", nil) })
+	if s.saved() != putSP {
+		t.Fatalf("it was taken out: %s", s.saved())
+	}
+	s.h.UsePutBack("u", "r-1", "c5", approvedAt)
+	s.diesAt("copied", func() { s.apply("c5", "", nil) })
+	s.apply("c5", "", nil)
+	s.wantsPut(putSP, contract.PutDone+" SP")
+}
+
+// Another version ran since the one that the values went in for, and neither a copy nor its mark can be
+// written now: what that start did says nothing of this one.
+func TestAPutBackOnALaterCommitWithoutACopy(t *testing.T) {
+	s := diedInARevert(t, "c4", 0, "SP")
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	if ua := s.reverts("c4", "", nil); !ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	s.apply("c3", "", nil)
+	s.saves(hadSP)
+	s.h.SaveRetain()
+	s.again()
+	s.h.UsePutBack("u", "r-1", "c5", approvedAt)
+	testHookWrite = func(p string) error {
+		if strings.HasSuffix(p, ".json") && filepath.Dir(p) == s.h.beforeDir("u") || strings.HasSuffix(p, trialFile) {
+			return syscall.EIO
+		}
+		return nil
+	}
+	defer func() { testHookWrite = func(string) error { return nil } }()
+	s.apply("c5", "", nil)
+	s.wantsPut(hadSP, contract.PutNoCopy+" SP")
+}
