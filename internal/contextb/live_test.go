@@ -148,3 +148,54 @@ func TestWhatStandsAgainstAValueIsCleaned(t *testing.T) {
 		}
 	}
 }
+
+// A declared name may itself hold a dot: a mark belongs to the longest
+// declared name it is, or is a member or element of.
+func TestAMarkBelongsToTheLongestDeclaredName(t *testing.T) {
+	got := section(t, []string{"Site", "Site.Level", "Site.Pump"}, known(unitread.State{
+		Tags:   map[string]any{"Site": 1, "Site.Level": 2, "Site.Pump": map[string]any{"Speed": 3}},
+		Forces: map[string]any{"SITE.LEVEL": 2, "Site.Pump.Speed": 3, "Site.Other": 4},
+	}))
+	want := "- `Site` = `1` (`Site.Other` forced)\n" +
+		"- `Site.Level` = `2` (forced)\n" +
+		"- `Site.Pump` = `{\"Speed\":3}` (`Site.Pump.Speed` forced)\n\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The controller's names don't tell case apart, for a value either.
+func TestAValueIsFoundInAnyCase(t *testing.T) {
+	got := section(t, []string{"level"}, known(unitread.State{
+		Tags:    map[string]any{"Level": 1},
+		Quality: map[string]string{"LEVEL": "bad"},
+	}))
+	if want := "- `level` = `1` (quality `bad`)\n\n"; got != want {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+// Only the names told say an index is among them.
+func TestAnIndexPastTheNamesToldIsNotMentioned(t *testing.T) {
+	st := unitread.State{Tags: map[string]any{"A": 1}, Forces: map[string]any{"A.z[1]": 1}}
+	for _, m := range []string{"a", "b", "c", "d", "e"} {
+		st.Forces["A."+m] = 1
+	}
+	if got := section(t, []string{"A"}, known(st)); strings.Contains(got, "index") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+// A character that isn't shown doesn't split a key past the check.
+func TestASplitKeyIsHidden(t *testing.T) {
+	for _, sep := range []string{"\u200b", "\n", "\x00"} {
+		key := "sk-ant-api03-AAAA" + sep + "BBBBCCCCDDDDEEEEFFFF"
+		got := section(t, []string{"A", "B"}, known(unitread.State{
+			Tags:    map[string]any{"A": 1, "B": key},
+			Quality: map[string]string{"A": key, "A." + key: "bad"},
+		}))
+		if strings.Contains(got, "BBBBCCCC") {
+			t.Errorf("split by %q:\n%s", sep, got)
+		}
+	}
+}

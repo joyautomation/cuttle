@@ -85,3 +85,15 @@ func TestAForcedMemberKeepsItsTagsQuality(t *testing.T) {
 		t.Errorf("%+v, %v", rows, err)
 	}
 }
+
+// A tag forced whole stays forced on a member with a quality of its own.
+func TestAMemberOfAForcedTagStaysForced(t *testing.T) {
+	rows, err := flatten(unitread.State{
+		Tags:    map[string]any{"Pump": map[string]any{"Speed": 1}},
+		Quality: map[string]string{"Pump.Speed": "bad"},
+		Forces:  map[string]any{"Pump": 1},
+	}, unitread.Meta{}, []string{"*"})
+	if err != nil || len(rows) != 1 || !rows[0].forced || rows[0].quality != "bad" {
+		t.Errorf("%+v, %v", rows, err)
+	}
+}

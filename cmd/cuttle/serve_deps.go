@@ -325,11 +325,14 @@ func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.
 func liveValues(port func(unit string) int) func(context.Context, string) (contextb.Live, error) {
 	r := &unitread.Reader{Port: port}
 	return func(ctx context.Context, unit string) (contextb.Live, error) {
-		st, err := r.State(ctx, unit, []string{"*"})
-		if e := (*api.Error)(nil); errors.As(err, &e) {
-			return contextb.Live{}, errors.New(e.Message) // the sentence, without its code
-		} else if err != nil {
-			return contextb.Live{}, err
+		st, err := r.Whole(ctx, unit)
+		if err != nil {
+			// The agent gets the reader's sentence without its code, and none
+			// that only a caller of the unit tools can act on.
+			if e := (*api.Error)(nil); errors.As(err, &e) && e.Code != api.CodeTooLarge {
+				return contextb.Live{}, errors.New(e.Message)
+			}
+			return contextb.Live{}, errors.New("the unit's answer couldn't be read")
 		}
 		// The values are worth having without it: quality is then unknown.
 		meta, err := r.Meta(ctx, unit)

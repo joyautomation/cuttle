@@ -176,3 +176,34 @@ func TestLiveValuesSayForcedAndUnhealthy(t *testing.T) {
 		t.Errorf("this controller does say what is good:\n%s", s)
 	}
 }
+
+// A tag's own name may hold a dot or a slash: it keeps its line and its mark.
+func TestLiveValuesOfNamesWithADotOrASlash(t *testing.T) {
+	s := liveSectionFromUnit(t, func(_, man string) string {
+		return strings.Replace(man, "\ntags:\n", "\ntags:\n"+
+			"  - { name: Area/Level, role: setpoint, type: REAL, init: 2 }\n"+
+			"  - { name: Area/Flow, role: setpoint, type: REAL, init: 3 }\n"+
+			"  - { name: Site.Level, role: setpoint, type: REAL, init: 2 }\n", 1)
+	}, func(addr string) {
+		for _, name := range []string{"Area/Level", "Site.Level"} {
+			resp, err := http.Post("http://"+addr+"/api/forces", "application/json", strings.NewReader(`{"name":"`+name+`","value":9}`))
+			if err != nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("the force of %s: %v %v", name, resp, err)
+			}
+			resp.Body.Close()
+		}
+		waitFor(t, "both forces and a first read", 20*time.Second, func() bool {
+			state := apiAnswer(addr, "/api/state")
+			return strings.Contains(state, `"Area/Level":9`) && strings.Contains(state, `"Site.Level":9`) && !strings.Contains(state, `"quality":{`)
+		})
+	})
+	for _, want := range []string{
+		"- `Area/Level` = `9` (forced)\n",
+		"- `Area/Flow` = `3`\n",
+		"- `Site.Level` = `9` (forced)\n",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in:\n%s", want, s)
+		}
+	}
+}

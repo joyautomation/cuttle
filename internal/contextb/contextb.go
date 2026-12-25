@@ -506,17 +506,24 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 	}
 	// What stands against a tag: under its own name, its members' and its
 	// elements'.
+	declared, values := map[string]bool{}, map[string]any{}
+	for _, t := range f.tags {
+		declared[unitread.Key(t.Name)] = true
+	}
+	for n, v := range live.Tags {
+		values[unitread.Key(n)] = v
+	}
 	marks, all := map[string][]unitread.Mark{}, live.Marks()
 	for _, k := range slices.Sorted(maps.Keys(all)) {
-		root := unitread.Key(unitread.Root(all[k].Name))
-		marks[root] = append(marks[root], all[k])
+		o := owner(declared, k)
+		marks[o] = append(marks[o], all[k])
 	}
 	// A tag with something against it comes first, so that a cut takes it
 	// last. It may have no value at all.
 	var marked, plain []string
 	indexed := false // an element is named by its index
 	for _, t := range f.tags {
-		v, ok := live.Tags[t.Name]
+		v, ok := values[unitread.Key(t.Name)]
 		ms := marks[unitread.Key(t.Name)]
 		if !ok && len(ms) == 0 {
 			continue
@@ -560,6 +567,18 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 	w.WriteString("\n")
 }
 
+// owner is the Key of the tag a mark's name, itself a Key, is said of: the
+// longest declared name that it is, or is a member or element of. A tag's own
+// name may hold a dot.
+func owner(declared map[string]bool, name string) string {
+	for n := name; n != ""; n = n[:max(strings.LastIndexAny(n, ".["), 0)] {
+		if declared[n] {
+			return n
+		}
+	}
+	return unitread.Key(unitread.Root(name))
+}
+
 // markText says what stands against a tag, and against which of its members
 // and elements, by the controller's names.
 func markText(tag string, ms []unitread.Mark) string {
@@ -587,6 +606,8 @@ func markText(tag string, ms []unitread.Mark) string {
 
 // hidden is s, unless it is shaped like a key.
 func hidden(s string) string {
+	// Cleaned first: what isn't shown must not split a key past the check.
+	s = clean(s, len(s))
 	if builder.KeyShapedString(s) {
 		return "[key-shaped string hidden]"
 	}
