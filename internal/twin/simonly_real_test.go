@@ -56,7 +56,7 @@ func realTwin(t *testing.T, unit string, change func(dir string)) (contract.Twin
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, _ := serve.NewPool(18600, 18690)
+	pool, _ := serve.NewPool(19160, 19250)
 	m := &Manager{Runner: &sandbox.Bwrap{Roots: []string{state}, UnscopedForTests: true, Tools: map[string]string{"naut": naut}},
 		Naut: naut, StateDir: state, Pool: pool, FrontOrigin: "http://127.0.0.1:8080", Grace: time.Second}
 	t.Cleanup(m.StopAll)

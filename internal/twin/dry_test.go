@@ -58,7 +58,7 @@ func runningUnit(t *testing.T, naut, saved, exportDir string) *serve.NautHost {
 			t.Fatal(err)
 		}
 	}
-	pool, _ := serve.NewPool(18700, 18750)
+	pool, _ := serve.NewPool(19100, 19150)
 	sup := serve.NewSupervisor(pool)
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &serve.NautHost{Naut: naut, StateDir: t.TempDir(), Sup: sup, Ctx: ctx,

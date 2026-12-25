@@ -105,7 +105,7 @@ func export(t *testing.T) string {
 }
 
 func manager(t *testing.T, r sandbox.Runner, idle time.Duration) *Manager {
-	pool, _ := serve.NewPool(18500, 18600)
+	pool, _ := serve.NewPool(19000, 19090)
 	return &Manager{Runner: r, Naut: "/nonexistent/naut", StateDir: t.TempDir(), Pool: pool,
 		// The fakes print no banner unless a test says so.
 		FrontOrigin: "http://127.0.0.1:8080", Idle: idle, bannerWait: 50 * time.Millisecond}
