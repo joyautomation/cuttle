@@ -87,7 +87,19 @@ to_apport() {
 }
 # The test reads or relies on apport: with it never called it would prove little.
 called() {
-  grep -q . /var/log/apport.log || die "apport was never called"
+  grep -q . /var/log/apport.log && return
+  # Seen once on arm64, cause not known: say what was so then, before
+  # core_pattern is put back, and whether a line still comes.
+  local i
+  handler
+  for i in $(seq 1 30); do
+    sleep 1
+    ! grep -q . /var/log/apport.log || { echo "a line came ${i} s late:"; head -n 20 /var/log/apport.log; break; }
+  done
+  ls -l --full-time /var/log/apport.log || true
+  pgrep -af /usr/share/apport/ || echo "no apport process"
+  sudo journalctl -b --no-pager --since "-5 min" | grep -iE 'apport|coredump|core_pattern|sysctl|out of memory' | tail -n 60 || true
+  die "apport was never called"
 }
 
 cli_crash_test() {
