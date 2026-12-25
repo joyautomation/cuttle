@@ -874,19 +874,24 @@ func TestASecondUndoOfTheSameNotes(t *testing.T) {
 		s.apply("c3", "", nil)
 		s.wantsPut(theirs, leftAndUndone)
 	})
-	t.Run("it was noted only, and can't be done now", func(t *testing.T) {
-		s := died(t, "undo noted", "")
-		had := s.saved()
-		testHookWrite = func(p string) error {
-			if strings.HasSuffix(p, "u.json") {
-				return syscall.EIO
+	for name, saved := range map[string]string{"it was noted only, and can't be done now": "", "the same beside a person's": both} {
+		t.Run(name, func(t *testing.T) {
+			s := died(t, "undo noted", "")
+			if saved != "" {
+				s.leftover(saved)
 			}
-			return nil
-		}
-		defer func() { testHookWrite = func(string) error { return nil } }()
-		s.apply("c3", "", nil)
-		s.wantsPut(had, contract.PutLeft+" Pulses SP")
-	})
+			had := s.saved()
+			testHookWrite = func(p string) error {
+				if strings.HasSuffix(p, "u.json") {
+					return syscall.EIO
+				}
+				return nil
+			}
+			defer func() { testHookWrite = func(string) error { return nil } }()
+			s.apply("c3", "", nil)
+			s.wantsPut(had, contract.PutLeft+" Pulses SP")
+		})
+	}
 }
 
 // The same for two values with one name: each takes its own line, whichever comes first.
@@ -900,6 +905,16 @@ func TestASecondUndoOfTwoValuesWithOneName(t *testing.T) {
 				t.Errorf("%v is %s: %+v", p, what, got)
 			}
 		}
+	}
+}
+
+// Of two with one name, one was there before the put-back: its line stays when the other one changes from undone to left.
+func TestASecondUndoBesideOneThatWasThere(t *testing.T) {
+	a, b := []string{"members", "A", "B.C"}, []string{"members", "A.B", "C"}
+	f := putFile{Undone: true, Values: []PutValue{{Name: "A.B.C", Place: a}, {Name: "A.B.C", Place: b}}, Notes: []putNote{{Place: b}},
+		Done: []putLine{{Kind: contract.PutDone, Names: []string{"A.B.C"}}, {Kind: contract.PutUndone, Names: []string{"A.B.C"}}}}
+	if got := f.undoneAs(nil, [][]string{b}); len(got) != 2 || got[0].Kind != contract.PutDone || got[1].Kind != contract.PutLeft {
+		t.Errorf("says %+v", got)
 	}
 }
 
