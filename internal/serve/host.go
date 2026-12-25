@@ -64,6 +64,7 @@ type NautHost struct {
 	began     map[string]time.Time // unit -> when its run was started
 	trials    map[string]bool      // unit -> its trial copy is of the run that just ended
 	told      sync.Map             // the units of which this process gave a roll-back's list
+	puts      map[string]*putUse   // unit -> what a start on one commit puts back (putback.go)
 }
 
 var _ reconcile.Host = (*NautHost)(nil)
@@ -421,13 +422,19 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 			log.Printf("cuttle: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))
 		}
 		on.unread = kept.Unread
+		if kind == kindStart {
+			h.putIn(unit, commit, nil)
+		}
 		return kept, on, nil
 	}
-	if fi, err := os.Lstat(h.retainPath(unit)); err == nil {
+	if fi, err := os.Lstat(h.retainPath(unit)); err == nil { // before a put-back writes it anew: it says how old the values are
 		t := fi.ModTime().UTC()
 		on.copy = &t
 	} else {
 		on.unread = true
+	}
+	if kind == kindStart {
+		b = h.putIn(unit, commit, b)
 	}
 	return kept, on, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
 }

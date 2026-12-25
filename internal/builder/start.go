@@ -50,7 +50,10 @@ type Start struct {
 	Last string
 	// Forget drops what Last came from; a start whose plan is Below calls it before it applies.
 	Forget func() error
-	Logf   func(string, ...any)
+	// PutBack has a start on commit put back what was chosen at the approval of request at that
+	// time (Builder.UsePutBack). nil: nobody chooses.
+	PutBack func(request, commit string, approved time.Time)
+	Logf    func(string, ...any)
 }
 
 // StartPlan is that choice.
@@ -104,6 +107,39 @@ func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 	p.Below = s.Last != "" && !s.Holds(p.Commit, s.Last)
 	s.back(all, &p)
 	return p, nil
+}
+
+// Follow has the start on p put back the old values that were chosen at the approval of a revert
+// that it brings and that has no result yet: Cuttle ended before or in the middle of its apply.
+func (s Start) Follow(p StartPlan) {
+	if s.PutBack == nil {
+		return
+	}
+	all, err := s.List()
+	if err != nil {
+		return // Plan has said so
+	}
+	var ms []Merge
+	for _, r := range all {
+		if r.RevertOf == "" || !keepsChoice(r) {
+			continue
+		}
+		merge := r.Merge
+		if merge == "" { // it can be on main already
+			if ms == nil {
+				if ms, err = s.Merges(); err != nil {
+					s.Logf("cuttle serve: main can't be read (%v): old values that were to be put back at this start are not", err)
+					return
+				}
+			}
+			if i := slices.IndexFunc(ms, func(m Merge) bool { return m.ID == r.ID }); i >= 0 {
+				merge = ms[i].Commit
+			}
+		}
+		if merge != "" && (merge == p.Commit || s.Holds(p.Commit, merge)) {
+			s.PutBack(r.ID, p.Commit, r.Decision.At)
+		}
+	}
 }
 
 func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan) error {

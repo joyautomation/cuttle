@@ -110,6 +110,8 @@ type Builder struct {
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
 	savedBy   map[string]savedCheck // what Saved said, per request in review (savedcheck.go)
+	putMu     sync.Mutex            // a choice of values to put back and its approval are one (putback.go)
+	putLogged bool                  // that one can't be removed
 	savedDue  time.Time             // when to look again at a request whose unit was started just now, or whose answer has a git error
 	savedOn   map[string][]string   // the units that a commit wants, for its cards (savedWants)
 	afterOf   map[[2]string]bool    // whether the first commit holds the second (after)
@@ -528,6 +530,7 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 // there was work.
 func (b *Builder) Step(ctx context.Context) (bool, error) {
 	b.init()
+	b.sweepPutBacks()
 	b.noHurry() // before the store is read: one that comes later may be missed there
 	all, err := b.Store.List()
 	if err != nil {
@@ -1664,6 +1667,14 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 
 // converge asks the runtime to bring the plant to the merge.
 func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
+	res, err := b.bring(ctx, r)
+	if err == nil {
+		b.tellPutBack(r, &res)
+	}
+	return res, err
+}
+
+func (b *Builder) bring(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
 	if res, first := b.byStart(r); res != nil {
 		if first {
 			b.say(r, "Cuttle ended in the middle of its apply. This result is from the start after that")
@@ -1677,6 +1688,9 @@ func (b *Builder) converge(ctx context.Context, r store.Request) (contract.Apply
 	paths := make([]string, len(d))
 	for i, f := range d {
 		paths[i] = f.Path
+	}
+	if keepsChoice(r) {
+		b.UsePutBack(r.ID, r.Merge, r.Decision.At)
 	}
 	res, aerr := b.Applier.Apply(ctx, contract.ApplyRequest{RequestID: r.ID, Commit: r.Merge, Prev: r.Base, Changed: ChangedByUnit(paths)})
 	if errors.Is(aerr, contract.ErrCutOff) || aerr != nil && Ending(ctx) {

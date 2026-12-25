@@ -24,6 +24,11 @@ type WasLost struct {
 	Was              json.RawMessage
 	Now              json.RawMessage // nil: nothing is saved under the name now, or there is a NowWhy
 	NowWhy           string          // why Now isn't given: LostOldList or LostNoWord
+	// Tick stands for this value as it is here, old and present: a person who wants it put back
+	// sends it (KeepPutBack). Fit stands for the old one alone. Both are "" for a value that can't
+	// be put back. They are made from the values, so they go only where those go.
+	Tick, Fit string
+	put       PutValue
 }
 
 // LostSince is what a unit lost at one start and hasn't got back.
@@ -117,7 +122,7 @@ func (h *NautHost) LostAt(ctx context.Context, unit string, pick func([]contract
 		}
 		is, _ := find(has, v.What+" "+v.Name)
 		if !same(is, v.Was) {
-			out.Values = append(out.Values, WasLost{Kind: v.Kind, What: v.What, Name: v.Name, Was: v.Was, Now: is})
+			out.Values = append(out.Values, WasLost{Kind: v.Kind, What: v.What, Name: v.Name, Was: v.Was, Now: is, put: putValue(v, is)})
 		}
 	}
 	if len(out.Values) == 0 {
@@ -140,6 +145,10 @@ func (h *NautHost) LostAt(ctx context.Context, unit string, pick func([]contract
 		for i := range out.Values {
 			out.Values[i].Was, out.Values[i].Now = nil, nil
 		}
+		return out, true, nil
+	}
+	for i := range out.Values {
+		out.Values[i].offer(unit)
 	}
 	return out, true, nil
 }

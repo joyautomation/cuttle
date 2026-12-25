@@ -357,6 +357,9 @@ type ApproveBody struct {
 	// Override approves a revert although its checks failed: Detail.Override.Hash, which
 	// names the result that the person saw. Another result is stale_round too.
 	Override string `json:"override,omitempty"`
+	// PutBack approves a revert and has it start with these old values of a unit: the Ticks of
+	// LostResponse.Reverted. wrong_state, and nothing is approved, if one doesn't hold any more.
+	PutBack []string `json:"put_back,omitempty"`
 }
 
 // ApplyNowBody is POST /requests/{id}/apply-now: the ApplyOffer that the card showed. If
@@ -821,6 +824,9 @@ type LostResponse struct {
 	// Reverted is only for a revert in review: what the change that it reverts made a unit lose,
 	// and the unit hasn't got back. The revert doesn't bring it back either.
 	Reverted map[string]RevertedUnit `json:"reverted,omitempty"`
+	// Chosen is only for a revert on its way to the plant: by unit, the names of the old values
+	// that its approval has put back.
+	Chosen map[string][]string `json:"chosen,omitempty"`
 }
 
 // RevertedUnit is what one unit lost by the change that a revert is about. With a Why the values
@@ -833,12 +839,17 @@ type RevertedUnit struct {
 	// Why: as in LostUnit; "unread" when what the unit has saved now can't be read; "gone" when it
 	// lost some and the list isn't kept any more; "trouble" when Cuttle couldn't look.
 	Why string `json:"why,omitempty"`
+	// PutWhy is why values that could have a Tick have none: "checking" while Cuttle has yet to
+	// see whether the revert takes them, "unchecked" when it couldn't.
+	PutWhy string `json:"put_why,omitempty"`
 }
 
-// RevertedUnit's own Whys.
+// RevertedUnit's own Whys, and PutWhy.
 const (
 	RevertedGone    = "gone"
 	RevertedTrouble = "trouble"
+	PutChecking     = "checking"
+	PutUnchecked    = "unchecked"
 )
 
 // RevertedValue is one of them, Was and Now as JSON. Without a NowWhy, Now is "" when nothing is
@@ -852,6 +863,12 @@ type RevertedValue struct {
 	// NowWhy is why Now isn't given: "old-list", or "no-word" as in LostUnit.
 	NowWhy string `json:"now_why,omitempty"`
 	Cut    bool   `json:"cut,omitempty"` // Was or Now is only the beginning
+	// Tick, sent in ApproveBody.PutBack, has the revert start with Was. It stands for Was and Now
+	// as they are here. "" when Was can't be put back.
+	Tick  string `json:"tick,omitempty"`
+	Unfit bool   `json:"unfit,omitempty"` // the revert doesn't take Was
+	// Fit stands for Was alone, and is for the builder.
+	Fit string `json:"-"`
 }
 
 // LostUnit is what one unit's new version didn't take over. The values are the plant's own.
