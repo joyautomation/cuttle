@@ -373,7 +373,7 @@ const NOT_CHECKED: Record<string, string> = {
 export function savedText(c: SavedCheck, by?: LostResponse['units'][string]): { head: string; at?: string; lines: { text: string; whole?: string }[]; end?: string; mild: boolean; left: boolean } {
 	const unit = clean(c.unit), of = unit ? `the saved values of ${unit}` : 'the saved values';
 	const at = c.at && !c.at.startsWith('0001') ? when(c.at) : '';
-	if (c.why === 'over-cap') return { head: `${cap(of)} are over 16 MiB, so no copy of them can be made: Cuttle won't restart ${unit || 'the unit'} for this change, unless it already fails its health check.`, lines: [], end: 'Restarting Cuttle applies it, and the unit then starts from the copy that the front page names, or from its initial values if there is none. Write down the values that matter first.', mild: false, left: true };
+	if (c.why === 'over-cap') return { head: `${cap(of)} are over 16 MiB, so no copy of them can be made: Cuttle won't restart ${unit || 'the unit'} for this change, unless it already fails its health check.`, lines: [], end: 'If you approve it, restarting Cuttle applies it, and the unit then starts from the copy that the front page names, or from its initial values if there is none. Write down the values that matter first.', mild: false, left: true };
 	if (c.why === 'checking') return { head: `Cuttle hasn't checked yet what this does to ${of}.`, lines: [], mild: true, left: false };
 	if (c.why) return { head: `Cuttle couldn't check what this does to ${of}${NOT_CHECKED[c.why] ?? ''}.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
 	const all = c.lines ?? [], has = (k: string) => all.some((l) => l.kind === k);
@@ -450,7 +450,8 @@ export function notCopied(n: NotCopied): string {
 
 const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** A run that ended with its saved values not copied: what the unit went on with, and where the rest is. */
+/** A run that ended with its saved values not copied: what the unit went on with, and where the rest is.
+ * Before the unit has started again there is nothing to say of what it went on with. */
 export function keptValues(k: KeptValues): string {
 	const from = k.copy ? `the copy written ${new Date(k.copy).toLocaleString()}` : k.unread ? 'a copy that Cuttle could not look at' : 'its initial values';
 	const file = clean(k.file);
@@ -458,7 +459,8 @@ export function keptValues(k: KeptValues): string {
 	const stays = k.replaceable
 		? 'If this happens again, Cuttle may put the newer file in its place: copy it elsewhere if you need it.'
 		: 'It stays until somebody deletes it.';
-	return `Its saved values could not be copied when it stopped (${new Date(k.at).toLocaleString()}), so its next start was on ${from}. What it had saved is in ${file} in the state folder (${size}). ${stays} Delete the folder ${file.split('/').slice(0, 2).join('/')} once you have what you need.`;
+	const then = k.started ? `, and its next start was on ${from}` : '';
+	return `Cuttle could not copy its saved values at the end of a run (noted ${new Date(k.at).toLocaleString()})${then}. What it had saved is in ${file} in the state folder (${size}). ${stays} Delete the folder ${file.split('/').slice(0, 2).join('/')} once you have what you need.`;
 }
 
 /** What a unit's part of an apply came to. */

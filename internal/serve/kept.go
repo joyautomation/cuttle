@@ -3,15 +3,18 @@ package serve
 // The files of runs that ended with their saved values not copied. Such a file is the only
 // place where those values are, so it stays in its export. A mark beside the copies names it.
 //
-// A failing period begins with a run that ends so. It ends when a copy is written by a run
-// that did not start after such an end: the one that did may well copy its small values and
-// still be the same trouble. Of a period Cuttle never removes the first file, whose values a
-// person last worked with; a later one of it takes the place of the newest. A new period
-// removes nothing. Where the mark can't be read or written, more stays, not less.
+// A failing period begins with a run that ends so. It goes on with the next such run only
+// if that one started right after it: a run's record says, from its start, which run it
+// came after. A run that ends well in between, a start that failed, a record or a mark
+// that couldn't be written: each begins a new period. Of a period Cuttle never removes the
+// first file, whose values a person last worked with; a later one of it takes the place of
+// the newest. A new period removes nothing, so where Cuttle doesn't know, more files stay,
+// not fewer.
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -22,18 +25,33 @@ import (
 )
 
 type keptRun struct {
-	Export string     `json:"export"` // a directory name under exports/
-	At     time.Time  `json:"at"`
-	Copy   *time.Time `json:"copy,omitempty"` // of the copy that the next start loads
-	Unread bool       `json:"unread,omitempty"`
+	Export string    `json:"export"` // a directory name under exports/
+	At     time.Time `json:"at"`
+	// Started: a run started right after this one, and Copy and Unread say what it loaded.
+	Started bool       `json:"started,omitempty"`
+	Copy    *time.Time `json:"copy,omitempty"`
+	Unread  bool       `json:"unread,omitempty"`
+}
+
+// loaded is what a start loaded: the copy written at copy, none, or one that couldn't be
+// looked at.
+type loaded struct {
+	copy   *time.Time
+	unread bool
 }
 
 type keptMark struct {
-	Open     bool      `json:"open"`      // the period goes on
-	LastKept bool      `json:"last_kept"` // the run that ended last ended so
-	Closed   []keptRun `json:"closed,omitempty"`
-	First    *keptRun  `json:"first,omitempty"` // of the period that is the latest
-	Newest   *keptRun  `json:"newest,omitempty"`
+	Closed []keptRun `json:"closed,omitempty"`
+	First  *keptRun  `json:"first,omitempty"` // of the period that is the latest
+	Newest *keptRun  `json:"newest,omitempty"`
+}
+
+// latest is the run that was kept last, nil before any.
+func (m keptMark) latest() *keptRun {
+	if m.Newest != nil {
+		return m.Newest
+	}
+	return m.First
 }
 
 // runs are all that the mark names, the oldest first.
@@ -74,6 +92,16 @@ func (h *NautHost) writeMark(unit string, m keptMark) error {
 	return writeSynced(h.markPath(unit), b)
 }
 
+// setMarkAside keeps a mark that can't be read, under a name that no earlier one has, so
+// that the names in it aren't lost when the next mark is written.
+func (h *NautHost) setMarkAside(unit string, why error) {
+	to := fmt.Sprintf("%s.bad-%d", h.markPath(unit), time.Now().UnixNano())
+	if err := os.Rename(h.markPath(unit), to); err != nil {
+		to = "where it was (" + h.plain(err).Error() + ")"
+	}
+	log.Printf("cuttle: WARNING: %s: the list of its kept files can't be read (%v). None of them is removed; the list is now %s", unit, h.plain(why), to)
+}
+
 // exportName says that name is a directory in exports/ and no way out of it.
 func exportName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
@@ -99,21 +127,18 @@ func (h *NautHost) removed(unit string, k keptRun) bool {
 func (h *NautHost) markKept(unit, export string) {
 	m, err := h.readMark(unit)
 	if err != nil && !os.IsNotExist(err) {
-		log.Printf("cuttle: WARNING: %s: the mark of its kept files can't be read, so none of them is removed: %v", unit, h.plain(err))
+		h.setMarkAside(unit, err)
 	}
 	k := keptRun{Export: filepath.Base(export), At: time.Now().UTC()}
 	if m.names(k.Export) {
 		return // noted before cuttle ended, and found again
 	}
-	switch fi, err := os.Lstat(h.retainPath(unit)); {
-	case err == nil:
-		t := fi.ModTime().UTC()
-		k.Copy = &t
-	default:
-		k.Unread = !errors.Is(err, os.ErrNotExist)
+	after := ""
+	if r, err := readRecord(h.recordPath(unit)); err == nil && r.Export == k.Export {
+		after = r.After
 	}
 	var replaced *keptRun
-	if !m.Open {
+	if l := m.latest(); l == nil || l.Export != after {
 		for _, o := range []*keptRun{m.First, m.Newest} {
 			if o != nil && !h.removed(unit, *o) {
 				m.Closed = append(m.Closed, *o)
@@ -132,7 +157,6 @@ func (h *NautHost) markKept(unit, export string) {
 			replaced, m.Newest = m.Newest, &k
 		}
 	}
-	m.Open, m.LastKept = true, true
 	if err := h.writeMark(unit, m); err != nil {
 		log.Printf("cuttle: WARNING: %s: that its values are kept in %s could not be noted: %v", unit, export, h.plain(err))
 		return
@@ -151,37 +175,47 @@ func (h *NautHost) wasKept(unit, export string) bool {
 	return err == nil && m.names(filepath.Base(export))
 }
 
-// copyWorked ends a failing period, if the run whose values were just written did not start
-// after one that was kept. It is asked before that run's own end is noted (runCopied), so
-// LastKept is still of the run before it.
-func (h *NautHost) copyWorked(unit string) {
-	h.changeMark(unit, func(m *keptMark) bool {
-		if !m.Open || m.LastKept {
-			return false
-		}
-		m.Open = false
-		return true
-	})
-}
-
-// runCopied notes that the run that ended left nothing to keep.
-func (h *NautHost) runCopied(unit string) {
-	h.changeMark(unit, func(m *keptMark) bool {
-		was := m.LastKept
-		m.LastKept = false
-		return was
-	})
-}
-
-// changeMark writes the mark again if there is one and change says that it changed it.
-func (h *NautHost) changeMark(unit string, change func(*keptMark) bool) {
+// noteStart notes what the run in export loaded, on the run before it if that one was
+// kept. Only the page says it: nothing is removed or kept by it.
+func (h *NautHost) noteStart(unit, export string, on loaded) {
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
 	m, err := h.readMark(unit)
-	if err != nil || !change(&m) {
+	if err != nil {
 		return
 	}
+	r, err := readRecord(h.recordPath(unit))
+	k := m.latest()
+	if err != nil || r.Export != filepath.Base(export) || k == nil || k.Export != r.After {
+		return
+	}
+	k.Started, k.Copy, k.Unread = true, on.copy, on.unread
 	if err := h.writeMark(unit, m); err != nil {
 		log.Printf("cuttle: WARNING: %s: %v", unit, h.plain(err))
 	}
+}
+
+// replaceable is the kept run whose file the next end of a kept run may remove, "" for
+// none: it is the latest, and the run that goes on, or the next one, comes after it.
+func (h *NautHost) replaceable(unit string, m keptMark) string {
+	if m.First == nil || m.Newest == nil || h.removed(unit, *m.First) {
+		return ""
+	}
+	h.mu.Lock()
+	runs := h.roots[unit] != ""
+	h.mu.Unlock()
+	var after string
+	if runs {
+		r, _ := readRecord(h.recordPath(unit))
+		after = r.After
+	} else {
+		after = h.nextAfter(unit)
+	}
+	if after != m.Newest.Export {
+		return ""
+	}
+	return after
 }
 
 // Kept are the files of the unit's ended runs that hold values which were not copied, the
@@ -191,6 +225,7 @@ func (h *NautHost) Kept(unit string) (out []contract.KeptValues) {
 	if err != nil {
 		return nil
 	}
+	may := h.replaceable(unit, m)
 	for _, k := range m.runs() {
 		if !exportName(k.Export) {
 			continue
@@ -200,8 +235,8 @@ func (h *NautHost) Kept(unit string) (out []contract.KeptValues) {
 		if err != nil {
 			continue
 		}
-		out = append(out, contract.KeptValues{File: filepath.ToSlash(f), Size: fi.Size(), At: k.At, Copy: k.Copy, Unread: k.Unread,
-			Replaceable: m.Open && m.Newest != nil && k.Export == m.Newest.Export})
+		out = append(out, contract.KeptValues{File: filepath.ToSlash(f), Size: fi.Size(), At: k.At, Started: k.Started, Copy: k.Copy,
+			Unread: k.Unread, Replaceable: k.Export == may})
 	}
 	return out
 }

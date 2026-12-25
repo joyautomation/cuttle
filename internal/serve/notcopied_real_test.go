@@ -109,8 +109,8 @@ func TestTheWayOutOfSavedValuesOverTheCap(t *testing.T) {
 	}
 	keptHas()
 
-	// The values grow again and Cuttle restarts: it is the same trouble, and the first file
-	// stays as it was.
+	// The values grow again and Cuttle restarts. A run went well in between, so a new period
+	// begins: neither file gives way, and the first stays as it was.
 	first, err := os.ReadFile(filepath.Join(g.h.StateDir, g.h.Kept("probe")[0].File))
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestTheWayOutOfSavedValuesOverTheCap(t *testing.T) {
 	})
 	g.h.StopAll()
 	kept := g.h.Kept("probe")
-	if len(kept) != 2 || kept[0].Replaceable || !kept[1].Replaceable {
+	if len(kept) != 2 || kept[0].Replaceable || kept[1].Replaceable {
 		t.Fatalf("after the second time: %+v", kept)
 	}
 	if b, err := os.ReadFile(filepath.Join(g.h.StateDir, kept[0].File)); err != nil || !bytes.Equal(b, first) {
@@ -166,7 +166,7 @@ func TestTheFirstKeptFileOutlivesRestarts(t *testing.T) {
 	for i := range 3 {
 		g.h.StopAll()
 		kept := g.h.Kept("probe")
-		if len(kept) != min(i+1, 2) || kept[0].Copy == nil || kept[0].Replaceable || i > 0 && !kept[1].Replaceable {
+		if len(kept) != min(i+1, 2) || i > 0 && kept[0].Copy == nil || kept[0].Replaceable || i > 0 && !kept[1].Replaceable {
 			t.Fatalf("after stop %d: %+v", i+1, kept)
 		}
 		b, err := os.ReadFile(filepath.Join(g.h.StateDir, kept[0].File))

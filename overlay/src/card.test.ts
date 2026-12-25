@@ -654,7 +654,13 @@ it('says before approval that a unit over the cap is not restarted', () => {
 });
 
 it('does not say a unit went on initial values when the copy only could not be looked at', () => {
-	const words = keptValues({ file: 'exports/c-1/units/lift/retain.json', size: 17000000, at: '2026-10-05T12:00:05Z', unread: true });
+	const words = keptValues({ file: 'exports/c-1/units/lift/retain.json', size: 17000000, at: '2026-10-05T12:00:05Z', started: true, unread: true });
 	expect(words).toMatch(/a copy that Cuttle could not look at/);
 	expect(words).not.toMatch(/initial values/);
+});
+
+it('says nothing of a start before there was one', () => {
+	const words = keptValues({ file: 'exports/c-1/units/lift/retain.json', size: 17000000, at: '2026-10-05T12:00:05Z' });
+	expect(words).not.toMatch(/start|initial values|copy written/);
+	expect(words).toContain('exports/c-1/units/lift/retain.json');
 });

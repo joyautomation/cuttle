@@ -161,16 +161,47 @@ func (h *NautHost) grace() time.Duration {
 	return h.Grace
 }
 
-// runRecord says where a unit's last run keeps its files. It is written
-// before the run starts and only points at them: it proves nothing about a
-// process (the lock does), so a missing or damaged one costs at most what the
-// controller retained since the last SaveRetain.
+// runRecord says where a unit's run keeps its files. It is written before the
+// run starts and only points at them: it proves nothing about a process (the
+// lock does). At the end of the run it is renamed to <unit>.last, so that the
+// next run knows which one it came after (kept.go).
 type runRecord struct {
 	Export string `json:"export"` // a directory name under exports/
+	// After is the export of the run before this one, empty when that isn't known.
+	After string `json:"after,omitempty"`
+}
+
+func (h *NautHost) lastPath(unit string) string {
+	return filepath.Join(h.StateDir, "units", unit+".last")
+}
+
+func readRecord(path string) (r runRecord, err error) {
+	b, err := readRegular(path)
+	if err == nil {
+		err = json.Unmarshal(b, &r)
+	}
+	if err != nil {
+		return runRecord{}, err
+	}
+	return r, nil
+}
+
+// nextAfter is the export of the run that a run which starts now comes after: the
+// one whose record is still there, else the one that ended last. A record that
+// can't be read says nothing, and hides the older one.
+func (h *NautHost) nextAfter(unit string) string {
+	r, err := readRecord(h.recordPath(unit))
+	if errors.Is(err, os.ErrNotExist) {
+		r, err = readRecord(h.lastPath(unit))
+	}
+	if err != nil {
+		return ""
+	}
+	return r.Export
 }
 
 func (h *NautHost) writeRecord(unit, export string) error {
-	b, err := json.Marshal(runRecord{Export: filepath.Base(export)})
+	b, err := json.Marshal(runRecord{Export: filepath.Base(export), After: h.nextAfter(unit)})
 	if err != nil {
 		return err
 	}
@@ -182,6 +213,21 @@ func (h *NautHost) writeRecord(unit, export string) error {
 		return err
 	}
 	return os.Rename(tmp, h.recordPath(unit))
+}
+
+// endRecord keeps the record of a run that is over under its other name. It is
+// never only removed: the record of an older run would then pass for the last one.
+func (h *NautHost) endRecord(unit string) {
+	err := testHookWrite(h.lastPath(unit))
+	if err == nil {
+		err = os.Rename(h.recordPath(unit), h.lastPath(unit))
+	}
+	if err == nil {
+		err = syncDir(filepath.Dir(h.lastPath(unit)))
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("cuttle: WARNING: %s: the record of its ended run could not be kept: %v", unit, h.plain(err))
+	}
 }
 
 // recordedExport is the export the unit's record names, "" without a sound
@@ -246,7 +292,7 @@ func (h *NautHost) clearRun(ctx context.Context, unit string) error {
 			log.Printf("cuttle: %s: removing the last run's export: %v", unit, err)
 		}
 	}
-	os.Remove(h.recordPath(unit))
+	h.endRecord(unit)
 	return nil
 }
 
@@ -313,7 +359,8 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 			kept, err = h.neverRan(unit, commit, kept), h.plain(err)
 		}
 	}()
-	if kept, err = h.carry(unit, commit, kind, need, udir); err != nil {
+	var on loaded
+	if kept, on, err = h.carry(unit, commit, kind, need, udir); err != nil {
 		os.RemoveAll(dir)
 		return kept, back, err
 	}
@@ -322,6 +369,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		os.RemoveAll(dir)
 		return kept, back, err
 	}
+	testHookStep("recorded")
 	if h.Ending() { // the supervisor would start nothing, and say no error
 		os.RemoveAll(dir)
 		return kept, back, h.Ctx.Err()
@@ -360,26 +408,33 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	h.units[unit], h.roots[unit], h.exports[unit], h.carried[unit] = commit, udir, dir, carried
 	h.read[unit], h.began[unit] = false, time.Now()
 	h.mu.Unlock()
+	h.noteStart(unit, dir, on)
 	return kept, back, nil
 }
 
 // carry keeps a copy of the unit's saved file, if that is due, and puts the file into udir.
-func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (reconcile.Kept, error) {
+func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kept reconcile.Kept, on loaded, err error) {
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
-	kept, err := h.keepBefore(unit, commit, kind, need)
-	if err != nil {
-		return kept, err
+	if kept, err = h.keepBefore(unit, commit, kind, need); err != nil {
+		return kept, on, err
 	}
 	b, err := readSavedFile(h.retainPath(unit))
 	if err != nil {
 		if kept.Unread = !errors.Is(err, os.ErrNotExist); kept.Unread {
 			log.Printf("cuttle: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))
 		}
-		return kept, nil
+		on.unread = kept.Unread
+		return kept, on, nil
 	}
-	return kept, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
+	if fi, err := os.Lstat(h.retainPath(unit)); err == nil {
+		t := fi.ModTime().UTC()
+		on.copy = &t
+	} else {
+		on.unread = true
+	}
+	return kept, on, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
 }
 
 // MaxSaved caps a unit's saved values: the run's retain file and our copies of it.
@@ -473,7 +528,6 @@ func (h *NautHost) saveRetain(unit, root string) error {
 	if err := writeSynced(h.retainPath(unit), b); err != nil {
 		return err
 	}
-	h.copyWorked(unit)
 	return nil
 }
 
@@ -535,7 +589,6 @@ func (h *NautHost) dropExport(unit, root, export string) error {
 	if h.wasKept(unit, export) {
 		return nil // an earlier serve marked it and ended before it forgot the run
 	}
-	h.runCopied(unit)
 	return os.RemoveAll(export)
 }
 
@@ -584,7 +637,7 @@ func (h *NautHost) Stop(unit string) error {
 		h.setTrial(unit, false) // no start follows
 		return h.plain(err)
 	}
-	os.Remove(h.recordPath(unit))
+	h.endRecord(unit)
 	return nil
 }
 
