@@ -10,7 +10,7 @@
     {"name": "dana-laptop", "auth": "api-key", "agent": "claude-code", "model": "claude-sonnet-5-5", "version": "0.1.0", "seen_at": "2026-12-12T23:59:40Z", "polling": true,
      "budget": {"day": "2026-12-12", "cap_usd": 50, "spent_usd": 49.8, "remaining_usd": 0.2, "resets_at": "2026-12-13T00:00:00Z", "exhausted": true, "error": "the spend ledger is corrupt: no new rounds until it is fixed or removed by a person"},
      "blocked": "its day's budget is used up; resets 2026-12-13T00:00:00Z"},
-    {"name": "build-box", "auth": "api-key", "agent": "claude-code", "model": "claude-opus-5-5", "version": "0.1.0", "seen_at": "2026-12-12T23:59:55Z", "polling": false, "two_programs": true,
+    {"name": "build-box", "auth": "api-key", "agent": "claude-code", "model": "claude-opus-5-5", "version": "0.1.0", "kernel": "6.8.0-49-generic", "seen_at": "2026-12-12T23:59:55Z", "polling": false, "two_programs": true,
      "lease": {"request": "r-20261209-0006", "round": 1}}
   ],
   "units": [

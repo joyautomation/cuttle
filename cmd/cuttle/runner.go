@@ -41,10 +41,11 @@ func init() { register("runner", "take rounds from a Cuttle and run the agent", 
 const (
 	exitVersion   = 3 // Cuttle runs another naut: install it, then restart
 	exitStopTaken = 4 // the agent can't start here: fix it, then restart
+	exitGuest     = 5 // a check of the guest failed, before a take: it may be started again
 )
 
-// hostRoot is where the machine's /proc and /run are; a variable for tests.
-var hostRoot = "/"
+// thisHost is the machine that the guest's checks look at; a variable for tests.
+var thisHost = guest.ThisHost
 
 // runnerOpts is what a runner is built from: the command's flags, or serve's
 // in-process development runner.
@@ -83,6 +84,8 @@ func runRunner(args []string) int {
 	dailyBudget := fs.Float64("daily-budget-usd", 50, "the most this runner's agent may spend in a UTC day, all rounds together (above 0; there is no unlimited)")
 	roundBudget := fs.Float64("round-budget-usd", 0, "an optional ceiling on one round's spend; 0 is none")
 	script := fs.String("fake-agent", "", "development: a script that plays the agent (no model)")
+	guestKind := fs.String("guest", "", "the kind of virtual machine that was made for this runner on a Mac or a PC: lima. The runner then checks, before each request, that the machine shows it nothing of the host (docs/Remote-runner.md)")
+	maxDisk := fs.Int64("max-disk", 256, "with --guest: warn when the guest's disk may grow beyond this many GiB")
 	models := map[string]string{}
 	fs.Func("model-for", "KIND=MODEL, repeatable: the model for one kind of round (first, gate, answers, comment, rebase, restart); --model for the rest", func(v string) error {
 		k, m, ok := strings.Cut(v, "=")
@@ -113,9 +116,9 @@ func runRunner(args []string) int {
 	// Given at all, not given with a value: an empty one, from a variable
 	// that isn't set, must not fall back to the system's CAs.
 	var roots *x509.CertPool
-	caGiven := false
-	fs.Visit(func(f *flag.Flag) { caGiven = caGiven || f.Name == "server-ca" })
-	if caGiven {
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["server-ca"] {
 		if u.Scheme != "https" {
 			return fail(2, "--server-ca is for an https --server only")
 		}
@@ -129,9 +132,32 @@ func runRunner(args []string) int {
 	if err := checkModes(*keyFile, *claudeTokenFile, *script); err != nil {
 		return fail(2, "%v", err)
 	}
+	if given["max-disk"] && !given["guest"] {
+		return fail(2, "--max-disk is for a runner with --guest only")
+	}
+	if *maxDisk < 1 || *maxDisk > 1<<20 {
+		return fail(2, "--max-disk is a number of GiB, 1 or more")
+	}
+	if given["guest"] {
+		k, err := guest.Lookup(*guestKind)
+		if err != nil {
+			return fail(2, "%v", err)
+		}
+		if k.Unfinished {
+			return fail(2, "--guest=%s is not finished in this version: some of its checks are missing. Without --guest the runner works as on any Linux", k.Name)
+		}
+	}
 	lg := log.New(os.Stderr, "", log.LstdFlags)
-	if w := guest.WSLWarning(hostRoot); w != "" {
+	if w := guest.WSLWarning(thisHost().Root); w != "" {
 		lg.Printf("cuttle runner: WARNING: %s", w)
+	}
+	var g *guest.Guest
+	if given["guest"] {
+		if g, err = thisHost().Declare(context.Background(), *guestKind); err != nil {
+			return fail(exitGuest, "%v", err)
+		}
+	} else if _, err := thisHost().Undeclared(context.Background()); err != nil {
+		return fail(exitGuest, "%v", err)
 	}
 	if *claudeTokenFile != "" {
 		// First, before the runner reads any secret.
@@ -154,6 +180,13 @@ func runRunner(args []string) int {
 	if w := sandbox.CopyWarning(); w != "" {
 		lg.Printf("cuttle runner: WARNING: %s", w)
 	}
+	if g != nil {
+		if w := g.DiskWarning(r.State, *maxDisk<<30); w != "" {
+			lg.Printf("cuttle runner: WARNING: %s", w)
+		}
+		r.Info.Kernel = g.Kernel
+		r.Ready = func(ctx context.Context) error { return g.Check(ctx, r.State) }
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -161,6 +194,7 @@ func runRunner(args []string) int {
 	err = r.Run(ctx)
 	var vm *runner.ErrVersionMismatch
 	var st *runner.ErrStopTaking
+	var nr *runner.ErrNotReady
 	switch {
 	case err == nil:
 		return 0
@@ -168,6 +202,8 @@ func runRunner(args []string) int {
 		return fail(exitVersion, "%v", err)
 	case errors.As(err, &st):
 		return fail(exitStopTaken, "%v", err)
+	case errors.As(err, &nr):
+		return fail(exitGuest, "%v", err)
 	case errors.Is(err, runner.ErrLocked):
 		return fail(1, "%v (%s)", err, *state)
 	default:
