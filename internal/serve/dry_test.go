@@ -114,6 +114,7 @@ func TestDryBefore(t *testing.T) {
 		want                map[string]string
 	}{
 		"loads":                       {saved: some, runs: keeps, change: keeps, load: true},
+		"loads 5 MiB":                 {saved: sized(some, 5<<20), runs: keeps, change: keeps, load: true},
 		"names its file as it is":     {saved: some, runs: keeps, change: "name: u\nretain: { file: retain.json }\n", load: true},
 		"doesn't run":                 {saved: some, runs: "-", change: keeps, why: contract.SavedDown},
 		"never ran":                   {saved: "-", runs: "-", change: keeps, quiet: true},

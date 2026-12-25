@@ -434,18 +434,29 @@ func (h *NautHost) saveRunning(unit, root string) {
 	h.mu.Lock()
 	now := h.roots[unit]
 	h.mu.Unlock()
-	if now == root {
-		h.saveRetain(unit, root)
+	if now == root { // only a run that goes on is said to be copied, or not
+		h.noteCopy(unit, h.saveRetain(unit, root))
 	}
 }
 
 // saveRetain copies the retain file of a run in root; the caller holds the unit's
 // savedLock. An error means root
-// holds a retain file that we have no copy of, and NotCopied says so.
+// holds a retain file that we have no copy of.
 func (h *NautHost) saveRetain(unit, root string) error {
-	err := h.copyRetain(unit, root)
-	h.noteCopy(unit, err)
-	return err
+	b, err := readSavedFile(filepath.Join(root, retainFile))
+	if err != nil {
+		if _, perr := os.Stat(h.retainPath(unit)); perr == nil && os.IsNotExist(err) {
+			log.Printf("cuttle: WARNING: %s: the run had no %s but the previous one did; its operator setpoints are not updated (the earlier copy is kept)", unit, retainFile)
+		}
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if old, err := readSavedFile(h.retainPath(unit)); err == nil && bytes.Equal(old, b) {
+		return nil // the timer asks every few seconds
+	}
+	return writeSynced(h.retainPath(unit), b)
 }
 
 // NotCopied is nil while the saved values of the unit's run are copied.
@@ -487,23 +498,6 @@ func (h *NautHost) noteCopy(unit string, err error) {
 	}
 	h.notCopied[unit] = contract.NotCopied{Why: why, Copy: at}
 	log.Printf("cuttle: WARNING: %s: its saved values are not copied (%v). The copy made before is kept, and a later start loads that one", unit, err)
-}
-
-func (h *NautHost) copyRetain(unit, root string) error {
-	b, err := readSavedFile(filepath.Join(root, retainFile))
-	if err != nil {
-		if _, perr := os.Stat(h.retainPath(unit)); perr == nil && os.IsNotExist(err) {
-			log.Printf("cuttle: WARNING: %s: the run had no %s but the previous one did; its operator setpoints are not updated (the earlier copy is kept)", unit, retainFile)
-		}
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if old, err := readSavedFile(h.retainPath(unit)); err == nil && bytes.Equal(old, b) {
-		return nil // the timer asks every few seconds
-	}
-	return writeSynced(h.retainPath(unit), b)
 }
 
 // dropExport saves what the ended run in export retained and removes the

@@ -302,6 +302,7 @@ func (h *NautHost) TryKeep(unit string) error {
 	var err error
 	if root != "" {
 		err = h.saveRetain(unit, root)
+		h.noteCopy(unit, err)
 	}
 	var b []byte
 	if err == nil {

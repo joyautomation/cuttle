@@ -118,3 +118,55 @@ func TestARollBackOfLargeSavedValues(t *testing.T) {
 		t.Errorf("the old version started on %d bytes, not the %d that it saved", len(s.has()), len(large))
 	}
 }
+
+// A run that is over is not said to be copied or not: its file is kept, and that is logged.
+func TestALeftoverOverTheCapIsNotSaidOfTheNewRun(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	said := logs(t)
+	s.saves(sized(stateB, MaxSaved+1))
+	s.again()
+	if ua := s.apply("c1", "", nil); !ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	s.h.SaveRetain()
+	if n := s.h.NotCopied("u"); n != nil {
+		t.Errorf("of the new run: %+v", n)
+	}
+	got := said.String()
+	if strings.Count(got, "could not be copied") != 1 || strings.Contains(got, "are not copied") || strings.Contains(got, "copied again") {
+		t.Error(got)
+	}
+}
+
+// Between 4 MiB and the cap, what a change didn't take over is still compared.
+func TestWhatLargeSavedValuesLost(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.saves(sized(`{"tags":{"SP":71.5,"Old":8.5}}`, 5<<20))
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	k, err := s.start3(s.h.Ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.saves(sized(`{"tags":{"SP":71.5}}`, 5<<20))
+	l, err := s.h.Lost(s.h.Ctx, "u", "c3", k)
+	if got := kindsOf(l); err != nil || got[contract.LostGone] != "Old" {
+		t.Errorf("%v %v", got, err)
+	}
+}
+
+// And a list of them that is as large is read back.
+func TestALargeListOfLostValuesIsRead(t *testing.T) {
+	h := &NautHost{StateDir: t.TempDir()}
+	b := []byte(sized(`{"commit":"c3"}`, 5<<20))
+	if err := writeSynced(h.lostPath("u", 1), b); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := h.readLost("u", 1); !ok || f.Commit != "c3" {
+		t.Errorf("%+v %v", f, ok)
+	}
+}
