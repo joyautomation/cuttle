@@ -240,6 +240,15 @@
         "commit": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
         "rolled_back": false,
         "at": "2026-12-09T18:12:00Z",
+        "put_back": [
+          {
+            "kind": "put-back",
+            "names": [
+              "PumpSP"
+            ],
+            "more": 1
+          }
+        ],
         "lost": {
           "n": 3,
           "at": "2026-12-09T18:11:58Z",
