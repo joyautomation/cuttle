@@ -690,3 +690,113 @@ func TestTheListAfterADeathInTheUndo(t *testing.T) {
 		t.Errorf("the roll-back's list has it: %s", b)
 	}
 }
+
+// A person entered the very value that Cuttle put in, after it did: naut notes an entry on a setpoint, and
+// Cuttle's put-in leaves none. So that one stays, whatever starts next.
+func TestAnUndoLeavesWhatAPersonEntered(t *testing.T) {
+	const theirs = `{"paramEdits":{"SP":{"by":"q","atMs":9,"val":71.5}},"tags":{"SP":71.5}}`
+	t.Run("alone", func(t *testing.T) {
+		s := diedInARevert(t, "c2", late, "SP")
+		s.leftover(theirs)
+		ua := s.fails()
+		s.wantsPut(theirs, contract.PutLeft+" SP")
+		if b, _ := json.Marshal(ua.Undone); !strings.Contains(string(b), "SP") {
+			t.Errorf("the roll-back's list doesn't have it: %s", b)
+		}
+	})
+	t.Run("beside one that goes", func(t *testing.T) {
+		s := diedInARevert(t, "c2", late, "SP", "Pulses")
+		s.leftover(strings.Replace(theirs, `"tags":{`, `"tags":{"Pulses":9007199254740993,`, 1))
+		s.fails()
+		s.wantsPut(theirs, contract.PutLeft+" SP, "+contract.PutUndone+" Pulses")
+	})
+	t.Run("another start, and a revert that runs well then", func(t *testing.T) {
+		s := diedInARevert(t, "c4", 0, "SP")
+		s.leftover(theirs)
+		s.apply("c3", "", nil)
+		s.wantsPut(theirs, contract.PutLeft+" SP")
+		s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+		if ua := s.reverts("c4", "", nil); !ua.OK {
+			t.Fatalf("%+v", ua)
+		}
+		s.wantsPut(theirs, contract.PutDone+" SP")
+	})
+	t.Run("the notes couldn't end", func(t *testing.T) {
+		s := diedInARevert(t, "c4", 0, "SP")
+		s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+		testHookWrite = func(p string) error {
+			if strings.HasSuffix(p, ".back") {
+				return syscall.EIO
+			}
+			return nil
+		}
+		defer func() { testHookWrite = func(string) error { return nil } }()
+		ua := s.reverts("c4", "", nil)
+		testHookWrite = func(string) error { return nil }
+		if f, _ := s.h.readPut("u", "r-1"); !ua.OK || len(f.Notes) == 0 {
+			t.Fatalf("%+v; %+v", ua, f)
+		}
+		s.saves(theirs)
+		s.h.SaveRetain()
+		s.again()
+		s.apply("c5", "", nil)
+		if got := s.has(); got != theirs {
+			t.Errorf("it started on %s", got)
+		}
+	})
+}
+
+// Whose entry it is goes by naut's name for the value, which for a member is its path.
+func TestAnUndoFindsTheEntryOnAMember(t *testing.T) {
+	v := PutValue{Name: "P1.SP", Place: []string{"members", "P1", "SP"}, Type: "REAL", Was: raw("4.5"), Seen: raw("5")}
+	n := PutValue{Name: "Main.N", Place: []string{"locals", "Main", "N"}, Was: raw("3"), Seen: raw("7")}
+	out, _, notes, err := putBack([]byte(`{"locals":{"Main":{"N":7}},"members":{"P1":{"SP":{"type":"REAL","value":5}}}}`), []PutValue{v, n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for edits, want := range map[string]int{`{"P1.SP":{"by":"q"}}`: 1, `{"SP":{"by":"q"},"P1":{"by":"q"}}`: 2, `{"Main.N":{"by":"q"},"Main":{"by":"q"},"":{"by":"q"}}`: 2} {
+		b := strings.Replace(string(out), "{", `{"paramEdits":`+edits+",", 1)
+		if back, gone, _, err := takeOut([]byte(b), putFile{Values: []PutValue{v, n}, Notes: notes}); err != nil || len(gone) != want {
+			t.Errorf("%s: %v %v %s", edits, gone, err, back)
+		}
+	}
+}
+
+// Two values can have one name: a member "B.C" of A, and C of an instance "A.B". What is said goes by place.
+func TestAnUndoOfTwoValuesWithOneName(t *testing.T) {
+	a := PutValue{Name: "A.B.C", Place: []string{"members", "A", "B.C"}, Type: "REAL", Was: raw("1"), Seen: raw("5")}
+	b := PutValue{Name: "A.B.C", Place: []string{"members", "A.B", "C"}, Type: "REAL", Was: raw("2"), Seen: raw("6")}
+	for _, c := range []struct{ name, had, then, want string }{
+		{"one changed since", `{"A":{"B.C":{"type":"REAL","value":5}},"A.B":{"C":{"type":"REAL","value":6}}}`, `"value":7`,
+			contract.PutUndone + " A.B.C, " + contract.PutLeft + " A.B.C"},
+		{"one there already", `{"A":{"B.C":{"type":"REAL","value":5}},"A.B":{"C":{"type":"REAL","value":2}}}`, `"value":2`,
+			contract.PutDone + " A.B.C, " + contract.PutUndone + " A.B.C"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, lines, notes, err := putBack([]byte(`{"members":`+c.had+`}`), []PutValue{a, b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := putFile{Values: []PutValue{a, b}, Notes: notes, Done: lines}
+			_, gone, _, err := takeOut([]byte(strings.Replace(string(out), `"value":2`, c.then, 1)), f)
+			if err != nil || len(gone) != 1 {
+				t.Fatalf("%v %v", gone, err)
+			}
+			says := func() string {
+				var out []string
+				for _, l := range f.undoneAs(gone) {
+					out = append(out, l.Kind+" "+strings.Join(l.Names, " "))
+				}
+				return strings.Join(out, ", ")
+			}
+			if got := says(); got != c.want {
+				t.Errorf("says %q, want %q", got, c.want)
+			}
+			// The same once more, as after a death between the undo's two writes.
+			f.Done = f.undoneAs(gone)
+			if got := says(); got != c.want {
+				t.Errorf("then says %q, want %q", got, c.want)
+			}
+		})
+	}
+}
