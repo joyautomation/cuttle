@@ -195,10 +195,13 @@ func TestMounts(t *testing.T) {
 		"an escaped path":              {add(`90 22 0:50 / /Users/a\040b rw - virtiofs m rw`), `"/Users/a b"`},
 		"a line break in a path":       {add(`90 22 0:50 / /x\012y rw - virtiofs m rw`), `"/x\ny"`},
 		"a cut line":                   {add("90 22 0:50 / /data"), "mountinfo"},
+		"a line cut in the middle":     {add("90 22 0:50 / /data - ext4 /dev/vda rw"), "mountinfo"},
+		"a line cut at the end":        {add("90 22 0:50 / /data rw - ext4 /dev/vda"), "mountinfo"},
+		"a blank at a path's end":      {add(`90 22 0:50 / /x\040 rw - virtiofs m rw`), `"/x "`},
 		"no separator":                 {add("90 22 0:50 / /data rw shared:1 ext4 /dev/vda rw"), "mountinfo"},
 		"a bad id":                     {add("x 22 0:50 / /data rw - ext4 /dev/vda rw"), "mountinfo"},
 		"empty":                        {"", "mountinfo"},
-		"absent":                       {"ABSENT", "mountinfo"},
+		"absent":                       {"ABSENT", "can't read /proc/self/mountinfo"},
 	} {
 		refused(t, what, check(t, good(t, map[string]string{"proc/self/mountinfo": c.text}), "vm"), c.says)
 	}
@@ -271,8 +274,19 @@ func TestStateDirsDisk(t *testing.T) {
 			t.Errorf("%s: %+v, %v", dir, fs, err)
 		}
 		b, _ := os.ReadFile("/proc/self/mountinfo")
-		if !strings.Contains("\n"+string(b), fmt.Sprintf("\n%d ", fs.MountID)) {
-			t.Errorf("mount %d of %s isn't in mountinfo", fs.MountID, dir)
+		ms, err := parseMounts(string(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The mount it is on is the one with the longest path above it.
+		var on mount
+		for _, m := range ms {
+			if strings.HasPrefix(dir, strings.TrimSuffix(m.path, "/")+"/") && len(m.path) >= len(on.path) {
+				on = m
+			}
+		}
+		if on.id != fs.MountID {
+			t.Errorf("%s is on mount %d, want %+v", dir, fs.MountID, on)
 		}
 	}
 	if _, err := stateFS("/no/such/dir"); err == nil {
@@ -312,7 +326,7 @@ func TestNoWayToRoot(t *testing.T) {
 		"privileges unknown":  {nil, map[string]string{"proc/self/status": "Name:\tx\n"}, "NoNewPrivileges=yes"},
 		"status unreadable":   {nil, map[string]string{"proc/self/status": "ABSENT"}, "status"},
 		"sudo works":          {func(h *Host) { h.Sudo = func(context.Context) error { return errSudo } }, nil, "sudo"},
-		"docker answers":      {func(h *Host) { h.Dial = only("/run/docker.sock", nil) }, nil, "/run/docker.sock"},
+		"docker answers":      {func(h *Host) { h.Dial = only("/run/docker.sock", nil) }, nil, "who can use it can become root"},
 		"the user's docker":   {func(h *Host) { h.Dial = only("/run/user/1001/docker.sock", nil) }, nil, "/run/user/1001/docker.sock"},
 		"docker, odd failure": {func(h *Host) { h.Dial = only("/run/docker.sock", syscall.EMFILE) }, nil, "/run/docker.sock"},
 	} {
@@ -444,6 +458,9 @@ func TestNoUserManager(t *testing.T) {
 	refused(t, "no user manager", sudoProbe(t.Context(), none, "/usr/bin/sudo", 5*time.Second), "user manager")
 	gone := func(args ...string) []string { return append([]string{"/no/such/systemd-run"}, args...) }
 	refused(t, "no systemd-run", sudoProbe(t.Context(), gone, "/usr/bin/sudo", 5*time.Second), "user manager")
+	// One that says it failed, whatever was printed.
+	fails := func(args ...string) []string { return append([]string{"/bin/sh", "-c", `"$@"; exit 1`, "sh"}, args...) }
+	refused(t, "a user manager that fails", sudoProbe(t.Context(), fails, sudoSays(t, "sudo: a password is required", 1), 5*time.Second), "user manager")
 }
 
 // The runner has no_new_privs, under which sudo fails whatever sudoers says.

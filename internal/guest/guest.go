@@ -396,7 +396,7 @@ func (g *Guest) checkRoot(ctx context.Context) error {
 			return fmt.Errorf("can't tell whether %s answers the runner's account: %w", p, err)
 		}
 	}
-	if now := h.Now(); g.sudoAt.IsZero() || now.Sub(g.sudoAt) >= sudoEvery {
+	if now := h.Now(); now.Sub(g.sudoAt) >= sudoEvery { // also at first: sudoAt is zero
 		if err := h.Sudo(ctx); err != nil {
 			return err
 		}
