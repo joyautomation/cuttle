@@ -1,0 +1,410 @@
+package builder
+
+// What approving a change would do to the units' saved values, for the card of a request in
+// review. The answer lives here, in memory: it never gets into the request, so not to main or to
+// the git server either. It decides nothing.
+//
+// The loop makes it after the request reached its review, so it holds up neither its twin nor its
+// approval, and again whenever it no longer holds: after a restart of Cuttle, when a unit was
+// started anew since, and when main has other files of the unit since. An approval puts the change
+// on what main has, so there is an answer only while the unit runs what main has, and the change
+// was made on that.
+//
+// An approval also reaches units that the change isn't about: one that doesn't run what main has
+// gets that with it, and one that is down is started. Their lines need no load, so they aren't
+// kept: each look at the card works them out (savedAlong).
+
+import (
+	"cmp"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// SavedChecker loads a change with a copy of what a unit has saved (twin.Manager.CheckSaved).
+type SavedChecker interface {
+	// Run names unit's present run, another one after each start, its commit and when it was
+	// started; "" when it doesn't run.
+	Run(unit string) (run, commit string, began time.Time)
+	// Check takes 20 s at the most. dir is an export of the change. ok is false when the unit has
+	// nothing saved that a change could lose.
+	Check(ctx context.Context, id, unit, dir string) (c contract.SavedCheck, values []api.LostValue, ok bool)
+	// Wants are the units that commit wants here.
+	Wants(commit string) ([]string, error)
+	// Has says whether unit has something saved, and why no change could be checked with it, ""
+	// when one could. It is quick.
+	Has(unit string) (why string, ok bool)
+	// Hidden is why unit's values aren't shown to who reads the card, "" when they are, as in
+	// api.LostUnit.
+	Hidden(ctx context.Context, unit string) string
+}
+
+// savedSettles is how long after a unit's start the copy of its saved file can still be the one
+// from before it: naut saves within 2 s, and Cuttle copies that every 5 s.
+const savedSettles = 10 * time.Second
+
+// savedAgain is how long an answer stays that a git error is in.
+const savedAgain = time.Minute
+
+// savedCheck is the answer for one commit of a request.
+type savedCheck struct {
+	commit, base string
+	head         string    // main's, before the check began
+	failed       bool      // Cuttle couldn't tell which units it is about
+	again        time.Time // when to make it once more although it holds, zero for never
+	units        map[string]savedUnit
+}
+
+type savedUnit struct {
+	run    string // it was made while this one ran
+	commit string // and that was on this commit
+	say    bool
+	check  contract.SavedCheck
+	values []api.LostValue
+}
+
+// restarts says whether paths, brought to unit, give it another version: the reconciler's own
+// rule. A root file can restart every unit, but then each goes on with its own files as they
+// were, so nothing that it saved stops fitting: no line for that.
+func restarts(unit string, paths []string) bool {
+	own, _ := reconcile.Touches(ChangedByUnit(paths), unit)
+	return own
+}
+
+// savedWants are the units that commit wants, kept: finding out takes an export.
+func (b *Builder) savedWants(commit string) ([]string, error) {
+	b.mu.Lock()
+	units, ok := b.savedOn[commit]
+	b.mu.Unlock()
+	if ok {
+		return units, nil
+	}
+	units, err := b.Saved.Wants(commit)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.savedOn == nil || len(b.savedOn) >= 64 {
+		b.savedOn = map[string][]string{}
+	}
+	b.savedOn[commit] = units
+	return units, nil
+}
+
+// savedAlong are the lines of the units that r doesn't change and that its approval gives another
+// version, or starts, with main at head: those that have something saved. An approval compares
+// what a unit runs with the merge, not with what r was made on.
+func (b *Builder) savedAlong(ctx context.Context, r store.Request, head string) ([]contract.SavedCheck, error) {
+	changed, err := b.changedSince(ctx, r.Base, lastCommit(r))
+	if err != nil {
+		return nil, err
+	}
+	type diff struct {
+		paths []string
+		err   error
+	}
+	lacks := map[string]diff{} // by the commit that a unit runs
+	seen := map[string]bool{}
+	var out []contract.SavedCheck
+	for _, commit := range []string{head, lastCommit(r)} { // r can bring a unit here
+		units, err := b.savedWants(commit)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range units {
+			if seen[u] || restarts(u, changed) {
+				continue
+			}
+			seen[u] = true
+			why := contract.SavedAlong
+			if run, on, _ := b.Saved.Run(u); run != "" {
+				d, ok := lacks[on]
+				if !ok {
+					d.paths, d.err = b.changedSince(ctx, on, head)
+					lacks[on] = d
+				}
+				if d.err != nil {
+					b.Logf("builder: %s: the saved values of %s: what main has and it doesn't run is unread: %v", r.ID, u, d.err)
+					why = contract.SavedTrouble
+				} else if !restarts(u, d.paths) {
+					continue
+				}
+			}
+			if known, ok := b.Saved.Has(u); ok {
+				out = append(out, contract.SavedCheck{Unit: u, At: b.now(), Why: cmp.Or(known, why)})
+			}
+		}
+	}
+	return out, nil
+}
+
+// savedOf is the kept answer for r, and whether it still holds with main at head. The caller
+// doesn't hold b.mu.
+func (b *Builder) savedOf(ctx context.Context, r store.Request, head string) (c savedCheck, kept, holds bool) {
+	b.mu.Lock()
+	c, kept = b.savedBy[r.ID]
+	b.mu.Unlock()
+	kept = kept && c.commit == lastCommit(r) && c.base == r.Base
+	if !kept {
+		return savedCheck{}, false, false
+	}
+	since, err := b.changedSince(ctx, c.head, head)
+	if err != nil {
+		return c, true, false
+	}
+	for u, x := range c.units {
+		run, on, _ := b.Saved.Run(u)
+		if run != x.run || restarts(u, since) {
+			return c, true, false
+		}
+		// A swap of its programs is no new run.
+		if swapped, err := b.changedSince(ctx, x.commit, on); err != nil || restarts(u, swapped) {
+			return c, true, false
+		}
+	}
+	return c, true, true
+}
+
+// SavedChecks is what r's card says. An answer that no longer holds is not shown.
+func (b *Builder) SavedChecks(ctx context.Context, r store.Request) []contract.SavedCheck {
+	if b.Saved == nil || r.State != store.Review || lastCommit(r) == "" {
+		return nil
+	}
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return []contract.SavedCheck{{Why: contract.SavedTrouble}}
+	}
+	out, err := b.savedAlong(ctx, r, head)
+	if err != nil {
+		if ctx.Err() == nil {
+			b.Logf("builder: %s: which units its approval restarts is unread: %v", r.ID, err)
+		}
+		return []contract.SavedCheck{{Why: contract.SavedTrouble}}
+	}
+	c, kept, holds := b.savedOf(ctx, r, head)
+	switch {
+	case !kept:
+		out = append(out, contract.SavedCheck{Why: contract.SavedChecking})
+	case c.failed:
+		out = append(out, contract.SavedCheck{Why: contract.SavedTrouble})
+	}
+	for _, u := range sortedKeys(c.units) {
+		switch x := c.units[u]; {
+		case !holds:
+			out = append(out, contract.SavedCheck{Unit: u, Why: contract.SavedChecking})
+		case x.say:
+			out = append(out, x.check)
+		}
+	}
+	slices.SortFunc(out, func(x, y contract.SavedCheck) int { return cmp.Compare(x.Unit, y.Unit) })
+	return out
+}
+
+func sortedKeys(m map[string]savedUnit) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// savedValues are the values behind the names in SavedChecks.
+func (b *Builder) savedValues(ctx context.Context, r store.Request) map[string]api.LostUnit {
+	out := map[string]api.LostUnit{}
+	if b.Saved == nil || r.State != store.Review {
+		return out
+	}
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return out
+	}
+	c, _, holds := b.savedOf(ctx, r, head)
+	if !holds {
+		return out
+	}
+	for u, x := range c.units {
+		if !x.say || len(x.check.Lines) == 0 {
+			continue
+		}
+		l := api.LostUnit{Values: []api.LostValue{}, Why: b.Saved.Hidden(ctx, u)}
+		if l.Why == "" {
+			l.Values = append(l.Values, x.values...)
+		}
+		out[u] = l
+	}
+	return out
+}
+
+// savedLook has the loop look again at t. The caller holds b.mu.
+func (b *Builder) savedLook(t time.Time) {
+	if b.savedDue.IsZero() || t.Before(b.savedDue) {
+		b.savedDue = t
+	}
+}
+
+// checkSavedDue makes one answer that is missing, no longer holds or is due again, unless a revert
+// goes first or a unit was started just now. It says whether it did.
+func (b *Builder) checkSavedDue(ctx context.Context, all []store.Request) bool {
+	if b.Saved == nil {
+		return false
+	}
+	review := map[string]bool{}
+	for _, r := range all {
+		review[r.ID] = r.State == store.Review
+	}
+	b.mu.Lock()
+	for id := range b.savedBy {
+		if !review[id] {
+			delete(b.savedBy, id)
+		}
+	}
+	b.savedDue = time.Time{}
+	b.mu.Unlock()
+	if b.firstRevert(b.live(all), b.waitsForRemote) != nil {
+		return false
+	}
+	head := ""
+	for _, r := range all {
+		if !review[r.ID] || lastCommit(r) == "" {
+			continue
+		}
+		if head == "" {
+			var err error
+			if head, err = b.WS.Head(ctx); err != nil {
+				b.Logf("builder: the checks of saved values wait: main is unread: %v", err)
+				return false
+			}
+		}
+		c, _, holds := b.savedOf(ctx, r, head)
+		if holds && (c.again.IsZero() || time.Now().Before(c.again)) {
+			if !c.again.IsZero() {
+				b.mu.Lock()
+				b.savedLook(c.again)
+				b.mu.Unlock()
+			}
+			continue
+		}
+		if b.checkSaved(ctx, r, head) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkSaved makes the answer for r. An approval, a comment or a revert that goes first cuts it
+// short, and nothing is kept then. It is false when it is too early for one: the loop looks again
+// at savedDue.
+func (b *Builder) checkSaved(ctx context.Context, r store.Request, head string) bool {
+	cctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	unwatch := b.watch(cctx, r, cancel)
+	c, early := b.lookAtSaved(cctx, r, head)
+	unwatch()
+	if cctx.Err() != nil {
+		return true
+	}
+	if !early.IsZero() {
+		b.mu.Lock()
+		b.savedLook(early)
+		b.mu.Unlock()
+		return false
+	}
+	b.mu.Lock()
+	b.savedBy[r.ID] = c
+	b.mu.Unlock()
+	if b.TwinChanged != nil {
+		b.TwinChanged(r.ID)
+	}
+	return true
+}
+
+// lookAtSaved makes the answer for r with main at head. early is when to look again, if a unit was
+// started too short a time ago: what is known to be saved can still be from before that start.
+func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string) (c savedCheck, early time.Time) {
+	c = savedCheck{commit: lastCommit(r), base: r.Base, head: head, units: map[string]savedUnit{}}
+	changed, err := b.changedSince(ctx, r.Base, c.commit)
+	if err != nil {
+		b.Logf("builder: %s: its saved values: what it changes is unread: %v", r.ID, err)
+		c.failed, c.again = true, time.Now().Add(savedAgain)
+		return c, early
+	}
+	onMain, mainErr := b.changedSince(ctx, r.Base, head)
+	dir := filepath.Join(b.State, "export", r.ID+".saved")
+	var load []string // the units to ask about
+	for _, p := range changed {
+		u := UnitOf(p)
+		if _, seen := c.units[u]; seen || !contract.ValidUnit(u) || !restarts(u, changed) {
+			continue
+		}
+		run, commit, began := b.Saved.Run(u)
+		x := savedUnit{run: run, commit: commit, check: contract.SavedCheck{Unit: u, At: b.now()}}
+		// Loaded on another version of the unit than the one that saved the values, or than the one
+		// that the approval puts the change on, the change can seem to lose nothing, or too much.
+		var since []string
+		err := mainErr
+		if run != "" && err == nil {
+			since, err = b.changedSince(ctx, commit, r.Base)
+		}
+		switch {
+		case run == "": // not loaded, but it can have something saved
+			load = append(load, u)
+		case err != nil:
+			if ctx.Err() == nil {
+				b.Logf("builder: %s: its saved values: %v", r.ID, err)
+			}
+			c.again = time.Now().Add(savedAgain)
+			x.say, x.check.Why = true, contract.SavedTrouble
+		case restarts(u, since) || restarts(u, onMain):
+			x.say, x.check.Why = true, contract.SavedMoved
+		default:
+			if t := began.Add(savedSettles); time.Now().Before(t) && t.After(early) {
+				early = t
+			}
+			load = append(load, u)
+		}
+		c.units[u] = x
+	}
+	if !early.IsZero() || len(load) == 0 {
+		return c, early
+	}
+	defer os.RemoveAll(dir)
+	if err = os.RemoveAll(dir); err == nil {
+		err = b.WS.Export(ctx, c.commit, dir)
+	}
+	if err != nil && ctx.Err() == nil {
+		b.Logf("builder: %s: its saved values: %v", r.ID, err)
+	}
+	if err != nil {
+		c.again = time.Now().Add(savedAgain)
+	}
+	var wg sync.WaitGroup
+	done := make([]savedUnit, len(load))
+	for i, u := range load {
+		done[i] = c.units[u]
+		x := &done[i]
+		if err != nil {
+			x.say, x.check.Why = true, contract.SavedTrouble
+			continue
+		}
+		wg.Go(func() {
+			got, values, ok := b.Saved.Check(ctx, r.ID, u, dir)
+			got.Unit, got.At = u, x.check.At
+			x.say, x.check, x.values = ok, got, values
+		})
+	}
+	wg.Wait()
+	for i, u := range load {
+		c.units[u] = done[i]
+	}
+	return c, early
+}

@@ -85,5 +85,9 @@
   "twins": [
     {"unit": "lift-station", "url": "http://127.0.0.1:18150/", "notes": [{"text": "Switched off here.", "naut": "Sparkplug"}]},
     {"unit": "overview", "url": "http://127.0.0.1:18151/"}
+  ],
+  "saved": [
+    {"unit": "lift-station", "at": "2026-12-09T18:02:11Z", "lines": [{"kind": "lost-type", "names": ["LevelSP"], "more": 1}]},
+    {"unit": "overview", "at": "2026-12-09T18:02:11Z", "why": "moved"}
   ]
 }

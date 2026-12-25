@@ -596,6 +596,7 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 	d := s.bare(r)
 	d.Can = s.can(c, r)
 	if only(c, authz.Front) == nil && person(c) == nil {
+		d.Saved = s.Builder.SavedChecks(ctx, r)
 		o, err := s.overrideView(ctx, r)
 		if err != nil {
 			s.Logf("service: %s: whether its failed checks can be overridden is unread: %v", r.ID, err)
@@ -1119,6 +1120,10 @@ func (s *Service) Lost(ctx context.Context, c api.Caller, id string) (api.LostRe
 		return api.LostResponse{}, err
 	}
 	out := api.LostResponse{Units: map[string]api.LostUnit{}}
+	if r.State == store.Review {
+		out.Units = s.Builder.savedValues(ctx, r)
+		return out, nil
+	}
 	if r.Apply == nil || s.LostValues == nil {
 		return out, nil
 	}

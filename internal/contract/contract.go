@@ -76,6 +76,30 @@ const (
 	LostAll           = "lost-all" // the saved file couldn't be read: nothing was taken over
 )
 
+// SavedCheck is what approving a change would do to what one unit has saved: names only, as in
+// Lost. It is for a person at the review card: it is never kept in the request, and no agent,
+// service or runner gets it.
+type SavedCheck struct {
+	Unit string    `json:"unit"` // "" when it isn't known which units it is about
+	At   time.Time `json:"at,omitzero"`
+	// Why it isn't checked, "" when it is. Without Lines then, every value fits.
+	Why   string       `json:"why,omitempty"`
+	Lines []UndoneLine `json:"lines,omitempty"` // of the kinds of Lost
+}
+
+// Why there is no answer in a SavedCheck.
+const (
+	SavedChecking  = "checking"   // not yet
+	SavedMoved     = "moved"      // the unit runs something else than this change was made on, or than main has
+	SavedAlong     = "along"      // the change isn't about the unit, but main has one that it doesn't run, and that is applied with it
+	SavedDown      = "down"       // the unit isn't running, and has a saved file
+	SavedUnread    = "unread"     // what the unit has saved can't be read
+	SavedEnded     = "ended"      // naut ended with this change before it saved
+	SavedNoSave    = "no-save"    // naut saved nothing in time
+	SavedNotLoaded = "not-loaded" // naut didn't start from the unit's saved file
+	SavedTrouble   = "trouble"    // Cuttle's own
+)
+
 // Undone is where a unit's saved state differs between the copy from before a version that
 // failed and what that version left. It names things and never gives a value, and it names no
 // person: it goes wherever an apply result goes.

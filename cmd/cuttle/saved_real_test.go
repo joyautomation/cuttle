@@ -16,6 +16,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/twin"
 )
 
 const (
@@ -44,25 +45,42 @@ type realLift struct {
 
 func newRealLift(t *testing.T) *realLift { return realLiftWith(t, agentBreaks) }
 
-func realLiftWith(t *testing.T, agent string) *realLift {
+func realLiftWith(t *testing.T, agent string) *realLift { return realLiftOn(t, agent, savedManifest) }
+
+func realLiftOn(t *testing.T, agent, manifest string) *realLift {
 	naut := realNaut(t)
 	const system = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"
 	e := newE2ESystem(t, system)
 	seedRepo(t, e.repo, map[string]string{"system.yaml": system, "AGENTS.md": "# agents\n",
-		"units/lift/nautilus.yaml": savedManifest, "units/lift/main.st": "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n"})
+		"units/lift/nautilus.yaml": manifest, "units/lift/main.st": "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n"})
 	e.naut = naut
 	noneLeft(t, e.state)
 	l := &realLift{e2e: e, t: t, agent: agent}
 	l.up()
-	resp, err := http.Post("http://"+nautAddr(t, l.one())+"/api/tags", "application/json", strings.NewReader(`{"name":"Setpoint","value":61.5}`))
+	l.write(`{"name":"Setpoint","value":61.5}`)
+	return l
+}
+
+// write is an operator who enters a value.
+func (l *realLift) write(tag string) {
+	l.t.Helper()
+	resp, err := http.Post("http://"+nautAddr(l.t, l.one())+"/api/tags", "application/json", strings.NewReader(tag))
 	if err != nil {
-		t.Fatal(err)
+		l.t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		t.Fatalf("writing the setpoint: %s", resp.Status)
+		l.t.Fatalf("writing %s: %s", tag, resp.Status)
 	}
-	return l
+}
+
+func (l *realLift) approve(id string) {
+	l.t.Helper()
+	d := l.c.detail(id)
+	if st, b := l.c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
+		l.t.Fatalf("approve: %d %s", st, b)
+	}
 }
 
 // up starts cuttle serve, also once more after it ended.
@@ -243,5 +261,172 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(l.state, "retain", "lift.before")); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("the copies' folder: %v %v", fi, err)
+	}
+}
+
+// The card says before the approval what the change would lose, with the unit's own values. They
+// are nowhere else, and the unit goes on as it was. After a kill of Cuttle in the middle of it,
+// nothing of it is left, and the answer is made again.
+func TestTheCardSaysBeforeApproveWhatWouldBeLost(t *testing.T) {
+	l := realLiftWith(t, agentRetypes)
+	defer func() { l.down() }()
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	dir := filepath.Join(l.state, twin.SavedDir)
+	var id string
+	l.c, id = l.fileRequestText("make the lift faster")
+	// Killed while the values are in the check's folder.
+	waitFor(t, "the check", 3*time.Minute, func() bool {
+		m, _ := filepath.Glob(filepath.Join(dir, id, "lift", "state", "retain.json"))
+		return len(m) == 1
+	})
+	l.srv.cmd.Process.Kill()
+	<-l.srv.done
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 { // a slow machine
+		t.Logf("the kill came after the check: %v", ents)
+	}
+	// Of a request that is gone, so no later check takes its place.
+	gone := filepath.Join(dir, "r-gone", "lift", "state")
+	if err := os.MkdirAll(gone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(gone, "retain.json"), []byte(`{"tags":{"Setpoint":61.5}}`), 0o600)
+	l.up()
+	pid := l.one() // the new Cuttle has ended the one that the killed one left
+	l.c, _ = l.fileRequestText("another")
+	var d api.Detail
+	waitFor(t, "the answer", 3*time.Minute, func() bool {
+		d = l.c.detail(id)
+		return len(d.Saved) == 1 && d.Saved[0].Why != contract.SavedChecking
+	})
+	c := d.Saved[0]
+	if c.Unit != "lift" || c.Why != "" || c.At.IsZero() || len(c.Lines) != 1 || c.Lines[0].Kind != contract.LostType || strings.Join(c.Lines[0].Names, " ") != "Setpoint" {
+		t.Fatalf("%+v", c)
+	}
+	st, b := l.c.do("GET", "/_cuttle/api/requests/"+id+"/lost", "", nil)
+	if st != http.StatusOK || !strings.Contains(string(b), `"was":"61.5"`) || !strings.Contains(string(b), `"started":"50"`) {
+		t.Fatalf("the values: %d %s", st, b)
+	}
+	waitFor(t, "its folder to go", 10*time.Second, func() bool { ents, _ := os.ReadDir(dir); return len(ents) == 0 })
+	if now := l.one(); now != pid {
+		t.Errorf("the unit was started anew: %d, then %d", pid, now)
+	}
+	// Not agent/: an agent's context has the live tags, as it always had.
+	for _, p := range []string{"requests", "twin", "gate", "export"} {
+		filepath.WalkDir(filepath.Join(l.state, p), func(p string, e os.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				if b, _ := os.ReadFile(p); strings.Contains(string(b), "61.5") {
+					t.Errorf("a value is in %s", p)
+				}
+			}
+			return nil
+		})
+	}
+	if strings.Contains(l.srv.out.String(), "61.5") {
+		t.Error("a value is in the log of serve")
+	}
+}
+
+// A change that failed was put back: main keeps it, and the unit doesn't run it. Approving
+// another change, made before it, applies both. The card of that one doesn't say that all fits.
+func TestTheCardOfAChangeMadeBeforeAFailedOne(t *testing.T) {
+	agent := "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"brief=$(cat; cat \"$CUTTLE_CONTEXT/context.md\" 2>/dev/null)\n" +
+		"case \"$brief\" in *'retype the setpoint'*) n=1 ;; *) n=0 ;; esac\n" +
+		"if [ \"$n\" = 0 ]; then\n" + // z: another program, nothing about the setpoint
+		"sed -i 's/program: main.st/program: other.st/' nautilus.yaml\n" +
+		"printf 'PROGRAM PO\\nOut := Setpoint;\\nEND_PROGRAM\\n' > other.st\n" +
+		"else\n" + // x: the setpoint becomes a DINT, and main.st faults
+		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' nautilus.yaml\n" +
+		"printf 'PROGRAM PSt\\nVAR Few : ARRAY[0..3] OF DINT; Nth : INT := 99; END_VAR\\nOut := Few[Nth];\\nEND_PROGRAM\\n' > main.st\n" +
+		"fi\necho '@cost 0.01'\n"
+	l := realLiftWith(t, agent)
+	defer func() { l.down() }()
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	says := func(id string) string {
+		d := l.c.detail(id)
+		if d.State != store.Review || len(d.Saved) != 1 {
+			return fmt.Sprintf("%s %+v", d.State, d.Saved)
+		}
+		s := d.Saved[0].Unit + ":" + d.Saved[0].Why
+		for _, x := range d.Saved[0].Lines {
+			s += " " + x.Kind + " " + strings.Join(x.Names, " ")
+		}
+		return s
+	}
+	wants := func(id, what string) {
+		t.Helper()
+		for end := time.Now().Add(time.Minute); says(id) != what; time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("the card says %q, want %q", says(id), what)
+			}
+		}
+	}
+	var z, x string
+	l.c, z = l.fileRequestText("another program")
+	wants(z, "lift:") // all fits
+	_, x = l.fileRequestText("retype the setpoint")
+	wants(x, "lift: "+contract.LostType+" Setpoint")
+	l.approve(x)
+	d := l.until(x, store.ApplyFailed)
+	if !d.Apply.Units[0].RolledBack || setpoint(t, l.one()) != 61.5 {
+		t.Fatalf("%+v", d.Apply.Units)
+	}
+	if s := says(z); s == "lift:" {
+		t.Fatal("right after it, the card still says that all fits")
+	}
+	wants(z, "lift:"+contract.SavedMoved)
+	// It would have been wrong to say so.
+	l.approve(z)
+	d = l.until(z, store.Applied)
+	if u := d.Apply.Units[0]; u.Lost == nil || len(u.Lost.Lines) != 1 || u.Lost.Lines[0].Kind != contract.LostType {
+		t.Fatalf("nothing was lost, so this test shows nothing: %+v", u)
+	}
+}
+
+// The same, and what made the change fail is gone since. The other request only adds a note, so
+// it restarts nothing by itself. Its approval puts the retyped setpoint on the unit all the same,
+// and its card has said that Cuttle couldn't check.
+func TestTheCardOfANoteAfterAFailedChange(t *testing.T) {
+	agent := "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"brief=$(cat; cat \"$CUTTLE_CONTEXT/context.md\" 2>/dev/null)\n" +
+		"case \"$brief\" in *'retype the setpoint'*) n=1 ;; *) n=0 ;; esac\n" +
+		"if [ \"$n\" = 0 ]; then\n" +
+		"printf 'a note\\n' >> NOTES.md\n" +
+		"else\n" + // the setpoint becomes a DINT, and main.st faults while Idx is 9
+		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' nautilus.yaml\n" +
+		"printf 'PROGRAM PSt\\nVAR Few : ARRAY[0..3] OF DINT; END_VAR\\nOut := Few[Idx];\\nEND_PROGRAM\\n' > main.st\n" +
+		"fi\necho '@cost 0.01'\n"
+	l := realLiftOn(t, agent, strings.Replace(savedManifest, "  - { name: Out,", "  - { name: Idx, role: setpoint, type: INT, init: 9 }\n  - { name: Out,", 1))
+	defer func() { l.down() }()
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	saved := func(id string) []contract.SavedCheck { return l.c.detail(id).Saved }
+	var x, w string
+	l.c, x = l.fileRequestText("retype the setpoint")
+	waitFor(t, "what it would lose", 2*time.Minute, func() bool { s := saved(x); return len(s) == 1 && len(s[0].Lines) == 1 })
+	l.approve(x)
+	d := l.until(x, store.ApplyFailed)
+	if !d.Apply.Units[0].RolledBack || setpoint(t, l.one()) != 61.5 {
+		t.Fatalf("%+v", d.Apply.Units)
+	}
+	l.write(`{"name":"Idx","value":1}`)
+	_, w = l.fileRequestText("a note")
+	l.until(w, store.Review)
+	waitFor(t, "the note's line", time.Minute, func() bool {
+		s := saved(w)
+		return len(s) == 1 && s[0].Unit == "lift" && s[0].Why == contract.SavedAlong
+	})
+	l.approve(w)
+	d = l.until(w, store.Applied)
+	if u := d.Apply.Units[0]; u.Lost == nil || len(u.Lost.Lines) != 1 || u.Lost.Lines[0].Kind != contract.LostType || setpoint(t, l.one()) != 50 {
+		t.Fatalf("nothing was lost, so this test shows nothing: %+v", u)
 	}
 }

@@ -58,6 +58,7 @@ type NautHost struct {
 	saved   map[string]*sync.Mutex // unit -> the lock on its saved file and the copies (saved.go)
 	carried map[string]os.FileInfo // unit -> the saved file that its run started from, as it was then
 	read    map[string]bool        // unit -> the lines of its load in its log were read
+	began   map[string]time.Time   // unit -> when its run was started
 	trials  map[string]bool        // unit -> its trial copy is of the run that just ended
 	told    sync.Map               // the units of which this process gave a roll-back's list
 }
@@ -71,6 +72,7 @@ func (h *NautHost) init() {
 		h.exports = map[string]string{}
 		h.carried = map[string]os.FileInfo{}
 		h.read = map[string]bool{}
+		h.began = map[string]time.Time{}
 	}
 	if h.Client == nil {
 		h.Client = &http.Client{Timeout: 5 * time.Second}
@@ -353,7 +355,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	}
 	h.mu.Lock()
 	h.units[unit], h.roots[unit], h.exports[unit], h.carried[unit] = commit, udir, dir, carried
-	h.read[unit] = false
+	h.read[unit], h.began[unit] = false, time.Now()
 	h.mu.Unlock()
 	return kept, back, nil
 }

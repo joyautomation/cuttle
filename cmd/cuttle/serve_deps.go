@@ -28,6 +28,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/sandbox"
 	"github.com/joyautomation/cuttle/internal/serve"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/twin"
 )
 
 type deps struct {
@@ -130,7 +131,7 @@ func newSandbox(ctx context.Context, state, naut string) (*sandboxSet, error) {
 	tools := map[string]string{"naut": nautPath}
 	// The per-run dirs the gate and the twins make under state. Never
 	// state itself: it holds the store and every attachment.
-	roots := []string{"agent", "twin", "gate", "export", "diagram"}
+	roots := []string{"agent", "twin", "gate", "export", "diagram", twin.SavedDir}
 	for i, r := range roots {
 		roots[i] = filepath.Join(state, r)
 		if err := os.MkdirAll(roots[i], 0o700); err != nil {
@@ -202,6 +203,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 		Scratch: filepath.Join(state, "diagram"), KeyShaped: builder.KeyShapedString,
 		Logf: func(f string, a ...any) { svc.Logf(f, a...) }}
 	svc.LostValues = lostValues(inst.Nauts)
+	b.Saved = savedChecks{inst}
 	svc.Diagrams, svc.Logic, svc.Running = dm, dm, inst.Nauts.Running
 	// The offer on the card stands on the one that the instance's status says; an approval looks again.
 	if inst.Naut != nil {
@@ -212,6 +214,14 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 
 // lostValues is what the card asks for the values behind the names in an apply's result.
 func lostValues(h *serve.NautHost) func(context.Context, contract.UnitApply) api.LostUnit {
+	return func(ctx context.Context, u contract.UnitApply) api.LostUnit {
+		vs, why := h.LostValues(ctx, u.Unit, u.Commit, *u.Lost)
+		return api.LostUnit{Values: cardValues(vs), Why: why}
+	}
+}
+
+// cardValues are vs as the card gets them.
+func cardValues(vs []serve.LostValue) []api.LostValue {
 	const most = 4000
 	text := func(b []byte) string {
 		if r := []rune(string(b)); len(r) > most {
@@ -219,14 +229,35 @@ func lostValues(h *serve.NautHost) func(context.Context, contract.UnitApply) api
 		}
 		return string(b)
 	}
-	return func(ctx context.Context, u contract.UnitApply) api.LostUnit {
-		vs, why := h.LostValues(ctx, u.Unit, u.Commit, *u.Lost)
-		out := api.LostUnit{Values: []api.LostValue{}, Why: why}
-		for _, v := range vs[:min(len(vs), 200)] {
-			out.Values = append(out.Values, api.LostValue{Kind: v.Kind, Name: v.Name, Was: text(v.Was), Started: text(v.Started)})
-		}
-		return out
+	out := []api.LostValue{}
+	for _, v := range vs[:min(len(vs), 200)] {
+		out = append(out, api.LostValue{Kind: v.Kind, Name: v.Name, Was: text(v.Was), Started: text(v.Started)})
 	}
+	return out
+}
+
+// savedChecks is the builder's SavedChecker over an instance.
+type savedChecks struct{ inst *instance.Instance }
+
+func (s savedChecks) Run(unit string) (string, string, time.Time) { return s.inst.Nauts.RunOf(unit) }
+
+func (s savedChecks) Hidden(ctx context.Context, unit string) string {
+	return s.inst.Nauts.ShowsValues(ctx, unit)
+}
+
+func (s savedChecks) Wants(commit string) ([]string, error) {
+	sys, err := s.inst.Nauts.System(commit)
+	if err != nil {
+		return nil, err
+	}
+	return sys.UnitsOn(s.inst.Rec.Instance), nil
+}
+
+func (s savedChecks) Has(unit string) (string, bool) { return s.inst.Nauts.HasSaved(unit) }
+
+func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, bool) {
+	a := s.inst.Twins.CheckSaved(ctx, s.inst.Nauts, id, unit, dir)
+	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines}, cardValues(a.Values), !a.Quiet
 }
 
 // liveValues is the context builder's read of a running unit's tags.

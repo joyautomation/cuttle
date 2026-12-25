@@ -203,16 +203,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	said := readLoad(h.logPath(unit))
 	f := lostFile{Commit: c.to, Open: state == stateOpen}
 	if none {
-		// Nothing was loaded: every value is gone, and no log says so.
-		said = loadSaid{}
-		for _, s := range before.Subst.Entries {
-			said.subs = append(said.subs, fmt.Sprintf("%d %s", s.ID, s.Name))
-		}
-		f.Lost, f.Values = lost(before, &savedState{}, said, "", true, time.Now())
-		if f.Lost == nil {
-			f.Lost = &contract.Lost{}
-		}
-		f.Lost.Lines = append(f.Lost.Lines, contract.UndoneLine{Kind: noStore})
+		f.Lost, f.Values = allGone(before, noStore)
 	} else if unparsed {
 		// naut may read what Cuttle can't.
 		f.Lost = notCompared
@@ -234,6 +225,21 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	}
 	h.pruneLost(unit)
 	return f.Lost, nil
+}
+
+// allGone is the list for a version that saves nothing, and so loads nothing: every value is
+// gone, and no log says so. noStore is the kind of its last line.
+func allGone(before savedState, noStore string) (*contract.Lost, []LostValue) {
+	var said loadSaid
+	for _, s := range before.Subst.Entries {
+		said.subs = append(said.subs, fmt.Sprintf("%d %s", s.ID, s.Name))
+	}
+	l, vs := lost(before, &savedState{}, said, "", true, time.Now())
+	if l == nil {
+		l = &contract.Lost{}
+	}
+	l.Lines = append(l.Lines, contract.UndoneLine{Kind: noStore})
+	return l, vs
 }
 
 // savesNothing: the version that runs has no retain: block, so naut neither loads nor saves.
@@ -423,6 +429,7 @@ type loadSaid struct {
 	short  bool     // naut counted more than it named
 	unread string   // why naut couldn't read the saved file, "" when it could
 	subs   []string // the substitutes that naut ended, as "<id> <name>"
+	loaded bool     // a sim-only naut said that it started from the file given to it
 	blind  bool     // there is no log, or it was cut, so the load's lines may be missing
 }
 
@@ -435,9 +442,12 @@ const (
 	unreadMsg     = "runtime: retained values could not be loaded; the tags start from their initial values"
 )
 
+// loadedLine is the whole line of a sim-only naut that took the project's saved file.
+var loadedLine = regexp.MustCompile(`^sim-only: started from the project's retain\.json: \d+ tags?, \d+ instances? with retained members, \d+ tasks? with retained locals$`)
+
 var logLine = regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (WARN|ERROR) (.*)$`)
 
-func readLoad(path string) (s loadSaid) {
+func readLoad(path string) loadSaid {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return loadSaid{blind: true}
@@ -446,13 +456,18 @@ func readLoad(path string) (s loadSaid) {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return loadSaid{blind: true}
 	}
+	return scanLoad(f)
+}
+
+func scanLoad(r io.Reader) (s loadSaid) {
 	count := map[string]int{} // by what and task: how many naut says there are
-	sc := bufio.NewScanner(io.LimitReader(f, maxLoadLog))
+	sc := bufio.NewScanner(io.LimitReader(r, maxLoadLog))
 	sc.Buffer(nil, maxLoadLog)
 	for sc.Scan() {
 		if sc.Text() == cutLine {
 			s.blind = true
 		}
+		s.loaded = s.loaded || loadedLine.MatchString(sc.Text())
 		m := logLine.FindStringSubmatch(sc.Text())
 		if m == nil {
 			continue
