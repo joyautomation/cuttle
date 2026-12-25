@@ -18,6 +18,7 @@ type keepHost struct {
 	got    []Kept // what each roll-back was given
 	well   int
 	lost   []string // each ask for what wasn't taken over
+	cut    bool     // Cuttle ends while it is asked
 }
 
 func (k *keepHost) TryKeep(u string) error {
@@ -37,9 +38,24 @@ func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contrac
 	return &contract.Undone{Back: true}, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
-func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) *contract.Lost {
+func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (*contract.Lost, error) {
 	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
-	return &contract.Lost{N: 1}
+	if k.cut {
+		return nil, contract.ErrCutOff
+	}
+	return &contract.Lost{N: 1}, nil
+}
+func (k *keepHost) Ending() bool { return k.cut && len(k.lost) > 0 }
+
+// Cuttle ends while the version, which is well, is asked what it didn't take over: no result,
+// and nothing is stopped or put back. The next start's result has the answer.
+func TestAnEndWhileTheListIsMadeCutsOff(t *testing.T) {
+	h, r := keepRig("a")
+	h.cut = true
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
+	if !errors.Is(err, contract.ErrCutOff) || res.Units != nil || len(h.got) != 0 || h.run["u"] != "b" {
+		t.Fatalf("%+v %v, runs %v, put back %v", res, err, h.run, h.got)
+	}
 }
 
 func keepRig(run string) (*keepHost, *Reconciler) {

@@ -154,7 +154,7 @@ func fakeHost(t *testing.T) (*NautHost, context.Context) {
 	}
 	src := filepath.Join(dir, "repo")
 	os.MkdirAll(filepath.Join(src, "units", "u"), 0o755)
-	os.WriteFile(filepath.Join(src, "units", "u", "nautilus.yaml"), []byte("name: u\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "units", "u", "nautilus.yaml"), []byte("name: u\nretain: {}\n"), 0o644)
 	os.WriteFile(filepath.Join(src, "system.yaml"), []byte("version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n"), 0o644)
 	pool, _ := NewPool(18700, 18750)
 	sup := NewSupervisor(pool)

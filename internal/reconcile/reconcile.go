@@ -71,8 +71,9 @@ type Keeper interface {
 	// Well says that an apply of the unit was OK.
 	Well(unit string)
 	// Lost is what unit, which runs commit well since the start that k is from, didn't take
-	// over of what it had saved: nil for nothing. It never takes long and never fails.
-	Lost(ctx context.Context, unit, commit string, k Kept) *contract.Lost
+	// over of what it had saved: nil for nothing. It never takes long. The one error is
+	// contract.ErrCutOff: Cuttle ended before the answer was there, and the next start gives it.
+	Lost(ctx context.Context, unit, commit string, k Kept) (*contract.Lost, error)
 }
 
 // Kept is what a start did about the unit's saved state. The zero value: it ended before
@@ -391,7 +392,11 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 		if kp, ok := r.Host.(Keeper); ok {
 			kp.Well(ua.Unit)
 			if k != nil {
-				ua.Lost = kp.Lost(ctx, ua.Unit, commit, *k)
+				var cut error
+				if ua.Lost, cut = kp.Lost(ctx, ua.Unit, commit, *k); cut != nil {
+					// The version is well. But a result without the list would stay for good.
+					ua.OK, ua.Error = false, cut.Error()
+				}
 			}
 		}
 		return ua

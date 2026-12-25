@@ -323,6 +323,12 @@ describe('lostText', () => {
 		const n = lostText(unit([{ kind: 'lost-not-compared' }]))!;
 		expect([n.lines[0].text, n.end]).toEqual(["Cuttle couldn't check whether this version still has every value that was saved.", undefined]);
 	});
+	it('says that a revert helps when the version saves nothing', () => {
+		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-no-store' }]))!;
+		expect(t.head).toBe('1 saved value was not taken over by lift.');
+		expect(t.lines[1].text).toBe('This version saves nothing: its nautilus.yaml has no retain: section.');
+		expect(t.end).toBe('Cuttle keeps what was saved. Reverting the change brings it back.');
+	});
 	it('is silent without a list', () => { expect(lostText({ ...both, lost: undefined })).toBeUndefined(); });
 });
 

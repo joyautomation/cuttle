@@ -78,6 +78,45 @@ func TestWhatARealNautDoesNotTakeOver(t *testing.T) {
 	}
 }
 
+// A version without retain: takes nothing over and saves nothing. The file from before stays, so
+// the revert has the values again.
+func TestARealNautThatSavesNothing(t *testing.T) {
+	bare := strings.NewReplacer("retain: {}\n", "")
+	old, no := probeTree(t, lostOld, lostOldProgram), probeTree(t, lostOld, lostOldProgram)
+	p := filepath.Join(no, "units", "probe", "nautilus.yaml")
+	b, err := os.ReadFile(p)
+	if err != nil || bare.Replace(string(b)) == string(b) {
+		t.Fatalf("no retain: to take out: %v", err)
+	}
+	os.WriteFile(p, []byte(bare.Replace(string(b))), 0o600)
+	g := newSavedRig(t, map[string]string{"c1": old, "c2": no, "c3": old})
+	if ua := g.apply(contract.ApplyRequest{Commit: "c1"}); !ua.OK {
+		t.Fatalf("first apply: %+v", ua)
+	}
+	g.write("LevelSP", 71.5)
+	time.Sleep(3 * time.Second) // naut saves
+	begun := time.Now()
+	ua := g.change()
+	took, got := time.Since(begun), kindsOf(ua.Lost)
+	if !ua.OK || got[contract.LostGone] == "" || !strings.Contains(got[contract.LostGone], "LevelSP") || len(got) != 2 {
+		t.Fatalf("%+v, lost %v", ua, got)
+	}
+	if _, ok := got[contract.LostNoStore]; !ok {
+		t.Fatalf("lost %v", got)
+	}
+	t.Logf("the apply took %s", took)
+	if v := g.tags()["LevelSP"]; v == 71.5 {
+		t.Fatal("it did take the value over")
+	}
+	ua = g.apply(contract.ApplyRequest{Commit: "c3", Prev: "c2", Changed: map[string][]string{"probe": {"nautilus.yaml"}}})
+	if !ua.OK || ua.Lost != nil {
+		t.Fatalf("the revert: %+v, lost %+v", ua, ua.Lost)
+	}
+	if v := g.tags()["LevelSP"]; v != 71.5 {
+		t.Fatalf("after the revert it is %v, want 71.5", v)
+	}
+}
+
 func TestARealNautThatTakesAllOverSaysNothing(t *testing.T) {
 	g := lostRig(t, lostOld+"  - { name: More, role: setpoint, type: REAL, init: 1.0 }\n", lostOldProgram)
 	if ua := g.change(); !ua.OK || ua.Lost != nil {

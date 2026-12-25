@@ -30,6 +30,8 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/reconcile"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -41,6 +43,8 @@ const (
 	maxLoadLog = 4 << 20
 	// maxLog is where a log is begun anew; what it held stays as <unit>.log.1.
 	maxLog = 10 << 20
+	// cutLine is the first line of a log that was cut: the load's lines aren't in it any more.
+	cutLine = "cuttle: this log was cut here; what came before is in the file .log.1 beside it"
 )
 
 // LostValue is one saved value that a version didn't take over.
@@ -115,7 +119,7 @@ func trimLog(path string, most int64) error {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= most {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
@@ -132,57 +136,75 @@ func trimLog(path string, most int64) error {
 			}
 		}
 	}
-	return errors.Join(err, f.Truncate(0))
+	terr := f.Truncate(0)
+	_, werr := f.WriteString(cutLine + "\n")
+	return errors.Join(err, terr, werr)
 }
 
-// Lost implements reconcile.Keeper. It never fails: what can't be found out is said, and the
-// unit runs on.
-func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Kept) (out *contract.Lost) {
+// Lost implements reconcile.Keeper. What can't be found out is said, and the unit runs on. It is
+// contract.ErrCutOff only when Cuttle ends before the answer is there.
+func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Kept) (out *contract.Lost, err error) {
 	notCompared := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostNotCompared}}}
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("cuttle: %s: what it didn't take over of its saved values: %v", unit, r)
-			out = notCompared
+			out, err = notCompared, nil
 		}
 	}()
 	defer h.logRead(unit)
 	if k.Unread {
-		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}
+		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil
 	}
 	cs := h.copies(unit)
 	if len(cs) == 0 {
-		return nil
+		return nil, nil
 	}
 	c := cs[len(cs)-1]
 	if c.to != label(commit) || c.kind != kindStart || c.size == 0 || !(k.Own || k.Copy == c.name) {
-		return nil // no copy, or nothing was saved
+		return nil, nil // no copy, or nothing was saved
 	}
 	if f, ok := h.readLost(unit, c.n); ok && f.Commit == c.to {
-		return f.Lost // found at an earlier start
+		return f.Lost, nil // found at an earlier start
 	}
 	notCompared.N, notCompared.At = c.n, c.at
 	copied, err := readRegular(filepath.Join(h.beforeDir(unit), c.name))
 	if err != nil {
-		return notCompared
+		return notCompared, nil
 	}
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
 	if !unparsed && len(flat(before)) == 0 && len(before.Subst.Entries) == 0 {
-		return nil
+		return nil, nil
 	}
+	none := h.savesNothing(unit)
 	wait, cancel := context.WithTimeout(ctx, lostWait)
 	defer cancel()
 	lastErr, state := h.retainError(wait, unit)
 	known := state == stateOpen && !k.Own // after a kill this process isn't the one that loaded the copy
 	var after *savedState
-	if !unparsed {
-		if after = h.firstSave(wait, unit); after == nil && (h.Ending() || ctx.Err() != nil) {
-			return notCompared // cut short: the next start looks again
-		}
+	if !unparsed && !none {
+		after = h.firstSave(wait, unit)
+	}
+	if (after == nil || state == stateNone) && h.Ending() {
+		return nil, contract.ErrCutOff // the next start looks again
+	}
+	if after == nil && !none && ctx.Err() != nil {
+		return notCompared, nil // not kept: a later start looks again
 	}
 	said := readLoad(h.logPath(unit))
 	f := lostFile{Commit: c.to, Open: state == stateOpen}
-	if unparsed {
+	if none {
+		// Nothing was loaded: every value is gone, and no log says so.
+		said = loadSaid{}
+		for _, s := range before.Subst.Entries {
+			said.subs = append(said.subs, fmt.Sprintf("%d %s", s.ID, s.Name))
+		}
+		f.Lost, f.Values = lost(before, &savedState{}, said, "", true, time.Now())
+		if f.Lost == nil {
+			f.Lost = &contract.Lost{}
+		}
+		f.Lost.Lines = append(f.Lost.Lines, contract.UndoneLine{Kind: contract.LostNoStore})
+	} else if unparsed {
 		// naut may read what Cuttle can't.
 		f.Lost = notCompared
 		if said.unread != "" && (!known || lastErr == said.unread) {
@@ -202,7 +224,25 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		log.Printf("cuttle: %s: the old values that it didn't take over could not be kept apart: %v. They are in the copy %s", unit, err, c.name)
 	}
 	h.pruneLost(unit)
-	return f.Lost
+	return f.Lost, nil
+}
+
+// savesNothing: the version that runs has no retain: block, so naut neither loads nor saves.
+// The file that was carried in stays as it is. False when that can't be read.
+func (h *NautHost) savesNothing(unit string) bool {
+	h.mu.Lock()
+	root := h.roots[unit]
+	h.mu.Unlock()
+	b, err := readRegular(filepath.Join(root, "nautilus.yaml"))
+	if root == "" || err != nil {
+		return false
+	}
+	var m map[string]yaml.Node
+	if yaml.Unmarshal(b, &m) != nil || len(m) == 0 {
+		return false
+	}
+	r, ok := m["retain"]
+	return !ok || r.Tag == "!!null"
 }
 
 // logRead notes that the lines of unit's load aren't needed any more.
@@ -342,6 +382,7 @@ type loadSaid struct {
 	short  bool     // naut counted more than it named
 	unread string   // why naut couldn't read the saved file, "" when it could
 	subs   []string // the substitutes that naut ended, as "<id> <name>"
+	blind  bool     // there is no log, or it was cut, so the load's lines may be missing
 }
 
 // naut's own lines, whole: the standard logger's date, the message, and the attributes in
@@ -358,13 +399,19 @@ var logLine = regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (WARN|ERROR) (
 func readLoad(path string) (s loadSaid) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return s
+		return loadSaid{blind: true}
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return loadSaid{blind: true}
+	}
 	count := map[string]int{} // by what and task: how many naut says there are
 	sc := bufio.NewScanner(io.LimitReader(f, maxLoadLog))
 	sc.Buffer(nil, maxLoadLog)
 	for sc.Scan() {
+		if sc.Text() == cutLine {
+			s.blind = true
+		}
 		m := logLine.FindStringSubmatch(sc.Text())
 		if m == nil {
 			continue
@@ -525,7 +572,12 @@ func lost(before savedState, after *savedState, said loadSaid, lastErr string, k
 	if trouble && len(said.lines) == 0 || some && (trouble || !known || said.unread != "" && lastErr != "") {
 		l.Lines = append(l.Lines, contract.UndoneLine{Kind: contract.LostSome})
 	}
-	if has == nil && (len(had) > 0 || len(before.Subst.Entries) > 0) {
+	// Without the log and without anybody to ask, a value that differs may be a refused one.
+	unsure := !known && said.blind && slices.ContainsFunc(slices.Collect(maps.Keys(had)), func(key string) bool {
+		is, still := has[key]
+		return still && !seen[key] && !same(is, had[key])
+	})
+	if unsure || has == nil && (len(had) > 0 || len(before.Subst.Entries) > 0) {
 		l.Lines = append(l.Lines, contract.UndoneLine{Kind: contract.LostNotCompared})
 	}
 	if len(l.Lines) == 0 {

@@ -82,13 +82,13 @@
 		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
 	}
 	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
-	let old = $state<LostResponse['units']>({});
+	let old = $state<LostResponse['units']>({}), oldOf = '';
 	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost));
 	$effect(() => {
 		void tick;
 		const mine = id;
-		old = {};
-		if (anyLost) client.lost(mine).then((r) => { if (mine === id) old = r.units; }, () => {}); // the names say enough
+		if (oldOf !== mine) { oldOf = mine; old = {}; } // the same request keeps them until the answer
+		if (anyLost) client.lost(mine).then((r) => { if (mine === id) old = r.units; }, () => { if (mine === id) old = {}; }); // the names say enough
 	});
 	$effect(() => { void id; void tick; void draft.lost; load(); loadEvents(); });
 

@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,6 +84,10 @@ func TestLost(t *testing.T) {
 		{name: "unread", before: `{"tags":{"A":1}}`, after: `{"tags":{"A":1}}`, log: unread, lastErr: "unexpected end", want: map[string]string{contract.LostAll: ""}},
 		{name: "unread, says only the log", before: `{"tags":{"A":1}}`, after: `{"tags":{"A":1}}`, log: unread},
 		{name: "unread, and nobody else to ask", before: `{"tags":{"A":1}}`, after: `{"tags":{"A":1}}`, log: unread, unknown: true, want: map[string]string{contract.LostSome: ""}},
+		{name: "nobody to ask, and the log is whole", before: `{"tags":{"A":1}}`, after: `{"tags":{"A":2}}`, unknown: true},
+		{name: "nobody to ask, and the log was cut", before: `{"tags":{"A":1}}`, after: `{"tags":{"A":2}}`, log: cutLine + "\n", unknown: true,
+			want: map[string]string{contract.LostNotCompared: ""}},
+		{name: "the log was cut, and naut says that nothing was refused", before: `{"tags":{"A":1}}`, after: `{"tags":{"A":2}}`, log: cutLine + "\n"},
 		{name: "a substitute that naut ended", before: `{"substitutes":{"entries":[{"id":7,"name":"PT","untilMs":99999999999999}]}}`, after: `{}`, log: sub,
 			want: map[string]string{contract.LostSubstitute: "PT"}},
 		{name: "one that a person ended", before: `{"substitutes":{"entries":[{"id":7,"name":"PT","untilMs":99999999999999}]}}`, after: `{}`},
@@ -166,6 +171,11 @@ func TestAnApplySaysWhatWasLost(t *testing.T) {
 	if fi, err := os.Stat(s.h.lostPath("u", ua.Lost.N)); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("the file with the values: %v %v", fi, err)
 	}
+	other := *ua.Lost
+	other.At = other.At.Add(time.Second)
+	if vs, _ := s.h.LostValues(s.h.Ctx, "u", "c3", other); vs != nil {
+		t.Fatalf("another copy's with the same number: %+v", vs)
+	}
 	if vs, _ := s.h.LostValues(s.h.Ctx, "u", "c9", *ua.Lost); vs != nil {
 		t.Fatalf("another commit's: %+v", vs)
 	}
@@ -202,32 +212,109 @@ func TestTheWaitForTheFirstSave(t *testing.T) {
 func TestAfterADeathTheNextStartSaysWhatWasLost(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsA()
-	ctx, cancel := context.WithCancel(s.h.Ctx)
-	defer cancel()
-	k, err := s.start3(ctx)
+	ctx := s.h.Ctx
+	var stop func()
+	s.h.Ctx, stop = context.WithCancel(ctx)
+	k, err := s.start3(s.h.Ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.h.read["u"] {
 		t.Fatal("the lines of this load may be cut before they were read")
 	}
-	os.WriteFile(s.h.logPath("u"), []byte(refusedLine(spRefused)), 0o600)
-	cancel()
-	if l := s.h.Lost(ctx, "u", "c3", k); !reflect.DeepEqual(kindsOf(l), map[string]string{contract.LostNotCompared: ""}) {
-		t.Fatalf("cut short: %+v", l)
+	// naut names one of two.
+	os.WriteFile(s.h.logPath("u"), []byte(refusedLine(strings.Replace(spRefused, "refused=1", "refused=2", 1))), 0o600)
+	stop()
+	if l, err := s.h.Lost(s.h.Ctx, "u", "c3", k); l != nil || !errors.Is(err, contract.ErrCutOff) {
+		t.Fatalf("cut short: %+v %v", l, err)
 	}
-	s.saves(`{"tags":{"SP":86420,"Pulses":9007199254740993}}`)
-	s.h.SaveRetain()
+	s.leftover(`{"tags":{"SP":86420,"Pulses":9007199254740993}}`)
 	s.again()
+	s.h.Ctx = ctx
 	k, err = s.start3(s.h.Ctx)
 	if err != nil || !k.Own {
 		t.Fatalf("%+v %v", k, err)
 	}
 	s.saves(`{"tags":{"SP":86420,"Pulses":9007199254740993} }`)
-	want := map[string]string{contract.LostType: "SP"}
-	for range 2 { // and the same again from the file
-		if l := s.h.Lost(s.h.Ctx, "u", "c3", k); !reflect.DeepEqual(kindsOf(l), want) {
-			t.Fatalf("lost %+v", l)
+	// This start's naut has no trouble with the saved values: that says nothing of the first load.
+	want := map[string]string{contract.LostType: "SP", contract.LostSome: ""}
+	for range 2 { // and the same again from the file, whatever became of the log
+		if l, err := s.h.Lost(s.h.Ctx, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), want) {
+			t.Fatalf("lost %+v %v", l, err)
+		}
+		os.WriteFile(s.h.logPath("u"), nil, 0o600)
+	}
+}
+
+// The same, and the log was cut meanwhile: nobody can say whether a value that differs was
+// refused.
+func TestALogThatWasCutIsSaid(t *testing.T) {
+	for after, want := range map[string]map[string]string{
+		`{"tags":{"SP":86420,"Pulses":9007199254740993} }`: {contract.LostNotCompared: ""},
+		`{"tags":{"SP":71.5,"Pulses":9007199254740993} }`:  {},
+	} {
+		s := newSavedHost(t)
+		s.runsA()
+		if _, err := s.start3(s.h.Ctx); err != nil {
+			t.Fatal(err)
+		}
+		s.leftover(after)
+		s.again()
+		k, err := s.start3(s.h.Ctx)
+		if err != nil || !k.Own {
+			t.Fatalf("%+v %v", k, err)
+		}
+		os.WriteFile(s.h.logPath("u"), make([]byte, 4*maxLog+1), 0o600)
+		s.h.TrimLogs()
+		s.saves(after + " ")
+		if l, err := s.h.Lost(s.h.Ctx, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), want) {
+			t.Errorf("%s: %+v %v, want %v", after, l, err, want)
+		}
+	}
+}
+
+// Without a log, or with something else in its place, nobody can say what naut refused.
+func TestNoLogIsSaid(t *testing.T) {
+	dir := t.TempDir()
+	if !readLoad(filepath.Join(dir, "none")).blind || !readLoad(dir).blind {
+		t.Error("no log, or a folder, passes for a log without lines")
+	}
+	path := filepath.Join(dir, "log")
+	os.WriteFile(path, nil, 0o600)
+	if readLoad(path).blind {
+		t.Error("an empty log is what a load without trouble leaves")
+	}
+}
+
+// A version without retain: never saves: nobody waits for it, and every value is named.
+func TestAVersionThatSavesNothing(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	export := s.h.Export
+	s.h.Export = func(ctx context.Context, commit, dir string) error {
+		err := export(ctx, commit, dir)
+		if err == nil && commit == "c3" {
+			err = os.WriteFile(filepath.Join(dir, "units", "u", "nautilus.yaml"), []byte("name: u\n"), 0o600)
+		}
+		return err
+	}
+	ua := s.apply("c3", "c1", nil)
+	want := map[string]string{contract.LostGone: "Pulses SP", contract.LostNoStore: ""}
+	if !ua.OK || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
+		t.Fatalf("%+v, lost %+v", ua, ua.Lost)
+	}
+}
+
+func TestSavesNothing(t *testing.T) {
+	h := &NautHost{roots: map[string]string{"u": t.TempDir()}}
+	if h.savesNothing("u") || h.savesNothing("x") {
+		t.Error("no manifest says nothing")
+	}
+	for body, want := range map[string]bool{"name: a\n": true, "name: a\nretain:\n": true, "name: a\nretain: {}\n": false,
+		"name: a\nretain: { file: x.json }\n": false, "a: [\n": false, "": false} {
+		os.WriteFile(filepath.Join(h.roots["u"], "nautilus.yaml"), []byte(body), 0o600)
+		if got := h.savesNothing("u"); got != want {
+			t.Errorf("%q: %v", body, got)
 		}
 	}
 }
@@ -275,7 +362,7 @@ func TestTrimLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.WriteString("next\n") // the controller goes on writing
-	if b, _ := os.ReadFile(path); string(b) != "next\n" {
+	if b, _ := os.ReadFile(path); string(b) != cutLine+"\nnext\n" {
 		t.Fatalf("the log: %q", b)
 	}
 	if b, _ := os.ReadFile(path + ".1"); string(b) != strings.Repeat("a", 30)+strings.Repeat("b", 20) {
@@ -303,7 +390,7 @@ func TestALogIsNotCutBeforeItWasRead(t *testing.T) {
 		t.Fatal("cut before it was read")
 	}
 	s.h.logRead("u")
-	if s.h.TrimLogs(); size() != 0 {
+	if s.h.TrimLogs(); size() != int64(len(cutLine)+1) {
 		t.Fatal("not cut")
 	}
 }
@@ -351,11 +438,21 @@ func TestWhoGetsTheLostValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("stopped, and it was open", 1, "")
-	f, _ := s.h.readLost("u", ua.Lost.N)
-	f.Open = false
-	b, _ := json.Marshal(f)
-	os.WriteFile(s.h.lostPath("u", ua.Lost.N), b, 0o600)
-	check("stopped, and it wasn't", 0, LostNoWord)
+	s = newSavedHost(t)
+	s.runsA()
+	onStep(t, "copied", func() {
+		dirs, _ := filepath.Glob(filepath.Join(s.h.StateDir, "exports", "*", "units", "u"))
+		for _, d := range dirs {
+			os.WriteFile(filepath.Join(d, "answer"), []byte("401"), 0o600)
+		}
+	})
+	if ua = s.apply3(`{"tags":{"Pulses":9007199254740993}}`, ""); !ua.OK || ua.Lost == nil {
+		t.Fatalf("%+v", ua)
+	}
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	check("stopped, and it asked for a sign-in", 0, LostNoWord)
 }
 
 func TestASavedFileThatCantBeReadIsSaid(t *testing.T) {

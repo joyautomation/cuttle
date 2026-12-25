@@ -70,6 +70,7 @@ const (
 	LostSubstitute  = "lost-substitute"   // ended: the input shows its live value again
 	LostSome        = "lost-some"         // more, and nobody can say which
 	LostNotCompared = "lost-not-compared" // whether names are gone isn't known
+	LostNoStore     = "lost-no-store"     // the version saves nothing: what was saved stays kept, and a revert has it again
 	LostAll         = "lost-all"          // the saved file couldn't be read: nothing was taken over
 )
 
