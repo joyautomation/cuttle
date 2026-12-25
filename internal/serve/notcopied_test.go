@@ -5,6 +5,7 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -140,6 +141,9 @@ func TestALeftoverOverTheCapIsNotSaidOfTheNewRun(t *testing.T) {
 	if n := s.h.NotCopied("u"); n != nil {
 		t.Errorf("of the new run: %+v", n)
 	}
+	if got := s.keptIn(); !reflect.DeepEqual(got, []string{stateB}) {
+		t.Errorf("the file of the run that was left is not named: %v", got)
+	}
 	got := said.String()
 	if strings.Count(got, "could not be copied") != 1 || strings.Contains(got, "are not copied") || strings.Contains(got, "copied again") {
 		t.Error(got)
@@ -241,5 +245,232 @@ func TestAReadStopsAtTheCap(t *testing.T) {
 	// A file of /proc says it is empty.
 	if _, err := readCapped("/proc/self/status", 10); !errors.Is(err, errTooBig) {
 		t.Error(err)
+	}
+}
+
+// keptIn is what the files of the unit's kept runs hold, without their padding.
+func (s *savedHost) keptIn() (out []string) {
+	s.t.Helper()
+	for _, k := range s.h.Kept("u") {
+		b, err := os.ReadFile(filepath.Join(s.h.StateDir, k.File))
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		out = append(out, strings.TrimSpace(string(b)))
+	}
+	return out
+}
+
+func (s *savedHost) exports() int {
+	e, _ := os.ReadDir(filepath.Join(s.h.StateDir, "exports"))
+	return len(e)
+}
+
+// endsOver is a run that saves state, too large to copy, and ends; then the unit starts again.
+func (s *savedHost) endsOver(state string) {
+	s.t.Helper()
+	s.saves(sized(state, MaxSaved+1))
+	if err := s.h.Stop("u"); err != nil {
+		s.t.Fatal(err)
+	}
+	if ua := s.apply("c1", "", nil); !ua.OK {
+		s.t.Fatalf("%+v", ua)
+	}
+}
+
+func (s *savedHost) keptAre(what string, want ...string) {
+	s.t.Helper()
+	if got := s.keptIn(); !reflect.DeepEqual(got, want) {
+		s.t.Fatalf("%s: kept %v, not %v", what, got, want)
+	}
+}
+
+func TestWhichKeptFilesStay(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	if k := s.h.Kept("u"); k != nil {
+		t.Fatalf("nothing failed: %+v", k)
+	}
+	s.endsOver(`{"n":1}`)
+	k := s.h.Kept("u")
+	if len(k) != 1 || k[0].Copy == nil || k[0].Size != MaxSaved+1 || k[0].Replaceable {
+		t.Fatalf("the first one: %+v", k)
+	}
+	// Ten rounds of one trouble: each run goes on a small copy, which works, then grows again.
+	for i := 2; i <= 11; i++ {
+		s.saves(sized(stateA, 100+i)) // a copy that works, of a run after a kept one
+		s.h.SaveRetain()
+		if s.h.NotCopied("u") != nil || s.copied() != sized(stateA, 100+i) {
+			t.Fatalf("round %d: not copied", i)
+		}
+		s.endsOver(fmt.Sprintf(`{"n":%d}`, i))
+		s.keptAre("in one trouble", `{"n":1}`, fmt.Sprintf(`{"n":%d}`, i))
+		if s.exports() != 3 {
+			t.Fatalf("round %d: %d exports", i, s.exports())
+		}
+	}
+	if k := s.h.Kept("u"); k[0].Replaceable || !k[1].Replaceable {
+		t.Errorf("which may be replaced: %+v", k)
+	}
+
+	// A run that ends well, and a copy of the next one: the trouble is over.
+	s.saves(stateA)
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	s.keptAre("a good stop removes nothing", `{"n":1}`, `{"n":11}`)
+	s.apply("c1", "", nil)
+	s.saves(stateB)
+	s.h.SaveRetain()
+	if k := s.h.Kept("u"); k[1].Replaceable {
+		t.Errorf("after it: %+v", k)
+	}
+	s.endsOver(`{"m":1}`)
+	s.keptAre("a new one", `{"n":1}`, `{"n":11}`, `{"m":1}`)
+	s.endsOver(`{"m":2}`)
+	s.endsOver(`{"m":3}`)
+	s.keptAre("and only its own newest is replaced", `{"n":1}`, `{"n":11}`, `{"m":1}`, `{"m":3}`)
+
+	// A person takes the files: nothing more is said of them.
+	for _, k := range s.h.Kept("u") {
+		if err := os.RemoveAll(filepath.Join(s.h.StateDir, "exports", strings.Split(k.File, "/")[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if k := s.h.Kept("u"); k != nil {
+		t.Errorf("%+v", k)
+	}
+}
+
+// A run that ends well, with nothing copied after it yet, leaves the trouble open.
+func TestAGoodStopAloneDoesNotEndTheTrouble(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.saves(stateB) // copied at the stop, by a run that started after a kept one
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	s.apply("c1", "", nil) // and copies nothing: what it saves is what was copied
+	s.h.SaveRetain()
+	s.endsOver(`{"n":2}`)
+	s.endsOver(`{"n":3}`)
+	s.keptAre("one trouble", `{"n":1}`, `{"n":3}`)
+}
+
+// Exports from before there was a mark are neither named nor removed.
+func TestAKeptExportWithoutAMarkIsLeftAlone(t *testing.T) {
+	s := newSavedHost(t)
+	old := filepath.Join(s.h.StateDir, "exports", "old-1", "units", "u")
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, retainFile), []byte(stateA), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.endsOver(`{"n":2}`)
+	s.endsOver(`{"n":3}`)
+	s.keptAre("only what was marked", `{"n":1}`, `{"n":3}`)
+	if _, err := os.Stat(filepath.Join(old, retainFile)); err != nil {
+		t.Error(err)
+	}
+}
+
+// A serve that ended after it marked a run, and before it forgot it, finds the run again.
+func TestARunThatIsMarkedIsNotRemoved(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	export := filepath.Join(s.h.StateDir, "exports", strings.Split(s.h.Kept("u")[0].File, "/")[1])
+	root := filepath.Join(export, "units", "u")
+	// This time its values can be copied.
+	if err := os.WriteFile(filepath.Join(root, retainFile), []byte(stateA), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.h.dropExport("u", root, export); err != nil {
+		t.Fatal(err)
+	}
+	s.keptAre("still there", stateA)
+}
+
+func TestNoKeptFileIsRemovedWithoutTheMark(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.endsOver(`{"n":2}`)
+	testHookWrite = func(path string) error {
+		if path == s.h.markPath("u") {
+			return errors.New("no room (this test's)")
+		}
+		return nil
+	}
+	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
+	before := s.exports()
+	s.endsOver(`{"n":3}`)
+	if got := s.keptIn(); !reflect.DeepEqual(got, []string{`{"n":1}`, `{"n":2}`}) || s.exports() != before+1 {
+		t.Fatalf("%v, %d exports after %d", got, s.exports(), before)
+	}
+}
+
+func TestAPersonWhoTookTheFirstKeptFileLosesNoOther(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.endsOver(`{"n":2}`)
+	if err := os.Remove(filepath.Join(s.h.StateDir, s.h.Kept("u")[0].File)); err != nil {
+		t.Fatal(err)
+	}
+	s.endsOver(`{"n":3}`)
+	// The folder that the person took the file out of is theirs to remove.
+	if got := s.keptIn(); !reflect.DeepEqual(got, []string{`{"n":2}`, `{"n":3}`}) || s.exports() != 4 {
+		t.Fatalf("%v, %d exports", got, s.exports())
+	}
+}
+
+// A sick unit over the cap is restarted by a change; which copy it went on with is said.
+func TestASickUnitOverTheCapSaysWhichCopyItStartedOn(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(s.h.retainPath("u"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.h.Start(s.h.Ctx, "u", "c2"); err != nil { // the version that fails its health check
+		t.Fatal(err)
+	}
+	s.saves(sized(stateB, MaxSaved+1))
+	if ua := s.apply("c3", "c2", nil); !ua.OK || ua.Untouched {
+		t.Fatalf("%+v", ua)
+	}
+	k := s.h.Kept("u")
+	if len(k) != 1 || k[0].Copy == nil || !k[0].Copy.Equal(fi.ModTime()) || s.has() != stateA {
+		t.Fatalf("%+v, on %d bytes", k, len(s.has()))
+	}
+}
+
+// Before anybody approves: a change to a running unit over the cap is not said to fit it.
+func TestTheCheckBeforeApprovalOfAUnitOverTheCap(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.saves(sized(stateB, MaxSaved+1))
+	s.h.SaveRetain()
+	if why, has := s.h.HasSaved("u"); !has || why != contract.SavedOverCap {
+		t.Errorf("%q %v", why, has)
+	}
+	if b, a := s.h.DryBefore("u", t.TempDir()); b != nil || a == nil || a.Why != contract.SavedOverCap {
+		t.Errorf("%d bytes, %+v", len(b), a)
 	}
 }

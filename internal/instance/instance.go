@@ -226,7 +226,7 @@ func (i *Instance) Status(ctx context.Context) api.InstanceStatus {
 			healthy = i.Nauts.Health(hctx, u) == nil
 			cancel()
 		}
-		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u)}
+		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u), Kept: i.Nauts.Kept(u)}
 		if ua, ok := i.Rec.LastApply(u); ok {
 			ua := ua
 			st.LastApply = &ua

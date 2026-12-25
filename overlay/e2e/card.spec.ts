@@ -164,6 +164,14 @@ test('an open front page says when the saved values of a unit are not copied, an
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 	fake.state.saved(undefined);
 	await expect(said).toHaveCount(0);
+	const kept = page.getByRole('status').filter({ hasText: 'What it had saved is in' });
+	fake.state.saved(undefined, [{ file: 'exports/c2-1/units/lift-station/retain.json', size: 16900000, at: '2026-10-05T12:00:05Z', copy: '2026-10-05T12:00:00Z' }]);
+	await expect(kept).toHaveText(/next start was on the copy written .*exports\/c2-1\/units\/lift-station\/retain\.json in the state folder \(16\.9 MB\)\. It stays until somebody deletes it\. Delete the folder exports\/c2-1 once/);
+	fake.state.saved(undefined, [{ file: 'exports/c2-2/units/lift-station/retain.json', size: 900, at: '2026-10-05T12:01:05Z', replaceable: true }]);
+	await expect(kept).toHaveText(/on its initial values.*\(1 kB\)\. If this happens again, Cuttle may put the newer file in its place/);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+	fake.state.saved(undefined);
+	await expect(kept).toHaveCount(0);
 });
 
 test('an apply failure shows the per-unit outcome and offers a revert that files a request', async ({ page }) => {

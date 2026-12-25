@@ -4,7 +4,7 @@
 	import { FRONT, loginUrl, makeClient } from './api';
 	import Card from './Card.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
-	import { aheadNotice, safeHref, notCopied, NO_COPY, NAUT_MOVED } from './card';
+	import { aheadNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
@@ -23,8 +23,8 @@
 	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
 	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
 	let ahead = $state<AheadRevert[]>([]);
-	let unsaved = $state<UnitStatus[]>([]); // units whose saved values aren't copied now
-	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied);
+	let unsaved = $state<UnitStatus[]>([]); // units whose saved values aren't copied now, or weren't when a run ended
+	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
 	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'apply-failed'];
@@ -59,7 +59,10 @@
 		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
 		{#if naut}<p class="ahead" role="status">{NAUT_MOVED[naut]}</p>{/if}
 		{#each uncopied as u (u)}<p class="ahead" role="status">{u}: {NO_COPY}</p>{/each}
-		{#each unsaved as u (u.unit)}<p class="ahead" role="status">{clean(u.unit)}: {notCopied(u.not_copied!)}</p>{/each}
+		{#each unsaved as u (u.unit)}
+			{#if u.not_copied}<p class="ahead" role="status">{clean(u.unit)}: {notCopied(u.not_copied)}</p>{/if}
+			{#each u.kept ?? [] as k (k.file)}<p class="ahead" role="status">{clean(u.unit)}: {keptValues(k)}</p>{/each}
+		{/each}
 		{#if units.length}
 			<div class="screens" aria-label="Plant screens"><b>Plant screens</b>
 				{#each units as u (u.unit)}<a href={safeHref(u.url)}>{u.unit}{u.healthy ? '' : ' (not running)'}</a>{/each}

@@ -468,9 +468,13 @@ func (h *NautHost) saveRetain(unit, root string) error {
 		return err
 	}
 	if old, err := readSavedFile(h.retainPath(unit)); err == nil && bytes.Equal(old, b) {
-		return nil // the timer asks every few seconds
+		return nil // the timer asks every few seconds, and unchanged is no new copy
 	}
-	return writeSynced(h.retainPath(unit), b)
+	if err := writeSynced(h.retainPath(unit), b); err != nil {
+		return err
+	}
+	h.copyWorked(unit)
+	return nil
 }
 
 // NotCopied is nil while the saved values of the unit's run are copied.
@@ -525,8 +529,13 @@ func (h *NautHost) noteCopy(unit string, err error) {
 func (h *NautHost) dropExport(unit, root, export string) error {
 	if err := h.saveRetain(unit, root); err != nil {
 		log.Printf("cuttle: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
+		h.markKept(unit, export)
 		return nil
 	}
+	if h.wasKept(unit, export) {
+		return nil // an earlier serve marked it and ended before it forgot the run
+	}
+	h.runCopied(unit)
 	return os.RemoveAll(export)
 }
 
