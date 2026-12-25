@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,7 +34,9 @@ func TestAStuckTaskIsSaid(t *testing.T) {
 		return man
 	}, func(addr string) {
 		waitFor(t, "a stuck task", 20*time.Second, func() bool {
-			return strings.Contains(apiAnswer(addr, "/api/state"), `"stuck":[{"task":"slow"`)
+			var st unitread.State
+			json.Unmarshal([]byte(apiAnswer(addr, "/api/state")), &st)
+			return slices.ContainsFunc(st.Stuck, func(x unitread.StuckTask) bool { return x.Task == "slow" })
 		})
 		tool = readTags(t, addr, "Level")
 	})
