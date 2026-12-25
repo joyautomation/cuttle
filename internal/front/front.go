@@ -5,6 +5,7 @@
 package front
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -89,6 +90,7 @@ const (
 	loginPerPart = 4        // of these, for one address that a proxy on this machine gives
 	proxied      = "proxy " // the bucket of all that comes through such a proxy, and how those addresses' begin
 	loginGlobal  = 200      // attempts a minute from everyone: a ceiling, not the guard
+	loginNamed   = 8        // addresses that the log names when the ceiling is reached
 	maxStreams   = 32
 	loginWindow  = time.Minute
 	maxCreates   = 4
@@ -259,10 +261,25 @@ func loginFrom(r *http.Request, front string) (peer, part string) {
 	}
 	// Each proxy puts what it saw at the end. What comes before that, the browser can have sent.
 	all := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
-	if a, err = netip.ParseAddr(strings.TrimSpace(all[strings.LastIndex(all, ",")+1:])); err != nil {
+	if a, err = forwardedAddr(strings.TrimSpace(all[strings.LastIndex(all, ",")+1:])); err != nil {
 		return proxied, proxied + "no address"
 	}
 	return proxied, proxied + a.Unmap().WithZone("").String()
+}
+
+// forwardedAddr reads the address out of one entry of X-Forwarded-For. Some proxies put
+// the port after it, or an IPv6 address in brackets. The port isn't part of whose tries
+// these are.
+func forwardedAddr(s string) (netip.Addr, error) {
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		return ap.Addr(), nil
+	}
+	if in, ok := strings.CutPrefix(s, "["); ok {
+		if in, ok = strings.CutSuffix(in, "]"); ok {
+			s = in
+		}
+	}
+	return netip.ParseAddr(s)
 }
 
 // reserveLogin takes a login attempt slot, before the body is read, so
@@ -272,6 +289,12 @@ func loginFrom(r *http.Request, front string) (peer, part string) {
 // share of peer's bucket. It returns the
 // seconds to wait if the attempt is refused.
 func (f *Front) reserveLogin(peer, part string) (bool, int) {
+	line := ""
+	defer func() { // after the unlock: a slow log must hold up no sign-in
+		if line != "" {
+			f.Logf("%s", line)
+		}
+	}()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
@@ -291,7 +314,7 @@ func (f *Front) reserveLogin(peer, part string) (bool, int) {
 	}
 	full(f.allFails, loginGlobal)
 	if wait > 0 {
-		f.tellLogin(peer, now)
+		line = f.tellLogin(peer, now)
 	} else {
 		for _, k := range keys {
 			f.fails[k] = append(f.fails[k], now)
@@ -315,27 +338,60 @@ func (f *Front) sweepLogins(now time.Time) {
 	}
 }
 
-// tellLogin logs that logins are refused, and who used up the tries, at most once a minute.
-// f.mu is held.
-func (f *Front) tellLogin(peer string, now time.Time) {
+// tellLogin gives the line for the log that says that logins are refused, and who used up
+// the tries, at most once a minute. "": none now. f.mu is held.
+func (f *Front) tellLogin(peer string, now time.Time) string {
 	f.loginRefused++
 	if f.Logf == nil || !f.loginTold.IsZero() && now.Sub(f.loginTold) < time.Minute {
-		return
+		return ""
 	}
 	f.sweepLogins(now)
-	who := []string{fmt.Sprintf("%s (%d)", peer, len(f.fails[peer]))}
-	from := ""
-	if peer == proxied {
-		who, from = nil, ", by the addresses that the proxy on this machine gives"
+	var said string
+	switch {
+	case len(f.allFails) >= loginGlobal: // whoever is refused now may have had none of them
+		said = "All tries of the last minute are used up, by: " + f.mostTries()
+	case peer == proxied:
+		var who []string
 		for k, v := range f.fails {
 			if k, ok := strings.CutPrefix(k, proxied); ok && k != "" {
 				who = append(who, fmt.Sprintf("%s (%d)", k, len(v)))
 			}
 		}
 		slices.Sort(who)
+		said = "Failed tries in the last minute, by the addresses that the proxy on this machine gives: " + strings.Join(who, ", ")
+	default:
+		said = fmt.Sprintf("Failed tries in the last minute: %s (%d)", peer, len(f.fails[peer]))
 	}
-	f.Logf("cuttle sign-in: tries refused since the last line like this: %d. Failed tries in the last minute%s: %s", f.loginRefused, from, strings.Join(who, ", "))
+	line := fmt.Sprintf("cuttle sign-in: tries refused since the last line like this: %d. %s", f.loginRefused, said)
 	f.loginRefused, f.loginTold = 0, now
+	return line
+}
+
+// mostTries names the addresses with the most tries, and counts the others. f.mu is held.
+func (f *Front) mostTries() string {
+	type from struct {
+		who string
+		n   int
+	}
+	var all []from
+	for k, v := range f.fails {
+		if k == proxied { // all that the proxy gives together: its addresses are named
+			continue
+		}
+		if a, ok := strings.CutPrefix(k, proxied); ok {
+			k = a + " by the proxy on this machine"
+		}
+		all = append(all, from{k, len(v)})
+	}
+	slices.SortFunc(all, func(a, b from) int { return cmp.Or(b.n-a.n, strings.Compare(a.who, b.who)) })
+	var who []string
+	for _, x := range all[:min(len(all), loginNamed)] {
+		who = append(who, fmt.Sprintf("%s (%d)", x.who, x.n))
+	}
+	if more := len(all) - len(who); more > 0 {
+		who = append(who, fmt.Sprintf("and %d more", more))
+	}
+	return strings.Join(who, ", ")
 }
 
 // releaseLogin gives back the slot of a login that succeeded.

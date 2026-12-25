@@ -127,6 +127,12 @@ func TestWhoseTriesALoginCountsAs(t *testing.T) {
 		"the proxy's address":      {plantO, lo, []string{a}, proxied, a},
 		"what the browser sent":    {plantO, lo, []string{"9.9.9.9, " + a}, proxied, a},
 		"and in a line of its own": {plantO, lo, []string{"9.9.9.9", a}, proxied, a},
+		"with a port":              {plantO, lo, []string{a + ":5678"}, proxied, a},
+		"v6 in brackets":           {plantO, lo, []string{"[fd7a::1]"}, proxied, "fd7a::1"},
+		"v6 with a port":           {plantO, lo, []string{"[fd7a::1]:443"}, proxied, "fd7a::1"},
+		"v4 in v6 with a port":     {plantO, lo, []string{"[::ffff:" + a + "]:443"}, proxied, a},
+		"one bracket":              {plantO, lo, []string{"[fd7a::1"}, proxied, "no address"},
+		"a name with a port":       {plantO, lo, []string{"evil.example:443"}, proxied, "no address"},
 		"v4 in v6":                 {plantO, lo, []string{"::ffff:" + a}, proxied, a},
 		"a zone":                   {plantO, lo, []string{"fe80::1%eth0"}, proxied, "fe80::1"},
 		"v6 written long":          {plantO, "::1", []string{"FD7A:0:0:0:0:0:0:1"}, proxied, "fd7a::1"},
@@ -185,9 +191,15 @@ func TestRefusedLoginsAreLogged(t *testing.T) {
 	if len(*log) != 1 || !strings.HasSuffix((*log)[0], "that the proxy on this machine gives: 100.64.0.7 (4), no address (4)") || strings.Contains((*log)[0], "\n") {
 		t.Fatalf("%q", *log)
 	}
-	f.loginTold = f.loginTold.Add(-time.Minute)
+	// At most one a minute: nothing yet when the last one is not quite a minute old.
+	f.loginTold = f.loginTold.Add(-59 * time.Second)
 	try(f, "127.0.0.1", good, "100.64.0.1")
-	if len(*log) != 2 || !strings.Contains((*log)[1], "like this: 5. ") {
+	if len(*log) != 1 {
+		t.Fatalf("a second line within a minute: %q", *log)
+	}
+	f.loginTold = f.loginTold.Add(-time.Second)
+	try(f, "127.0.0.1", good, "100.64.0.1")
+	if len(*log) != 2 || !strings.Contains((*log)[1], "like this: 6. ") {
 		t.Errorf("%q", *log)
 	}
 	// One that is over isn't named, and those that are not over count once.
@@ -205,5 +217,58 @@ func TestRefusedLoginsAreLogged(t *testing.T) {
 	}
 	if len(*log) != 1 || !strings.HasSuffix((*log)[0], "in the last minute: 192.0.2.1 (8)") {
 		t.Errorf("directly: %q", *log)
+	}
+}
+
+// When the tries of everyone together are used up, the log names the addresses with the
+// most of them, not the one that was refused.
+func TestTheLogNamesWhoUsedUpAllTries(t *testing.T) {
+	for name, c := range map[string]struct {
+		direct, each int
+		want         string
+	}{
+		"direct addresses first": {24, 8, "192.0.2.1 (8), 192.0.2.10 (8), 192.0.2.11 (8), 192.0.2.12 (8), 192.0.2.13 (8), 192.0.2.14 (8), 192.0.2.15 (8), 192.0.2.16 (8), and 18 more"},
+		"the proxy's first":      {64, 3, "100.64.0.7 by the proxy on this machine (4), 100.64.0.8 by the proxy on this machine (4), 192.0.2.1 (3), 192.0.2.10 (3), 192.0.2.11 (3), 192.0.2.12 (3), 192.0.2.13 (3), 192.0.2.14 (3), and 58 more"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, log := behind(t)
+			for _, a := range []string{"100.64.0.7", "100.64.0.8"} {
+				for range loginPerPart {
+					try(f, "127.0.0.1", "wrong", a)
+				}
+			}
+			for i := range c.direct {
+				for range c.each {
+					try(f, fmt.Sprintf("192.0.2.%d", i+1), "wrong")
+				}
+			}
+			if len(*log) != 0 || len(f.allFails) != loginGlobal {
+				t.Fatalf("%d tries, %q", len(f.allFails), *log)
+			}
+			f.tries(t, "one more", refused, "198.51.100.1", "wrong")
+			if want := "All tries of the last minute are used up, by: " + c.want; len(*log) != 1 || !strings.HasSuffix((*log)[0], want) {
+				t.Errorf("%q, want ...%s", *log, want)
+			}
+		})
+	}
+}
+
+// The log is written when the lock is free: a slow one holds up no sign-in.
+func TestTheLogIsWrittenOutsideTheLock(t *testing.T) {
+	f, _ := behind(t)
+	lines := 0
+	f.Logf = func(string, ...any) {
+		lines++
+		if !f.mu.TryLock() {
+			t.Error("the lock is held")
+			return
+		}
+		f.mu.Unlock()
+	}
+	for range loginPerIP + 1 {
+		try(f, "192.0.2.1", "wrong")
+	}
+	if lines != 1 {
+		t.Errorf("%d lines", lines)
 	}
 }
