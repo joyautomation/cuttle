@@ -91,6 +91,17 @@ grep -q '^cuttle-bwrap (unconfined)$' <(sudo cat /sys/kernel/security/apparmor/p
 [ "$(stat -c '%U %G %a' $copy)" = "root $group 750" ] || die "$(stat $copy)"
 works
 
+# A runner in a guest has to run so. The copy's exemption must survive it.
+step "with no_new_privs, as NoNewPrivileges=yes in a unit sets it"
+ends 124 timeout 8 setpriv --no-new-privs "$cuttle" runner --server http://127.0.0.1:9 --token-file "$T/token" \
+  --state "$T/runner" --naut "$naut" --fake-agent "$T/agent"
+has "$T/out" "taking from"; hasnt "$T/out" "WARNING"; hasnt "$T/out" "unsandboxed"
+
+# A cloud machine is no guest that a runner has to declare, whatever it runs on.
+step "what this machine is: $(uname -r), $(systemd-detect-virt --vm || true), $(cat /sys/class/dmi/id/sys_vendor || true)"
+ends 5 "$cuttle" runner --server http://127.0.0.1:9 --token-file "$T/token" --state "$T/runner" --naut "$naut" --fake-agent "$T/agent" --guest=lima
+has "$T/out" "--guest=lima: "; hasnt "$T/out" "taking from"
+
 step "the limit still holds for everything else"
 limit_on
 [ "$(sha256sum /usr/bin/bwrap)" = "$ubuntus" ] || die "Ubuntu's bwrap changed"

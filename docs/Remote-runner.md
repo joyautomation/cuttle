@@ -158,7 +158,25 @@ the README's step 6 makes the Claude token. The log should say
 
 If a supervisor such as systemd starts it, let it start again after an end, but not after exit code 3 (another `naut`
 version) or 4 (the runner stopped taking requests): these want a person. So does a runner that ends with `unauthenticated` (exit
-code 1, like other errors): its token is revoked or wrong, and starting it again won't help.
+code 1, like other errors): its token is revoked or wrong, and starting it again won't help. After exit code 5 (a check
+of [its virtual machine](#in-a-virtual-machine-on-a-mac-or-in-wsl) failed, and no request was taken) let it start again, once a minute.
+
+## In a virtual machine on a Mac, or in WSL
+
+`cuttle runner` needs Linux. On a Mac or a Windows PC that is a virtual machine, which can also keep the agent away
+from your own files, if none of them are in it. **Nobody has tried this page's steps in one yet, and there is no setup for it here.**
+
+- **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): start the runner with `--guest=lima`. Before each request it checks
+  that no folder of the Mac is mounted, that its files are on the machine's own disk, and that its account has no way to root:
+  no other groups than its own, no `sudo` without a password, no Docker, and `NoNewPrivileges=yes` in its systemd unit. If a
+  check fails or can't be made, it says why and ends with exit code 5. It can't see the Mac's settings, such as Lima's `hostLoopback`.
+  **In this version `--guest=lima` refuses every machine**: the list of mounts that belong there is still missing.
+- **Any virtual machine on Apple's virtualization, also without Lima,** is refused without `--guest=lima`, so that none runs unchecked by mistake.
+  The checks are the same for all of them. A Linux machine that isn't on a Mac is the way until they are finished.
+- **In WSL** the runner starts as on any Linux, with a warning: what gets out of the sandbox there reaches your Windows
+  files. `--guest=wsl` is not finished.
+- **Upgrade Cuttle first, then the runner.** A runner with `--guest` tells Cuttle its kernel's version, and a Cuttle from
+  before that refuses it.
 
 ## If it doesn't work
 
@@ -176,6 +194,8 @@ code 1, like other errors): its token is revoked or wrong, and starting it again
 | "the runner API isn't on this address" | The proxy passes on to the front page's address, not to `--runner-addr`. |
 | "unauthenticated" | The token was revoked, or is another Cuttle's. |
 | `runner.auth "subscription" is not the token's "api-key"`, or the other way round | The token and the Claude option don't fit together. Make a token of the other kind (step 2), or use the other command of step 4. |
+| exit code 5, or a line with `--guest` | A check of the virtual machine failed; the line says which, and what to change. |
+| "runner.kernel" or "unknown field" | Cuttle is older than this runner: upgrade Cuttle first. |
 | exit code 3 | Cuttle runs another version of `naut`. Install that one here. |
 
 ## What to expect

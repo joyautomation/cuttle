@@ -84,6 +84,9 @@ type Runner struct {
 	// Models is the model per kind of round: a round whose kind has an entry runs on that model, any other
 	// on Info.Model. Checked by the caller before Run (CheckModels).
 	Models map[string]string
+	// Ready, when set, is asked before each take. On an error the runner
+	// takes nothing and Run ends with an *ErrNotReady.
+	Ready func(context.Context) error
 
 	process string
 	red     redactor
@@ -116,6 +119,13 @@ type ErrStopTaking struct{ Why string }
 
 func (e *ErrStopTaking) Error() string { return "the runner stopped taking: " + e.Why }
 
+// ErrNotReady is a machine that a runner may not work on as it is now (Ready).
+// Nothing was taken, so it can be started again at any time.
+type ErrNotReady struct{ Err error }
+
+func (e *ErrNotReady) Error() string { return "the runner takes nothing: " + e.Err.Error() }
+func (e *ErrNotReady) Unwrap() error { return e.Err }
+
 // RoundsDir is where the round dirs live; the sandbox's root.
 func RoundsDir(state string) string { return filepath.Join(state, "rounds") }
 
@@ -141,7 +151,7 @@ func (r *Runner) budgetStatus() *runnerapi.Budget {
 }
 
 // Run takes and works rounds until ctx ends (nil) or the runner must stop
-// (*ErrVersionMismatch, *ErrStopTaking, a refused token). It holds the
+// (*ErrVersionMismatch, *ErrStopTaking, *ErrNotReady, a refused token). It holds the
 // state dir's lock for its life.
 func (r *Runner) Run(ctx context.Context) error {
 	if r.Client == nil || r.Adapter == nil || r.State == "" || (r.Ledger == nil) != r.subscription() {
@@ -180,6 +190,13 @@ func (r *Runner) Run(ctx context.Context) error {
 	for {
 		if ctx.Err() != nil {
 			return nil
+		}
+		if r.Ready != nil {
+			if err := r.Ready(ctx); ctx.Err() != nil {
+				return nil
+			} else if err != nil {
+				return &ErrNotReady{Err: err}
+			}
 		}
 		info := r.Info
 		info.Budget = r.budgetStatus()

@@ -233,13 +233,17 @@ func TestTakeRefusals(t *testing.T) {
 	if rs := e.b.Runners(); len(rs) != 1 || !strings.Contains(rs[0].Blocked, "0.1.0") || rs[0].Name != "dev-box" {
 		t.Errorf("runners %+v", rs)
 	}
+	if rs := e.b.Runners(); rs[0].Kernel != "" {
+		t.Errorf("a kernel nobody named: %+v", rs)
+	}
 	// An exhausted runner keeps polling and gets no lease.
 	body = runnerapi.TakeBody{WaitS: &zero, Process: e.run.process, Runner: e.run.info()}
+	body.Runner.Kernel = "6.8.0-49-generic"
 	body.Runner.Budget = &runnerapi.Budget{Day: "2026-12-13", CapUSD: 5, SpentUSD: 5, ResetsAt: "2026-12-14T00:00:00Z", Exhausted: true}
 	if l, err := e.b.Take(e.ctx, e.run.c, body); l != nil || err != nil {
 		t.Errorf("exhausted: %v %v", l, err)
 	}
-	if rs := e.b.Runners(); !strings.Contains(rs[0].Blocked, "budget") || rs[0].Budget == nil || !rs[0].Budget.Exhausted {
+	if rs := e.b.Runners(); !strings.Contains(rs[0].Blocked, "budget") || rs[0].Budget == nil || !rs[0].Budget.Exhausted || rs[0].Kernel != "6.8.0-49-generic" {
 		t.Errorf("runners %+v", rs)
 	}
 	// Not before Recover's first pass.
