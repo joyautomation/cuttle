@@ -514,6 +514,7 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 	// A tag with something against it comes first, so that a cut takes it
 	// last. It may have no value at all.
 	var marked, plain []string
+	indexed := false // an element is named by its index
 	for _, t := range f.tags {
 		v, ok := live.Tags[t.Name]
 		ms := marks[unitread.Key(t.Name)]
@@ -525,6 +526,9 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 			line += " = " + val(liveText(v))
 		} else {
 			line += ": no value"
+		}
+		for i, m := range ms {
+			indexed = indexed || i < maxMarks && strings.Contains(m.Name, "[")
 		}
 		if len(ms) == 0 {
 			plain = append(plain, line)
@@ -539,6 +543,9 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 	}
 	if !live.QualityKnown {
 		w.WriteString("Quality is unknown: the unit doesn't say whether these values are good.\n\n")
+	}
+	if indexed {
+		w.WriteString("A name with an index is the controller's: it counts as the program does, which may not be from 0.\n\n")
 	}
 	for _, l := range lines[:min(len(lines), maxLive)] {
 		w.WriteString(l + "\n")

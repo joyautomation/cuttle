@@ -39,14 +39,16 @@ func section(t *testing.T, tags []string, live Live) string {
 
 func known(st unitread.State) Live { return Live{State: st, QualityKnown: true} }
 
+const indexLine = "A name with an index is the controller's: it counts as the program does, which may not be from 0.\n\n"
+
 func TestLiveValuesSayWhatStandsAgainstThem(t *testing.T) {
 	got := section(t, []string{"Bank", "Both", "Fine", "Forced", "Gone", "Held", "P101", "Said"}, known(unitread.State{
 		Tags: map[string]any{"Bank": []any{0, 7}, "Both": 1, "Fine": 2, "Forced": 3, "Held": 4, "P101": map[string]any{"Speed": 0}, "Said": 5},
 		Quality: map[string]string{"both": "bad", "Held": "stale", "Said": "good", "Gone": "notConnected",
-			"P101": "substituted", "P101.Speed": "bad", "Other": "bad"},
+			"P101": "substituted", "P101.Speed": "bad", "Other": "bad", "Fine": ""},
 		Forces: map[string]any{"BOTH": 1, "Forced": 3, "Bank[2]": 7, "p101.speed": 0},
 	}))
-	want := "- `Bank` = `[0,7]` (`Bank[2]` forced)\n" +
+	want := indexLine + "- `Bank` = `[0,7]` (`Bank[2]` forced)\n" +
 		"- `Both` = `1` (forced, quality `bad`)\n" +
 		"- `Forced` = `3` (forced)\n" +
 		"- `Gone`: no value (quality `notConnected`)\n" +
@@ -66,7 +68,7 @@ func TestLiveValuesSayOnceThatQualityIsUnknown(t *testing.T) {
 	if want := line + "- `A` = `1`\n- `B` = `2`\n\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if got := section(t, []string{"A", "B"}, known(st)); strings.Contains(got, "unknown") {
+	if got := section(t, []string{"A", "B"}, known(st)); strings.Contains(got, "unknown") || strings.Contains(got, "index") {
 		t.Errorf("said unknown of a controller that knows:\n%s", got)
 	}
 }
@@ -77,7 +79,7 @@ func TestOneTagsLineIsBounded(t *testing.T) {
 		st.Quality[fmt.Sprintf("A[%d]", i)] = "bad"
 	}
 	got := section(t, []string{"A"}, known(st))
-	if !strings.HasSuffix(got, "`A[4]` quality `bad`; 3 more forced or not good)\n\n") || strings.Contains(got, "A[5]") {
+	if !strings.HasPrefix(got, indexLine) || !strings.HasSuffix(got, "`A[4]` quality `bad`; 3 more forced or not good)\n\n") || strings.Contains(got, "A[5]") {
 		t.Errorf("got:\n%s", got)
 	}
 	delete(st.Quality, "A[5]")
@@ -103,6 +105,13 @@ func TestACutTakesTheGoodValuesFirst(t *testing.T) {
 	}
 	if n := strings.Count(got, "- `T"); n != maxLive {
 		t.Errorf("%d values shown, want %d", n, maxLive)
+	}
+	// As many marked as there is room for: none of those cut is one.
+	for _, n := range tags[:maxLive] {
+		st.Forces[n] = 1
+	}
+	if got := section(t, tags, known(st)); !strings.HasSuffix(got, "- 3 more values not shown\n\n") {
+		t.Errorf("got:\n%s", got)
 	}
 	for _, n := range tags {
 		st.Forces[n] = 1

@@ -73,3 +73,15 @@ func TestToolsAndContextAgreeOnForcesAndQuality(t *testing.T) {
 		}
 	}
 }
+
+// A member with only a force keeps what its tag says of the quality.
+func TestAForcedMemberKeepsItsTagsQuality(t *testing.T) {
+	rows, err := flatten(unitread.State{
+		Tags:    map[string]any{"Pump": map[string]any{"Speed": 1}},
+		Quality: map[string]string{"Pump": "bad"},
+		Forces:  map[string]any{"Pump.Speed": 1},
+	}, unitread.Meta{}, []string{"*"})
+	if err != nil || len(rows) != 1 || !rows[0].forced || rows[0].quality != "bad" {
+		t.Errorf("%+v, %v", rows, err)
+	}
+}

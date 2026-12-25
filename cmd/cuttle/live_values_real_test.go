@@ -86,7 +86,13 @@ func liveSectionFromUnit(t *testing.T, change func(dir, man string) string, read
 }
 
 func TestLiveValuesFromARealController(t *testing.T) {
-	s := liveSectionFromNaut(t, "")
+	// An input is stale until its first read.
+	s := liveSectionFromUnit(t, func(_, man string) string { return man }, func(addr string) {
+		waitFor(t, "every value good", 20*time.Second, func() bool {
+			state := apiAnswer(addr, "/api/state")
+			return strings.Contains(state, `"tags":`) && !strings.Contains(state, `"quality":{`)
+		})
+	})
 	for _, want := range []string{
 		"- `Level` = `4.5`\n",
 		"- `Big` = `9007199254740993`\n",
@@ -116,6 +122,17 @@ func TestLiveValuesOfAUnitWithSignIn(t *testing.T) {
 	}
 }
 
+// apiAnswer is what the controller answers on path, or "".
+func apiAnswer(addr, path string) string {
+	resp, err := http.Get("http://" + addr + path)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
+}
+
 // A forced value and one from a device that doesn't answer are said to be,
 // in the controller's own names.
 func TestLiveValuesSayForcedAndUnhealthy(t *testing.T) {
@@ -140,22 +157,13 @@ func TestLiveValuesSayForcedAndUnhealthy(t *testing.T) {
 		}
 		resp.Body.Close()
 		waitFor(t, "a quality and the force in the state", 20*time.Second, func() bool {
-			var got string
-			for _, path := range []string{"/api/state", "/api/meta"} {
-				resp, err := http.Get("http://" + addr + path)
-				if err != nil {
-					return false
-				}
-				b, _ := io.ReadAll(resp.Body)
-				resp.Body.Close()
-				got += path + " " + string(b)
-			}
-			state = got
-			return strings.Contains(got, `"quality":{"Level"`) && strings.Contains(got, `"forces":{`)
+			state = apiAnswer(addr, "/api/state") + apiAnswer(addr, "/api/meta")
+			return strings.Contains(state, `"quality":{"Level":"notConnected"}`) && strings.Contains(state, `"forces":{`)
 		})
 	})
 	t.Log(state)
 	for _, want := range []string{
+		"A name with an index is the controller's",
 		"- `Level` = `4.5` (quality `notConnected`)\n",
 		"- `Bank` = `[0,7,0]` (`Bank[2]` forced)\n",
 		"- `Big` = `9007199254740993`\n",
