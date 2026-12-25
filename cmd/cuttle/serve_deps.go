@@ -6,11 +6,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +27,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/serve"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/twin"
+	"github.com/joyautomation/cuttle/internal/unitread"
 )
 
 type deps struct {
@@ -324,43 +322,17 @@ func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.
 }
 
 // liveValues is the context builder's read of a running unit's tags.
-func liveValues(port func(unit string) int) func(context.Context, string) (map[string]any, error) {
-	return func(ctx context.Context, unit string) (map[string]any, error) {
-		return liveState(ctx, port(unit))
+func liveValues(port func(unit string) int) func(context.Context, string) (contextb.Live, error) {
+	r := &unitread.Reader{Port: port}
+	return func(ctx context.Context, unit string) (contextb.Live, error) {
+		st, err := r.State(ctx, unit, []string{"*"})
+		if e := (*api.Error)(nil); errors.As(err, &e) {
+			return contextb.Live{}, errors.New(e.Message) // the sentence, without its code
+		} else if err != nil {
+			return contextb.Live{}, err
+		}
+		// The values are worth having without it: quality is then unknown.
+		meta, err := r.Meta(ctx, unit)
+		return contextb.Live{State: st, QualityKnown: err == nil && meta.Quality}, nil
 	}
-}
-
-// liveState reads the tags' values from GET /api/state of a unit's controller
-// on a loopback port: the values are under "tags" in its answer.
-func liveState(ctx context.Context, port int) (map[string]any, error) {
-	if port == 0 {
-		return nil, errors.New("the unit is not running")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/state", port), nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, errors.New("the unit asks for a sign-in, and Cuttle has none for it yet")
-	default:
-		return nil, fmt.Errorf("/api/state: %s", resp.Status)
-	}
-	var out struct {
-		Tags map[string]any `json:"tags"`
-	}
-	d := json.NewDecoder(io.LimitReader(resp.Body, 4<<20))
-	d.UseNumber() // a 64-bit integer stays what it is
-	if err := d.Decode(&out); err != nil {
-		return nil, err
-	}
-	return out.Tags, nil
 }

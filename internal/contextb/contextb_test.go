@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/unitread"
 )
 
 func write(t *testing.T, root, rel, body string) {
@@ -51,8 +52,8 @@ tags:
 func TestContextHasTheChecklist(t *testing.T) {
 	root, dir := tree(t), t.TempDir()
 	r := store.Request{ID: "r-20261212-0001", Where: store.Where{Instance: "dev-1", Unit: "lift", Page: "/", Element: "pump1"}}
-	b := &Builder{Live: func(_ context.Context, u string) (map[string]any, error) {
-		return map[string]any{"LeadOnLevel": 60.0, "Level": 41.5}, nil
+	b := &Builder{Live: func(_ context.Context, u string) (Live, error) {
+		return Live{State: unitread.State{Tags: map[string]any{"LeadOnLevel": 60.0, "Level": 41.5}}, QualityKnown: true}, nil
 	}}
 	if err := b.Build(context.Background(), r, root, dir); err != nil {
 		t.Fatal(err)
@@ -84,7 +85,7 @@ func TestNoUnitNamedAndLiveFailure(t *testing.T) {
 		t.Fatalf("no cross-unit tag list:\n%s", got)
 	}
 	dir2 := t.TempDir()
-	b := &Builder{Live: func(context.Context, string) (map[string]any, error) { return nil, errors.New("down") }}
+	b := &Builder{Live: func(context.Context, string) (Live, error) { return Live{}, errors.New("down") }}
 	if err := b.Build(context.Background(), store.Request{ID: "r-20261212-0003", Where: store.Where{Unit: "lift"}}, root, dir2); err != nil {
 		t.Fatal(err)
 	}

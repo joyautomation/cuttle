@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,13 @@ import (
 // the controller's answer holds them under "tags".
 func liveSectionFromNaut(t *testing.T, more string) string {
 	t.Helper()
+	return liveSectionFromUnit(t, func(_, man string) string { return man + more }, nil)
+}
+
+// liveSectionFromUnit runs the unit of testdata/unitread, its manifest as
+// change leaves it, and builds the section once ready has returned.
+func liveSectionFromUnit(t *testing.T, change func(dir, man string) string, ready func(addr string)) string {
+	t.Helper()
 	naut := realNaut(t)
 	tree := t.TempDir()
 	dir := filepath.Join(tree, "units", "lift")
@@ -30,7 +38,8 @@ func liveSectionFromNaut(t *testing.T, more string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := strings.Replace(string(man), "\ntags:\n", "\ntags:\n  - { name: Big, role: setpoint, type: LINT, init: 9007199254740993 }\n", 1) + more
+	m := strings.Replace(string(man), "\ntags:\n", "\ntags:\n  - { name: Big, role: setpoint, type: LINT, init: 9007199254740993 }\n", 1)
+	m = change(dir, m)
 	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(m), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +59,9 @@ func liveSectionFromNaut(t *testing.T, more string) string {
 		resp.Body.Close()
 		return true
 	})
+	if ready != nil {
+		ready(addr)
+	}
 	_, p, _ := net.SplitHostPort(addr)
 	port, err := strconv.Atoi(p)
 	if err != nil {
@@ -101,5 +113,58 @@ func TestLiveValuesOfAUnitWithSignIn(t *testing.T) {
 	s := liveSectionFromNaut(t, "auth:\n  state-dir: "+users+"\n  users:\n    alice: [operator]\n")
 	if want := "No live values: `the unit asks for a sign-in, and Cuttle has none for it yet`"; !strings.Contains(s, want) {
 		t.Errorf("no %q in:\n%s", want, s)
+	}
+}
+
+// A forced value and one from a device that doesn't answer are said to be,
+// in the controller's own names.
+func TestLiveValuesSayForcedAndUnhealthy(t *testing.T) {
+	var state string
+	s := liveSectionFromUnit(t, func(dir, man string) string {
+		// A port nothing listens on.
+		_, port, _ := net.SplitHostPort(freeAddr(t))
+		devices := "sources:\n  - { id: D1, host: 127.0.0.1, port: " + port + ", unitid: 1 }\n" +
+			"tags:\n  - { name: Level, source: D1, table: input, address: 0, format: int16 }\n"
+		if err := os.WriteFile(filepath.Join(dir, "modbus_manifest.yaml"), []byte(devices), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m := strings.Replace(man, "driver:\n  type: memory\n", "driver:\n  type: modbus\n  manifest: modbus_manifest.yaml\n  scan-rate: 100ms\n", 1)
+		if m == man {
+			t.Fatal("the fixture's driver is not where it was")
+		}
+		return m
+	}, func(addr string) {
+		resp, err := http.Post("http://"+addr+"/api/forces", "application/json", strings.NewReader(`{"name":"Bank[2]","value":7}`))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("the force: %v %v", resp, err)
+		}
+		resp.Body.Close()
+		waitFor(t, "a quality and the force in the state", 20*time.Second, func() bool {
+			var got string
+			for _, path := range []string{"/api/state", "/api/meta"} {
+				resp, err := http.Get("http://" + addr + path)
+				if err != nil {
+					return false
+				}
+				b, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				got += path + " " + string(b)
+			}
+			state = got
+			return strings.Contains(got, `"quality":{"Level"`) && strings.Contains(got, `"forces":{`)
+		})
+	})
+	t.Log(state)
+	for _, want := range []string{
+		"- `Level` = `4.5` (quality `notConnected`)\n",
+		"- `Bank` = `[0,7,0]` (`Bank[2]` forced)\n",
+		"- `Big` = `9007199254740993`\n",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "unknown") {
+		t.Errorf("this controller does say what is good:\n%s", s)
 	}
 }

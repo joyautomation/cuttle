@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +30,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/cuttle/internal/unitread"
 )
 
 // Caps on what is read and written.
@@ -38,15 +41,23 @@ const (
 	maxReqs    = 200
 	maxField   = 200
 	maxLive    = 100
+	maxMarks   = 5 // forced or unhealthy names told on one tag's line
 	maxEntries = 100
 )
 
 // Builder implements builder.ContextBuilder.
 type Builder struct {
-	// Live reads the current values of a unit's tags, by name, from its
-	// running controller. Nil, or an error, leaves the section
-	// out with a note.
-	Live func(ctx context.Context, unit string) (map[string]any, error)
+	// Live reads the current values of a unit's tags from its running
+	// controller. Nil, or an error, leaves the section out with a note.
+	Live func(ctx context.Context, unit string) (Live, error)
+}
+
+// Live is what a controller says of its tags now.
+type Live struct {
+	unitread.State
+	// QualityKnown: the controller can say a value isn't good. When it is
+	// false, a value with nothing against it may be a bad one.
+	QualityKnown bool
 }
 
 var _ builder.ContextBuilder = (*Builder)(nil)
@@ -488,27 +499,91 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 		w.WriteString("Not available.\n\n")
 		return
 	}
-	vals, err := b.Live(ctx, unit)
+	live, err := b.Live(ctx, unit)
 	if err != nil {
 		w.WriteString("No live values: " + val(err.Error()) + "\n\n")
 		return
 	}
-	n := 0
+	// What stands against a tag: under its own name, its members' and its
+	// elements'.
+	marks, all := map[string][]unitread.Mark{}, live.Marks()
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		root := unitread.Key(unitread.Root(all[k].Name))
+		marks[root] = append(marks[root], all[k])
+	}
+	// A tag with something against it comes first, so that a cut takes it
+	// last. It may have no value at all.
+	var marked, plain []string
 	for _, t := range f.tags {
-		v, ok := vals[t.Name]
-		if !ok {
+		v, ok := live.Tags[t.Name]
+		ms := marks[unitread.Key(t.Name)]
+		if !ok && len(ms) == 0 {
 			continue
 		}
-		if n++; n > maxLive {
-			w.WriteString("- more values not shown\n")
-			break
+		line := "- " + val(t.Name)
+		if ok {
+			line += " = " + val(liveText(v))
+		} else {
+			line += ": no value"
 		}
-		fmt.Fprintf(w, "- %s = %s\n", val(t.Name), val(liveText(v)))
+		if len(ms) == 0 {
+			plain = append(plain, line)
+		} else {
+			marked = append(marked, line+" ("+markText(t.Name, ms)+")")
+		}
 	}
-	if n == 0 {
-		w.WriteString("No values for the unit's tags.\n")
+	lines := append(marked, plain...)
+	if len(lines) == 0 {
+		w.WriteString("No values for the unit's tags.\n\n")
+		return
+	}
+	if !live.QualityKnown {
+		w.WriteString("Quality is unknown: the unit doesn't say whether these values are good.\n\n")
+	}
+	for _, l := range lines[:min(len(lines), maxLive)] {
+		w.WriteString(l + "\n")
+	}
+	if len(lines) > maxLive {
+		fmt.Fprintf(w, "- %d more values not shown", len(lines)-maxLive)
+		if n := len(marked) - maxLive; n > 0 {
+			fmt.Fprintf(w, ", %d of them forced or not good", n)
+		}
+		w.WriteString("\n")
 	}
 	w.WriteString("\n")
+}
+
+// markText says what stands against a tag, and against which of its members
+// and elements, by the controller's names.
+func markText(tag string, ms []unitread.Mark) string {
+	var out []string
+	for i, m := range ms {
+		if i == maxMarks {
+			out = append(out, fmt.Sprintf("%d more forced or not good", len(ms)-i))
+			break
+		}
+		var say []string
+		if m.Forced {
+			say = append(say, "forced")
+		}
+		if m.Quality != "" {
+			say = append(say, "quality "+val(hidden(m.Quality)))
+		}
+		s := strings.Join(say, ", ")
+		if unitread.Key(m.Name) != unitread.Key(tag) {
+			s = val(hidden(m.Name)) + " " + s
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, "; ")
+}
+
+// hidden is s, unless it is shaped like a key.
+func hidden(s string) string {
+	if builder.KeyShapedString(s) {
+		return "[key-shaped string hidden]"
+	}
+	return s
 }
 
 // liveText is one value as the agent reads it: a structure or an array as
@@ -522,10 +597,7 @@ func liveText(v any) string {
 		}
 		s = string(b)
 	}
-	if builder.KeyShapedString(s) {
-		return "[key-shaped string hidden]"
-	}
-	return s
+	return hidden(s)
 }
 
 func writable(role string) string {
