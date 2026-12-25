@@ -64,7 +64,7 @@ const (
 	PutNoCopy  = "put-no-copy"  // left: no copy of what the unit had could be made before
 	PutFailed  = "put-failed"   // left: the saved file couldn't be written, or there was none
 	PutNoStart = "put-no-start" // left: the revert didn't start the unit
-	PutUndone  = "put-undone"   // the revert failed, and the unit has again what it had before
+	PutUndone  = "put-undone"   // the revert failed, and these values are again as before it; after a late roll-back the rest is as the revert left it
 	PutRefused = "put-refused"  // put in, and the version didn't take it over
 	PutLeft    = "put-left"     // the revert failed, and the unit goes on with what it left, these values among it
 )

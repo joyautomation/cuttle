@@ -310,7 +310,9 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   approve, the approval is refused once and that value is unticked. If it changes after, it stays, and the result says
   so. A revert that fails puts the unit back with what it had. If Cuttle dies while a revert with ticked values is being
   applied, and is back only after more than 10 minutes, the unit goes on with what the failed revert left, as after any
-  change, but Cuttle takes out the old values that it put in. One that changed since stays. So do all of them if the revert
+  change, but Cuttle takes out the old values that it put in. One that changed since stays. If a person has entered exactly
+  the old value since, Cuttle can't tell it from its own and takes it out too. If the version before the revert can't be
+  started at all then, the old values stay for its next start. They also stay if the revert
   had run well before Cuttle died: the unit then goes on with the old value, or with the initial value where the old one
   doesn't fit. The result says so. Some values have no box: one that the revert doesn't take,
   one too long to show in full, a member from a list that an older Cuttle made, and all of them when the unit doesn't run
