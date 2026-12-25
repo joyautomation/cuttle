@@ -52,6 +52,10 @@ func (h *NautHost) ShowsValues(ctx context.Context, unit string) string {
 
 // savedNow is what unit has saved. An answer that isn't nil holds for every change.
 func (h *NautHost) savedNow(unit, root string) (b []byte, s savedState, a *DryAnswer) {
+	// The copy is older than what the unit has, and no change would be applied to it.
+	if n := h.NotCopied(unit); root != "" && n != nil && n.Why == contract.NotCopiedTooBig {
+		return nil, s, dryFailed(contract.SavedOverCap)
+	}
 	b, err := readSavedFile(h.retainPath(unit))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, s, &DryAnswer{Quiet: true}

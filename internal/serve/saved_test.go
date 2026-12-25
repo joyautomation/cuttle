@@ -592,7 +592,8 @@ var errFull error = syscall.ENOSPC
 // full lets no write through that takes room, from now on.
 func full(t *testing.T, on *bool) {
 	testHookWrite = func(path string) error {
-		if *on && !strings.HasSuffix(path, "."+kindNoCopy+".json") && !strings.HasSuffix(path, "."+kindNotRun+".json") {
+		if *on && !strings.HasSuffix(path, "."+kindNoCopy+".json") && !strings.HasSuffix(path, "."+kindNotRun+".json") &&
+			!strings.HasSuffix(path, ".run.json") { // a start still writes its small record
 			return fmt.Errorf("%s: %w", path, errFull)
 		}
 		return nil

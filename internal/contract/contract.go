@@ -111,6 +111,7 @@ const (
 	SavedNoSave    = "no-save"    // naut saved nothing in time
 	SavedNotLoaded = "not-loaded" // naut didn't start from the unit's saved file
 	SavedTrouble   = "trouble"    // Cuttle's own
+	SavedOverCap   = "over-cap"   // the running unit's saved values are too large to copy, so it isn't restarted
 )
 
 // Undone is where a unit's saved state differs between the copy from before a version that
@@ -194,6 +195,23 @@ type TwinSpec struct {
 	// after the unit has started, with what the card says of it. Never for a twin
 	// that Cuttle ends. It can be called before Start has returned.
 	Ended func(unit string, note TwinNote)
+}
+
+// KeptValues is a run that ended with its saved values not copied: File holds what it
+// had saved.
+type KeptValues struct {
+	File string    `json:"file"` // in the state directory
+	Size int64     `json:"size"` // in bytes
+	At   time.Time `json:"at"`   // when the run was found to have ended so
+	// Started: the unit has started again right after that run, and Copy and Unread say on what.
+	Started bool `json:"started,omitempty"`
+	// Copy is when the copy that this start loaded was written: absent with none.
+	Copy *time.Time `json:"copy,omitempty"`
+	// Unread: that copy couldn't be looked at, so what the start loaded isn't known.
+	Unread bool `json:"unread,omitempty"`
+	// Replaceable: the same happening again may put a newer file in this one's place.
+	// Every other file stays until a person removes it.
+	Replaceable bool `json:"replaceable,omitempty"`
 }
 
 // NotCopied says that a running unit's saved values are not copied.

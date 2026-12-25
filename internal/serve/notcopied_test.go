@@ -5,12 +5,14 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
 )
@@ -140,6 +142,9 @@ func TestALeftoverOverTheCapIsNotSaidOfTheNewRun(t *testing.T) {
 	if n := s.h.NotCopied("u"); n != nil {
 		t.Errorf("of the new run: %+v", n)
 	}
+	if got := s.keptIn(); !reflect.DeepEqual(got, []string{stateB}) {
+		t.Errorf("the file of the run that was left is not named: %v", got)
+	}
 	got := said.String()
 	if strings.Count(got, "could not be copied") != 1 || strings.Contains(got, "are not copied") || strings.Contains(got, "copied again") {
 		t.Error(got)
@@ -242,4 +247,490 @@ func TestAReadStopsAtTheCap(t *testing.T) {
 	if _, err := readCapped("/proc/self/status", 10); !errors.Is(err, errTooBig) {
 		t.Error(err)
 	}
+}
+
+// keptIn is what the files of the unit's kept runs hold, without their padding.
+func (s *savedHost) keptIn() (out []string) {
+	s.t.Helper()
+	for _, k := range s.h.Kept("u") {
+		b, err := os.ReadFile(filepath.Join(s.h.StateDir, k.File))
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		out = append(out, strings.TrimSpace(string(b)))
+	}
+	return out
+}
+
+func (s *savedHost) exports() int {
+	e, _ := os.ReadDir(filepath.Join(s.h.StateDir, "exports"))
+	return len(e)
+}
+
+// endsOver is a run that saves state, too large to copy, and ends; then the unit starts again.
+func (s *savedHost) endsOver(state string) {
+	s.t.Helper()
+	s.saves(sized(state, MaxSaved+1))
+	if err := s.h.Stop("u"); err != nil {
+		s.t.Fatal(err)
+	}
+	if ua := s.apply("c1", "", nil); !ua.OK {
+		s.t.Fatalf("%+v", ua)
+	}
+}
+
+func (s *savedHost) keptAre(what string, want ...string) {
+	s.t.Helper()
+	if got := s.keptIn(); !reflect.DeepEqual(got, want) {
+		s.t.Fatalf("%s: kept %v, not %v", what, got, want)
+	}
+}
+
+func TestWhichKeptFilesStay(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	if k := s.h.Kept("u"); k != nil {
+		t.Fatalf("nothing failed: %+v", k)
+	}
+	s.endsOver(`{"n":1}`)
+	k := s.h.Kept("u")
+	if len(k) != 1 || k[0].Copy == nil || k[0].Size != MaxSaved+1 || k[0].Replaceable {
+		t.Fatalf("the first one: %+v", k)
+	}
+	// Ten rounds of one trouble: each run goes on a small copy, which works, then grows again.
+	for i := 2; i <= 11; i++ {
+		s.saves(sized(stateA, 100+i)) // a copy that works, of a run after a kept one
+		s.h.SaveRetain()
+		if s.h.NotCopied("u") != nil || s.copied() != sized(stateA, 100+i) {
+			t.Fatalf("round %d: not copied", i)
+		}
+		s.endsOver(fmt.Sprintf(`{"n":%d}`, i))
+		s.keptAre("in one trouble", `{"n":1}`, fmt.Sprintf(`{"n":%d}`, i))
+		if s.exports() != 3 {
+			t.Fatalf("round %d: %d exports", i, s.exports())
+		}
+	}
+	if k := s.h.Kept("u"); k[0].Replaceable || !k[1].Replaceable {
+		t.Errorf("which may be replaced: %+v", k)
+	}
+
+	// A run that ends well, and a copy of the next one: the trouble is over.
+	s.saves(stateA)
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	s.keptAre("a good stop removes nothing", `{"n":1}`, `{"n":11}`)
+	s.apply("c1", "", nil)
+	s.saves(stateB)
+	s.h.SaveRetain()
+	if k := s.h.Kept("u"); k[1].Replaceable {
+		t.Errorf("after it: %+v", k)
+	}
+	s.endsOver(`{"m":1}`)
+	s.keptAre("a new one", `{"n":1}`, `{"n":11}`, `{"m":1}`)
+	s.endsOver(`{"m":2}`)
+	s.endsOver(`{"m":3}`)
+	s.keptAre("and only its own newest is replaced", `{"n":1}`, `{"n":11}`, `{"m":1}`, `{"m":3}`)
+
+	// A person takes the files: nothing more is said of them.
+	for _, k := range s.h.Kept("u") {
+		if err := os.RemoveAll(filepath.Join(s.h.StateDir, "exports", strings.Split(k.File, "/")[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if k := s.h.Kept("u"); k != nil {
+		t.Errorf("%+v", k)
+	}
+}
+
+// twoOfOneTrouble is a unit that two runs in a row have left with values not copied.
+func twoOfOneTrouble(t *testing.T) *savedHost {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.endsOver(`{"n":2}`)
+	return s
+}
+
+// failWrites makes every write of path fail, until the returned call.
+func failWrites(t *testing.T, path string) func() {
+	testHookWrite = func(p string) error {
+		if p == path {
+			return errors.New("no room (this test's)")
+		}
+		return nil
+	}
+	undo := func() { testHookWrite = func(string) error { return nil } }
+	t.Cleanup(undo)
+	return undo
+}
+
+// goodEnd stops the run with values that are copied, and starts the unit again.
+func (s *savedHost) goodEnd(state string) {
+	s.t.Helper()
+	s.saves(state)
+	if err := s.h.Stop("u"); err != nil {
+		s.t.Fatal(err)
+	}
+	s.starts()
+}
+
+func (s *savedHost) starts() {
+	s.t.Helper()
+	if ua := s.apply("c1", "", nil); !ua.OK {
+		s.t.Fatalf("%+v", ua)
+	}
+}
+
+// stopsOver ends the run with values that are too large to copy.
+func (s *savedHost) stopsOver(state string) {
+	s.t.Helper()
+	s.saves(sized(state, MaxSaved+1))
+	if err := s.h.Stop("u"); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func TestAGoodStopAndANewStartBeginANewPeriod(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.goodEnd(stateB) // and copies nothing after: what it saves is what was copied
+	if k := s.h.Kept("u"); k[1].Replaceable {
+		t.Errorf("after it: %+v", k)
+	}
+	s.endsOver(`{"n":3}`)
+	s.keptAre("a new one", `{"n":1}`, `{"n":2}`, `{"n":3}`)
+}
+
+// Whatever can't be written while the mark is closed to Cuttle, what an ended period
+// kept stays.
+func TestAGoodStopWithTheMarkNotWritableKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	undo := failWrites(t, s.h.markPath("u"))
+	s.goodEnd(stateA)
+	undo()
+	s.saves(stateB)
+	s.h.SaveRetain()
+	s.endsOver(`{"n":3}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":2}`, `{"n":3}`)
+}
+
+func TestACopyWithTheMarkNotWritableKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.goodEnd(stateA)
+	undo := failWrites(t, s.h.markPath("u"))
+	s.saves(stateB)
+	s.h.SaveRetain()
+	undo()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":3}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":2}`, `{"n":3}`)
+}
+
+func TestADeathAfterACopyKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.goodEnd(stateA)
+	s.saves(stateB)
+	if err := writeSynced(s.h.retainPath("u"), []byte(stateB)); err != nil {
+		t.Fatal(err)
+	}
+	s.again()
+	s.starts()
+	s.endsOver(`{"n":3}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":2}`, `{"n":3}`)
+}
+
+// The mark can't be written at the end of a kept run: nothing is removed then, or by the
+// next such end, whose run didn't come after the one that the mark names last.
+func TestAKeptEndThatCantBeNotedKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	before := s.exports()
+	s.saves(sized(`{"n":3}`, MaxSaved+1))
+	undo := failWrites(t, s.h.markPath("u"))
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	undo()
+	s.starts()
+	s.keptAre("as it was", `{"n":1}`, `{"n":2}`)
+	s.endsOver(`{"n":4}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":2}`, `{"n":4}`)
+	if s.exports() != before+2 {
+		t.Errorf("%d exports after %d", s.exports(), before)
+	}
+}
+
+// What a start loaded is only said: not noting it changes nothing else.
+func TestAStartThatCantBeNotedStillGoesOnWithThePeriod(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.stopsOver(`{"n":1}`)
+	if k := s.h.Kept("u"); len(k) != 1 || k[0].Started || k[0].Copy != nil || k[0].Unread {
+		t.Fatalf("before a start: %+v", k)
+	}
+	undo := failWrites(t, s.h.markPath("u"))
+	s.starts()
+	undo()
+	if k := s.h.Kept("u"); k[0].Started {
+		t.Errorf("%+v", k)
+	}
+	s.endsOver(`{"n":2}`)
+	s.endsOver(`{"n":3}`)
+	s.keptAre("one trouble", `{"n":1}`, `{"n":3}`)
+}
+
+func TestAStartThatCantWriteItsRecordKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.stopsOver(`{"n":3}`)
+	inTheWay := s.h.recordPath("u") + ".tmp"
+	if err := os.Mkdir(inTheWay, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.h.Start(s.h.Ctx, "u", "c1"); err == nil {
+		t.Fatal("it started")
+	}
+	if err := os.Remove(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	s.starts()
+	// Nothing ran in between, so the next run comes after the kept one.
+	s.endsOver(`{"n":4}`)
+	s.keptAre("one trouble", `{"n":1}`, `{"n":4}`)
+}
+
+func TestAStartThatFailsAfterAKeptEndBeginsANewPeriod(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.stopsOver(`{"n":3}`)
+	sup := s.h.Sup
+	s.h.Sup = NewSupervisor(nil) // it starts nothing
+	if err := s.h.Start(s.h.Ctx, "u", "c1"); err == nil {
+		t.Fatal("it started")
+	}
+	s.h.Sup = sup
+	s.starts()
+	s.endsOver(`{"n":4}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":3}`, `{"n":4}`)
+}
+
+func TestADeathAfterTheRecordKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.stopsOver(`{"n":3}`)
+	func() {
+		defer func() { recover() }()
+		onStep(t, "recorded", func() { panic("died") })
+		s.h.Start(s.h.Ctx, "u", "c1")
+	}()
+	s.again()
+	s.starts()
+	s.endsOver(`{"n":4}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":3}`, `{"n":4}`)
+}
+
+// The record of a good run can't be renamed: it is still the run before the next one, and
+// the older record, of a kept run, must not be taken for it.
+func TestARecordThatCantBeRenamedAfterAGoodRunKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.stopsOver(`{"n":3}`) // the older record now names this run
+	s.starts()
+	undo := failWrites(t, s.h.lastPath("u"))
+	s.saves(stateA) // the good run
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	undo()
+	// The next serve would otherwise finish the rename before the start reads it.
+	undo = failWrites(t, s.h.lastPath("u"))
+	s.starts()
+	undo()
+	s.endsOver(`{"n":4}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":3}`, `{"n":4}`)
+}
+
+// A record that is there and can't be read says nothing: the older one is not asked.
+func TestADamagedRecordIsNotPassedOverForAnOlderOne(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	s.stopsOver(`{"n":3}`) // the older record now names this run
+	if err := os.WriteFile(s.h.recordPath("u"), []byte(`{"exp`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.h.nextAfter("u"); got != "" {
+		t.Errorf("after %q", got)
+	}
+}
+
+// A run whose record names another run is not known to come after anything.
+func TestAKeptEndWithoutItsOwnRecordKeepsTheFiles(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	latest := strings.Split(s.h.Kept("u")[1].File, "/")[1]
+	b := []byte(`{"export":"other-1","after":"` + latest + `"}`)
+	if err := os.WriteFile(s.h.recordPath("u"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.endsOver(`{"n":3}`)
+	s.keptAre("nothing removed", `{"n":1}`, `{"n":2}`, `{"n":3}`)
+}
+
+// What a start loaded is said on the run before it: the copy that it used, not the one
+// that was there when the run was found to have ended.
+func TestWhatTheStartAfterAKeptRunLoadedIsSaid(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.stopsOver(stateB)
+	later := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(s.h.retainPath("u"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	s.starts()
+	if k := s.h.Kept("u"); len(k) != 1 || !k[0].Started || k[0].Copy == nil || !k[0].Copy.Equal(later) || k[0].Unread {
+		t.Errorf("%+v", k)
+	}
+}
+
+// Exports from before there was a mark are neither named nor removed.
+func TestAKeptExportWithoutAMarkIsLeftAlone(t *testing.T) {
+	s := newSavedHost(t)
+	old := filepath.Join(s.h.StateDir, "exports", "old-1", "units", "u")
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, retainFile), []byte(stateA), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.endsOver(`{"n":2}`)
+	s.endsOver(`{"n":3}`)
+	s.keptAre("only what was marked", `{"n":1}`, `{"n":3}`)
+	if _, err := os.Stat(filepath.Join(old, retainFile)); err != nil {
+		t.Error(err)
+	}
+}
+
+// A serve that ended after it marked a run, and before it forgot it, finds the run again.
+func TestARunThatIsMarkedIsNotRemoved(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	export := filepath.Join(s.h.StateDir, "exports", strings.Split(s.h.Kept("u")[0].File, "/")[1])
+	root := filepath.Join(export, "units", "u")
+	// This time its values can be copied.
+	if err := os.WriteFile(filepath.Join(root, retainFile), []byte(stateA), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.h.dropExport("u", root, export); err != nil {
+		t.Fatal(err)
+	}
+	s.keptAre("still there", stateA)
+}
+
+func TestNoKeptFileIsRemovedWithoutTheMark(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.endsOver(`{"n":2}`)
+	testHookWrite = func(path string) error {
+		if path == s.h.markPath("u") {
+			return errors.New("no room (this test's)")
+		}
+		return nil
+	}
+	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
+	before := s.exports()
+	s.endsOver(`{"n":3}`)
+	if got := s.keptIn(); !reflect.DeepEqual(got, []string{`{"n":1}`, `{"n":2}`}) || s.exports() != before+1 {
+		t.Fatalf("%v, %d exports after %d", got, s.exports(), before)
+	}
+}
+
+func TestAPersonWhoTookTheFirstKeptFileLosesNoOther(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	s.endsOver(`{"n":2}`)
+	if err := os.Remove(filepath.Join(s.h.StateDir, s.h.Kept("u")[0].File)); err != nil {
+		t.Fatal(err)
+	}
+	s.endsOver(`{"n":3}`)
+	// The folder that the person took the file out of is theirs to remove.
+	if got := s.keptIn(); !reflect.DeepEqual(got, []string{`{"n":2}`, `{"n":3}`}) || s.exports() != 4 {
+		t.Fatalf("%v, %d exports", got, s.exports())
+	}
+}
+
+// A sick unit over the cap is restarted by a change; which copy it went on with is said.
+func TestASickUnitOverTheCapSaysWhichCopyItStartedOn(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(s.h.retainPath("u"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.h.Start(s.h.Ctx, "u", "c2"); err != nil { // the version that fails its health check
+		t.Fatal(err)
+	}
+	s.saves(sized(stateB, MaxSaved+1))
+	if ua := s.apply("c3", "c2", nil); !ua.OK || ua.Untouched {
+		t.Fatalf("%+v", ua)
+	}
+	k := s.h.Kept("u")
+	if len(k) != 1 || k[0].Copy == nil || !k[0].Copy.Equal(fi.ModTime()) || s.has() != stateA {
+		t.Fatalf("%+v, on %d bytes", k, len(s.has()))
+	}
+}
+
+// Before anybody approves: a change to a running unit over the cap is not said to fit it.
+func TestTheCheckBeforeApprovalOfAUnitOverTheCap(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.saves(sized(stateB, MaxSaved+1))
+	s.h.SaveRetain()
+	if why, has := s.h.HasSaved("u"); !has || why != contract.SavedOverCap {
+		t.Errorf("%q %v", why, has)
+	}
+	if b, a := s.h.DryBefore("u", t.TempDir()); b != nil || a == nil || a.Why != contract.SavedOverCap {
+		t.Errorf("%d bytes, %+v", len(b), a)
+	}
+}
+
+// A list of kept files that can't be read is set aside, not written over.
+func TestAListOfKeptFilesThatCantBeReadIsSetAside(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.endsOver(`{"n":1}`)
+	const broken = `{"first":tru`
+	if err := os.WriteFile(s.h.markPath("u"), []byte(broken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.endsOver(`{"n":2}`)
+	aside, err := filepath.Glob(s.h.markPath("u") + ".bad-*")
+	if err != nil || len(aside) != 1 {
+		t.Fatalf("%v %v", aside, err)
+	}
+	if b, _ := os.ReadFile(aside[0]); string(b) != broken || s.exports() != 3 {
+		t.Errorf("%s, %d exports", b, s.exports())
+	}
+}
+
+// A kept run whose record could not be renamed is found again by the next start: it is
+// named once.
+func TestAKeptRunThatIsFoundAgainIsNamedOnce(t *testing.T) {
+	s := twoOfOneTrouble(t)
+	undo := failWrites(t, s.h.lastPath("u"))
+	s.stopsOver(`{"n":3}`)
+	undo()
+	s.starts()
+	s.keptAre("once each", `{"n":1}`, `{"n":3}`)
 }

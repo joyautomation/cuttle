@@ -419,6 +419,9 @@ type UnitStatus struct {
 	// NotCopied is there while the unit's saved values aren't copied, so a later start loads
 	// an older copy.
 	NotCopied *contract.NotCopied `json:"not_copied,omitempty"`
+	// Kept are the files of ended runs that hold values which were not copied, the
+	// oldest first, until a person removes them (see contract.KeptValues.Replaceable).
+	Kept []contract.KeptValues `json:"kept,omitempty"`
 }
 
 // InstanceStatus is GET /instance, and the payload of the "instance" event.

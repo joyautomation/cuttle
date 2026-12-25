@@ -328,8 +328,13 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   copy. Restarting `cuttle serve` applies it, and the unit then starts from that older copy: write
   down what matters first. The same notice is there when a copy can't be written (a full disk). Each unit's copies can add
   up to about 15 times the size of its saved file, with the lists of values not taken over
-  (for the last 20 starts) on top, and the export of a run whose values couldn't be copied stays in the
-  state directory, under `exports/`, until you delete it.
+  (for the last 20 starts) on top. What a run had saved when its values couldn't be copied stays in
+  the state directory, in a folder of its own under `exports/`; the front page names each such file and its size.
+  When a run that started straight after one that left such a folder leaves one too, the newer takes the place of the one
+  before it, never of the first one. A run that ends well in between, or a start that fails once its run is noted, begins
+  again with a new first one. Cuttle removes no other such folder: they stay until you delete them. With no room at all on the disk Cuttle may
+  not be able to note a folder: the file stays, the front page doesn't name it, and `serve.log` has its path. The
+  controller writes the saved file only when a value changes, so after a restart the values are copied once one does.
 - **A unit's own messages** (its controller's log) are in the state directory, `units/<unit>.log`, and not in `serve.log`.
   When a unit starts on another version, a new log begins and the one before becomes `<unit>.log.1`. A restart of the same version,
   and a roll-back that puts the saved values back, go on in the same log. Cuttle cuts a log at 10 MB (at 40 MB while it has yet to look at a new version's first lines):

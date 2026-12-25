@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
-import { notCopied, screenNotices } from './card';
+import { keptValues, notCopied, screenNotices } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -645,4 +645,22 @@ it('does not say there is no copy of the saved values when it only cannot be rea
 	const words = notCopied({ why: 'too_big', unread: true });
 	expect(words).toMatch(/can't be read now/);
 	expect(words).not.toMatch(/initial values/);
+});
+
+it('says before approval that a unit over the cap is not restarted', () => {
+	const s = savedText({ unit: 'lift', why: 'over-cap' });
+	expect(s.head).toMatch(/^The saved values of lift are over 16 MiB.*won't restart lift.*unless it already fails its health check/);
+	expect(s.mild).toBe(false);
+});
+
+it('does not say a unit went on initial values when the copy only could not be looked at', () => {
+	const words = keptValues({ file: 'exports/c-1/units/lift/retain.json', size: 17000000, at: '2026-10-05T12:00:05Z', started: true, unread: true });
+	expect(words).toMatch(/a copy that Cuttle could not look at/);
+	expect(words).not.toMatch(/initial values/);
+});
+
+it('says nothing of a start before there was one', () => {
+	const words = keptValues({ file: 'exports/c-1/units/lift/retain.json', size: 17000000, at: '2026-10-05T12:00:05Z' });
+	expect(words).not.toMatch(/start|initial values|copy written/);
+	expect(words).toContain('exports/c-1/units/lift/retain.json');
 });
