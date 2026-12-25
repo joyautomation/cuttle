@@ -41,7 +41,8 @@ func TestTheListStandsWhenACommitIsAppliedAgain(t *testing.T) {
 // The list goes with its run: not after another commit, nor after a roll-back.
 func TestNoOldListForAnotherRun(t *testing.T) {
 	ctx := context.Background()
-	for _, between := range []string{"another commit", "a change that changes nothing here", "a commit that no apply brought", "a roll-back"} {
+	for _, between := range []string{"another commit", "a change that changes nothing here", "a commit that no apply brought", "a roll-back",
+		"a result that says not OK", "a result that says rolled back"} {
 		t.Run(between, func(t *testing.T) {
 			h, r := keepRig("a")
 			apply := func(commit, prev string, changed map[string][]string) contract.UnitApply {
@@ -70,6 +71,16 @@ func TestNoOldListForAnotherRun(t *testing.T) {
 				if ua := apply("bad", "b", restartFiles); !ua.RolledBack {
 					t.Fatalf("%+v", ua)
 				}
+				now = "b"
+			// No start says either of these and has a list. An apply must not hand one back.
+			case "a result that says not OK", "a result that says rolled back":
+				last, _ := r.LastApply("u")
+				if between == "a result that says not OK" {
+					last.OK = false
+				} else {
+					last.RolledBack = true
+				}
+				r.remember(last, "")
 				now = "b"
 			}
 			if ua := apply(now, "a", restartFiles); ua.Lost != nil || ua.Action != contract.ActionNone {
