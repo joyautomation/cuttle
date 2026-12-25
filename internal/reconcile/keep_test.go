@@ -13,12 +13,13 @@ import (
 // keepHost is a fakeHost that keeps copies.
 type keepHost struct {
 	*fakeHost
-	tryErr error
-	kept   Kept
-	got    []Kept // what each roll-back was given
-	well   int
-	lost   []string // each ask for what wasn't taken over
-	cut    bool     // Cuttle ends while it is asked
+	tryErr   error
+	kept     Kept
+	got      []Kept // what each roll-back was given
+	well     int
+	lost     []string // each ask for what wasn't taken over
+	cut      bool     // Cuttle ends while it is asked
+	lostNone bool     // the version that starts takes all of it over
 }
 
 func (k *keepHost) TryKeep(u string) error {
@@ -42,6 +43,9 @@ func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (*contract.Lost,
 	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
 	if k.cut {
 		return nil, contract.ErrCutOff
+	}
+	if k.lostNone {
+		return nil, nil
 	}
 	return &contract.Lost{N: 1}, nil
 }
