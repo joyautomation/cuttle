@@ -5,11 +5,11 @@ package serve
 //
 // A failing period begins with a run that ends so. It goes on with the next such run only
 // if that one started right after it: a run's record says, from its start, which run it
-// came after. A run that ends well in between, a start that failed, a record or a mark
-// that couldn't be written: each begins a new period. Of a period Cuttle never removes the
-// first file, whose values a person last worked with; a later one of it takes the place of
-// the newest. A new period removes nothing, so where Cuttle doesn't know, more files stay,
-// not fewer.
+// came after. A run that ends well in between, a start that fails after it wrote its record,
+// a record that can't be read, a mark that can't be written: each begins a new period. Of a
+// period Cuttle never removes the first file, whose values a person last worked with; a
+// later one of it takes the place of the newest. A new period removes nothing, so where
+// Cuttle doesn't know, more files stay, not fewer.
 
 import (
 	"encoding/json"
