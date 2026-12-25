@@ -204,10 +204,22 @@ func (b *Builder) chosen(r store.Request) map[string][]string {
 
 // tellPutBack says in res, the result of r, what became of each value that was to be put back.
 func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
-	if b.Saved == nil || !keepsChoice(r) {
+	if b.Saved == nil {
 		return
 	}
 	res.Units = slices.Clone(res.Units) // the start's result has them too
+	if r.Apply != nil {                 // once more: nothing is put back again, and what the first try said stays
+		for i := range res.Units {
+			u := &res.Units[i]
+			if j := slices.IndexFunc(r.Apply.Units, func(x contract.UnitApply) bool { return x.Unit == u.Unit }); j >= 0 {
+				u.PutBack = r.Apply.Units[j].PutBack
+			}
+		}
+		return
+	}
+	if !keepsChoice(r) {
+		return
+	}
 	for u := range b.chosen(r) {
 		if !slices.ContainsFunc(res.Units, func(x contract.UnitApply) bool { return x.Unit == u }) {
 			b.say(r, "The old values that were to be put back into "+u+" are not: it wasn't started")

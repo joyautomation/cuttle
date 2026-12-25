@@ -264,6 +264,16 @@ func TestOnlyARevertPutsBack(t *testing.T) {
 	if _, err := e2.s.Approve(e2.ctx, agent, r, api.ApproveBody{Round: l.N, Commit: l.Commit, Tree: l.Tree, PutBack: []string{"t1"}}); err == nil || len(e2.f.kept) != 0 {
 		t.Errorf("an agent: %v", err)
 	}
+	// Whether a tick is right is no answer to one who gets no values either.
+	e2.f.onKeep = func() { t.Error("an agent's choice was kept") }
+	said := map[string]bool{}
+	for _, tick := range []string{"t1", "t0"} {
+		_, err := e2.s.Approve(e2.ctx, agent, r, api.ApproveBody{Round: l.N, Commit: l.Commit, Tree: l.Tree, PutBack: []string{tick}})
+		said[fmt.Sprint(err)] = true
+	}
+	if len(said) != 1 || said[whyPutChanged] {
+		t.Errorf("an agent is told %v", said)
+	}
 	e2.ok(e2.approves(r)) // no lock is left
 }
 
@@ -378,6 +388,20 @@ func TestWhatTheResultSaysOfAPutBack(t *testing.T) {
 				t.Error("the start's own result changed")
 			}
 		})
+	}
+}
+
+// A revert that is put on the plant once more puts nothing back again: its first result has the word.
+func TestWhatWasPutBackIsStillSaidAfterAnotherTry(t *testing.T) {
+	e, r := putSetup(t)
+	e.ok(e.approves(r, "t1"))
+	x := e.get(r)
+	old := []contract.UndoneLine{{Kind: contract.PutUndone, Names: []string{"SecretName"}}}
+	x.State, x.Apply = store.Applying, &contract.ApplyResult{Units: []contract.UnitApply{{Unit: "lift", PutBack: old}}}
+	res := contract.ApplyResult{Units: []contract.UnitApply{{Unit: "tank"}, {Unit: "lift", OK: true}}}
+	e.b.tellPutBack(x, &res)
+	if res.Units[0].PutBack != nil || !reflect.DeepEqual(res.Units[1].PutBack, old) {
+		t.Errorf("%+v", res.Units)
 	}
 }
 

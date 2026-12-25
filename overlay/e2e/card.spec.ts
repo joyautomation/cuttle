@@ -533,7 +533,7 @@ test('what approving would lose stands above Approve, and never holds it up', as
 	await expect(lift).toContainText('Approving this loses 3 saved values of lift-station.');
 	await expect(lift).toContainText('LevelSP: 71.5 now, would start at 62. Its type changes.');
 	await expect(lift).toContainText('OldName: 8.5 now. The change removes it, or no longer saves it.');
-	await expect(lift).toContainText('a revert does not bring them back by itself');
+	await expect(lift).toContainText('a revert does not bring them back');
 	await expect(lift.getByText('Substitutes, shelved')).toBeHidden();
 	await lift.getByText("What isn't checked").click();
 	await expect(lift.getByText('Substitutes, shelved')).toBeVisible();

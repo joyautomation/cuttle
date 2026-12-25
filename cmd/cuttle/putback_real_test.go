@@ -194,6 +194,7 @@ func putKinds(u contract.UnitApply) map[string]string {
 }
 
 func TestTickedValuesComeBackWithTheRevert(t *testing.T) {
+	t.Parallel()
 	l, change := putLift(t, agentLosesAll)
 	defer func() { l.down() }()
 	id := l.reverts(change)
@@ -263,6 +264,7 @@ func TestTickedValuesComeBackWithTheRevert(t *testing.T) {
 // A revert of programs alone restarts the unit too, so what was ticked goes in. Cuttle is killed
 // just after the approval, and its next start goes on with it.
 func TestTickedValuesWithAKillAndAProgramsOnlyRevert(t *testing.T) {
+	t.Parallel()
 	l, change := putLift(t, agentLosesInItsProgram)
 	defer func() { l.down() }()
 	id := l.reverts(change)
@@ -339,12 +341,16 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 	}
 }
 
-// A list that an older Cuttle made has the old value and a word on what it can't say, and no box.
-func TestAListOfAnOlderCuttleOnTheCard(t *testing.T) {
-	l := realLiftWith(t, agentRetypes)
-	defer func() { l.down() }()
+// realList has the change lose the setpoint, and then edits each value in its list.
+func realList(t *testing.T, edit func(list, value map[string]any)) (l *realLift, change string) {
+	l = realLiftWith(t, agentRetypes)
+	defer func() {
+		if t.Failed() {
+			l.down()
+		}
+	}()
 	l.saved("61.5")
-	change := l.approved()
+	change = l.approved()
 	l.until(change, store.Applied)
 	l.down()
 	lists, _ := filepath.Glob(filepath.Join(l.state, "retain", "lift.before", "*.lost"))
@@ -357,12 +363,9 @@ func TestAListOfAnOlderCuttleOnTheCard(t *testing.T) {
 		if err := json.Unmarshal(b, &m); err != nil {
 			t.Fatal(err)
 		}
-		delete(m, "from")
 		vs, _ := m["values"].([]any)
 		for _, v := range vs {
-			for _, k := range []string{"what", "place", "type"} {
-				delete(v.(map[string]any), k)
-			}
+			edit(m, v.(map[string]any))
 		}
 		b, _ = json.Marshal(m)
 		if err := os.WriteFile(p, b, 0o600); err != nil {
@@ -370,8 +373,32 @@ func TestAListOfAnOlderCuttleOnTheCard(t *testing.T) {
 		}
 	}
 	l.up()
+	return l, change
+}
+
+// A list that an older Cuttle made has the old value and a word on what it can't say, and no box.
+func TestAListOfAnOlderCuttleOnTheCard(t *testing.T) {
+	t.Parallel()
+	l, change := realList(t, func(list, v map[string]any) {
+		delete(list, "from")
+		for _, k := range []string{"what", "place", "type"} {
+			delete(v, k)
+		}
+	})
+	defer func() { l.down() }()
 	u := l.lost(l.reverts(change))
 	if len(u.Values) != 1 || u.Values[0].Was != "61.5" || u.Values[0].NowWhy != "old-list" || u.Values[0].Tick != "" {
+		t.Errorf("the card gets %+v", u)
+	}
+}
+
+// naut itself says, in the sandbox, that the revert doesn't take an old value: no box.
+func TestAnOldValueThatNautRefusesHasNoBox(t *testing.T) {
+	t.Parallel()
+	l, change := realList(t, func(_, v map[string]any) { v["was"] = "a text" })
+	defer func() { l.down() }()
+	u := l.lost(l.reverts(change))
+	if len(u.Values) != 1 || !u.Values[0].Unfit || u.Values[0].Tick != "" || u.PutWhy != "" {
 		t.Errorf("the card gets %+v", u)
 	}
 }
@@ -379,6 +406,7 @@ func TestAListOfAnOlderCuttleOnTheCard(t *testing.T) {
 // The change retypes lift's setpoint and adds a unit that faults. Cuttle is killed after lift's
 // list is written, while the new unit is still tried: the revert's card has the list all the same.
 func TestTheRevertsCardAfterAKillInTheChangesApply(t *testing.T) {
+	t.Parallel()
 	l := realLiftWith(t, "#!/bin/sh\n"+
 		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' units/lift/nautilus.yaml\n"+
 		"mkdir -p units/tank && sed 's/name: lift/name: tank/' units/lift/nautilus.yaml > units/tank/nautilus.yaml\n"+

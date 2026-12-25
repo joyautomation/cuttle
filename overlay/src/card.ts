@@ -404,7 +404,7 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string]): { 
 		lines,
 		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.'
 			: has('lost-no-store-unsure') ? undefined
-			: 'Write them down if they still matter: a revert does not bring them back by itself.',
+			: 'Write them down if they still matter: a revert does not bring them back.',
 		mild: false, left: true,
 	};
 }

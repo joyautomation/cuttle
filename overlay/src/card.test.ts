@@ -291,7 +291,7 @@ describe('savedText', () => {
 		expect(s.at).toMatch(/^Checked with what lift had saved, .+\.$/);
 		expect(s.lines.map((l) => l.text)).toEqual(['LevelSP: 71.5 now, would start at 62. Its type changes.',
 			'OldName: 8.5 now. The change removes it, or no longer saves it.', 'And 2 more. The change removes them, or no longer saves them.']);
-		expect(s.end).toBe('Write them down if they still matter: a revert does not bring them back by itself.');
+		expect(s.end).toBe('Write them down if they still matter: a revert does not bring them back.');
 		expect([s.mild, s.left]).toEqual([false, true]);
 		const hidden = savedText({ unit: 'lift', at, lines }, { values: [], why: 'sign-in' });
 		expect(hidden.lines[0].text).toBe('LevelSP. Its type changes.');
