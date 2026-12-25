@@ -248,7 +248,6 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 1
 	}
-	svc.NautMoved = watch.moved
 	var dev devRunner
 	if fake {
 		// Its token lives in memory only, apart from runners.json.

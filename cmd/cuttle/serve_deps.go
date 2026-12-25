@@ -203,6 +203,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 		Logf: func(f string, a ...any) { svc.Logf(f, a...) }}
 	svc.LostValues = lostValues(inst.Nauts)
 	svc.Diagrams, svc.Logic, svc.Running = dm, dm, inst.Nauts.Running
+	svc.NautMoved = inst.NautMoved // the offer stands on the one that the instance's status says
 	return svc, nil
 }
 

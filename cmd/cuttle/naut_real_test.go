@@ -5,12 +5,15 @@ package main
 // Needs CUTTLE_TEST_NAUT; CI builds naut at the pin.
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -117,7 +120,31 @@ func TestTheUnitsKeepToTheCheckedNaut(t *testing.T) {
 	says("")
 	pid := runs(one)
 
+	// An open page is told on the stream, without asking.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, e.origin+"/_cuttle/api/stream", nil)
+	req.Header.Set("Origin", e.origin)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	stream, err := (&http.Client{Jar: c.hc.Jar}).Do(req)
+	if err != nil || stream.StatusCode != http.StatusOK {
+		t.Fatalf("the stream: %v %+v", err, stream)
+	}
+	defer stream.Body.Close()
+
 	point(two)
+	lines := bufio.NewScanner(stream.Body)
+	lines.Buffer(nil, 1<<20)
+	for event := ""; ; {
+		if !lines.Scan() {
+			t.Fatalf("no instance event with naut_moved: %v", lines.Err())
+		}
+		if name, ok := strings.CutPrefix(lines.Text(), "event: "); ok {
+			event = name
+		} else if event == api.EventInstance && strings.Contains(lines.Text(), `"naut_moved":"repointed"`) {
+			break
+		}
+	}
 	says(api.NautRepointed)
 	restart(pid)
 	pid = runs(one)

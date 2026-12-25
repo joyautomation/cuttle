@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/gitws"
@@ -106,7 +107,7 @@ func TestNewService(t *testing.T) {
 		t.Skipf("newDeps: %v", err)
 	}
 	defer d.Store.Close()
-	inst := &instance.Instance{Twins: &twin.Manager{}}
+	inst := &instance.Instance{Twins: &twin.Manager{}, NautMoved: func() string { return api.NautChanged }}
 	tok := runnertoken.OpenRegistry(state)
 	times := builder.Times{TTL: 3 * time.Second}
 	// No agent runs in Cuttle: the gate and the context builder are
@@ -116,6 +117,9 @@ func TestNewService(t *testing.T) {
 	if err != nil || svc.Builder.Gate == nil || svc.Builder.ContextBuilder == nil || svc.Builder.NautVersion != "0.23.1" ||
 		svc.Builder.Tokens != tok || svc.Builder.Times != times || svc.Builder.Timeout != 7*time.Minute {
 		t.Fatalf("%+v %v", svc, err)
+	}
+	if svc.NautMoved == nil || svc.NautMoved() != api.NautChanged {
+		t.Error("the offer isn't told when naut has moved")
 	}
 	if g := svc.Builder.Gate.(*gate.Gate); g.Browser != browser || g.Runner != d.Runner {
 		t.Errorf("the gate's browser is %p and its runner %p, want %p and %p", g.Browser, g.Runner, browser, d.Runner)
