@@ -16,7 +16,7 @@ import (
 
 // The card has a line for a unit that could lose something, and none for one that couldn't.
 func TestSavedChecksSaysWhatItIsAbout(t *testing.T) {
-	pool, _ := serve.NewPool(18700, 18750)
+	pool, _ := serve.NewPool(19300, 19350)
 	sup := serve.NewSupervisor(pool)
 	ctx, cancel := context.WithCancel(context.Background())
 	naut := filepath.Join(t.TempDir(), "naut")
