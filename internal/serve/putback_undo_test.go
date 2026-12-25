@@ -490,3 +490,51 @@ func TestAPutBackOfAVariableLeavesTheNotesOnATag(t *testing.T) {
 		t.Errorf("%s %+v %v", out, notes, err)
 	}
 }
+
+// After a cut try the value was as before again, with other notes of naut's. The second try puts it in
+// anew, and what a late roll-back brings back is what that one replaced.
+func TestTheNewestNoteOfAPutBackCounts(t *testing.T) {
+	const since = `{"paramBases":{"SP":51},"tags":{"SP":86420}}`
+	s := lostBoth(t)
+	s.saves(hadSP)
+	s.h.SaveRetain()
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	s.diesAt("put in", func() { s.apply("c2", "c3", nil) })
+	s.leftover(since)
+	s.copiesAge(late)
+	s.fails()
+	s.wantsPut(since, contract.PutUndone+" SP")
+}
+
+// Cuttle died before it noted what the start did, and nobody ties the next one: the value is still
+// that version's.
+func TestAPutBackStaysAfterADeathBeforeDone(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	s.diesAt("put in", func() { s.apply("c4", "c3", nil) })
+	s.apply("c4", "", nil)
+	if got := s.has(); got != `{"tags":{"SP":71.5}}` {
+		t.Errorf("it started on %s", got)
+	}
+}
+
+// A start that follows the choice takes nothing out, also when it can't note that.
+func TestAFollowedPutBackThatCannotBeNoted(t *testing.T) {
+	s := diedInARevert(t, "c4", 0, "SP")
+	s.h.UsePutBack("u", "r-1", "c5", approvedAt)
+	testHookWrite = func(p string) error {
+		if strings.HasSuffix(p, ".back") {
+			return syscall.EIO
+		}
+		return nil
+	}
+	defer func() { testHookWrite = func(string) error { return nil } }()
+	s.apply("c5", "", nil)
+	s.wantsPut(putSP, contract.PutDone+" SP")
+}
