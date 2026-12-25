@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
-import { keptValues, notCopied, screenNotices } from './card';
+import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -328,6 +328,38 @@ describe('savedText', () => {
 	});
 });
 
+describe('what can be put back', () => {
+	const v = (name: string, o: object = {}) => ({ kind: 'lost-type', what: 'tag', name, was: '71.5', now: '62', ...o });
+	it('has a box for a tick, and says what stays without one', () => {
+		const t = revertedText('lift', { values: [v('A', { tick: 't' }), v('B', { unfit: true })] });
+		expect(t.head).toBe('The change that this reverts lost 2 saved values of lift. They stay as they are now unless you tick them.');
+		expect(t.lines[0]).toMatchObject({ tick: 't', put: 'Put 71.5 back', label: 'Put the old value of A back' });
+		expect(t.lines[1].tick).toBeUndefined();
+		expect(t.lines[1].text).toContain("This revert doesn't take the old value.");
+		expect(t.end).toBe('Write down what has no box before you approve if it still matters, and enter it again after the revert.');
+		const all = revertedText('lift', { values: [v('A', { tick: 't' })] });
+		expect([all.head, all.end]).toEqual(['The change that this reverts lost 1 saved value of lift. It stays as it is now unless you tick it.', undefined]);
+	});
+	it('says why no value has one', () => {
+		expect(revertedText('lift', { values: [v('A')], put_why: 'checking' }).lines.at(-1)!.text).toContain('still checking');
+		expect(revertedText('lift', { values: [v('A')], put_why: 'unchecked' }).lines.at(-1)!.text).toContain("couldn't check");
+	});
+	it('keeps a tick only while it is the same one', () => {
+		const [a, b, c] = ['A', 'B', 'C'].map((name) => backKey('lift', { what: 'tag', name }));
+		const now = { lift: { values: [v('A', { tick: '1' }), v('B', { tick: '9' })] } };
+		const t = keepTicks({ [a]: '1', [b]: '2', [c]: '3' }, now);
+		expect(t.back).toEqual({ [a]: '1' });
+		expect(Object.keys(t.gone)).toEqual([b, c]);
+		expect(untickedElsewhere(t.gone, now)).toEqual(["C of lift isn't listed here now, so it isn't ticked any more."]);
+	});
+	it('has a line for each thing that can become of one', () => {
+		const kinds = ['put-back', 'put-changed', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
+		const ls = putBackLines({ unit: 'lift', put_back: kinds.map((kind) => ({ kind, names: ['A', 'B'], more: 1 })) } as unknown as UnitApply);
+		expect(new Set(ls).size).toBe(kinds.length);
+		for (const l of ls) { expect(l).toMatch(/: A, B and 1 more\.$/); expect(l).not.toContain("can't say"); }
+	});
+});
+
 describe('revertedText', () => {
 	const at = '2026-12-20T14:02:00Z';
 	const values = [{ kind: 'lost-type', what: 'tag', name: 'LevelSP', was: '71.5', now: '62' }, { kind: 'lost-gone', what: 'tag', name: 'OldName', was: '8.5' }];
@@ -365,7 +397,7 @@ describe('revertedText', () => {
 	});
 	it('folds a long value', () => {
 		const was = '1'.repeat(300);
-		expect(revertedText('lift', { values: [{ kind: 'lost-gone', what: 'tag', name: 'A', was }] }).lines[0]).toEqual({ text: `A: nothing saved now, was ${'1'.repeat(200)}….`, whole: `was ${was}\nnothing saved now` });
+		expect(revertedText('lift', { values: [{ kind: 'lost-gone', what: 'tag', name: 'A', was }] }).lines[0]).toMatchObject({ text: `A: nothing saved now, was ${'1'.repeat(200)}….`, whole: `was ${was}\nnothing saved now` });
 	});
 });
 
@@ -378,7 +410,7 @@ describe('lostText', () => {
 		expect(t.head).toBe('2 saved values were not taken over by lift.');
 		expect(t.at).toMatch(/^They were saved before this version started, .+\.$/);
 		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP: was 71.5, started at 62. Its type changed.', 'OldName: was 8.5. This version no longer has it, or no longer saves it.']);
-		expect(t.end).toBe('Reverting the change does not bring them back. If they still matter, enter them again.');
+		expect(t.end).toBe('Reverting the change does not bring them back by itself: its card says which ones can be ticked to be put back. Or enter them again.');
 	});
 	it('gives the names alone while there are no values, and why', () => {
 		expect(lostText(both)!.lines.map((l) => l.text)).toEqual(['LevelSP. Its type changed.', 'OldName. This version no longer has it, or no longer saves it.']);

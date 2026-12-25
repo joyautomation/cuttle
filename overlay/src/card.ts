@@ -355,7 +355,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		lines,
 		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.'
 			: has('lost-no-store-unsure') ? undefined
-			: n || has('lost-some') || has('lost-all') ? 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
+			: n || has('lost-some') || has('lost-all') ? n ? 'Reverting the change does not bring them back by itself: its card says which ones can be ticked to be put back. Or enter them again.' : 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
 }
 
@@ -408,31 +408,74 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string]): { 
 		mild: false, left: true,
 	};
 }
-/** On a revert: what the change that it reverts lost of what a unit had saved. The revert doesn't bring it back. */
-export function revertedText(name: string, x: RevertedUnit): { head: string; at?: string; lines: { text: string; whole?: string; cut?: boolean }[]; end?: string } {
+/** One lost value, however its unit's list changes. */
+export const backKey = (unit: string, v: { what: string; name: string }): string => JSON.stringify([unit, v.what, v.name]);
+export interface Unticked { unit: string; name: string }
+/** What stays ticked once the server's list is reverted: a tick stands for the old and the present value as they were shown. */
+export function keepTicks(back: Record<string, string>, reverted: Record<string, RevertedUnit>): { back: Record<string, string>; gone: Record<string, Unticked> } {
+	const now = new Map(Object.entries(reverted).flatMap(([u, x]) => x.values.map((v) => [backKey(u, v), v.tick] as const)));
+	const kept: Record<string, string> = {}, gone: Record<string, Unticked> = {};
+	for (const [k, t] of Object.entries(back)) {
+		if (now.get(k) === t) kept[k] = t;
+		else { const [unit, , name] = JSON.parse(k) as string[]; gone[k] = { unit, name }; }
+	}
+	return { back: kept, gone };
+}
+/** Why a box that was ticked isn't any more. */
+export const untickedText = (l: { tick?: string }): string => l.tick ? 'This changed since you ticked it, so it isn\'t ticked any more. Look at it again.' : 'This can\'t be ticked now, so it isn\'t ticked any more.';
+/** Those that were unticked and that no list shows any more. */
+export const untickedElsewhere = (gone: Record<string, Unticked>, reverted: Record<string, RevertedUnit>): string[] => {
+	const shown = new Set(Object.entries(reverted).flatMap(([u, x]) => x.values.map((v) => backKey(u, v))));
+	return Object.entries(gone).filter(([k]) => !shown.has(k)).map(([, g]) => `${clean(g.name)} of ${clean(g.unit)} isn't listed here now, so it isn't ticked any more.`);
+};
+const PUT_BACK: Record<string, string> = {
+	'put-back': 'Put back, as ticked at the approval',
+	'put-changed': 'Not put back, because the value changed after the approval',
+	'put-no-copy': 'Not put back, because no copy of the saved values could be made first',
+	'put-failed': 'Not put back, because the saved values couldn\'t be written',
+	'put-no-start': 'Not put back, because the unit wasn\'t started with this revert',
+	'put-undone': 'Put back, and undone again when the unit went back to what it ran before',
+	'put-left': 'Put back for this revert, which failed. The unit goes on with what that left, and its version may not take over',
+	'put-refused': 'Put back, but this version didn\'t take it over',
+};
+/** What became of the old values that a revert's approval was to put back, a line for each kind. */
+export const putBackLines = (u: UnitApply): string[] => (u.put_back ?? []).map((l) =>
+	`${PUT_BACK[l.kind] ?? 'To be put back, and Cuttle can\'t say what became of it'}: ${(l.names ?? []).map(clean).join(', ')}${l.more ? ` and ${l.more} more` : ''}.`);
+
+export interface RevertedLine { text: string; whole?: string; cut?: boolean; key?: string; tick?: string; put?: string; label?: string }
+/** On a revert: what the change that it reverts lost of what a unit had saved. It only comes back if a person ticks it. */
+export function revertedText(name: string, x: RevertedUnit): { head: string; at?: string; lines: RevertedLine[]; end?: string } {
 	const unit = clean(name), of = unit ? `saved values of ${unit}` : 'saved values';
 	const change = 'the change that this reverts', n = x.values.length + (x.more ?? 0);
 	if (x.why === 'trouble') return { head: `Cuttle couldn't look up which ${of} ${change} lost.`, lines: [] };
 	if (x.why === 'unread') return { head: `Cuttle can't say which ${of} ${change} lost and are still missing: what is saved now can't be read.`, lines: [] };
 	if (x.why === 'gone') return { head: `The change that this reverts lost ${of}. Cuttle doesn't have them any more, and the revert doesn't bring them back.`, lines: [] };
 	if (!n) return { head: `The change that this reverts may have lost ${of}. Cuttle can't say which.`, lines: [] };
-	const lines: { text: string; whole?: string; cut?: boolean }[] = x.values.map((v) => {
+	const boxes = x.values.filter((v) => v.tick).length;
+	const lines: RevertedLine[] = x.values.map((v) => {
 		const was = v.was ? clean(v.was) : '', now = v.now ? clean(v.now) : '';
 		if (!was) return { text: `${clean(v.name)}.` };
 		const unsaid = v.now_why === 'old-list' ? 'Cuttle can\'t tell what is saved now, because an older Cuttle made this list.'
 			: v.now_why ? `What is saved now isn't shown while ${unit} doesn't answer.` : '';
-		return { text: unsaid ? `${clean(v.name)}: was ${clip(was, LONG)}. ${unsaid}` : `${clean(v.name)}: ${now ? `${clip(now, LONG)} saved now` : 'nothing saved now'}, was ${clip(was, LONG)}.`,
+		return { text: unsaid ? `${clean(v.name)}: was ${clip(was, LONG)}. ${unsaid}` : `${clean(v.name)}: ${now ? `${clip(now, LONG)} saved now` : 'nothing saved now'}, was ${clip(was, LONG)}.${v.unfit ? ' This revert doesn\'t take the old value.' : ''}`,
+			key: backKey(name, v), ...(v.tick ? { tick: v.tick, put: was.length > 40 ? 'Put the old value back' : `Put ${was} back`, label: `Put the old value of ${clean(v.name)} back` } : {}),
 			...(was.length > LONG || now.length > LONG ? { whole: `was ${was}${unsaid ? '' : `\n${now ? `now ${now}` : 'nothing saved now'}`}`, ...(v.cut ? { cut: true } : {}) } : {}) };
 	});
 	if (x.more) lines.push({ text: `And ${x.more} more, not shown here.` });
 	if (x.some) lines.push({ text: 'It may have lost others. Cuttle can\'t say which.' });
 	if (x.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (x.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
+	if (x.put_why === 'checking') lines.push({ text: 'Cuttle is still checking which old values this revert takes. Those can then be ticked here to be put back.' });
+	if (x.put_why === 'unchecked') lines.push({ text: 'Cuttle couldn\'t check which old values this revert takes, so none can be ticked here to be put back.' });
+	const rest = n - boxes;
 	return {
-		head: `The change that this reverts lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}, and the revert doesn't bring ${n === 1 ? 'it' : 'them'} back.`,
+		head: boxes ? `The change that this reverts lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}. ${n === 1 ? 'It stays as it is now unless you tick it.' : 'They stay as they are now unless you tick them.'}`
+			: `The change that this reverts lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}, and the revert doesn't bring ${n === 1 ? 'it' : 'them'} back.`,
 		at: x.at && !x.at.startsWith('0001') ? `The old ${n === 1 ? 'value is' : 'values are'} from ${when(x.at)}, before that change started.` : undefined,
 		lines,
-		end: x.why ? undefined : x.more || x.values.some((v) => v.cut)
+		end: x.why || !rest ? undefined
+			: boxes ? `${x.more || x.values.some((v) => v.cut) ? 'Not every old value can be ticked or shown in full. ' : ''}Write down what has no box before you approve if it still matters, and enter it again after the revert.`
+			: x.more || x.values.some((v) => v.cut)
 			? 'Write down what is shown here before you approve if it still matters, and enter it again after the revert. The rest isn\'t shown.'
 			: `Write ${n === 1 ? 'it' : 'them'} down before you approve if ${n === 1 ? 'it still matters' : 'they still matter'}, and enter ${n === 1 ? 'it' : 'them'} again after the revert.`,
 	};

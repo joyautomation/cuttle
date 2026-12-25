@@ -42,8 +42,7 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 	if b.Saved == nil || r.RevertOf == "" || lastCommit(r) == "" {
 		return nil
 	}
-	target, err := b.Store.Get(r.RevertOf)
-	if err != nil || target.Merge == "" {
+	if target, err := b.Store.Get(r.RevertOf); err != nil || target.Merge == "" {
 		return nil
 	}
 	changed, err := b.changedSince(ctx, r.Base, lastCommit(r))
@@ -53,21 +52,21 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 		}
 		return map[string]api.RevertedUnit{"": {Values: []api.RevertedValue{}, Why: api.RevertedTrouble}}
 	}
+	var checked savedCheck
+	holds := false
+	if head, err := b.WS.Head(ctx); err == nil {
+		checked, _, holds = b.savedOf(ctx, r, head)
+	}
 	out := map[string]api.RevertedUnit{}
 	for _, u := range Units(changed) {
 		if !contract.ValidUnit(u) || !restarts(u, changed) {
 			continue
 		}
-		own, well := ranWell(target, u)
-		if well && own == nil {
+		pick, own, ok := b.whichList(ctx, r, u)
+		if !ok {
 			continue // its own start lost nothing
 		}
-		l, found, err := b.Saved.LostAt(ctx, u, func(lists []contract.LostList) (int, error) {
-			if well {
-				return ownList(lists, *own)
-			}
-			return b.broughtBy(ctx, lists, target.Merge) // it failed, and came with another start
-		})
+		l, found, err := b.Saved.LostAt(ctx, u, pick)
 		switch {
 		case err != nil:
 			if ctx.Err() == nil {
@@ -82,11 +81,31 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 		if l.Values == nil {
 			l.Values = []api.RevertedValue{}
 		}
+		offerPutBack(&l, checked.units[u].fits, holds)
 		if len(l.Values) > 0 || l.Some || l.Why != "" {
 			out[u] = l
 		}
 	}
 	return out
+}
+
+// whichList picks the list of unit's start that has what the change that r reverts lost. own is
+// what the change's own result says of it. ok is false when that start lost nothing.
+func (b *Builder) whichList(ctx context.Context, r store.Request, unit string) (pick func([]contract.LostList) (int, error), own *contract.Lost, ok bool) {
+	target, err := b.Store.Get(r.RevertOf)
+	if err != nil || target.Merge == "" {
+		return nil, nil, false
+	}
+	own, well := ranWell(target, unit)
+	if well && own == nil {
+		return nil, nil, false
+	}
+	return func(lists []contract.LostList) (int, error) {
+		if well {
+			return ownList(lists, *own)
+		}
+		return b.broughtBy(ctx, lists, target.Merge) // it failed, and came with another start
+	}, own, true
 }
 
 // broughtBy is the list of the first start that brought the commit target, -1 for none. That

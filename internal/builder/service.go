@@ -905,7 +905,14 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			}
 		}
 	}
-	approve := store.Approval(c.User, s.Now().UTC(), b.Round, b.Commit, b.Tree, b.Override)
+	at := s.Now().UTC()
+	settle, err := s.Builder.choosePutBack(ctx, id, at, b)
+	if err != nil {
+		return api.Detail{}, err
+	}
+	approved := false
+	defer func() { settle(approved) }()
+	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)
 	var overrode *store.Overrode
 	d, err := s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
 		if err := notForPicker(c, r); err != nil {
@@ -917,6 +924,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		overrode = r.Decision.Overrode
 		return nil
 	})
+	approved = err == nil
 	if err == nil && overrode != nil {
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
 	}
@@ -1125,6 +1133,7 @@ func (s *Service) Lost(ctx context.Context, c api.Caller, id string) (api.LostRe
 		out.Reverted = s.Builder.revertedLost(ctx, r)
 		return out, nil
 	}
+	out.Chosen = s.Builder.chosen(r)
 	if r.Apply == nil || s.LostValues == nil {
 		return out, nil
 	}

@@ -140,8 +140,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-losing', review, { saved: [{ unit: 'lift-station', at, lines: lost.lines.slice(0, 2) }, { unit: 'overview', at }, { unit: 'pump-house', at, why: 'moved' }, { unit: 'spare', at, why: 'down' }, { unit: 'tank-farm', at, why: 'along' }] });
 	// A revert in review, and what the change it reverts had lost.
 	add('r-revlost', review, { title: 'Revert: Seal-in rung', revert_of: 'r-lost', saved: [{ unit: 'lift-station', at }] });
-	state.revertedAnswer = { units: {}, reverted: { 'lift-station': { at, some: true, values: [{ kind: 'lost-gone', what: 'tag', name: 'OldName', was: '8.5' }, { kind: 'lost-type', what: 'tag', name: 'LevelSP', was: '71.5', now: '62' },
-		{ kind: 'lost-type', what: 'tag', name: 'Recipe', was: JSON.stringify(Array.from({ length: 120 }, (_, i) => i / 4)), now: '[0,0]' }, { kind: 'lost-type', what: '', name: 'Mode', was: '3', now_why: 'old-list' }, { kind: 'lost-gone', what: 'tag', name: 'Table', was: '7'.repeat(4000) + '…', cut: true }] } } };
+	state.revertedAnswer = { units: {}, reverted: { 'lift-station': { at, some: true, values: [{ kind: 'lost-gone', what: 'tag', name: 'OldName', was: '8.5', unfit: true }, { kind: 'lost-type', what: 'tag', name: 'LevelSP', was: '71.5', now: '62', tick: 't-62' },
+		{ kind: 'lost-type', what: 'tag', name: 'Recipe', was: JSON.stringify(Array.from({ length: 120 }, (_, i) => i / 4)), now: '[0,0]', tick: 't-recipe' }, { kind: 'lost-type', what: '', name: 'Mode', was: '3', now_why: 'old-list' }, { kind: 'lost-gone', what: 'tag', name: 'Table', was: '7'.repeat(4000) + '…', cut: true }] } } };
 	add('r-unchecked', review, { saved: [{ unit: '', why: 'checking' }] });
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));
@@ -271,6 +271,17 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
 			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : state.lostAnswer)); return; }
 			if (m[2] === 'revert') { state.decisions.push({ id: m[1], action: 'revert', origin }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
+			if (m[1] === 'r-revlost' && m[2] === 'approve') { // it knows the ticks of now only
+				const chunks = []; for await (const c of req) chunks.push(c);
+				const body = JSON.parse(Buffer.concat(chunks).toString());
+				state.decisions.push({ id: m[1], action: m[2], origin, body: JSON.stringify(body) });
+				const vs = state.revertedAnswer.reverted['lift-station'].values, picked = vs.filter((v) => v.tick && body.put_back?.includes(v.tick));
+				if (picked.length !== (body.put_back?.length ?? 0)) { res.writeHead(409, { 'content-type': 'application/json' }).end('{"error":{"code":"wrong_state","message":"a value that you ticked to be put back, or what is saved instead, has changed since. Nothing was approved"}}'); return; }
+				Object.assign(details[m[1]], { state: 'approved', can: undefined });
+				state.revertedAnswer = { units: {}, chosen: picked.length ? { 'lift-station': picked.map((v) => v.name) } : undefined };
+				state.tell(m[1]);
+				res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(details[m[1]])); return;
+			}
 			if (m[1] === 'r-stale' && m[2] === 'approve') {
 				for await (const c of req) void c;
 				state.decisions.push({ id: m[1], action: m[2], origin, body: 'stale' });

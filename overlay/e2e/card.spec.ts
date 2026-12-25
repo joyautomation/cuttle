@@ -469,7 +469,9 @@ test('saved values that the new version did not take over: each with its old val
 test('a revert says which values the change had lost, old and present, above Approve', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
 	const note = page.getByLabel('Lost by the reverted change: lift-station');
-	await expect(note).toContainText("The change that this reverts lost 5 saved values of lift-station, and the revert doesn't bring them back.");
+	await expect(note).toContainText("The change that this reverts lost 5 saved values of lift-station. They stay as they are now unless you tick them.");
+	await expect(note).toContainText("OldName: nothing saved now, was 8.5. This revert doesn't take the old value.");
+	await expect(note.getByRole('checkbox')).toHaveCount(2);
 	await expect(note).toContainText('LevelSP: 62 saved now, was 71.5.');
 	await expect(note).toContainText('OldName: nothing saved now, was 8.5.');
 	await expect(note).toContainText("It may have lost others. Cuttle can't say which.");
@@ -490,6 +492,39 @@ test('a revert says which values the change had lost, old and present, above App
 	await page.reload();
 	await expect(page.getByLabel('Lost by the reverted change', { exact: true })).toContainText("Cuttle couldn't look up which saved values the change that this reverts lost.");
 	await expect(approve).toBeEnabled();
+});
+
+test('a ticked old value goes with the approval, and one that changed is unticked with a word on it', async ({ page }) => {
+	const before = structuredClone(fake.state.revertedAnswer), sent = () => fake.state.decisions.filter((x: { id: string; action: string }) => x.id === 'r-revlost' && x.action === 'approve').map((x: { body: string }) => JSON.parse(x.body).put_back);
+	const level = page.getByRole('checkbox', { name: 'Put the old value of LevelSP back' }), recipe = page.getByRole('checkbox', { name: 'Put the old value of Recipe back' });
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	await expect(level).not.toBeChecked();
+	for (const width of [390, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect((await page.locator('label.back').first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+	}
+	await page.getByText('Put 71.5 back').click();
+	await recipe.check();
+	// The ticks outlast a way back to the list, like anything typed.
+	await page.goto(fake.front + '/_cuttle/#/');
+	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	await expect(level).toBeChecked();
+	const v = fake.state.revertedAnswer.reverted['lift-station'].values.find((x: { name: string }) => x.name === 'LevelSP');
+	Object.assign(v, { now: '63', tick: 't-63' });
+	await approve.click();
+	await expect(page.getByText('Nothing was approved')).toBeVisible();
+	const note = page.getByLabel('Lost by the reverted change: lift-station');
+	await expect(note).toContainText('LevelSP: 63 saved now, was 71.5.');
+	await expect(note).toContainText("This changed since you ticked it, so it isn't ticked any more. Look at it again.");
+	await expect(level).not.toBeChecked();
+	await expect(recipe).toBeChecked();
+	await approve.click(); // never refused twice for the same reason
+	await expect(page.getByLabel('To be put back: lift-station')).toContainText('lift-station starts with an old value of what the reverted change lost: Recipe.');
+	expect(sent()).toEqual([['t-62', 't-recipe'], ['t-recipe']]);
+	Object.assign(fake.details['r-revlost'], { state: 'review' });
+	fake.state.revertedAnswer = before;
 });
 
 test('what approving would lose stands above Approve, and never holds it up', async ({ page }) => {

@@ -42,8 +42,9 @@ export interface Client {
 	create(f: { text: string; where: Where; files: File[]; crop?: Blob }): Promise<{ id: string }>;
 	answer(id: string, answers: { q: string; a: string }[]): Promise<Detail>;
 	comment(id: string, text: string): Promise<Detail>;
-	/** override: the hash in Detail.override, to approve a revert although its checks failed. */
-	approve(id: string, v: { round: number; commit: string; tree: string; override?: string }): Promise<Detail>;
+	/** override: the hash in Detail.override, to approve a revert although its checks failed. put_back: the ticks of the old
+	 * values in LostResponse.reverted that it starts with. */
+	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[] }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
 	revert(id: string): Promise<{ id: string }>;
 	/** Puts an approved revert on the plant before the git server has it: the offer that the card showed, unchanged. */

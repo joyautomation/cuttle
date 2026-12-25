@@ -74,6 +74,7 @@ func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (bu
 			s.Logf("cuttle serve: forgetting that every unit ran %s last: %v", s.Last, err)
 		}
 	}
+	s.Follow(p)
 	res, err := inst.Apply(ctx, p.Request())
 	if err != nil && ctx.Err() != nil {
 		err = contract.ErrCutOff
@@ -255,6 +256,9 @@ func (s savedChecks) Hidden(ctx context.Context, unit string) string {
 func revertedValue(v serve.WasLost) api.RevertedValue {
 	x := api.RevertedValue{Kind: v.Kind, What: v.What, Name: v.Name, Was: cardText(v.Was), Now: cardText(v.Now), NowWhy: v.NowWhy}
 	x.Cut = strings.HasSuffix(x.Was, "…") || strings.HasSuffix(x.Now, "…") // no JSON ends so
+	if !x.Cut {                                                            // nobody chooses by the beginning of a value
+		x.Tick, x.Fit = v.Tick, v.Fit
+	}
 	return x
 }
 
@@ -266,6 +270,43 @@ func (s savedChecks) LostAt(ctx context.Context, unit string, pick func([]contra
 	}
 	return out, found, err
 }
+
+func (s savedChecks) Fits(ctx context.Context, id, unit, dir string, pick func([]contract.LostList) (int, error)) map[string]bool {
+	vs, err := s.inst.Nauts.LostToPut(ctx, unit, pick)
+	if err != nil || len(vs) == 0 {
+		return nil
+	}
+	return s.inst.Twins.CheckPutBack(ctx, s.inst.Nauts, id, unit, dir, vs)
+}
+
+func (s savedChecks) KeepPutBack(ctx context.Context, unit, id string, approved time.Time, pick func([]contract.LostList) (int, error), ticks []string) error {
+	err := s.inst.Nauts.KeepPutBack(ctx, unit, id, approved, pick, ticks)
+	if errors.Is(err, serve.ErrPutChanged) {
+		return builder.ErrPutChanged
+	}
+	return err
+}
+
+func (s savedChecks) PutBacks() (out []builder.PutBack) {
+	for _, p := range s.inst.Nauts.PutBacks() {
+		out = append(out, builder.PutBack(p))
+	}
+	return out
+}
+
+func (s savedChecks) UsePutBack(unit, id, commit string, approved time.Time) {
+	s.inst.Nauts.UsePutBack(unit, id, commit, approved)
+}
+
+func (s savedChecks) PutBackDone(unit, id string, approved time.Time) (map[string][]string, bool) {
+	return s.inst.Nauts.PutBackDone(unit, id, approved)
+}
+
+func (s savedChecks) PutBackLines(by map[string][]string) []contract.UndoneLine {
+	return serve.PutBackLines(by)
+}
+
+func (s savedChecks) DropPutBack(unit, id string) error { return s.inst.Nauts.DropPutBack(unit, id) }
 
 func (s savedChecks) Wants(commit string) ([]string, error) {
 	sys, err := s.inst.Nauts.System(commit)

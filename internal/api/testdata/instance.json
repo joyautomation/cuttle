@@ -16,7 +16,8 @@
   "units": [
     {"unit": "lift-station", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "tree": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "healthy": true, "port": 18100, "url": "http://127.0.0.1:18100/", "not_copied": {"why": "failed", "unread": true},
      "last_apply": {"unit": "lift-station", "action": "restart", "ok": false, "error": "not stopped: no room on the disk for a copy of its saved values", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "rolled_back": true, "untouched": true, "at": "2026-12-09T18:12:00Z",
-       "lost": {"n": 3, "at": "2026-12-09T18:11:58Z", "lines": [{"kind": "lost-type", "names": ["LevelSP"], "more": 1}]}}},
+       "lost": {"n": 3, "at": "2026-12-09T18:11:58Z", "lines": [{"kind": "lost-type", "names": ["LevelSP"], "more": 1}]},
+       "put_back": [{"kind": "put-back", "names": ["PumpSP"], "more": 1}]}},
     {"unit": "overview", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "tree": "1f2e3d4c5b6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e", "healthy": false, "port": 18101, "url": "http://127.0.0.1:18101/", "not_copied": {"why": "too_big", "copy": "2026-12-09T18:11:58Z"}, "kept": [{"file": "exports/c2-1234/units/overview/retain.json", "size": 16900000, "at": "2026-12-09T18:11:59Z", "started": true, "copy": "2026-12-09T18:11:58Z"}, {"file": "exports/c2-5678/units/overview/retain.json", "size": 900, "at": "2026-12-09T18:13:00Z", "started": true, "unread": true, "replaceable": true}],
      "last_apply": {"unit": "overview", "action": "restart", "ok": false, "error": "health check: /api/meta did not answer in 30s", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "rolled_back": true, "at": "2026-12-09T18:12:04Z", "no_copy": true,
        "undone": {"back": false, "at": "2026-12-08T07:00:00Z", "lines": [{"kind": "typed", "names": ["LevelSP"], "more": 2}]}}}

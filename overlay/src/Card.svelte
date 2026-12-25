@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED } from './card';
+	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -82,15 +82,31 @@
 		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
 	}
 	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
-	let old = $state<LostResponse['units']>({}), reverted = $state<NonNullable<LostResponse['reverted']>>({}), oldOf = '';
-	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost) || !!d?.saved?.some((c) => c.lines?.length) || d?.state === 'review' && !!d.revert_of);
+	let old = $state<LostResponse['units']>({}), reverted = $state<NonNullable<LostResponse['reverted']>>({}), toPut = $state<Record<string, string[]>>({}), oldOf = '', lostSeq = 0;
+	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost) || !!d?.saved?.some((c) => c.lines?.length) || !!d?.revert_of && ['review', 'approved', 'applying'].includes(d.state));
 	$effect(() => {
 		void tick;
-		const mine = id;
-		if (oldOf !== mine) { oldOf = mine; old = {}; reverted = {}; } // the same request keeps them until the answer
-		if (anyLost) client.lost(mine).then((r) => { if (mine === id) { old = r.units; reverted = r.reverted ?? {}; } },
-			() => { if (mine === id) { old = {}; reverted = d?.revert_of ? { '': { values: [], why: 'trouble' } } : {}; } }); // the names say enough, but a revert's list has none elsewhere
+		void d?.state; // an approval changes what is asked for
+		if (oldOf !== id) { oldOf = id; old = {}; reverted = {}; toPut = {}; } // the same request keeps them until the answer
+		if (anyLost) void loadLost();
 	});
+	async function loadLost() {
+		const mine = id, n = ++lostSeq, kept = draft;
+		let r: LostResponse;
+		try { r = await client.lost(mine); }
+		catch { r = { units: {}, reverted: untrack(() => d?.revert_of && d.state === 'review') ? { '': { values: [], why: 'trouble' } } : {} }; } // the names say enough, but a revert's list has none elsewhere
+		if (mine !== id || n !== lostSeq) return; // never let an older answer show
+		old = r.units; reverted = r.reverted ?? {}; toPut = r.chosen ?? {};
+		// A tick is for the values that were shown: others are never put back unseen.
+		if (untrack(() => d?.state) !== 'review') return;
+		const t = keepTicks(kept.back, reverted);
+		kept.back = t.back;
+		kept.unticked = { ...kept.unticked, ...t.gone };
+	}
+	function tickBack(key: string, value: string, on: boolean) {
+		delete draft.unticked[key];
+		if (on) draft.back[key] = value; else delete draft.back[key];
+	}
 	$effect(() => { void id; void tick; void draft.lost; load(); loadEvents(); });
 
 	// What a request waits for, and what the remote says, change without a new state or
@@ -129,7 +145,7 @@
 			if (e instanceof NoAnswer) unanswered(kept);
 			else if (e instanceof ApiError && (e.body.code === 'stale_round' || e.body.code === 'wrong_state')) {
 				msg = e.body.code === 'stale_round' ? 'A newer round arrived. Review it before approving.' : clean(e.message);
-				await load();
+				await Promise.all([load(), anyLost && loadLost()]); // what refused it shows before the buttons are back
 			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
 		} finally { busy = false; }
 	}
@@ -201,9 +217,14 @@
 		const sum = (e.target as Element).closest?.('summary');
 		if (sum?.parentElement instanceof HTMLDetailsElement) sum.parentElement.classList.add('tapped');
 	}
-	const approve = () => d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '' }));
+	const approveWith = (override?: string) => {
+		const kept = draft, back = Object.values(kept.back);
+		return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', ...(override ? { override } : {}), ...(d!.revert_of && back.length ? { put_back: back } : {}) })
+			.then((r) => ((kept.back = {}), (kept.unticked = {}), r)));
+	};
+	const approve = () => approveWith();
 	// Sent: if it comes back to review with the same result, the second step is asked again.
-	const approveAnyway = (hash: string) => { sure = ''; return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', override: hash })); };
+	const approveAnyway = (hash: string) => { sure = ''; return approveWith(hash); };
 </script>
 
 {#snippet code(f: FileDiff, label: string)}
@@ -357,6 +378,11 @@
 		</section>
 	{/if}
 
+	{#if d.state === 'approved' || d.state === 'applying'}
+		{#each Object.keys(toPut).sort() as u}
+			<p class="notice" role="note" aria-label="To be put back: {clean(u)}">{clean(u)} starts with {toPut[u].length === 1 ? 'an old value' : `${toPut[u].length} old values`} of what the reverted change lost: {toPut[u].map(clean).join(', ')}.</p>
+		{/each}
+	{/if}
 	{#if d.merge || d.apply}
 		<section aria-label="Result">
 			<h3>Result</h3>
@@ -384,6 +410,7 @@
 						</div>
 					{/if}
 					{#if u.no_copy}<p class="notice">{NO_COPY}</p>{/if}
+					{#if u.put_back?.length}<ul class="notice" aria-label="Old values of {clean(u.unit)}">{#each putBackLines(u) as l}<li>{l}</li>{/each}</ul>{/if}
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
 				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
@@ -448,10 +475,11 @@
 				{@const s = revertedText(u, reverted[u])}
 				<div class="flag amber saved" role="note" aria-label="Lost by the reverted change{u ? `: ${clean(u)}` : ''}">
 					<p><b>{s.head}</b>{#if s.at}{' '}{s.at}{/if}</p>
-					{#if s.lines.length}<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
+					{#if s.lines.length}<ul>{#each s.lines as l}{@const k = l.key ?? ''}<li>{l.text}{#if l.tick}{@const t = l.tick}<label class="back"><input type="checkbox" aria-label={l.label} checked={draft.back[k] === t} disabled={wait || settling} onchange={(e) => tickBack(k, t, e.currentTarget.checked)} />{l.put}</label>{/if}{#if draft.unticked[k]}<p class="why" role="status">{untickedText(l)}</p>{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
 					{#if s.end}<p>{s.end}</p>{/if}
 				</div>
 			{/each}
+			{#each untickedElsewhere(draft.unticked, reverted) as l}<p class="why" role="status">{l}</p>{/each}
 			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
 			{#if override}
 				<div class="flag red" role="group" aria-label="Failed checks">
@@ -514,6 +542,7 @@
 	.req b { flex-basis: 100%; }
 	.req span { display: inline-flex; gap: 4px; align-items: center; }
 	.diag { flex-basis: 100%; margin: 0; font-size: 13px; } .ok { color: #7ee787; } .bad { color: #ff8a80; }
+	.back { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; } .back input { width: 22px; height: 22px; flex: none; margin: 0; }
 	.actions { display: grid; gap: 12px; margin-top: 24px; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 10px; font: inherit; }
 	section[aria-label="Questions"] label { display: grid; gap: 8px; margin: 16px 0; }

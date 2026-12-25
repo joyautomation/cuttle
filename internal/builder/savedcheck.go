@@ -48,6 +48,7 @@ type SavedChecker interface {
 	// LostAt is what unit lost at the start whose list pick chooses of those that are kept, oldest
 	// first, and hasn't got back. found is false when pick chooses none (-1).
 	LostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) (l api.RevertedUnit, found bool, err error)
+	PutBacker
 }
 
 // savedSettles is how long after a unit's start the copy of its saved file can still be the one
@@ -72,6 +73,7 @@ type savedUnit struct {
 	say    bool
 	check  contract.SavedCheck
 	values []api.LostValue
+	fits   map[string]bool // of a revert: whether it takes the old values, by their Fit; nil: unknown
 }
 
 // restarts says whether paths, brought to unit, give it another version: the reconciler's own
@@ -403,6 +405,11 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 			got, values, ok := b.Saved.Check(ctx, r.ID, u, dir)
 			got.Unit, got.At = u, x.check.At
 			x.say, x.check, x.values = ok, got, values
+			if r.RevertOf != "" && got.Why == "" && ctx.Err() == nil {
+				if pick, _, ok := b.whichList(ctx, r, u); ok {
+					x.fits = b.Saved.Fits(ctx, r.ID, u, dir, pick)
+				}
+			}
 		})
 	}
 	wg.Wait()

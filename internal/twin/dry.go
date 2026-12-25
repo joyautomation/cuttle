@@ -61,14 +61,32 @@ func (l *dryLog) all() []byte {
 // no port and no socket. What it prints, and any error's text, can hold the plant's values: they
 // go nowhere, the log gets Cuttle's own words only.
 func (m *Manager) CheckSaved(ctx context.Context, h *serve.NautHost, id, unit, exportDir string) serve.DryAnswer {
-	a, step := m.checkSaved(ctx, h, id, unit, exportDir)
+	return m.loadSaved(ctx, h, id, unit, exportDir, nil)
+}
+
+// CheckPutBack is CheckSaved with vs, old values of the unit, in the copy: which of them the change
+// in exportDir takes, by their Fit. nil: that couldn't be found out.
+func (m *Manager) CheckPutBack(ctx context.Context, h *serve.NautHost, id, unit, exportDir string, vs []serve.PutValue) map[string]bool {
+	var fits func(serve.DryAnswer) map[string]bool
+	a := m.loadSaved(ctx, h, id, unit, exportDir, func(saved []byte) (b []byte, err error) {
+		b, fits, err = serve.DryPutBack(saved, vs)
+		return b, err
+	})
+	if fits == nil {
+		return nil
+	}
+	return fits(a)
+}
+
+func (m *Manager) loadSaved(ctx context.Context, h *serve.NautHost, id, unit, exportDir string, with func([]byte) ([]byte, error)) serve.DryAnswer {
+	a, step := m.checkSaved(ctx, h, id, unit, exportDir, with)
 	if a.Why != "" && ctx.Err() == nil {
 		log.Printf("cuttle: %s: what it does to the saved values of a unit couldn't be checked: %s%s", id, a.Why, step)
 	}
 	return *a
 }
 
-func (m *Manager) checkSaved(ctx context.Context, h *serve.NautHost, id, unit, exportDir string) (*serve.DryAnswer, string) {
+func (m *Manager) checkSaved(ctx context.Context, h *serve.NautHost, id, unit, exportDir string, with func([]byte) ([]byte, error)) (*serve.DryAnswer, string) {
 	trouble := func(step string) (*serve.DryAnswer, string) {
 		return &serve.DryAnswer{Why: contract.SavedTrouble}, ", " + step
 	}
@@ -78,6 +96,12 @@ func (m *Manager) checkSaved(ctx context.Context, h *serve.NautHost, id, unit, e
 	saved, known := h.DryBefore(unit, filepath.Join(exportDir, "units", unit))
 	if known != nil {
 		return known, ""
+	}
+	if with != nil {
+		var err error
+		if saved, err = with(saved); err != nil {
+			return trouble("putting old values in")
+		}
 	}
 	run := &unitRun{dir: filepath.Join(m.StateDir, SavedDir, id, unit)}
 	if wipe(run.dir) != nil {

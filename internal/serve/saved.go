@@ -373,8 +373,8 @@ func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.K
 // neverRan takes the mark back that keepBefore made for a version whose start then failed: the
 // file is still that of the version before. It returns what is left of k.
 func (h *NautHost) neverRan(unit, commit string, k reconcile.Kept) reconcile.Kept {
-	if k.Copy == "" && !k.None {
-		return k
+	if k.Copy == "" && !k.None || h.hasPutIn(unit, commit) {
+		return k // with values put back it isn't that any more: the roll-back takes the copy
 	}
 	l := h.savedLock(unit)
 	l.Lock()

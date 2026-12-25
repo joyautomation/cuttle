@@ -35,6 +35,7 @@ type fakeSaved struct {
 	empty   map[string]bool     // units that have nothing saved
 	lists   []contract.LostList // the lists that are kept
 	lostErr error
+	fakePutBack
 }
 
 func (f *fakeSaved) LostAt(_ context.Context, unit string, pick func([]contract.LostList) (int, error)) (api.RevertedUnit, bool, error) {
@@ -42,7 +43,7 @@ func (f *fakeSaved) LostAt(_ context.Context, unit string, pick func([]contract.
 	if err != nil || i < 0 {
 		return api.RevertedUnit{}, false, errors.Join(err, f.lostErr)
 	}
-	return api.RevertedUnit{Values: []api.RevertedValue{{Kind: contract.LostType, What: "tag", Name: "SecretName", Was: fmt.Sprintf("71.%d", i)}}}, true, f.lostErr
+	return api.RevertedUnit{Values: []api.RevertedValue{{Kind: contract.LostType, What: "tag", Name: "SecretName", Was: fmt.Sprintf("71.%d", i), Tick: f.tick, Fit: "fit"}}}, true, f.lostErr
 }
 
 func (f *fakeSaved) Wants(commit string) ([]string, error) { return f.wants(commit) }

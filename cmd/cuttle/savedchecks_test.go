@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/instance"
 	"github.com/joyautomation/cuttle/internal/reconcile"
@@ -46,7 +50,38 @@ func TestSavedChecksSaysWhatItIsAbout(t *testing.T) {
 	if why, ok := s.Has("lift"); !ok || why != "" {
 		t.Errorf("something saved: %q %v", why, ok)
 	}
+	none := func([]contract.LostList) (int, error) { return -1, nil }
+	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), none, []string{"x"}); err != builder.ErrPutChanged {
+		t.Errorf("a tick that isn't offered: %v", err)
+	}
+	fails := func([]contract.LostList) (int, error) { return 0, errors.New("git") }
+	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), fails, []string{"x"}); err == nil || err == builder.ErrPutChanged {
+		t.Errorf("git's trouble: %v", err)
+	}
+	if fits := s.Fits(ctx, "r-1", "lift", change, fails); fits != nil {
+		t.Errorf("git's trouble, and it knows what fits: %v", fits)
+	}
 	if c, _, ok := s.Check(ctx, "r-1", "lift", change); !ok || c.Unit != "lift" || c.Why != contract.SavedNotLoaded {
 		t.Errorf("something saved: %+v %v", c, ok)
+	}
+}
+
+// Nobody chooses by the beginning of a value.
+func TestSavedChecksGivesACutValueNoTick(t *testing.T) {
+	long := []byte(`"` + strings.Repeat("x", 4000) + `"`)
+	for name, c := range map[string]struct {
+		was, now []byte
+		tick     bool
+	}{
+		"both short":      {[]byte("71.5"), []byte("62"), true},
+		"nothing now":     {[]byte("71.5"), nil, true},
+		"the old one cut": {long, []byte("62"), false},
+		"the new one cut": {[]byte("71.5"), long, false},
+	} {
+		v := serve.WasLost{Now: c.now, Tick: "t", Fit: "f"}
+		v.Was = c.was
+		if x := revertedValue(v); (x.Tick == "t") != c.tick || (x.Fit == "f") != c.tick || x.Cut == c.tick {
+			t.Errorf("%s: tick %q, fit %q, cut %v", name, x.Tick, x.Fit, x.Cut)
+		}
 	}
 }

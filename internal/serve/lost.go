@@ -56,6 +56,10 @@ type LostValue struct {
 	// Started is what the version started with instead, as naut said it at the load; absent
 	// when naut didn't, or cut it.
 	Started json.RawMessage `json:"started,omitempty"`
+	// Place is where the value is in a saved file: tags, name; locals, task, name; members,
+	// instance, name. Absent for a part of a struct. Type is a member's, as the file has it.
+	Place []string `json:"place,omitempty"`
+	Type  string   `json:"type,omitempty"`
 }
 
 // lostFile is <n>.lost beside the copies; n is that of the copy.
@@ -173,6 +177,8 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if err != nil {
 		return notCompared, nil
 	}
+	// The list is of what the version started with, so with what was put back.
+	copied = h.withPutBack(unit, commit, copied)
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
 	if !unparsed && len(flat(before)) == 0 && len(before.Subst.Entries) == 0 {
@@ -558,6 +564,7 @@ func attrs(s string, keys ...string) (map[string]string, bool) {
 // known is false when that state isn't to be had: then the log is all there is.
 func lost(before savedState, after *savedState, said loadSaid, lastErr string, known bool, now time.Time) (*contract.Lost, []LostValue) {
 	had := flat(before)
+	places := savedPlaces(before)
 	var has map[string]json.RawMessage
 	if after != nil {
 		has = saved(*after)
@@ -606,6 +613,10 @@ func lost(before savedState, after *savedState, said loadSaid, lastErr string, k
 				vs = append(vs, LostValue{Kind: contract.LostSubstitute, Name: s.Name})
 			}
 		}
+	}
+	for i, v := range vs {
+		p := places[v.What+" "+v.Name]
+		vs[i].Place, vs[i].Type = p.path, p.typ
 	}
 	slices.SortFunc(vs, func(a, b LostValue) int {
 		if c := strings.Compare(a.Kind, b.Kind); c != 0 {
@@ -662,30 +673,55 @@ func flat(s savedState) map[string]json.RawMessage {
 // saved is everything that s saves, by what it is and its name, as naut's log says them.
 func saved(s savedState) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
-	put := func(k string, v json.RawMessage) { out[k] = v }
+	for k, p := range savedPlaces(s) {
+		out[k] = p.value
+	}
+	return out
+}
+
+// savedPlace is one saved value and where the file has it.
+type savedPlace struct {
+	path  []string // as LostValue.Place
+	typ   string   // a member's
+	value json.RawMessage
+}
+
+func savedPlaces(s savedState) map[string]savedPlace {
+	out := map[string]savedPlace{}
 	for n, v := range s.Tags {
-		put("tag "+n, v)
+		out["tag "+n] = savedPlace{path: []string{"tags", n}, value: v}
 	}
 	for task, m := range s.Locals {
 		for n, v := range m {
-			put("variable "+task+"."+n, v)
+			out["variable "+task+"."+n] = savedPlace{path: []string{"locals", task, n}, value: v}
 		}
 	}
 	for inst, m := range s.Members {
-		for p, v := range m {
-			if !strings.HasPrefix(p, "[") {
-				p = "." + p
-			}
-			var e struct {
-				Value json.RawMessage `json:"value"`
-			}
-			if json.Unmarshal(v, &e) == nil && e.Value != nil {
-				v = e.Value
-			}
-			put("member "+inst+p, v)
+		for n, v := range m {
+			typ, value := savedMember(v)
+			out["member "+memberName(inst, n)] = savedPlace{path: []string{"members", inst, n}, typ: typ, value: value}
 		}
 	}
 	return out
+}
+
+func memberName(inst, n string) string {
+	if strings.HasPrefix(n, "[") {
+		return inst + n
+	}
+	return inst + "." + n
+}
+
+// savedMember takes a member's entry apart: {"type": ..., "value": ...}.
+func savedMember(v json.RawMessage) (typ string, value json.RawMessage) {
+	var e struct {
+		Type  string          `json:"type"`
+		Value json.RawMessage `json:"value"`
+	}
+	if json.Unmarshal(v, &e) == nil && e.Value != nil {
+		return e.Type, e.Value
+	}
+	return "", v
 }
 
 // find is all[key], or the part of a saved struct that key names below one.

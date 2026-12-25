@@ -52,7 +52,22 @@ type UnitApply struct {
 	Undone *Undone `json:"undone,omitempty"`
 	// Lost is what the version that runs now didn't take over of what the unit had saved.
 	Lost *Lost `json:"lost,omitempty"`
+	// PutBack is what became of the old values that a person had chosen to be put back when they
+	// approved a revert. Every one of them is in it, by name.
+	PutBack []UndoneLine `json:"put_back,omitempty"`
 }
+
+// Kinds of UndoneLine in UnitApply.PutBack.
+const (
+	PutDone    = "put-back"
+	PutChanged = "put-changed"  // left: the unit had another value by then than the one that the person saw
+	PutNoCopy  = "put-no-copy"  // left: no copy of what the unit had could be made before
+	PutFailed  = "put-failed"   // left: the saved file couldn't be written, or there was none
+	PutNoStart = "put-no-start" // left: the revert didn't start the unit
+	PutUndone  = "put-undone"   // the revert failed, and the unit has again what it had before
+	PutRefused = "put-refused"  // put in, and the version didn't take it over
+	PutLeft    = "put-left"     // the revert failed, and the unit goes on with what it left, these values among it
+)
 
 // Lost is what a version that started didn't take over of the unit's saved values. Like Undone
 // it names things and never gives a value.

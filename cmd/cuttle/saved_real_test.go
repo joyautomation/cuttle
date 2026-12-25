@@ -48,11 +48,15 @@ func newRealLift(t *testing.T) *realLift { return realLiftWith(t, agentBreaks) }
 func realLiftWith(t *testing.T, agent string) *realLift { return realLiftOn(t, agent, savedManifest) }
 
 func realLiftOn(t *testing.T, agent, manifest string) *realLift {
+	return realLiftWithProgram(t, agent, manifest, "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n")
+}
+
+func realLiftWithProgram(t *testing.T, agent, manifest, program string) *realLift {
 	naut := realNaut(t)
 	const system = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"
 	e := newE2ESystem(t, system)
 	seedRepo(t, e.repo, map[string]string{"system.yaml": system, "AGENTS.md": "# agents\n",
-		"units/lift/nautilus.yaml": manifest, "units/lift/main.st": "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n"})
+		"units/lift/nautilus.yaml": manifest, "units/lift/main.st": program})
 	e.naut = naut
 	noneLeft(t, e.state)
 	l := &realLift{e2e: e, t: t, agent: agent}
@@ -112,6 +116,11 @@ func (l *realLift) approved() (id string) {
 	l.t.Helper()
 	l.c, id = l.fileRequestText("make the lift faster")
 	d := l.until(id, store.Review)
+	for _, g := range d.Rounds[len(d.Rounds)-1].Gate {
+		if !g.OK {
+			l.t.Errorf("the checks fail: %+v", g)
+		}
+	}
 	if st, b := l.c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
 		strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
 		l.t.Fatalf("approve: %d %s", st, b)
