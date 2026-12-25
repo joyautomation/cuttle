@@ -274,11 +274,22 @@ func (h *NautHost) hasPutIn(unit, commit string) bool {
 
 // putIn is b, what unit has saved, with the chosen values in it, for the start on commit. The
 // file is written first: whoever reads it next finds them there. own: commit wrote that file, so
-// what an earlier start on it did still holds. Nothing here stops the start. The caller holds the
+// what an earlier start on it did still holds, as it does if the version wrote it that they went
+// in for. Nothing here stops the start. The caller holds the
 // unit's savedLock and has made the copy from before the start.
 func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 	u, f, ok := h.putFor(unit, commit)
-	if !ok || own && len(f.Done) > 0 && !f.Undone {
+	if !ok {
+		return b
+	}
+	cs := h.copies(unit)
+	if from := len(cs) > 0 && cs[len(cs)-1].to == label(commit) && cs[len(cs)-1].from == label(f.In); len(f.Done) > 0 && !f.Undone && (own || from) {
+		if f.In != commit && len(f.Notes) > 0 { // they are this commit's now
+			f.In = commit
+			if err := h.writePut(unit, u.request, f); err != nil {
+				log.Printf("cuttle: %s: noting which version has the values that were put back: %v", unit, h.plain(err))
+			}
+		}
 		return b
 	}
 	all := func(kind string) []putLine {
@@ -290,7 +301,7 @@ func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 	}
 	in := false
 	again := own && f.Undone // the version before didn't start either, so there is no new copy; the notes can undo it
-	switch cs := h.copies(unit); {
+	switch {
 	case len(b) == 0:
 		f.Done = all(contract.PutFailed)
 	case !again && (len(cs) == 0 || cs[len(cs)-1].kind != kindStart || cs[len(cs)-1].size == 0 || cs[len(cs)-1].to != label(commit)):

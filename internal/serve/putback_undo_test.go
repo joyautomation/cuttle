@@ -557,3 +557,38 @@ func TestAPutBackThatWasWellOnceStaysAfterALateFailure(t *testing.T) {
 		t.Errorf("%+v", ua.Undone)
 	}
 }
+
+// The revert ran well, and Cuttle died before it had the result. The next start is on a later commit
+// that holds the revert: what a person entered meanwhile stays, also the very value from before.
+func TestAPutBackIsNotDoneAgainOnALaterCommit(t *testing.T) {
+	s := diedInARevert(t, "c4", 0, "SP")
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	if ua := s.reverts("c4", "", nil); !ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	s.saves(hadSP)
+	s.h.SaveRetain()
+	s.again()
+	s.h.UsePutBack("u", "r-1", "c5", approvedAt)
+	s.apply("c5", "", nil)
+	s.wantsPut(hadSP, contract.PutDone+" SP")
+}
+
+// A second try, after a roll-back, finds nothing saved. What the first one did says nothing of it.
+func TestASecondTryOfAPutBackWithNothingSaved(t *testing.T) {
+	s := diedInARevert(t, "c2", 0, "SP")
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	if ua := s.apply("c2", "", map[string]string{"u": "c3"}); !ua.RolledBack || s.became() != contract.PutDone+" SP" {
+		t.Fatalf("%+v %s", ua, s.became())
+	}
+	s.h.Stop("u")
+	if err := os.Remove(s.h.retainPath("u")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c2", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.became(); got != contract.PutFailed+" SP" {
+		t.Errorf("became %s", got)
+	}
+}

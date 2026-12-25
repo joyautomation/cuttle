@@ -308,10 +308,11 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   list. It says so when Cuttle can't tell what is saved now, or whether anything was lost. Tick an old value there and
   the unit starts the revert with it; what you don't tick stays as it is now. If what is saved changes before you
   approve, the approval is refused once and that value is unticked. If it changes after, it stays, and the result says
-  so. A revert that fails puts the unit back with what it had. There is one exception: Cuttle dies while a revert with
-  ticked values is being applied, and is back only after more than 10 minutes. If the revert then fails, the unit goes on
-  with the old value in place of the present one, or with the initial value where the old one doesn't fit. Without the tick
-  the present value would have stayed. The result says so. Some values have no box: one that the revert doesn't take,
+  so. A revert that fails puts the unit back with what it had. If Cuttle dies while a revert with ticked values is being
+  applied, and is back only after more than 10 minutes, the unit goes on with what the failed revert left, as after any
+  change, but Cuttle takes out the old values that it put in. One that changed since stays. So do all of them if the revert
+  had run well before Cuttle died: the unit then goes on with the old value, or with the initial value where the old one
+  doesn't fit. The result says so. Some values have no box: one that the revert doesn't take,
   one too long to show in full, a member from a list that an older Cuttle made, and all of them when the unit doesn't run
   or the sandbox couldn't check. Enter those again.
   The card also says it before you approve: Cuttle loads the change once in a sandbox, with a copy of what the unit has
