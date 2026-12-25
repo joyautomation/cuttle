@@ -672,3 +672,21 @@ func TestAPutBackOnALaterCommitWithoutACopy(t *testing.T) {
 	s.apply("c5", "", nil)
 	s.wantsPut(hadSP, contract.PutNoCopy+" SP")
 }
+
+// Cuttle dies between the undo's two writes, so the next try's copy from before has the value that Cuttle
+// put in. The roll-back's list doesn't say of it that a person wrote another one since.
+func TestTheListAfterADeathInTheUndo(t *testing.T) {
+	s := diedInARevert(t, "c2", late, "SP")
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	back := false
+	s.diesAtBack("undo noted", &back)
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	ua := s.apply("c2", "", map[string]string{"u": "c3"})
+	if ua.OK || !ua.RolledBack || ua.Undone != nil && !ua.Undone.Back { // nil: nothing to list
+		t.Fatalf("%+v %+v", ua, ua.Undone)
+	}
+	s.wantsPut(hadSP, contract.PutUndone+" SP")
+	if b, _ := json.Marshal(ua.Undone); strings.Contains(string(b), "SP") {
+		t.Errorf("the roll-back's list has it: %s", b)
+	}
+}
