@@ -70,8 +70,10 @@ const (
 	LostSubstitute  = "lost-substitute"   // ended: the input shows its live value again
 	LostSome        = "lost-some"         // more, and nobody can say which
 	LostNotCompared = "lost-not-compared" // whether names are gone isn't known
-	LostNoStore     = "lost-no-store"     // the version saves nothing: what was saved stays kept, and a revert has it again
-	LostAll         = "lost-all"          // the saved file couldn't be read: nothing was taken over
+	LostNoStore     = "lost-no-store"     // the version saves nothing, the one before did: what was saved stays kept, and a revert has it again until another version saves
+	// The same, but whether the version before saved can't be read: nothing is said of a revert.
+	LostNoStoreUnsure = "lost-no-store-unsure"
+	LostAll           = "lost-all" // the saved file couldn't be read: nothing was taken over
 )
 
 // Undone is where a unit's saved state differs between the copy from before a version that

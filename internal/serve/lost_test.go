@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -286,22 +287,100 @@ func TestNoLogIsSaid(t *testing.T) {
 	}
 }
 
-// A version without retain: never saves: nobody waits for it, and every value is named.
-func TestAVersionThatSavesNothing(t *testing.T) {
-	s := newSavedHost(t)
-	s.runsA()
+// bare lets the named commits have no retain: section, and gone be missing from the repo.
+func (s *savedHost) bare(gone string, commits ...string) {
 	export := s.h.Export
 	s.h.Export = func(ctx context.Context, commit, dir string) error {
+		if commit == gone {
+			return errors.New("no such commit")
+		}
 		err := export(ctx, commit, dir)
-		if err == nil && commit == "c3" {
+		if err == nil && slices.Contains(commits, commit) {
 			err = os.WriteFile(filepath.Join(dir, "units", "u", "nautilus.yaml"), []byte("name: u\n"), 0o600)
 		}
 		return err
 	}
+}
+
+// A version without retain: never saves: nobody waits for it, and every value is named. The
+// next one without it lost nothing: the values were gone before, and its revert has none.
+func TestAVersionThatSavesNothing(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.bare("", "c3", "c4")
 	ua := s.apply("c3", "c1", nil)
 	want := map[string]string{contract.LostGone: "Pulses SP", contract.LostNoStore: ""}
 	if !ua.OK || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
 		t.Fatalf("%+v, lost %+v", ua, ua.Lost)
+	}
+	for _, c := range [][2]string{{"c4", "c3"}, {"c3", "c4"}} {
+		if ua := s.apply(c[0], c[1], nil); !ua.OK || ua.Lost != nil {
+			t.Fatalf("%s after %s: %+v, lost %+v", c[0], c[1], ua, ua.Lost)
+		}
+	}
+	if d, _ := os.ReadDir(filepath.Join(s.h.StateDir, "exports")); len(d) != 1 {
+		t.Errorf("%d exports, want the running one", len(d))
+	}
+}
+
+// Whether the version before saved can't be read: the names, and no word of a revert.
+func TestAVersionThatSavesNothingAfterOneUnknown(t *testing.T) {
+	want := map[string]string{contract.LostGone: "Pulses SP", contract.LostNoStoreUnsure: ""}
+	s := newSavedHost(t)
+	s.runsA()
+	s.bare("c1", "c3")
+	if ua := s.apply("c3", "", nil); !ua.OK || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
+		t.Errorf("not in the repo: %+v, lost %+v", ua, ua.Lost)
+	}
+	s = newSavedHost(t) // the first copy of this state names no version
+	os.MkdirAll(filepath.Dir(s.h.retainPath("u")), 0o700)
+	os.WriteFile(s.h.retainPath("u"), []byte(stateA), 0o600)
+	s.bare("", "c3", "unknown") // a branch may have that name
+	if ua := s.apply("c3", "", nil); !ua.OK || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
+		t.Errorf("no name: %+v, lost %+v", ua, ua.Lost)
+	}
+}
+
+// endsAt is a context that is over from the n-th time that somebody asks.
+type endsAt struct {
+	context.Context
+	n int
+}
+
+func (c *endsAt) Err() error {
+	if c.n--; c.n <= 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A look that was cut short isn't kept, whoever cut it.
+func TestALookThatWasCutShortIsNotKept(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	k, err := s.start3(s.h.Ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	over, cancel := context.WithCancel(s.h.Ctx)
+	cancel()
+	if l, err := s.h.Lost(over, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), map[string]string{contract.LostNotCompared: ""}) {
+		t.Errorf("the apply was cancelled: %+v %v", l, err)
+	}
+	// The save is there, the unit doesn't answer, and Cuttle ends right after the save was read.
+	s.saves(stateB + " ")
+	s.h.mu.Lock()
+	os.WriteFile(filepath.Join(s.h.roots["u"], "answer"), []byte("500"), 0o600)
+	s.h.mu.Unlock()
+	ctx := s.h.Ctx
+	s.h.Ctx = &endsAt{ctx, 2}
+	l, err := s.h.Lost(ctx, "u", "c3", k)
+	s.h.Ctx = ctx
+	if l != nil || !errors.Is(err, contract.ErrCutOff) {
+		t.Errorf("Cuttle ended: %+v %v", l, err)
+	}
+	if all, _ := filepath.Glob(filepath.Join(s.h.beforeDir("u"), "*.lost")); len(all) != 0 {
+		t.Errorf("kept: %q", all)
 	}
 }
 

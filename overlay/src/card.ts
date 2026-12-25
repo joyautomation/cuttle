@@ -341,7 +341,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 			for (const name of l.names ?? []) lines.push({ text: `The substitute on ${clean(name)} was ended; ${clean(name)} shows its live value again.` });
 			if (l.more) lines.push({ text: `${l.more} more substitutes were ended.` });
 		} else if (l.kind === 'lost-some') lines.push({ text: `Some ${n ? 'other ' : ''}values were not taken over. Cuttle can't say which.` });
-		else if (l.kind === 'lost-no-store') lines.push({ text: 'This version saves nothing: its nautilus.yaml has no retain: section.' });
+		else if (l.kind === 'lost-no-store' || l.kind === 'lost-no-store-unsure') lines.push({ text: 'This version saves nothing: its nautilus.yaml has no retain: section.' });
 		else if (l.kind === 'lost-not-compared') lines.push({ text: 'Cuttle couldn\'t check whether this version still has every value that was saved.' });
 	}
 	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });
@@ -353,7 +353,8 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : `Saved values of ${unit}`,
 		at: n && x.at && !x.at.startsWith('0001') ? `${n === 1 ? 'It was' : 'They were'} saved before this version started, ${when(x.at)}.` : undefined,
 		lines,
-		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting the change brings it back.'
+		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.'
+			: has('lost-no-store-unsure') ? undefined
 			: n || has('lost-some') || has('lost-all') ? 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
 }

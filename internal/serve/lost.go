@@ -44,7 +44,7 @@ const (
 	// maxLog is where a log is begun anew; what it held stays as <unit>.log.1.
 	maxLog = 10 << 20
 	// cutLine is the first line of a log that was cut: the load's lines aren't in it any more.
-	cutLine = "cuttle: this log was cut here; what came before is in the file .log.1 beside it"
+	cutLine = "cuttle: this log was cut here; the newest part of what came before is in the file .log.1 beside it, if there was room"
 )
 
 // LostValue is one saved value that a version didn't take over.
@@ -179,6 +179,15 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	none := h.savesNothing(unit)
 	wait, cancel := context.WithTimeout(ctx, lostWait)
 	defer cancel()
+	noStore := contract.LostNoStore
+	if none {
+		switch h.savedBefore(wait, unit, c.from) {
+		case savesNot:
+			return nil, nil // the version before took nothing over either, and its revert brings nothing back
+		case savesUnknown:
+			noStore = contract.LostNoStoreUnsure
+		}
+	}
 	lastErr, state := h.retainError(wait, unit)
 	known := state == stateOpen && !k.Own // after a kill this process isn't the one that loaded the copy
 	var after *savedState
@@ -188,7 +197,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if (after == nil || state == stateNone) && h.Ending() {
 		return nil, contract.ErrCutOff // the next start looks again
 	}
-	if after == nil && !none && ctx.Err() != nil {
+	if after == nil && (!none || noStore == contract.LostNoStoreUnsure) && ctx.Err() != nil {
 		return notCompared, nil // not kept: a later start looks again
 	}
 	said := readLoad(h.logPath(unit))
@@ -203,7 +212,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		if f.Lost == nil {
 			f.Lost = &contract.Lost{}
 		}
-		f.Lost.Lines = append(f.Lost.Lines, contract.UndoneLine{Kind: contract.LostNoStore})
+		f.Lost.Lines = append(f.Lost.Lines, contract.UndoneLine{Kind: noStore})
 	} else if unparsed {
 		// naut may read what Cuttle can't.
 		f.Lost = notCompared
@@ -233,16 +242,48 @@ func (h *NautHost) savesNothing(unit string) bool {
 	h.mu.Lock()
 	root := h.roots[unit]
 	h.mu.Unlock()
-	b, err := readRegular(filepath.Join(root, "nautilus.yaml"))
-	if root == "" || err != nil {
-		return false
+	return root != "" && saves(root) == savesNot
+}
+
+// Whether a version of a unit saves its values.
+type savesAnswer int
+
+const (
+	savesUnknown savesAnswer = iota // its manifest can't be read
+	savesNot
+	savesSome
+)
+
+// saves reads the manifest in dir, a unit's folder.
+func saves(dir string) savesAnswer {
+	b, err := readRegular(filepath.Join(dir, "nautilus.yaml"))
+	if err != nil {
+		return savesUnknown
 	}
 	var m map[string]yaml.Node
 	if yaml.Unmarshal(b, &m) != nil || len(m) == 0 {
-		return false
+		return savesUnknown
 	}
-	r, ok := m["retain"]
-	return !ok || r.Tag == "!!null"
+	if r, ok := m["retain"]; !ok || r.Tag == "!!null" {
+		return savesNot
+	}
+	return savesSome
+}
+
+// savedBefore is whether the version that ran before saved; from is its commit, as the copy's
+// name has it. The repo says it: the lists of earlier starts are pruned, and an older Cuttle
+// made none.
+func (h *NautHost) savedBefore(ctx context.Context, unit, from string) savesAnswer {
+	if from == label("") {
+		return savesUnknown
+	}
+	dir, err := h.export(ctx, from)
+	if err != nil {
+		log.Printf("cuttle: %s: whether the version before saved its values: %v", unit, err)
+		return savesUnknown
+	}
+	defer os.RemoveAll(dir)
+	return saves(filepath.Join(dir, "units", unit))
 }
 
 // logRead notes that the lines of unit's load aren't needed any more.

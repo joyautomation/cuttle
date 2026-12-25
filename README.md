@@ -298,7 +298,7 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   initial value. A value whose tag the change renames or removes is dropped too. After the apply the card lists what was
   not taken over, with the old values, for as long as Cuttle keeps them (the last 20 starts of a unit). Reverting the
   change doesn't bring a value back: enter it again. (Only if the change takes out the unit's `retain:` section does a
-  revert bring them back, and the card says so.) Nothing says so before you approve, so write such values down first.
+  revert bring them back, until another version that saves values runs. The card says so.) Nothing says so before you approve, so write such values down first.
   The card can't tell when a value fits the new version and means something else there (a level that is now in %, say).
   A change that fails is another matter: Cuttle then starts the old version on a copy of everything
   that the unit had saved, and the card names what that undid. The same holds
@@ -308,8 +308,8 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   Those values are then in the copy in the state directory, under `retain/`, and not on the unit.
   A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
 - **A unit's own messages** (its controller's log) are in the state directory, `units/<unit>.log`, and not in `serve.log`.
-  When a unit starts on another version, a new log begins and the one before becomes `<unit>.log.1`. A restart of the same version
-  goes on in the same log. Cuttle cuts a log at 10 MB (at 40 MB while it has yet to look at a new version's first lines):
+  When a unit starts on another version, a new log begins and the one before becomes `<unit>.log.1`. A restart of the same version,
+  and a roll-back that puts the saved values back, go on in the same log. Cuttle cuts a log at 10 MB (at 40 MB while it has yet to look at a new version's first lines):
   its newest part then replaces `<unit>.log.1`, so what that file held of an earlier version is gone. A
   controller that outlives a killed Cuttle goes on writing, and nothing cuts its log until Cuttle runs again.
 - The example plant runs simulated; connecting real devices is not part of this page.
