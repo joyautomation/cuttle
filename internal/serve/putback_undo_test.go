@@ -538,3 +538,22 @@ func TestAFollowedPutBackThatCannotBeNoted(t *testing.T) {
 	s.apply("c5", "", nil)
 	s.wantsPut(putSP, contract.PutDone+" SP")
 }
+
+// Known limit: the revert was well, Cuttle died before it had the result, and the next start of it,
+// late, fails. A version that was well keeps its values, so the old one stays, and the result says so.
+func TestAPutBackThatWasWellOnceStaysAfterALateFailure(t *testing.T) {
+	s := diedInARevert(t, "c2", 0, "SP")
+	s.r.Host = s.h
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	if ua := s.reverts("c2", "", nil); !ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	s.h.SaveRetain()
+	s.again() // c2 is sick again
+	s.copiesAge(late)
+	ua := s.fails()
+	s.wantsPut(putSP, contract.PutDone+" SP")
+	if ua.Undone == nil || ua.Undone.Back { // by this the builder says put-left
+		t.Errorf("%+v", ua.Undone)
+	}
+}
