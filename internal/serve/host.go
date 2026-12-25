@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/system"
 )
@@ -57,10 +58,12 @@ type NautHost struct {
 	warned  map[string]string      // unit -> the last reason logged for not starting it
 	saved   map[string]*sync.Mutex // unit -> the lock on its saved file and the copies (saved.go)
 	carried map[string]os.FileInfo // unit -> the saved file that its run started from, as it was then
-	read    map[string]bool        // unit -> the lines of its load in its log were read
-	began   map[string]time.Time   // unit -> when its run was started
-	trials  map[string]bool        // unit -> its trial copy is of the run that just ended
-	told    sync.Map               // the units of which this process gave a roll-back's list
+	// notCopied are the units whose saved values aren't copied, and why.
+	notCopied map[string]contract.NotCopied
+	read      map[string]bool      // unit -> the lines of its load in its log were read
+	began     map[string]time.Time // unit -> when its run was started
+	trials    map[string]bool      // unit -> its trial copy is of the run that just ended
+	told      sync.Map             // the units of which this process gave a roll-back's list
 }
 
 var _ reconcile.Host = (*NautHost)(nil)
@@ -369,7 +372,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (rec
 	if err != nil {
 		return kept, err
 	}
-	b, err := readRegular(h.retainPath(unit))
+	b, err := readSavedFile(h.retainPath(unit))
 	if err != nil {
 		if kept.Unread = !errors.Is(err, os.ErrNotExist); kept.Unread {
 			log.Printf("cuttle: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))
@@ -379,11 +382,21 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (rec
 	return kept, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
 }
 
-// maxRetain caps the retain file we carry.
-const maxRetain = 4 << 20
+// MaxSaved caps a unit's saved values: the run's retain file and our copies of it.
+const MaxSaved = 16 << 20
+
+// maxRegular caps the other files that we read.
+const maxRegular = 4 << 20
+
+var errTooBig = errors.New("too large")
 
 // readRegular reads a regular file (never through a symlink), capped.
-func readRegular(path string) ([]byte, error) {
+func readRegular(path string) ([]byte, error) { return readCapped(path, maxRegular) }
+
+// readSavedFile is readRegular for a file of saved values.
+func readSavedFile(path string) ([]byte, error) { return readCapped(path, MaxSaved) }
+
+func readCapped(path string, most int64) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -391,10 +404,24 @@ func readRegular(path string) ([]byte, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	if fi.Size() > maxRetain {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxRetain)
+	tooBig := fmt.Errorf("%s is %w: more than %d bytes", path, errTooBig, most)
+	if fi.Size() > most {
+		return nil, tooBig
 	}
-	return os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	// A file that grows after the look above must not be read past the cap.
+	b, err := io.ReadAll(io.LimitReader(f, most+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > most {
+		return nil, tooBig
+	}
+	return b, nil
 }
 
 // SaveRetain copies each running unit's retain file out of its export. It
@@ -421,8 +448,8 @@ func (h *NautHost) saveRunning(unit, root string) {
 	h.mu.Lock()
 	now := h.roots[unit]
 	h.mu.Unlock()
-	if now == root {
-		h.saveRetain(unit, root)
+	if now == root { // only a run that goes on is said to be copied, or not
+		h.noteCopy(unit, h.saveRetain(unit, root))
 	}
 }
 
@@ -430,7 +457,7 @@ func (h *NautHost) saveRunning(unit, root string) {
 // savedLock. An error means root
 // holds a retain file that we have no copy of.
 func (h *NautHost) saveRetain(unit, root string) error {
-	b, err := readRegular(filepath.Join(root, retainFile))
+	b, err := readSavedFile(filepath.Join(root, retainFile))
 	if err != nil {
 		if _, perr := os.Stat(h.retainPath(unit)); perr == nil && os.IsNotExist(err) {
 			log.Printf("cuttle: WARNING: %s: the run had no %s but the previous one did; its operator setpoints are not updated (the earlier copy is kept)", unit, retainFile)
@@ -440,10 +467,57 @@ func (h *NautHost) saveRetain(unit, root string) error {
 		}
 		return err
 	}
-	if old, err := readRegular(h.retainPath(unit)); err == nil && bytes.Equal(old, b) {
+	if old, err := readSavedFile(h.retainPath(unit)); err == nil && bytes.Equal(old, b) {
 		return nil // the timer asks every few seconds
 	}
 	return writeSynced(h.retainPath(unit), b)
+}
+
+// NotCopied is nil while the saved values of the unit's run are copied.
+func (h *NautHost) NotCopied(unit string) *contract.NotCopied {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n, ok := h.notCopied[unit]; ok {
+		return &n
+	}
+	return nil
+}
+
+// noteCopy keeps what the last copy came to, and logs it when that changes.
+func (h *NautHost) noteCopy(unit string, err error) {
+	why := ""
+	switch {
+	case errors.Is(err, errTooBig):
+		why = contract.NotCopiedTooBig
+	case err != nil:
+		why = contract.NotCopiedFailed
+	}
+	var at *time.Time
+	unread := false
+	if why != "" {
+		switch fi, serr := os.Lstat(h.retainPath(unit)); {
+		case serr == nil:
+			t := fi.ModTime().UTC()
+			at = &t
+		default:
+			unread = !errors.Is(serr, os.ErrNotExist)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.notCopied[unit].Why == why {
+		return
+	}
+	if why == "" {
+		delete(h.notCopied, unit)
+		log.Printf("cuttle: %s: its saved values are copied again", unit)
+		return
+	}
+	if h.notCopied == nil {
+		h.notCopied = map[string]contract.NotCopied{}
+	}
+	h.notCopied[unit] = contract.NotCopied{Why: why, Copy: at, Unread: unread}
+	log.Printf("cuttle: WARNING: %s: its saved values are not copied (%v). The copy made before is kept, and a later start loads that one", unit, err)
 }
 
 // dropExport saves what the ended run in export retained and removes the
@@ -481,6 +555,11 @@ func (h *NautHost) Stop(unit string) error {
 	delete(h.exports, unit)
 	delete(h.carried, unit)
 	h.mu.Unlock()
+	defer func() { // the run is over, and so is what is said of its copies
+		h.mu.Lock()
+		delete(h.notCopied, unit)
+		h.mu.Unlock()
+	}()
 	if root == "" {
 		return nil
 	}

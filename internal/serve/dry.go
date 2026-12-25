@@ -52,7 +52,7 @@ func (h *NautHost) ShowsValues(ctx context.Context, unit string) string {
 
 // savedNow is what unit has saved. An answer that isn't nil holds for every change.
 func (h *NautHost) savedNow(unit, root string) (b []byte, s savedState, a *DryAnswer) {
-	b, err := readRegular(h.retainPath(unit))
+	b, err := readSavedFile(h.retainPath(unit))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, s, &DryAnswer{Quiet: true}
 	}

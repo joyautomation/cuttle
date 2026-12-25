@@ -749,9 +749,9 @@ func TestAStopThatFailsDropsTheTrialCopy(t *testing.T) {
 func TestTheErrorNamesTheFileOnly(t *testing.T) {
 	h := &NautHost{StateDir: t.TempDir(), Sup: NewSupervisor(nil)}
 	os.MkdirAll(filepath.Dir(h.retainPath("u")), 0o700)
-	os.WriteFile(h.retainPath("u"), make([]byte, maxRetain+1), 0o600)
+	os.Mkdir(h.retainPath("u"), 0o700) // nothing that can be copied
 	err := h.TryKeep("u")
-	if err == nil || errors.Is(err, reconcile.ErrNoRoom) || strings.Contains(err.Error(), h.StateDir) || !strings.Contains(err.Error(), "retain/u.json is larger") {
+	if err == nil || errors.Is(err, reconcile.ErrNoRoom) || strings.Contains(err.Error(), h.StateDir) || !strings.Contains(err.Error(), "retain/u.json is not a regular file") {
 		t.Fatal(err)
 	}
 }

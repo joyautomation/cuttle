@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, LostResponse, RevertedUnit, SavedCheck, UnitApply } from './types';
+import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, LostResponse, NotCopied, RevertedUnit, SavedCheck, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -438,6 +438,14 @@ export function revertedText(name: string, x: RevertedUnit): { head: string; at?
 }
 export const SAVED_LEFT_OUT = 'Substitutes, shelved and acknowledged alarms, edits made on the running unit, and I/O settings are not checked. A value can still change before you approve, and one that fits can mean something else in the new version.';
 export const NO_COPY = 'It was started although no copy of its saved values could be made. A value that didn\'t fit is lost. Is the disk full?';
+
+/** A running unit whose saved values aren't copied: said while what was set can still be written down. */
+export function notCopied(n: NotCopied): string {
+	const why = n.why === 'too_big' ? 'Its saved values are over 16 MiB, so no copy of them is made.' : 'Its saved values could not be copied. Is the disk full? The log says why.';
+	const from = n.copy ? `the copy written ${new Date(n.copy).toLocaleString()}` : 'its initial values, as there is no copy';
+	const start = n.unread ? 'The copy made before can\'t be read now, so what it would start from after a stop or a restart of Cuttle isn\'t known.' : `If it stops or Cuttle restarts, it starts from ${from}.`;
+	return `${why} ${start} Write down what matters of what was set since.`;
+}
 
 /** What a unit's part of an apply came to. */
 export const unitOutcome = (u: UnitApply): string => (u.ok ? 'ok' : 'failed')

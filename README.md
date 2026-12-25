@@ -322,6 +322,14 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   of the first try. After that the unit goes on with what the failed version left, and the card names what differs.
   Those values are then in the copy in the state directory, under `retain/`, and not on the unit.
   A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
+- **Saved values over 16 MiB are not copied** (the size of the unit's saved file). The unit runs on, the front page says
+  so, and which copy a later start loads. While it runs, Cuttle doesn't apply a change that would restart it, not even one
+  that makes the values smaller, unless it already fails its health check: then the change goes in and it starts on that
+  copy. Restarting `cuttle serve` applies it, and the unit then starts from that older copy: write
+  down what matters first. The same notice is there when a copy can't be written (a full disk). Each unit's copies can add
+  up to about 15 times the size of its saved file, with the lists of values not taken over
+  (for the last 20 starts) on top, and the export of a run whose values couldn't be copied stays in the
+  state directory, under `exports/`, until you delete it.
 - **A unit's own messages** (its controller's log) are in the state directory, `units/<unit>.log`, and not in `serve.log`.
   When a unit starts on another version, a new log begins and the one before becomes `<unit>.log.1`. A restart of the same version,
   and a roll-back that puts the saved values back, go on in the same log. Cuttle cuts a log at 10 MB (at 40 MB while it has yet to look at a new version's first lines):

@@ -151,6 +151,21 @@ test('an open page says when naut has moved, on the front page and on a card, an
 	await expect(said).toHaveCount(0);
 });
 
+test('an open front page says when the saved values of a unit are not copied, and stops saying it', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/');
+	const said = page.getByRole('status').filter({ hasText: 'lift-station: Its saved values' });
+	await expect(page.getByRole('link', { name: /Plant screens|lift-station/ }).first()).toBeVisible();
+	await expect(said).toHaveCount(0);
+	fake.state.saved({ why: 'too_big', copy: '2026-10-05T12:00:00Z' });
+	await expect(said).toHaveText(/over 16 MiB.*the copy written .*2026.*Write down what matters/);
+	fake.state.saved({ why: 'failed' });
+	await expect(said).toHaveText(/could not be copied.*its initial values, as there is no copy/);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+	fake.state.saved(undefined);
+	await expect(said).toHaveCount(0);
+});
+
 test('an apply failure shows the per-unit outcome and offers a revert that files a request', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
 	const res = page.locator('section[aria-label="Result"]');

@@ -183,7 +183,7 @@ func syncDir(dir string) error {
 
 // readSaved is the unit's saved file, empty when there is none.
 func (h *NautHost) readSaved(unit string) ([]byte, error) {
-	b, err := readRegular(h.retainPath(unit))
+	b, err := readSavedFile(h.retainPath(unit))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -282,8 +282,8 @@ func (h *NautHost) addEarlier(unit string, u *contract.Undone) *contract.Undone 
 	if told || pin == nil || !left.recent(time.Now()) {
 		return u
 	}
-	before, berr := readRegular(filepath.Join(h.beforeDir(unit), pin.name))
-	after, aerr := readRegular(filepath.Join(h.beforeDir(unit), left.name))
+	before, berr := readSavedFile(filepath.Join(h.beforeDir(unit), pin.name))
+	after, aerr := readSavedFile(filepath.Join(h.beforeDir(unit), left.name))
 	if berr != nil || aerr != nil {
 		return u
 	}
@@ -302,6 +302,7 @@ func (h *NautHost) TryKeep(unit string) error {
 	var err error
 	if root != "" {
 		err = h.saveRetain(unit, root)
+		h.noteCopy(unit, err)
 	}
 	var b []byte
 	if err == nil {
@@ -312,6 +313,15 @@ func (h *NautHost) TryKeep(unit string) error {
 	}
 	switch {
 	case err == nil:
+	case errors.Is(err, errTooBig):
+		then := "and the unit then starts from its initial values, as there is no copy"
+		switch fi, serr := os.Lstat(h.retainPath(unit)); {
+		case serr == nil:
+			then = "and the unit then starts from the copy written " + fi.ModTime().Format("2006-01-02 15:04 MST")
+		case !errors.Is(serr, os.ErrNotExist):
+			then = "but the copy made before can't be read now, so what the unit then starts from isn't known"
+		}
+		return fmt.Errorf("its saved values are over %d MiB, so no copy of them can be made. Restarting Cuttle applies the change, %s. Write down what matters of what was set since, before you restart", MaxSaved>>20, then)
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.EROFS):
 		return h.plain(fmt.Errorf("%w for a copy of its saved values (%w). Make room there. A restart of Cuttle then tries this again, and the next change brings it along", reconcile.ErrNoRoom, err))
 	default:
@@ -411,7 +421,7 @@ func (h *NautHost) finishRestore(unit string) bool {
 		return false
 	}
 	err := func() error {
-		b, err := readRegular(filepath.Join(h.beforeDir(unit), name))
+		b, err := readSavedFile(filepath.Join(h.beforeDir(unit), name))
 		if err != nil {
 			return err
 		}
@@ -455,7 +465,7 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 	kind := kindStart
 	if from := h.copyFor(unit, k); from != nil {
 		kind = kindFailed
-		before, berr := readRegular(filepath.Join(h.beforeDir(unit), from.name))
+		before, berr := readSavedFile(filepath.Join(h.beforeDir(unit), from.name))
 		after, aerr := h.readSaved(unit)
 		u = undone(before, after, time.Now())
 		if berr != nil || aerr != nil {

@@ -196,6 +196,22 @@ type TwinSpec struct {
 	Ended func(unit string, note TwinNote)
 }
 
+// NotCopied says that a running unit's saved values are not copied.
+type NotCopied struct {
+	Why string `json:"why"` // NotCopiedTooBig or NotCopiedFailed
+	// Copy is when the copy that a later start loads was written: absent with none, and
+	// the unit would start on its initial values.
+	Copy *time.Time `json:"copy,omitempty"`
+	// Unread: the copy can't be looked at, so what a later start loads isn't known.
+	Unread bool `json:"unread,omitempty"`
+}
+
+// The values of NotCopied.Why.
+const (
+	NotCopiedTooBig = "too_big"
+	NotCopiedFailed = "failed"
+)
+
 // TwinLink is where the card links to one twin unit.
 type TwinLink struct {
 	Unit string `json:"unit"`
