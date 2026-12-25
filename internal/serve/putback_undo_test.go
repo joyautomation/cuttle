@@ -800,3 +800,12 @@ func TestAnUndoOfTwoValuesWithOneName(t *testing.T) {
 		})
 	}
 }
+
+// A second try found the value changed, while the note of the first one is still there: it has one line then.
+func TestAnUndoOfAValueThatASecondTryFoundChanged(t *testing.T) {
+	v := tagPut("SP", "71.5", "44")
+	f := putFile{Values: []PutValue{v}, Notes: []putNote{{Place: v.Place, Had: raw("44")}}, Done: []putLine{{Kind: contract.PutChanged, Names: []string{"SP"}}}}
+	if got := f.undoneAs(nil); len(got) != 1 || got[0].Kind != contract.PutLeft || strings.Join(got[0].Names, " ") != "SP" {
+		t.Errorf("says %+v", got)
+	}
+}
