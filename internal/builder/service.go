@@ -16,6 +16,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -47,6 +48,8 @@ type Service struct {
 	// Status answers GET /instance (the runtime). Nil answers an
 	// empty instance.
 	Status func(ctx context.Context) (api.InstanceStatus, error)
+	// LostValues are the values behind u.Lost (the runtime). Nil: there are none.
+	LostValues func(ctx context.Context, u contract.UnitApply) api.LostUnit
 
 	Now  func() time.Time
 	Logf func(format string, a ...any)
@@ -1068,7 +1071,7 @@ func (s *Service) Instance(ctx context.Context, c api.Caller) (api.InstanceStatu
 		for i, u := range st.Units {
 			if u.LastApply != nil {
 				a := *u.LastApply
-				a.Undone = nil
+				a.Undone, a.Lost = nil, nil
 				st.Units[i].LastApply = &a
 			}
 		}
@@ -1087,6 +1090,31 @@ func (s *Service) Events(ctx context.Context, c api.Caller, id string) (api.Even
 	}
 	n := latestN(r)
 	return api.EventsResponse{Round: n, Events: s.hub.events(id, n)}, nil
+}
+
+// Lost implements api.Service. The result has the names only, since it goes to main and to the
+// git server; the values never leave this machine another way.
+func (s *Service) Lost(ctx context.Context, c api.Caller, id string) (api.LostResponse, error) {
+	if err := only(c, authz.Front); err != nil {
+		return api.LostResponse{}, err
+	}
+	r, err := s.get(id)
+	if err != nil {
+		return api.LostResponse{}, err
+	}
+	if err := mayRead(c, r); err != nil {
+		return api.LostResponse{}, err
+	}
+	out := api.LostResponse{Units: map[string]api.LostUnit{}}
+	if r.Apply == nil || s.LostValues == nil {
+		return out, nil
+	}
+	for _, u := range r.Apply.Units {
+		if u.Lost != nil {
+			out.Units[u.Unit] = s.LostValues(ctx, u)
+		}
+	}
+	return out, nil
 }
 
 // Diagram implements api.Service: the models of one file of the request's

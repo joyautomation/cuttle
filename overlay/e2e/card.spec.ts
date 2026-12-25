@@ -411,3 +411,19 @@ for (const reduce of [false, true]) {
 		}
 	});
 }
+
+test('saved values that the new version did not take over: each with its old value, a long one folded', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/requests/r-lost');
+	const note = page.getByLabel("Saved values that lift-station didn't take over");
+	await expect(note).toContainText('3 saved values were not taken over by lift-station.');
+	await expect(note).toContainText('LevelSP: was 71.5, started at 62. Its type changed.');
+	await expect(note).toContainText('OldName: was 8.5. This version no longer has it, or no longer saves it.');
+	await expect(note).toContainText('The substitute on PT-101 was ended; PT-101 shows its live value again.');
+	await expect(note.locator('pre')).toBeHidden();
+	await note.getByText('The whole value').click();
+	await expect(note.locator('pre')).toContainText('29.75]');
+	for (const width of [390, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+	}
+});

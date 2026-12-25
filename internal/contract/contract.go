@@ -50,7 +50,31 @@ type UnitApply struct {
 	NoCopy bool `json:"no_copy,omitempty"`
 	// Undone is what the roll-back changed of what the unit had saved.
 	Undone *Undone `json:"undone,omitempty"`
+	// Lost is what the version that runs now didn't take over of what the unit had saved.
+	Lost *Lost `json:"lost,omitempty"`
 }
+
+// Lost is what a version that started didn't take over of the unit's saved values. Like Undone
+// it names things and never gives a value.
+type Lost struct {
+	// N and At are the copy from before the start. The machine that made it keeps the values.
+	N     int          `json:"n"`
+	At    time.Time    `json:"at"`
+	Lines []UndoneLine `json:"lines"`
+}
+
+// Kinds of a line in Lost, in the order in which they are listed.
+const (
+	LostType        = "lost-type"         // the value doesn't fit the new type
+	LostGone        = "lost-gone"         // the version doesn't have the name, or doesn't save it
+	LostSubstitute  = "lost-substitute"   // ended: the input shows its live value again
+	LostSome        = "lost-some"         // more, and nobody can say which
+	LostNotCompared = "lost-not-compared" // whether names are gone isn't known
+	LostNoStore     = "lost-no-store"     // the version saves nothing, the one before did: what was saved stays kept, and a revert has it again until another version saves
+	// The same, but whether the version before saved can't be read: nothing is said of a revert.
+	LostNoStoreUnsure = "lost-no-store-unsure"
+	LostAll           = "lost-all" // the saved file couldn't be read: nothing was taken over
+)
 
 // Undone is where a unit's saved state differs between the copy from before a version that
 // failed and what that version left. It names things and never gives a value, and it names no

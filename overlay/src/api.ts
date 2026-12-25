@@ -1,4 +1,4 @@
-import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, ErrorBody, InstanceEvent, ListResponse, Where } from './types';
+import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, LostResponse, ErrorBody, InstanceEvent, ListResponse, Where } from './types';
 
 /** The cuttle front's origin: where this module was loaded from. A module
  * script has no document.currentScript, so use import.meta.url. */
@@ -37,6 +37,8 @@ export interface Client {
 	list(cursor?: string): Promise<ListResponse>;
 	get(id: string): Promise<Detail>;
 	events(id: string): Promise<EventsResponse>;
+	/** The old values behind the names in Detail.apply's lost. */
+	lost(id: string): Promise<LostResponse>;
 	create(f: { text: string; where: Where; files: File[]; crop?: Blob }): Promise<{ id: string }>;
 	answer(id: string, answers: { q: string; a: string }[]): Promise<Detail>;
 	comment(id: string, text: string): Promise<Detail>;
@@ -93,6 +95,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		list: (cursor) => call(`/requests${cursor ? `?cursor=${enc(cursor)}` : ''}`),
 		get: (id) => call(`/requests/${enc(id)}`),
 		events: (id) => call(`/requests/${enc(id)}/events`),
+		lost: (id) => call(`/requests/${enc(id)}/lost`),
 		create({ text, where, files, crop }) {
 			const fd = new FormData();
 			fd.set('text', text);

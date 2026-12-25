@@ -17,6 +17,8 @@ type keepHost struct {
 	kept   Kept
 	got    []Kept // what each roll-back was given
 	well   int
+	lost   []string // each ask for what wasn't taken over
+	cut    bool     // Cuttle ends while it is asked
 }
 
 func (k *keepHost) TryKeep(u string) error {
@@ -36,6 +38,25 @@ func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contrac
 	return &contract.Undone{Back: true}, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
+func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (*contract.Lost, error) {
+	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
+	if k.cut {
+		return nil, contract.ErrCutOff
+	}
+	return &contract.Lost{N: 1}, nil
+}
+func (k *keepHost) Ending() bool { return k.cut && len(k.lost) > 0 }
+
+// Cuttle ends while the version, which is well, is asked what it didn't take over: no result,
+// and nothing is stopped or put back. The next start's result has the answer.
+func TestAnEndWhileTheListIsMadeCutsOff(t *testing.T) {
+	h, r := keepRig("a")
+	h.cut = true
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
+	if !errors.Is(err, contract.ErrCutOff) || res.Units != nil || len(h.got) != 0 || h.run["u"] != "b" {
+		t.Fatalf("%+v %v, runs %v, put back %v", res, err, h.run, h.got)
+	}
+}
 
 func keepRig(run string) (*keepHost, *Reconciler) {
 	h := &keepHost{fakeHost: newHost("u"), kept: Kept{Copy: "7"}}
@@ -139,5 +160,18 @@ func TestAStartWithNothingToGoBackTo(t *testing.T) {
 	res, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b"})
 	if ua := res.Units[0]; !ua.OK || !ua.NoCopy || !reflect.DeepEqual(h.calls, []string{"start u b"}) {
 		t.Fatalf("%+v, calls %q", ua, h.calls)
+	}
+}
+
+// Only a version that is healthy after a start is asked what it didn't take over.
+func TestWhoIsAskedWhatWasLost(t *testing.T) {
+	h, r := keepRig("a")
+	res, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "bad", Prev: "a", Changed: restartFiles})
+	if res.Units[0].Lost != nil || h.lost != nil {
+		t.Fatalf("after a roll-back: %+v, asked %q", res.Units[0], h.lost)
+	}
+	res, _ = r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
+	if ua := res.Units[0]; !ua.OK || ua.Lost == nil || !reflect.DeepEqual(h.lost, []string{"u b 7"}) {
+		t.Fatalf("%+v, asked %q", ua, h.lost)
 	}
 }

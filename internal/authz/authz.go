@@ -41,6 +41,7 @@ const (
 	Drop       Action = "drop"        // POST /requests/{id}/drop
 	Share      Action = "share"       // POST /requests/{id}/share
 	Events     Action = "events"      // GET  /requests/{id}/events
+	Lost       Action = "lost"        // GET  /requests/{id}/lost: a unit's old values
 	Diagram    Action = "diagram"     // GET  /requests/{id}/diagram?path=
 	Logic      Action = "logic"       // GET  /logic/diagram?unit=&task=
 	Stream     Action = "stream"      // GET  /stream
@@ -73,6 +74,7 @@ var methods = map[Action]string{
 	Drop:       http.MethodPost,
 	Share:      http.MethodPost,
 	Events:     http.MethodGet,
+	Lost:       http.MethodGet,
 	Diagram:    http.MethodGet,
 	Logic:      http.MethodGet,
 	Stream:     http.MethodGet,
@@ -109,7 +111,7 @@ const (
 // rights is the rule table Twin origins get nothing.
 var rights = map[Kind]map[Action]bool{
 	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true,
-		Approve: true, ApplyNow: true, ApplyAgain: true, Reject: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Diagram: true, Logic: true, Stream: true, Instance: true},
+		Approve: true, ApplyNow: true, ApplyAgain: true, Reject: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true},
 	// A live unit's pages may create and list requests. Stream is the
 	// list's live updates for the requests panel, and carries only
 	// request.state to a unit page (api.Visible). Logic is "Show logic":

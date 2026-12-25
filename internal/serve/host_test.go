@@ -127,7 +127,8 @@ func TestStopWarnsWhenRetainDisappears(t *testing.T) {
 }
 
 // fakeNaut is a stand-in naut: it serves the two health endpoints on
-// NAUTILUS_ADDR, writes env.txt, and writes retain.json once if absent.
+// NAUTILUS_ADDR, writes env.txt, and writes retain.json once if absent. A file "answer" holds
+// the status of /api/state.
 const fakeNaut = `#!/usr/bin/env python3
 import http.server, json, os, sys
 open("args.txt", "w").write(" ".join(sys.argv[1:]))
@@ -138,7 +139,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         body = json.dumps({"scans": 5, "programs": []} if self.path == "/api/program" else {"tags": {}}).encode()
-        self.send_response(200); self.send_header("Content-Type", "application/json")
+        code = int(open("answer").read()) if self.path.startswith("/api/state") and os.path.exists("answer") else 200
+        self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 host, port = os.environ["NAUTILUS_ADDR"].rsplit(":", 1)
 http.server.ThreadingHTTPServer((host, int(port)), H).serve_forever()
@@ -152,7 +154,7 @@ func fakeHost(t *testing.T) (*NautHost, context.Context) {
 	}
 	src := filepath.Join(dir, "repo")
 	os.MkdirAll(filepath.Join(src, "units", "u"), 0o755)
-	os.WriteFile(filepath.Join(src, "units", "u", "nautilus.yaml"), []byte("name: u\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "units", "u", "nautilus.yaml"), []byte("name: u\nretain: {}\n"), 0o644)
 	os.WriteFile(filepath.Join(src, "system.yaml"), []byte("version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n"), 0o644)
 	pool, _ := NewPool(18700, 18750)
 	sup := NewSupervisor(pool)

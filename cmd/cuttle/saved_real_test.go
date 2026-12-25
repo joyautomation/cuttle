@@ -26,6 +26,10 @@ const (
 		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/' nautilus.yaml\n" +
 		"printf 'PROGRAM PSt\\nVAR Few : ARRAY[0..3] OF REAL; Nth : INT := 99; END_VAR\\nOut := Few[Nth];\\nEND_PROGRAM\\n' > main.st\n" +
 		"echo '@cost 0.01'\n"
+	// It retypes the setpoint, and runs well.
+	agentRetypes = "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' nautilus.yaml\n" +
+		"echo '@cost 0.01'\n"
 )
 
 // realLift is a cuttle serve with the real naut, whose lift an operator gave the setpoint 61.5.
@@ -34,9 +38,13 @@ type realLift struct {
 	t   *testing.T
 	srv *proc
 	c   *client
+
+	agent string
 }
 
-func newRealLift(t *testing.T) *realLift {
+func newRealLift(t *testing.T) *realLift { return realLiftWith(t, agentBreaks) }
+
+func realLiftWith(t *testing.T, agent string) *realLift {
 	naut := realNaut(t)
 	const system = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"
 	e := newE2ESystem(t, system)
@@ -44,7 +52,7 @@ func newRealLift(t *testing.T) *realLift {
 		"units/lift/nautilus.yaml": savedManifest, "units/lift/main.st": "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n"})
 	e.naut = naut
 	noneLeft(t, e.state)
-	l := &realLift{e2e: e, t: t}
+	l := &realLift{e2e: e, t: t, agent: agent}
 	l.up()
 	resp, err := http.Post("http://"+nautAddr(t, l.one())+"/api/tags", "application/json", strings.NewReader(`{"name":"Setpoint","value":61.5}`))
 	if err != nil {
@@ -60,7 +68,7 @@ func newRealLift(t *testing.T) *realLift {
 // up starts cuttle serve, also once more after it ended.
 func (l *realLift) up() {
 	l.session = nil
-	l.srv = l.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", l.script("agent", agentBreaks))
+	l.srv = l.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", l.script("agent", l.agent))
 }
 
 // down ends it. Defer it: the harness's own cleanup kills serve, which leaves its controller.
@@ -91,6 +99,47 @@ func (l *realLift) approved() (id string) {
 		l.t.Fatalf("approve: %d %s", st, b)
 	}
 	return id
+}
+
+// Cuttle is told to stop while the new version runs well and has yet to save. The next start
+// keeps that version, puts nothing back, and its result names what the version didn't take over.
+func TestAStopBeforeTheFirstSaveKeepsTheVersionAndTheList(t *testing.T) {
+	l := realLiftWith(t, agentRetypes)
+	defer func() { l.down() }()
+	saved := func() string {
+		b, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(l.one()), "cwd", "retain.json"))
+		return string(b)
+	}
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool { return strings.Contains(saved(), "61.5") })
+	id := l.approved()
+	waitFor(t, "the new version, healthy", 90*time.Second, func() bool {
+		ps := controllers(t, l.state)
+		if len(ps) != 1 {
+			return false
+		}
+		m, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(ps[0]), "cwd", "nautilus.yaml"))
+		return strings.Contains(string(m), "DINT")
+	})
+	time.Sleep(1200 * time.Millisecond) // healthy, and before the save 2 s after the start
+	late := !strings.Contains(saved(), "61.5") || l.c.detail(id).State != store.Applying
+	endServe(t, l.srv)
+	if late { // a slow machine: what follows holds then too, but shows nothing of the wait
+		t.Log("Cuttle ended after the first save")
+	}
+	l.up()
+	l.c, _ = l.fileRequestText("another")
+	d := l.until(id, store.Applied)
+	if d.Apply == nil || !late && !d.Apply.AtStart || len(d.Apply.Units) != 1 {
+		t.Fatalf("the result: %+v", d.Apply)
+	}
+	ua := d.Apply.Units[0]
+	if ua.RolledBack || ua.Undone != nil || ua.Lost == nil || len(ua.Lost.Lines) != 1 ||
+		ua.Lost.Lines[0].Kind != contract.LostType || strings.Join(ua.Lost.Lines[0].Names, " ") != "Setpoint" {
+		t.Fatalf("%+v, lost %+v", ua, ua.Lost)
+	}
+	if v := setpoint(t, l.one()); v != 50 {
+		t.Errorf("the setpoint is %v, want the new version's 50", v)
+	}
 }
 
 // Cuttle is killed while the broken version runs, which has saved the retyped setpoint at its

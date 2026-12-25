@@ -483,6 +483,7 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 	l.Unlock()
 	testHookStep("noted")
 	_, back, err := h.start(ctx, unit, commit, kind, false)
+	h.logRead(unit) // no list of lost values is made after a roll-back
 	if u != nil {
 		u.Back = back
 	}

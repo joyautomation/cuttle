@@ -53,6 +53,8 @@ type Spec struct {
 	// from an earlier run holds it (leftover.go), and the child holds it for
 	// its life. A run that can't take it counts as a failed start.
 	Lock *RunLock
+	// Log is a file that the child's stderr is appended to, "" for none.
+	Log string
 }
 
 // Status is a child's last known state, for the system home and /instance.
@@ -184,6 +186,12 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 	}
 	cmd.WaitDelay = spec.Grace
+	if spec.Log != "" {
+		if f := openLog(spec.Log); f != nil {
+			cmd.Stderr = f
+			defer f.Close()
+		}
+	}
 	if spec.Lock != nil {
 		lf, err := lockRun(ctx, *spec.Lock, spec.Grace)
 		if err != nil {

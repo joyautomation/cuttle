@@ -130,6 +130,11 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-overrode', fixture('detail_overrode'));
 	add('r-unpushed', fixture('detail_applied'), { title: 'Revert: Seal-in rung', revert_of: 'r-applied' });
 	add('r-overfailed', fixture('detail_apply_failed'), { decision: { ...fixture('detail_apply_failed').decision, overrode: { hash: 'h', failed: override.override.failed } } });
+	// Applied, and the unit didn't take over all that it had saved.
+	const lost = { n: 3, at: '2026-12-24T14:02:00Z', lines: [{ kind: 'lost-type', names: ['LevelSP', 'Recipe'] }, { kind: 'lost-gone', names: ['OldName'] }, { kind: 'lost-substitute', names: ['PT-101'] }] };
+	add('r-lost', fixture('detail_applied'), { apply: { ...fixture('detail_applied').apply, units: [{ unit: 'lift-station', action: 'restart', ok: true, error: '', commit: 'c', rolled_back: false, at: '', lost }] } });
+	state.lostAnswer = { units: { 'lift-station': { values: [{ kind: 'lost-gone', name: 'OldName', was: '8.5' }, { kind: 'lost-type', name: 'LevelSP', was: '71.5', started: '62' },
+		{ kind: 'lost-type', name: 'Recipe', was: JSON.stringify(Array.from({ length: 120 }, (_, i) => i / 4)), started: '[0,0]' }] } } };
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));
 	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false }, can: ['apply-again'] });
@@ -250,10 +255,11 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (res.destroyed) return;
 			res.writeHead(200, { 'content-type': 'application/json' }).end(body); return;
 		}
-		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|apply-now|apply-again|comment|reject|revert|events|stop|pickup|drop))?$/.exec(path);
+		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|apply-now|apply-again|comment|reject|revert|events|lost|stop|pickup|drop))?$/.exec(path);
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
+			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(state.lostAnswer)); return; }
 			if (m[2] === 'revert') { state.decisions.push({ id: m[1], action: 'revert', origin }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
 			if (m[1] === 'r-stale' && m[2] === 'approve') {
 				for await (const c of req) void c;

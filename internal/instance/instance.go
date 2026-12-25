@@ -322,6 +322,7 @@ func (i *Instance) writeRunJSON() {
 // child that restarts changes its port without an Apply.
 func (i *Instance) Refresh() {
 	i.Nauts.SaveRetain() // the stopgap for Nautilus keeping state in the project dir: a kill -9 loses at most one interval
+	i.Nauts.TrimLogs()
 	i.writeRunJSON()
 }
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { Detail, ListResponse, ErrorBody, EventsResponse } from './types';
+import type { LostResponse, Detail, ListResponse, ErrorBody, EventsResponse } from './types';
 
 const fx = <T>(n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as T;
 
@@ -58,6 +58,7 @@ describe('fixtures match the overlay types', () => {
 	it('list, error and events shapes', () => {
 		expect(fx<ListResponse>('list').requests[0]).toHaveProperty('flags_count');
 		expect(fx<ErrorBody>('error_stale_round').error.current!.round).toBeTypeOf('number');
+		expect(fx<LostResponse>('lost').units['lift-station'].values[1]).toHaveProperty('started');
 		expect(fx<EventsResponse>('events').events[0]).toHaveProperty('kind');
 	});
 });

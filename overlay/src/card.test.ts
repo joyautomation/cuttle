@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -280,6 +280,58 @@ describe('startLines', () => {
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
 	});
+});
+
+describe('lostText', () => {
+	const unit = (lines: { kind: string; names?: string[]; more?: number }[], at = '2026-12-24T14:02:00Z') =>
+		({ unit: 'lift', action: 'restart', ok: true, error: '', commit: 'c', rolled_back: false, at: '', lost: { n: 3, at, lines } }) as UnitApply;
+	const both = unit([{ kind: 'lost-type', names: ['LevelSP'] }, { kind: 'lost-gone', names: ['OldName'] }]);
+	it('gives each value with why, and says that a revert does not help', () => {
+		const t = lostText(both, { values: [{ kind: 'lost-type', name: 'LevelSP', was: '71.5', started: '62' }, { kind: 'lost-gone', name: 'OldName', was: '8.5' }] })!;
+		expect(t.head).toBe('2 saved values were not taken over by lift.');
+		expect(t.at).toMatch(/^They were saved before this version started, .+\.$/);
+		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP: was 71.5, started at 62. Its type changed.', 'OldName: was 8.5. This version no longer has it, or no longer saves it.']);
+		expect(t.end).toBe('Reverting the change does not bring them back. If they still matter, enter them again.');
+	});
+	it('gives the names alone while there are no values, and why', () => {
+		expect(lostText(both)!.lines.map((l) => l.text)).toEqual(['LevelSP. Its type changed.', 'OldName. This version no longer has it, or no longer saves it.']);
+		expect(lostText(both, { values: [], why: 'sign-in' })!.lines.at(-1)!.text).toBe("The old values aren't shown here, because lift asks for a sign-in of its own.");
+		expect(lostText(both, { values: [], why: 'no-word' })!.lines.at(-1)!.text).toBe("The old values aren't shown while lift doesn't answer.");
+	});
+	it('folds a long value, and does not take one kind\'s value for another\'s', () => {
+		const was = JSON.stringify(Array(200).fill(7));
+		const [a, b] = lostText(both, { values: [{ kind: 'lost-type', name: 'LevelSP', was }, { kind: 'lost-type', name: 'OldName', was: '9' }] })!.lines;
+		expect(a.text.length).toBeLessThan(260);
+		expect(a.whole).toBe(`was ${was}`);
+		expect(b).toEqual({ text: 'OldName. This version no longer has it, or no longer saves it.' });
+	});
+	it('counts what the list leaves out', () => {
+		const t = lostText(unit([{ kind: 'lost-gone', names: ['A'], more: 3 }]))!;
+		expect(t.head).toBe('4 saved values were not taken over by lift.');
+		expect(t.lines[1].text).toBe('And 3 more. This version no longer has them, or no longer saves them.');
+		expect(lostText(unit([{ kind: 'lost-type', names: ['A'], more: 3 }]))!.lines[1].text).toBe('And 3 more. Their type changed.');
+	});
+	it('says what an ended substitute means, and nothing of a revert', () => {
+		const t = lostText(unit([{ kind: 'lost-substitute', names: ['PT-101'] }]))!;
+		expect(t.lines[0].text).toBe('The substitute on PT-101 was ended; PT-101 shows its live value again.');
+		expect(t.end).toBeUndefined();
+	});
+	it('says what it does not know', () => {
+		expect(lostText(unit([{ kind: 'lost-all' }], '0001-01-01T00:00:00Z'))).toEqual({ head: "Nothing that lift had saved was taken over: the file can't be read.", at: undefined, lines: [],
+			end: 'Reverting the change does not bring them back. If they still matter, enter them again.' });
+		expect(lostText(unit([{ kind: 'lost-some' }]))!.lines[0].text).toBe("Some values were not taken over. Cuttle can't say which.");
+		const n = lostText(unit([{ kind: 'lost-not-compared' }]))!;
+		expect([n.lines[0].text, n.end]).toEqual(["Cuttle couldn't check whether this version still has every value that was saved.", undefined]);
+	});
+	it('says that a revert helps when the version saves nothing', () => {
+		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-no-store' }]))!;
+		expect(t.head).toBe('1 saved value was not taken over by lift.');
+		expect(t.lines[1].text).toBe('This version saves nothing: its nautilus.yaml has no retain: section.');
+		expect(t.end).toBe('Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.');
+		const u = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-no-store-unsure' }]))!;
+		expect([u.head, u.lines[1].text, u.end]).toEqual([t.head, t.lines[1].text, undefined]);
+	});
+	it('is silent without a list', () => { expect(lostText({ ...both, lost: undefined })).toBeUndefined(); });
 });
 
 describe('undoneText', () => {
