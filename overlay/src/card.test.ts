@@ -353,7 +353,7 @@ describe('what can be put back', () => {
 		expect(untickedElsewhere(t.gone, now)).toEqual(["C of lift isn't listed here now, so it isn't ticked any more."]);
 	});
 	it('has a line for each thing that can become of one', () => {
-		const kinds = ['put-back', 'put-changed', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-refused'];
+		const kinds = ['put-back', 'put-changed', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
 		const ls = putBackLines({ unit: 'lift', put_back: kinds.map((kind) => ({ kind, names: ['A', 'B'], more: 1 })) } as unknown as UnitApply);
 		expect(new Set(ls).size).toBe(kinds.length);
 		for (const l of ls) { expect(l).toMatch(/: A, B and 1 more\.$/); expect(l).not.toContain("can't say"); }

@@ -216,6 +216,10 @@ func TestWhichValuesHaveATick(t *testing.T) {
 	if s := card(); s != " false "+api.PutUnchecked {
 		t.Errorf("nobody knows: %q", s)
 	}
+	e.fit(r, map[string]bool{"another": true})
+	if s := card(); s != " false "+api.PutUnchecked {
+		t.Errorf("nobody knows about this one: %q", s)
+	}
 	e.f.starts("lift", "run-3", "c")
 	if s := card(); s != " false "+api.PutChecking {
 		t.Errorf("a new run: %q", s)
@@ -317,7 +321,7 @@ func TestWhatTheResultSaysOfAPutBack(t *testing.T) {
 		"it is in":                    {contract.PutDone, contract.UnitApply{OK: true}, contract.PutDone},
 		"rolled back":                 {contract.PutDone, contract.UnitApply{RolledBack: true}, contract.PutUndone},
 		"rolled back with the copy":   {contract.PutDone, contract.UnitApply{RolledBack: true, Undone: &contract.Undone{Back: true}}, contract.PutUndone},
-		"rolled back without it":      {contract.PutDone, contract.UnitApply{RolledBack: true, Undone: &contract.Undone{}}, contract.PutDone},
+		"rolled back without it":      {contract.PutDone, contract.UnitApply{RolledBack: true, Undone: &contract.Undone{}}, contract.PutLeft},
 		"it changed, and rolled back": {contract.PutChanged, contract.UnitApply{RolledBack: true}, contract.PutChanged},
 		"naut refused it":             {contract.PutDone, contract.UnitApply{OK: true, Lost: &contract.Lost{Lines: line(contract.LostType)}}, contract.PutRefused},
 		"naut refused another":        {contract.PutDone, contract.UnitApply{OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostType, Names: []string{"SecretName2"}}}}}, contract.PutDone},

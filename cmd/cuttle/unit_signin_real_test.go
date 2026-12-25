@@ -170,7 +170,8 @@ func noneLeft(t *testing.T, dir string) {
 			}
 			pid, err := strconv.Atoi(filepath.Base(filepath.Dir(l)))
 			if err == nil && pid != os.Getpid() {
-				t.Errorf("process %d was left running in %s", pid, dir)
+				cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+				t.Errorf("process %d was left running in %s: %s", pid, dir, strings.ReplaceAll(string(cmd), "\x00", " "))
 				syscall.Kill(pid, syscall.SIGKILL)
 			}
 		}

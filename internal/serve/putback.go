@@ -132,9 +132,10 @@ func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approv
 	return h.plain(err)
 }
 
-// LostToPut are those of unit's lost values that could be put back, as far as their form goes.
+// LostToPut are those of unit's lost values that could be put back, as far as their form goes. One
+// that is saved again as it was is among them: it can be another one when the card is opened.
 func (h *NautHost) LostToPut(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) ([]PutValue, error) {
-	l, _, err := h.LostAt(ctx, unit, pick)
+	l, _, err := h.lostAt(ctx, unit, pick, true)
 	var out []PutValue
 	for _, v := range l.Values {
 		if v.Tick != "" {

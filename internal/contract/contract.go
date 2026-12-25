@@ -66,6 +66,7 @@ const (
 	PutNoStart = "put-no-start" // left: the revert didn't start the unit
 	PutUndone  = "put-undone"   // the revert failed, and the unit has again what it had before
 	PutRefused = "put-refused"  // put in, and the version didn't take it over
+	PutLeft    = "put-left"     // the revert failed, and the unit goes on with what it left, these values among it
 )
 
 // Lost is what a version that started didn't take over of the unit's saved values. Like Undone

@@ -49,8 +49,13 @@ const LostOldList = "old-list"
 // LostAt is what unit lost at the start whose list pick chooses, of all that are kept, oldest
 // first. found is false when pick chooses none (-1).
 func (h *NautHost) LostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) (out LostSince, found bool, err error) {
-	all, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.lost"))
-	slices.Sort(all)
+	return h.lostAt(ctx, unit, pick, false)
+}
+
+// lostAt with all has also the values that are saved again as they were: they can change.
+func (h *NautHost) lostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error), all bool) (out LostSince, found bool, err error) {
+	files, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.lost"))
+	slices.Sort(files)
 	known := func(commit string) string {
 		if commit == label("") {
 			return ""
@@ -59,7 +64,7 @@ func (h *NautHost) LostAt(ctx context.Context, unit string, pick func([]contract
 	}
 	copies := h.copies(unit)
 	var lists []contract.LostList
-	for _, p := range all {
+	for _, p := range files {
 		n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(p), ".lost"))
 		if err != nil {
 			continue
@@ -121,7 +126,7 @@ func (h *NautHost) LostAt(ctx context.Context, unit string, pick func([]contract
 			continue
 		}
 		is, _ := find(has, v.What+" "+v.Name)
-		if !same(is, v.Was) {
+		if all || !same(is, v.Was) {
 			out.Values = append(out.Values, WasLost{Kind: v.Kind, What: v.What, Name: v.Name, Was: v.Was, Now: is, put: putValue(v, is)})
 		}
 	}

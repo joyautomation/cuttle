@@ -156,6 +156,10 @@ func TestWhichLostValuesCanBePutBack(t *testing.T) {
 	if _, again := offered(`{"tags": {"SP": 62}, "locals":{"Main":{"Else":1}}}`); !reflect.DeepEqual(first, again) {
 		t.Error("the same values have other ticks")
 	}
+	names, _ = offered(`{"tags":{"SP":71.5}}`)
+	if vs, err := s.h.LostToPut(s.h.Ctx, "u", by3); err != nil || names != "P3.SP Main.M " || len(vs) != 3 || vs[0].Name != "SP" {
+		t.Errorf("SP is as it was: offered %s, checked %+v %v", names, vs, err)
+	}
 	if _, now := offered(`{"tags":{"SP":63}}`); now["SP"] == first["SP"] || now["P3.SP"] != first["P3.SP"] {
 		t.Error("a tick doesn't stand for the present value, or for another's")
 	}

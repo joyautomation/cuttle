@@ -66,13 +66,14 @@ func holdsChoice(r store.Request, approved time.Time) bool {
 func offerPutBack(l *api.RevertedUnit, fits map[string]bool, holds bool) {
 	for i := range l.Values {
 		v := &l.Values[i]
+		fit, known := fits[v.Fit]
 		switch {
 		case v.Tick == "":
 		case !holds:
 			v.Tick, l.PutWhy = "", api.PutChecking
-		case fits == nil:
+		case !known:
 			v.Tick, l.PutWhy = "", api.PutUnchecked
-		case !fits[v.Fit]:
+		case !fit:
 			v.Tick, v.Unfit = "", true
 		}
 	}
@@ -229,8 +230,12 @@ func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
 			}
 			by[contract.PutDone] = stay
 		}
-		if u.RolledBack && (u.Undone == nil || u.Undone.Back) {
-			move(contract.PutUndone, func(string) bool { return true })
+		if u.RolledBack {
+			to := contract.PutUndone
+			if u.Undone != nil && !u.Undone.Back {
+				to = contract.PutLeft
+			}
+			move(to, func(string) bool { return true })
 		}
 		if u.Lost != nil {
 			move(contract.PutRefused, func(name string) bool {

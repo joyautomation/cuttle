@@ -435,6 +435,7 @@ const PUT_BACK: Record<string, string> = {
 	'put-failed': 'Not put back, because the saved values couldn\'t be written',
 	'put-no-start': 'Not put back, because the unit wasn\'t started with this revert',
 	'put-undone': 'Put back, and undone again when the unit went back to what it ran before',
+	'put-left': 'Put back for this revert, which failed. The unit goes on with what that left, and its version may not take over',
 	'put-refused': 'Put back, but this version didn\'t take it over',
 };
 /** What became of the old values that a revert's approval was to put back, a line for each kind. */
