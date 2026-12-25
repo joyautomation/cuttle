@@ -309,3 +309,29 @@ func TestTheMergeLooksAtTheResultAgain(t *testing.T) {
 	}
 	e.want(rv, store.Applied)
 }
+
+// With another naut than the one Cuttle started with, the offer is gone and an open card's
+// hash is refused; after the restart both are back. Other approvals are not touched.
+func TestNoOverrideWhileNautHasMoved(t *testing.T) {
+	e, s, _, rv := overrideEnv(t, ruleFailed(testFailed))
+	open := approveBody(e.detail(s, rv))
+	for _, moved := range []string{api.NautRepointed, api.NautChanged} {
+		s.NautMoved = func() string { return moved }
+		if d := e.detail(s, rv); d.Override == nil || d.Override.Hash != "" || !strings.Contains(d.Override.Blocked, "Restart cuttle serve") {
+			t.Errorf("%s: %+v", moved, d.Override)
+		}
+		if _, err := s.Approve(e.ctx, front, rv, open); code(err) != api.CodeWrongState {
+			t.Errorf("%s: %v", moved, err)
+		}
+		e.want(rv, store.Review)
+	}
+	s.NautMoved = func() string { return "" }
+	_, err := s.Approve(e.ctx, front, rv, approveBody(e.detail(s, rv)))
+	e.ok(err)
+
+	// An approval of a request whose checks passed goes through either way.
+	e, s, _, rv = overrideEnv(t, nil)
+	s.NautMoved = func() string { return api.NautChanged }
+	_, err = s.Approve(e.ctx, front, rv, approveBody(e.detail(s, rv)))
+	e.ok(err)
+}

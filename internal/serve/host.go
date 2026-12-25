@@ -45,6 +45,10 @@ type NautHost struct {
 	Client   *http.Client
 	// Grace is what a controller gets between SIGTERM and SIGKILL, default 10 s.
 	Grace time.Duration
+	// Pick, when there is one, gives the file that a unit's controller is started from, at every
+	// start and restart; failed is the file that couldn't be executed at the start before, or "".
+	// Without one it is Naut.
+	Pick func(failed string) string
 
 	mu      sync.Mutex
 	units   map[string]string      // unit -> commit it runs
@@ -322,6 +326,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	}
 	carried, _ := os.Lstat(filepath.Join(udir, retainFile))
 	lock := h.lock(unit)
+	var failed string // only the supervisor's goroutine for this unit uses it
 	err = h.Sup.Start(h.Ctx, Spec{
 		Name:  "unit:" + unit,
 		Port:  true,
@@ -329,13 +334,18 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		Log:   h.logPath(unit),
 		Grace: h.grace(),
 		Cmd: func(ctx context.Context, port int) *exec.Cmd {
-			c := exec.CommandContext(ctx, h.Naut, runArgs...)
+			naut := h.Naut
+			if h.Pick != nil {
+				naut, failed = h.Pick(failed), ""
+			}
+			c := exec.CommandContext(ctx, naut, runArgs...)
 			c.Dir = udir
 			c.Env = Env([]string{"PATH", "HOME", "TMPDIR"}, map[string]string{
 				"NAUTILUS_ADDR": fmt.Sprintf("127.0.0.1:%d", port),
 			})
 			return c
 		},
+		ExecFailed: func(path string) { failed = path },
 	})
 	if err != nil {
 		os.RemoveAll(dir)

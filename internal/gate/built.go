@@ -62,9 +62,28 @@ func readNaut(path string) (n nautFile) {
 // during is the commit that naut was built from in all of a run: n as it was before it
 // and later as it was after, "" when it isn't the same file any more.
 func (n nautFile) during(later nautFile) string {
-	if n.info == nil || later.info == nil || n.at != later.at || n.commit != later.commit ||
-		!os.SameFile(n.info, later.info) || n.info.Size() != later.info.Size() || !n.info.ModTime().Equal(later.info.ModTime()) {
+	if n.at != later.at || n.commit != later.commit || !sameFile(n.info, later.info) {
 		return ""
 	}
 	return n.commit
+}
+
+// Seen is a file as it was at one moment.
+type Seen struct{ info os.FileInfo }
+
+// See looks at the file that path leads to, through any links.
+func See(path string) Seen {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Seen{}
+	}
+	return Seen{info}
+}
+
+// Same says whether both saw one file, not written in between. Nothing that
+// couldn't be looked at is the same as anything.
+func (s Seen) Same(later Seen) bool { return sameFile(s.info, later.info) }
+
+func sameFile(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }

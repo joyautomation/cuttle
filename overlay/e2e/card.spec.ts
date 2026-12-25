@@ -136,6 +136,21 @@ test('the front page names a unit that was started without a copy of its saved v
 	await expect(page.getByRole('status').filter({ hasText: 'no copy of its saved values' })).toHaveText(/^overview: It was started although/);
 });
 
+test('an open page says when naut has moved, on the front page and on a card, and stops saying it', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/');
+	const said = page.getByRole('status').filter({ hasText: 'restarts the units too' });
+	await expect(page.getByRole('link', { name: /Plant screens|lift-station/ }).first()).toBeVisible();
+	await expect(said).toHaveCount(0);
+	fake.state.moveNaut('repointed');
+	await expect(said).toHaveText(/go on with the old one/);
+	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	await expect(page.getByRole('status', { name: 'naut' })).toHaveText(/go on with the old one/);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.getByRole('status', { name: 'naut' })).toBeVisible();
+	fake.state.moveNaut(undefined);
+	await expect(said).toHaveCount(0);
+});
+
 test('an apply failure shows the per-unit outcome and offers a revert that files a request', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
 	const res = page.locator('section[aria-label="Result"]');

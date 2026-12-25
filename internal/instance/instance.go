@@ -38,6 +38,8 @@ type Instance struct {
 	Nauts       *serve.NautHost
 	Rec         *reconcile.Reconciler
 	Twins       *twin.Manager
+	// NautMoved, when there is one, is api.InstanceStatus's field of that name.
+	NautMoved func() string
 	// UnitTree gives the tree id of units/<unit> at a commit (gitws's
 	// Repo.UnitTree), for /instance's tree. Nil: no trees.
 	UnitTree func(ctx context.Context, commit, unit string) (string, error)
@@ -201,6 +203,9 @@ func (i *Instance) Status(ctx context.Context) api.InstanceStatus {
 	}
 	i.mu.Unlock()
 	out := api.InstanceStatus{Instance: i.Name, Units: []api.UnitStatus{}}
+	if i.NautMoved != nil {
+		out.NautMoved = i.NautMoved()
+	}
 	names := make([]string, 0, len(running))
 	for u := range running {
 		names = append(names, u)

@@ -190,6 +190,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		edit?.(dd);
 		for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id: 'r-diagram', state: 'review', round })}\n\n`);
 	};
+	state.moveNaut = (kind) => { state.naut = kind; for (const r of streams) r.write(`event: instance\ndata: ${JSON.stringify({ instance: 'dev-1', runners: [], units: [], naut_moved: kind })}\n\n`); };
 	state.tell = (id) => { const d = details[id]; for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id, state: d.state, round: d.round })}\n\n`); };
 	const pageFor = (twin) => `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="margin:0"><div data-mimic-file="lift.mimic.json" style="width:min(600px,100%);height:400px">
 <div data-eq-id="pump-2" style="position:absolute;left:100px;top:100px;width:80px;height:80px;background:#69c">pump</div></div>
@@ -283,7 +284,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		}
 		if (path === '/_cuttle/api/instance' && req.method === 'GET') {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: unit }, started.units[1]],
-				unpushed_revert: { ...started.unpushed_revert, request: 'r-unpushed' }, start_failed: ['r-unpushed', 'r-ahead'].map((request) => ({ ...started.start_failed[0], request })), ahead: state.ahead })); return;
+				unpushed_revert: { ...started.unpushed_revert, request: 'r-unpushed' }, start_failed: ['r-unpushed', 'r-ahead'].map((request) => ({ ...started.start_failed[0], request })), ahead: state.ahead, naut_moved: state.naut })); return;
 		}
 		if (path === '/_cuttle/api/requests' && req.method === 'GET') {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'r-1', title: 'Pump trip draft', state: 'working', round: 1, cost_usd: 0.1, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0 }, ...Object.values(details).filter((d) => state.listed(d.id)).map((d) => ({ id: d.id, title: d.title, state: d.state, round: d.round, cost_usd: d.cost_usd, by: d.by, via: d.via, created_at: d.created_at, updated_at: d.updated_at, unit: d.where.unit, flags_count: d.flags.length, picked_by: d.picked_by, waiting: d.waiting?.why,

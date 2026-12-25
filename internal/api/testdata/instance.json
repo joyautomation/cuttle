@@ -1,4 +1,5 @@
 {
+  "naut_moved": "changed",
   "instance": "dev-1",
   "stub": true,
   "unpushed_revert": {"request": "r-20261209-0004", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "why": "behind", "along": ["r-20261209-0002"], "went_back": ["r-20261209-0005"]},

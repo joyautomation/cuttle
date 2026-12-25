@@ -430,7 +430,18 @@ type InstanceStatus struct {
 	// Ahead are the reverts that a person put on the plant before the git server has them,
 	// or that are on their way there, until their push is through: one on main first.
 	Ahead []AheadRevert `json:"ahead,omitempty"`
+	// NautMoved is there once the naut differs from the one Cuttle started with:
+	// NautRepointed or NautChanged. Until a restart, failed checks can't be approved.
+	NautMoved string `json:"naut_moved,omitempty"`
 }
+
+// The values of InstanceStatus.NautMoved.
+const (
+	// NautRepointed: --naut leads elsewhere; units and checks still use the old file.
+	NautRepointed = "repointed"
+	// NautChanged: a unit may run a naut that the checks at Cuttle's start didn't look at.
+	NautChanged = "changed"
+)
 
 // AheadRevert is a revert that goes onto the plant first and to the git server after it.
 type AheadRevert struct {

@@ -1,7 +1,7 @@
 import { ApiError } from './api';
 import { clean } from './safe';
 import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
-import type { AgentEvent, ListResponse, StateEvent, Summary } from './types';
+import type { AgentEvent, ListResponse, StateEvent, Summary, InstanceEvent } from './types';
 
 /** Apply a request.state event to the panel's list. An unknown id means a new
  * request: the caller refetches the list (returns null). What a row waited for
@@ -55,6 +55,8 @@ export interface FeedOpts {
 	onState?: (e: StateEvent) => void;
 	/** request.event frames (agent activity). Front origin only: unit pages are not sent them. */
 	onEvent?: (e: AgentEvent) => void;
+	/** the units' status changed */
+	onInstance?: (i: InstanceEvent) => void;
 	/** the page is shown again after being hidden: what it shows may be old. The list is read here, the rest
 	 * by the caller, at once: no stream may open, and a read is also what finds a session that is gone. */
 	onShown?: () => void;
@@ -106,6 +108,9 @@ export function startFeed(o: FeedOpts): () => void {
 		shown: () => { reread(); o.onShown?.(); },
 		caughtUp: () => { reread(); o.onCaughtUp?.(); },
 		on: {
+			...(o.onInstance && { instance: (m: MessageEvent) => {
+				try { o.onInstance!(JSON.parse(m.data) as InstanceEvent); } catch { /* ignore a bad frame */ }
+			} }),
 			...(o.onEvent && { 'request.event': (m: MessageEvent) => {
 				try { o.onEvent!(JSON.parse(m.data) as AgentEvent); } catch { /* ignore a bad frame */ }
 			} }),

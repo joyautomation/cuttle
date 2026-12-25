@@ -4,11 +4,11 @@
 	import { FRONT, loginUrl, makeClient } from './api';
 	import Card from './Card.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
-	import { aheadNotice, safeHref, NO_COPY } from './card';
+	import { aheadNotice, safeHref, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
-	import type { AgentEvent, AheadRevert, Summary, UnitStatus } from './types';
+	import type { AgentEvent, AheadRevert, Summary, UnitStatus, InstanceEvent } from './types';
 
 	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
@@ -23,6 +23,7 @@
 	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
 	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
 	let ahead = $state<AheadRevert[]>([]);
+	let naut = $state<InstanceEvent['naut_moved']>();
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
 	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'apply-failed'];
 	let asks = 0;
@@ -31,13 +32,13 @@
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
 		clearTimeout(instRetry);
-		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; ahead = i.ahead ?? []; uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
+		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; naut = i.naut_moved; ahead = i.ahead ?? []; uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => (naut = i.naut_moved), onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -54,6 +55,7 @@
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
 		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
+		{#if naut}<p class="ahead" role="status">{NAUT_MOVED[naut]}</p>{/if}
 		{#each uncopied as u (u)}<p class="ahead" role="status">{u}: {NO_COPY}</p>{/each}
 		{#if units.length}
 			<div class="screens" aria-label="Plant screens"><b>Plant screens</b>
@@ -64,7 +66,7 @@
 			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>
 		{:else}<p>No requests yet</p>{/each}
 	</nav>
-	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>
+	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else}<p class="hint">Pick a request.</p>{/if}</section>
 </main>
 
 <style>

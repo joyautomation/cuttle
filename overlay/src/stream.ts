@@ -3,7 +3,7 @@
  * is open: with six open, everything else waits, an Approve too. So a hidden page holds none.
  * Shown again it opens a new one, and what it showed meanwhile is read again. */
 
-export type StreamEvent = 'request.state' | 'request.event' | 'reset';
+export type StreamEvent = 'request.state' | 'request.event' | 'reset' | 'instance';
 
 /** A tab flipped past stays closed: the stream opens once the page has been shown this long. */
 export const SHOWN_FOR = 250;

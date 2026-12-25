@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, undoneText, unitSaid, NO_COPY, withdrawal } from './card';
+	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -14,7 +14,7 @@
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
 	// `shown` counts the times the page was shown again after being hidden, with no stream meanwhile.
-	let { client, id, tick = '', shown = 0, live = [], draft: given }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft } = $props();
+	let { client, id, tick = '', shown = 0, live = [], draft: given, naut }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft; naut?: InstanceEvent['naut_moved'] } = $props();
 	const own = newDraft();
 	const draft = $derived(given ?? own);
 
@@ -222,6 +222,7 @@
 	<p class="meta">{clean(d.state)} · round {d.round} · ${d.cost_usd.toFixed(2)} · {clean(d.where.unit || d.where.page)}{d.timed_out ? ' · timed out' : ''}</p>
 	{#if msg}<p class="err" role="alert">{msg}</p>{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
+	{#if naut}<p class="notice" role="status" aria-label="naut">{NAUT_MOVED[naut]}</p>{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}
 	{#if ahead}

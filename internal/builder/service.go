@@ -45,6 +45,9 @@ type Service struct {
 	// either: the answer is a fallback with a reason.
 	Logic   LogicModels
 	Running func() map[string]string
+	// NautMoved, when there is one, says that naut isn't the one Cuttle started with
+	// (api.InstanceStatus.NautMoved): then no failed checks can be approved.
+	NautMoved func() string
 	// Status answers GET /instance (the runtime). Nil answers an
 	// empty instance.
 	Status func(ctx context.Context) (api.InstanceStatus, error)
@@ -888,6 +891,9 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			}
 			if !plain {
 				return api.Detail{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
+			}
+			if s.nautMoved() {
+				return api.Detail{}, &store.WrongStateError{State: r.State, Why: whyNautMoved}
 			}
 		}
 	}

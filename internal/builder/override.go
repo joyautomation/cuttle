@@ -120,6 +120,8 @@ func (s *Service) overrideView(ctx context.Context, r store.Request) (*api.Overr
 		}
 		if !plain {
 			why = notPlain(r)
+		} else if s.nautMoved() {
+			why = whyNautMoved
 		}
 	}
 	if why != "" {
@@ -127,6 +129,10 @@ func (s *Service) overrideView(ctx context.Context, r store.Request) (*api.Overr
 	}
 	return &api.Override{Hash: o.Hash, Failed: o.Failed}, nil
 }
+
+const whyNautMoved = "naut isn't the one Cuttle started with. Restart cuttle serve, which restarts the units too"
+
+func (s *Service) nautMoved() bool { return s.NautMoved != nil && s.NautMoved() != "" }
 
 // overrodeText names what was overridden, for the log.
 func overrodeText(o *store.Overrode) string {

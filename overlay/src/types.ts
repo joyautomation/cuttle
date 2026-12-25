@@ -217,6 +217,8 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	unpushed_revert?: UnpushedRevert;
 	/** units that couldn't run the commit Cuttle started on, until the next apply */
 	start_failed?: StartFailed[];
+	/** naut isn't the one Cuttle started with */
+	naut_moved?: 'repointed' | 'changed';
 	/** the reverts that a person put on the plant, or sends there now, before their push is through; one on main first */
 	ahead?: AheadRevert[];
 }

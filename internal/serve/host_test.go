@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -269,5 +271,42 @@ func TestRelabelOnlyChangesARunningUnit(t *testing.T) {
 	h.Relabel("gone", "c1")
 	if got := h.Running(); len(got) != 1 || got["a"] != "c1" {
 		t.Fatalf("Running = %v", got)
+	}
+}
+
+// A file that can't be executed is told to Pick at the next start, once; a controller that ran
+// and ended isn't.
+func TestAFileThatCantBeExecutedIsToldToPick(t *testing.T) {
+	h, ctx := fakeHost(t)
+	bad := filepath.Join(filepath.Dir(h.Naut), "bad")
+	if err := os.WriteFile(bad, []byte("not a program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var told []string
+	h.Pick = func(failed string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if told = append(told, failed); len(told) == 1 {
+			return bad
+		}
+		return "/bin/false" // starts, and ends at once
+	}
+	if err := h.Start(ctx, "u", "c1"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		mu.Lock()
+		got := slices.Clone(told)
+		mu.Unlock()
+		if len(got) >= 3 {
+			if !slices.Equal(got[:3], []string{"", bad, ""}) {
+				t.Errorf("Pick was told %q", got[:3])
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no third start: %q", got)
+		}
 	}
 }
