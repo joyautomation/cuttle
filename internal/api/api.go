@@ -785,7 +785,8 @@ type Service interface {
 	// Events is GET /requests/{id}/events.
 	Events(ctx context.Context, c Caller, id string) (EventsResponse, error)
 	// Lost is GET /requests/{id}/lost: the values behind the names in its result's Lost, or,
-	// in review, in its Saved, for people at the front only.
+	// in review, in its Saved, and on a revert what the change it reverts lost. For people at the
+	// front only.
 	Lost(ctx context.Context, c Caller, id string) (LostResponse, error)
 	// Diagram is GET /requests/{id}/diagram?path=: the models of one file
 	// that is in the request's diff, base and tip. not_found for any other
@@ -811,6 +812,40 @@ type Service interface {
 // LostResponse is GET /requests/{id}/lost, by unit.
 type LostResponse struct {
 	Units map[string]LostUnit `json:"units"`
+	// Reverted is only for a revert in review: what the change that it reverts made a unit lose,
+	// and the unit hasn't got back. The revert doesn't bring it back either.
+	Reverted map[string]RevertedUnit `json:"reverted,omitempty"`
+}
+
+// RevertedUnit is what one unit lost by the change that a revert is about. With a Why the values
+// are left out.
+type RevertedUnit struct {
+	At     time.Time       `json:"at,omitzero"` // when the old values were saved
+	Values []RevertedValue `json:"values"`
+	More   int             `json:"more,omitempty"` // values that Values leaves out
+	Some   bool            `json:"some,omitempty"` // it lost more, or may have, and nobody can say what
+	// Why: as in LostUnit; "unread" when what the unit has saved now can't be read; "gone" when it
+	// lost some and the list isn't kept any more; "trouble" when Cuttle couldn't look.
+	Why string `json:"why,omitempty"`
+}
+
+// RevertedUnit's own Whys.
+const (
+	RevertedGone    = "gone"
+	RevertedTrouble = "trouble"
+)
+
+// RevertedValue is one of them, Was and Now as JSON. Without a NowWhy, Now is "" when nothing is
+// saved under the name.
+type RevertedValue struct {
+	Kind string `json:"kind"`
+	What string `json:"what"` // "tag", "variable" or "member"; "" in a list of an older Cuttle
+	Name string `json:"name"`
+	Was  string `json:"was,omitempty"`
+	Now  string `json:"now,omitempty"`
+	// NowWhy is why Now isn't given: "old-list", or "no-word" as in LostUnit.
+	NowWhy string `json:"now_why,omitempty"`
+	Cut    bool   `json:"cut,omitempty"` // Was or Now is only the beginning
 }
 
 // LostUnit is what one unit's new version didn't take over. The values are the plant's own.

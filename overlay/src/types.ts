@@ -99,7 +99,9 @@ export interface Lost { n: number; at: string; lines: UndoneLine[] }
 export interface SavedCheck { unit: string; at?: string; why?: string; lines?: UndoneLine[] }
 export interface LostValue { kind: string; name: string; was?: string; started?: string }
 /** why there are no values: 'sign-in', the unit asks for one of its own; 'no-word', it can't be asked. */
-export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }> }
+export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }>; reverted?: Record<string, RevertedUnit> }
+/** On a revert in review: what the change it reverts made a unit lose, and the unit hasn't got back. now is absent when nothing is saved under the name, or when now_why says why it isn't given: 'old-list' or 'no-word'. */
+export interface RevertedUnit { at?: string; values: { kind: string; what: string; name: string; was?: string; now?: string; now_why?: string; cut?: boolean }[]; more?: number; some?: boolean; why?: string }
 /** Where a unit's saved state differs between the copy from before a version that failed and what that version left; names
  * only. back: the unit runs on the copy again; else nothing was put back. */
 export interface Undone { back: boolean; at: string; lines: UndoneLine[] }

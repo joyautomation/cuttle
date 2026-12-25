@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
@@ -220,18 +221,23 @@ func lostValues(h *serve.NautHost) func(context.Context, contract.UnitApply) api
 	}
 }
 
+// mostCardValues is how many values of a unit a card gets.
+const mostCardValues = 200
+
+// cardText is a value as the card gets it.
+func cardText(b []byte) string {
+	const most = 4000
+	if r := []rune(string(b)); len(r) > most {
+		return string(r[:most]) + "…"
+	}
+	return string(b)
+}
+
 // cardValues are vs as the card gets them.
 func cardValues(vs []serve.LostValue) []api.LostValue {
-	const most = 4000
-	text := func(b []byte) string {
-		if r := []rune(string(b)); len(r) > most {
-			return string(r[:most]) + "…"
-		}
-		return string(b)
-	}
 	out := []api.LostValue{}
-	for _, v := range vs[:min(len(vs), 200)] {
-		out = append(out, api.LostValue{Kind: v.Kind, Name: v.Name, Was: text(v.Was), Started: text(v.Started)})
+	for _, v := range vs[:min(len(vs), mostCardValues)] {
+		out = append(out, api.LostValue{Kind: v.Kind, Name: v.Name, Was: cardText(v.Was), Started: cardText(v.Started)})
 	}
 	return out
 }
@@ -243,6 +249,22 @@ func (s savedChecks) Run(unit string) (string, string, time.Time) { return s.ins
 
 func (s savedChecks) Hidden(ctx context.Context, unit string) string {
 	return s.inst.Nauts.ShowsValues(ctx, unit)
+}
+
+// revertedValue is v as the card of a revert gets it.
+func revertedValue(v serve.WasLost) api.RevertedValue {
+	x := api.RevertedValue{Kind: v.Kind, What: v.What, Name: v.Name, Was: cardText(v.Was), Now: cardText(v.Now), NowWhy: v.NowWhy}
+	x.Cut = strings.HasSuffix(x.Was, "…") || strings.HasSuffix(x.Now, "…") // no JSON ends so
+	return x
+}
+
+func (s savedChecks) LostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) (api.RevertedUnit, bool, error) {
+	l, found, err := s.inst.Nauts.LostAt(ctx, unit, pick)
+	out := api.RevertedUnit{At: l.At, Some: l.Some, Why: l.Why, More: max(0, len(l.Values)-mostCardValues), Values: []api.RevertedValue{}}
+	for _, v := range l.Values[:len(l.Values)-out.More] {
+		out.Values = append(out.Values, revertedValue(v))
+	}
+	return out, found, err
 }
 
 func (s savedChecks) Wants(commit string) ([]string, error) {
