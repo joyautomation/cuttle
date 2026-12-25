@@ -307,8 +307,10 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   The card also says it before you approve: Cuttle loads the change once in a sandbox, with a copy of what the unit has
   saved, and lists what would be lost, or says that it couldn't check. That is a few seconds after the checks have passed,
   and again when the unit was started anew. It can't check while the unit doesn't run what `main` has, or runs another
-  version than the change was made on. While it checks, what else is due waits: another request's approval, a new
-  request's checks, a twin. That is 2 seconds as a rule and about 23 at the most. It doesn't cover substitutes, alarms that are shelved or acknowledged, edits
+  version than the change was made on. An approval also applies what `main` has and a unit doesn't run (a change that failed
+  and was put back), even to a unit that your change isn't about, and it starts a unit that is down. The card has a line
+  for such a unit too, if it has something saved: that Cuttle couldn't check.
+  While it checks, what else is due waits: another request's approval, a new request's checks, a twin. That is 2 seconds as a rule and about 23 at the most. It doesn't cover substitutes, alarms that are shelved or acknowledged, edits
   made on the running unit, and I/O settings, and a value can still change before you approve.
   The card can't tell when a value fits the new version and means something else there (a level that is now in %, say).
   A change that fails is another matter: Cuttle then starts the old version on a copy of everything

@@ -145,6 +145,17 @@ func TestDryBefore(t *testing.T) {
 				os.WriteFile(h.retainPath("u"), []byte(c.saved), 0o600)
 			}
 			b, a := h.DryBefore("u", change)
+			// Without a change in hand: the same word on what holds for every change.
+			why, has := h.HasSaved("u")
+			wantHas, wantWhy := c.saved != "-" && c.saved != `{"tags":{}}`, ""
+			if wantHas && strings.HasSuffix(c.saved, ":") {
+				wantWhy = contract.SavedUnread
+			} else if wantHas && c.runs == "-" {
+				wantWhy = contract.SavedDown
+			}
+			if has != wantHas || why != wantWhy {
+				t.Errorf("has something saved: %v %q", has, why)
+			}
 			if c.load {
 				if a != nil || string(b) != c.saved {
 					t.Fatalf("%s %+v", b, a)

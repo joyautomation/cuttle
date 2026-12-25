@@ -305,7 +305,7 @@ describe('savedText', () => {
 	});
 	it('never passes over what it does not know', () => {
 		expect(savedText({ unit: '', why: 'checking' }).head).toBe("Cuttle hasn't checked yet what this does to the saved values.");
-		for (const why of ['moved', 'down', 'unread', 'ended', 'no-save', 'not-loaded', 'trouble', 'a later reason']) {
+		for (const why of ['moved', 'along', 'down', 'unread', 'ended', 'no-save', 'not-loaded', 'trouble', 'a later reason']) {
 			const s = savedText({ unit: 'lift', at, why });
 			expect(s.head).toMatch(/^Cuttle couldn't check what this does to the saved values of lift(: .+)?\.$/);
 			expect([s.mild, s.end]).toEqual([false, 'Write down the values that matter before you approve.']);

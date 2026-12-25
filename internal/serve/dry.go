@@ -50,23 +50,41 @@ func (h *NautHost) ShowsValues(ctx context.Context, unit string) string {
 	return LostNoWord
 }
 
+// savedNow is what unit has saved. An answer that isn't nil holds for every change.
+func (h *NautHost) savedNow(unit, root string) (b []byte, s savedState, a *DryAnswer) {
+	b, err := readRegular(h.retainPath(unit))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, s, &DryAnswer{Quiet: true}
+	}
+	if err != nil || parseSaved(b, &s) != nil {
+		return nil, s, dryFailed(contract.SavedUnread)
+	}
+	if len(flat(s)) == 0 {
+		return nil, s, &DryAnswer{Quiet: true}
+	}
+	if root == "" { // its next start loads that file, on whatever version it is then
+		return nil, s, dryFailed(contract.SavedDown)
+	}
+	return b, s, nil
+}
+
+// HasSaved says whether unit has something saved that a change could lose, and why no change
+// could be checked with it, "" when one could.
+func (h *NautHost) HasSaved(unit string) (why string, ok bool) {
+	root, _, _ := h.RunOf(unit)
+	if _, _, a := h.savedNow(unit, root); a != nil {
+		return a.Why, !a.Quiet
+	}
+	return "", true
+}
+
 // DryBefore is what unit has saved, for a load of the change whose folder of the unit is dir. An
 // answer that isn't nil needs no load.
 func (h *NautHost) DryBefore(unit, dir string) ([]byte, *DryAnswer) {
 	root, _, _ := h.RunOf(unit)
-	b, err := readRegular(h.retainPath(unit))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, &DryAnswer{Quiet: true}
-	}
-	var before savedState
-	if err != nil || parseSaved(b, &before) != nil {
-		return nil, dryFailed(contract.SavedUnread)
-	}
-	if len(flat(before)) == 0 {
-		return nil, &DryAnswer{Quiet: true}
-	}
-	if root == "" { // its next start loads that file, on whatever version it is then
-		return nil, dryFailed(contract.SavedDown)
+	b, before, known := h.savedNow(unit, root)
+	if known != nil {
+		return nil, known
 	}
 	switch saves(dir) {
 	case savesUnknown:

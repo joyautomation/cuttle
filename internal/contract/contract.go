@@ -91,6 +91,7 @@ type SavedCheck struct {
 const (
 	SavedChecking  = "checking"   // not yet
 	SavedMoved     = "moved"      // the unit runs something else than this change was made on, or than main has
+	SavedAlong     = "along"      // the change isn't about the unit, but main has one that it doesn't run, and that is applied with it
 	SavedDown      = "down"       // the unit isn't running, and has a saved file
 	SavedUnread    = "unread"     // what the unit has saved can't be read
 	SavedEnded     = "ended"      // naut ended with this change before it saved

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -28,6 +31,17 @@ type fakeSaved struct {
 	// entered, when set, makes Check wait until its context ends.
 	entered chan string
 	during  func() // happens while a check runs
+	wants   func(commit string) ([]string, error)
+	empty   map[string]bool // units that have nothing saved
+}
+
+func (f *fakeSaved) Wants(commit string) ([]string, error) { return f.wants(commit) }
+
+func (f *fakeSaved) Has(unit string) (string, bool) {
+	if run, _, _ := f.Run(unit); run == "" {
+		return contract.SavedDown, !f.quiet && !f.empty[unit]
+	}
+	return "", !f.quiet && !f.empty[unit]
 }
 
 func (f *fakeSaved) Run(unit string) (string, string, time.Time) {
@@ -78,7 +92,8 @@ type savedEnv struct {
 }
 
 func savedSetup(t *testing.T) *savedEnv {
-	e := &savedEnv{withdrawSetup(t), &fakeSaved{runs: map[string][2]string{}}}
+	e := &savedEnv{withdrawSetup(t), &fakeSaved{runs: map[string][2]string{}, empty: map[string]bool{},
+		wants: func(string) ([]string, error) { return []string{"lift"}, nil }}}
 	head, _ := e.ws.Head(e.ctx)
 	e.f.starts("lift", "run-1", head)
 	e.b.Saved = e.f
@@ -195,10 +210,13 @@ func TestAnOldAnswerDoesNotStay(t *testing.T) {
 	e.one()
 	e.wants(x, secret)
 	base := e.get(x).Base
+	e.ws.mu.Lock()
+	another := e.ws.put(base, clone(e.ws.commits[base].files), "another", nil)
+	e.ws.mu.Unlock()
 	// Another commit of the change, or another version below it.
 	for what, change := range map[string]func(*store.Request){
-		"commit": func(r *store.Request) { r.Rounds = []store.Round{{N: 2, Commit: "other"}} },
-		"base":   func(r *store.Request) { r.Base = "other" },
+		"commit": func(r *store.Request) { r.Rounds = []store.Round{{N: 2, Commit: another}} },
+		"base":   func(r *store.Request) { r.Base = another },
 	} {
 		r := e.get(x)
 		change(&r)
@@ -459,5 +477,245 @@ func TestNoAnswerWhenMainIsUnread(t *testing.T) {
 	e.wants(x, "lift trouble:")
 	if e.f.count() != 0 {
 		t.Error("it was loaded")
+	}
+}
+
+// savedPlant is a plant of lift and tank under the real reconciler, whose units have something
+// saved. A tank with a file "bad" is unwell, until it is cured.
+type savedPlant struct {
+	*units
+	*fakeSaved
+	cured bool
+}
+
+func (p *savedPlant) Run(unit string) (run, commit string, began time.Time) {
+	if c := p.units.runs[unit]; c != "" {
+		return fmt.Sprintf("run-%d", len(p.got[unit])), c, began
+	}
+	return "", "", began
+}
+
+func (p *savedPlant) Has(unit string) (string, bool) {
+	if p.units.runs[unit] == "" {
+		return contract.SavedDown, true
+	}
+	return "", true
+}
+
+func (p *savedPlant) Health(_ context.Context, unit string) error {
+	if _, bad := p.ws.commits[p.units.runs[unit]].files["units/"+unit+"/bad.yaml"]; bad && !p.cured {
+		return errors.New("unwell")
+	}
+	return nil
+}
+
+func savedPlantSetup(t *testing.T) (*savedEnv, *savedPlant) {
+	e := savedSetup(t)
+	head, _ := e.ws.Head(e.ctx)
+	p := &savedPlant{fakeSaved: e.f, units: &units{ws: e.ws, got: map[string][]string{}, runs: map[string]string{"lift": head, "tank": head}}}
+	e.f.wants = func(string) ([]string, error) { return []string{"lift", "tank"}, nil }
+	(&cutEnv{orderEnv: e.orderEnv}).real(p)
+	e.b.Applier.(*reconcile.Reconciler).HealthWait = time.Millisecond
+	e.b.Saved = p
+	return e, p
+}
+
+// ends approves id and steps until it has ended.
+func (e *savedEnv) ends(id string, s store.State) {
+	e.t.Helper()
+	e.ok(e.approve(id))
+	for !e.get(id).State.Terminal() {
+		e.one()
+	}
+	e.want(id, s)
+}
+
+// A change of tank failed and was put back: main keeps it. An approval of a change that isn't
+// about tank puts it on tank after all, and the card says so before.
+func TestTheCardSaysWhichOtherUnitsAnApprovalRestarts(t *testing.T) {
+	e, p := savedPlantSetup(t)
+	w := e.inReview(lift("w")) // made before the change that fails
+	e.one()
+	note := e.inReview(map[string]string{"units/tank/NOTES.md": "x"})
+	e.one()
+	e.wants(w, secret)
+	e.wants(note, "")
+	e.ends(e.inReview(map[string]string{"units/tank/bad.yaml": "x"}), store.ApplyFailed)
+	for _, id := range []string{w, note} { // at once, without a new round
+		if s := e.says(id); !strings.Contains(s, "tank along:") {
+			t.Fatalf("right after it the card of %s says %q", id, s)
+		}
+	}
+	for did := true; did; {
+		var err error
+		did, err = e.b.Step(e.ctx)
+		e.ok(err)
+	}
+	e.wants(w, secret+"; tank along:")
+	e.wants(note, "tank along:")
+	n := e.f.count()
+	if did, err := e.b.Step(e.ctx); did || err != nil || e.f.count() != n {
+		t.Errorf("looked again: %v %v", did, err)
+	}
+	// A unit with nothing saved has no line; there is none for a unit that main doesn't want here.
+	p.fakeSaved.wants = func(string) ([]string, error) { return []string{"lift"}, nil }
+	e.b.savedOn = nil
+	e.wants(w, secret)
+	p.fakeSaved.wants = func(string) ([]string, error) { return []string{"lift", "tank"}, nil }
+	e.b.savedOn = nil
+
+	p.cured = true
+	was := len(p.got["tank"])
+	e.ends(w, store.Applied)
+	if got := p.got["tank"][was:]; !slices.Equal(got, []string{"stopped", "started"}) {
+		t.Fatalf("tank: %v, so this test shows nothing", got)
+	}
+	e.wants(note, "") // tank runs what main has
+}
+
+// Which units have a line although the change isn't about them, and which don't.
+func TestOtherUnitsOnTheCard(t *testing.T) {
+	e := savedSetup(t)
+	e.f.wants = func(string) ([]string, error) { return []string{"lift", "overview"}, nil }
+	base, _ := e.ws.Head(e.ctx)
+	e.f.starts("overview", "o-1", base)
+	x := e.inReview(lift("x"))
+	e.one()
+	e.wants(x, secret)
+	// main has something else for it, but nothing that restarts it, or for every unit alike: each
+	// goes on with its own files as they were.
+	e.onMain(map[string]string{"units/overview/README.md": "x", "units/overview/tests/a_test.yaml": "x", "shared/limits.yaml": "x"})
+	e.wants(x, secret)
+	head := e.onMain(map[string]string{"units/overview/nautilus.yaml": "name: other\n"})
+	e.wants(x, "lift : SecretName; overview along:")
+	e.f.empty["overview"] = true
+	e.wants(x, secret)
+	e.f.empty["overview"] = false
+	// It takes it over after all, and then it is down.
+	e.f.starts("overview", "o-2", head)
+	e.wants(x, secret)
+	e.f.starts("overview", "", "")
+	e.wants(x, "lift : SecretName; overview down:")
+	e.f.empty["overview"] = true
+	e.wants(x, secret)
+	e.f.empty["overview"] = false
+	// Nobody can compare the two: a line, for a restart is what the reconciler does then.
+	e.f.starts("overview", "o-3", "no such commit")
+	e.wants(x, "lift : SecretName; overview trouble:")
+	// Only the change wants it here.
+	e.f.starts("overview", "", "")
+	own := lastCommit(e.get(x))
+	e.f.wants = func(c string) ([]string, error) {
+		if c == own {
+			return []string{"lift", "overview"}, nil
+		}
+		return []string{"lift"}, nil
+	}
+	e.b.savedOn = nil
+	e.wants(x, "lift : SecretName; overview down:")
+	// Only main wants it here: another change brought it since this one was made.
+	e.f.wants = func(c string) ([]string, error) {
+		if c == own {
+			return []string{"lift"}, nil
+		}
+		return []string{"lift", "overview"}, nil
+	}
+	e.b.savedOn = nil
+	e.wants(x, "lift : SecretName; overview down:")
+	// Nobody knows which units there are.
+	e.f.wants = func(string) ([]string, error) { return nil, errors.New("no system.yaml") }
+	e.b.savedOn = nil
+	e.wants(x, " trouble:")
+}
+
+// A swap of a unit's programs is no new run, and still another version.
+func TestAnAnswerDoesNotOutliveASwap(t *testing.T) {
+	e := savedSetup(t)
+	base, _ := e.ws.Head(e.ctx)
+	head := e.onMain(map[string]string{"units/lift/more.st": "x"})
+	x := e.inReview(map[string]string{"units/lift/other.st": "x"})
+	e.one()
+	e.wants(x, "lift moved:")
+	e.f.starts("lift", "run-1", head)
+	e.wants(x, "lift checking:")
+	e.one()
+	e.wants(x, secret)
+	e.f.starts("lift", "run-1", base)
+	e.wants(x, "lift checking:")
+}
+
+type noExport struct{ *memWS }
+
+func (noExport) Export(context.Context, string, string) error { return errors.New("git broke") }
+
+// A git error is no answer for good: Cuttle tries again, and not all the time.
+func TestAGitErrorIsTriedAgain(t *testing.T) {
+	for _, what := range []string{"the change", "main", "the export"} {
+		t.Run(what, func(t *testing.T) {
+			e := savedSetup(t)
+			x := e.inReview(lift("x"))
+			head := e.onMain(map[string]string{"units/lift/README.md": "x"})
+			to, says := head, "lift trouble:"
+			if what == "the change" {
+				to, says = lastCommit(e.get(x)), " trouble:"
+			}
+			e.b.WS = noDiffTo{e.ws, to}
+			if what == "the export" {
+				e.b.WS = noExport{e.ws}
+			}
+			e.one()
+			if got := e.b.SavedChecks(e.ctx, e.get(x)); len(got) != 1 || got[0].Why != contract.SavedTrouble {
+				t.Fatalf("%+v", got)
+			}
+			e.b.WS = e.ws
+			if did, err := e.b.Step(e.ctx); did || err != nil {
+				t.Fatalf("tried again at once: %v %v", did, err)
+			}
+			e.wants(x, says)
+			if d := time.Until(e.b.savedDue); d < savedAgain/2 || d > savedAgain {
+				t.Errorf("looks again in %s", d)
+			}
+			e.b.mu.Lock()
+			c := e.b.savedBy[x]
+			c.again = time.Now()
+			e.b.savedBy[x] = c
+			e.b.mu.Unlock()
+			e.one()
+			e.wants(x, secret)
+			if _, err := e.b.Step(e.ctx); err != nil || !e.b.savedDue.IsZero() {
+				t.Errorf("%v, and it looks again at %s", err, e.b.savedDue)
+			}
+		})
+	}
+}
+
+// A revert is on the plant and its push still owed: the loop checks nothing then, and the card
+// of another change of the unit doesn't go on saying what was true before.
+func TestAnAnswerWhileARevertIsAheadOfItsPush(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	f := &fakeSaved{runs: map[string][2]string{}, wants: func(string) ([]string, error) { return []string{"lift"}, nil }}
+	x := e.checked(map[string]string{"units/lift/other.st": "x"})
+	r, err := e.st.Transition(x, store.Review, nil)
+	e.ok(err)
+	f.starts("lift", "run-1", e.p.runs)
+	e.b.Saved = f
+	e.b.mu.Lock()
+	head, _ := e.ws.Head(e.ctx)
+	e.b.savedBy[x] = savedCheck{commit: lastCommit(r), base: r.Base, head: head, units: map[string]savedUnit{
+		"lift": {run: "run-1", commit: e.p.runs, say: true, check: contract.SavedCheck{Unit: "lift"}}}}
+	e.b.mu.Unlock()
+	if got := e.b.SavedChecks(e.ctx, r); len(got) != 1 || got[0].Why != "" || got[0].Lines != nil {
+		t.Fatalf("before it: %+v", got)
+	}
+	e.ok(e.click(e.rv))
+	e.one()
+	if rv := e.want(e.rv, store.Applying); !rv.Ahead() || e.p.runs != rv.Merge {
+		t.Fatalf("not ahead: %+v", rv)
+	}
+	for _, run := range []string{"run-1", "run-2"} { // swapped, or started anew
+		f.starts("lift", run, e.p.runs)
+		if got := e.b.SavedChecks(e.ctx, r); len(got) != 1 || got[0].Why != contract.SavedChecking {
+			t.Errorf("%s: %+v", run, got)
+		}
 	}
 }

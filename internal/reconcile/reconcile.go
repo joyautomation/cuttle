@@ -152,6 +152,14 @@ func TouchesRuntime(changed []string) bool {
 	return false
 }
 
+// Touches says what all, the files that differ between what a unit runs and the commit that it
+// is brought to (as ApplyRequest.Changed has them), does to it. own: files of its own that it
+// runs are among them, so it gets another version. root: files are among them that every unit
+// may read, so it restarts, on its own files as they were if not own as well.
+func Touches(all map[string][]string, unit string) (own, root bool) {
+	return TouchesRuntime(all[unit]), !rootSafe(all[""])
+}
+
 // Apply converges this instance to req.Commit. It is idempotent: a unit
 // already running Commit is reported as ActionNone.
 func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
@@ -317,10 +325,11 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		}
 	}
 	changed := all[unit]
-	if !rootSafe(all[""]) {
+	own, root := Touches(all, unit)
+	if root {
 		return r.restart(ctx, ua, unit, req.Commit, cur)
 	}
-	if !TouchesRuntime(changed) {
+	if !own {
 		// Nothing the running controller reads changed: it keeps running, and
 		// the host records it on the new commit, so the next apply finds it
 		// on Prev.

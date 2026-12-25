@@ -45,25 +45,42 @@ type realLift struct {
 
 func newRealLift(t *testing.T) *realLift { return realLiftWith(t, agentBreaks) }
 
-func realLiftWith(t *testing.T, agent string) *realLift {
+func realLiftWith(t *testing.T, agent string) *realLift { return realLiftOn(t, agent, savedManifest) }
+
+func realLiftOn(t *testing.T, agent, manifest string) *realLift {
 	naut := realNaut(t)
 	const system = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"
 	e := newE2ESystem(t, system)
 	seedRepo(t, e.repo, map[string]string{"system.yaml": system, "AGENTS.md": "# agents\n",
-		"units/lift/nautilus.yaml": savedManifest, "units/lift/main.st": "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n"})
+		"units/lift/nautilus.yaml": manifest, "units/lift/main.st": "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n"})
 	e.naut = naut
 	noneLeft(t, e.state)
 	l := &realLift{e2e: e, t: t, agent: agent}
 	l.up()
-	resp, err := http.Post("http://"+nautAddr(t, l.one())+"/api/tags", "application/json", strings.NewReader(`{"name":"Setpoint","value":61.5}`))
+	l.write(`{"name":"Setpoint","value":61.5}`)
+	return l
+}
+
+// write is an operator who enters a value.
+func (l *realLift) write(tag string) {
+	l.t.Helper()
+	resp, err := http.Post("http://"+nautAddr(l.t, l.one())+"/api/tags", "application/json", strings.NewReader(tag))
 	if err != nil {
-		t.Fatal(err)
+		l.t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		t.Fatalf("writing the setpoint: %s", resp.Status)
+		l.t.Fatalf("writing %s: %s", tag, resp.Status)
 	}
-	return l
+}
+
+func (l *realLift) approve(id string) {
+	l.t.Helper()
+	d := l.c.detail(id)
+	if st, b := l.c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
+		l.t.Fatalf("approve: %d %s", st, b)
+	}
 }
 
 // up starts cuttle serve, also once more after it ended.
@@ -350,20 +367,12 @@ func TestTheCardOfAChangeMadeBeforeAFailedOne(t *testing.T) {
 			}
 		}
 	}
-	approve := func(id string) {
-		t.Helper()
-		d := l.c.detail(id)
-		if st, b := l.c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
-			strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
-			t.Fatalf("approve: %d %s", st, b)
-		}
-	}
 	var z, x string
 	l.c, z = l.fileRequestText("another program")
 	wants(z, "lift:") // all fits
 	_, x = l.fileRequestText("retype the setpoint")
 	wants(x, "lift: "+contract.LostType+" Setpoint")
-	approve(x)
+	l.approve(x)
 	d := l.until(x, store.ApplyFailed)
 	if !d.Apply.Units[0].RolledBack || setpoint(t, l.one()) != 61.5 {
 		t.Fatalf("%+v", d.Apply.Units)
@@ -373,9 +382,51 @@ func TestTheCardOfAChangeMadeBeforeAFailedOne(t *testing.T) {
 	}
 	wants(z, "lift:"+contract.SavedMoved)
 	// It would have been wrong to say so.
-	approve(z)
+	l.approve(z)
 	d = l.until(z, store.Applied)
 	if u := d.Apply.Units[0]; u.Lost == nil || len(u.Lost.Lines) != 1 || u.Lost.Lines[0].Kind != contract.LostType {
+		t.Fatalf("nothing was lost, so this test shows nothing: %+v", u)
+	}
+}
+
+// The same, and what made the change fail is gone since. The other request only adds a note, so
+// it restarts nothing by itself. Its approval puts the retyped setpoint on the unit all the same,
+// and its card has said that Cuttle couldn't check.
+func TestTheCardOfANoteAfterAFailedChange(t *testing.T) {
+	agent := "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"brief=$(cat; cat \"$CUTTLE_CONTEXT/context.md\" 2>/dev/null)\n" +
+		"case \"$brief\" in *'retype the setpoint'*) n=1 ;; *) n=0 ;; esac\n" +
+		"if [ \"$n\" = 0 ]; then\n" +
+		"printf 'a note\\n' >> NOTES.md\n" +
+		"else\n" + // the setpoint becomes a DINT, and main.st faults while Idx is 9
+		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' nautilus.yaml\n" +
+		"printf 'PROGRAM PSt\\nVAR Few : ARRAY[0..3] OF DINT; END_VAR\\nOut := Few[Idx];\\nEND_PROGRAM\\n' > main.st\n" +
+		"fi\necho '@cost 0.01'\n"
+	l := realLiftOn(t, agent, strings.Replace(savedManifest, "  - { name: Out,", "  - { name: Idx, role: setpoint, type: INT, init: 9 }\n  - { name: Out,", 1))
+	defer func() { l.down() }()
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	saved := func(id string) []contract.SavedCheck { return l.c.detail(id).Saved }
+	var x, w string
+	l.c, x = l.fileRequestText("retype the setpoint")
+	waitFor(t, "what it would lose", 2*time.Minute, func() bool { s := saved(x); return len(s) == 1 && len(s[0].Lines) == 1 })
+	l.approve(x)
+	d := l.until(x, store.ApplyFailed)
+	if !d.Apply.Units[0].RolledBack || setpoint(t, l.one()) != 61.5 {
+		t.Fatalf("%+v", d.Apply.Units)
+	}
+	l.write(`{"name":"Idx","value":1}`)
+	_, w = l.fileRequestText("a note")
+	l.until(w, store.Review)
+	waitFor(t, "the note's line", time.Minute, func() bool {
+		s := saved(w)
+		return len(s) == 1 && s[0].Unit == "lift" && s[0].Why == contract.SavedAlong
+	})
+	l.approve(w)
+	d = l.until(w, store.Applied)
+	if u := d.Apply.Units[0]; u.Lost == nil || len(u.Lost.Lines) != 1 || u.Lost.Lines[0].Kind != contract.LostType || setpoint(t, l.one()) != 50 {
 		t.Fatalf("nothing was lost, so this test shows nothing: %+v", u)
 	}
 }

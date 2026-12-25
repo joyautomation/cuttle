@@ -362,6 +362,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 /** Why Cuttle has no answer, after "Cuttle couldn't check what this does to the saved values of lift". */
 const NOT_CHECKED: Record<string, string> = {
 	moved: ': this change was made on another version of the unit than the one that runs now, or main has a change to it that isn\'t running. Cuttle can check once the unit runs what main has and this change was made on that',
+	along: ': approving this also applies another change to it, which main has and the unit doesn\'t run. That can be one that failed and was put back',
 	down: ': it isn\'t running. What it has saved is loaded when it starts',
 	unread: ': the file that they are saved in can\'t be read',
 	ended: ': naut ended before it had loaded them',

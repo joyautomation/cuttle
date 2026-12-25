@@ -245,6 +245,16 @@ func (s savedChecks) Hidden(ctx context.Context, unit string) string {
 	return s.inst.Nauts.ShowsValues(ctx, unit)
 }
 
+func (s savedChecks) Wants(commit string) ([]string, error) {
+	sys, err := s.inst.Nauts.System(commit)
+	if err != nil {
+		return nil, err
+	}
+	return sys.UnitsOn(s.inst.Rec.Instance), nil
+}
+
+func (s savedChecks) Has(unit string) (string, bool) { return s.inst.Nauts.HasSaved(unit) }
+
 func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, bool) {
 	a := s.inst.Twins.CheckSaved(ctx, s.inst.Nauts, id, unit, dir)
 	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines}, cardValues(a.Values), !a.Quiet
