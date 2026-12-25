@@ -47,7 +47,7 @@ func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (*contract.Lost,
 	if k.lostNone {
 		return nil, nil
 	}
-	return &contract.Lost{N: 1}, nil
+	return &contract.Lost{N: 1, Lines: []contract.UndoneLine{{Kind: contract.UndoneSubstituteEnded}}}, nil
 }
 func (k *keepHost) Ending() bool { return k.cut && len(k.lost) > 0 }
 

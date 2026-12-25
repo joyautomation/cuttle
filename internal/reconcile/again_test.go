@@ -29,7 +29,7 @@ func TestTheListStandsWhenACommitIsAppliedAgain(t *testing.T) {
 		if again.Lost == nil || again.Lost.N != first.Lost.N || again.Action != first.Action || !again.At.Equal(first.At) {
 			t.Fatalf("again: %+v, at first %+v", again, first)
 		}
-		if again.Lost == first.Lost {
+		if again.Lost == first.Lost || &again.Lost.Lines[0] == &first.Lost.Lines[0] {
 			t.Fatal("the same list, not one like it")
 		}
 		if last, ok := r.LastApply("u"); !ok || last.Lost == nil {
