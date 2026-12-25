@@ -201,8 +201,28 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 	dm := &diagram.Modeler{Naut: o.Naut, Version: o.NautVersion, Runner: d.Runner, WS: d.Repo,
 		Scratch: filepath.Join(state, "diagram"), KeyShaped: builder.KeyShapedString,
 		Logf: func(f string, a ...any) { svc.Logf(f, a...) }}
+	svc.LostValues = lostValues(inst.Nauts)
 	svc.Diagrams, svc.Logic, svc.Running = dm, dm, inst.Nauts.Running
 	return svc, nil
+}
+
+// lostValues is what the card asks for the values behind the names in an apply's result.
+func lostValues(h *serve.NautHost) func(context.Context, contract.UnitApply) api.LostUnit {
+	const most = 4000
+	text := func(b []byte) string {
+		if r := []rune(string(b)); len(r) > most {
+			return string(r[:most]) + "…"
+		}
+		return string(b)
+	}
+	return func(ctx context.Context, u contract.UnitApply) api.LostUnit {
+		vs, why := h.LostValues(ctx, u.Unit, u.Commit, *u.Lost)
+		out := api.LostUnit{Values: []api.LostValue{}, Why: why}
+		for _, v := range vs[:min(len(vs), 200)] {
+			out.Values = append(out.Values, api.LostValue{Kind: v.Kind, Name: v.Name, Was: text(v.Was), Started: text(v.Started)})
+		}
+		return out
+	}
 }
 
 // liveValues is the context builder's read of a running unit's tags.

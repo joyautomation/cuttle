@@ -1,0 +1,611 @@
+package serve
+
+// What of a unit's saved values a new version didn't take over.
+//
+// naut says part of it, in its log only: a line for each value that doesn't fit any more, at the
+// load, before the first scan. A name that the version doesn't have any more it drops without a
+// word: that is found by holding the copy from before the start against the version's own first
+// save. The result of the apply gets the names. The values stay on this machine, in a file
+// beside the copies.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
+)
+
+const (
+	// lostWait is how long an apply waits for all of this. naut saves 2 s after its start.
+	lostWait = 5 * time.Second
+	// keepLost is how many lists of values stay for a unit.
+	keepLost = 20
+	// maxLoadLog is how much of a log is read for the load's lines: they come first.
+	maxLoadLog = 4 << 20
+	// maxLog is where a log is begun anew; what it held stays as <unit>.log.1.
+	maxLog = 10 << 20
+)
+
+// LostValue is one saved value that a version didn't take over.
+type LostValue struct {
+	Kind string          `json:"kind"`
+	Name string          `json:"name"`
+	Was  json.RawMessage `json:"was"`
+	// Started is what the version started with instead, as naut said it at the load; absent
+	// when naut didn't, or cut it.
+	Started json.RawMessage `json:"started,omitempty"`
+}
+
+// lostFile is <n>.lost beside the copies; n is that of the copy.
+type lostFile struct {
+	Commit string         `json:"commit"`
+	Lost   *contract.Lost `json:"lost,omitempty"` // nil: all was taken over
+	Values []LostValue    `json:"values,omitempty"`
+	// Open: the unit showed its live values without a sign-in of its own.
+	Open bool `json:"open"`
+}
+
+func (h *NautHost) lostPath(unit string, n int) string {
+	return filepath.Join(h.beforeDir(unit), fmt.Sprintf("%06d.lost", n))
+}
+
+// logPath is what the unit's controller writes to stderr. It is a file and never a pipe: a
+// controller lives on when Cuttle is killed, and would end at its next line.
+func (h *NautHost) logPath(unit string) string {
+	return filepath.Join(h.StateDir, "units", unit+".log")
+}
+
+// newLog begins the unit's log anew and keeps the one before as <unit>.log.1.
+func (h *NautHost) newLog(unit string) {
+	if err := os.Rename(h.logPath(unit), h.logPath(unit)+".1"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("cuttle: %s: its log: %v", unit, err)
+	}
+}
+
+// openLog opens a log to append to; nil when that can't be done, which stops no controller.
+func openLog(path string) *os.File {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		log.Printf("cuttle: a controller runs without a log: %v", err)
+		return nil
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		log.Printf("cuttle: a controller runs without a log: %s is not a regular file", path)
+		return nil
+	}
+	return f
+}
+
+// TrimLogs cuts the logs that are too long. A controller has its log open, so what is in it is
+// copied and the file emptied; a line written in between is lost.
+func (h *NautHost) TrimLogs() {
+	for unit := range h.Running() {
+		h.mu.Lock()
+		most := int64(maxLog)
+		if !h.read[unit] {
+			most *= 4 // the load's lines are at its head, and nobody has read them yet
+		}
+		h.mu.Unlock()
+		if err := trimLog(h.logPath(unit), most); err != nil {
+			log.Printf("cuttle: %s: cutting its log: %v", unit, err)
+		}
+	}
+}
+
+func trimLog(path string, most int64) error {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= most {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	// The newest part. Without room for it the log is emptied all the same.
+	_, err = f.Seek(-most, io.SeekEnd)
+	if err == nil {
+		os.Remove(path + ".1")
+		var old *os.File
+		if old, err = os.OpenFile(path+".1", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			_, err = io.CopyN(old, f, most)
+			if cerr := old.Close(); err == nil {
+				err = cerr
+			}
+		}
+	}
+	return errors.Join(err, f.Truncate(0))
+}
+
+// Lost implements reconcile.Keeper. It never fails: what can't be found out is said, and the
+// unit runs on.
+func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Kept) (out *contract.Lost) {
+	notCompared := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostNotCompared}}}
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("cuttle: %s: what it didn't take over of its saved values: %v", unit, r)
+			out = notCompared
+		}
+	}()
+	defer h.logRead(unit)
+	if k.Unread {
+		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}
+	}
+	cs := h.copies(unit)
+	if len(cs) == 0 {
+		return nil
+	}
+	c := cs[len(cs)-1]
+	if c.to != label(commit) || c.kind != kindStart || c.size == 0 || !(k.Own || k.Copy == c.name) {
+		return nil // no copy, or nothing was saved
+	}
+	if f, ok := h.readLost(unit, c.n); ok && f.Commit == c.to {
+		return f.Lost // found at an earlier start
+	}
+	notCompared.N, notCompared.At = c.n, c.at
+	copied, err := readRegular(filepath.Join(h.beforeDir(unit), c.name))
+	if err != nil {
+		return notCompared
+	}
+	var before savedState
+	unparsed := parseSaved(copied, &before) != nil
+	if !unparsed && len(flat(before)) == 0 && len(before.Subst.Entries) == 0 {
+		return nil
+	}
+	wait, cancel := context.WithTimeout(ctx, lostWait)
+	defer cancel()
+	lastErr, state := h.retainError(wait, unit)
+	known := state == stateOpen && !k.Own // after a kill this process isn't the one that loaded the copy
+	var after *savedState
+	if !unparsed {
+		if after = h.firstSave(wait, unit); after == nil && (h.Ending() || ctx.Err() != nil) {
+			return notCompared // cut short: the next start looks again
+		}
+	}
+	said := readLoad(h.logPath(unit))
+	f := lostFile{Commit: c.to, Open: state == stateOpen}
+	if unparsed {
+		// naut may read what Cuttle can't.
+		f.Lost = notCompared
+		if said.unread != "" && (!known || lastErr == said.unread) {
+			f.Lost = &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}
+		}
+	} else {
+		f.Lost, f.Values = lost(before, after, said, lastErr, known, time.Now())
+	}
+	if f.Lost != nil {
+		f.Lost.N, f.Lost.At = c.n, c.at
+	}
+	b, err := json.Marshal(f)
+	if err == nil {
+		err = writeSynced(h.lostPath(unit, c.n), b)
+	}
+	if err != nil {
+		log.Printf("cuttle: %s: the old values that it didn't take over could not be kept apart: %v. They are in the copy %s", unit, err, c.name)
+	}
+	h.pruneLost(unit)
+	return f.Lost
+}
+
+// logRead notes that the lines of unit's load aren't needed any more.
+func (h *NautHost) logRead(unit string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.init()
+	h.read[unit] = true
+}
+
+func (h *NautHost) readLost(unit string, n int) (f lostFile, ok bool) {
+	b, err := readRegular(h.lostPath(unit, n))
+	return f, err == nil && json.Unmarshal(b, &f) == nil
+}
+
+func (h *NautHost) pruneLost(unit string) {
+	all, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.lost"))
+	slices.Sort(all)
+	for _, p := range all[:max(0, len(all)-keepLost)] {
+		os.Remove(p)
+	}
+}
+
+func escapeGlob(s string) string {
+	return regexp.MustCompile(`[*?\[\\]`).ReplaceAllString(s, `\$0`)
+}
+
+// Why LostValues gives none.
+const (
+	LostSignIn = "sign-in" // the unit asks for a sign-in of its own before it shows values
+	LostNoWord = "no-word" // it can't be asked whether it does
+)
+
+// LostValues are the values behind the names in l, which unit's start on commit gave: none
+// when they aren't kept any more. Nobody gets here what the unit itself wouldn't show them:
+// why says so then.
+func (h *NautHost) LostValues(ctx context.Context, unit, commit string, l contract.Lost) (vs []LostValue, why string) {
+	f, found := h.readLost(unit, l.N)
+	if !found || f.Commit != label(commit) || f.Lost == nil || !f.Lost.At.Equal(l.At) {
+		return nil, ""
+	}
+	if h.Port(unit) == 0 {
+		if !f.Open {
+			return nil, LostNoWord
+		}
+		return f.Values, ""
+	}
+	switch _, state := h.retainError(ctx, unit); state {
+	case stateOpen:
+		return f.Values, ""
+	case stateSignIn:
+		return nil, LostSignIn
+	}
+	return nil, LostNoWord
+}
+
+// How a unit answers someone who asks for its live values without a sign-in.
+type stateAnswer int
+
+const (
+	stateNone stateAnswer = iota // not at all, or with trouble
+	stateOpen
+	stateSignIn
+)
+
+// retainError is the last trouble that naut had with the saved values, "" for none, and how the
+// unit answered.
+func (h *NautHost) retainError(ctx context.Context, unit string) (string, stateAnswer) {
+	h.mu.Lock()
+	h.init()
+	client := h.Client
+	h.mu.Unlock()
+	port := h.Port(unit)
+	if port == 0 {
+		return "", stateNone
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/state?tags=__none", port), nil)
+	if err != nil {
+		return "", stateNone
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", stateNone
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "", stateSignIn
+	default:
+		return "", stateNone
+	}
+	var s struct {
+		Scan struct {
+			LastRetainError string `json:"lastRetainError"`
+		} `json:"scan"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&s) != nil {
+		return "", stateNone
+	}
+	return s.Scan.LastRetainError, stateOpen
+}
+
+// firstSave is what the unit's run saved first, nil when it hasn't by ctx's end.
+func (h *NautHost) firstSave(ctx context.Context, unit string) *savedState {
+	h.mu.Lock()
+	root, carried := h.roots[unit], h.carried[unit]
+	h.mu.Unlock()
+	path := filepath.Join(root, retainFile)
+	for root != "" && !h.Ending() {
+		if fi, err := os.Lstat(path); err == nil && (carried == nil || !os.SameFile(fi, carried) || !fi.ModTime().Equal(carried.ModTime())) {
+			var s savedState
+			if b, err := readRegular(path); err == nil && len(b) > 0 && parseSaved(b, &s) == nil {
+				return &s
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// loadLine is one value that naut's log says it didn't restore.
+type loadLine struct {
+	what, task, name string // what: "tag", "variable" or "member"
+	saved, keeps     string // JSON, cut by naut at 80 characters; "" for a member
+	why              string // of a member
+}
+
+type loadSaid struct {
+	lines  []loadLine
+	short  bool     // naut counted more than it named
+	unread string   // why naut couldn't read the saved file, "" when it could
+	subs   []string // the substitutes that naut ended, as "<id> <name>"
+}
+
+// naut's own lines, whole: the standard logger's date, the message, and the attributes in
+// their order. A test holds them against the pinned naut.
+const (
+	refusedMsg    = "runtime: a retained value does not fit its declared type and was not restored: it keeps the value it has, its initial value at a start; the values that fit were restored"
+	memberMsg     = "runtime: a retained member was discarded; it starts at its initial value"
+	substituteMsg = "runtime: retained substitute not restored; it ends here and the live value is back"
+	unreadMsg     = "runtime: retained values could not be loaded; the tags start from their initial values"
+)
+
+var logLine = regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (WARN|ERROR) (.*)$`)
+
+func readLoad(path string) (s loadSaid) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return s
+	}
+	defer f.Close()
+	count := map[string]int{} // by what and task: how many naut says there are
+	sc := bufio.NewScanner(io.LimitReader(f, maxLoadLog))
+	sc.Buffer(nil, maxLoadLog)
+	for sc.Scan() {
+		m := logLine.FindStringSubmatch(sc.Text())
+		if m == nil {
+			continue
+		}
+		var l loadLine
+		switch {
+		case m[1] == "ERROR" && strings.HasPrefix(m[2], unreadMsg+" store="):
+			if a, ok := attrs(m[2][len(unreadMsg):], "store", "error"); ok {
+				s.unread = a["error"]
+			}
+			continue
+		case m[1] == "WARN" && strings.HasPrefix(m[2], substituteMsg+" "):
+			if a, ok := attrs(m[2][len(substituteMsg):], "substitute", "id", "error"); ok {
+				s.subs = append(s.subs, a["id"]+" "+a["substitute"])
+			}
+			continue
+		case m[1] == "WARN" && strings.HasPrefix(m[2], memberMsg+" "):
+			a, ok := attrs(m[2][len(memberMsg):], "member", "why")
+			if !ok {
+				continue
+			}
+			l = loadLine{what: "member", name: a["member"], why: a["why"]}
+		case m[1] == "WARN" && strings.HasPrefix(m[2], refusedMsg+" "):
+			rest := m[2][len(refusedMsg):]
+			a, ok := attrs(rest, "tag", "type", "saved", "keeps", "refused", "error")
+			l.what = "tag"
+			if !ok {
+				a, ok = attrs(rest, "variable", "task", "type", "saved", "keeps", "refused", "error")
+				l.what, l.task = "variable", a["task"]
+			}
+			n, err := strconv.Atoi(a["refused"])
+			if !ok || err != nil {
+				continue
+			}
+			l.name, l.saved, l.keeps = a[l.what], a["saved"], a["keeps"]
+			count[l.what+" "+l.task] = max(count[l.what+" "+l.task], n)
+		default:
+			continue
+		}
+		if !slices.Contains(s.lines, l) { // a controller that ended early loads the same again
+			s.lines = append(s.lines, l)
+		}
+	}
+	for _, l := range s.lines {
+		if l.what != "member" {
+			count[l.what+" "+l.task]--
+		}
+	}
+	for _, n := range count {
+		s.short = s.short || n > 0
+	}
+	return s
+}
+
+// attrs reads " k=v k=v" with exactly these keys in this order. A value with a space, a quote
+// or an equals sign is quoted, so no value can pass for a key.
+func attrs(s string, keys ...string) (map[string]string, bool) {
+	out := map[string]string{}
+	for _, k := range keys {
+		rest, ok := strings.CutPrefix(s, " "+k+"=")
+		if !ok {
+			return out, false
+		}
+		if strings.HasPrefix(rest, `"`) {
+			q, err := strconv.QuotedPrefix(rest)
+			if err != nil {
+				return out, false
+			}
+			out[k], _ = strconv.Unquote(q)
+			s = rest[len(q):]
+			continue
+		}
+		i := strings.IndexByte(rest, ' ')
+		if i < 0 {
+			i = len(rest)
+		}
+		out[k], s = rest[:i], rest[i:]
+	}
+	return out, s == ""
+}
+
+// lost holds the copy from before a start against what naut said at the load and against the
+// version's first save, nil when there was none in time. Others write to the same log, so a name
+// counts only if the copy has it, a line of naut's only if it gives the value that the copy has,
+// and a loss without a name only if naut's own state (lastErr) has trouble with saved values.
+// known is false when that state isn't to be had: then the log is all there is.
+func lost(before savedState, after *savedState, said loadSaid, lastErr string, known bool, now time.Time) (*contract.Lost, []LostValue) {
+	had := flat(before)
+	var has map[string]json.RawMessage
+	if after != nil {
+		has = saved(*after)
+	}
+	if known && said.unread != "" && lastErr == said.unread {
+		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil
+	}
+	var vs []LostValue
+	some := said.short || said.unread != ""
+	seen := map[string]bool{}
+	for _, l := range said.lines {
+		key := l.what + " " + l.name
+		if l.what == "variable" {
+			key = l.what + " " + l.task + "." + l.name
+		}
+		was, ok := find(had, key)
+		if !ok || l.what != "member" && clipped(was) != l.saved {
+			some = some || l.saved != "null"
+			continue
+		}
+		v := LostValue{Kind: contract.LostType, Name: strings.SplitN(key, " ", 2)[1], Was: was}
+		is, still := find(has, key)
+		if still && same(is, was) {
+			continue
+		}
+		switch {
+		case has != nil && !still, has == nil && l.what == "member" && !strings.HasPrefix(l.why, "its type changed"):
+			v.Kind = contract.LostGone
+		case has != nil && json.Valid([]byte(l.keeps)) && same(is, json.RawMessage(l.keeps)):
+			// Two witnesses: a program that changed it since may also have written the line.
+			v.Started = json.RawMessage(l.keeps)
+		}
+		if !seen[key] {
+			seen[key] = true
+			vs = append(vs, v)
+		}
+	}
+	if has != nil {
+		for key, was := range had {
+			if _, still := has[key]; !still && !seen[key] {
+				vs = append(vs, LostValue{Kind: contract.LostGone, Name: strings.SplitN(key, " ", 2)[1], Was: was})
+			}
+		}
+		for _, s := range before.Subst.Entries {
+			if !s.over(now.UnixMilli()) && slices.Contains(said.subs, fmt.Sprintf("%d %s", s.ID, s.Name)) && !slices.ContainsFunc(after.Subst.Entries, func(o savedSubstitute) bool { return o.ID == s.ID && o.Name == s.Name }) {
+				vs = append(vs, LostValue{Kind: contract.LostSubstitute, Name: s.Name})
+			}
+		}
+	}
+	slices.SortFunc(vs, func(a, b LostValue) int {
+		if c := strings.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	l := &contract.Lost{}
+	for _, kind := range []string{contract.LostType, contract.LostGone, contract.LostSubstitute} {
+		var names []string
+		for _, v := range vs {
+			if v.Kind == kind {
+				names = append(names, v.Name)
+			}
+		}
+		if len(names) > 0 {
+			l.Lines = append(l.Lines, nameLine(kind, names))
+		}
+	}
+	// A save that fails is noted in the same place, and says something else.
+	trouble := strings.HasPrefix(lastErr, "retained ") && !strings.HasPrefix(lastErr, "retained program ")
+	if trouble && len(said.lines) == 0 || some && (trouble || !known || said.unread != "" && lastErr != "") {
+		l.Lines = append(l.Lines, contract.UndoneLine{Kind: contract.LostSome})
+	}
+	if has == nil && (len(had) > 0 || len(before.Subst.Entries) > 0) {
+		l.Lines = append(l.Lines, contract.UndoneLine{Kind: contract.LostNotCompared})
+	}
+	if len(l.Lines) == 0 {
+		return nil, nil
+	}
+	return l, vs
+}
+
+// flat is saved without the nulls. A null is no value to lose: a REAL that was no number.
+func flat(s savedState) map[string]json.RawMessage {
+	out := saved(s)
+	maps.DeleteFunc(out, func(_ string, v json.RawMessage) bool {
+		t := bytes.TrimSpace(v)
+		return len(t) == 0 || bytes.Equal(t, []byte("null"))
+	})
+	return out
+}
+
+// saved is everything that s saves, by what it is and its name, as naut's log says them.
+func saved(s savedState) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	put := func(k string, v json.RawMessage) { out[k] = v }
+	for n, v := range s.Tags {
+		put("tag "+n, v)
+	}
+	for task, m := range s.Locals {
+		for n, v := range m {
+			put("variable "+task+"."+n, v)
+		}
+	}
+	for inst, m := range s.Members {
+		for p, v := range m {
+			if !strings.HasPrefix(p, "[") {
+				p = "." + p
+			}
+			var e struct {
+				Value json.RawMessage `json:"value"`
+			}
+			if json.Unmarshal(v, &e) == nil && e.Value != nil {
+				v = e.Value
+			}
+			put("member "+inst+p, v)
+		}
+	}
+	return out
+}
+
+// find is all[key], or the part of a saved struct that key names below one.
+func find(all map[string]json.RawMessage, key string) (json.RawMessage, bool) {
+	if v, ok := all[key]; ok {
+		return v, true
+	}
+	i := strings.LastIndexByte(key, '.')
+	if i < 0 {
+		return nil, false
+	}
+	up, ok := find(all, key[:i])
+	if !ok {
+		return nil, false
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(up, &m) != nil {
+		return nil, false
+	}
+	v, ok := m[key[i+1:]]
+	return v, ok
+}
+
+// clipped is v as naut's log gives a saved value.
+func clipped(v json.RawMessage) string {
+	var x any
+	if json.Unmarshal(v, &x) != nil {
+		return ""
+	}
+	b, err := json.Marshal(x)
+	if err != nil {
+		return ""
+	}
+	if r := []rune(string(b)); len(r) > 80 {
+		return string(r[:80]) + "..."
+	}
+	return string(b)
+}

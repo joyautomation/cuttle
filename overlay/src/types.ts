@@ -91,7 +91,13 @@ export interface UnitApply {
 	/** it was started, and no copy of its saved values could be made before */
 	no_copy?: boolean;
 	undone?: Undone;
+	lost?: Lost;
 }
+/** What the version that runs now didn't take over of what the unit had saved; names only. client.lost has the values. */
+export interface Lost { n: number; at: string; lines: UndoneLine[] }
+export interface LostValue { kind: string; name: string; was?: string; started?: string }
+/** why there are no values: 'sign-in', the unit asks for one of its own; 'no-word', it can't be asked. */
+export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }> }
 /** Where a unit's saved state differs between the copy from before a version that failed and what that version left; names
  * only. back: the unit runs on the copy again; else nothing was put back. */
 export interface Undone { back: boolean; at: string; lines: UndoneLine[] }

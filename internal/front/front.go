@@ -604,7 +604,7 @@ func (f *Front) request(w http.ResponseWriter, r *http.Request) {
 
 var opActions = map[string]authz.Action{
 	"answer": authz.Answer, "comment": authz.Comment, "approve": authz.Approve, "apply-now": authz.ApplyNow, "apply-again": authz.ApplyAgain,
-	"reject": authz.Reject, "stop": authz.Stop, "revert": authz.Revert, "events": authz.Events, "diagram": authz.Diagram,
+	"reject": authz.Reject, "stop": authz.Stop, "revert": authz.Revert, "events": authz.Events, "lost": authz.Lost, "diagram": authz.Diagram,
 	"pickup": authz.Pickup, "drop": authz.Drop, "share": authz.Share,
 }
 
@@ -693,6 +693,9 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, res, err)
 	case "events":
 		res, err := f.Service.Events(ctx, c, id)
+		reply(w, http.StatusOK, res, err)
+	case "lost":
+		res, err := f.Service.Lost(ctx, c, id)
 		reply(w, http.StatusOK, res, err)
 	case "diagram":
 		res, err := f.Service.Diagram(ctx, c, id, r.URL.Query().Get("path"))

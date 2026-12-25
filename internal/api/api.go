@@ -767,6 +767,9 @@ type Service interface {
 	Instance(ctx context.Context, c Caller) (InstanceStatus, error)
 	// Events is GET /requests/{id}/events.
 	Events(ctx context.Context, c Caller, id string) (EventsResponse, error)
+	// Lost is GET /requests/{id}/lost: the values behind the names in its result's Lost, for
+	// people at the front only.
+	Lost(ctx context.Context, c Caller, id string) (LostResponse, error)
 	// Diagram is GET /requests/{id}/diagram?path=: the models of one file
 	// that is in the request's diff, base and tip. not_found for any other
 	// path.
@@ -786,6 +789,28 @@ type Service interface {
 	// compared in constant time; a wrong one is not_found. The caller adds
 	// Content-Disposition: attachment and X-Content-Type-Options: nosniff.
 	Attachment(ctx context.Context, requestID, attachmentID, token string) (store.Attachment, io.ReadCloser, error)
+}
+
+// LostResponse is GET /requests/{id}/lost, by unit.
+type LostResponse struct {
+	Units map[string]LostUnit `json:"units"`
+}
+
+// LostUnit is what one unit's new version didn't take over. The values are the plant's own.
+type LostUnit struct {
+	Values []LostValue `json:"values"`
+	// Why there are none here: "sign-in" when the unit asks for a sign-in of its own before it
+	// shows values, "no-word" when it can't be asked. "" also for values not kept any more.
+	Why string `json:"why,omitempty"`
+}
+
+// LostValue is one of them: Was is JSON as the unit had saved it, and Started what the new
+// version started with instead, "" when that isn't known. A long one is cut.
+type LostValue struct {
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Was     string `json:"was,omitempty"`
+	Started string `json:"started,omitempty"`
 }
 
 // UnitsV1 is the units of cuttle.instance/v1, from GET /instance's.

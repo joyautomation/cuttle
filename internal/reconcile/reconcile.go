@@ -70,6 +70,9 @@ type Keeper interface {
 	StartBack(ctx context.Context, unit, commit string, k Kept) (*contract.Undone, error)
 	// Well says that an apply of the unit was OK.
 	Well(unit string)
+	// Lost is what unit, which runs commit well since the start that k is from, didn't take
+	// over of what it had saved: nil for nothing. It never takes long and never fails.
+	Lost(ctx context.Context, unit, commit string, k Kept) *contract.Lost
 }
 
 // Kept is what a start did about the unit's saved state. The zero value: it ended before
@@ -78,6 +81,8 @@ type Kept struct {
 	Copy string // the copy that this start made
 	Own  bool   // none was due: the version ran on this state before
 	None bool   // no copy could be made, and the unit was started
+	// Unread: there was a saved state and it can't be read, so the unit started without it.
+	Unread bool
 }
 
 // Reconciler implements contract.Applier.
@@ -385,6 +390,9 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 		ua.Commit = commit
 		if kp, ok := r.Host.(Keeper); ok {
 			kp.Well(ua.Unit)
+			if k != nil {
+				ua.Lost = kp.Lost(ctx, ua.Unit, commit, *k)
+			}
 		}
 		return ua
 	}

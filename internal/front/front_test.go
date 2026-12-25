@@ -63,6 +63,10 @@ func (s *fakeSvc) Get(_ context.Context, c api.Caller, id string) (api.Detail, e
 	s.rec(c, "get")
 	return api.Detail{}, store.ErrNotFound
 }
+func (s *fakeSvc) Lost(_ context.Context, c api.Caller, _ string) (api.LostResponse, error) {
+	s.rec(c, "lost")
+	return api.LostResponse{Units: map[string]api.LostUnit{"u": {Values: []api.LostValue{{Name: "LevelSP", Was: "71.5"}}}}}, nil
+}
 func (s *fakeSvc) Answer(_ context.Context, c api.Caller, _ string, _ api.AnswerBody) (api.Detail, error) {
 	s.rec(c, "answer")
 	return api.Detail{}, nil
@@ -950,5 +954,22 @@ func TestLogicDiagramRoute(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 204 || resp.Header.Get("Access-Control-Allow-Origin") != unitO {
 		t.Errorf("preflight: %d %v", resp.StatusCode, resp.Header)
+	}
+}
+
+// A unit's old values are the plant's: for a person signed in at the front, and in no cache.
+func TestTheLostValuesAreForASignedInPersonOnly(t *testing.T) {
+	s, svc, f := setup(t)
+	const path = "/_cuttle/api/requests/r1/lost"
+	if r := do(t, s, f, "GET", path, frontO, nil, nil, false); r.StatusCode != 401 || len(svc.calls) != 0 {
+		t.Fatalf("no session: %d %v", r.StatusCode, svc.calls)
+	}
+	if r := do(t, s, f, "GET", path, twinO, nil, nil, true); r.StatusCode != 403 || len(svc.calls) != 0 {
+		t.Fatalf("a twin's page: %d %v", r.StatusCode, svc.calls)
+	}
+	r := do(t, s, f, "GET", path, frontO, nil, nil, true)
+	b, _ := io.ReadAll(r.Body)
+	if r.StatusCode != 200 || !strings.Contains(string(b), "71.5") || r.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %q %s", r.StatusCode, r.Header.Get("Cache-Control"), b)
 	}
 }

@@ -18,7 +18,7 @@ var origins = Origins{
 	Twins: map[string]string{twin: "r-1"},
 }
 
-var allActions = []Action{Login, Create, List, Get, Answer, Comment, Approve, ApplyNow, ApplyAgain, Reject, Stop, Revert, Pickup, Drop, Share, Events, Diagram, Logic, Stream, Instance, ReadUnit}
+var allActions = []Action{Login, Create, List, Get, Answer, Comment, Approve, ApplyNow, ApplyAgain, Reject, Stop, Revert, Pickup, Drop, Share, Events, Lost, Diagram, Logic, Stream, Instance, ReadUnit}
 
 func req(a Action, origin string, l Listener) Req {
 	return Req{Action: a, Method: methods[a], Origin: origin, Listener: l, Session: true, Origins: origins}
@@ -42,7 +42,7 @@ func TestRuleTable(t *testing.T) {
 	onFront := Listener{Kind: Front}
 	allowed := map[string]map[Action]bool{
 		front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true,
-			Approve: true, ApplyNow: true, ApplyAgain: true, Reject: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Diagram: true, Logic: true, Stream: true, Instance: true},
+			Approve: true, ApplyNow: true, ApplyAgain: true, Reject: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true},
 		lift: {Create: true, List: true, Logic: true, Stream: true},
 		twin: {},
 	}
@@ -339,7 +339,7 @@ func TestAgentRights(t *testing.T) {
 			t.Errorf("%s: code %s", a, code(t, err))
 		}
 	}
-	for _, a := range []Action{Approve, ApplyNow, ApplyAgain, Reject, Stop, Revert, Pickup, Drop, Share, Login, Events, Stream} {
+	for _, a := range []Action{Approve, ApplyNow, ApplyAgain, Reject, Stop, Revert, Pickup, Drop, Share, Login, Events, Lost, Stream} {
 		if rights[Agent][a] {
 			t.Errorf("the rule table gives an agent %s", a)
 		}

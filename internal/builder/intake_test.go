@@ -125,6 +125,7 @@ func TestIntakeServiceReachesNoDecision(t *testing.T) {
 		"Diagram":      func(c api.Caller) error { _, err := s.Diagram(e.ctx, c, res.ID, "units/a/programs/x.ld"); return err },
 		"LogicDiagram": func(c api.Caller) error { _, err := s.LogicDiagram(e.ctx, c, "lift", "main"); return err },
 		"Events":       func(c api.Caller) error { _, err := s.Events(e.ctx, c, res.ID); return err },
+		"Lost":         func(c api.Caller) error { _, err := s.Lost(e.ctx, c, res.ID); return err },
 		"Subscribe":    func(c api.Caller) error { _, err := s.Subscribe(e.ctx, c, ""); return err },
 	}
 	it := reflect.TypeOf((*api.Service)(nil)).Elem()

@@ -2,14 +2,14 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, undoneText, unitSaid, NO_COPY, withdrawal } from './card';
+	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, undoneText, unitSaid, NO_COPY, withdrawal } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Prose from './Prose.svelte';
 	import DiagramView from './DiagramView.svelte';
 	import TwinNotes from './TwinNotes.svelte';
-	import type { AgentEvent, Detail, FileDiff, InstanceEvent } from './types';
+	import type { AgentEvent, Detail, FileDiff, InstanceEvent, LostResponse } from './types';
 
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
@@ -81,6 +81,15 @@
 	async function loadEvents() {
 		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
 	}
+	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
+	let old = $state<LostResponse['units']>({});
+	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost));
+	$effect(() => {
+		void tick;
+		const mine = id;
+		old = {};
+		if (anyLost) client.lost(mine).then((r) => { if (mine === id) old = r.units; }, () => {}); // the names say enough
+	});
 	$effect(() => { void id; void tick; void draft.lost; load(); loadEvents(); });
 
 	// What a request waits for, and what the remote says, change without a new state or
@@ -362,6 +371,14 @@
 							<p>{undone.head}</p>
 							{#if undone.lines.length}<ul>{#each undone.lines as l}<li>{l}</li>{/each}</ul>{/if}
 							{#if undone.rest}<details><summary><Icon name="chevron-right" size={18} />Other values that changed</summary><p>{undone.rest}</p></details>{/if}
+						</div>
+					{/if}
+					{@const lost = lostText(u, old[u.unit])}
+					{#if lost}
+						<div class="notice lost" role="note" aria-label="Saved values that {clean(u.unit)} didn't take over">
+							<p><b>{lost.head}</b>{#if lost.at}{' '}{lost.at}{/if}</p>
+							{#if lost.lines.length}<ul>{#each lost.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
+							{#if lost.end}<p>{lost.end}</p>{/if}
 						</div>
 					{/if}
 					{#if u.no_copy}<p class="notice">{NO_COPY}</p>{/if}

@@ -68,22 +68,9 @@ func undone(before, after []byte, now time.Time) *contract.Undone {
 	at := now.UnixMilli()
 	u := &contract.Undone{}
 	add := func(kind string, names []string) {
-		if len(names) == 0 {
-			return
+		if len(names) > 0 {
+			u.Lines = append(u.Lines, nameLine(kind, names))
 		}
-		slices.Sort(names)
-		names = slices.Compact(names)
-		l := contract.UndoneLine{Kind: kind}
-		if len(names) > maxUndone {
-			names, l.More = names[:maxUndone], len(names)-maxUndone
-		}
-		for _, n := range names {
-			if r := []rune(n); len(r) > maxUndoneName {
-				n = string(r[:maxUndoneName]) + "…"
-			}
-			l.Names = append(l.Names, n)
-		}
-		u.Lines = append(u.Lines, l)
 	}
 	count := func(kind string, n int) {
 		if n > 0 {
@@ -196,6 +183,23 @@ func addUndone(u, x *contract.Undone) *contract.Undone {
 		o.Names, o.More = slices.Compact(slices.Sorted(slices.Values(slices.Concat(o.Names, l.Names)))), max(o.More, l.More)
 	}
 	return u
+}
+
+// nameLine is a line that gives names, in order.
+func nameLine(kind string, names []string) contract.UndoneLine {
+	slices.Sort(names)
+	names = slices.Compact(names)
+	l := contract.UndoneLine{Kind: kind}
+	if len(names) > maxUndone {
+		names, l.More = names[:maxUndone], len(names)-maxUndone
+	}
+	for _, n := range names {
+		if r := []rune(n); len(r) > maxUndoneName {
+			n = string(r[:maxUndoneName]) + "…"
+		}
+		l.Names = append(l.Names, n)
+	}
+	return l
 }
 
 func parseSaved(b []byte, into *savedState) error {

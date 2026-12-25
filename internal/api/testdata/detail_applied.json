@@ -239,7 +239,20 @@
         "error": "",
         "commit": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
         "rolled_back": false,
-        "at": "2026-12-09T18:12:00Z"
+        "at": "2026-12-09T18:12:00Z",
+        "lost": {
+          "n": 3,
+          "at": "2026-12-09T18:11:58Z",
+          "lines": [
+            {
+              "kind": "lost-type",
+              "names": [
+                "LevelSP"
+              ],
+              "more": 1
+            }
+          ]
+        }
       }
     ]
   },

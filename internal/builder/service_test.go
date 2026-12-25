@@ -501,7 +501,7 @@ func TestServiceInstance(t *testing.T) {
 	}
 	noNull(t, st)
 	// Which alarms are shelved and what is substituted is for people at the front only.
-	last := &contract.UnitApply{Unit: "lift", RolledBack: true, Undone: &contract.Undone{Back: true, Lines: []contract.UndoneLine{{Kind: contract.UndoneShelved, Names: []string{"A1"}}}}}
+	last := &contract.UnitApply{Unit: "lift", RolledBack: true, Undone: &contract.Undone{Back: true, Lines: []contract.UndoneLine{{Kind: contract.UndoneShelved, Names: []string{"A1"}}}}, Lost: &contract.Lost{N: 1}}
 	s.Status = func(context.Context) (api.InstanceStatus, error) {
 		return api.InstanceStatus{Units: []api.UnitStatus{{Unit: "lift", LastApply: last}}}, nil
 	}
@@ -510,13 +510,46 @@ func TestServiceInstance(t *testing.T) {
 		want bool
 	}{{agent, false}, {front, true}} {
 		st, err := s.Instance(e.ctx, c.c)
-		if err != nil || st.Units[0].LastApply == nil || !st.Units[0].LastApply.RolledBack || (st.Units[0].LastApply.Undone != nil) != c.want {
+		if err != nil || st.Units[0].LastApply == nil || !st.Units[0].LastApply.RolledBack || (st.Units[0].LastApply.Undone != nil) != c.want || (st.Units[0].LastApply.Lost != nil) != c.want {
 			t.Errorf("%s: %+v %v", c.c.From, st.Units, err)
 		}
 	}
 	s.Status = func(context.Context) (api.InstanceStatus, error) { return api.InstanceStatus{}, errors.New("down") }
 	if _, err := s.Instance(e.ctx, front); code(err) != api.CodeInternal {
 		t.Errorf("err %v", err)
+	}
+}
+
+// The values behind the names in a result: for people at the front, and nobody else.
+func TestServiceLost(t *testing.T) {
+	e, s := svcSetup(t, editLift)
+	id := e.create("change it", "lift")
+	if _, err := e.st.Update(id, func(x *store.Request) error {
+		x.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{{Unit: "lift", Commit: "c", Lost: &contract.Lost{N: 3}}, {Unit: "tank"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	s.LostValues = func(context.Context, contract.UnitApply) api.LostUnit {
+		asked++
+		return api.LostUnit{Values: []api.LostValue{{Name: "LevelSP", Was: "71.5"}}}
+	}
+	for _, c := range []api.Caller{agent, {From: authz.Service}, {From: authz.Runner}} {
+		if res, err := s.Lost(e.ctx, c, id); err == nil || len(res.Units) != 0 {
+			t.Errorf("%s got %+v", c.From, res)
+		}
+	}
+	if asked != 0 {
+		t.Error("the values were read for somebody who may not have them")
+	}
+	res, err := s.Lost(e.ctx, front, id)
+	if err != nil || asked != 1 || len(res.Units) != 1 || res.Units["lift"].Values[0].Was != "71.5" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	s.LostValues = nil
+	if res, err := s.Lost(e.ctx, front, id); err != nil || res.Units == nil || len(res.Units) != 0 {
+		t.Fatalf("%+v %v", res, err)
 	}
 }
 

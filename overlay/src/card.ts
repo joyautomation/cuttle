@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, UnitApply } from './types';
+import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, LostResponse, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -315,6 +315,44 @@ export function undoneText(u: UnitApply): { head: string; lines: string[]; rest:
 			return n ? `${t}: ${n}` : `${t}.`;
 		}),
 		rest: rest ? names(rest) : '',
+	};
+}
+const LONG = 200;
+/** What a version didn't take over of what the unit had saved, and the old values where the server gave them (by). */
+export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { head: string; at?: string; lines: { text: string; whole?: string }[]; end?: string } | undefined {
+	const x = u.lost;
+	if (!x?.lines.length) return undefined;
+	const unit = clean(u.unit), has = (k: string) => x.lines.find((l) => l.kind === k);
+	const count = (k: string) => (has(k)?.names?.length ?? 0) + (has(k)?.more ?? 0);
+	const n = count('lost-type') + count('lost-gone');
+	const lines: { text: string; whole?: string }[] = [];
+	for (const l of x.lines) {
+		if (l.kind === 'lost-type' || l.kind === 'lost-gone') {
+			const why = l.kind === 'lost-type' ? 'Its type changed.' : 'This version no longer has it, or no longer saves it.';
+			for (const name of l.names ?? []) {
+				const v = by?.values.find((y) => y.kind === l.kind && y.name === name);
+				const was = v?.was ? clean(v.was) : '', started = v?.started ? clean(v.started) : '';
+				const long = was.length > LONG || started.length > LONG;
+				lines.push({ text: `${clean(name)}${was ? `: was ${clip(was, LONG)}${started ? `, started at ${clip(started, LONG)}` : ''}` : ''}. ${why}`,
+					...(long ? { whole: `was ${was}${started ? `\nstarted at ${started}` : ''}` } : {}) });
+			}
+			if (l.more) lines.push({ text: `And ${l.more} more. ${why.replace('Its type', 'Their type').replaceAll(' it', ' them')}` });
+		} else if (l.kind === 'lost-substitute') {
+			for (const name of l.names ?? []) lines.push({ text: `The substitute on ${clean(name)} was ended; ${clean(name)} shows its live value again.` });
+			if (l.more) lines.push({ text: `${l.more} more substitutes were ended.` });
+		} else if (l.kind === 'lost-some') lines.push({ text: `Some ${n ? 'other ' : ''}values were not taken over. Cuttle can't say which.` });
+		else if (l.kind === 'lost-not-compared') lines.push({ text: 'Cuttle couldn\'t check whether this version still has every value that was saved.' });
+	}
+	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });
+	if (n && by?.why === 'no-word') lines.push({ text: `The old values aren't shown while ${unit} doesn't answer.` });
+	return {
+		head: has('lost-all') ? `Nothing that ${unit} had saved was taken over: the file can't be read.`
+			: n ? `${n} saved ${n === 1 ? 'value was' : 'values were'} not taken over by ${unit}.`
+			: has('lost-some') ? `Not every saved value was taken over by ${unit}.`
+			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : `Saved values of ${unit}`,
+		at: n && x.at && !x.at.startsWith('0001') ? `${n === 1 ? 'It was' : 'They were'} saved before this version started, ${when(x.at)}.` : undefined,
+		lines,
+		end: n || has('lost-some') || has('lost-all') ? 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
 }
 export const NO_COPY = 'It was started although no copy of its saved values could be made. A value that didn\'t fit is lost. Is the disk full?';

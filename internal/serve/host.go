@@ -52,6 +52,8 @@ type NautHost struct {
 	exports map[string]string      // unit -> the export dir this host made for the run
 	warned  map[string]string      // unit -> the last reason logged for not starting it
 	saved   map[string]*sync.Mutex // unit -> the lock on its saved file and the copies (saved.go)
+	carried map[string]os.FileInfo // unit -> the saved file that its run started from, as it was then
+	read    map[string]bool        // unit -> the lines of its load in its log were read
 	trials  map[string]bool        // unit -> its trial copy is of the run that just ended
 	told    sync.Map               // the units of which this process gave a roll-back's list
 }
@@ -63,6 +65,8 @@ func (h *NautHost) init() {
 		h.units = map[string]string{}
 		h.roots = map[string]string{}
 		h.exports = map[string]string{}
+		h.carried = map[string]os.FileInfo{}
+		h.read = map[string]bool{}
 	}
 	if h.Client == nil {
 		h.Client = &http.Client{Timeout: 5 * time.Second}
@@ -313,11 +317,16 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		os.RemoveAll(dir)
 		return kept, back, h.Ctx.Err()
 	}
+	if !kept.Own { // else the lines of this version's first load are still in it
+		h.newLog(unit)
+	}
+	carried, _ := os.Lstat(filepath.Join(udir, retainFile))
 	lock := h.lock(unit)
 	err = h.Sup.Start(h.Ctx, Spec{
 		Name:  "unit:" + unit,
 		Port:  true,
 		Lock:  &lock,
+		Log:   h.logPath(unit),
 		Grace: h.grace(),
 		Cmd: func(ctx context.Context, port int) *exec.Cmd {
 			c := exec.CommandContext(ctx, h.Naut, runArgs...)
@@ -333,7 +342,8 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		return kept, back, err
 	}
 	h.mu.Lock()
-	h.units[unit], h.roots[unit], h.exports[unit] = commit, udir, dir
+	h.units[unit], h.roots[unit], h.exports[unit], h.carried[unit] = commit, udir, dir, carried
+	h.read[unit] = false
 	h.mu.Unlock()
 	return kept, back, nil
 }
@@ -349,6 +359,9 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (rec
 	}
 	b, err := readRegular(h.retainPath(unit))
 	if err != nil {
+		if kept.Unread = !errors.Is(err, os.ErrNotExist); kept.Unread {
+			log.Printf("cuttle: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))
+		}
 		return kept, nil
 	}
 	return kept, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
@@ -454,6 +467,7 @@ func (h *NautHost) Stop(unit string) error {
 	delete(h.units, unit)
 	delete(h.roots, unit)
 	delete(h.exports, unit)
+	delete(h.carried, unit)
 	h.mu.Unlock()
 	if root == "" {
 		return nil

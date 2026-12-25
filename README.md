@@ -295,14 +295,21 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
 - **Saved values can be lost when a change gives a tag another type.** If the saved value (a setpoint, say) doesn't fit
   the new type, the unit starts with that tag at its initial value; a struct with one such member starts whole at its
-  initial value. The card doesn't say so, and reverting the change doesn't bring the value back. Write such values down
-  before you approve. A change that fails is another matter: Cuttle then starts the old version on a copy of everything
+  initial value. A value whose tag the change renames or removes is dropped too. After the apply the card lists what was
+  not taken over, with the old values, for as long as Cuttle keeps them (the last 20 starts of a unit). Reverting the
+  change doesn't bring a value back: enter it again. Nothing says so before you approve, so write such values down first.
+  The card can't tell when a value fits the new version and means something else there (a level that is now in %, say).
+  A change that fails is another matter: Cuttle then starts the old version on a copy of everything
   that the unit had saved, and the card names what that undid. The same holds
   when Cuttle is stopped while the new version is being tried (a restart of the machine, say): its next start goes back.
   If Cuttle is killed then, or the power fails, its next start goes back too, with those values if that is within 10 minutes
   of the first try. After that the unit goes on with what the failed version left, and the card names what differs.
   Those values are then in the copy in the state directory, under `retain/`, and not on the unit.
   A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
+- **A unit's own messages** (its controller's log) are in the state directory, `units/<unit>.log`, and not in `serve.log`.
+  Each start of a unit begins a new one and keeps the one before as `<unit>.log.1`. Cuttle cuts a log at 10 MB
+  (at 40 MB while it has yet to look at a new version's first lines). A
+  controller that outlives a killed Cuttle goes on writing, and nothing cuts its log until Cuttle runs again.
 - The example plant runs simulated; connecting real devices is not part of this page.
 
 ## More
