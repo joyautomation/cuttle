@@ -175,6 +175,34 @@ func TestWhichLostValuesCanBePutBack(t *testing.T) {
 	}
 }
 
+// A tick stands for the values and not for how the file is laid out. A value that says why it has
+// no present one has none, and an empty tick chooses nothing.
+func TestWhatATickStandsForInAPutBack(t *testing.T) {
+	tick := func(seen, why string) string {
+		v := WasLost{NowWhy: why, put: tagPut("Lim", `{"Hi":1}`, seen)}
+		v.offer("u")
+		return v.Tick
+	}
+	if x := tick(`{"Hi":2}`, ""); x == "" || x != tick(`{ "Hi": 2 }`, "") || x == tick(`{"Hi":3}`, "") {
+		t.Error("the tick isn't that of the values")
+	}
+	if tick("", LostNoWord) != "" {
+		t.Error("one without a word on the present value has a tick")
+	}
+	s := newSavedHost(t)
+	s.runsA()
+	if err := writeSynced(s.h.lostPath("u", 9), []byte(`{"commit":"c3","from":"c1","open":true,"lost":{"n":9,"at":"2026-12-20T14:02:00Z","lines":[]},"values":[`+
+		`{"kind":"lost-type","what":"member","name":"P1.SP","was":4}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if l, _, err := s.h.LostAt(s.h.Ctx, "u", by3); err != nil || len(l.Values) != 1 || l.Values[0].Tick != "" {
+		t.Fatalf("this shows nothing: %+v %v", l, err)
+	}
+	if err := s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, by3, []string{""}); err != ErrPutChanged {
+		t.Errorf("an empty tick: %v", err)
+	}
+}
+
 var approvedAt = time.Date(2026, 12, 25, 9, 0, 0, 123456789, time.UTC)
 
 // lostBoth has u run c3, which lost both of its values.
