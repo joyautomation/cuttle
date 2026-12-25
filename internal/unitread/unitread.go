@@ -58,6 +58,9 @@ type State struct {
 	Tags    map[string]any    `json:"tags"`
 	Quality map[string]string `json:"quality"`
 	Forces  map[string]any    `json:"forces"`
+	// Stuck is the tasks that aren't scanning. A controller too old to say
+	// gives none.
+	Stuck []StuckTask `json:"stuck"`
 }
 
 // Meta is GET /api/meta: each tag's type and description. Quality is true

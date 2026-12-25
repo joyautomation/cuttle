@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
@@ -504,6 +505,7 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 		w.WriteString("No live values: " + val(err.Error()) + "\n\n")
 		return
 	}
+	stuckLines(w, live.State)
 	// What stands against a tag: under its own name, its members' and its
 	// elements'.
 	declared, values := map[string]bool{}, map[string]any{}
@@ -578,6 +580,30 @@ func owner(declared map[string]bool, name string) string {
 		}
 	}
 	return ""
+}
+
+// stuckLines says which tasks aren't scanning. Their values aren't marked:
+// which tags a task writes isn't known.
+func stuckLines(w *bytes.Buffer, st unitread.State) {
+	named, more := st.Stalled()
+	if len(named) == 0 {
+		return
+	}
+	for _, t := range named {
+		since := "is not scanning"
+		if t.SinceMs != 0 {
+			since = "has not scanned since " + val(time.UnixMilli(t.SinceMs).UTC().Format(time.RFC3339))
+		}
+		writes := "what it writes is"
+		if t.Task == unitread.MainTask {
+			writes = "what it writes, and the inputs, are"
+		}
+		fmt.Fprintf(w, "Task %s %s: %s old, not live.\n", val(hidden(t.Task)), since, writes)
+	}
+	if more > 0 {
+		fmt.Fprintf(w, "%d more tasks are not scanning: what they write is old too.\n", more)
+	}
+	w.WriteString("Which tags a task writes isn't known here, so no value is marked for this.\n\n")
 }
 
 // markText says what stands against a tag, and against which of its members
