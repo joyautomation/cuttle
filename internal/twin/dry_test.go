@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ type dryRunner struct {
 	err  error
 	spec sandbox.Spec
 	done chan struct{}
-	left bool // something of it doesn't end
+	left atomic.Bool // something of it doesn't end
 }
 
 func (r *dryRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, error) {
@@ -46,7 +47,7 @@ func (r *dryRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, er
 }
 func (r *dryRunner) Wait() (int, error)       { <-r.done; return 0, nil }
 func (r *dryRunner) Stop(time.Duration) error { return nil }
-func (r *dryRunner) Gone() bool               { return !r.left }
+func (r *dryRunner) Gone() bool               { return !r.left.Load() }
 
 // runningUnit is a host whose unit lift runs, and has saved what is given. Its naut only waits.
 func runningUnit(t *testing.T, naut, saved, exportDir string) *serve.NautHost {
@@ -196,7 +197,13 @@ func TestCheckSavedLeavesWhatDoesNotEnd(t *testing.T) {
 	exp := dryExport(t, "name: lift\nretain: {}\n")
 	h := runningUnit(t, "", drySaved, exp)
 	logged(t)
-	r := &dryRunner{naut: saves(dryLoad, drySaved), left: true}
+	r := &dryRunner{naut: func(s string, out io.Writer) bool {
+		locked := filepath.Join(s, "locked")
+		os.MkdirAll(filepath.Join(locked, "in"), 0o700)
+		os.Chmod(locked, 0)
+		return saves(dryLoad, drySaved)(s, out)
+	}}
+	r.left.Store(true)
 	m := &Manager{Runner: r, Naut: "/nonexistent/naut", StateDir: t.TempDir(), stopLimit: 100 * time.Millisecond}
 	if a := m.CheckSaved(context.Background(), h, "r-1", "lift", exp); a.Why != "" {
 		t.Errorf("%+v", a)
@@ -206,6 +213,16 @@ func TestCheckSavedLeavesWhatDoesNotEnd(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(filepath.Join(m.StateDir, SavedDir, "r-1")); len(ents) != 1 {
 		t.Errorf("%v", ents)
+	}
+	// It has ended: all of it goes, also a folder that the change locked.
+	r.left.Store(false)
+	for begun := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if ents, _ := os.ReadDir(filepath.Join(m.StateDir, SavedDir, "r-1")); len(ents) == 0 {
+			break
+		}
+		if time.Since(begun) > 5*time.Second {
+			t.Fatal("what was left of it stays")
+		}
 	}
 }
 

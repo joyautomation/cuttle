@@ -30,12 +30,12 @@ type DryAnswer struct {
 
 func dryFailed(why string) *DryAnswer { return &DryAnswer{Why: why} }
 
-// RunOf names unit's present run, another one after each start, and the commit that it runs:
-// "" when it doesn't run.
-func (h *NautHost) RunOf(unit string) (run, commit string) {
+// RunOf names unit's present run, another one after each start, the commit that it runs and when
+// it was started: "" when it doesn't run.
+func (h *NautHost) RunOf(unit string) (run, commit string, began time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.roots[unit], h.units[unit]
+	return h.roots[unit], h.units[unit], h.began[unit]
 }
 
 // ShowsValues is "" when unit shows its live values without a sign-in of its own, else
@@ -53,10 +53,7 @@ func (h *NautHost) ShowsValues(ctx context.Context, unit string) string {
 // DryBefore is what unit has saved, for a load of the change whose folder of the unit is dir. An
 // answer that isn't nil needs no load.
 func (h *NautHost) DryBefore(unit, dir string) ([]byte, *DryAnswer) {
-	root, _ := h.RunOf(unit)
-	if root == "" {
-		return nil, &DryAnswer{Quiet: true}
-	}
+	root, _, _ := h.RunOf(unit)
 	b, err := readRegular(h.retainPath(unit))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, &DryAnswer{Quiet: true}
@@ -67,6 +64,9 @@ func (h *NautHost) DryBefore(unit, dir string) ([]byte, *DryAnswer) {
 	}
 	if len(flat(before)) == 0 {
 		return nil, &DryAnswer{Quiet: true}
+	}
+	if root == "" { // its next start loads that file, on whatever version it is then
+		return nil, dryFailed(contract.SavedDown)
 	}
 	switch saves(dir) {
 	case savesUnknown:

@@ -137,7 +137,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		{ kind: 'lost-type', name: 'Recipe', was: JSON.stringify(Array.from({ length: 120 }, (_, i) => i / 4)), started: '[0,0]' }] } } };
 	// In review: what approving it would do to the units' saved values.
 	const at = '2026-12-24T14:02:00Z';
-	add('r-losing', review, { saved: [{ unit: 'lift-station', at, lines: lost.lines.slice(0, 2) }, { unit: 'overview', at }, { unit: 'pump-house', at, why: 'moved' }] });
+	add('r-losing', review, { saved: [{ unit: 'lift-station', at, lines: lost.lines.slice(0, 2) }, { unit: 'overview', at }, { unit: 'pump-house', at, why: 'moved' }, { unit: 'spare', at, why: 'down' }] });
 	add('r-unchecked', review, { saved: [{ unit: '', why: 'checking' }] });
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));

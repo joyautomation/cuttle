@@ -110,6 +110,7 @@ type Builder struct {
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
 	savedBy   map[string]savedCheck // what Saved said, per request in review (savedcheck.go)
+	savedDue  time.Time             // when to look again at a request whose unit was started just now
 	twinNow   map[string]*twinRun   // the start that twinOf's links are of
 	gating    string                // the request whose gate runs now, "" for none
 	stopped   map[string]string     // requests whose gate run was stopped, until it starts again: the revert it was for
@@ -402,7 +403,7 @@ func (b *Builder) Run(ctx context.Context) error {
 		}
 		wait := b.Times.Sweep
 		b.mu.Lock()
-		due := []time.Time{b.nextLapse, b.holdEnd, b.lookAgain}
+		due := []time.Time{b.nextLapse, b.holdEnd, b.lookAgain, b.savedDue}
 		b.mu.Unlock()
 		for _, next := range due {
 			if d := time.Until(next); !next.IsZero() && d < wait {

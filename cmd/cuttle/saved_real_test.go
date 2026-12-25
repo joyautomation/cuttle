@@ -311,3 +311,71 @@ func TestTheCardSaysBeforeApproveWhatWouldBeLost(t *testing.T) {
 		t.Error("a value is in the log of serve")
 	}
 }
+
+// A change that failed was put back: main keeps it, and the unit doesn't run it. Approving
+// another change, made before it, applies both. The card of that one doesn't say that all fits.
+func TestTheCardOfAChangeMadeBeforeAFailedOne(t *testing.T) {
+	agent := "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"brief=$(cat; cat \"$CUTTLE_CONTEXT/context.md\" 2>/dev/null)\n" +
+		"case \"$brief\" in *'retype the setpoint'*) n=1 ;; *) n=0 ;; esac\n" +
+		"if [ \"$n\" = 0 ]; then\n" + // z: another program, nothing about the setpoint
+		"sed -i 's/program: main.st/program: other.st/' nautilus.yaml\n" +
+		"printf 'PROGRAM PO\\nOut := Setpoint;\\nEND_PROGRAM\\n' > other.st\n" +
+		"else\n" + // x: the setpoint becomes a DINT, and main.st faults
+		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' nautilus.yaml\n" +
+		"printf 'PROGRAM PSt\\nVAR Few : ARRAY[0..3] OF DINT; Nth : INT := 99; END_VAR\\nOut := Few[Nth];\\nEND_PROGRAM\\n' > main.st\n" +
+		"fi\necho '@cost 0.01'\n"
+	l := realLiftWith(t, agent)
+	defer func() { l.down() }()
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	says := func(id string) string {
+		d := l.c.detail(id)
+		if d.State != store.Review || len(d.Saved) != 1 {
+			return fmt.Sprintf("%s %+v", d.State, d.Saved)
+		}
+		s := d.Saved[0].Unit + ":" + d.Saved[0].Why
+		for _, x := range d.Saved[0].Lines {
+			s += " " + x.Kind + " " + strings.Join(x.Names, " ")
+		}
+		return s
+	}
+	wants := func(id, what string) {
+		t.Helper()
+		for end := time.Now().Add(time.Minute); says(id) != what; time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("the card says %q, want %q", says(id), what)
+			}
+		}
+	}
+	approve := func(id string) {
+		t.Helper()
+		d := l.c.detail(id)
+		if st, b := l.c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json",
+			strings.NewReader(fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))); st != http.StatusOK {
+			t.Fatalf("approve: %d %s", st, b)
+		}
+	}
+	var z, x string
+	l.c, z = l.fileRequestText("another program")
+	wants(z, "lift:") // all fits
+	_, x = l.fileRequestText("retype the setpoint")
+	wants(x, "lift: "+contract.LostType+" Setpoint")
+	approve(x)
+	d := l.until(x, store.ApplyFailed)
+	if !d.Apply.Units[0].RolledBack || setpoint(t, l.one()) != 61.5 {
+		t.Fatalf("%+v", d.Apply.Units)
+	}
+	if s := says(z); s == "lift:" {
+		t.Fatal("right after it, the card still says that all fits")
+	}
+	wants(z, "lift:"+contract.SavedMoved)
+	// It would have been wrong to say so.
+	approve(z)
+	d = l.until(z, store.Applied)
+	if u := d.Apply.Units[0]; u.Lost == nil || len(u.Lost.Lines) != 1 || u.Lost.Lines[0].Kind != contract.LostType {
+		t.Fatalf("nothing was lost, so this test shows nothing: %+v", u)
+	}
+}

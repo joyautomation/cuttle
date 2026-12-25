@@ -139,7 +139,8 @@ type Detail struct {
 	Diff     Diff                `json:"diff"`
 	Twins    []contract.TwinLink `json:"twins"`
 	// Saved is what approving it would do to the units' saved values, in review, for a person.
-	// A unit without a line has nothing saved that it could lose. Empty for an agent.
+	// A unit that it restarts and that has no line has nothing saved that it could lose. Empty for
+	// an agent.
 	Saved []contract.SavedCheck `json:"saved,omitempty"`
 	// Waiting is why a queued request has no runner to take it. Absent
 	// when it isn't queued, and when one that may take it is connected:

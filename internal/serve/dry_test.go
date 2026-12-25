@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
 )
@@ -58,24 +59,24 @@ func TestDryAfter(t *testing.T) {
 // An answer is of one run: a unit that was started anew has another one, on the same commit too.
 func TestRunOf(t *testing.T) {
 	s := newSavedHost(t)
-	if run, commit := s.h.RunOf("u"); run != "" || commit != "" {
+	if run, commit, _ := s.h.RunOf("u"); run != "" || commit != "" {
 		t.Fatalf("it doesn't run: %q %q", run, commit)
 	}
 	s.runsA()
-	was, commit := s.h.RunOf("u")
-	if was == "" || commit != "c1" {
+	was, commit, began := s.h.RunOf("u")
+	if was == "" || commit != "c1" || time.Since(began) > time.Minute {
 		t.Fatalf("%q %q", was, commit)
 	}
 	if err := s.h.Stop("u"); err != nil {
 		t.Fatal(err)
 	}
-	if run, _ := s.h.RunOf("u"); run != "" {
+	if run, _, _ := s.h.RunOf("u"); run != "" {
 		t.Fatalf("stopped: %q", run)
 	}
 	if err := s.h.Start(s.h.Ctx, "u", "c1"); err != nil {
 		t.Fatal(err)
 	}
-	if run, commit := s.h.RunOf("u"); run == "" || run == was || commit != "c1" {
+	if run, commit, now := s.h.RunOf("u"); run == "" || run == was || commit != "c1" || !now.After(began) {
 		t.Fatalf("started anew: %q %q, was %q", run, commit, was)
 	}
 }
@@ -84,7 +85,7 @@ func TestRunOf(t *testing.T) {
 func TestShowsValues(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsA()
-	root, _ := s.h.RunOf("u")
+	root, _, _ := s.h.RunOf("u")
 	check := func(what, why string) {
 		t.Helper()
 		if got := s.h.ShowsValues(s.h.Ctx, "u"); got != why {
@@ -114,7 +115,10 @@ func TestDryBefore(t *testing.T) {
 	}{
 		"loads":                       {saved: some, runs: keeps, change: keeps, load: true},
 		"names its file as it is":     {saved: some, runs: keeps, change: "name: u\nretain: { file: retain.json }\n", load: true},
-		"doesn't run":                 {saved: some, runs: "-", change: keeps, quiet: true},
+		"doesn't run":                 {saved: some, runs: "-", change: keeps, why: contract.SavedDown},
+		"never ran":                   {saved: "-", runs: "-", change: keeps, quiet: true},
+		"doesn't run, saved nothing":  {saved: `{"tags":{}}`, runs: "-", change: keeps, quiet: true},
+		"doesn't run, a broken save":  {saved: `{"tags":`, runs: "-", change: keeps, why: contract.SavedUnread},
 		"nothing saved yet":           {saved: "-", runs: keeps, change: keeps, quiet: true},
 		"an empty save":               {saved: `{"tags":{}}`, runs: keeps, change: keeps, quiet: true},
 		"a broken save":               {saved: `{"tags":`, runs: keeps, change: keeps, why: contract.SavedUnread},

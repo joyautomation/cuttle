@@ -90,7 +90,8 @@ type SavedCheck struct {
 // Why there is no answer in a SavedCheck.
 const (
 	SavedChecking  = "checking"   // not yet
-	SavedMoved     = "moved"      // the unit runs something else than this change was made on
+	SavedMoved     = "moved"      // the unit runs something else than this change was made on, or than main has
+	SavedDown      = "down"       // the unit isn't running, and has a saved file
 	SavedUnread    = "unread"     // what the unit has saved can't be read
 	SavedEnded     = "ended"      // naut ended with this change before it saved
 	SavedNoSave    = "no-save"    // naut saved nothing in time

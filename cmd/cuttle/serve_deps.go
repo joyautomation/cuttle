@@ -239,7 +239,7 @@ func cardValues(vs []serve.LostValue) []api.LostValue {
 // savedChecks is the builder's SavedChecker over an instance.
 type savedChecks struct{ inst *instance.Instance }
 
-func (s savedChecks) Run(unit string) (string, string) { return s.inst.Nauts.RunOf(unit) }
+func (s savedChecks) Run(unit string) (string, string, time.Time) { return s.inst.Nauts.RunOf(unit) }
 
 func (s savedChecks) Hidden(ctx context.Context, unit string) string {
 	return s.inst.Nauts.ShowsValues(ctx, unit)

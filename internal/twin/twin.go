@@ -325,7 +325,7 @@ func (m *Manager) leave(u *unit, left *sandbox.Left) {
 		}
 		log.Printf("cuttle: twin %s: %s has ended", u.name, left)
 		if aside != "" {
-			os.RemoveAll(aside)
+			wipe(aside)
 		}
 	}()
 }
