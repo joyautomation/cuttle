@@ -28,6 +28,7 @@ type fakePutBack struct {
 	became  string // the kind of what became of it
 	keepErr error
 	dropErr error
+	onKeep  func()
 }
 
 func (f *fakePutBack) Fits(context.Context, string, string, string, func([]contract.LostList) (int, error)) map[string]bool {
@@ -43,6 +44,9 @@ func (f *fakePutBack) KeepPutBack(_ context.Context, unit, id string, at time.Ti
 	}
 	if f.kept == nil {
 		f.kept = map[string]PutBack{}
+	}
+	if f.onKeep != nil {
+		f.onKeep()
 	}
 	f.kept[unit+" "+id] = PutBack{Request: id, Approved: at, Unit: unit, Names: []string{"SecretName"}}
 	return nil
@@ -109,8 +113,12 @@ func TestATickedValueGoesWithTheApproval(t *testing.T) {
 	if d := e.get(r).Decision; !k.Approved.Equal(d.At) || d.At.IsZero() {
 		t.Fatalf("kept for %v, approved at %v", k.Approved, d.At)
 	}
+	other := PutBack{Request: "r-20261225-9999", Approved: k.Approved, Unit: "tank", Names: []string{"Another"}}
+	e.f.kept["tank another"] = other
 	res, err := e.s.Lost(e.ctx, front, r)
 	e.ok(err)
+	delete(e.f.kept, "tank another")
+	e.b.UsePutBack(r, "c", k.Approved.Add(1))
 	if !reflect.DeepEqual(res.Chosen, map[string][]string{"lift": {"SecretName"}}) {
 		t.Errorf("the card gets %v", res.Chosen)
 	}
@@ -162,6 +170,7 @@ func TestWhatRefusesAnApprovalWithTicks(t *testing.T) {
 		"the value changed":        {func(e *savedEnv, r string) { e.f.tick = "t2" }, []string{"t1"}, whyPutChanged},
 		"one of two is unknown":    {func(e *savedEnv, r string) {}, []string{"t1", "t0"}, whyPutChanged},
 		"an empty one":             {func(e *savedEnv, r string) {}, []string{""}, whyPutChanged},
+		"a value without a tick":   {func(e *savedEnv, r string) { e.f.tick = "" }, []string{""}, whyPutChanged},
 		"it changes in between":    {func(e *savedEnv, r string) { e.f.keepErr = ErrPutChanged }, []string{"t1"}, whyPutChanged},
 		"a full disk":              {func(e *savedEnv, r string) { e.f.keepErr = errors.New("no space at /srv") }, []string{"t1"}, whyNotKept},
 		"it doesn't fit":           {func(e *savedEnv, r string) { e.fit(r, map[string]bool{"fit": false}) }, []string{"t1"}, whyPutChanged},
@@ -176,6 +185,10 @@ func TestWhatRefusesAnApprovalWithTicks(t *testing.T) {
 			if !errors.As(err, &w) || w.Why != c.says {
 				t.Fatalf("it says %v", err)
 			}
+			if !e.b.putMu.TryLock() {
+				t.Fatal("the lock is still held")
+			}
+			e.b.putMu.Unlock()
 			if x := e.want(r, store.Review); x.Decision != nil || len(e.f.kept) != 0 {
 				t.Errorf("something is left: %+v, %v", x.Decision, e.f.kept)
 			}
@@ -252,6 +265,28 @@ func TestOnlyARevertPutsBack(t *testing.T) {
 		t.Errorf("an agent: %v", err)
 	}
 	e2.ok(e2.approves(r)) // no lock is left
+}
+
+// The approval itself is refused after its choice was kept: that goes too.
+func TestAnApprovalThatFailsKeepsNoChoice(t *testing.T) {
+	e, r := putSetup(t)
+	e.f.onKeep = func() { e.comment(r, "once more") }
+	if err := e.approves(r, "t1"); err == nil || len(e.f.kept) != 0 {
+		t.Errorf("%v, kept %v", err, e.f.kept)
+	}
+	e.want(r, store.Queued)
+}
+
+// Its result names no unit, so its activity has the word on what wasn't put back.
+func TestAPutBackOfAUnitWithoutAResult(t *testing.T) {
+	e, r := putSetup(t)
+	e.ok(e.approves(r, "t1"))
+	said := ""
+	e.b.Sink = sinkFunc(func(_ string, _ int, ev Event) { said += ev.Text })
+	e.b.tellPutBack(e.get(r), &contract.ApplyResult{})
+	if !strings.Contains(said, "back into lift are not") || strings.Contains(said, "71.0") {
+		t.Errorf("it says %q", said)
+	}
 }
 
 // A choice is kept for one approval that has no result yet, however a request left that.

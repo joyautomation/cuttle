@@ -30,7 +30,7 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 	const saved = `{"version":3,"tags":{"SP":62,"Other":9007199254740993,"Wide":1.10,"S":"a<b","N":null},` +
 		`"members":{"P1":{"SP":{"type":"DINT","value":5},"[1].K":{"type":"REAL","value":1.0}},"P2":{"SP":{"type":"REAL","value":2}}},` +
 		`"locals":{"Main":{"N":7},"Slow":{"N":8}},` +
-		`"paramBases":{"SP":62,"Other":1,"P1.SP":5,"P1[1].K":0.5,"P2.SP":3},` +
+		`"paramBases":{"SP":62,"N":5,"Other":1,"P1.SP":5,"P1[1].K":0.5,"P2.SP":3},` +
 		`"paramEdits":{"SP":{"by":"a","atMs":9007199254740993,"val":62},"Other":{"by":"b"},"P1.SP":{"by":"a"}},` +
 		`"paramCommitted":{"SP":62,"P1.SP":5},"programs":{"Main":{"x":1.50}}}`
 	for _, c := range []struct {
@@ -41,7 +41,7 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 	}{
 		{"a tag", []PutValue{tagPut("SP", "71.50", "62")}, map[string]string{"tags.SP": "71.50", "paramBases.SP": "", "paramEdits.SP": ""}, "SP", ""},
 		{"a removed tag", []PutValue{tagPut("Old", `{"A":[1,2.0]}`, "")}, map[string]string{"tags.Old": `{"A":[1,2.0]}`}, "Old", ""},
-		{"a null counts as nothing", []PutValue{tagPut("N", "9007199254740995", "")}, map[string]string{"tags.N": "9007199254740995"}, "N", ""},
+		{"a null counts as nothing", []PutValue{tagPut("N", "9007199254740995", "")}, map[string]string{"tags.N": "9007199254740995", "paramBases.N": ""}, "N", ""},
 		{"a member, with its type", []PutValue{{Name: "P1.SP", Place: []string{"members", "P1", "SP"}, Type: "REAL", Was: raw("4.5"), Seen: raw("5")}},
 			map[string]string{"members.P1.SP": `{"type":"REAL","value":4.5}`, "paramBases.P1.SP": "", "paramEdits.P1.SP": ""}, "P1.SP", ""},
 		{"a member of an array of instances", []PutValue{{Name: "P1[1].K", Place: []string{"members", "P1", "[1].K"}, Type: "REAL", Was: raw("4"), Seen: raw("1.0")}},
@@ -260,7 +260,10 @@ func TestAChosenValueIsInWhatTheRevertStartsOn(t *testing.T) {
 	if got := s.became(); got != contract.PutDone+" Pulses SP" {
 		t.Errorf("became: %s", got)
 	}
-	if err := s.h.DropPutBack("u", "r-1"); err != nil || len(s.h.PutBacks()) != 0 || s.became() != "no choice" {
+	if _, ok := s.h.PutBackDone("u", "r-1", approvedAt.Add(time.Nanosecond)); ok {
+		t.Error("another approval has a choice")
+	}
+	if err := s.h.DropPutBack("u", "r-1"); err != nil || s.h.hasPutIn("u", "c4") || len(s.h.PutBacks()) != 0 || s.became() != "no choice" {
 		t.Errorf("after it: %v, %s", err, s.became())
 	}
 	if err := s.h.DropPutBack("u", "r-1"); err != nil {
@@ -430,6 +433,9 @@ func TestNoPutBackWithoutACopyOrAWrite(t *testing.T) {
 		fails func(h *NautHost, p string) bool
 		want  string
 	}{
+		"no word on that either": {func(h *NautHost, p string) bool {
+			return filepath.Dir(p) == h.beforeDir("u") && !strings.HasSuffix(p, ".back")
+		}, contract.PutNoCopy + " SP"},
 		"no copy": {func(h *NautHost, p string) bool {
 			return strings.HasSuffix(p, ".start.json") || strings.HasSuffix(p, trialFile)
 		}, contract.PutNoCopy + " SP"},
@@ -459,6 +465,69 @@ func TestNoPutBackWithoutACopyOrAWrite(t *testing.T) {
 				t.Errorf("became %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// The start goes by what it did, also when that can't be noted.
+func TestAPutBackThatCannotBeNoted(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	testHookWrite = func(p string) error {
+		if strings.HasSuffix(p, ".back") {
+			return syscall.EIO
+		}
+		return nil
+	}
+	defer func() { testHookWrite = func(string) error { return nil } }()
+	s.reverts("c4", "c3", nil)
+	if got, was := s.has(), s.became(); got != `{"tags":{"SP":71.5}}` || was != contract.PutDone+" SP" {
+		t.Errorf("it started on %s, and became %s", got, was)
+	}
+	s.saves(`{"tags":{"SP":86420}}`)
+	s.h.Stop("u")
+	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c4", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.has(); got != `{"tags":{"SP":86420}}` {
+		t.Errorf("put back once more: %s", got)
+	}
+}
+
+func TestAPutBackWithNothingSaved(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	s.h.Stop("u")
+	if err := os.Remove(s.h.retainPath("u")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c4", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.became(); got != contract.PutFailed+" SP" {
+		t.Errorf("became %s", got)
+	}
+}
+
+// The list says where a value is in the file, and of what type a member was.
+func TestTheListSaysWhereAValueWas(t *testing.T) {
+	var before, after savedState
+	if parseSaved([]byte(`{"tags":{"Old":8.5},"locals":{"main":{"Runs":3}},"members":{"P1":{"SP":{"type":"REAL","value":4}}}}`), &before) != nil ||
+		parseSaved([]byte(`{"tags":{}}`), &after) != nil {
+		t.Fatal("the files can't be read")
+	}
+	_, vs := lost(before, &after, loadSaid{}, "", true, time.Now())
+	got := map[string]string{}
+	for _, v := range vs {
+		got[v.Name] = strings.Join(v.Place, "/") + " " + v.Type
+	}
+	if want := map[string]string{"Old": "tags/Old ", "main.Runs": "locals/main/Runs ", "P1.SP": "members/P1/SP REAL"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, want %v", got, want)
 	}
 }
 

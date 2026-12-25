@@ -51,9 +51,9 @@ const (
 	whyNotKept    = "the old values to be put back could not be kept, so nothing was approved. Approving without a tick works"
 )
 
-// keepsChoice: r is approved and has no result yet, so what was chosen at its approval holds.
+// keepsChoice: r is approved, as its state says, and has no result yet, so what was chosen at its approval holds.
 func keepsChoice(r store.Request) bool {
-	return r.Decision != nil && r.Decision.Kind == store.Approve && (r.State == store.Approved || r.State == store.Applying && r.Apply == nil)
+	return r.Decision != nil && (r.State == store.Approved || r.State == store.Applying && r.Apply == nil)
 }
 
 // holdsChoice: that approval is the one of approved.
