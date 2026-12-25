@@ -827,3 +827,13 @@ func TestAnUndoOfTwoValuesWithOneEntry(t *testing.T) {
 		t.Errorf("%v %v %v\n%s, want\n%s", gone, theirs, err, back, saved)
 	}
 }
+
+// naut noted an initial value on what was put in, where it had none before: that goes with the value.
+func TestAnUndoTakesNautsNoteOnThePutBackToo(t *testing.T) {
+	v := tagPut("SP", "71.5", "44")
+	f := putFile{Values: []PutValue{v}, Notes: []putNote{{Place: v.Place, Had: raw("44")}}}
+	back, gone, _, err := takeOut([]byte(`{"paramBases":{"SP":50},"tags":{"SP":71.5}}`), f)
+	if want := `{"paramBases":{},"tags":{"SP":44}}`; err != nil || len(gone) != 1 || string(back) != want {
+		t.Errorf("%v %v %s, want %s", gone, err, back, want)
+	}
+}
