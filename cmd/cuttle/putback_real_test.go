@@ -294,17 +294,17 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 	for _, tc := range []struct {
 		killed bool
 		age    time.Duration // from the kill to the next start
-		kind   string
-		want   string
+		early  bool          // killed as soon as the values are in the file, so mostly before the version runs
 	}{
-		{false, 0, contract.PutUndone, "44"},
-		{true, 0, contract.PutUndone, "44"},
-		// So late the lift goes on with what the failed version left, as after any change. That has
-		// the old value, which the version before the revert can't take over.
-		{true, 11 * time.Minute, contract.PutLeft, "50"},
+		{false, 0, false},
+		{true, 0, false},
+		// So late the lift goes on with what the failed version left, as after any change, but for
+		// the old value, which only Cuttle put there.
+		{true, 11 * time.Minute, false},
+		{true, 11 * time.Minute, true},
 	} {
 		killed := tc.killed
-		t.Run(fmt.Sprint(killed, tc.age), func(t *testing.T) {
+		t.Run(fmt.Sprint(killed, tc.age, tc.early), func(t *testing.T) {
 			t.Parallel()
 			l, change := putLift(t, agentLosesSetpoint)
 			defer func() { l.down() }()
@@ -315,7 +315,17 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 			if st, b := l.ticks(id, l.lost(id), "Setpoint"); st != http.StatusOK {
 				t.Fatalf("approve: %d %s", st, b)
 			}
-			if killed {
+			if tc.early {
+				in := regexp.MustCompile(`"Setpoint":\s*61\.5`)
+				for end := time.Now().Add(60 * time.Second); ; time.Sleep(time.Millisecond) {
+					if b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json")); in.Match(b) {
+						break
+					}
+					if time.Now().After(end) {
+						t.Fatal("the old value never went in")
+					}
+				}
+			} else if killed {
 				waitFor(t, "the revert's version", 60*time.Second, func() bool {
 					ps := controllers(t, l.state)
 					if len(ps) != 1 {
@@ -324,6 +334,8 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 					m, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(ps[0]), "cwd", "nautilus.yaml"))
 					return strings.Contains(string(m), "init: 50.0")
 				})
+			}
+			if killed {
 				l.srv.cmd.Process.Kill()
 				<-l.srv.done
 				l.older(tc.age)
@@ -332,11 +344,11 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 			}
 			d := l.until(id, store.ApplyFailed)
 			ua := d.Apply.Units[0]
-			if got := putKinds(ua); !ua.RolledBack || !reflect.DeepEqual(got, map[string]string{tc.kind: "Setpoint"}) {
+			if got := putKinds(ua); !ua.RolledBack || !reflect.DeepEqual(got, map[string]string{contract.PutUndone: "Setpoint"}) {
 				t.Errorf("the result says %v of %+v", got, ua)
 			}
-			if v := l.tag("tags", "Setpoint"); v != tc.want {
-				t.Errorf("the setpoint is %s, want %s", v, tc.want)
+			if v := l.tag("tags", "Setpoint"); v != "44" {
+				t.Errorf("the setpoint is %s, want 44", v)
 			}
 			l.noChoiceLeft()
 		})

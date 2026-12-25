@@ -1,0 +1,298 @@
+package serve
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+)
+
+const (
+	hadSP = `{"paramBases":{"SP":50},"paramEdits":{"SP":{"by":"q","atMs":5}},"tags":{"SP":86420}}`
+	putSP = `{"paramBases":{},"paramEdits":{},"tags":{"SP":71.5}}`
+)
+
+// diedInARevert is a unit that had hadSP, whose Cuttle died in the start of a revert, commit, with
+// names put in, and is back after age.
+func diedInARevert(t *testing.T, commit string, age time.Duration, names ...string) *savedHost {
+	t.Helper()
+	s := lostBoth(t)
+	s.saves(hadSP)
+	s.h.SaveRetain()
+	if err := s.chooses(names...); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", commit, approvedAt)
+	s.diesAt("copied", func() { s.apply(commit, "c3", nil) })
+	if !strings.Contains(s.saved(), "71.5") {
+		t.Fatalf("nothing was put in, so this shows nothing: %s", s.saved())
+	}
+	at := time.Now().Add(-age)
+	for _, c := range s.h.copies("u") {
+		if err := os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+// diesAt ends Cuttle at step of f, and starts the next one.
+func (s *savedHost) diesAt(step string, f func()) {
+	s.t.Helper()
+	old, died := testHookStep, false
+	func() {
+		defer func() { testHookStep = old; recover() }()
+		testHookStep = func(at string) {
+			if at == step {
+				died = true
+				panic("died")
+			}
+		}
+		f()
+	}()
+	if !died || len(s.h.Running()) != 0 {
+		s.t.Fatalf("it didn't die at %q", step)
+	}
+	s.again()
+}
+
+// fails is one more try of the revert to c2, whose roll-back comes too late for the copy.
+func (s *savedHost) fails() contract.UnitApply {
+	s.t.Helper()
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	ua := s.apply("c2", "", map[string]string{"u": "c3"})
+	if ua.OK || !ua.RolledBack || ua.Commit != "c3" || ua.Undone != nil && ua.Undone.Back {
+		s.t.Fatalf("%+v", ua)
+	}
+	return ua
+}
+
+func (s *savedHost) wantsPut(has, became string) {
+	s.t.Helper()
+	if got := s.has(); got != has {
+		s.t.Errorf("it started on %s, want %s", got, has)
+	}
+	if got := s.became(); got != became {
+		s.t.Errorf("became %s, want %s", got, became)
+	}
+}
+
+const late = 11 * time.Minute
+
+// Too late for the copy, the version before the revert starts on what the revert left, but for what
+// Cuttle put there itself.
+func TestALateRollBackTakesThePutBackOut(t *testing.T) {
+	s := diedInARevert(t, "c2", late, "SP", "Pulses")
+	ua := s.fails()
+	s.wantsPut(hadSP, contract.PutUndone+" Pulses SP")
+	if b, _ := json.Marshal(ua.Undone); strings.Contains(string(b), "SP") || strings.Contains(string(b), "Pulses") {
+		t.Errorf("the roll-back's list has them as lost: %s", b)
+	}
+	if s.saved() != hadSP {
+		t.Errorf("Cuttle's file has %s", s.saved())
+	}
+	if fi, err := os.Stat(s.h.putPath("u", "r-1")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the file: %v %v", fi, err)
+	}
+}
+
+func TestALateRollBackLeavesWhatThePutBackIsNot(t *testing.T) {
+	t.Run("changed on the failed version", func(t *testing.T) {
+		s := diedInARevert(t, "c2", late, "SP", "Pulses")
+		s.leftover(`{"tags":{"SP":45,"Pulses":9007199254740993}}`)
+		s.fails()
+		s.wantsPut(`{"tags":{"SP":45}}`, contract.PutLeft+" SP, "+contract.PutUndone+" Pulses")
+	})
+	t.Run("there already", func(t *testing.T) {
+		s := lostBoth(t)
+		if err := s.chooses("SP", "Pulses"); err != nil {
+			t.Fatal(err)
+		}
+		s.keeps(`{"tags":{"SP":86420,"Pulses":9007199254740993}}`)
+		s.saves(`{"tags":{"SP":86420,"Pulses":9007199254740993}}`)
+		s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+		s.diesAt("copied", func() { s.apply("c2", "c3", nil) })
+		for _, c := range s.h.copies("u") {
+			os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), time.Now(), time.Now().Add(-late))
+		}
+		s.fails()
+		s.wantsPut(`{"tags":{"Pulses":9007199254740993,"SP":86420}}`, contract.PutDone+" Pulses, "+contract.PutUndone+" SP")
+	})
+}
+
+// Cuttle dies between the note and the file, or after the file and before Done.
+func TestALateRollBackAfterADeathInThePutBack(t *testing.T) {
+	for _, step := range []string{"put noted", "put in"} {
+		t.Run(step, func(t *testing.T) {
+			s := lostBoth(t)
+			s.saves(hadSP)
+			s.h.SaveRetain()
+			if err := s.chooses("SP"); err != nil {
+				t.Fatal(err)
+			}
+			s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+			s.diesAt(step, func() { s.apply("c2", "c3", nil) })
+			for _, c := range s.h.copies("u") {
+				os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), time.Now(), time.Now().Add(-late))
+			}
+			s.fails()
+			s.wantsPut(hadSP, contract.PutUndone+" SP")
+		})
+	}
+}
+
+// The revert is tried once more after its values were taken out. They go in again if it runs well,
+// and out again if it fails: the result never says put-back over the present value.
+func TestAnotherTryAfterThePutBackWasTakenOut(t *testing.T) {
+	for _, step := range []string{"undo noted", "taken out", "copied", "it can't start"} {
+		for _, well := range []bool{true, false} {
+			t.Run(fmt.Sprint(step, " ", well), func(t *testing.T) {
+				s := diedInARevert(t, "c2", late, "SP")
+				s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+				if step == "it can't start" {
+					// The version before the revert neither: the file counts as the revert's again.
+					inTheWay := s.h.recordPath("u") + ".tmp"
+					onStep(t, "taken out", func() { os.MkdirAll(inTheWay, 0o700) })
+					if ua := s.apply("c2", "", map[string]string{"u": "c3"}); ua.OK || ua.RolledBack || !strings.HasSuffix(s.kinds(), kindNotRun) {
+						t.Fatalf("%+v, %s", ua, s.kinds())
+					}
+					if got := s.became(); got != contract.PutUndone+" SP" {
+						t.Errorf("before the next try: %s", got)
+					}
+					os.RemoveAll(inTheWay)
+					s.again()
+				} else {
+					back := false
+					s.diesAtBack(step, &back)
+				}
+				s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+				if !well {
+					ua := s.apply("c2", "", map[string]string{"u": "c3"})
+					if ua.OK || !ua.RolledBack || s.has() != hadSP {
+						t.Errorf("it has %s; %+v", s.has(), ua)
+					}
+					// After a roll-back on the copy the builder says undone, by that.
+					if got := s.became(); got != contract.PutUndone+" SP" && !(got == contract.PutDone+" SP" && (ua.Undone == nil || ua.Undone.Back)) {
+						t.Errorf("became %s; %+v", got, ua.Undone)
+					}
+					return
+				}
+				s.r.Host = s.h // c2 isn't sick any more
+				if ua := s.reverts("c2", "", map[string]string{"u": "c3"}); !ua.OK {
+					t.Fatalf("%+v", ua)
+				}
+				s.wantsPut(putSP, contract.PutDone+" SP")
+			})
+		}
+	}
+}
+
+// diesAtBack ends Cuttle at step of the roll-back of c2, and starts the next one.
+func (s *savedHost) diesAtBack(step string, back *bool) {
+	s.t.Helper()
+	old, died := testHookStep, false
+	func() {
+		defer func() { testHookStep = old; recover() }()
+		testHookStep = func(at string) {
+			if *back = *back || at == "noted"; *back && at == step {
+				died = true
+				panic("died")
+			}
+		}
+		s.apply("c2", "", map[string]string{"u": "c3"})
+	}()
+	if !died {
+		s.t.Fatalf("it didn't die at %q", step)
+	}
+	s.again()
+}
+
+// If the undo can't be written the start goes on, and the result says that the values stay.
+func TestAPutBackThatCannotBeTakenOut(t *testing.T) {
+	for _, what := range []string{".back", "u.json"} {
+		t.Run(what, func(t *testing.T) {
+			s := diedInARevert(t, "c2", late, "SP")
+			back, old := false, testHookStep
+			testHookStep = func(at string) { back = back || at == "noted" }
+			testHookWrite = func(p string) error {
+				if back && strings.HasSuffix(p, what) {
+					return syscall.EIO
+				}
+				return nil
+			}
+			defer func() { testHookStep = old; testHookWrite = func(string) error { return nil } }()
+			s.fails()
+			s.wantsPut(putSP, contract.PutLeft+" SP")
+		})
+	}
+}
+
+// What was put in for a version stays with it, and with all that come after it once it was well,
+// also when nobody follows the choice and it wasn't dropped.
+func TestAPutBackThatWentWellStays(t *testing.T) {
+	t.Run("the same commit", func(t *testing.T) {
+		s := diedInARevert(t, "c4", 0, "SP")
+		s.apply("c4", "", nil)
+		s.wantsPut(putSP, contract.PutDone+" SP")
+	})
+	t.Run("a newer one", func(t *testing.T) {
+		s := diedInARevert(t, "c4", 0, "SP")
+		s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+		if ua := s.reverts("c4", "", nil); !ua.OK {
+			t.Fatalf("%+v", ua)
+		}
+		s.h.SaveRetain()
+		s.again()
+		s.apply("c5", "", nil)
+		s.wantsPut(putSP, contract.PutDone+" SP")
+	})
+}
+
+// A start on another commit, which nobody ties to the choice, takes the values out too.
+func TestAnyOtherStartTakesThePutBackOut(t *testing.T) {
+	s := diedInARevert(t, "c4", 0, "SP")
+	s.apply("c3", "", nil)
+	s.wantsPut(hadSP, contract.PutUndone+" SP")
+}
+
+// The old value that a person enters after a roll-back is theirs: the next try finds it there, and
+// its own roll-back leaves it.
+func TestAPersonsValueIsNoPutBack(t *testing.T) {
+	const theirs = `{"tags":{"SP":71.5}}`
+	for _, age := range []time.Duration{0, late} { // the first roll-back: with the copy, and too late for it
+		t.Run(fmt.Sprint(age), func(t *testing.T) {
+			s := diedInARevert(t, "c2", age, "SP")
+			s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+			if ua := s.apply("c2", "", map[string]string{"u": "c3"}); !ua.RolledBack || s.has() != hadSP {
+				t.Fatalf("%+v %s", ua, s.has())
+			}
+			s.saves(theirs)
+			s.h.SaveRetain()
+			s.again()
+			s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+			s.diesAt("copied", func() { s.apply("c2", "", map[string]string{"u": "c3"}) })
+			for _, c := range s.h.copies("u") {
+				os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), time.Now(), time.Now().Add(-late))
+			}
+			s.fails()
+			s.wantsPut(theirs, contract.PutDone+" SP")
+		})
+	}
+}
+
+// A file that couldn't be read again isn't written.
+func TestAPutBackNoteIsNotTooBig(t *testing.T) {
+	s := newSavedHost(t)
+	big := json.RawMessage(`"` + strings.Repeat("x", MaxSaved) + `"`)
+	f := putFile{Notes: []putNote{{Place: []string{"tags", "SP"}, Had: big}}}
+	if err := s.h.writePut("u", "r-1", f); !errors.Is(err, errTooBig) || len(s.h.PutBacks()) != 0 {
+		t.Errorf("%v", err)
+	}
+}

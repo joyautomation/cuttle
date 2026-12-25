@@ -433,9 +433,14 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	} else {
 		on.unread = true
 	}
+	followed := ""
 	if kind == kindStart {
+		if u, _, ok := h.putFor(unit, commit); ok {
+			followed = u.request
+		}
 		b = h.putIn(unit, commit, b, kept.Own)
 	}
+	b = h.undoPut(unit, commit, followed, b)
 	return kept, on, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
 }
 
