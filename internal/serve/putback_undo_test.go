@@ -809,3 +809,21 @@ func TestAnUndoOfAValueThatASecondTryFoundChanged(t *testing.T) {
 		t.Errorf("says %+v", got)
 	}
 }
+
+// naut has one entry for two values with one name. That the first is given it back doesn't make the second a
+// person's, and doing the second doesn't take it away again.
+func TestAnUndoOfTwoValuesWithOneEntry(t *testing.T) {
+	const saved = `{"members":{"A":{"B.C":{"type":"REAL","value":5}},"A.B":{"C":{"type":"REAL","value":6}}},"paramBases":{"A.B.C":4},"paramEdits":{"A.B.C":{"by":"q"}}}`
+	vs := []PutValue{
+		{Name: "A.B.C", Place: []string{"members", "A", "B.C"}, Type: "REAL", Was: raw("1"), Seen: raw("5")},
+		{Name: "A.B.C", Place: []string{"members", "A.B", "C"}, Type: "REAL", Was: raw("2"), Seen: raw("6")},
+	}
+	out, _, notes, err := putBack([]byte(saved), vs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, gone, theirs, err := takeOut(out, putFile{Values: vs, Notes: notes})
+	if err != nil || theirs || len(gone) != 2 || string(back) != saved {
+		t.Errorf("%v %v %v\n%s, want\n%s", gone, theirs, err, back, saved)
+	}
+}

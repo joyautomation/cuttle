@@ -718,10 +718,12 @@ func takeOut(b []byte, f putFile) (out []byte, gone [][]string, theirs bool, err
 	if err != nil {
 		return nil, nil, false, err
 	}
+	// All are looked at before any is swapped: naut's notes go by name, and two values can have one.
+	var swap []putNote
 	for _, n := range f.Notes {
 		i := slices.IndexFunc(f.Values, func(v PutValue) bool { return slices.Equal(v.Place, n.Place) })
-		if i < 0 {
-			continue
+		if i < 0 || slices.ContainsFunc(gone, func(p []string) bool { return slices.Equal(p, n.Place) }) {
+			continue // of two notes for one place the first counts
 		}
 		if _, there := s.has(f.Values[i]); !there {
 			continue
@@ -731,12 +733,19 @@ func takeOut(b []byte, f putFile) (out []byte, gone [][]string, theirs bool, err
 			theirs = true
 			continue
 		}
-		gone = append(gone, n.Place)
-		s.set(n.Place, n.Had)
-		if name != "" {
+		gone, swap = append(gone, n.Place), append(swap, n)
+	}
+	for _, n := range swap {
+		if name := about(n.Place); name != "" {
 			for _, k := range aboutValue {
-				s.set([]string{k, name}, n.About[k])
+				s.set([]string{k, name}, nil)
 			}
+		}
+	}
+	for _, n := range swap {
+		s.set(n.Place, n.Had)
+		for k, x := range n.About {
+			s.set([]string{k, about(n.Place)}, x)
 		}
 	}
 	if len(gone) == 0 {
