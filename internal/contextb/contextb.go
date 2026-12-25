@@ -568,15 +568,16 @@ func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string,
 }
 
 // owner is the Key of the tag a mark's name, itself a Key, is said of: the
-// longest declared name that it is, or is a member or element of. A tag's own
-// name may hold a dot.
+// longest declared name that it is, or is a member or element of, down to the
+// part before its first "." or "[". A tag's own name may hold a dot. "" is
+// none of them.
 func owner(declared map[string]bool, name string) string {
 	for n := name; n != ""; n = n[:max(strings.LastIndexAny(n, ".["), 0)] {
 		if declared[n] {
 			return n
 		}
 	}
-	return unitread.Key(unitread.Root(name))
+	return ""
 }
 
 // markText says what stands against a tag, and against which of its members
