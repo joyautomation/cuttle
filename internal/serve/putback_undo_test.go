@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -768,7 +769,7 @@ func TestAnUndoOfTwoValuesWithOneName(t *testing.T) {
 	b := PutValue{Name: "A.B.C", Place: []string{"members", "A.B", "C"}, Type: "REAL", Was: raw("2"), Seen: raw("6")}
 	for _, c := range []struct{ name, had, then, want string }{
 		{"one changed since", `{"A":{"B.C":{"type":"REAL","value":5}},"A.B":{"C":{"type":"REAL","value":6}}}`, `"value":7`,
-			contract.PutUndone + " A.B.C, " + contract.PutLeft + " A.B.C"},
+			contract.PutLeft + " A.B.C, " + contract.PutUndone + " A.B.C"},
 		{"one there already", `{"A":{"B.C":{"type":"REAL","value":5}},"A.B":{"C":{"type":"REAL","value":2}}}`, `"value":2`,
 			contract.PutDone + " A.B.C, " + contract.PutUndone + " A.B.C"},
 	} {
@@ -784,16 +785,17 @@ func TestAnUndoOfTwoValuesWithOneName(t *testing.T) {
 			}
 			says := func() string {
 				var out []string
-				for _, l := range f.undoneAs(gone) {
+				for _, l := range f.undoneAs(gone, nil) {
 					out = append(out, l.Kind+" "+strings.Join(l.Names, " "))
 				}
+				slices.Sort(out) // as the result has them
 				return strings.Join(out, ", ")
 			}
 			if got := says(); got != c.want {
 				t.Errorf("says %q, want %q", got, c.want)
 			}
 			// The same once more, as after a death between the undo's two writes.
-			f.Done = f.undoneAs(gone)
+			f.Done, f.Undone = f.undoneAs(gone, nil), true
 			if got := says(); got != c.want {
 				t.Errorf("then says %q, want %q", got, c.want)
 			}
@@ -805,7 +807,7 @@ func TestAnUndoOfTwoValuesWithOneName(t *testing.T) {
 func TestAnUndoOfAValueThatASecondTryFoundChanged(t *testing.T) {
 	v := tagPut("SP", "71.5", "44")
 	f := putFile{Values: []PutValue{v}, Notes: []putNote{{Place: v.Place, Had: raw("44")}}, Done: []putLine{{Kind: contract.PutChanged, Names: []string{"SP"}}}}
-	if got := f.undoneAs(nil); len(got) != 1 || got[0].Kind != contract.PutLeft || strings.Join(got[0].Names, " ") != "SP" {
+	if got := f.undoneAs(nil, nil); len(got) != 1 || got[0].Kind != contract.PutLeft || strings.Join(got[0].Names, " ") != "SP" {
 		t.Errorf("says %+v", got)
 	}
 }
@@ -823,7 +825,7 @@ func TestAnUndoOfTwoValuesWithOneEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	back, gone, theirs, err := takeOut(out, putFile{Values: vs, Notes: notes})
-	if err != nil || theirs || len(gone) != 2 || string(back) != saved {
+	if err != nil || len(theirs) > 0 || len(gone) != 2 || string(back) != saved {
 		t.Errorf("%v %v %v\n%s, want\n%s", gone, theirs, err, back, saved)
 	}
 }
@@ -835,5 +837,79 @@ func TestAnUndoTakesNautsNoteOnThePutBackToo(t *testing.T) {
 	back, gone, _, err := takeOut([]byte(`{"paramBases":{"SP":50},"tags":{"SP":71.5}}`), f)
 	if want := `{"paramBases":{},"tags":{"SP":44}}`; err != nil || len(gone) != 1 || string(back) != want {
 		t.Errorf("%v %v %s, want %s", gone, err, back, want)
+	}
+}
+
+// Notes that didn't end are gone through once more. By then a value can be gone since the first time, there again
+// from a person, or still there: the result has to say what is so, and not what the first time said of another one.
+func TestASecondUndoOfTheSameNotes(t *testing.T) {
+	const theirs = `{"paramEdits":{"SP":{"by":"q","atMs":9,"val":71.5}},"tags":{"SP":71.5}}`
+	both := strings.Replace(theirs, `"tags":{`, `"tags":{"Pulses":9007199254740993,`, 1)
+	const leftAndUndone = contract.PutLeft + " SP, " + contract.PutUndone + " Pulses"
+	died := func(t *testing.T, step, saved string) *savedHost {
+		s := diedInARevert(t, "c4", 0, "SP", "Pulses")
+		if saved != "" {
+			s.leftover(saved)
+		}
+		s.diesAt(step, func() { s.apply("c3", "", nil) })
+		if f, _ := s.h.readPut("u", "r-1"); len(f.Notes) != 2 || !f.Undone {
+			t.Fatalf("this shows nothing: %+v", f)
+		}
+		return s
+	}
+	t.Run("one is gone, one is a person's", func(t *testing.T) {
+		s := died(t, "taken out", both)
+		if got := s.saved(); got != theirs {
+			t.Fatalf("after the death the file is %s", got)
+		}
+		s.apply("c3", "", nil)
+		s.wantsPut(theirs, leftAndUndone)
+	})
+	t.Run("a person entered one that was gone", func(t *testing.T) {
+		s := died(t, "taken out", "")
+		if got := s.became(); got != contract.PutUndone+" Pulses SP" {
+			t.Fatalf("after the death it says %s", got)
+		}
+		s.leftover(theirs)
+		s.apply("c3", "", nil)
+		s.wantsPut(theirs, leftAndUndone)
+	})
+	t.Run("it was noted only, and can't be done now", func(t *testing.T) {
+		s := died(t, "undo noted", "")
+		had := s.saved()
+		testHookWrite = func(p string) error {
+			if strings.HasSuffix(p, "u.json") {
+				return syscall.EIO
+			}
+			return nil
+		}
+		defer func() { testHookWrite = func(string) error { return nil } }()
+		s.apply("c3", "", nil)
+		s.wantsPut(had, contract.PutLeft+" Pulses SP")
+	})
+}
+
+// The same for two values with one name: each takes its own line, whichever comes first.
+func TestASecondUndoOfTwoValuesWithOneName(t *testing.T) {
+	a, b := []string{"members", "A", "B.C"}, []string{"members", "A.B", "C"}
+	f := putFile{Undone: true, Values: []PutValue{{Name: "A.B.C", Place: a}, {Name: "A.B.C", Place: b}}, Notes: []putNote{{Place: a}, {Place: b}},
+		Done: []putLine{{Kind: contract.PutUndone, Names: []string{"A.B.C"}}, {Kind: contract.PutLeft, Names: []string{"A.B.C"}}}}
+	for _, p := range [][]string{a, b} {
+		for what, got := range map[string][]putLine{"gone": f.undoneAs([][]string{p}, nil), "a person's": f.undoneAs(nil, [][]string{p})} {
+			if len(got) != 2 || got[0].Kind == got[1].Kind || len(got[0].Names) != 1 || len(got[1].Names) != 1 {
+				t.Errorf("%v is %s: %+v", p, what, got)
+			}
+		}
+	}
+}
+
+// Of what a note has about a value only naut's two notes go back into the file.
+func TestAnUndoWritesOnlyNautsNotes(t *testing.T) {
+	v := tagPut("SP", "71.5", "44")
+	f := putFile{Values: []PutValue{v}, Notes: []putNote{{Place: v.Place, Had: raw("44"), About: map[string]json.RawMessage{
+		"alarms": raw("1"), "tags": raw("2"), "paramBases": raw("50"), "paramEdits": raw(`{"by":"q"}`)}}}}
+	back, _, _, err := takeOut([]byte(`{"alarms":{"A":{"acked":true}},"tags":{"SP":71.5}}`), f)
+	if want := `{"alarms":{"A":{"acked":true}},"paramBases":{"SP":50},"paramEdits":{"SP":{"by":"q"}},"tags":{"SP":44}}`; err != nil || string(back) != want {
+		t.Errorf("%v %s, want %s", err, back, want)
 	}
 }
