@@ -593,7 +593,8 @@ var errFull error = syscall.ENOSPC
 func full(t *testing.T, on *bool) {
 	testHookWrite = func(path string) error {
 		if *on && !strings.HasSuffix(path, "."+kindNoCopy+".json") && !strings.HasSuffix(path, "."+kindNotRun+".json") &&
-			!strings.HasSuffix(path, ".run.json") { // a start still writes its small record
+			!strings.HasSuffix(path, ".run.json") && // a start still writes its small record
+			filepath.Base(path) != retainFile { // and, here, the file of its own run
 			return fmt.Errorf("%s: %w", path, errFull)
 		}
 		return nil

@@ -231,7 +231,7 @@ type KeptValues struct {
 
 // NotCopied says that a running unit's saved values are not copied.
 type NotCopied struct {
-	Why string `json:"why"` // NotCopiedTooBig or NotCopiedFailed
+	Why string `json:"why"` // one of the NotCopied values below
 	// Copy is when the copy that a later start loads was written: absent with none, and
 	// the unit would start on its initial values.
 	Copy *time.Time `json:"copy,omitempty"`
@@ -243,6 +243,8 @@ type NotCopied struct {
 const (
 	NotCopiedTooBig = "too_big"
 	NotCopiedFailed = "failed"
+	// NotCopiedDamaged: the run's file isn't whole, and the copy made before is.
+	NotCopiedDamaged = "damaged"
 )
 
 // TwinLink is where the card links to one twin unit.

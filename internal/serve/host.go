@@ -441,7 +441,10 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		b = h.putIn(unit, commit, b, kept.Own)
 	}
 	b = h.undoPut(unit, commit, followed, b)
-	return kept, on, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
+	// Synced, as the record of the run is: a power cut must not leave it empty or cut off
+	// beside a record that is safe. Its folders need no sync: a file that is gone with
+	// them holds nothing that is taken over.
+	return kept, on, writeSynced(filepath.Join(udir, retainFile), b)
 }
 
 // MaxSaved caps a unit's saved values: the run's retain file and our copies of it.
@@ -515,6 +518,13 @@ func (h *NautHost) saveRunning(unit, root string) {
 	}
 }
 
+// errNotWhole: the run's retain file is not whole, and the copy is. errNotWholeUnread: it is
+// not whole, and the copy can't be read, so it isn't known to be good.
+var (
+	errNotWhole       = errors.New("is not whole JSON, and the copy made before is")
+	errNotWholeUnread = errors.New("is not whole JSON, and the copy made before can't be read")
+)
+
 // saveRetain copies the retain file of a run in root; the caller holds the unit's
 // savedLock. An error means root
 // holds a retain file that we have no copy of.
@@ -529,8 +539,18 @@ func (h *NautHost) saveRetain(unit, root string) error {
 		}
 		return err
 	}
-	if old, err := readSavedFile(h.retainPath(unit)); err == nil && bytes.Equal(old, b) {
+	old, oerr := readSavedFile(h.retainPath(unit))
+	if oerr == nil && bytes.Equal(old, b) {
 		return nil // the timer asks every few seconds, and unchanged is no new copy
+	}
+	// A file that was not synced can be empty or cut off after a power cut.
+	if !json.Valid(b) {
+		if oerr != nil && !os.IsNotExist(oerr) {
+			return fmt.Errorf("%s %w: %v", retainFile, errNotWholeUnread, oerr)
+		}
+		if json.Valid(old) {
+			return fmt.Errorf("%s %w", retainFile, errNotWhole)
+		}
 	}
 	if err := writeSynced(h.retainPath(unit), b); err != nil {
 		return err
@@ -554,6 +574,8 @@ func (h *NautHost) noteCopy(unit string, err error) {
 	switch {
 	case errors.Is(err, errTooBig):
 		why = contract.NotCopiedTooBig
+	case errors.Is(err, errNotWhole):
+		why = contract.NotCopiedDamaged
 	case err != nil:
 		why = contract.NotCopiedFailed
 	}
@@ -586,12 +608,17 @@ func (h *NautHost) noteCopy(unit string, err error) {
 }
 
 // dropExport saves what the ended run in export retained and removes the
-// export, or keeps it when the copy failed: it is then the only one.
+// export, or keeps it when the copy failed: it is then the only one. A file that
+// is not whole is not kept: a run starts on the copy, or on what is written over
+// it, and naut saves in one step, so it holds nothing that the copy lacks.
 func (h *NautHost) dropExport(unit, root, export string) error {
 	if err := h.saveRetain(unit, root); err != nil {
-		log.Printf("cuttle: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
-		h.markKept(unit, export)
-		return nil
+		if !errors.Is(err, errNotWhole) && !errors.Is(err, errNotWholeUnread) {
+			log.Printf("cuttle: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
+			h.markKept(unit, export)
+			return nil
+		}
+		log.Printf("cuttle: WARNING: %s: the ended run's %v; the copy stays as it is", unit, h.plain(err))
 	}
 	if h.wasKept(unit, export) {
 		return nil // an earlier serve marked it and ended before it forgot the run

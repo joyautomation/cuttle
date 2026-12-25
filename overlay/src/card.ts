@@ -485,6 +485,10 @@ export const NO_COPY = 'It was started although no copy of its saved values coul
 
 /** A running unit whose saved values aren't copied: said while what was set can still be written down. */
 export function notCopied(n: NotCopied): string {
+	if (n.why === 'damaged') {
+		const kept = n.copy ? `the last good copy, written ${new Date(n.copy).toLocaleString()},` : 'the last good copy';
+		return `The file with its saved values is damaged, so it isn't copied. Cuttle keeps ${kept} and uses it at the next start. Setting any value at the unit makes naut write a whole file again.`;
+	}
 	const why = n.why === 'too_big' ? 'Its saved values are over 16 MiB, so no copy of them is made.' : 'Its saved values could not be copied. Is the disk full? The log says why.';
 	const from = n.copy ? `the copy written ${new Date(n.copy).toLocaleString()}` : 'its initial values, as there is no copy';
 	const start = n.unread ? 'The copy made before can\'t be read now, so what it would start from after a stop or a restart of Cuttle isn\'t known.' : `If it stops or Cuttle restarts, it starts from ${from}.`;
