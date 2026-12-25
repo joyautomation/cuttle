@@ -9,7 +9,7 @@ package serve
 //
 // The copies are in retain/<unit>.before/, each named
 //
-//	<number>.<wrote it>.<was to run>.<kind>.json
+//	<number>-<when, in seconds since 1970>.<wrote it>.<was to run>.<kind>.json
 //
 // The newest one also says whose file retain/<unit>.json is now: the commit that was to run.
 // Name and copy are there in one rename, so nothing can come between the two. An empty file
@@ -42,12 +42,19 @@ var _ reconcile.Keeper = (*NautHost)(nil)
 // and people get the list of what differs.
 const putBackWhole = true
 
+// sameTry is how old the copy may be for a roll-back whose failed version started more than
+// once: Cuttle was killed while it was tried, or the power failed. The old version starts on the
+// copy then too, if Cuttle was back soon. Later, people may have worked with the failed version
+// for hours: it starts on what that left, and people get the list. The time that the machine was
+// off counts.
+const sameTry = 10 * time.Minute
+
 // keepCopies is how many copies of a version that was replaced stay.
 const keepCopies = 5
 
 const (
 	kindStart  = "start"  // from before a start; counted
-	kindFailed = "failed" // what a version that failed left; the newest one stays
+	kindFailed = "failed" // what a version that failed left; see prune
 	kindNoCopy = "nocopy" // only says who writes the file from here on
 	kindNotRun = "notrun" // the same: the version named before it never ran
 )
@@ -70,7 +77,8 @@ type savedCopy struct {
 	from, to string
 	kind     string
 	size     int64
-	at       time.Time
+	at       time.Time // of the file
+	made     time.Time // as the name says it, which a copied state folder keeps; zero without
 }
 
 func (h *NautHost) beforeDir(unit string) string {
@@ -109,12 +117,17 @@ func (h *NautHost) copies(unit string) []savedCopy {
 		if len(p) != 5 || p[4] != "json" || !e.Type().IsRegular() {
 			continue
 		}
-		n, err := strconv.Atoi(p[0])
+		num, when, _ := strings.Cut(p[0], "-")
+		n, err := strconv.Atoi(num)
 		fi, ferr := e.Info()
 		if err != nil || ferr != nil {
 			continue
 		}
-		out = append(out, savedCopy{name: e.Name(), n: n, from: p[1], to: p[2], kind: p[3], size: fi.Size(), at: fi.ModTime()})
+		c := savedCopy{name: e.Name(), n: n, from: p[1], to: p[2], kind: p[3], size: fi.Size(), at: fi.ModTime()}
+		if s, err := strconv.ParseInt(when, 10, 64); err == nil {
+			c.made = time.Unix(s, 0)
+		}
+		out = append(out, c)
 	}
 	slices.SortFunc(out, func(a, b savedCopy) int { return a.n - b.n })
 	return out
@@ -180,13 +193,13 @@ func (h *NautHost) readSaved(unit string) ([]byte, error) {
 // addCopy keeps the saved file under the next number and returns the copy's name. With
 // trial, a copy made a moment ago takes its place if that fails.
 func (h *NautHost) addCopy(unit, to, kind string, trial bool) (string, error) {
-	cs := h.copies(unit)
+	cs, now := h.copies(unit), time.Now().Unix()
 	name := func(kind string) string {
 		n := 1
 		if len(cs) > 0 {
 			n = cs[len(cs)-1].n + 1
 		}
-		return fmt.Sprintf("%06d.%s.%s.%s.json", n, label(wrote(cs)), label(to), kind)
+		return fmt.Sprintf("%06d-%d.%s.%s.%s.json", n, now, label(wrote(cs)), label(to), kind)
 	}
 	dir := h.beforeDir(unit)
 	b, err := h.readSaved(unit)
@@ -210,18 +223,20 @@ func (h *NautHost) addCopy(unit, to, kind string, trial bool) (string, error) {
 	return name(kind), nil
 }
 
-// prune keeps the newest copy of any kind, the newest of a version that failed, the last
-// keepCopies from before a start, and those that the pin and the note name.
+// prune keeps the newest copy of any kind, the last keepCopies from before a start, and those
+// that the pin and the note name. Of versions that failed it keeps the newest, and since the pin
+// the first (see earlier) and the last keepCopies: they hold what people changed there.
 func (h *NautHost) prune(unit string) {
 	cs := h.copies(unit)
 	named := []string{h.named(unit, pinFile), h.named(unit, noteFile)}
+	_, first := h.firstPutBack(unit)
 	starts, failed := 0, 0
 	for i, c := range slices.Backward(cs) {
 		keep := i == len(cs)-1 || slices.Contains(named, c.name)
 		switch {
 		case c.kind == kindFailed:
 			failed++
-			keep = keep || failed == 1
+			keep = keep || failed == 1 || first != nil && (c.n == first.n || c.n > first.n && failed <= keepCopies)
 		case c.kind == kindStart && c.size > 0:
 			starts++
 			keep = keep || starts <= keepCopies
@@ -243,6 +258,36 @@ func (h *NautHost) named(unit, file string) string {
 		return ""
 	}
 	return name
+}
+
+// firstPutBack is the pinned copy and what the failed version left when that was put back: nil
+// when nothing is pinned.
+func (h *NautHost) firstPutBack(unit string) (pin, left *savedCopy) {
+	name := h.named(unit, pinFile)
+	for _, c := range h.copies(unit) {
+		if c.name == name {
+			pin = &c
+		} else if pin != nil && c.kind == kindFailed {
+			return pin, &c
+		}
+	}
+	return nil, nil
+}
+
+// addEarlier adds to u what the first roll-back since the pin undid. Cuttle may have died before
+// that result was saved; so not after sameTry, and only in this process's first list of the unit.
+func (h *NautHost) addEarlier(unit string, u *contract.Undone) *contract.Undone {
+	_, told := h.told.LoadOrStore(unit, true)
+	pin, left := h.firstPutBack(unit)
+	if told || pin == nil || !left.recent(time.Now()) {
+		return u
+	}
+	before, berr := readRegular(filepath.Join(h.beforeDir(unit), pin.name))
+	after, aerr := readRegular(filepath.Join(h.beforeDir(unit), left.name))
+	if berr != nil || aerr != nil {
+		return u
+	}
+	return addUndone(u, undone(before, after, time.Now()))
 }
 
 // TryKeep implements reconcile.Keeper: it copies what the running unit has saved, so that a
@@ -416,10 +461,14 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 		if berr != nil || aerr != nil {
 			u = &contract.Undone{Lines: []contract.UndoneLine{{Kind: contract.UndoneUnknown}}}
 		}
+		putBack := (k.Copy != "" || k.Own && h.ofThisTry(unit, *from, time.Now())) && putBackWhole
+		if putBack {
+			u = h.addEarlier(unit, u)
+		}
 		if u != nil {
 			u.At = from.at
 		}
-		if k.Copy != "" && putBackWhole {
+		if putBack {
 			dir := h.beforeDir(unit)
 			if h.named(unit, pinFile) == "" {
 				if err := writeSynced(filepath.Join(dir, pinFile), []byte(from.name)); err != nil {
@@ -450,6 +499,20 @@ func (h *NautHost) copyFor(unit string, k reconcile.Kept) *savedCopy {
 		}
 	}
 	return nil
+}
+
+// ofThisTry: c is from before the first start of the version that writes the file now, with
+// nothing in between, and that was less than sameTry ago. A clock that went back says no.
+func (h *NautHost) ofThisTry(unit string, c savedCopy, now time.Time) bool {
+	cs := h.copies(unit)
+	return cs[len(cs)-1].name == c.name && c.recent(now)
+}
+
+// recent: c was made less than sameTry ago, by its name and by its file's time. One without a
+// time in its name is of an older Cuttle and counts as old.
+func (c savedCopy) recent(now time.Time) bool {
+	made, file := now.Sub(c.made), now.Sub(c.at)
+	return made > -time.Second && made < sameTry && file >= 0 && file < sameTry
 }
 
 // Well implements reconcile.Keeper: an apply was OK, so the copy that a roll-back once

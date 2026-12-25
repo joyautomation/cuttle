@@ -299,9 +299,10 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   before you approve. A change that fails is another matter: Cuttle then starts the old version on a copy of everything
   that the unit had saved, and the card names what that undid. The same holds
   when Cuttle is stopped while the new version is being tried (a restart of the machine, say): its next start goes back.
-  If Cuttle is killed then, or the power fails, its next start goes back too, but the unit can run without those values.
+  If Cuttle is killed then, or the power fails, its next start goes back too, with those values if that is within 10 minutes
+  of the first try. After that the unit goes on with what the failed version left, and the card names what differs.
+  Those values are then in the copy in the state directory, under `retain/`, and not on the unit.
   A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
-  They are then in the copy in the state directory, under `retain/`, and not on the unit.
 - The example plant runs simulated; connecting real devices is not part of this page.
 
 ## More
