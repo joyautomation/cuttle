@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -303,7 +304,16 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		}
 		return r.settle(ctx, ua, req.Commit, back, &k)
 	case cur == req.Commit:
-		return ua // idempotent: already there
+		// Already there. An apply can follow the start that brought it there, as after a
+		// Cuttle that ended in the middle of one. What that start found the version didn't
+		// take over belongs to the change, so what was said of it stands.
+		if last, ok := r.LastApply(unit); ok && last.OK && !last.RolledBack && last.Commit == cur && last.Lost != nil {
+			l := *last.Lost
+			l.Lines = slices.Clone(l.Lines)
+			last.Lost = &l
+			return last
+		}
+		return ua // idempotent
 	}
 	// Changed is relative to Prev, and says what differs from what the unit runs only if
 	// the unit runs Prev. It may run an older commit: after a failed apply that rolled
