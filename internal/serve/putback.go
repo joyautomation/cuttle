@@ -351,16 +351,17 @@ func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 
 // undoPut is b, what unit has saved, without the values that Cuttle put in for another version than
 // commit's, which starts now: each is swapped for what it replaced, if it is still exactly what
-// was put in. A roll-back that starts on the copy from before finds none, one that comes too late
-// for that does. The choice that this start follows, if any, is followed's. As with putIn, nothing
-// here stops the start, and the caller holds the unit's savedLock and has made the copy.
+// was put in and naut has no entry of a person's on it. A roll-back that starts on the copy from
+// before finds none, one that comes too late for that does. The choice that this start follows, if
+// any, is followed's. As with putIn, nothing here stops the start, and the caller holds the unit's
+// savedLock and has made the copy.
 func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 	for _, request := range h.putRequests(unit) {
 		f, ok := h.readPut(unit, request)
 		if !ok || request == followed || len(f.Notes) == 0 || f.In == commit {
 			continue
 		}
-		out, gone, err := takeOut(b, f)
+		out, gone, theirs, err := takeOut(b, f)
 		if err != nil {
 			log.Printf("cuttle: WARNING: %s: the values that were put back for a version that doesn't run now stay: %v", unit, h.plain(err))
 			continue
@@ -382,10 +383,12 @@ func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 			}
 			h.mu.Unlock()
 		}
+		left := f.undoneAs(nil, slices.Concat(gone, theirs)) // if it can't be written
+		if len(gone)+len(theirs) > 0 {
+			says(f.undoneAs(gone, theirs))
+		}
 		if len(gone) > 0 {
-			left := f.undoneAs(nil)
 			// Noted first: once the values are out, the next try of their version has to put them in again.
-			says(f.undoneAs(gone))
 			if err = h.writePut(unit, request, f); err == nil {
 				testHookStep("undo noted")
 				if err = writeSynced(h.retainPath(unit), out); err != nil {
@@ -441,7 +444,7 @@ func (h *NautHost) putRequests(unit string) (out []string) {
 func (h *NautHost) withoutPuts(unit, commit string, b []byte) []byte {
 	for _, request := range h.putRequests(unit) {
 		if f, ok := h.readPut(unit, request); ok && len(f.Notes) > 0 && f.In != commit {
-			if out, _, err := takeOut(b, f); err == nil {
+			if out, _, _, err := takeOut(b, f); err == nil {
 				b = out
 			}
 		}
@@ -449,30 +452,41 @@ func (h *NautHost) withoutPuts(unit, commit string, b []byte) []byte {
 	return b
 }
 
-// undoneAs is f.Done with the values that have a note as undone, if they are among gone, or else as
-// left. What was there already, or was never put in, keeps its line.
-func (f putFile) undoneAs(gone []string) (out []putLine) {
+// undoneAs is f.Done with the values that have a note as undone, if their places are among gone, or
+// else as left. One that is neither among gone nor among stay isn't there any more: if an undo has
+// said already what became of it, that holds. What was there already, or was never put in, keeps its line.
+func (f putFile) undoneAs(gone, stay [][]string) (out []putLine) {
+	for _, l := range f.Done {
+		out = append(out, putLine{Kind: l.Kind, Names: slices.Clone(l.Names)})
+	}
+	// Two values can have one name, so each takes only one out of the lines, and first out of the one
+	// that it goes to, then of those that a value with a note is in.
+	drop := func(name, to string) {
+		for _, kind := range []string{to, contract.PutUndone, contract.PutLeft, contract.PutDone, ""} {
+			for i, l := range out {
+				if at := slices.Index(l.Names, name); at >= 0 && (kind == "" || l.Kind == kind) {
+					out[i].Names = slices.Delete(l.Names, at, at+1)
+					return
+				}
+			}
+		}
+	}
 	var undone, left []string
 	for _, v := range f.Values {
+		at := func(p []string) bool { return slices.Equal(p, v.Place) }
+		if !slices.ContainsFunc(f.Notes, func(n putNote) bool { return at(n.Place) }) {
+			continue
+		}
 		switch {
-		case !slices.ContainsFunc(f.Notes, func(n putNote) bool { return slices.Equal(n.Place, v.Place) }):
-		case slices.Contains(gone, v.Name):
+		case slices.ContainsFunc(gone, at):
+			drop(v.Name, contract.PutUndone)
 			undone = append(undone, v.Name)
-		default:
+		case !f.Undone || slices.ContainsFunc(stay, at):
+			drop(v.Name, contract.PutLeft)
 			left = append(left, v.Name)
 		}
 	}
-	for _, l := range f.Done {
-		var names []string
-		for _, n := range l.Names {
-			if !slices.Contains(undone, n) && !slices.Contains(left, n) {
-				names = append(names, n)
-			}
-		}
-		if len(names) > 0 {
-			out = append(out, putLine{Kind: l.Kind, Names: names})
-		}
-	}
+	out = slices.DeleteFunc(out, func(l putLine) bool { return len(l.Names) == 0 })
 	if len(undone) > 0 {
 		out = append(out, putLine{Kind: contract.PutUndone, Names: undone})
 	}
@@ -700,36 +714,53 @@ func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, notes []putNo
 }
 
 // takeOut is the saved file b with what f's notes hold in the place of f's values, for those that are
-// still there as they were put in: gone.
-func takeOut(b []byte, f putFile) (out []byte, gone []string, err error) {
+// still there as they were put in: gone, by place. One that naut has an entry on isn't: a put-in leaves
+// none, so somebody wrote that value since, even if it is the same. theirs are those.
+func takeOut(b []byte, f putFile) (out []byte, gone, theirs [][]string, err error) {
 	s, err := openSaved(b)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	// All are looked at before any is swapped: naut's notes go by name, and two values can have one.
+	var swap []putNote
 	for _, n := range f.Notes {
 		i := slices.IndexFunc(f.Values, func(v PutValue) bool { return slices.Equal(v.Place, n.Place) })
-		if i < 0 {
-			continue
+		if i < 0 || slices.ContainsFunc(gone, func(p []string) bool { return slices.Equal(p, n.Place) }) {
+			continue // of two notes for one place the first counts
 		}
 		if _, there := s.has(f.Values[i]); !there {
 			continue
 		}
-		gone = append(gone, f.Values[i].Name)
-		s.set(n.Place, n.Had)
+		name := about(n.Place)
+		if _, entered := s.flat["paramEdits"][name]; entered && name != "" {
+			theirs = append(theirs, n.Place)
+			continue
+		}
+		gone, swap = append(gone, n.Place), append(swap, n)
+	}
+	for _, n := range swap {
 		if name := about(n.Place); name != "" {
 			for _, k := range aboutValue {
-				s.set([]string{k, name}, n.About[k])
+				s.set([]string{k, name}, nil)
+			}
+		}
+	}
+	for _, n := range swap {
+		s.set(n.Place, n.Had)
+		for _, k := range aboutValue { // and no other key that the note may have
+			if x, ok := n.About[k]; ok {
+				s.set([]string{k, about(n.Place)}, x)
 			}
 		}
 	}
 	if len(gone) == 0 {
-		return b, nil, nil
+		return b, nil, theirs, nil
 	}
 	out, err = s.bytes()
 	if err == nil && len(out) > MaxSaved {
 		err = errTooBig
 	}
-	return out, gone, err
+	return out, gone, theirs, err
 }
 
 func compact(v json.RawMessage) []byte {

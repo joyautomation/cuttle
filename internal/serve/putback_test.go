@@ -79,7 +79,7 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 			if !reflect.DeepEqual(before, after) {
 				t.Errorf("something else changed:\n%v\n%v", before, after)
 			}
-			back, gone, err := takeOut(out, putFile{Values: c.v, Notes: notes})
+			back, gone, _, err := takeOut(out, putFile{Values: c.v, Notes: notes})
 			if before, after := leaves(t, saved), leaves(t, string(back)); err != nil || len(gone) != len(notes) || !reflect.DeepEqual(before, after) {
 				t.Errorf("taken out again: %v %v\n%v\n%v", gone, err, before, after)
 			}
