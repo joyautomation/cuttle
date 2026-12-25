@@ -225,10 +225,16 @@ func (h *NautHost) DropPutBack(unit, request string) error {
 		delete(h.puts, unit)
 	}
 	h.mu.Unlock()
+	gone := false
 	for _, end := range []string{".tmp", ""} { // the half-written one has values too
-		if err := os.Remove(h.putPath(unit, request) + end); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err := os.Remove(h.putPath(unit, request) + end)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return h.plain(err)
 		}
+		gone = gone || err == nil
+	}
+	if gone { // or a power cut could bring it back, with its notes
+		return h.plain(syncDir(h.beforeDir(unit)))
 	}
 	return nil
 }
