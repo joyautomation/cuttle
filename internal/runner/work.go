@@ -355,8 +355,9 @@ func (l *lease) runRound(n int, dir string) error {
 
 	// Fetch and unpack the context.
 	tarPath := filepath.Join(dir, "context.tar")
-	if err := l.retry(ctx, "context", func() error { return r.Client.Context(ctx, l.id, n, tarPath) }); err != nil {
-		return l.fetchFailed(ctx, n, err)
+	err, refused := l.retryRefused(ctx, "context", func() error { return r.Client.Context(ctx, l.id, n, tarPath) })
+	if err != nil {
+		return l.fetchFailed(ctx, n, err, refused)
 	}
 	in := filepath.Join(dir, "in")
 	if err := os.Mkdir(in, 0o700); err != nil {
@@ -440,7 +441,7 @@ func (l *lease) runRound(n int, dir string) error {
 		l.lose(why)
 		return errLost
 	}
-	err, refused := l.upload(ctx, n, archive)
+	err, refused = l.upload(ctx, n, archive)
 	var a *APIError
 	switch {
 	case err == nil:
@@ -462,22 +463,16 @@ func (l *lease) runRound(n int, dir string) error {
 	}
 }
 
-// upload sends round n's archive until Cuttle has it or refuses it. What
-// something in between refuses may pass, so that is tried again too, for
-// RefusedFor on end; only a 413 won't change for the same bytes. refused is
-// that refusal, when it was the last answer. An upload can arrive and its
-// answer not come back: once a heartbeat says that Cuttle has it, it is done.
-func (l *lease) upload(ctx context.Context, n int, archive string) (err error, refused *APIError) {
+// retryRefused is retry for a call whose refusal by something between here
+// and Cuttle may pass: that is tried again too, for RefusedFor on end; only a
+// 413 won't change for the same request. refused is that refusal, when it was
+// the last answer.
+func (l *lease) retryRefused(ctx context.Context, what string, call func() error, again ...string) (err error, refused *APIError) {
 	var since time.Time // the first refusal of those on end
-	err = l.retry(ctx, "upload", func() error {
-		if l.has(n) {
-			return nil
-		}
-		err := l.r.Client.Upload(ctx, l.id, n, archive, true)
+	err = l.retry(ctx, what, func() error {
+		err := call()
 		var a *APIError
 		switch {
-		case err != nil && l.has(n):
-			return nil
 		case err != nil && ctx.Err() != nil:
 			// Cut short, or answered as the round ended. A refusal that
 			// isn't Cuttle's says nothing new then, and what ended the
@@ -500,8 +495,24 @@ func (l *lease) upload(ctx context.Context, n int, archive string) (err error, r
 			return a
 		}
 		return &NetError{Err: a}
-	}, runnerapi.CodeIncomplete, runnerapi.CodeNoSpace, runnerapi.CodeUploadInProgress)
+	}, again...)
 	return err, refused
+}
+
+// upload sends round n's archive until Cuttle has it or refuses it, as
+// retryRefused does. An upload can arrive and its answer not come back: once
+// a heartbeat says that Cuttle has it, it is done.
+func (l *lease) upload(ctx context.Context, n int, archive string) (error, *APIError) {
+	return l.retryRefused(ctx, "upload", func() error {
+		if l.has(n) {
+			return nil
+		}
+		err := l.r.Client.Upload(ctx, l.id, n, archive, true)
+		if err != nil && l.has(n) {
+			return nil
+		}
+		return err
+	}, runnerapi.CodeIncomplete, runnerapi.CodeNoSpace, runnerapi.CodeUploadInProgress)
 }
 
 // refusedWhy is why a runner stops when something between here and Cuttle
@@ -526,13 +537,21 @@ func (l *lease) pastDeadline() bool {
 	return l.lostWhy == string(runnerapi.ReasonDeadline)
 }
 
-// fetchFailed handles a context fetch that failed for good.
-func (l *lease) fetchFailed(ctx context.Context, n int, err error) error {
-	if l.lost() || ctx.Err() != nil {
+// fetchFailed handles a context fetch that failed for good. refused is as
+// retryRefused gave it.
+func (l *lease) fetchFailed(ctx context.Context, n int, err error, refused *APIError) error {
+	if l.lost() || l.ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
 	if IsCode(err, runnerapi.CodeStaleRound) {
 		return err // the heartbeat says what is current
+	}
+	if ctx.Err() != nil {
+		// The deadline. After refusals they are why, not a slow link.
+		if refused == nil {
+			return context.Cause(ctx)
+		}
+		err = refused
 	}
 	return l.notStarted(n, fmt.Errorf("context: %w", err), false)
 }

@@ -761,19 +761,20 @@ func TestDeadlinePassesDuringAnUpload(t *testing.T) {
 	}
 }
 
-// answered runs hook on the at-th upload's error answer: it has arrived, and
+// answered runs hook on the at-th upload's (or method's) error answer: it has arrived, and
 // the runner has not acted on it yet. The answer is the runner's once hook
 // returns, which is after hook's round has ended.
 type answered struct {
-	next http.RoundTripper
-	at   int32
-	n    atomic.Int32
-	hook func()
+	next   http.RoundTripper
+	method string // of the calls counted; PUT when empty
+	at     int32
+	n      atomic.Int32
+	hook   func()
 }
 
 func (a *answered) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := a.next.RoundTrip(r)
-	if err == nil && r.Method == http.MethodPut && a.n.Add(1) == a.at {
+	if err == nil && r.Method == cmp.Or(a.method, http.MethodPut) && a.n.Add(1) == a.at {
 		resp.Body = &heldBody{resp.Body, func() { a.hook(); <-r.Context().Done() }}
 	}
 	return resp, err
@@ -1161,5 +1162,169 @@ func TestLateAnswerIsOfItsOwnRound(t *testing.T) {
 	}
 	if l.answered(2, &runnerapi.HeartbeatAnswer{Round: 2, Status: runnerapi.StatusGating}); !l.has(2) {
 		t.Error("round 2 isn't there")
+	}
+}
+
+// refusingContext puts something in front of h's server that answers the i-th
+// context fetch with status(i), or passes it on for 0. It counts the fetches.
+func (h *harness) refusingContext(t *testing.T, status func(i int) int) *atomic.Int32 {
+	t.Helper()
+	oneLease(t, h.srv, map[string]string{"b.st": "b"})
+	h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+		s := runnerapi.StatusWorking
+		if b.Phase == runnerapi.PhaseWaiting {
+			s = runnerapi.StatusEnded
+		}
+		return 200, runnerapi.HeartbeatAnswer{Round: b.Round, Status: s, Deadline: time.Now().Add(time.Hour)}
+	}
+	gets := &atomic.Int32{}
+	h.through(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/context") {
+			if st := status(int(gets.Add(1))); st != 0 {
+				http.Error(w, "the proxy's own page", st)
+				return
+			}
+		}
+		h.srv.ServeHTTP(w, r)
+	})
+	return gets
+}
+
+// Something in between refuses the context once: the round runs all the same.
+func TestContextRefusedOnce(t *testing.T) {
+	t.Parallel()
+	for _, st := range []int{302, 401, 403, 404, 507} {
+		h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+		gets := h.refusingContext(t, func(i int) int {
+			if i == 1 {
+				return st
+			}
+			return 0
+		})
+		if err := h.run(t, func() bool { return h.logged("ended") && len(h.srv.takes) > 1 }); err != nil {
+			t.Fatalf("%d: %v", st, err)
+		}
+		if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 || gets.Load() != 2 {
+			t.Errorf("%d: %d uploads, %d fetches, releases %+v", st, len(h.srv.uploads), gets.Load(), h.srv.releases)
+		}
+	}
+}
+
+// A link that fails in between the refusals says that things are changing.
+func TestContextRefusedNowAndThen(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+	h.runner.Times.RefusedFor = 30 * time.Millisecond
+	h.runner.Times.BackoffLo, h.runner.Times.BackoffHi = 40*time.Millisecond, 40*time.Millisecond
+	h.refusingContext(t, func(i int) int {
+		switch {
+		case i > 6:
+			return 0
+		case i%2 == 1:
+			return 403
+		}
+		return 502
+	})
+	if err := h.run(t, func() bool { return h.logged("ended") }); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 {
+		t.Errorf("%d uploads, releases %+v", len(h.srv.uploads), h.srv.releases)
+	}
+}
+
+// Refusals that go on give the round back, once, as not started.
+func TestContextRefusedOnEnd(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+	h.runner.Times.RefusedFor = 100 * time.Millisecond
+	gets := h.refusingContext(t, func(int) int { return 403 })
+	if err := h.run(t, func() bool { return len(h.srv.takes) > 1 }); err != nil {
+		t.Fatal(err)
+	}
+	h.check(t)
+	if len(h.srv.releases) != 1 || h.srv.releases[0].Started || !strings.Contains(h.srv.releases[0].Reason, "403 Forbidden") || gets.Load() < 2 {
+		t.Errorf("releases %+v, %d fetches", h.srv.releases, gets.Load())
+	}
+}
+
+// The round ends between the answer to a context fetch and the runner's look
+// at it. Cuttle's own answer stands; a refusal from before is named.
+func TestRoundEndsAsTheContextIsAnswered(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		at     int    // the fetch whose answer the round ends on
+		by     string // what ends it
+		stale  bool   // Cuttle answers stale_round; a proxy's 403 otherwise
+		reason runnerapi.Reason
+		why    string // the release's reason; none when empty
+		log    string
+	}{
+		{name: "Cuttle's stale_round, at the deadline", at: 1, by: "deadline", stale: true, log: "round 1: server: 409 stale_round"},
+		{name: "Cuttle's stale_round, the runner is stopped", at: 1, by: "shutdown", stale: true, why: errShutdown.Error()},
+		{name: "a refusal, then the deadline", at: 2, by: "deadline", why: "403 Forbidden"},
+		{name: "the first refusal, at the deadline", at: 1, by: "deadline", why: errDeadline.Error(), log: "a slow link, or a clock that is off"},
+		{name: "a refusal, then the lease is lost", at: 2, by: "lost", log: "lost (expired); the round is discarded"},
+		{name: "a refusal, then Cuttle says the deadline passed", at: 2, by: "lost", reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
+		{name: "a refusal, then the runner is stopped", at: 2, by: "shutdown", why: errShutdown.Error()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, writes(map[string]string{"a.st": "a"}))
+			oneLease(t, h.srv, map[string]string{"b.st": "b"})
+			var end atomic.Int64 // the deadline, once it is near
+			var lost, stopped atomic.Bool
+			h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
+				if lost.Load() {
+					return apiErr(runnerapi.CodeLeaseLost, func(e *runnerapi.Error) { e.Reason = cmp.Or(c.reason, "expired") })
+				}
+				a := runnerapi.HeartbeatAnswer{Round: b.Round, Status: runnerapi.StatusWorking, Deadline: time.Now().Add(time.Hour)}
+				if e := end.Load(); e != 0 {
+					a.Deadline = time.Unix(0, e)
+				}
+				if b.Phase == runnerapi.PhaseWaiting {
+					a.Status = runnerapi.StatusEnded
+				}
+				return 200, a
+			}
+			h.through(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case !strings.HasSuffix(r.URL.Path, "/context"):
+					h.srv.ServeHTTP(w, r)
+				case c.stale:
+					st, v := apiErr(runnerapi.CodeStaleRound, nil)
+					writeJSON(w, st, v)
+				default:
+					http.Error(w, "the proxy's own page", http.StatusForbidden)
+				}
+			})
+			get := &answered{next: h.runner.Client.HTTP.Transport, method: http.MethodGet, at: int32(c.at), hook: func() {
+				switch c.by {
+				case "deadline":
+					end.Store(time.Now().Add(100 * time.Millisecond).UnixNano())
+				case "lost":
+					lost.Store(true)
+				case "shutdown":
+					stopped.Store(true)
+				}
+			}}
+			h.runner.Client.HTTP.Transport = get
+			if err := h.run(t, func() bool {
+				return stopped.Load() || len(h.srv.takes) > 1 && (c.log == "" || h.logged(c.log))
+			}); err != nil {
+				t.Errorf("got %v", err)
+			}
+			switch {
+			case c.why == "":
+				if len(h.srv.releases) != 0 {
+					t.Errorf("releases %+v", h.srv.releases)
+				}
+			case len(h.srv.releases) != 1 || h.srv.releases[0].Started || !strings.Contains(h.srv.releases[0].Reason, c.why):
+				t.Errorf("releases %+v, want one for %q", h.srv.releases, c.why)
+			}
+			if int(get.n.Load()) != c.at || c.log != "" && !h.logged(c.log) {
+				t.Errorf("%d fetches; log:\n%s", get.n.Load(), h.logs.String())
+			}
+		})
 	}
 }
