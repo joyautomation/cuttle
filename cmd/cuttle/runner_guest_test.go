@@ -8,16 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/guest"
 )
 
-// runRunner on a host made of files: what it exits with, what it says, and
-// how often it asked for work.
-func runOnHost(t *testing.T, kernel, vm string, args ...string) (code int, said string, takes int32) {
+// runRunner on a host made of files, which change may change: what it exits
+// with, what it says, and the bodies with which it asked for work.
+func runOnHost(t *testing.T, change func(*guest.Host), kernel, vm string, args ...string) (code int, said string, takes []string) {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(p, s string, mode os.FileMode) string {
@@ -36,12 +36,18 @@ func runOnHost(t *testing.T, kernel, vm string, args ...string) (code int, said 
 		h := guest.ThisHost()
 		h.Root = filepath.Join(dir, "root")
 		h.VM = func(context.Context) (string, error) { return vm, nil }
+		if change != nil {
+			change(h)
+		}
 		return h
 	}
-	var n atomic.Int32
+	var mu sync.Mutex
 	// The first take ends the runner, if it gets that far.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n.Add(1)
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		takes = append(takes, string(b))
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		io.WriteString(w, `{"error":{"code":"unauthenticated","message":"no"}}`)
@@ -61,7 +67,9 @@ func runOnHost(t *testing.T, kernel, vm string, args ...string) (code int, said 
 	code = runRunner(append([]string{"--server", srv.URL, "--token-file", token, "--state", filepath.Join(dir, "state"), "--naut", naut, "--fake-agent", agent}, args...))
 	os.Stderr = stderr
 	w.Close()
-	return code, <-out, n.Load()
+	mu.Lock()
+	defer mu.Unlock()
+	return code, <-out, takes
 }
 
 func TestRunnerInAGuest(t *testing.T) {
@@ -87,12 +95,52 @@ func TestRunnerInAGuest(t *testing.T) {
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			t0 := time.Now()
-			code, said, takes := runOnHost(t, c.kernel, c.vm, c.args...)
-			if code != c.code || (takes > 0) != c.takes || !strings.Contains(said, c.says) || c.not != "" && strings.Contains(said, c.not) {
-				t.Errorf("exit %d after %d takes, want %d:\n%s", code, takes, c.code, said)
+			code, said, takes := runOnHost(t, nil, c.kernel, c.vm, c.args...)
+			if code != c.code || (len(takes) > 0) != c.takes || !strings.Contains(said, c.says) || c.not != "" && strings.Contains(said, c.not) {
+				t.Errorf("exit %d after %d takes, want %d:\n%s", code, len(takes), c.code, said)
 			}
 			if d := time.Since(t0); d > 20*time.Second {
 				t.Errorf("it took %v", d)
+			}
+		})
+	}
+}
+
+// A guest that passes every check takes work and says which kernel it has.
+// No kind has its list of mounts yet, so this one is the test's.
+func TestRunnerInAGuestThatPasses(t *testing.T) {
+	kinds := guest.Kinds
+	t.Cleanup(func() { guest.Kinds = kinds })
+	guest.Kinds = []guest.Kind{{Name: "lima", VM: "apple", Types: []string{"ext4"}}}
+	const ext4 = 0xef53
+	for _, c := range []struct {
+		what  string
+		size  int64
+		args  []string
+		warns bool
+	}{
+		{"a small disk", 64 << 30, nil, false},
+		{"a disk above the default", 257 << 30, nil, true},
+		{"a disk above --max-disk", 64 << 30, []string{"--max-disk=63"}, true},
+		{"a disk of --max-disk", 64 << 30, []string{"--max-disk=64"}, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			code, said, takes := runOnHost(t, func(h *guest.Host) {
+				status := filepath.Join(h.Root, "proc/self/status")
+				if err := os.WriteFile(status, []byte("Name:\tcuttle\nNoNewPrivs:\t1\n"), 0o644); err != nil {
+					t.Error(err)
+				}
+				h.UID, h.GID = 1001, 1001
+				h.Groups = func() ([]int, error) { return []int{1001}, nil }
+				h.Sudo = func(context.Context) error { return nil }
+				h.Dial = func(string) error { return os.ErrNotExist }
+				h.StateFS = func(string) (guest.FS, error) { return guest.FS{Magic: ext4, MountID: 22, Size: c.size}, nil }
+			}, "6.8.0-49-generic", "apple", append([]string{"--guest=lima"}, c.args...)...)
+			if code != 1 || len(takes) == 0 || !strings.Contains(takes[0], `"kernel":"6.8.0-49-generic"`) {
+				t.Errorf("exit %d, takes %q:\n%s", code, takes, said)
+			}
+			if strings.Contains(said, "WARNING: the guest's disk may grow") != c.warns {
+				t.Errorf("a warning about the disk, want %v:\n%s", c.warns, said)
 			}
 		})
 	}
