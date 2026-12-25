@@ -467,7 +467,7 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 		kind = kindFailed
 		before, berr := readSavedFile(filepath.Join(h.beforeDir(unit), from.name))
 		after, aerr := h.readSaved(unit)
-		u = undone(before, after, time.Now())
+		u = undone(h.withoutPuts(unit, commit, before), h.withoutPuts(unit, commit, after), time.Now())
 		if berr != nil || aerr != nil {
 			u = &contract.Undone{Lines: []contract.UndoneLine{{Kind: contract.UndoneUnknown}}}
 		}
@@ -533,4 +533,5 @@ func (h *NautHost) Well(unit string) {
 	l.Lock()
 	defer l.Unlock()
 	os.Remove(filepath.Join(h.beforeDir(unit), pinFile))
+	h.keepPuts(unit)
 }

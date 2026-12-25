@@ -367,6 +367,8 @@ func TestWhatTheResultSaysOfAPutBack(t *testing.T) {
 		"rolled back":                 {contract.PutDone, contract.UnitApply{RolledBack: true}, contract.PutUndone},
 		"rolled back with the copy":   {contract.PutDone, contract.UnitApply{RolledBack: true, Undone: &contract.Undone{Back: true}}, contract.PutUndone},
 		"rolled back without it":      {contract.PutDone, contract.UnitApply{RolledBack: true, Undone: &contract.Undone{}}, contract.PutLeft},
+		"taken out without it":        {contract.PutUndone, contract.UnitApply{RolledBack: true, Undone: &contract.Undone{}}, contract.PutUndone},
+		"it stays, and no list":       {contract.PutLeft, contract.UnitApply{RolledBack: true}, contract.PutLeft},
 		"it changed, and rolled back": {contract.PutChanged, contract.UnitApply{RolledBack: true}, contract.PutChanged},
 		"naut refused it":             {contract.PutDone, contract.UnitApply{OK: true, Lost: &contract.Lost{Lines: line(contract.LostType)}}, contract.PutRefused},
 		"naut refused another":        {contract.PutDone, contract.UnitApply{OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostType, Names: []string{"SecretName2"}}}}}, contract.PutDone},

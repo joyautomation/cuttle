@@ -57,7 +57,7 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 		{"one of two", []PutValue{tagPut("SP", "1", "62"), tagPut("Wide", "2", "3")}, map[string]string{"tags.SP": "1", "paramBases.SP": "", "paramEdits.SP": ""}, "SP", "Wide"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out, lines, err := putBack([]byte(saved), c.v)
+			out, lines, notes, err := putBack([]byte(saved), c.v)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,10 +79,14 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 			if !reflect.DeepEqual(before, after) {
 				t.Errorf("something else changed:\n%v\n%v", before, after)
 			}
+			back, gone, err := takeOut(out, putFile{Values: c.v, Notes: notes})
+			if before, after := leaves(t, saved), leaves(t, string(back)); err != nil || len(gone) != len(notes) || !reflect.DeepEqual(before, after) {
+				t.Errorf("taken out again: %v %v\n%v\n%v", gone, err, before, after)
+			}
 		})
 	}
 	for _, bad := range []string{``, `null`, `[]`, `{"tags":[]}`, `{"tags":{"SP":62}`, `{"tags":{"SP":62},"members":{"P1":3}}`} {
-		if _, _, err := putBack([]byte(bad), []PutValue{tagPut("SP", "1", "62")}); err == nil {
+		if _, _, _, err := putBack([]byte(bad), []PutValue{tagPut("SP", "1", "62")}); err == nil {
 			t.Errorf("%q is taken", bad)
 		}
 	}
@@ -580,31 +584,42 @@ func TestNoPutBackWithoutACopyOrAWrite(t *testing.T) {
 	}
 }
 
-// The start goes by what it did, also when that can't be noted.
+// Without the note on what a value replaces it isn't put in. What the start did with them after
+// that holds also when it can't be noted.
 func TestAPutBackThatCannotBeNoted(t *testing.T) {
-	s := lostBoth(t)
-	if err := s.chooses("SP"); err != nil {
-		t.Fatal(err)
-	}
-	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
-	testHookWrite = func(p string) error {
-		if strings.HasSuffix(p, ".back") {
-			return syscall.EIO
-		}
-		return nil
-	}
-	defer func() { testHookWrite = func(string) error { return nil } }()
-	s.reverts("c4", "c3", nil)
-	if got, was := s.has(), s.became(); got != `{"tags":{"SP":71.5}}` || was != contract.PutDone+" SP" {
-		t.Errorf("it started on %s, and became %s", got, was)
-	}
-	s.saves(`{"tags":{"SP":86420}}`)
-	s.h.Stop("u")
-	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c4", false); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.has(); got != `{"tags":{"SP":86420}}` {
-		t.Errorf("put back once more: %s", got)
+	for which, want := range map[int][2]string{
+		1: {`{"tags":{"SP":86420}}`, contract.PutFailed + " SP"},
+		2: {`{"tags":{"SP":71.5}}`, contract.PutDone + " SP"},
+	} {
+		t.Run(fmt.Sprint(which), func(t *testing.T) {
+			s := lostBoth(t)
+			if err := s.chooses("SP"); err != nil {
+				t.Fatal(err)
+			}
+			s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+			n := 0
+			testHookWrite = func(p string) error {
+				if strings.HasSuffix(p, ".back") {
+					if n++; n >= which {
+						return syscall.EIO
+					}
+				}
+				return nil
+			}
+			defer func() { testHookWrite = func(string) error { return nil } }()
+			s.reverts("c4", "c3", nil)
+			if got, was := s.has(), s.became(); got != want[0] || was != want[1] {
+				t.Errorf("it started on %s, and became %s", got, was)
+			}
+			s.saves(`{"tags":{"SP":86420}}`)
+			s.h.Stop("u")
+			if _, err := s.h.StartKeep(s.h.Ctx, "u", "c4", false); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.has(); got != `{"tags":{"SP":86420}}` {
+				t.Errorf("put back once more: %s", got)
+			}
+		})
 	}
 }
 

@@ -42,6 +42,20 @@ type putFile struct {
 	// Done is what the start did with them, once it did. Nothing is put in twice into one file; after
 	// a roll-back the unit has the file from before again, and the next try starts anew.
 	Done []putLine `json:"done,omitempty"`
+	// In is the commit for whose start they went in, and Notes what they replaced: written before
+	// the unit's file, so that no value of Cuttle's is ever in that without its note.
+	In    string    `json:"in,omitempty"`
+	Notes []putNote `json:"notes,omitempty"`
+	// Undone: Cuttle took them out again (undoPut). Done is only for the result then: the next
+	// start for the choice puts them in anew.
+	Undone bool `json:"undone,omitempty"`
+}
+
+// putNote is what the unit had at Place before a value was put back there.
+type putNote struct {
+	Place []string                   `json:"place"`
+	Had   json.RawMessage            `json:"had,omitempty"`   // the whole entry, absent for none
+	About map[string]json.RawMessage `json:"about,omitempty"` // naut's notes on it, by their key in the file
 }
 
 type putLine struct {
@@ -55,6 +69,7 @@ type putUse struct {
 	approved        time.Time
 	in              bool      // this process put a value in at that start
 	done            []putLine // also when the file couldn't take it
+	undone          bool      // as putFile.Undone, with done
 }
 
 // ErrPutChanged: a value isn't any more what the person chose by.
@@ -105,7 +120,19 @@ func (h *NautHost) readPut(unit, request string) (f putFile, ok bool) {
 	if err != nil || json.Unmarshal(b, &f) != nil {
 		return putFile{}, false
 	}
-	return f, !slices.ContainsFunc(f.Values, func(v PutValue) bool { return !validPlace(v.Place) })
+	return f, !slices.ContainsFunc(f.Values, func(v PutValue) bool { return !validPlace(v.Place) }) &&
+		!slices.ContainsFunc(f.Notes, func(n putNote) bool { return !validPlace(n.Place) })
+}
+
+func (h *NautHost) writePut(unit, request string, f putFile) error {
+	b, err := json.Marshal(f)
+	if err == nil && len(b) > MaxSaved {
+		err = errTooBig // it couldn't be read again
+	}
+	if err == nil {
+		err = writeSynced(h.putPath(unit, request), b)
+	}
+	return err
 }
 
 // KeepPutBack keeps those of unit's lost values whose Ticks are given, for the approval of request
@@ -123,14 +150,7 @@ func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approv
 		}
 		f.Values = append(f.Values, l.Values[i].put)
 	}
-	b, err := json.Marshal(f)
-	if err == nil && len(b) > MaxSaved {
-		err = errTooBig
-	}
-	if err == nil {
-		err = writeSynced(h.putPath(unit, request), b)
-	}
-	return h.plain(err)
+	return h.plain(h.writePut(unit, request, f))
 }
 
 // LostToPut are those of unit's lost values that could be put back, as far as their form goes. One
@@ -149,7 +169,7 @@ func (h *NautHost) LostToPut(ctx context.Context, unit string, pick func([]contr
 // DryPutBack is saved with vs in it, for a load that says which of them the version takes, and
 // what the load's answer then says of each, by its Fit: nil when it says nothing.
 func DryPutBack(saved []byte, vs []PutValue) (b []byte, fits func(DryAnswer) map[string]bool, err error) {
-	b, lines, err := putBack(saved, vs)
+	b, lines, _, err := putBack(saved, vs)
 	return b, func(a DryAnswer) map[string]bool {
 		if a.Why != "" || a.Quiet || slices.ContainsFunc(a.Lines, func(l contract.UndoneLine) bool { return l.Kind != contract.LostType && l.Kind != contract.LostGone }) {
 			return nil // more was refused than has a name
@@ -205,10 +225,16 @@ func (h *NautHost) DropPutBack(unit, request string) error {
 		delete(h.puts, unit)
 	}
 	h.mu.Unlock()
+	gone := false
 	for _, end := range []string{".tmp", ""} { // the half-written one has values too
-		if err := os.Remove(h.putPath(unit, request) + end); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err := os.Remove(h.putPath(unit, request) + end)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return h.plain(err)
 		}
+		gone = gone || err == nil
+	}
+	if gone { // or a power cut could bring it back, with its notes
+		return h.plain(syncDir(h.beforeDir(unit)))
 	}
 	return nil
 }
@@ -239,7 +265,7 @@ func (h *NautHost) putFor(unit, commit string) (u putUse, f putFile, ok bool) {
 	}
 	f, ok = h.readPut(unit, u.request)
 	if len(u.done) > 0 {
-		f.Done = u.done
+		f.Done, f.Undone = u.done, u.undone
 	}
 	return u, f, ok && f.Approved.Equal(u.approved)
 }
@@ -254,11 +280,22 @@ func (h *NautHost) hasPutIn(unit, commit string) bool {
 
 // putIn is b, what unit has saved, with the chosen values in it, for the start on commit. The
 // file is written first: whoever reads it next finds them there. own: commit wrote that file, so
-// what an earlier start on it did still holds. Nothing here stops the start. The caller holds the
+// what an earlier start on it did still holds, as it does if the version wrote it that they went
+// in for. Nothing here stops the start. The caller holds the
 // unit's savedLock and has made the copy from before the start.
 func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 	u, f, ok := h.putFor(unit, commit)
-	if !ok || own && len(f.Done) > 0 {
+	if !ok {
+		return b
+	}
+	cs := h.copies(unit)
+	if from := len(cs) > 0 && cs[len(cs)-1].to == label(commit) && cs[len(cs)-1].from == label(f.In); len(f.Done) > 0 && !f.Undone && (own || from) {
+		if f.In != commit && len(f.Notes) > 0 { // they are this commit's now
+			f.In = commit
+			if err := h.writePut(unit, u.request, f); err != nil {
+				log.Printf("cuttle: %s: noting which version has the values that were put back: %v", unit, h.plain(err))
+			}
+		}
 		return b
 	}
 	all := func(kind string) []putLine {
@@ -269,41 +306,180 @@ func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 		return []putLine{l}
 	}
 	in := false
-	switch cs := h.copies(unit); {
+	again := own && f.Undone // the version before didn't start either, so there is no new copy; the notes can undo it
+	switch {
 	case len(b) == 0:
 		f.Done = all(contract.PutFailed)
-	case len(cs) == 0 || cs[len(cs)-1].kind != kindStart || cs[len(cs)-1].size == 0 || cs[len(cs)-1].to != label(commit):
+	case !again && (len(cs) == 0 || cs[len(cs)-1].kind != kindStart || cs[len(cs)-1].size == 0 || cs[len(cs)-1].to != label(commit)):
 		// Without the copy a revert that fails couldn't give the unit back what it has now.
 		f.Done = all(contract.PutNoCopy)
 	default:
-		out, lines, err := putBack(b, f.Values)
+		out, lines, notes, err := putBack(b, f.Values)
 		if err == nil && len(out) > MaxSaved {
 			err = errTooBig
 		}
 		if in = err == nil && !bytes.Equal(out, b); in {
-			err = writeSynced(h.retainPath(unit), out)
+			g := f
+			// Another value can be there from a start that Cuttle's end cut off. Its note stays. Of two
+			// for one place the first counts.
+			g.In, g.Notes, g.Done, g.Undone = commit, append(notes, f.Notes...), nil, false
+			if err = h.writePut(unit, u.request, g); err == nil {
+				f = g
+				testHookStep("put noted")
+				err = writeSynced(h.retainPath(unit), out)
+			}
 		}
 		if err != nil {
 			log.Printf("cuttle: WARNING: %s: the values that were to be put back are not: %v", unit, h.plain(err))
 			f.Done, in = all(contract.PutFailed), false
 			break
 		}
-		b, f.Done = out, lines
+		b, f.Done, f.In = out, lines, commit
 	}
+	f.Undone = false
 	testHookStep("put in")
 	h.mu.Lock()
 	if p := h.puts[unit]; p != nil && p.request == u.request && p.commit == commit {
-		p.in, p.done = in, f.Done
+		p.in, p.done, p.undone = in, f.Done, false
 	}
 	h.mu.Unlock()
-	fb, err := json.Marshal(f)
-	if err == nil {
-		err = writeSynced(h.putPath(unit, u.request), fb)
-	}
-	if err != nil {
+	if err := h.writePut(unit, u.request, f); err != nil {
 		log.Printf("cuttle: %s: noting which values were put back: %v", unit, h.plain(err))
 	}
 	return b
+}
+
+// undoPut is b, what unit has saved, without the values that Cuttle put in for another version than
+// commit's, which starts now: each is swapped for what it replaced, if it is still exactly what
+// was put in. A roll-back that starts on the copy from before finds none, one that comes too late
+// for that does. The choice that this start follows, if any, is followed's. As with putIn, nothing
+// here stops the start, and the caller holds the unit's savedLock and has made the copy.
+func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
+	for _, request := range h.putRequests(unit) {
+		f, ok := h.readPut(unit, request)
+		if !ok || request == followed || len(f.Notes) == 0 || f.In == commit {
+			continue
+		}
+		out, gone, err := takeOut(b, f)
+		if err != nil {
+			log.Printf("cuttle: WARNING: %s: the values that were put back for a version that doesn't run now stay: %v", unit, h.plain(err))
+			continue
+		}
+		h.mu.Lock()
+		p := h.puts[unit]
+		if p != nil && (p.request != request || !p.approved.Equal(f.Approved)) {
+			p = nil
+		}
+		if p != nil && len(p.done) > 0 {
+			f.Done, f.Undone = p.done, p.undone
+		}
+		h.mu.Unlock()
+		says := func(done []putLine) {
+			f.Done, f.Undone = done, true
+			h.mu.Lock()
+			if p != nil {
+				p.in, p.done, p.undone = false, done, true
+			}
+			h.mu.Unlock()
+		}
+		if len(gone) > 0 {
+			left := f.undoneAs(nil)
+			// Noted first: once the values are out, the next try of their version has to put them in again.
+			says(f.undoneAs(gone))
+			if err = h.writePut(unit, request, f); err == nil {
+				testHookStep("undo noted")
+				if err = writeSynced(h.retainPath(unit), out); err != nil {
+					says(left)
+					if err := h.writePut(unit, request, f); err != nil {
+						log.Printf("cuttle: %s: noting that values which were put back stay: %v", unit, h.plain(err))
+					}
+				}
+			} else {
+				says(left)
+			}
+			if err != nil {
+				log.Printf("cuttle: WARNING: %s: the values that were put back for a version that doesn't run now stay: %v", unit, h.plain(err))
+				continue
+			}
+			b = out
+			testHookStep("taken out")
+		}
+		h.endNotes(unit, request, f)
+	}
+	return b
+}
+
+// endNotes forgets what the values of request's choice replaced: from here on, one that is the same
+// is somebody else's.
+func (h *NautHost) endNotes(unit, request string, f putFile) {
+	f.Notes = nil
+	if err := h.writePut(unit, request, f); err != nil {
+		log.Printf("cuttle: %s: ending the notes on values that were put back: %v", unit, h.plain(err))
+	}
+}
+
+// keepPuts: the version that runs is well, so what was put in for it stays, whatever starts next.
+// The caller holds the unit's savedLock.
+func (h *NautHost) keepPuts(unit string) {
+	for _, request := range h.putRequests(unit) {
+		if f, ok := h.readPut(unit, request); ok && len(f.Notes) > 0 {
+			h.endNotes(unit, request, f)
+		}
+	}
+}
+
+// putRequests are the requests with a choice for unit.
+func (h *NautHost) putRequests(unit string) (out []string) {
+	ps, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.back"))
+	for _, p := range ps {
+		out = append(out, strings.TrimSuffix(filepath.Base(p), ".back"))
+	}
+	return out
+}
+
+// withoutPuts is b, what unit has saved, as undoPut makes it for a start on commit.
+func (h *NautHost) withoutPuts(unit, commit string, b []byte) []byte {
+	for _, request := range h.putRequests(unit) {
+		if f, ok := h.readPut(unit, request); ok && len(f.Notes) > 0 && f.In != commit {
+			if out, _, err := takeOut(b, f); err == nil {
+				b = out
+			}
+		}
+	}
+	return b
+}
+
+// undoneAs is f.Done with the values that have a note as undone, if they are among gone, or else as
+// left. What was there already, or was never put in, keeps its line.
+func (f putFile) undoneAs(gone []string) (out []putLine) {
+	var undone, left []string
+	for _, v := range f.Values {
+		switch {
+		case !slices.ContainsFunc(f.Notes, func(n putNote) bool { return slices.Equal(n.Place, v.Place) }):
+		case slices.Contains(gone, v.Name):
+			undone = append(undone, v.Name)
+		default:
+			left = append(left, v.Name)
+		}
+	}
+	for _, l := range f.Done {
+		var names []string
+		for _, n := range l.Names {
+			if !slices.Contains(undone, n) && !slices.Contains(left, n) {
+				names = append(names, n)
+			}
+		}
+		if len(names) > 0 {
+			out = append(out, putLine{Kind: l.Kind, Names: names})
+		}
+	}
+	if len(undone) > 0 {
+		out = append(out, putLine{Kind: contract.PutUndone, Names: undone})
+	}
+	if len(left) > 0 {
+		out = append(out, putLine{Kind: contract.PutLeft, Names: left})
+	}
+	return out
 }
 
 // withPutBack is copied, from before unit's start on commit, as that start was given it.
@@ -312,7 +488,7 @@ func (h *NautHost) withPutBack(unit, commit string, copied []byte) []byte {
 	if !ok || !slices.ContainsFunc(f.Done, func(l putLine) bool { return l.Kind == contract.PutDone }) {
 		return copied
 	}
-	if out, _, err := putBack(copied, f.Values); err == nil {
+	if out, _, _, err := putBack(copied, f.Values); err == nil {
 		return out
 	}
 	return copied
@@ -356,58 +532,132 @@ func PutBackLines(by map[string][]string) (out []contract.UndoneLine) {
 	return out
 }
 
-// putBack is the saved file b with vs in it, each if the file still has what was seen. All else
-// keeps its bytes' meaning: no number goes through Go. With a value go naut's notes on the one
-// before it: from which initial value it was set (paramBases), and by whom (paramEdits). What was
-// last committed of it (paramCommitted) is about the repo, and stays.
-func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, err error) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(b, &top); err != nil || top == nil {
-		return nil, nil, errors.New("the saved file can't be read")
+// savedParts is a saved file with those parts open that a put-back changes. All else keeps its
+// bytes' meaning: no number goes through Go.
+type savedParts struct {
+	top     map[string]json.RawMessage
+	flat    map[string]map[string]json.RawMessage            // tags and naut's notes, by name
+	deep    map[string]map[string]map[string]json.RawMessage // locals and members, by task or instance
+	touched map[string]bool
+}
+
+// aboutValue are naut's notes on a value: from which initial value it was set, and by whom. What was
+// last committed of it (paramCommitted) is about the repo, and is no business of a put-back.
+var aboutValue = []string{"paramBases", "paramEdits"}
+
+func openSaved(b []byte) (*savedParts, error) {
+	s := &savedParts{flat: map[string]map[string]json.RawMessage{}, deep: map[string]map[string]map[string]json.RawMessage{}, touched: map[string]bool{}}
+	if err := json.Unmarshal(b, &s.top); err != nil || s.top == nil {
+		return nil, errors.New("the saved file can't be read")
 	}
-	flat, deep := map[string]map[string]json.RawMessage{}, map[string]map[string]map[string]json.RawMessage{}
-	for _, k := range []string{"tags", "paramBases", "paramEdits"} {
-		var m map[string]json.RawMessage
-		if len(top[k]) > 0 && json.Unmarshal(top[k], &m) != nil {
-			return nil, nil, fmt.Errorf("%s in the saved file can't be read", k)
+	for _, k := range append([]string{"tags"}, aboutValue...) {
+		m := map[string]json.RawMessage{}
+		if len(s.top[k]) > 0 && json.Unmarshal(s.top[k], &m) != nil {
+			return nil, fmt.Errorf("%s in the saved file can't be read", k)
 		}
-		flat[k] = m
+		s.flat[k] = m
 	}
 	for _, k := range []string{"locals", "members"} {
-		var m map[string]map[string]json.RawMessage
-		if len(top[k]) > 0 && json.Unmarshal(top[k], &m) != nil {
-			return nil, nil, fmt.Errorf("%s in the saved file can't be read", k)
+		m := map[string]map[string]json.RawMessage{}
+		if len(s.top[k]) > 0 && json.Unmarshal(s.top[k], &m) != nil {
+			return nil, fmt.Errorf("%s in the saved file can't be read", k)
 		}
-		deep[k] = m
+		s.deep[k] = m
 	}
-	touched := map[string]bool{}
+	return s, nil
+}
+
+func (s *savedParts) at(place []string) json.RawMessage {
+	if len(place) == 2 {
+		return s.flat[place[0]][place[1]]
+	}
+	return s.deep[place[0]][place[1]][place[2]]
+}
+
+// set puts v at place, or nothing for a nil v.
+func (s *savedParts) set(place []string, v json.RawMessage) {
+	kind, name := place[0], place[len(place)-1]
+	m := s.flat[kind]
+	if len(place) == 3 {
+		m = s.deep[kind][place[1]]
+	}
+	if _, ok := m[name]; !ok && v == nil {
+		return
+	}
+	s.touched[kind] = true
+	if v == nil {
+		delete(m, name)
+		return
+	}
+	if m == nil {
+		m = map[string]json.RawMessage{}
+		if len(place) == 2 {
+			s.flat[kind] = m // the file had null there
+		} else {
+			if s.deep[kind] == nil {
+				s.deep[kind] = map[string]map[string]json.RawMessage{}
+			}
+			s.deep[kind][place[1]] = m
+		}
+	}
+	m[name] = v
+}
+
+// about is the name that naut's notes have the value at place under, empty for a program's variable.
+func about(place []string) string {
+	switch place[0] {
+	case "locals":
+		return ""
+	case "members":
+		return memberName(place[1], place[2])
+	}
+	return place[1]
+}
+
+func (s *savedParts) bytes() ([]byte, error) {
+	for k := range s.touched {
+		var x any = s.flat[k]
+		if m, ok := s.deep[k]; ok {
+			x = m
+		}
+		var err error
+		if s.top[k], err = json.Marshal(x); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(s.top)
+}
+
+// has: what is at v's place is v's old value, for a member with its type.
+func (s *savedParts) has(v PutValue) (is json.RawMessage, ok bool) {
+	is, typ := s.at(v.Place), v.Type
+	if v.Place[0] == "members" {
+		typ, is = savedMember(is)
+	}
+	if isNull(is) {
+		is = nil
+	}
+	return is, same(is, v.Was) && typ == v.Type
+}
+
+// putBack is the saved file b with vs in it, each if the file still has what was seen, and the notes
+// on what those replaced. With a value go naut's notes on the one before it.
+func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, notes []putNote, err error) {
+	s, err := openSaved(b)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	var in, left []string
 	for _, v := range vs {
 		if !validPlace(v.Place) {
-			return nil, nil, errors.New("a value has no place")
+			return nil, nil, nil, errors.New("a value has no place")
 		}
-		kind, name := v.Place[0], v.Place[len(v.Place)-1]
-		var m map[string]json.RawMessage
-		if kind == "tags" {
-			m = flat[kind]
-		} else {
-			m = deep[kind][v.Place[1]]
-		}
-		is, put, typ := m[name], v.Was, v.Type
-		if kind == "members" {
-			typ, is = savedMember(is)
-			if put, err = json.Marshal(map[string]any{"type": v.Type, "value": v.Was}); err != nil {
-				return nil, nil, err
-			}
-		}
-		if isNull(is) {
-			is = nil
-		}
+		is, there := s.has(v)
 		if isNull(v.Seen) {
 			v.Seen = nil
 		}
 		switch {
-		case same(is, v.Was) && typ == v.Type:
+		case there:
 			in = append(in, v.Name) // there already
 			continue
 		case !same(is, v.Seen):
@@ -415,40 +665,26 @@ func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, err error) {
 			continue
 		}
 		in = append(in, v.Name)
-		if m == nil {
-			m = map[string]json.RawMessage{}
-			if kind == "tags" {
-				flat[kind] = m
-			} else {
-				if deep[kind] == nil {
-					deep[kind] = map[string]map[string]json.RawMessage{}
+		put := v.Was
+		if v.Place[0] == "members" {
+			if put, err = json.Marshal(map[string]any{"type": v.Type, "value": v.Was}); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		n := putNote{Place: v.Place, Had: s.at(v.Place)}
+		s.set(v.Place, put)
+		if name := about(v.Place); name != "" {
+			for _, k := range aboutValue {
+				if x, ok := s.flat[k][name]; ok {
+					if n.About == nil {
+						n.About = map[string]json.RawMessage{}
+					}
+					n.About[k] = x
+					s.set([]string{k, name}, nil)
 				}
-				deep[kind][v.Place[1]] = m
 			}
 		}
-		m[name], touched[kind] = put, true
-		if kind == "locals" {
-			continue
-		}
-		note := name
-		if kind == "members" {
-			note = memberName(v.Place[1], name)
-		}
-		for _, k := range []string{"paramBases", "paramEdits"} {
-			if _, ok := flat[k][note]; ok {
-				delete(flat[k], note)
-				touched[k] = true
-			}
-		}
-	}
-	for k := range touched {
-		var x any = flat[k]
-		if m, ok := deep[k]; ok {
-			x = m
-		}
-		if top[k], err = json.Marshal(x); err != nil {
-			return nil, nil, err
-		}
+		notes = append(notes, n)
 	}
 	if len(in) > 0 {
 		done = append(done, putLine{Kind: contract.PutDone, Names: in})
@@ -456,11 +692,44 @@ func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, err error) {
 	if len(left) > 0 {
 		done = append(done, putLine{Kind: contract.PutChanged, Names: left})
 	}
-	if len(touched) == 0 {
-		return b, done, nil
+	if len(notes) == 0 {
+		return b, done, nil, nil
 	}
-	out, err = json.Marshal(top)
-	return out, done, err
+	out, err = s.bytes()
+	return out, done, notes, err
+}
+
+// takeOut is the saved file b with what f's notes hold in the place of f's values, for those that are
+// still there as they were put in: gone.
+func takeOut(b []byte, f putFile) (out []byte, gone []string, err error) {
+	s, err := openSaved(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, n := range f.Notes {
+		i := slices.IndexFunc(f.Values, func(v PutValue) bool { return slices.Equal(v.Place, n.Place) })
+		if i < 0 {
+			continue
+		}
+		if _, there := s.has(f.Values[i]); !there {
+			continue
+		}
+		gone = append(gone, f.Values[i].Name)
+		s.set(n.Place, n.Had)
+		if name := about(n.Place); name != "" {
+			for _, k := range aboutValue {
+				s.set([]string{k, name}, n.About[k])
+			}
+		}
+	}
+	if len(gone) == 0 {
+		return b, nil, nil
+	}
+	out, err = s.bytes()
+	if err == nil && len(out) > MaxSaved {
+		err = errTooBig
+	}
+	return out, gone, err
 }
 
 func compact(v json.RawMessage) []byte {
