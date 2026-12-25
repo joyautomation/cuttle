@@ -446,13 +446,15 @@ test('saved values that the new version did not take over: each with its old val
 test('a revert says which values the change had lost, old and present, above Approve', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
 	const note = page.getByLabel('Lost by the reverted change: lift-station');
-	await expect(note).toContainText("The change that this reverts lost 3 saved values of lift-station, and the revert doesn't bring them back.");
-	await expect(note).toContainText('LevelSP: 62 now, was 71.5.');
+	await expect(note).toContainText("The change that this reverts lost 5 saved values of lift-station, and the revert doesn't bring them back.");
+	await expect(note).toContainText('LevelSP: 62 saved now, was 71.5.');
 	await expect(note).toContainText('OldName: nothing saved now, was 8.5.');
 	await expect(note).toContainText("It may have lost others. Cuttle can't say which.");
-	await expect(note.locator('pre')).toBeHidden();
+	await expect(note.locator('pre').first()).toBeHidden();
 	await note.getByText('The whole value').click();
-	await expect(note.locator('pre')).toBeVisible();
+	await expect(note.locator('pre').first()).toBeVisible();
+	await expect(note).toContainText("Mode: was 3. Cuttle can't tell what is saved now");
+	await expect(note.getByText('The beginning of the value')).toBeVisible();
 	await expect(page.getByLabel('Saved values of lift-station')).toContainText('fit this change');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();

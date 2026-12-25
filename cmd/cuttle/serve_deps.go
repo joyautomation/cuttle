@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
@@ -250,11 +251,18 @@ func (s savedChecks) Hidden(ctx context.Context, unit string) string {
 	return s.inst.Nauts.ShowsValues(ctx, unit)
 }
 
-func (s savedChecks) LostAt(ctx context.Context, unit string, brought func(contract.LostList) (bool, error)) (api.RevertedUnit, bool, error) {
-	l, found, err := s.inst.Nauts.LostAt(ctx, unit, brought)
+// revertedValue is v as the card of a revert gets it.
+func revertedValue(v serve.WasLost) api.RevertedValue {
+	x := api.RevertedValue{Kind: v.Kind, What: v.What, Name: v.Name, Was: cardText(v.Was), Now: cardText(v.Now), NowWhy: v.NowWhy}
+	x.Cut = strings.HasSuffix(x.Was, "…") || strings.HasSuffix(x.Now, "…") // no JSON ends so
+	return x
+}
+
+func (s savedChecks) LostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) (api.RevertedUnit, bool, error) {
+	l, found, err := s.inst.Nauts.LostAt(ctx, unit, pick)
 	out := api.RevertedUnit{At: l.At, Some: l.Some, Why: l.Why, More: max(0, len(l.Values)-mostCardValues), Values: []api.RevertedValue{}}
 	for _, v := range l.Values[:len(l.Values)-out.More] {
-		out.Values = append(out.Values, api.RevertedValue{Kind: v.Kind, What: v.What, Name: v.Name, Was: cardText(v.Was), Now: cardText(v.Now)})
+		out.Values = append(out.Values, revertedValue(v))
 	}
 	return out, found, err
 }

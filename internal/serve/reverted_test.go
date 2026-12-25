@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,9 +12,9 @@ import (
 )
 
 // since is what the card of a revert of c3 would get: "name was>now", or why not.
-func (s *savedHost) since(brought func(contract.LostList) (bool, error)) string {
+func (s *savedHost) since(pick func([]contract.LostList) (int, error)) string {
 	s.t.Helper()
-	l, found, err := s.h.LostAt(s.h.Ctx, "u", brought)
+	l, found, err := s.h.LostAt(s.h.Ctx, "u", pick)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -25,7 +26,7 @@ func (s *savedHost) since(brought func(contract.LostList) (bool, error)) string 
 		out = append(out, l.Why)
 	}
 	for _, v := range l.Values {
-		out = append(out, v.What+" "+v.Name+" "+string(v.Was)+">"+string(v.Now))
+		out = append(out, v.What+" "+v.Name+" "+string(v.Was)+">"+string(v.Now)+v.NowWhy)
 	}
 	if l.Some {
 		out = append(out, "some")
@@ -33,7 +34,9 @@ func (s *savedHost) since(brought func(contract.LostList) (bool, error)) string 
 	return strings.Join(out, ", ")
 }
 
-func by3(l contract.LostList) (bool, error) { return l.From == "c1" && l.To == "c3" && l.N > 0, nil }
+func by3(all []contract.LostList) (int, error) {
+	return slices.IndexFunc(all, func(l contract.LostList) bool { return l.From == "c1" && l.To == "c3" && l.N > 0 && !l.Unread }), nil
+}
 
 func (s *savedHost) wantsSince(what, want string) {
 	s.t.Helper()
@@ -85,15 +88,19 @@ func TestWhatARevertedChangeLost(t *testing.T) {
 	os.Remove(s.h.retainPath("u"))
 	s.wantsSince("nothing is saved", "tag Pulses 9007199254740993>, tag SP 71.5>")
 
-	if _, _, err := s.h.LostAt(s.h.Ctx, "u", func(contract.LostList) (bool, error) { return false, errors.New("git") }); err == nil {
+	if _, _, err := s.h.LostAt(s.h.Ctx, "u", func([]contract.LostList) (int, error) { return 0, errors.New("git") }); err == nil {
 		t.Error("the error is gone")
 	}
 	if err := s.h.Stop("u"); err != nil {
 		t.Fatal(err)
 	}
-	os.Remove(s.h.retainPath("u"))
-	s.wantsSince("stopped, and it was open", both[:strings.Index(both, "86420")])
-	p := s.h.lostPath("u", s.h.copies("u")[len(s.h.copies("u"))-1].n)
+	s.wantsSince("stopped, and it was open", both)
+	// Another version ran since: nobody can ask it whether it shows its values.
+	s.keep("c3", "c4", kindStart)
+	s.wantsSince("stopped on another version", "tag Pulses 9007199254740993>no-word, tag SP 71.5>no-word")
+	s.keep("c4", "c3", kindStart)
+	n := ua.Lost.N
+	p := s.h.lostPath("u", n)
 	b, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -102,12 +109,68 @@ func TestWhatARevertedChangeLost(t *testing.T) {
 	s.wantsSince("stopped, and it asked for a sign-in", LostNoWord+names)
 	for _, from := range []string{"", `"from":"unknown",`} {
 		os.WriteFile(p, []byte(strings.Replace(string(b), `"from":"c1",`, from, 1)), 0o600)
-		s.since(func(l contract.LostList) (bool, error) {
+		s.since(func(all []contract.LostList) (int, error) {
+			if len(all) != 1 {
+				t.Fatalf("%+v", all)
+			}
+			l := all[0]
 			if l.From != "" || l.To != "c3" || !l.At.Equal(ua.Lost.At) || l.N != ua.Lost.N {
 				t.Errorf("%q: the list is %+v", from, l)
 			}
-			return false, nil
+			return -1, nil
 		})
+	}
+	// One that can't be read has what the name of the copy beside it says.
+	is := func(what string, want contract.LostList) {
+		t.Helper()
+		s.since(func(all []contract.LostList) (int, error) {
+			if len(all) != 1 || all[0].N != want.N || all[0].To != want.To || all[0].From != want.From || !all[0].Unread {
+				t.Errorf("%s: %+v, want %+v", what, all, want)
+			}
+			return -1, nil
+		})
+		if _, found, err := s.h.LostAt(s.h.Ctx, "u", func([]contract.LostList) (int, error) { return 0, nil }); found || err == nil {
+			t.Errorf("%s: it is read all the same", what)
+		}
+	}
+	os.WriteFile(p, b[:len(b)/2], 0o600)
+	is("cut off", contract.LostList{N: n, From: "c1", To: "c3"})
+	os.Remove(p)
+	if err := os.Symlink(s.h.retainPath("u"), p); err != nil {
+		t.Fatal(err)
+	}
+	is("a link", contract.LostList{N: n, From: "c1", To: "c3"})
+	for _, c := range s.h.copies("u") {
+		if c.n == n {
+			os.Remove(filepath.Join(s.h.beforeDir("u"), c.name))
+		}
+	}
+	is("without its copy", contract.LostList{N: n})
+}
+
+// The list as the Cuttle before wrote it: without what each name is, and without the version before.
+func TestAListOfAnOlderCuttle(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	for _, c := range []struct{ line, want string }{
+		{"", " A 1>old-list,  Main.N 3>old-list,  SP 71.5>old-list"},
+		{`,{"kind":"` + contract.LostNoStore + `"}`, " SP 71.5>old-list"}, // that version left the file as it was
+		{`,{"kind":"` + contract.LostNoStoreUnsure + `"}`, " SP 71.5>old-list"},
+	} {
+		if err := writeSynced(s.h.lostPath("u", 9), []byte(`{"commit":"c3","lost":{"n":9,"at":"2026-12-20T14:02:00Z","lines":[{"kind":"lost-type","names":["A"]}`+c.line+`]},"values":[`+
+			`{"kind":"lost-type","name":"A","was":1},{"kind":"lost-gone","name":"Main.N","was":3},{"kind":"lost-type","name":"SP","was":71.5,"started":50},{"kind":"lost-substitute","name":"PT","was":null}],"open":true}`)); err != nil {
+			t.Fatal(err)
+		}
+		s.keeps(`{"tags":{"A":1,"SP":50},"locals":{"Main":{"N":3}}}`)
+		if got := s.since(func(all []contract.LostList) (int, error) { return len(all) - 1, nil }); got != c.want {
+			t.Errorf("%s: %q, want %q", c.line, got, c.want)
+		}
+	}
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.since(func([]contract.LostList) (int, error) { return 0, nil }); !strings.Contains(got, ">old-list") || strings.Contains(got, LostNoWord) {
+		t.Errorf("stopped: %q", got)
 	}
 }
 
@@ -151,7 +214,7 @@ func TestTheFirstListCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.wantsSince("three lists", "tag A 2>")
+	s.wantsSince("three lists", "tag A 2>no-word") // the unit never ran here
 }
 
 func TestAStructMemberIsLookedUpInItsStruct(t *testing.T) {

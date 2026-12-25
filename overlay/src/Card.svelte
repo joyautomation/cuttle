@@ -448,7 +448,7 @@
 				{@const s = revertedText(u, reverted[u])}
 				<div class="flag amber saved" role="note" aria-label="Lost by the reverted change{u ? `: ${clean(u)}` : ''}">
 					<p><b>{s.head}</b>{#if s.at}{' '}{s.at}{/if}</p>
-					{#if s.lines.length}<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
+					{#if s.lines.length}<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
 					{#if s.end}<p>{s.end}</p>{/if}
 				</div>
 			{/each}

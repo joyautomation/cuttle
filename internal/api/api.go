@@ -835,14 +835,17 @@ const (
 	RevertedTrouble = "trouble"
 )
 
-// RevertedValue is one of them, Was and Now as JSON. Now is "" when nothing is saved under the
-// name. A long one is cut.
+// RevertedValue is one of them, Was and Now as JSON. Without a NowWhy, Now is "" when nothing is
+// saved under the name.
 type RevertedValue struct {
 	Kind string `json:"kind"`
-	What string `json:"what"` // "tag", "variable" or "member"
+	What string `json:"what"` // "tag", "variable" or "member"; "" in a list of an older Cuttle
 	Name string `json:"name"`
 	Was  string `json:"was,omitempty"`
 	Now  string `json:"now,omitempty"`
+	// NowWhy is why Now isn't given: "old-list", or "no-word" as in LostUnit.
+	NowWhy string `json:"now_why,omitempty"`
+	Cut    bool   `json:"cut,omitempty"` // Was or Now is only the beginning
 }
 
 // LostUnit is what one unit's new version didn't take over. The values are the plant's own.

@@ -71,6 +71,9 @@ type LostList struct {
 	// From is the commit that was started before it and had saved the values, "" when that isn't
 	// known. The unit can have gone on to another one since without a start.
 	From string
+	// Unread: the list is there and can't be read. The rest is from the copy beside it, and To is
+	// "" when that isn't kept any more.
+	Unread bool
 }
 
 // Kinds of a line in Lost, in the order in which they are listed.

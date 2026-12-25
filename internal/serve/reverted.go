@@ -8,6 +8,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -21,7 +22,8 @@ import (
 type WasLost struct {
 	Kind, What, Name string
 	Was              json.RawMessage
-	Now              json.RawMessage // nil: nothing is saved under the name now
+	Now              json.RawMessage // nil: nothing is saved under the name now, or there is a NowWhy
+	NowWhy           string          // why Now isn't given: LostOldList or LostNoWord
 }
 
 // LostSince is what a unit lost at one start and hasn't got back.
@@ -35,36 +37,52 @@ type LostSince struct {
 // LostUnread: what the unit has saved now can't be read, so nothing can be held against it.
 const LostUnread = "unread"
 
-// LostAt is what unit lost at the first start that ran well and brought a change: the first
-// for whose list brought is true. found is false when no list of such a start is kept: there was
-// none, nothing was saved then, or the list is too old.
-func (h *NautHost) LostAt(ctx context.Context, unit string, brought func(contract.LostList) (bool, error)) (out LostSince, found bool, err error) {
+// LostOldList: an older Cuttle made the list. It doesn't say whether a name is a tag's, a
+// variable's or a member's, so what is saved under it now can't be told.
+const LostOldList = "old-list"
+
+// LostAt is what unit lost at the start whose list pick chooses, of all that are kept, oldest
+// first. found is false when pick chooses none (-1).
+func (h *NautHost) LostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) (out LostSince, found bool, err error) {
 	all, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.lost"))
 	slices.Sort(all)
-	var f lostFile
+	known := func(commit string) string {
+		if commit == label("") {
+			return ""
+		}
+		return commit
+	}
+	copies := h.copies(unit)
+	var lists []contract.LostList
 	for _, p := range all {
-		n, _ := strconv.Atoi(strings.TrimSuffix(filepath.Base(p), ".lost"))
-		x, ok := h.readLost(unit, n)
-		if !ok {
+		n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(p), ".lost"))
+		if err != nil {
 			continue
 		}
-		l := contract.LostList{N: n, To: x.Commit, From: x.From}
-		if l.From == label("") {
-			l.From = ""
+		l := contract.LostList{N: n}
+		if x, ok := h.readLost(unit, n); ok {
+			l.To, l.From = known(x.Commit), known(x.From)
+			if x.Lost != nil {
+				l.At = x.Lost.At
+			}
+		} else {
+			l.Unread = true
+			if i := slices.IndexFunc(copies, func(c savedCopy) bool { return c.n == n }); i >= 0 {
+				l.To, l.From, l.At = known(copies[i].to), known(copies[i].from), copies[i].at
+			}
 		}
-		if x.Lost != nil {
-			l.At = x.Lost.At
-		}
-		if found, err = brought(l); err != nil {
-			return out, false, err
-		}
-		if found {
-			f = x
-			break
-		}
+		lists = append(lists, l)
 	}
-	if !found || f.Lost == nil {
-		return out, found, nil
+	i, err := pick(lists)
+	if err != nil || i < 0 {
+		return out, false, err
+	}
+	f, ok := h.readLost(unit, lists[i].N)
+	if !ok {
+		return out, false, fmt.Errorf("the list %d of %s can't be read", lists[i].N, unit)
+	}
+	if f.Lost == nil {
+		return out, true, nil
 	}
 	out.At = f.Lost.At
 	for _, l := range f.Lost.Lines {
@@ -80,8 +98,24 @@ func (h *NautHost) LostAt(ctx context.Context, unit string, brought func(contrac
 		return out, true, nil
 	}
 	has := flat(now)
+	// A version that saved nothing left the file as it was: what is still in it isn't lost.
+	kept := slices.ContainsFunc(f.Lost.Lines, func(l contract.UndoneLine) bool {
+		return l.Kind == contract.LostNoStore || l.Kind == contract.LostNoStoreUnsure
+	})
 	for _, v := range f.Values {
-		is, _ := find(has, v.What+" "+v.Name) // a substitute has no value in either
+		if v.Kind == contract.LostSubstitute {
+			continue
+		}
+		if v.What == "" {
+			if !kept || !slices.ContainsFunc([]string{"tag ", "variable ", "member "}, func(what string) bool {
+				is, _ := find(has, what+v.Name)
+				return same(is, v.Was)
+			}) {
+				out.Values = append(out.Values, WasLost{Kind: v.Kind, Name: v.Name, Was: v.Was, NowWhy: LostOldList})
+			}
+			continue
+		}
+		is, _ := find(has, v.What+" "+v.Name)
 		if !same(is, v.Was) {
 			out.Values = append(out.Values, WasLost{Kind: v.Kind, What: v.What, Name: v.Name, Was: v.Was, Now: is})
 		}
@@ -94,6 +128,13 @@ func (h *NautHost) LostAt(ctx context.Context, unit string, brought func(contrac
 		out.Why = h.ShowsValues(ctx, unit)
 	} else if !f.Open {
 		out.Why = LostNoWord
+	} else if wrote(h.copies(unit)) != f.Commit {
+		// The version that saved the present values can ask for a sign-in that this one didn't.
+		for i := range out.Values {
+			if v := &out.Values[i]; v.NowWhy == "" {
+				v.Now, v.NowWhy = nil, LostNoWord
+			}
+		}
 	}
 	if out.Why != "" {
 		for i := range out.Values {

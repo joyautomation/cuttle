@@ -335,8 +335,9 @@ describe('revertedText', () => {
 		const t = revertedText('lift', { at, values, more: 2 });
 		expect(t.head).toBe("The change that this reverts lost 4 saved values of lift, and the revert doesn't bring them back.");
 		expect(t.at).toMatch(/^The old values are from .+, before that change started\.$/);
-		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP: 62 now, was 71.5.', 'OldName: nothing saved now, was 8.5.', 'And 2 more.']);
-		expect(t.end).toBe('Write them down before you approve if they still matter, and enter them again after the revert.');
+		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP: 62 saved now, was 71.5.', 'OldName: nothing saved now, was 8.5.', 'And 2 more, not shown here.']);
+		expect(t.end).toBe("Write down what is shown here before you approve if it still matters, and enter it again after the revert. The rest isn't shown.");
+		expect(revertedText('lift', { values }).end).toBe('Write them down before you approve if they still matter, and enter them again after the revert.');
 		expect(revertedText('lift', { values: values.slice(0, 1) }).end).toBe('Write it down before you approve if it still matters, and enter it again after the revert.');
 	});
 	it('gives only the names where the unit does not show its values', () => {
@@ -351,9 +352,20 @@ describe('revertedText', () => {
 		expect(revertedText('', { values: [], why: 'trouble' }).head).toBe("Cuttle couldn't look up which saved values the change that this reverts lost.");
 		expect(revertedText('lift', { values: [], some: true }).head).toBe("The change that this reverts may have lost saved values of lift. Cuttle can't say which.");
 	});
+	it('does not say that nothing is saved where it can not tell', () => {
+		const [old, down] = ['old-list', 'no-word'].map((now_why) => revertedText('lift', { values: [{ kind: 'lost-type', what: '', name: 'SP', was: '61.5', now_why }] }).lines[0].text);
+		expect(old).toBe("SP: was 61.5. Cuttle can't tell what is saved now, because an older Cuttle made this list.");
+		expect(down).toBe("SP: was 61.5. What is saved now isn't shown while lift doesn't answer.");
+		expect(revertedText('lift', { values: [{ kind: 'lost-type', what: '', name: 'SP', was: '1'.repeat(300), now_why: 'old-list' }] }).lines[0].whole).toBe(`was ${'1'.repeat(300)}`);
+	});
+	it('says that a value is cut', () => {
+		const t = revertedText('lift', { values: [{ kind: 'lost-gone', what: 'tag', name: 'A', was: '1'.repeat(4000) + '…', cut: true }] });
+		expect(t.lines[0].cut).toBe(true);
+		expect(t.end).toContain("The rest isn't shown.");
+	});
 	it('folds a long value', () => {
 		const was = '1'.repeat(300);
-		expect(revertedText('lift', { values: [{ kind: 'lost-gone', what: 'tag', name: 'A', was }] }).lines[0].whole).toBe(`was ${was}\nnothing saved now`);
+		expect(revertedText('lift', { values: [{ kind: 'lost-gone', what: 'tag', name: 'A', was }] }).lines[0]).toEqual({ text: `A: nothing saved now, was ${'1'.repeat(200)}….`, whole: `was ${was}\nnothing saved now` });
 	});
 });
 

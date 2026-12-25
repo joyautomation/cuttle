@@ -14,8 +14,8 @@ import (
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
-// after says whether commit holds old. Unlike Workspace.Holds it tells a no from a git that
-// doesn't answer. Neither can change, so it is asked once.
+// after is Workspace.After. A yes and a no can't change, so either is asked for once. An error is
+// not kept.
 func (b *Builder) after(ctx context.Context, commit, old string) (bool, error) {
 	key := [2]string{commit, old}
 	b.mu.Lock()
@@ -24,11 +24,8 @@ func (b *Builder) after(ctx context.Context, commit, old string) (bool, error) {
 	if ok {
 		return yes, nil
 	}
-	yes = b.WS.Holds(ctx, commit, old)
-	if !yes && !(b.WS.HasCommit(ctx, commit) && b.WS.HasCommit(ctx, old)) {
-		return false, errors.New("a commit is unread: " + commit + " or " + old)
-	}
-	if err := ctx.Err(); err != nil {
+	yes, err := b.WS.After(ctx, commit, old)
+	if err != nil {
 		return false, err
 	}
 	b.mu.Lock()
@@ -63,22 +60,13 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 		}
 		own, well := ranWell(target, u)
 		if well && own == nil {
-			continue // its own start lost nothing, or it needed none
+			continue // its own start lost nothing
 		}
-		l, found, err := b.Saved.LostAt(ctx, u, func(l contract.LostList) (bool, error) {
+		l, found, err := b.Saved.LostAt(ctx, u, func(lists []contract.LostList) (int, error) {
 			if well {
-				return l.N == own.N && l.At.Equal(own.At), nil
+				return ownList(lists, *own)
 			}
-			// It failed, and came along with a later one. That start's version has it, and the one
-			// before hadn't. Without the one before, the list can be about any change.
-			if l.From == "" {
-				return false, nil
-			}
-			if yes, err := b.after(ctx, l.To, target.Merge); !yes || err != nil {
-				return false, err
-			}
-			had, err := b.after(ctx, l.From, target.Merge)
-			return !had && err == nil, err
+			return b.broughtBy(ctx, lists, target.Merge) // it failed, and came with another start
 		})
 		switch {
 		case err != nil:
@@ -86,8 +74,10 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 				b.Logf("builder: %s: what the change it reverts made %s lose: %v", r.ID, u, err)
 			}
 			l = api.RevertedUnit{Why: api.RevertedTrouble}
-		case !found && names(own):
+		case !found && has(own, contract.LostType, contract.LostGone):
 			l = api.RevertedUnit{Why: api.RevertedGone}
+		case !found && has(own, contract.LostAll, contract.LostSome, contract.LostNotCompared):
+			l = api.RevertedUnit{Some: true}
 		}
 		if l.Values == nil {
 			l.Values = []api.RevertedValue{}
@@ -99,21 +89,71 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 	return out
 }
 
-// ranWell says whether r's own apply left unit on it, and what the unit lost then.
+// broughtBy is the list of the first start that brought the commit target, -1 for none. That
+// start's version has it, and the one before hadn't. Without the one before, the list can be about
+// any change. A list that can't be judged is an error only when the change can have come with it.
+func (b *Builder) broughtBy(ctx context.Context, lists []contract.LostList, target string) (int, error) {
+	var doubt error
+	came := false // the change was there already
+	for i, l := range lists {
+		var to, from bool
+		err := errUnreadList
+		if l.To != "" {
+			to, err = b.after(ctx, l.To, target)
+		}
+		if err == nil && !to {
+			doubt = nil // nor did an earlier start bring it
+			continue
+		}
+		if err == nil && l.From != "" {
+			from, err = b.after(ctx, l.From, target)
+			if err == nil && !from {
+				if l.Unread {
+					return -1, errUnreadList
+				}
+				return i, nil
+			}
+		} else if err == nil && l.Unread {
+			err = errUnreadList
+		}
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
+		if err != nil && !came {
+			doubt = err
+		}
+		came = came || err == nil
+	}
+	return -1, doubt
+}
+
+var errUnreadList = errors.New("the list of a start can't be read")
+
+// ownList is the list that a result names, -1 for none.
+func ownList(lists []contract.LostList, own contract.Lost) (int, error) {
+	i := slices.IndexFunc(lists, func(l contract.LostList) bool {
+		return l.N == own.N && (l.Unread || l.At.Equal(own.At))
+	})
+	if i >= 0 && lists[i].Unread {
+		return -1, errUnreadList
+	}
+	return i, nil
+}
+
+// ranWell says whether r's own apply started unit on it and left it there, and what the unit lost
+// then. A unit that ran it already was started before, and that start's loss is in no result.
 func ranWell(r store.Request, unit string) (*contract.Lost, bool) {
 	if r.Apply == nil {
 		return nil, false
 	}
 	i := slices.IndexFunc(r.Apply.Units, func(u contract.UnitApply) bool { return u.Unit == unit })
-	if i < 0 || !r.Apply.Units[i].OK || r.Apply.Units[i].RolledBack {
+	if i < 0 || !r.Apply.Units[i].OK || r.Apply.Units[i].RolledBack || r.Apply.Units[i].Action == contract.ActionNone {
 		return nil, false
 	}
 	return r.Apply.Units[i].Lost, true
 }
 
-// names says whether l has saved values, and not only a substitute or a doubt.
-func names(l *contract.Lost) bool {
-	return l != nil && slices.ContainsFunc(l.Lines, func(l contract.UndoneLine) bool {
-		return l.Kind == contract.LostType || l.Kind == contract.LostGone
-	})
+// has says whether l has a line of one of kinds.
+func has(l *contract.Lost, kinds ...string) bool {
+	return l != nil && slices.ContainsFunc(l.Lines, func(l contract.UndoneLine) bool { return slices.Contains(kinds, l.Kind) })
 }

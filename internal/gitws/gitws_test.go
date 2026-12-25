@@ -360,6 +360,16 @@ func TestRebaseRevertMerge(t *testing.T) {
 		if got := r.Holds(ctx, c.commit, c.old); got != c.want {
 			t.Errorf("%q holds %q: %v", c.commit, c.old, got)
 		}
+		_, there := map[string]bool{m1: true, m2: true, rb.Commit: true}[c.old]
+		there = there && (c.commit == m1 || c.commit == m2)
+		if got, err := r.After(ctx, c.commit, c.old); got != c.want || (err == nil) != there {
+			t.Errorf("%q after %q: %v %v", c.commit, c.old, got, err)
+		}
+	}
+	off, stop := context.WithCancel(ctx)
+	stop()
+	if got, err := r.After(off, m2, m1); got || err == nil {
+		t.Errorf("cut off, and it answers %v", got)
 	}
 	// Newlines in the subject or a trailer value make no trailer.
 	if _, ok, _ := r.Merged(ctx, id3); ok {

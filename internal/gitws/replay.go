@@ -502,8 +502,19 @@ func (r *Repo) Holds(ctx context.Context, commit, old string) bool {
 	return err == nil
 }
 
-// DropStage implements builder.Workspace: the staged ref of a request that
-// ended is deleted. A ref that isn't there is fine.
+// After is Holds for who must tell a no from a git that couldn't look, such as for a commit that
+// the repo doesn't have.
+func (r *Repo) After(ctx context.Context, commit, old string) (bool, error) {
+	if err := errors.Join(checkOID("commit", commit), checkOID("commit", old)); err != nil {
+		return false, err
+	}
+	_, err := r.run(ctx, nil, nil, "merge-base", "--is-ancestor", old, commit)
+	if exitCode(err) == 1 && ctx.Err() == nil {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // HasCommit reports whether the repo holds oid as a commit.
 func (r *Repo) HasCommit(ctx context.Context, oid string) bool {
 	if checkOID("commit", oid) != nil {
@@ -513,6 +524,8 @@ func (r *Repo) HasCommit(ctx context.Context, oid string) bool {
 	return err == nil
 }
 
+// DropStage implements builder.Workspace: the staged ref of a request that
+// ended is deleted. A ref that isn't there is fine.
 func (r *Repo) DropStage(ctx context.Context, id string) error {
 	if err := checkID(id); err != nil {
 		return err

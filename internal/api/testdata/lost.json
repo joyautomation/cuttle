@@ -7,7 +7,9 @@
 }, "reverted": {
   "lift-station": {"at": "2026-12-20T14:02:00Z", "values": [
     {"kind": "lost-gone", "what": "tag", "name": "OldName", "was": "8.5"},
-    {"kind": "lost-type", "what": "tag", "name": "LevelSP", "was": "71.5", "now": "62"}
+    {"kind": "lost-type", "what": "tag", "name": "LevelSP", "was": "71.5", "now": "62"},
+    {"kind": "lost-type", "what": "", "name": "Mode", "was": "3", "now_why": "old-list"},
+    {"kind": "lost-gone", "what": "tag", "name": "Table", "was": "[1,2…", "cut": true}
   ], "more": 1, "some": true},
   "overview": {"values": [], "why": "gone"}
 }}

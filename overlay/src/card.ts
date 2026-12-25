@@ -408,20 +408,22 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string]): { 
 	};
 }
 /** On a revert: what the change that it reverts lost of what a unit had saved. The revert doesn't bring it back. */
-export function revertedText(name: string, x: RevertedUnit): { head: string; at?: string; lines: { text: string; whole?: string }[]; end?: string } {
+export function revertedText(name: string, x: RevertedUnit): { head: string; at?: string; lines: { text: string; whole?: string; cut?: boolean }[]; end?: string } {
 	const unit = clean(name), of = unit ? `saved values of ${unit}` : 'saved values';
 	const change = 'the change that this reverts', n = x.values.length + (x.more ?? 0);
 	if (x.why === 'trouble') return { head: `Cuttle couldn't look up which ${of} ${change} lost.`, lines: [] };
 	if (x.why === 'unread') return { head: `Cuttle can't say which ${of} ${change} lost and are still missing: what is saved now can't be read.`, lines: [] };
 	if (x.why === 'gone') return { head: `The change that this reverts lost ${of}. Cuttle doesn't have them any more, and the revert doesn't bring them back.`, lines: [] };
 	if (!n) return { head: `The change that this reverts may have lost ${of}. Cuttle can't say which.`, lines: [] };
-	const lines: { text: string; whole?: string }[] = x.values.map((v) => {
+	const lines: { text: string; whole?: string; cut?: boolean }[] = x.values.map((v) => {
 		const was = v.was ? clean(v.was) : '', now = v.now ? clean(v.now) : '';
 		if (!was) return { text: `${clean(v.name)}.` };
-		return { text: `${clean(v.name)}: ${now ? `${clip(now, LONG)} now` : 'nothing saved now'}, was ${clip(was, LONG)}.`,
-			...(was.length > LONG || now.length > LONG ? { whole: `was ${was}\n${now ? `now ${now}` : 'nothing saved now'}` } : {}) };
+		const unsaid = v.now_why === 'old-list' ? 'Cuttle can\'t tell what is saved now, because an older Cuttle made this list.'
+			: v.now_why ? `What is saved now isn't shown while ${unit} doesn't answer.` : '';
+		return { text: unsaid ? `${clean(v.name)}: was ${clip(was, LONG)}. ${unsaid}` : `${clean(v.name)}: ${now ? `${clip(now, LONG)} saved now` : 'nothing saved now'}, was ${clip(was, LONG)}.`,
+			...(was.length > LONG || now.length > LONG ? { whole: `was ${was}${unsaid ? '' : `\n${now ? `now ${now}` : 'nothing saved now'}`}`, ...(v.cut ? { cut: true } : {}) } : {}) };
 	});
-	if (x.more) lines.push({ text: `And ${x.more} more.` });
+	if (x.more) lines.push({ text: `And ${x.more} more, not shown here.` });
 	if (x.some) lines.push({ text: 'It may have lost others. Cuttle can\'t say which.' });
 	if (x.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (x.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
@@ -429,7 +431,9 @@ export function revertedText(name: string, x: RevertedUnit): { head: string; at?
 		head: `The change that this reverts lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}, and the revert doesn't bring ${n === 1 ? 'it' : 'them'} back.`,
 		at: x.at && !x.at.startsWith('0001') ? `The old ${n === 1 ? 'value is' : 'values are'} from ${when(x.at)}, before that change started.` : undefined,
 		lines,
-		end: x.why ? undefined : `Write ${n === 1 ? 'it' : 'them'} down before you approve if ${n === 1 ? 'it still matters' : 'they still matter'}, and enter ${n === 1 ? 'it' : 'them'} again after the revert.`,
+		end: x.why ? undefined : x.more || x.values.some((v) => v.cut)
+			? 'Write down what is shown here before you approve if it still matters, and enter it again after the revert. The rest isn\'t shown.'
+			: `Write ${n === 1 ? 'it' : 'them'} down before you approve if ${n === 1 ? 'it still matters' : 'they still matter'}, and enter ${n === 1 ? 'it' : 'them'} again after the revert.`,
 	};
 }
 export const SAVED_LEFT_OUT = 'Substitutes, shelved and acknowledged alarms, edits made on the running unit, and I/O settings are not checked. A value can still change before you approve, and one that fits can mean something else in the new version.';

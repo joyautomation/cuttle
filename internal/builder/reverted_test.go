@@ -1,10 +1,12 @@
 package builder
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,9 @@ func (e *savedEnv) reverted(id string) string {
 		return ""
 	}
 	s := l.Why
+	if l.Some {
+		s += "some"
+	}
 	if s == "" && len(l.Values) == 0 {
 		return "an empty list"
 	}
@@ -85,6 +90,16 @@ func TestTheCardOfARevertHasTheListOfTheRightStart(t *testing.T) {
 		{"only older ones", []contract.LostList{{From: base, To: at(early)}, {From: at(early), To: at(x)}}, ""},
 		{"none", nil, ""},
 		{"a commit that git doesn't have", []contract.LostList{{From: "no such commit", To: at(later)}}, api.RevertedTrouble},
+		{"such a one before", []contract.LostList{{From: base, To: "no such commit"}, {From: "no such commit", To: at(x)}, {From: at(x), To: at(later)}}, "71.2"},
+		{"such a one, and it came later or not at all", []contract.LostList{{From: base, To: "no such commit"}, {From: at(early), To: at(x)}}, ""},
+		{"such a one after it", []contract.LostList{{From: at(later), To: at(later)}, {From: base, To: "no such commit"}}, ""},
+		{"such a one, and then it was there", []contract.LostList{{From: at(early), To: at(x)}, {From: at(x), To: "no such commit"}, {From: at(later), To: at(later)}}, api.RevertedTrouble},
+		{"its list can't be read", []contract.LostList{{From: at(x), To: at(later), Unread: true}}, api.RevertedTrouble},
+		{"another one can't", []contract.LostList{{From: base, To: at(early), Unread: true}, {From: at(later), To: at(later), Unread: true}}, ""},
+		{"nobody knows whose, and it came later", []contract.LostList{{Unread: true}, {From: at(x), To: at(later)}}, "71.1"},
+		{"nobody knows whose, and it isn't there after", []contract.LostList{{Unread: true}, {From: base, To: at(x)}}, ""},
+		{"nobody knows whose", []contract.LostList{{From: base, To: at(x)}, {Unread: true}}, api.RevertedTrouble},
+		{"unread, without the one before", []contract.LostList{{To: at(later), Unread: true}}, api.RevertedTrouble},
 	} {
 		e.f.lists = c.lists
 		if s := e.reverted(r); s != c.want {
@@ -109,6 +124,12 @@ func TestTheCardOfARevertHasTheListOfTheRightStart(t *testing.T) {
 		want  string
 	}{
 		{"its own list", contract.UnitApply{OK: true, Lost: lost(contract.LostGone)}, []contract.LostList{along, other, mine}, "71.2"},
+		{"its own list can't be read", contract.UnitApply{OK: true, Lost: lost(contract.LostGone)}, []contract.LostList{along, {N: 7, Unread: true}}, api.RevertedTrouble},
+		{"it started on nothing", contract.UnitApply{OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}}, []contract.LostList{along}, "some"},
+		{"it wasn't compared, and there is no list", contract.UnitApply{OK: true, Lost: lost(contract.LostNotCompared)}, nil, "some"},
+		{"it lost some without a name, and the list is gone", contract.UnitApply{OK: true, Lost: lost(contract.LostSome)}, nil, "some"},
+		{"it saves nothing, and the list is gone", contract.UnitApply{OK: true, Lost: lost(contract.LostNoStore)}, nil, ""},
+		{"it ran it already", contract.UnitApply{OK: true, Action: contract.ActionNone}, []contract.LostList{along}, "71.0"},
 		{"it lost nothing", contract.UnitApply{OK: true}, []contract.LostList{along, mine}, ""},
 		{"its list is gone", contract.UnitApply{OK: true, Lost: lost(contract.LostGone)}, []contract.LostList{along, other}, api.RevertedGone},
 		{"a substitute is no saved value", contract.UnitApply{OK: true, Lost: lost(contract.LostSubstitute)}, nil, ""},
@@ -174,5 +195,98 @@ func TestOnlyAPersonGetsWhatTheRevertedChangeLost(t *testing.T) {
 		if strings.Contains(b, "SecretName") {
 			t.Errorf("main has it in %s", p)
 		}
+	}
+}
+
+// Git's trouble is that of one look: the next asks again.
+func TestAGitThatDoesNotAnswerIsAskedAgain(t *testing.T) {
+	e := savedSetup(t)
+	base, _ := e.ws.Head(e.ctx)
+	x := e.onPlant(lift("x"))
+	r := e.revert(x)
+	e.one()
+	e.one()
+	e.want(r, store.Review)
+	e.result(x, contract.UnitApply{})
+	e.f.lists = []contract.LostList{{From: base, To: e.get(x).Merge}}
+	g := &countGit{Workspace: e.b.WS}
+	e.b.WS = g
+	for _, fail := range []bool{true, false} {
+		g.err = nil
+		want := "71.0"
+		if fail {
+			g.err, want = errors.New("git broke"), api.RevertedTrouble
+		}
+		if s := e.reverted(r); s != want {
+			t.Errorf("git broken %v: %q, want %q", fail, s, want)
+		}
+	}
+	g.asked = 0
+	if s := e.reverted(r); s != "71.0" || g.asked != 0 {
+		t.Errorf("%q, and git was asked %d times for what it said before", s, g.asked)
+	}
+}
+
+type countGit struct {
+	Workspace
+	err   error
+	asked int
+}
+
+func (g *countGit) After(ctx context.Context, c, old string) (bool, error) {
+	if g.asked++; g.err != nil {
+		return false, g.err
+	}
+	return g.Workspace.After(ctx, c, old)
+}
+
+// A revert that lift took and tank didn't is applied again. Lift runs it then, so the second result
+// says nothing about lift's start, and the first is gone.
+func TestTheListOfARevertThatWasAppliedAgain(t *testing.T) {
+	o, fr, ck, target := remoteOrder(t)
+	e := &cutEnv{orderEnv: o, fr: fr, ck: ck, p: &plant{swaps: map[string]int{}}}
+	e.wire(&cutter{}, true)
+	before, _ := e.ws.Head(e.ctx)
+	h := &newTank{&units{runs: map[string]string{"lift": before}, ws: e.ws, got: map[string][]string{}}, true}
+	e.real(h)
+	fr.remoteMain, fr.ci = before, []CIResult{{State: CIPass, Seen: true}}
+	steps := func(id string) {
+		for i := 0; i < 12 && !e.get(id).State.Terminal(); i++ {
+			e.b.Step(e.ctx)
+			ck.add(11 * time.Second)
+		}
+	}
+	rv := e.revert(target)
+	e.one()
+	x := e.inReview(map[string]string{"units/tank/programs/x.st": "x"})
+	e.ok(e.approve(x))
+	steps(x)
+	e.want(x, store.ApplyFailed)
+	e.ok(e.approve(rv))
+	fr.down(errDown)
+	e.ok(e.click(rv))
+	e.one()
+	ran := h.runs["lift"]
+	if r := e.want(rv, store.Applying); r.Apply == nil || r.Apply.OK || ran != r.Merge || !r.CanApplyAgain() {
+		t.Fatalf("%+v, runs %v", r.Apply, h.runs)
+	}
+	h.sick = false
+	_, err := e.b.ApplyAgain(rv, "ben", *e.get(rv).Decision.ApplyNow.AppliedAt)
+	e.ok(err)
+	e.one()
+	fr.down(nil)
+	ck.add(6 * time.Minute)
+	steps(rv)
+	r := e.want(rv, store.Applied)
+	if i := slices.IndexFunc(r.Apply.Units, func(u contract.UnitApply) bool { return u.Unit == "lift" }); i < 0 || r.Apply.Units[i].Action != contract.ActionNone {
+		t.Fatalf("this test shows nothing: %+v", r.Apply)
+	}
+	e.b.Saved = &fakeSaved{lists: []contract.LostList{{From: before, To: ran}}, wants: func(string) ([]string, error) { return nil, nil }}
+	back := e.revert(rv)
+	for i := 0; i < 4 && e.get(back).State != store.Review; i++ {
+		e.b.Step(e.ctx)
+	}
+	if l := e.b.revertedLost(e.ctx, e.want(back, store.Review))["lift"]; len(l.Values) != 1 {
+		t.Errorf("the card gets %+v", l)
 	}
 }
