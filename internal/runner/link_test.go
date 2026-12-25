@@ -4,6 +4,7 @@ package runner
 // that go silent, connections that die, and a proxy's own answers.
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -790,18 +791,27 @@ func (b *heldBody) Close() error { b.hold(); return b.ReadCloser.Close() }
 // the runner stops only for a refusal from before. Cuttle's own answer stands.
 func TestRoundEndsAsTheUploadIsAnswered(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		at   int    // the upload whose answer the round ends on
-		by   string // what ends it
-		own  bool   // that answer is Cuttle's, not a proxy's
-		stop bool   // the runner stops
-		why  string // the release's reason; none when empty
-		log  string
+		name   string
+		at     int              // the upload whose answer the round ends on
+		by     string           // what ends it
+		own    string           // the code of Cuttle's own answer; a proxy's 403 when empty
+		ownAt  int              // the first upload Cuttle answers; 0: all of them
+		reason runnerapi.Reason // of the lease_lost; expired when empty
+		stop   bool             // the runner stops
+		why    string           // the release's reason; none when empty
+		log    string
 	}{
 		{name: "a refusal, then the deadline", at: 2, by: "deadline", stop: true, why: "403 Forbidden"},
 		{name: "the first refusal", at: 1, by: "deadline", why: errDeadline.Error(), log: "passed its deadline"},
-		{name: "Cuttle's own answer", at: 1, by: "deadline", own: true, log: "refused for good"},
+		{name: "Cuttle's own answer", at: 1, by: "deadline", own: runnerapi.CodeAlreadyUploaded, log: "refused for good"},
+		{name: "Cuttle ends the round, after a refusal", at: 2, by: "deadline", own: runnerapi.CodeBadUpload, ownAt: 2, log: "refused for good"},
+		{name: "Cuttle takes the upload, after a refusal", at: 2, by: "deadline", own: "ok", ownAt: 2, log: "uploaded"},
 		{name: "the lease is lost", at: 2, by: "lost", log: "lost (expired); the round is discarded"},
+		// Cuttle's clock can be ahead: it says that the deadline passed
+		// before the runner's own timer does.
+		{name: "a refusal, then Cuttle says the deadline passed", at: 2, by: "lost", reason: runnerapi.ReasonDeadline, stop: true},
+		{name: "the first refusal, and Cuttle says the deadline passed", at: 1, by: "lost", reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
+		{name: "a refusal, then Cuttle's own lease_lost", at: 2, by: "lost", own: runnerapi.CodeLeaseLost, ownAt: 2, reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
 		{name: "the runner is stopped", at: 2, by: "shutdown", why: errShutdown.Error()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -812,7 +822,7 @@ func TestRoundEndsAsTheUploadIsAnswered(t *testing.T) {
 			var lost, stopped atomic.Bool
 			h.srv.heartbeat = func(b runnerapi.HeartbeatBody) (int, any) {
 				if lost.Load() {
-					return apiErr(runnerapi.CodeLeaseLost, func(e *runnerapi.Error) { e.Reason = "expired" })
+					return apiErr(runnerapi.CodeLeaseLost, func(e *runnerapi.Error) { e.Reason = cmp.Or(c.reason, "expired") })
 				}
 				a := runnerapi.HeartbeatAnswer{Round: b.Round, Status: runnerapi.StatusWorking, Deadline: time.Now().Add(time.Hour)}
 				if e := end.Load(); e != 0 {
@@ -823,12 +833,24 @@ func TestRoundEndsAsTheUploadIsAnswered(t *testing.T) {
 				}
 				return 200, a
 			}
+			var puts atomic.Int32
 			h.through(t, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method != http.MethodPut:
 					h.srv.ServeHTTP(w, r)
-				case c.own:
-					st, v := apiErr(runnerapi.CodeAlreadyUploaded, nil)
+				case c.own != "" && int(puts.Add(1)) >= c.ownAt:
+					if c.own == "ok" {
+						h.srv.ServeHTTP(w, r)
+						return
+					}
+					st, v := apiErr(c.own, func(e *runnerapi.Error) {
+						switch c.own {
+						case runnerapi.CodeBadUpload:
+							e.RoundEnded = true
+						case runnerapi.CodeLeaseLost:
+							e.Reason = c.reason
+						}
+					})
 					writeJSON(w, st, v)
 				default:
 					http.Error(w, "the proxy's own page", http.StatusForbidden)
