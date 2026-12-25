@@ -6,6 +6,9 @@ package serve
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +59,9 @@ func TestTheCapOfTheSavedValues(t *testing.T) {
 	ua := s.apply("c3", "c1", nil)
 	if ua.OK || !ua.Untouched || ua.Commit != "c1" || !strings.Contains(ua.Error, "over 16 MiB") || !strings.Contains(ua.Error, "Restarting Cuttle applies the change") {
 		t.Fatalf("apply over the cap: %+v", ua)
+	}
+	if want := "the copy written " + fi.ModTime().Format("2006-01-02 15:04 MST"); !strings.Contains(ua.Error, want) {
+		t.Errorf("the refusal doesn't name %q: %s", want, ua.Error)
 	}
 
 	s.saves(stateA)
@@ -168,5 +174,72 @@ func TestALargeListOfLostValuesIsRead(t *testing.T) {
 	}
 	if f, ok := h.readLost("u", 1); !ok || f.Commit != "c3" {
 		t.Errorf("%+v %v", f, ok)
+	}
+}
+
+// The copy that an apply makes of its own says to the page what the timer would.
+func TestTheCopyOfAnApplyIsSaidToo(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	s.saves(sized(stateB, MaxSaved+1))
+	if ua := s.apply("c3", "c1", nil); !ua.Untouched {
+		t.Fatalf("%+v", ua)
+	}
+	if n := s.h.NotCopied("u"); n == nil || n.Why != contract.NotCopiedTooBig {
+		t.Fatalf("%+v", n)
+	}
+}
+
+// A copy that can't be looked at is not said to be missing.
+func TestACopyThatCantBeReadIsNotSaidToBeMissing(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	dir := filepath.Dir(s.h.retainPath("u"))
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil { // nothing under it can be looked at
+		t.Fatal(err)
+	}
+	s.saves(sized(stateB, MaxSaved+1))
+	err := s.h.TryKeep("u")
+	if err == nil || !strings.Contains(err.Error(), "can't be read now") || strings.Contains(err.Error(), "initial values") {
+		t.Errorf("the refusal: %v", err)
+	}
+	if n := s.h.NotCopied("u"); n == nil || !n.Unread || n.Copy != nil {
+		t.Errorf("the notice: %+v", n)
+	}
+}
+
+// What an earlier roll-back undid is still listed when the values are past 4 MiB.
+func TestTheEarlierRollBackOfLargeSavedValuesIsListed(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	before := sized(stateA, 5<<20)
+	s.saves(before)
+	onStep(t, "copied", func() { s.waitSaves(sized(stateB, 5<<20)) })
+	if ua := s.apply("c2", "c1", nil); !ua.RolledBack {
+		t.Fatalf("%+v", ua)
+	}
+	// The next serve, with no apply that was OK in between: its first list of the unit holds
+	// what was undone before it.
+	s.again()
+	ua := s.apply("c2", "", map[string]string{"u": "c1"})
+	if !ua.RolledBack || ua.Undone == nil {
+		t.Fatalf("%+v", ua)
+	}
+	want := contract.UndoneLine{Kind: contract.UndoneRest, Names: []string{"SP"}}
+	if !slices.ContainsFunc(ua.Undone.Lines, func(l contract.UndoneLine) bool { return reflect.DeepEqual(l, want) }) {
+		t.Errorf("what the first roll-back undid is not listed: %+v", ua.Undone.Lines)
+	}
+}
+
+// A file that holds more than its size said is not read past the cap.
+func TestAReadStopsAtTheCap(t *testing.T) {
+	// A file of /proc says it is empty.
+	if _, err := readCapped("/proc/self/status", 10); !errors.Is(err, errTooBig) {
+		t.Error(err)
 	}
 }

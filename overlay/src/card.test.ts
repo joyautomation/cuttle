@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
-import { screenNotices } from './card';
+import { notCopied, screenNotices } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -639,4 +639,10 @@ describe('a revert that goes onto the plant before its push', () => {
 		expect(all({ applied_at: a.at })).toMatch(/^The revert r-1 did not go onto every unit/);
 		expect(all({ applied_at: a.at, again: { by: 'ben', at: a.at } })).toMatch(/^ben is putting the revert r-1 on the plant once more/);
 	});
+});
+
+it('does not say there is no copy of the saved values when it only cannot be read', () => {
+	const words = notCopied({ why: 'too_big', unread: true });
+	expect(words).toMatch(/can't be read now/);
+	expect(words).not.toMatch(/initial values/);
 });

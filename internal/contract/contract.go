@@ -202,6 +202,8 @@ type NotCopied struct {
 	// Copy is when the copy that a later start loads was written: absent with none, and
 	// the unit would start on its initial values.
 	Copy *time.Time `json:"copy,omitempty"`
+	// Unread: the copy can't be looked at, so what a later start loads isn't known.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // The values of NotCopied.Why.

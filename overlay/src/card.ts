@@ -443,7 +443,8 @@ export const NO_COPY = 'It was started although no copy of its saved values coul
 export function notCopied(n: NotCopied): string {
 	const why = n.why === 'too_big' ? 'Its saved values are over 16 MiB, so no copy of them is made.' : 'Its saved values could not be copied. Is the disk full? The log says why.';
 	const from = n.copy ? `the copy written ${new Date(n.copy).toLocaleString()}` : 'its initial values, as there is no copy';
-	return `${why} If it stops or Cuttle restarts, it starts from ${from}. Write down what matters of what was set since.`;
+	const start = n.unread ? 'The copy made before can\'t be read now, so what it would start from after a stop or a restart of Cuttle isn\'t known.' : `If it stops or Cuttle restarts, it starts from ${from}.`;
+	return `${why} ${start} Write down what matters of what was set since.`;
 }
 
 /** What a unit's part of an apply came to. */

@@ -210,7 +210,7 @@ export interface UnitStatus {
 	/** there while the unit's saved values aren't copied; copy: when the copy that a later start loads was written */
 	not_copied?: NotCopied;
 }
-export interface NotCopied { why: 'too_big' | 'failed'; copy?: string }
+export interface NotCopied { why: 'too_big' | 'failed'; copy?: string; unread?: boolean }
 export interface RunnerBudget {
 	day: string; cap_usd: number; spent_usd: number; remaining_usd: number; resets_at: string; exhausted: boolean; error?: string;
 }

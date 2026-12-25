@@ -404,10 +404,24 @@ func readCapped(path string, most int64) ([]byte, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
+	tooBig := fmt.Errorf("%s is %w: more than %d bytes", path, errTooBig, most)
 	if fi.Size() > most {
-		return nil, fmt.Errorf("%s is %w: more than %d bytes", path, errTooBig, most)
+		return nil, tooBig
 	}
-	return os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	// A file that grows after the look above must not be read past the cap.
+	b, err := io.ReadAll(io.LimitReader(f, most+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > most {
+		return nil, tooBig
+	}
+	return b, nil
 }
 
 // SaveRetain copies each running unit's retain file out of its export. It
@@ -479,9 +493,15 @@ func (h *NautHost) noteCopy(unit string, err error) {
 		why = contract.NotCopiedFailed
 	}
 	var at *time.Time
-	if fi, serr := os.Lstat(h.retainPath(unit)); why != "" && serr == nil {
-		t := fi.ModTime().UTC()
-		at = &t
+	unread := false
+	if why != "" {
+		switch fi, serr := os.Lstat(h.retainPath(unit)); {
+		case serr == nil:
+			t := fi.ModTime().UTC()
+			at = &t
+		default:
+			unread = !errors.Is(serr, os.ErrNotExist)
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -496,7 +516,7 @@ func (h *NautHost) noteCopy(unit string, err error) {
 	if h.notCopied == nil {
 		h.notCopied = map[string]contract.NotCopied{}
 	}
-	h.notCopied[unit] = contract.NotCopied{Why: why, Copy: at}
+	h.notCopied[unit] = contract.NotCopied{Why: why, Copy: at, Unread: unread}
 	log.Printf("cuttle: WARNING: %s: its saved values are not copied (%v). The copy made before is kept, and a later start loads that one", unit, err)
 }
 
