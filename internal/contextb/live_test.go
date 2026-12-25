@@ -101,6 +101,9 @@ func TestACutTakesTheGoodValuesFirst(t *testing.T) {
 	if !strings.HasPrefix(got, "- `T102` = `102` (forced)\n- `T000` = `0`\n") || !strings.HasSuffix(got, "- 3 more values not shown\n\n") {
 		t.Errorf("got:\n%s", got)
 	}
+	if n := strings.Count(got, "- `T"); n != maxLive {
+		t.Errorf("%d values shown, want %d", n, maxLive)
+	}
 	for _, n := range tags {
 		st.Forces[n] = 1
 	}
