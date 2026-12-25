@@ -592,3 +592,45 @@ func TestASecondTryOfAPutBackWithNothingSaved(t *testing.T) {
 		t.Errorf("became %s", got)
 	}
 }
+
+// Known limit: the revert was well, but that its notes end couldn't be written. A start on another commit
+// takes the value out then. The builder drops the choice before any other apply, and that is enough. So it
+// takes a Cuttle that dies before it has the result as well, or a file that can't be removed either.
+func TestAPutBackWhoseNotesCannotEnd(t *testing.T) {
+	for _, then := range []string{"another commit", "another commit after a death", "its own commit", "dropped"} {
+		t.Run(then, func(t *testing.T) {
+			s := diedInARevert(t, "c4", 0, "SP")
+			s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+			testHookWrite = func(p string) error {
+				if strings.HasSuffix(p, ".back") {
+					return syscall.EIO
+				}
+				return nil
+			}
+			defer func() { testHookWrite = func(string) error { return nil } }()
+			ua := s.reverts("c4", "", nil)
+			testHookWrite = func(string) error { return nil }
+			if f, _ := s.h.readPut("u", "r-1"); !ua.OK || len(f.Notes) == 0 {
+				t.Fatalf("%+v; %+v", ua, f)
+			}
+			s.h.SaveRetain()
+			commit, want := "c5", hadSP
+			switch then {
+			case "another commit after a death":
+				s.again()
+			case "its own commit":
+				s.again()
+				commit, want = "c4", putSP
+			case "dropped":
+				if err := s.h.DropPutBack("u", "r-1"); err != nil {
+					t.Fatal(err)
+				}
+				want = putSP
+			}
+			s.apply(commit, "", nil) // nobody ties it
+			if got := s.has(); got != want {
+				t.Errorf("it started on %s, want %s", got, want)
+			}
+		})
+	}
+}
