@@ -20,6 +20,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/joyautomation/cuttle/internal/crashlock"
 	"golang.org/x/sys/unix"
 )
 
@@ -178,6 +179,17 @@ func newFiles(t *testing.T, before, after map[string]time.Time, token string) {
 		data, err := os.ReadFile(p)
 		t.Errorf("new file %s after the crash: %d bytes, err %v, holds the token %v", p, len(data), err, bytes.Contains(data, []byte(token)))
 	}
+}
+
+// holdCrashLock keeps another package's core check off this test's crashes, until the
+// test is over, settleCrashDirs included.
+func holdCrashLock(t *testing.T) {
+	t.Helper()
+	release, err := crashlock.Hold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
 }
 
 // settleCrashDirs waits, after a control crash the kernel was let dump,
@@ -344,6 +356,7 @@ func TestSettle(t *testing.T) {
 // be raised, and prlimit can't lower another process's (seccomp), so a
 // crash dumps no core, whatever core_pattern is. Runs anywhere bwrap does.
 func TestCoreLimit(t *testing.T) {
+	holdCrashLock(t)
 	b := newTB(t)
 	_, tokens := dummyCred(t)
 	if cp, err := os.ReadFile("/proc/sys/kernel/core_pattern"); err == nil {
@@ -404,6 +417,7 @@ func TestCoreLimit(t *testing.T) {
 // CoreCheck, the start-time check: it passes under the helper's limit and
 // fails without it.
 func TestCoreCheck(t *testing.T) {
+	holdCrashLock(t)
 	b := newTB(t)
 	if err := b.CoreCheck(context.Background()); err != nil {
 		t.Errorf("CoreCheck: %v", err)
@@ -459,6 +473,7 @@ func TestCoreDumpHandler(t *testing.T) {
 		}
 		t.Skipf("core_pattern doesn't pipe to apport: %q", pat)
 	}
+	holdCrashLock(t)
 	b := newTB(t)
 	_, tokens := dummyCred(t)
 	token := tokens[0]
@@ -665,6 +680,7 @@ func TestRealCLICrash(t *testing.T) {
 		}
 		t.Skip("no claude CLI")
 	}
+	holdCrashLock(t)
 	cli, _ = filepath.EvalSymlinks(cli)
 	t.Logf("the CLI: %s", cli)
 	tok := []byte("sk-ant-oat01-" + strings.Repeat("D", 90))
