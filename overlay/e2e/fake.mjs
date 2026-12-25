@@ -135,6 +135,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-lost', fixture('detail_applied'), { apply: { ...fixture('detail_applied').apply, units: [{ unit: 'lift-station', action: 'restart', ok: true, error: '', commit: 'c', rolled_back: false, at: '', lost }] } });
 	state.lostAnswer = { units: { 'lift-station': { values: [{ kind: 'lost-gone', name: 'OldName', was: '8.5' }, { kind: 'lost-type', name: 'LevelSP', was: '71.5', started: '62' },
 		{ kind: 'lost-type', name: 'Recipe', was: JSON.stringify(Array.from({ length: 120 }, (_, i) => i / 4)), started: '[0,0]' }] } } };
+	// In review: what approving it would do to the units' saved values.
+	const at = '2026-12-24T14:02:00Z';
+	add('r-losing', review, { saved: [{ unit: 'lift-station', at, lines: lost.lines.slice(0, 2) }, { unit: 'overview', at }, { unit: 'pump-house', at, why: 'moved' }] });
+	add('r-unchecked', review, { saved: [{ unit: '', why: 'checking' }] });
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));
 	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false }, can: ['apply-again'] });

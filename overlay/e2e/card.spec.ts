@@ -442,3 +442,27 @@ test('saved values that the new version did not take over: each with its old val
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 	}
 });
+
+test('what approving would lose stands above Approve, and never holds it up', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/requests/r-losing');
+	const lift = page.getByLabel('Saved values of lift-station');
+	await expect(lift).toContainText('Approving this loses 3 saved values of lift-station.');
+	await expect(lift).toContainText('LevelSP: 71.5 now, would start at 62. Its type changes.');
+	await expect(lift).toContainText('OldName: 8.5 now. The change removes it, or no longer saves it.');
+	await expect(lift).toContainText('a revert does not bring them back');
+	await expect(lift.getByText('Substitutes, shelved')).toBeHidden();
+	await lift.getByText("What isn't checked").click();
+	await expect(lift.getByText('Substitutes, shelved')).toBeVisible();
+	await expect(page.getByLabel('Saved values of overview')).toContainText('The saved values of overview fit this change');
+	await expect(page.getByLabel('Saved values of pump-house')).toContainText("Cuttle couldn't check what this does to the saved values of pump-house: another change");
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	for (const width of [390, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+		expect((await lift.boundingBox())!.y).toBeLessThan((await approve.boundingBox())!.y);
+	}
+	await page.goto(fake.front + '/_cuttle/#/requests/r-unchecked');
+	await expect(page.getByLabel('Saved values', { exact: true })).toContainText("Cuttle hasn't checked yet what this does to the saved values.");
+	await expect(approve).toBeEnabled();
+});

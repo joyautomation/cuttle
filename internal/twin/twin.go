@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -57,6 +56,7 @@ type Manager struct {
 	stopLimit  time.Duration // for tests, default sandbox.StopLimit
 	startLimit time.Duration // for tests, default defaultStart
 	bannerWait time.Duration // for tests, default 5 s
+	saveLimit  time.Duration // for tests, default defaultSave
 
 	mu    sync.Mutex
 	twins map[string]*twin
@@ -188,15 +188,9 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	}
 	u.sockDir = sd
 	sock := filepath.Join(sd, "t.sock")
-	// The Bwrap runner binds a tool only by its real path, no symlink in it.
-	naut := m.Naut
-	if !filepath.IsAbs(naut) {
-		if naut, err = exec.LookPath(naut); err != nil {
-			return fail(err)
-		}
-	}
-	if real, err := filepath.EvalSymlinks(naut); err == nil {
-		naut = real
+	naut, err := m.nautPath()
+	if err != nil {
+		return fail(err)
 	}
 	lease, err := m.Pool.Acquire("twin:" + spec.RequestID + ":" + name)
 	if err != nil {

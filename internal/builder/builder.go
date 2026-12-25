@@ -51,8 +51,11 @@ type Builder struct {
 	Ran            func(unit string) string
 	ContextBuilder ContextBuilder
 	Sink           EventSink
+	// Saved says before the approval what a change does to the units' saved values. Nil: nobody
+	// does, and the card says nothing of it.
+	Saved SavedChecker
 	// TwinChanged is called when the links of a request's running twin change by
-	// themselves, for an open card to read them again. Nil: nobody is told.
+	// themselves, or what Saved says does, for an open card to read them again. Nil: nobody is told.
 	TwinChanged func(id string)
 	State       string // <state>: round dirs under agent/, exports under export/
 	Attachments string // where request attachments are kept: <dir>/<request id>/<attachment id>
@@ -106,12 +109,13 @@ type Builder struct {
 	// cut short for a revert, started once it has gone.
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
-	twinNow   map[string]*twinRun  // the start that twinOf's links are of
-	gating    string               // the request whose gate runs now, "" for none
-	stopped   map[string]string    // requests whose gate run was stopped, until it starts again: the revert it was for
-	heldBack  map[string]time.Time // requests that what an earlier gate run left keeps waiting, since when
-	lookAgain time.Time            // when to ask again whether it is gone, zero for never
-	lastStop  string               // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
+	savedBy   map[string]savedCheck // what Saved said, per request in review (savedcheck.go)
+	twinNow   map[string]*twinRun   // the start that twinOf's links are of
+	gating    string                // the request whose gate runs now, "" for none
+	stopped   map[string]string     // requests whose gate run was stopped, until it starts again: the revert it was for
+	heldBack  map[string]time.Time  // requests that what an earlier gate run left keeps waiting, since when
+	lookAgain time.Time             // when to ask again whether it is gone, zero for never
+	lastStop  string                // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
 
 	l           leases                 // the protocol's in-memory side (lease.go)
 	maps        mapCache               // runner-labels.yaml at the last commit read (labels.go)
@@ -354,6 +358,7 @@ func (b *Builder) init() {
 		b.twinOf = map[string][]contract.TwinLink{}
 		b.twinEnd = map[string]context.CancelCauseFunc{}
 		b.twinDue = map[string]dueTwin{}
+		b.savedBy = map[string]savedCheck{}
 		b.twinNow = map[string]*twinRun{}
 		b.stopped = map[string]string{}
 		b.heldBack = map[string]time.Time{}
@@ -552,9 +557,9 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 	live := b.live(all)
 	r, heldBack := b.pick(live)
 	b.noteOrder(all, heldBack)
-	// A due twin waits for a request on its way to the plant: a start can take
+	// These wait for a request on its way to the plant: a twin's start can take
 	// minutes.
-	if (r == nil || r.State != store.Approved && r.State != store.Applying) && b.startDue(ctx, live) {
+	if (r == nil || r.State != store.Approved && r.State != store.Applying) && (b.checkSavedDue(ctx, all) || b.startDue(ctx, live)) {
 		return true, ctx.Err()
 	}
 	if r == nil {

@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED } from './card';
+	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -83,7 +83,7 @@
 	}
 	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
 	let old = $state<LostResponse['units']>({}), oldOf = '';
-	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost));
+	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost) || !!d?.saved?.some((c) => c.lines?.length));
 	$effect(() => {
 		void tick;
 		const mine = id;
@@ -434,6 +434,15 @@
 	{/if}
 	{#if d.state === 'review'}
 		<section class="actions" aria-label="Decide">
+			{#each d.saved ?? [] as c}
+				{@const s = savedText(c, old[c.unit])}
+				<div class={s.mild ? 'saved' : 'flag amber saved'} role="note" aria-label="Saved values{c.unit ? ` of ${clean(c.unit)}` : ''}">
+					<p>{#if s.mild}{s.head}{:else}<b>{s.head}</b>{/if}{#if s.at}{' '}{s.at}{/if}</p>
+					{#if s.lines.length}<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
+					{#if s.end}<p>{s.end}</p>{/if}
+					{#if s.left}<details><summary><Icon name="chevron-right" size={18} />What isn't checked</summary><p>{SAVED_LEFT_OUT}</p></details>{/if}
+				</div>
+			{/each}
 			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
 			{#if override}
 				<div class="flag red" role="group" aria-label="Failed checks">

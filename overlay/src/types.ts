@@ -95,6 +95,8 @@ export interface UnitApply {
 }
 /** What the version that runs now didn't take over of what the unit had saved; names only. client.lost has the values. */
 export interface Lost { n: number; at: string; lines: UndoneLine[] }
+/** Without why and lines, every saved value fits. unit is empty while it isn't known which units it is about. */
+export interface SavedCheck { unit: string; at?: string; why?: string; lines?: UndoneLine[] }
 export interface LostValue { kind: string; name: string; was?: string; started?: string }
 /** why there are no values: 'sign-in', the unit asks for one of its own; 'no-word', it can't be asked. */
 export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }> }
@@ -128,6 +130,8 @@ export interface Detail {
 	personal?: boolean;
 	round: number; commit?: string; tree?: string; timed_out: boolean; cost_usd: number;
 	diff: Diff; twins: Twin[];
+	/** in review: what approving it would do to the saved values of each unit that it restarts; client.lost has the values */
+	saved?: SavedCheck[];
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */

@@ -16,6 +16,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/twin"
 )
 
 const (
@@ -243,5 +244,70 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	}
 	if fi, err := os.Stat(filepath.Join(l.state, "retain", "lift.before")); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("the copies' folder: %v %v", fi, err)
+	}
+}
+
+// The card says before the approval what the change would lose, with the unit's own values. They
+// are nowhere else, and the unit goes on as it was. After a kill of Cuttle in the middle of it,
+// nothing of it is left, and the answer is made again.
+func TestTheCardSaysBeforeApproveWhatWouldBeLost(t *testing.T) {
+	l := realLiftWith(t, agentRetypes)
+	defer func() { l.down() }()
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	dir := filepath.Join(l.state, twin.SavedDir)
+	var id string
+	l.c, id = l.fileRequestText("make the lift faster")
+	// Killed while the values are in the check's folder.
+	waitFor(t, "the check", 3*time.Minute, func() bool {
+		m, _ := filepath.Glob(filepath.Join(dir, id, "lift", "state", "retain.json"))
+		return len(m) == 1
+	})
+	l.srv.cmd.Process.Kill()
+	<-l.srv.done
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 { // a slow machine
+		t.Logf("the kill came after the check: %v", ents)
+	}
+	// Of a request that is gone, so no later check takes its place.
+	gone := filepath.Join(dir, "r-gone", "lift", "state")
+	if err := os.MkdirAll(gone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(gone, "retain.json"), []byte(`{"tags":{"Setpoint":61.5}}`), 0o600)
+	l.up()
+	pid := l.one() // the new Cuttle has ended the one that the killed one left
+	l.c, _ = l.fileRequestText("another")
+	var d api.Detail
+	waitFor(t, "the answer", 3*time.Minute, func() bool {
+		d = l.c.detail(id)
+		return len(d.Saved) == 1 && d.Saved[0].Why != contract.SavedChecking
+	})
+	c := d.Saved[0]
+	if c.Unit != "lift" || c.Why != "" || c.At.IsZero() || len(c.Lines) != 1 || c.Lines[0].Kind != contract.LostType || strings.Join(c.Lines[0].Names, " ") != "Setpoint" {
+		t.Fatalf("%+v", c)
+	}
+	st, b := l.c.do("GET", "/_cuttle/api/requests/"+id+"/lost", "", nil)
+	if st != http.StatusOK || !strings.Contains(string(b), `"was":"61.5"`) || !strings.Contains(string(b), `"started":"50"`) {
+		t.Fatalf("the values: %d %s", st, b)
+	}
+	waitFor(t, "its folder to go", 10*time.Second, func() bool { ents, _ := os.ReadDir(dir); return len(ents) == 0 })
+	if now := l.one(); now != pid {
+		t.Errorf("the unit was started anew: %d, then %d", pid, now)
+	}
+	// Not agent/: an agent's context has the live tags, as it always had.
+	for _, p := range []string{"requests", "twin", "gate", "export"} {
+		filepath.WalkDir(filepath.Join(l.state, p), func(p string, e os.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				if b, _ := os.ReadFile(p); strings.Contains(string(b), "61.5") {
+					t.Errorf("a value is in %s", p)
+				}
+			}
+			return nil
+		})
+	}
+	if strings.Contains(l.srv.out.String(), "61.5") {
+		t.Error("a value is in the log of serve")
 	}
 }

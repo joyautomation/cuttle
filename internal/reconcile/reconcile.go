@@ -142,7 +142,8 @@ func rootSafe(changed []string) bool {
 	return true
 }
 
-func touchesRuntime(changed []string) bool {
+// TouchesRuntime says whether a change of these files of a unit restarts it.
+func TouchesRuntime(changed []string) bool {
 	for _, p := range changed {
 		if !strings.HasSuffix(p, "_test.yaml") && !strings.HasSuffix(p, ".md") {
 			return true
@@ -319,7 +320,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	if !rootSafe(all[""]) {
 		return r.restart(ctx, ua, unit, req.Commit, cur)
 	}
-	if !touchesRuntime(changed) {
+	if !TouchesRuntime(changed) {
 		// Nothing the running controller reads changed: it keeps running, and
 		// the host records it on the new commit, so the next apply finds it
 		// on Prev.

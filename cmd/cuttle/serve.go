@@ -313,6 +313,9 @@ func runServe(args []string) int {
 	var loop sync.WaitGroup
 	defer loop.Wait()
 	defer stop()
+	if err := inst.Twins.SweepSaved(); err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: can't remove what a check of saved values left behind, copies of them:", err)
+	}
 	if g, ok := svc.Builder.Gate.(*gate.Gate); ok {
 		if err := g.Sweep(); err != nil {
 			fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: can't remove what the gate left behind:", err)

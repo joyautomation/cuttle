@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -279,6 +279,52 @@ describe('startLines', () => {
 			"tank is down: it couldn't run this when Cuttle started."]);
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
+	});
+});
+
+describe('savedText', () => {
+	const at = '2026-12-24T14:02:00Z';
+	const lines = [{ kind: 'lost-type', names: ['LevelSP'] }, { kind: 'lost-gone', names: ['OldName'], more: 2 }];
+	it('says what is lost, with the values where it has them', () => {
+		const s = savedText({ unit: 'lift', at, lines }, { values: [{ kind: 'lost-type', name: 'LevelSP', was: '71.5', started: '62' }, { kind: 'lost-gone', name: 'OldName', was: '8.5' }] });
+		expect(s.head).toBe('Approving this loses 4 saved values of lift.');
+		expect(s.at).toMatch(/^Checked with what lift had saved, .+\.$/);
+		expect(s.lines.map((l) => l.text)).toEqual(['LevelSP: 71.5 now, would start at 62. Its type changes.',
+			'OldName: 8.5 now. The change removes it, or no longer saves it.', 'And 2 more. The change removes them, or no longer saves them.']);
+		expect(s.end).toBe('Write them down if they still matter: a revert does not bring them back.');
+		expect([s.mild, s.left]).toEqual([false, true]);
+		const hidden = savedText({ unit: 'lift', at, lines }, { values: [], why: 'sign-in' });
+		expect(hidden.lines[0].text).toBe('LevelSP. Its type changes.');
+		expect(hidden.lines.at(-1)!.text).toBe("The values aren't shown here, because lift asks for a sign-in of its own.");
+		expect(savedText({ unit: 'lift', at, lines }, { values: [], why: 'no-word' }).lines.at(-1)!.text).toBe("The values aren't shown while lift doesn't answer.");
+	});
+	it('says that everything fits, quietly', () => {
+		const s = savedText({ unit: 'lift', at });
+		expect(s.head).toMatch(/^The saved values of lift fit this change \(checked .+\)\.$/);
+		expect([s.lines, s.end, s.mild, s.left]).toEqual([[], undefined, true, true]);
+	});
+	it('never passes over what it does not know', () => {
+		expect(savedText({ unit: '', why: 'checking' }).head).toBe("Cuttle hasn't checked yet what this does to the saved values.");
+		for (const why of ['moved', 'unread', 'ended', 'no-save', 'not-loaded', 'trouble', 'a later reason']) {
+			const s = savedText({ unit: 'lift', at, why });
+			expect(s.head).toMatch(/^Cuttle couldn't check what this does to the saved values of lift(: .+)?\.$/);
+			expect([s.mild, s.end]).toEqual([false, 'Write down the values that matter before you approve.']);
+		}
+		const some = savedText({ unit: 'lift', at, lines: [{ kind: 'lost-some' }] });
+		expect([some.head, some.lines[0].text]).toEqual(['Approving this loses saved values of lift.', "Some values would be lost. Cuttle can't say which."]);
+	});
+	it('says when a revert helps', () => {
+		const gone = { kind: 'lost-gone', names: ['LevelSP'] };
+		const s = savedText({ unit: 'lift', at, lines: [gone, { kind: 'lost-no-store' }] });
+		expect([s.head, s.lines[1].text]).toEqual(['Approving this loses 1 saved value of lift.', 'With this change the unit saves nothing: its nautilus.yaml has no retain: section.']);
+		expect(s.end).toBe('Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.');
+		expect(savedText({ unit: 'lift', at, lines: [gone, { kind: 'lost-no-store-unsure' }] }).end).toBeUndefined();
+	});
+	it('folds a long value', () => {
+		const was = JSON.stringify(Array(200).fill(7));
+		const [l] = savedText({ unit: 'lift', at, lines }, { values: [{ kind: 'lost-type', name: 'LevelSP', was }] }).lines;
+		expect(l.text.length).toBeLessThan(260);
+		expect(l.whole).toBe(`now ${was}`);
 	});
 });
 

@@ -138,6 +138,9 @@ type Detail struct {
 	CostUSD  float64             `json:"cost_usd"` // all rounds
 	Diff     Diff                `json:"diff"`
 	Twins    []contract.TwinLink `json:"twins"`
+	// Saved is what approving it would do to the units' saved values, in review, for a person.
+	// A unit without a line has nothing saved that it could lose. Empty for an agent.
+	Saved []contract.SavedCheck `json:"saved,omitempty"`
 	// Waiting is why a queued request has no runner to take it. Absent
 	// when it isn't queued, and when one that may take it is connected:
 	// then it is only in the queue.
@@ -779,8 +782,8 @@ type Service interface {
 	Instance(ctx context.Context, c Caller) (InstanceStatus, error)
 	// Events is GET /requests/{id}/events.
 	Events(ctx context.Context, c Caller, id string) (EventsResponse, error)
-	// Lost is GET /requests/{id}/lost: the values behind the names in its result's Lost, for
-	// people at the front only.
+	// Lost is GET /requests/{id}/lost: the values behind the names in its result's Lost, or,
+	// in review, in its Saved, for people at the front only.
 	Lost(ctx context.Context, c Caller, id string) (LostResponse, error)
 	// Diagram is GET /requests/{id}/diagram?path=: the models of one file
 	// that is in the request's diff, base and tip. not_found for any other

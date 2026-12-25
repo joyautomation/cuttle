@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, LostResponse, UnitApply } from './types';
+import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, LostResponse, SavedCheck, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -358,6 +358,54 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 			: n || has('lost-some') || has('lost-all') ? 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
 }
+
+/** Why Cuttle has no answer, after "Cuttle couldn't check what this does to the saved values of lift". */
+const NOT_CHECKED: Record<string, string> = {
+	moved: ': another change to this unit was applied after this one was made',
+	unread: ': the file that they are saved in can\'t be read',
+	ended: ': naut ended before it had loaded them',
+	'no-save': ': naut took too long',
+	'not-loaded': ': with this change naut doesn\'t start from the unit\'s saved values',
+};
+/** What approving a change would do to what a unit has saved. mild: nothing is lost. */
+export function savedText(c: SavedCheck, by?: LostResponse['units'][string]): { head: string; at?: string; lines: { text: string; whole?: string }[]; end?: string; mild: boolean; left: boolean } {
+	const unit = clean(c.unit), of = unit ? `the saved values of ${unit}` : 'the saved values';
+	const at = c.at && !c.at.startsWith('0001') ? when(c.at) : '';
+	if (c.why === 'checking') return { head: `Cuttle hasn't checked yet what this does to ${of}.`, lines: [], mild: true, left: false };
+	if (c.why) return { head: `Cuttle couldn't check what this does to ${of}${NOT_CHECKED[c.why] ?? ''}.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
+	const all = c.lines ?? [], has = (k: string) => all.some((l) => l.kind === k);
+	if (!all.length) return { head: `The saved values of ${unit} fit this change${at ? ` (checked ${at})` : ''}.`, lines: [], mild: true, left: true };
+	const lines: { text: string; whole?: string }[] = [];
+	let n = 0;
+	for (const l of all) {
+		if (l.kind === 'lost-type' || l.kind === 'lost-gone') {
+			const type = l.kind === 'lost-type';
+			n += (l.names?.length ?? 0) + (l.more ?? 0);
+			for (const name of l.names ?? []) {
+				const v = by?.values.find((y) => y.kind === l.kind && y.name === name);
+				const was = v?.was ? clean(v.was) : '', started = v?.started ? clean(v.started) : '';
+				const long = was.length > LONG || started.length > LONG;
+				lines.push({ text: `${clean(name)}${was ? `: ${clip(was, LONG)} now${started ? `, would start at ${clip(started, LONG)}` : ''}` : ''}. ${type ? 'Its type changes.' : 'The change removes it, or no longer saves it.'}`,
+					...(long ? { whole: `now ${was}${started ? `\nwould start at ${started}` : ''}` } : {}) });
+			}
+			if (l.more) lines.push({ text: `And ${l.more} more. ${type ? 'Their type changes.' : 'The change removes them, or no longer saves them.'}` });
+		}
+	}
+	if (has('lost-some')) lines.push({ text: `Some ${n ? 'other ' : ''}values would be lost. Cuttle can't say which.` });
+	if (has('lost-no-store') || has('lost-no-store-unsure')) lines.push({ text: 'With this change the unit saves nothing: its nautilus.yaml has no retain: section.' });
+	if (n && by?.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });
+	if (n && by?.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
+	return {
+		head: n ? `Approving this loses ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}.` : `Approving this loses saved values of ${unit}.`,
+		at: at ? `Checked with what ${unit} had saved, ${at}.` : undefined,
+		lines,
+		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.'
+			: has('lost-no-store-unsure') ? undefined
+			: 'Write them down if they still matter: a revert does not bring them back.',
+		mild: false, left: true,
+	};
+}
+export const SAVED_LEFT_OUT = 'Substitutes, shelved and acknowledged alarms, edits made on the running unit, and I/O settings are not checked. A value can still change before you approve, and one that fits can mean something else in the new version.';
 export const NO_COPY = 'It was started although no copy of its saved values could be made. A value that didn\'t fit is lost. Is the disk full?';
 
 /** What a unit's part of an apply came to. */
