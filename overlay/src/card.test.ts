@@ -679,6 +679,12 @@ it('does not say there is no copy of the saved values when it only cannot be rea
 	expect(words).not.toMatch(/initial values/);
 });
 
+it('says that a damaged file of saved values is damaged, and what heals it', () => {
+	const words = notCopied({ why: 'damaged', copy: '2026-10-05T12:00:05Z' });
+	expect(words).toMatch(/is damaged.*keeps the last good copy, written .*next start.*Setting any value.*whole file again/);
+	expect(words).not.toMatch(/disk/);
+});
+
 it('says before approval that a unit over the cap is not restarted', () => {
 	const s = savedText({ unit: 'lift', why: 'over-cap' });
 	expect(s.head).toMatch(/^The saved values of lift are over 16 MiB.*won't restart lift.*unless it already fails its health check/);

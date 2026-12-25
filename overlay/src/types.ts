@@ -216,7 +216,7 @@ export interface UnitStatus {
 	kept?: KeptValues[];
 }
 export interface KeptValues { file: string; size: number; at: string; started?: boolean; copy?: string; unread?: boolean; replaceable?: boolean }
-export interface NotCopied { why: 'too_big' | 'failed'; copy?: string; unread?: boolean }
+export interface NotCopied { why: 'too_big' | 'failed' | 'damaged'; copy?: string; unread?: boolean }
 export interface RunnerBudget {
 	day: string; cap_usd: number; spent_usd: number; remaining_usd: number; resets_at: string; exhausted: boolean; error?: string;
 }

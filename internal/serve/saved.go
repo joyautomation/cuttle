@@ -303,6 +303,12 @@ func (h *NautHost) TryKeep(unit string) error {
 	if root != "" {
 		err = h.saveRetain(unit, root)
 		h.noteCopy(unit, err)
+		// naut writes whole files, so one that isn't was damaged, and the copy made before
+		// is the last good one. The change goes on and the unit starts from that, as it
+		// would after a stop.
+		if errors.Is(err, errNotWhole) {
+			err = nil
+		}
 	}
 	var b []byte
 	if err == nil {
