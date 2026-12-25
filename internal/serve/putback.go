@@ -302,14 +302,10 @@ func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 			err = errTooBig
 		}
 		if in = err == nil && !bytes.Equal(out, b); in {
-			// Another value can be there from a start that Cuttle's end cut off. Its note stays.
-			for _, n := range f.Notes {
-				if !slices.ContainsFunc(notes, func(x putNote) bool { return slices.Equal(x.Place, n.Place) }) {
-					notes = append(notes, n)
-				}
-			}
 			g := f
-			g.In, g.Notes, g.Done, g.Undone = commit, notes, nil, false
+			// Another value can be there from a start that Cuttle's end cut off. Its note stays. Of two
+			// for one place the first counts.
+			g.In, g.Notes, g.Done, g.Undone = commit, append(notes, f.Notes...), nil, false
 			if err = h.writePut(unit, u.request, g); err == nil {
 				f = g
 				testHookStep("put noted")
@@ -321,7 +317,7 @@ func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 			f.Done, in = all(contract.PutFailed), false
 			break
 		}
-		b, f.Done = out, lines
+		b, f.Done, f.In = out, lines, commit
 	}
 	f.Undone = false
 	testHookStep("put in")

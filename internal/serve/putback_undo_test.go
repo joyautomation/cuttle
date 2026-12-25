@@ -34,13 +34,18 @@ func diedInARevert(t *testing.T, commit string, age time.Duration, names ...stri
 	if !strings.Contains(s.saved(), "71.5") {
 		t.Fatalf("nothing was put in, so this shows nothing: %s", s.saved())
 	}
+	s.copiesAge(age)
+	return s
+}
+
+func (s *savedHost) copiesAge(age time.Duration) {
+	s.t.Helper()
 	at := time.Now().Add(-age)
 	for _, c := range s.h.copies("u") {
 		if err := os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), at, at); err != nil {
-			t.Fatal(err)
+			s.t.Fatal(err)
 		}
 	}
-	return s
 }
 
 // diesAt ends Cuttle at step of f, and starts the next one.
@@ -119,9 +124,7 @@ func TestALateRollBackLeavesWhatThePutBackIsNot(t *testing.T) {
 		s.saves(`{"tags":{"SP":86420,"Pulses":9007199254740993}}`)
 		s.h.UsePutBack("u", "r-1", "c2", approvedAt)
 		s.diesAt("copied", func() { s.apply("c2", "c3", nil) })
-		for _, c := range s.h.copies("u") {
-			os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), time.Now(), time.Now().Add(-late))
-		}
+		s.copiesAge(late)
 		s.fails()
 		s.wantsPut(`{"tags":{"Pulses":9007199254740993,"SP":86420}}`, contract.PutDone+" Pulses, "+contract.PutUndone+" SP")
 	})
@@ -139,9 +142,7 @@ func TestALateRollBackAfterADeathInThePutBack(t *testing.T) {
 			}
 			s.h.UsePutBack("u", "r-1", "c2", approvedAt)
 			s.diesAt(step, func() { s.apply("c2", "c3", nil) })
-			for _, c := range s.h.copies("u") {
-				os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), time.Now(), time.Now().Add(-late))
-			}
+			s.copiesAge(late)
 			s.fails()
 			s.wantsPut(hadSP, contract.PutUndone+" SP")
 		})
@@ -278,9 +279,7 @@ func TestAPersonsValueIsNoPutBack(t *testing.T) {
 			s.again()
 			s.h.UsePutBack("u", "r-1", "c2", approvedAt)
 			s.diesAt("copied", func() { s.apply("c2", "", map[string]string{"u": "c3"}) })
-			for _, c := range s.h.copies("u") {
-				os.Chtimes(filepath.Join(s.h.beforeDir("u"), c.name), time.Now(), time.Now().Add(-late))
-			}
+			s.copiesAge(late)
 			s.fails()
 			s.wantsPut(theirs, contract.PutDone+" SP")
 		})
@@ -326,5 +325,168 @@ func TestAPutBackOfARevertThatNeverStarted(t *testing.T) {
 	ua := s.apply("c2", "c3", nil)
 	if !in || ua.OK || !ua.RolledBack || s.has() != `{"tags":{"SP":86420}}` {
 		t.Errorf("put in: %v; it has %s; %+v", in, s.has(), ua)
+	}
+}
+
+// The version before the revert can't start either, and this same Cuttle tries the revert once more.
+// The undo was written, or it wasn't.
+func TestAnotherTryOfAPutBackBySameCuttle(t *testing.T) {
+	for _, noted := range []bool{true, false} {
+		t.Run(fmt.Sprint(noted), func(t *testing.T) {
+			s := diedInARevert(t, "c2", late, "SP")
+			s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+			inTheWay, back, old := s.h.recordPath("u")+".tmp", false, testHookStep
+			testHookStep = func(at string) {
+				if back = back || at == "noted"; back && at == "copied" {
+					os.MkdirAll(inTheWay, 0o700)
+				}
+			}
+			testHookWrite = func(p string) error {
+				if back && !noted && strings.HasSuffix(p, ".back") {
+					return syscall.EIO
+				}
+				return nil
+			}
+			ua := s.apply("c2", "", map[string]string{"u": "c3"})
+			testHookStep, testHookWrite = old, func(string) error { return nil }
+			if ua.OK || ua.RolledBack || !strings.HasSuffix(s.kinds(), kindNotRun) {
+				t.Fatalf("%+v, %s", ua, s.kinds())
+			}
+			os.RemoveAll(inTheWay)
+			s.r.Host = s.h
+			if ua := s.reverts("c2", "", map[string]string{"u": "c3"}); !ua.OK {
+				t.Fatalf("%+v", ua)
+			}
+			s.wantsPut(putSP, contract.PutDone+" SP")
+			// From here on it is in, and no start puts it in again.
+			s.saves(hadSP)
+			s.h.Stop("u")
+			if _, err := s.h.StartKeep(s.h.Ctx, "u", "c2", false); err != nil {
+				t.Fatal(err)
+			}
+			s.wantsPut(hadSP, contract.PutDone+" SP")
+		})
+	}
+}
+
+// The undo was noted and not done, so the next try finds the value there. That counts as put in.
+func TestAPutBackFoundThereIsNotPutInAgain(t *testing.T) {
+	s := diedInARevert(t, "c2", late, "SP")
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	back := false
+	s.diesAtBack("undo noted", &back)
+	s.r.Host = s.h
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	if ua := s.reverts("c2", "", nil); !ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	s.saves(hadSP)
+	s.h.SaveRetain()
+	s.again()
+	s.r.Host = s.h
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	s.apply("c2", "", nil)
+	s.wantsPut(hadSP, contract.PutDone+" SP")
+}
+
+// No copy could be made, and Cuttle died before it noted that. The next start doesn't put in either.
+func TestAPutBackWithoutACopyAfterADeath(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	testHookWrite = func(p string) error {
+		if strings.HasSuffix(p, ".start.json") || strings.HasSuffix(p, trialFile) {
+			return syscall.EIO
+		}
+		return nil
+	}
+	defer func() { testHookWrite = func(string) error { return nil } }()
+	s.h.Stop("u")
+	s.diesAt("put in", func() { s.h.StartKeep(s.h.Ctx, "u", "c4", false) })
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	s.apply("c4", "", nil)
+	s.wantsPut(`{"tags":{"SP":86420}}`, contract.PutNoCopy+" SP")
+}
+
+// The first try put in both. One is as before by the second, which puts that in anew: a late roll-back takes out both.
+func TestAPutBackKeepsTheNotesOfACutTry(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP", "Pulses"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	s.diesAt("put in", func() { s.apply("c2", "c3", nil) })
+	s.leftover(`{"tags":{"SP":71.5}}`)
+	s.copiesAge(late)
+	s.fails()
+	s.wantsPut(`{"tags":{"SP":86420}}`, contract.PutUndone+" Pulses SP")
+}
+
+// A second try dies between its note and the file. What the first one did says nothing of it.
+func TestAPutBackDiesInItsSecondTry(t *testing.T) {
+	s := diedInARevert(t, "c2", 0, "SP")
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	if ua := s.apply("c2", "", map[string]string{"u": "c3"}); !ua.RolledBack || s.has() != hadSP {
+		t.Fatalf("%+v %s", ua, s.has())
+	}
+	s.diesAt("put noted", func() { s.apply("c2", "c3", nil) })
+	s.r.Host = s.h
+	s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+	if ua := s.reverts("c2", "", nil); !ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	s.wantsPut(putSP, contract.PutDone+" SP")
+}
+
+// The next start is on a commit above the revert, and follows the choice: the value is there already,
+// and it is that commit's from then on.
+func TestAPutBackFollowedByANewerCommit(t *testing.T) {
+	s := diedInARevert(t, "c4", 0, "SP")
+	s.h.UsePutBack("u", "r-1", "c5", approvedAt)
+	s.diesAt("copied", func() { s.apply("c5", "", nil) })
+	if s.saved() != putSP {
+		t.Fatalf("the start that follows the choice took it out: %s", s.saved())
+	}
+	s.apply("c5", "", nil) // nobody ties it
+	s.wantsPut(putSP, contract.PutDone+" SP")
+}
+
+// What an undo did is said of its own choice only.
+func TestAnUndonePutBackIsItsOwn(t *testing.T) {
+	for name, tie := range map[string]func(h *NautHost){
+		"another request":  func(h *NautHost) { h.UsePutBack("u", "r-2", "c5", approvedAt) },
+		"another approval": func(h *NautHost) { h.UsePutBack("u", "r-1", "c5", approvedAt.Add(1)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := diedInARevert(t, "c4", 0, "SP")
+			tie(s.h)
+			s.apply("c3", "", nil)
+			s.h.mu.Lock()
+			defer s.h.mu.Unlock()
+			if u := s.h.puts["u"]; len(u.done) > 0 || u.undone {
+				t.Errorf("%+v", u)
+			}
+		})
+	}
+}
+
+func TestTheListWithoutThePutBack(t *testing.T) {
+	s := diedInARevert(t, "c4", 0, "SP")
+	if got := string(s.h.withoutPuts("u", "c4", []byte(putSP))); got != putSP {
+		t.Errorf("its own version: %s", got)
+	}
+	if got := string(s.h.withoutPuts("u", "c3", []byte(putSP))); got != hadSP {
+		t.Errorf("another: %s", got)
+	}
+}
+
+// A program that is called like a tag: naut's notes on the tag aren't on the program's variable.
+func TestAPutBackOfAVariableLeavesTheNotesOnATag(t *testing.T) {
+	v := PutValue{Name: "Main.N", Place: []string{"locals", "Main", "N"}, Was: raw("3"), Seen: raw("7")}
+	out, _, notes, err := putBack([]byte(`{"locals":{"Main":{"N":7}},"paramBases":{"Main":1},"tags":{"Main":2}}`), []PutValue{v})
+	if want := `{"locals":{"Main":{"N":3}},"paramBases":{"Main":1},"tags":{"Main":2}}`; err != nil || string(out) != want || len(notes) != 1 || notes[0].About != nil {
+		t.Errorf("%s %+v %v", out, notes, err)
 	}
 }
