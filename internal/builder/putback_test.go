@@ -174,8 +174,8 @@ func TestWhatRefusesAnApprovalWithTicks(t *testing.T) {
 		"it changes in between":    {func(e *savedEnv, r string) { e.f.keepErr = ErrPutChanged }, []string{"t1"}, whyPutChanged},
 		"a full disk":              {func(e *savedEnv, r string) { e.f.keepErr = errors.New("no space at /srv") }, []string{"t1"}, whyNotKept},
 		"it doesn't fit":           {func(e *savedEnv, r string) { e.fit(r, map[string]bool{"fit": false}) }, []string{"t1"}, whyPutChanged},
-		"nobody knows if it fits":  {func(e *savedEnv, r string) { e.fit(r, nil) }, []string{"t1"}, whyPutChanged},
-		"the unit runs since then": {func(e *savedEnv, r string) { e.f.starts("lift", "run-3", "c") }, []string{"t1"}, whyPutChanged},
+		"nobody knows if it fits":  {func(e *savedEnv, r string) { e.fit(r, nil) }, []string{"t1"}, whyPutUnknown},
+		"the unit runs since then": {func(e *savedEnv, r string) { e.f.starts("lift", "run-3", "c") }, []string{"t1"}, whyPutUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, r := putSetup(t)

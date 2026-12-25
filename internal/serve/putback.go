@@ -39,7 +39,8 @@ type PutValue struct {
 type putFile struct {
 	Approved time.Time  `json:"approved"`
 	Values   []PutValue `json:"values"`
-	// Done is what the start did with them, once it did: nothing is put in twice.
+	// Done is what the start did with them, once it did. Nothing is put in twice into one file; after
+	// a roll-back the unit has the file from before again, and the next try starts anew.
 	Done []putLine `json:"done,omitempty"`
 }
 
@@ -176,7 +177,14 @@ type PutBacks struct {
 }
 
 func (h *NautHost) PutBacks() (out []PutBacks) {
-	all, _ := filepath.Glob(filepath.Join(escapeGlob(filepath.Join(h.StateDir, "retain")), "*.before", "*.back"))
+	in := filepath.Join(escapeGlob(filepath.Join(h.StateDir, "retain")), "*.before")
+	all, _ := filepath.Glob(filepath.Join(in, "*.back"))
+	half, _ := filepath.Glob(filepath.Join(in, "*.back.tmp")) // Cuttle died while it wrote one
+	for _, p := range half {
+		if p = strings.TrimSuffix(p, ".tmp"); !slices.Contains(all, p) {
+			all = append(all, p)
+		}
+	}
 	for _, p := range all {
 		x := PutBacks{Request: strings.TrimSuffix(filepath.Base(p), ".back"), Unit: strings.TrimSuffix(filepath.Base(filepath.Dir(p)), ".before")}
 		if f, ok := h.readPut(x.Unit, x.Request); ok {
@@ -197,8 +205,10 @@ func (h *NautHost) DropPutBack(unit, request string) error {
 		delete(h.puts, unit)
 	}
 	h.mu.Unlock()
-	if err := os.Remove(h.putPath(unit, request)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return h.plain(err)
+	for _, end := range []string{".tmp", ""} { // the half-written one has values too
+		if err := os.Remove(h.putPath(unit, request) + end); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return h.plain(err)
+		}
 	}
 	return nil
 }
@@ -243,11 +253,12 @@ func (h *NautHost) hasPutIn(unit, commit string) bool {
 }
 
 // putIn is b, what unit has saved, with the chosen values in it, for the start on commit. The
-// file is written first: whoever reads it next finds them there. Nothing here stops the start. The
-// caller holds the unit's savedLock and has made the copy from before the start.
-func (h *NautHost) putIn(unit, commit string, b []byte) []byte {
+// file is written first: whoever reads it next finds them there. own: commit wrote that file, so
+// what an earlier start on it did still holds. Nothing here stops the start. The caller holds the
+// unit's savedLock and has made the copy from before the start.
+func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 	u, f, ok := h.putFor(unit, commit)
-	if !ok || len(f.Done) > 0 {
+	if !ok || own && len(f.Done) > 0 {
 		return b
 	}
 	all := func(kind string) []putLine {
@@ -382,9 +393,9 @@ func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, err error) {
 		} else {
 			m = deep[kind][v.Place[1]]
 		}
-		is, put := m[name], v.Was
+		is, put, typ := m[name], v.Was, v.Type
 		if kind == "members" {
-			_, is = savedMember(is)
+			typ, is = savedMember(is)
 			if put, err = json.Marshal(map[string]any{"type": v.Type, "value": v.Was}); err != nil {
 				return nil, nil, err
 			}
@@ -392,8 +403,11 @@ func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, err error) {
 		if isNull(is) {
 			is = nil
 		}
+		if isNull(v.Seen) {
+			v.Seen = nil
+		}
 		switch {
-		case same(is, v.Was):
+		case same(is, v.Was) && typ == v.Type:
 			in = append(in, v.Name) // there already
 			continue
 		case !same(is, v.Seen):

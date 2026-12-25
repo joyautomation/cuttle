@@ -48,6 +48,7 @@ var ErrPutChanged = errors.New("a value to be put back has changed")
 
 const (
 	whyPutChanged = "a value that you ticked to be put back, or what is saved instead, has changed since. Nothing was approved. Look at the values again, then approve"
+	whyPutUnknown = "Cuttle can't say right now whether this revert takes the old values that you ticked. Nothing was approved. The card says why. Approving without a tick works"
 	whyNotKept    = "the old values to be put back could not be kept, so nothing was approved. Approving without a tick works"
 )
 
@@ -115,8 +116,11 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 	if r.RevertOf == "" {
 		return nil, refused("only a revert puts old values back")
 	}
-	ticks := map[string][]string{}
+	ticks, missing := map[string][]string{}, whyPutChanged
 	for u, l := range b.revertedLost(ctx, r) {
+		if l.PutWhy != "" {
+			missing = whyPutUnknown // no value of this unit has a tick now, changed or not
+		}
 		for _, v := range l.Values {
 			if v.Tick != "" && slices.Contains(a.PutBack, v.Tick) {
 				ticks[u] = append(ticks[u], v.Tick)
@@ -126,7 +130,7 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 	found := slices.Concat(slices.Collect(maps.Values(ticks))...)
 	for _, t := range a.PutBack {
 		if !slices.Contains(found, t) {
-			return nil, refused(whyPutChanged)
+			return nil, refused(missing)
 		}
 	}
 	for _, u := range slices.Sorted(maps.Keys(ticks)) {

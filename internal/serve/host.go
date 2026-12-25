@@ -423,7 +423,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		}
 		on.unread = kept.Unread
 		if kind == kindStart {
-			h.putIn(unit, commit, nil)
+			h.putIn(unit, commit, nil, kept.Own)
 		}
 		return kept, on, nil
 	}
@@ -434,7 +434,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		on.unread = true
 	}
 	if kind == kindStart {
-		b = h.putIn(unit, commit, b)
+		b = h.putIn(unit, commit, b, kept.Own)
 	}
 	return kept, on, os.WriteFile(filepath.Join(udir, retainFile), b, 0o600)
 }

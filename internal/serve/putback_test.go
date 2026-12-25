@@ -42,6 +42,9 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 		{"a tag", []PutValue{tagPut("SP", "71.50", "62")}, map[string]string{"tags.SP": "71.50", "paramBases.SP": "", "paramEdits.SP": ""}, "SP", ""},
 		{"a removed tag", []PutValue{tagPut("Old", `{"A":[1,2.0]}`, "")}, map[string]string{"tags.Old": `{"A":[1,2.0]}`}, "Old", ""},
 		{"a null counts as nothing", []PutValue{tagPut("N", "9007199254740995", "")}, map[string]string{"tags.N": "9007199254740995", "paramBases.N": ""}, "N", ""},
+		{"seen as null", []PutValue{tagPut("N", "5", "null")}, map[string]string{"tags.N": "5", "paramBases.N": ""}, "N", ""},
+		{"there already, of another type", []PutValue{{Name: "P1.SP", Place: []string{"members", "P1", "SP"}, Type: "REAL", Was: raw("5"), Seen: raw("4")}}, nil, "", "P1.SP"},
+		{"a member there already", []PutValue{{Name: "P2.SP", Place: []string{"members", "P2", "SP"}, Type: "REAL", Was: raw("2"), Seen: raw("4")}}, nil, "P2.SP", ""},
 		{"a member, with its type", []PutValue{{Name: "P1.SP", Place: []string{"members", "P1", "SP"}, Type: "REAL", Was: raw("4.5"), Seen: raw("5")}},
 			map[string]string{"members.P1.SP": `{"type":"REAL","value":4.5}`, "paramBases.P1.SP": "", "paramEdits.P1.SP": ""}, "P1.SP", ""},
 		{"a member of an array of instances", []PutValue{{Name: "P1[1].K", Place: []string{"members", "P1", "[1].K"}, Type: "REAL", Was: raw("4"), Seen: raw("1.0")}},
@@ -408,6 +411,87 @@ func TestAKillAroundThePutBack(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Cuttle dies while a revert that failed is undone. The next start tries the revert once more, from
+// the file of before, so what the first try put in counts no more.
+func TestAPutBackAfterAKillInTheRollBack(t *testing.T) {
+	for _, step := range []string{"noted", "set aside", "put back", "copied"} { // the last: before the old version runs again
+		for _, well := range []bool{true, false} {
+			t.Run(fmt.Sprint(step, " ", well), func(t *testing.T) {
+				s := lostBoth(t)
+				if err := s.chooses("SP"); err != nil {
+					t.Fatal(err)
+				}
+				s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+				old, back, put := testHookStep, false, ""
+				defer func() { testHookStep = old }()
+				testHookStep = func(at string) {
+					if at == "put in" {
+						put = s.saved()
+					}
+					back = back || at == "noted"
+					if back && at == step {
+						panic("died")
+					}
+				}
+				func() {
+					defer func() { recover() }()
+					s.apply("c2", "c3", nil)
+				}()
+				testHookStep = old
+				if !back || !strings.Contains(put, "71.5") || len(s.h.Running()) != 0 {
+					t.Fatalf("it didn't die in the roll-back of a put-back: %v %s", back, put)
+				}
+				s.again()
+				s.h.UsePutBack("u", "r-1", "c2", approvedAt)
+				want, commit := `{"tags":{"SP":86420}}`, "c3"
+				if well {
+					s.r.Host = s.h // c2 isn't sick any more
+					want, commit = `{"tags":{"SP":71.5}}`, "c2"
+				}
+				ua := s.reverts("c2", "", map[string]string{"u": "c3"})
+				if got := s.has(); got != want || ua.Commit != commit || ua.RolledBack == well {
+					t.Errorf("it has %s, want %s; %+v", got, want, ua)
+				}
+				if got := s.became(); got != contract.PutDone+" SP" { // the builder makes it undone, by the roll-back
+					t.Errorf("became %s", got)
+				}
+			})
+		}
+	}
+}
+
+// saved is Cuttle's own file of the unit.
+func (s *savedHost) saved() string {
+	b, _ := os.ReadFile(s.h.retainPath("u"))
+	return string(b)
+}
+
+// A kill in the middle of a write leaves half a file, with values. It goes, and a whole one of the
+// same request doesn't go for it.
+func TestAHalfWrittenPutBackIsFound(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []string{"r-1", "r-2"} {
+		if err := os.WriteFile(s.h.putPath("u", r)+".tmp", []byte(`{"approved":`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.h.PutBacks()
+	if len(got) != 2 || got[0].Request != "r-1" || !got[0].Approved.Equal(approvedAt) || got[1].Request != "r-2" || got[1].Unit != "u" || !got[1].Approved.IsZero() {
+		t.Fatalf("%+v", got)
+	}
+	for _, r := range []string{"r-1", "r-2"} {
+		if err := s.h.DropPutBack("u", r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(s.h.beforeDir("u"), "*.back*")); len(left) != 0 {
+		t.Errorf("left: %v", left)
 	}
 }
 

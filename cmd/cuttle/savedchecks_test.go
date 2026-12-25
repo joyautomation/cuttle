@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,5 +63,25 @@ func TestSavedChecksSaysWhatItIsAbout(t *testing.T) {
 	}
 	if c, _, ok := s.Check(ctx, "r-1", "lift", change); !ok || c.Unit != "lift" || c.Why != contract.SavedNotLoaded {
 		t.Errorf("something saved: %+v %v", c, ok)
+	}
+}
+
+// Nobody chooses by the beginning of a value.
+func TestSavedChecksGivesACutValueNoTick(t *testing.T) {
+	long := []byte(`"` + strings.Repeat("x", 4000) + `"`)
+	for name, c := range map[string]struct {
+		was, now []byte
+		tick     bool
+	}{
+		"both short":      {[]byte("71.5"), []byte("62"), true},
+		"nothing now":     {[]byte("71.5"), nil, true},
+		"the old one cut": {long, []byte("62"), false},
+		"the new one cut": {[]byte("71.5"), long, false},
+	} {
+		v := serve.WasLost{Now: c.now, Tick: "t", Fit: "f"}
+		v.Was = c.was
+		if x := revertedValue(v); (x.Tick == "t") != c.tick || (x.Fit == "f") != c.tick || x.Cut == c.tick {
+			t.Errorf("%s: tick %q, fit %q, cut %v", name, x.Tick, x.Fit, x.Cut)
+		}
 	}
 }

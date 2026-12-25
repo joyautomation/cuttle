@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -210,7 +212,7 @@ func TestTickedValuesComeBackWithTheRevert(t *testing.T) {
 	}
 	// The value changes while the card is open.
 	l.write(`{"name":"Setpoint","value":44}`)
-	l.saved("44")
+	l.saved(`"Setpoint": 44`)
 	if st, b := l.ticks(id, u, want...); st != http.StatusConflict || !strings.Contains(b, "has changed since") || strings.Contains(b, "61.5") {
 		t.Fatalf("approved over a changed value: %d %s", st, b)
 	}
@@ -308,7 +310,7 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 			defer func() { l.down() }()
 			l.write(`{"name":"Setpoint","value":44}`)
 			l.write(`{"name":"Trip","value":99}`)
-			l.saved("44", "99")
+			l.saved(`"Setpoint": 44`, `"Trip": 99`)
 			id := l.reverts(change)
 			if st, b := l.ticks(id, l.lost(id), "Setpoint"); st != http.StatusOK {
 				t.Fatalf("approve: %d %s", st, b)
@@ -339,6 +341,60 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 			l.noChoiceLeft()
 		})
 	}
+}
+
+// Cuttle is killed while a revert that failed is undone, and the next start's try of it runs well:
+// then the ticked value is in, as the result says.
+func TestTickedValuesAfterAKillInTheRollBack(t *testing.T) {
+	t.Parallel()
+	l, change := putLift(t, agentLosesSetpoint)
+	defer func() { l.down() }()
+	l.write(`{"name":"Setpoint","value":44}`)
+	l.write(`{"name":"Trip","value":99}`)
+	l.saved(`"Setpoint": 44`, `"Trip": 99`)
+	id := l.reverts(change)
+	if st, b := l.ticks(id, l.lost(id), "Setpoint"); st != http.StatusOK {
+		t.Fatalf("approve: %d %s", st, b)
+	}
+	runs := func(init string) func() bool {
+		return func() bool {
+			ps := controllers(t, l.state)
+			if len(ps) != 1 {
+				return false
+			}
+			m, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(ps[0]), "cwd", "nautilus.yaml"))
+			return strings.Contains(string(m), init)
+		}
+	}
+	waitFor(t, "the revert's version", 60*time.Second, runs("type: REAL, init: 50.0"))
+	waitFor(t, "the version before it", 60*time.Second, runs("type: DINT, init: 50 "))
+	l.srv.cmd.Process.Kill()
+	<-l.srv.done
+	for _, p := range controllers(t, l.state) { // it would save its Trip once more
+		syscall.Kill(p, syscall.SIGKILL)
+	}
+	waitFor(t, "the end of the controller", 10*time.Second, func() bool { return len(controllers(t, l.state)) == 0 })
+	// What made the revert's version fault is gone.
+	files, _ := filepath.Glob(filepath.Join(l.state, "exports", "*", "units", "lift", "retain.json"))
+	for _, p := range append(files, filepath.Join(l.state, "retain", "lift.json")) {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, regexp.MustCompile(`"Trip":\s*99`).ReplaceAll(b, []byte(`"Trip": 1`)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.up()
+	l.login()
+	ua := l.until(id, store.Applied).Apply.Units[0]
+	if got := putKinds(ua); ua.RolledBack || !reflect.DeepEqual(got, map[string]string{contract.PutDone: "Setpoint"}) {
+		t.Errorf("the result says %v of %+v", got, ua)
+	}
+	if v := l.tag("tags", "Setpoint"); v != "61.5" {
+		t.Errorf("the setpoint is %s", v)
+	}
+	l.noChoiceLeft()
 }
 
 // realList has the change lose the setpoint, and then edits each value in its list.
