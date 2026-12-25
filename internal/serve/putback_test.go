@@ -698,3 +698,25 @@ func TestARevertAlwaysStartsTheUnitAnew(t *testing.T) {
 		t.Error("a running unit took another version without a start: what a person chose to be put back must go in some other way, or the unit must restart")
 	}
 }
+
+// What the page says of a start is how old the values are that it loaded, not when a value was put
+// back into them.
+func TestAPutBackDoesNotMakeTheCopyNewer(t *testing.T) {
+	s := lostBoth(t)
+	if err := s.chooses("SP"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	s.h.Stop("u")
+	old := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(s.h.retainPath("u"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	_, on, err := s.h.carry("u", "c4", kindStart, false, t.TempDir())
+	if err != nil || !strings.Contains(s.saved(), "71.5") {
+		t.Fatalf("nothing was put back, so this shows nothing: %s %v", s.saved(), err)
+	}
+	if on.copy == nil || !on.copy.Equal(old) {
+		t.Errorf("it says %v, want %v", on.copy, old)
+	}
+}
