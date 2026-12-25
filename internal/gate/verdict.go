@@ -92,6 +92,10 @@ const (
 
 	noWebGL = "The gate's browser has no WebGL. A 3D page must use naut's 3D kit, or show something else without WebGL"
 
+	// noWebGLToo stands after noWebGL's place on an error of a screen that got no
+	// WebGL. The person who reads it may not have written the screen.
+	noWebGLToo = "This screen also got no WebGL, which the gate's browser doesn't have. That alone doesn't fail it, this error does. If the error comes from that, ask whoever writes the screen to use naut's 3D kit, or to catch the failure and show something else; a screen that is only a 3D view needs its <canvas> or a fallback in its markup"
+
 	maxFindings  = 20      // of a render's, on the card and for the agent alike
 	maxFinding   = 300     // characters
 	maxLeftOut   = 1000    // pages that can be left out
@@ -167,45 +171,33 @@ func (r renderRun) answer() verdict {
 		}
 		// These first: not all are shown.
 		slices.SortStableFunc(errs, func(a, b diag) int { return btoi(stuck(b)) - btoi(stuck(a)) })
-		return verdict{diags: shown(errs, nil)}
+		return verdict{diags: shown(errs, nil, nil)}
 	}
 	if len(errs) != *res.Errors || r.code != min(len(errs), 1) ||
 		res.OK != nil && *res.OK != (len(errs) == 0) || res.Complete != nil && !*res.Complete && !r.second {
 		return fails(fmt.Sprintf("naut's answer about the screens contradicts itself (exit %d, %d errors said, %d listed)", r.code, *res.Errors, len(errs)))
 	}
 
-	// The pages that got no WebGL. What else they said is set aside.
-	no3D := map[string]int{}
-	for _, d := range errs {
-		if route, ok := gotNoWebGL(d); ok {
-			no3D[route] = 0
+	// The pages that got no WebGL. naut's finding that says so is set aside, and
+	// nothing else: a page can bring that finding about, so it excuses itself only.
+	no3D := map[string]bool{}
+	errs = slices.DeleteFunc(errs, func(d diag) bool {
+		route, ok := gotNoWebGL(d)
+		if ok {
+			no3D[route] = true
 		}
-	}
-	aside := func(d diag) bool {
-		if d.ID != renderNoGL && d.ID != renderError && d.ID != renderWarn && d.ID != renderBlock {
-			return false
-		}
-		route, _, _, ok := screenText(d)
-		if _, is := no3D[route]; !ok || !is {
-			return false
-		}
-		if _, itself := gotNoWebGL(d); !itself {
-			no3D[route]++
-		}
-		return true
-	}
-	errs = slices.DeleteFunc(errs, aside)
+		return ok
+	})
 	if len(errs) > 0 {
-		return verdict{diags: shown(errs, nil)}
+		return verdict{diags: shown(errs, nil, no3D)}
 	}
-	warns = slices.DeleteFunc(warns, aside)
 
 	return r.leftOut(res, no3D, warns)
 }
 
 // leftOut goes on with an answer without errors: which pages weren't opened,
 // and whether that passes.
-func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) verdict {
+func (r renderRun) leftOut(res *checkOut, no3D map[string]bool, warns []diag) verdict {
 	tooMany := fails(fmt.Sprintf("naut left out more than %d screens", maxLeftOut))
 	if len(res.RenderSkipped) > maxLeftOut { // before anything is looked up in it
 		return tooMany
@@ -262,13 +254,13 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	case slices.ContainsFunc(*res.Diagnostics, func(d diag) bool { return d.ID == notRendered }):
 		return fails(fmt.Sprintf("naut says %q about the screens, and also that it opened none", word))
 	}
-	silent, bad := quiet(*res.Silenced, has, no3D)
+	silent, bad := quiet(*res.Silenced, has)
 	if bad != "" {
 		return fails(bad)
 	}
 	v := verdict{is: renderPasses, opened: allOpened}
 	if len(missed)+others == 0 {
-		v.diags = append(silent, shown(nil, warns)...)
+		v.diags = append(silent, shown(nil, warns, nil)...)
 		return v
 	}
 	pages, ok := pagesBuilt(r.built)
@@ -283,29 +275,25 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]int, warns []diag) ver
 	if opened == 0 {
 		v.opened = ""
 	}
-	v.diags = slices.Concat(notices(ScreensNotChecked, r.notice(late, known, no3D)), silent, shown(nil, warns))
+	v.diags = slices.Concat(notices(ScreensNotChecked, r.notice(late, known, no3D)), silent, shown(nil, warns, nil))
 	return v
 }
 
 // quiet is the notice about what the unit keeps naut from saying: the screens that
 // asked for another address. Any other rule fails the unit, or a pass would say of
-// a screen that nothing was wrong with it. What is about a page in no3D is set aside
-// there, with the rest about it.
-func quiet(silent []silenced, has map[string]bool, no3D map[string]int) (out []store.Diagnostic, bad string) {
+// a screen that nothing was wrong with it.
+func quiet(silent []silenced, has map[string]bool) (out []store.Diagnostic, bad string) {
 	if len(silent) > maxLeftOut {
 		return nil, fmt.Sprintf("naut names more than %d screens that a switched-off rule would have spoken of", maxLeftOut)
 	}
 	var asked []string
 	for i, s := range silent {
-		_, aside := no3D[s.Page]
 		switch {
 		case slices.Contains(silent[:i], s):
 		case s.ID != renderBlock:
 			return nil, "the unit switches off a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml), and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
 		case !has[s.Page]: // or a page could choose what the notice says
 			return nil, "naut names a screen that the unit doesn't have: " + name(s.Page)
-		case aside:
-			no3D[s.Page]++
 		default:
 			asked = append(asked, name(s.Page))
 		}
@@ -388,7 +376,7 @@ func fails(why string) verdict {
 }
 
 // notice names every page that was left out, the most important first.
-func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
+func (r renderRun) notice(late, known []string, no3D map[string]bool) []string {
 	var out []string
 	if n := len(late); n > 0 {
 		slices.SortStableFunc(late, func(a, b string) int { return btoi(r.changed[b]) - btoi(r.changed[a]) })
@@ -399,15 +387,11 @@ func (r renderRun) notice(late, known []string, no3D map[string]int) []string {
 		out = lines(fmt.Sprintf("%s NOT opened, the time ran out. The unit's own order of its pages decides which: ", count(n, "screen was", "screens were")), notEither, q)
 	}
 	var threeD []string
-	for p, others := range no3D {
-		s := name(p)
-		if others > 0 {
-			s += " (" + count(others, "other finding on it was", "other findings on it were") + " set aside)"
-		}
-		threeD = append(threeD, s)
+	for p := range no3D {
+		threeD = append(threeD, name(p))
 	}
 	slices.Sort(threeD)
-	out = append(out, lines("These screens were NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: ", notEither, threeD)...)
+	out = append(out, lines("NOT fully checked: these screens got no WebGL, which the gate's browser doesn't have, so their 3D was not drawn and code after it may not have run: ", "NOT fully checked either: ", threeD)...)
 	return append(out, lines("These screens were NOT checked: ", notEither, known)...)
 }
 
@@ -460,7 +444,7 @@ func lines(first, next string, items []string) (out []string) {
 // gets one that the gate's own messages never have. Each is quoted: for the agent
 // it is data and no order. A warning that isn't in naut's form is only counted: on
 // a pass it could say anything.
-func shown(errs, warns []diag) []store.Diagnostic {
+func shown(errs, warns []diag, no3D map[string]bool) []store.Diagnostic {
 	out := []store.Diagnostic{}
 	add := func(d diag, sev store.DiagSeverity) {
 		if len(out) == maxFindings {
@@ -470,8 +454,13 @@ func shown(errs, warns []diag) []store.Diagnostic {
 		if d.ID == renderError || d.ID == renderNoGL || d.ID == renderFailed || d.ID == renderWarn || d.ID == renderBlock {
 			x.ID, x.Message = d.ID, inBrowser+strconv.Quote(cut(d.Message))
 		}
-		if _, _, text, ok := screenText(d); sev == store.SevError && ok && strings.HasPrefix(text, "throws:") {
-			x.Message += ". " + noWebGL
+		if route, _, text, ok := screenText(d); sev == store.SevError && ok {
+			switch {
+			case no3D[route]:
+				x.Message += ". " + noWebGLToo
+			case strings.HasPrefix(text, "throws:"):
+				x.Message += ". " + noWebGL
+			}
 		}
 		out = append(out, x)
 	}
@@ -549,9 +538,9 @@ func stuck(d diag) bool {
 }
 
 // gotNoWebGL says whether a finding is that of a page that asked for 3D and got no
-// WebGL. That says nothing about the unit: the gate's browser has none. naut
-// decides, by its ID. A page can bring that ID about without asking for 3D: with
-// the text of an error it throws, or with the attribute data-nx-no-webgl.
+// WebGL. That finding says nothing against the unit: the gate's browser has none.
+// naut decides, by its ID. A page can bring that ID about without asking for 3D:
+// with the text of an error it throws, or with the attribute data-nx-no-webgl.
 func gotNoWebGL(d diag) (route string, ok bool) {
 	route, _, _, ok = screenText(d)
 	return route, ok && d.ID == renderNoGL

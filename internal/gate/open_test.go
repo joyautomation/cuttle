@@ -462,7 +462,7 @@ func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 		{"param", false, true, []string{otherOpened, `"/[id]" (its address has a variable part`}},
 		{"throws", false, false, []string{"boom", inBrowser}},
 		{"hangs", false, false, []string{renderFailed, "a hang or a crash"}},
-		{"lift", false, true, []string{otherOpened, "they reported that they got no WebGL"}},
+		{"lift", false, true, []string{otherOpened, "these screens got no WebGL"}},
 		{"drawn", false, true, []string{otherOpened, `"/assets/[id]" (its address has a variable part`}},
 		{"none", false, true, nil},
 		{"under", false, true, []string{otherOpened, `"sub" (it belongs to another project`}},
