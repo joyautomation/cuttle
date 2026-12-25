@@ -343,58 +343,66 @@ func TestARevertThatFailsTakesTheTickedValuesWithIt(t *testing.T) {
 	}
 }
 
-// Cuttle is killed while a revert that failed is undone, and the next start's try of it runs well:
-// then the ticked value is in, as the result says.
+// Cuttle is killed while a revert that failed is undone, and the next start tries it once more. The
+// ticked value is in if that runs well, and the present one if it fails too, as the result says.
 func TestTickedValuesAfterAKillInTheRollBack(t *testing.T) {
-	t.Parallel()
-	l, change := putLift(t, agentLosesSetpoint)
-	defer func() { l.down() }()
-	l.write(`{"name":"Setpoint","value":44}`)
-	l.write(`{"name":"Trip","value":99}`)
-	l.saved(`"Setpoint": 44`, `"Trip": 99`)
-	id := l.reverts(change)
-	if st, b := l.ticks(id, l.lost(id), "Setpoint"); st != http.StatusOK {
-		t.Fatalf("approve: %d %s", st, b)
-	}
-	runs := func(init string) func() bool {
-		return func() bool {
-			ps := controllers(t, l.state)
-			if len(ps) != 1 {
-				return false
+	for _, well := range []bool{true, false} {
+		t.Run(fmt.Sprint(well), func(t *testing.T) {
+			t.Parallel()
+			l, change := putLift(t, agentLosesSetpoint)
+			defer func() { l.down() }()
+			l.write(`{"name":"Setpoint","value":44}`)
+			l.write(`{"name":"Trip","value":99}`)
+			l.saved(`"Setpoint": 44`, `"Trip": 99`)
+			id := l.reverts(change)
+			if st, b := l.ticks(id, l.lost(id), "Setpoint"); st != http.StatusOK {
+				t.Fatalf("approve: %d %s", st, b)
 			}
-			m, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(ps[0]), "cwd", "nautilus.yaml"))
-			return strings.Contains(string(m), init)
-		}
+			runs := func(init string) func() bool {
+				return func() bool {
+					ps := controllers(t, l.state)
+					if len(ps) != 1 {
+						return false
+					}
+					m, _ := os.ReadFile(filepath.Join("/proc", fmt.Sprint(ps[0]), "cwd", "nautilus.yaml"))
+					return strings.Contains(string(m), init)
+				}
+			}
+			waitFor(t, "the revert's version", 60*time.Second, runs("type: REAL, init: 50.0"))
+			waitFor(t, "the version before it", 60*time.Second, runs("type: DINT, init: 50 "))
+			l.srv.cmd.Process.Kill()
+			<-l.srv.done
+			for _, p := range controllers(t, l.state) { // it would save its Trip once more
+				syscall.Kill(p, syscall.SIGKILL)
+			}
+			waitFor(t, "the end of the controller", 10*time.Second, func() bool { return len(controllers(t, l.state)) == 0 })
+			// What made the revert's version fault is gone, or not.
+			trip, state, kind, want := `"Trip": 1`, store.Applied, contract.PutDone, "61.5"
+			if !well {
+				trip, state, kind, want = `"Trip": 99`, store.ApplyFailed, contract.PutUndone, "44"
+			}
+			files, _ := filepath.Glob(filepath.Join(l.state, "exports", "*", "units", "lift", "retain.json"))
+			for _, p := range append(files, filepath.Join(l.state, "retain", "lift.json")) {
+				b, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, regexp.MustCompile(`"Trip":\s*99`).ReplaceAll(b, []byte(trip)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			l.up()
+			l.login()
+			ua := l.until(id, state).Apply.Units[0]
+			if got := putKinds(ua); ua.RolledBack == well || !reflect.DeepEqual(got, map[string]string{kind: "Setpoint"}) {
+				t.Errorf("the result says %v of %+v", got, ua)
+			}
+			if v := l.tag("tags", "Setpoint"); v != want {
+				t.Errorf("the setpoint is %s, want %s", v, want)
+			}
+			l.noChoiceLeft()
+		})
 	}
-	waitFor(t, "the revert's version", 60*time.Second, runs("type: REAL, init: 50.0"))
-	waitFor(t, "the version before it", 60*time.Second, runs("type: DINT, init: 50 "))
-	l.srv.cmd.Process.Kill()
-	<-l.srv.done
-	for _, p := range controllers(t, l.state) { // it would save its Trip once more
-		syscall.Kill(p, syscall.SIGKILL)
-	}
-	waitFor(t, "the end of the controller", 10*time.Second, func() bool { return len(controllers(t, l.state)) == 0 })
-	// What made the revert's version fault is gone.
-	files, _ := filepath.Glob(filepath.Join(l.state, "exports", "*", "units", "lift", "retain.json"))
-	for _, p := range append(files, filepath.Join(l.state, "retain", "lift.json")) {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, regexp.MustCompile(`"Trip":\s*99`).ReplaceAll(b, []byte(`"Trip": 1`)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	l.up()
-	l.login()
-	ua := l.until(id, store.Applied).Apply.Units[0]
-	if got := putKinds(ua); ua.RolledBack || !reflect.DeepEqual(got, map[string]string{contract.PutDone: "Setpoint"}) {
-		t.Errorf("the result says %v of %+v", got, ua)
-	}
-	if v := l.tag("tags", "Setpoint"); v != "61.5" {
-		t.Errorf("the setpoint is %s", v)
-	}
-	l.noChoiceLeft()
 }
 
 // realList has the change lose the setpoint, and then edits each value in its list.
