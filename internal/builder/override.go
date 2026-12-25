@@ -130,9 +130,20 @@ func (s *Service) overrideView(ctx context.Context, r store.Request) (*api.Overr
 	return &api.Override{Hash: o.Hash, Failed: o.Failed}, nil
 }
 
-const whyNautMoved = "naut isn't the one Cuttle started with. Restart cuttle serve, which restarts the units too"
+const whyNautMoved = "naut isn't as it was when Cuttle started. Restart cuttle serve, which restarts the units too, with a --naut that can be run"
+
+const whyNautUnseen = "couldn't check whether the naut has moved. See that the disk it is on answers, then try again"
 
 func (s *Service) nautMoved() bool { return s.NautMoved != nil && s.NautMoved() != "" }
+
+// nautNow is nautMoved, looked up again where that can be done. false: it couldn't be.
+func (s *Service) nautNow(ctx context.Context) (moved, looked bool) {
+	if s.NautNow == nil {
+		return s.nautMoved(), true
+	}
+	kind, ok := s.NautNow(ctx)
+	return kind != "", ok
+}
 
 // overrodeText names what was overridden, for the log.
 func overrodeText(o *store.Overrode) string {

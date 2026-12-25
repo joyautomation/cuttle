@@ -439,7 +439,8 @@ type InstanceStatus struct {
 const (
 	// NautRepointed: --naut leads elsewhere; units and checks still use the old file.
 	NautRepointed = "repointed"
-	// NautChanged: a unit may run a naut that the checks at Cuttle's start didn't look at.
+	// NautChanged: the file that the checks at Cuttle's start looked at is gone, changed or can't
+	// be run: a unit may run one that they didn't look at, or not start.
 	NautChanged = "changed"
 )
 

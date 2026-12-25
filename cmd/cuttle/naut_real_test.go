@@ -77,13 +77,15 @@ func TestTheUnitsKeepToTheCheckedNaut(t *testing.T) {
 		srv = e.serve(nil)
 		c, _ = e.fileRequest()
 	}
+	// says waits for the instance to say so: it looks at naut in its own time.
 	says := func(want string) {
 		t.Helper()
 		var st api.InstanceStatus
-		code, b := c.do(http.MethodGet, "/_cuttle/api/instance", "", nil)
-		if code != http.StatusOK || json.Unmarshal(b, &st) != nil || st.NautMoved != want {
-			t.Fatalf("the instance says %d %s, want naut_moved %q", code, b, want)
-		}
+		waitFor(t, "naut_moved "+strconv.Quote(want), 30*time.Second, func() bool {
+			st = api.InstanceStatus{}
+			code, b := c.do(http.MethodGet, "/_cuttle/api/instance", "", nil)
+			return code == http.StatusOK && json.Unmarshal(b, &st) == nil && st.NautMoved == want
+		})
 	}
 	runs := func(file string) int {
 		t.Helper()

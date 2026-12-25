@@ -46,8 +46,12 @@ type Service struct {
 	Logic   LogicModels
 	Running func() map[string]string
 	// NautMoved, when there is one, says that naut isn't the one Cuttle started with
-	// (api.InstanceStatus.NautMoved): then no failed checks can be approved.
+	// (api.InstanceStatus.NautMoved): then the card offers no approval of failed checks.
+	// It waits for nothing, so it may be a few seconds old.
 	NautMoved func() string
+	// NautNow, when there is one, is the same, looked up again: what an approval of failed
+	// checks asks. false: it couldn't be looked up in time, and the approval is refused.
+	NautNow func(context.Context) (string, bool)
 	// Status answers GET /instance (the runtime). Nil answers an
 	// empty instance.
 	Status func(ctx context.Context) (api.InstanceStatus, error)
@@ -892,7 +896,10 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			if !plain {
 				return api.Detail{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
 			}
-			if s.nautMoved() {
+			switch moved, looked := s.nautNow(ctx); {
+			case !looked:
+				return api.Detail{}, &store.WrongStateError{State: r.State, Why: whyNautUnseen}
+			case moved:
 				return api.Detail{}, &store.WrongStateError{State: r.State, Why: whyNautMoved}
 			}
 		}

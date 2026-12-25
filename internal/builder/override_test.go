@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -316,7 +317,7 @@ func TestNoOverrideWhileNautHasMoved(t *testing.T) {
 	e, s, _, rv := overrideEnv(t, ruleFailed(testFailed))
 	open := approveBody(e.detail(s, rv))
 	for _, moved := range []string{api.NautRepointed, api.NautChanged} {
-		s.NautMoved = func() string { return moved }
+		s.NautMoved, s.NautNow = nautSays(moved)
 		if d := e.detail(s, rv); d.Override == nil || d.Override.Hash != "" || !strings.Contains(d.Override.Blocked, "Restart cuttle serve") {
 			t.Errorf("%s: %+v", moved, d.Override)
 		}
@@ -325,13 +326,36 @@ func TestNoOverrideWhileNautHasMoved(t *testing.T) {
 		}
 		e.want(rv, store.Review)
 	}
-	s.NautMoved = func() string { return "" }
+	// The card may be behind the look that an approval makes: that one decides.
+	for _, c := range []struct {
+		moved  string
+		looked bool
+		why    string
+	}{{api.NautChanged, true, "Restart cuttle serve"}, {"", false, "couldn't check whether the naut has moved"}} {
+		s.NautMoved, _ = nautSays("")
+		s.NautNow = func(context.Context) (string, bool) { return c.moved, c.looked }
+		_, err := s.Approve(e.ctx, front, rv, open)
+		if code(err) != api.CodeWrongState || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%+v: %v", c, err)
+		}
+		e.want(rv, store.Review)
+	}
+	s.NautMoved, s.NautNow = nautSays("")
 	_, err := s.Approve(e.ctx, front, rv, approveBody(e.detail(s, rv)))
 	e.ok(err)
 
 	// An approval of a request whose checks passed goes through either way.
 	e, s, _, rv = overrideEnv(t, nil)
-	s.NautMoved = func() string { return api.NautChanged }
+	s.NautMoved, _ = nautSays(api.NautChanged)
+	s.NautNow = func(context.Context) (string, bool) {
+		t.Error("an approval of passed checks looked at naut")
+		return "", false
+	}
 	_, err = s.Approve(e.ctx, front, rv, approveBody(e.detail(s, rv)))
 	e.ok(err)
+}
+
+// nautSays is a naut watch that answers moved, to the card and to an approval.
+func nautSays(moved string) (func() string, func(context.Context) (string, bool)) {
+	return func() string { return moved }, func(context.Context) (string, bool) { return moved, true }
 }

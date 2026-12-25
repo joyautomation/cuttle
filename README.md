@@ -260,9 +260,11 @@ one, or one built with `-tags` or without its commit in it (`-buildvcs=false`), 
 can't be approved.
 `cuttle serve` looks up `--naut` once, when it starts, and its checks and its units both use the file it found. After you
 point it at another `naut`, a link too, restart Cuttle; that restarts the units as well. Until then they all go on with the
-old one. If that file is deleted or replaced, or can't be executed, a unit still starts, from what `--naut` leads to by
-then, which the checks haven't looked at. The front page, each card and the log of `cuttle serve` say when either has
-happened, and failed checks can't be approved until the restart.
+old one. If that file is gone or can't be executed, and `--naut` leads to another that can be, a unit still starts, from
+that one, which the checks haven't looked at. A file replaced in place is started from its old path, and Cuttle only says
+so; one rewritten in place with the same size and time isn't noticed. The front page, each card and the log of
+`cuttle serve` say when `--naut` leads elsewhere or the checked file is no longer as it was, and failed checks can't be
+approved until the restart.
 
 `cuttle serve --remote <url>` pushes every approved change to a git server of yours before it goes onto the plant. A revert
 can go the other way round, with **Apply now, push later** on its card. Read

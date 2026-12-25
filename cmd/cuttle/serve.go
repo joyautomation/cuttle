@@ -230,7 +230,7 @@ func runServe(args []string) int {
 		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
 		Pool: pool, Sup: sup, Nauts: nauts,
 		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name, Changes: deps.Repo.Changes},
-		UnitTree: deps.Repo.UnitTree, NautMoved: watch.moved,
+		UnitTree: deps.Repo.UnitTree, Naut: watch,
 		Twins: &twin.Manager{Runner: deps.Runner, Naut: sb.Naut, StateDir: *state, Pool: pool,
 			Host: host, FrontOrigin: frontOrigin},
 	}
