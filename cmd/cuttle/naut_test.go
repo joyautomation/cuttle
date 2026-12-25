@@ -252,3 +252,106 @@ func TestAnApprovalsLookBeginsAfterIt(t *testing.T) {
 		t.Errorf("moved %q", got)
 	}
 }
+
+// A unit is started from another file than the checked one while a look hangs:
+// the status says so at once, and an approval gets no answer without a look.
+func TestAFallbackStartShowsWhileTheLookHangs(t *testing.T) {
+	_, one, two, link := nautDir(t)
+	w, _ := watched(link, one)
+	w.wait = 100 * time.Millisecond
+	var n atomic.Int32
+	gate := make(chan struct{})
+	defer close(gate)
+	w.find = func(name string) (string, error) {
+		if n.Add(1) == 1 { // the look's
+			<-gate
+		}
+		return realPath(name)
+	}
+	if got := w.Moved(); got != "" { // starts the look that hangs
+		t.Fatalf("moved %q", got)
+	}
+	for n.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	relink(t, two, link)
+	if p := w.pick(one); p != two { // the checked file couldn't be executed
+		t.Fatalf("picked %s", p)
+	}
+	if got := w.Moved(); got != api.NautChanged {
+		t.Errorf("a unit runs %s, the status says %q", two, got)
+	}
+	if m, ok := w.Now(context.Background()); ok {
+		t.Errorf("an approval got %q from no look", m)
+	}
+}
+
+// The checked file is replaced in place and a unit is started from it while the
+// look hangs: the start itself sees that it is not the file that was checked.
+func TestAReplacedFileStartShowsWhileTheLookHangs(t *testing.T) {
+	dir, one, _, link := nautDir(t)
+	w, _ := watched(link, one)
+	gate := make(chan struct{})
+	defer close(gate)
+	w.find = func(name string) (string, error) { <-gate; return realPath(name) }
+	w.Moved()
+	os.WriteFile(dir+"/next", []byte("#!/bin/sh\n#\n"), 0o755)
+	os.Rename(dir+"/next", one)
+	if got := w.Moved(); got != "" {
+		t.Logf("before a start: %q", got)
+	}
+	if p := w.pick(""); p != one {
+		t.Fatalf("picked %s", p)
+	}
+	if got := w.Moved(); got != api.NautChanged {
+		t.Errorf("a unit runs the replaced file, the status says %q", got)
+	}
+}
+
+// The look in flight ends and the approval's own look hangs: the approval gets
+// no answer, after about the wait, and never one from the earlier look.
+func TestAnApprovalsOwnLookThatHangs(t *testing.T) {
+	_, one, two, link := nautDir(t)
+	w, _ := watched(link, one)
+	w.wait = 300 * time.Millisecond
+	var n atomic.Int32
+	first, gate := make(chan struct{}), make(chan struct{})
+	defer close(gate)
+	w.find = func(name string) (string, error) {
+		switch n.Add(1) {
+		case 1:
+			<-first
+		case 2:
+			<-gate
+		}
+		return realPath(name)
+	}
+	w.Moved()
+	for n.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	relink(t, two, link)
+	time.AfterFunc(50*time.Millisecond, func() { close(first) })
+	d := within(t, "the approval", 3*time.Second, func() {
+		if m, ok := w.Now(context.Background()); ok {
+			t.Errorf("answered %q, ok, from a look that began before the call", m)
+		}
+	})
+	if d > time.Second {
+		t.Errorf("waited %s", d)
+	}
+}
+
+// within fails the test if f has not returned after max, and says how long it took.
+func within(t *testing.T, what string, max time.Duration, f func()) time.Duration {
+	t.Helper()
+	at := time.Now()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(max):
+		t.Fatalf("%s: still waiting after %s", what, max)
+	}
+	return time.Since(at)
+}
