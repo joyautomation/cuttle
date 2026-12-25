@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { screenNotices } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -325,6 +325,35 @@ describe('savedText', () => {
 		const [l] = savedText({ unit: 'lift', at, lines }, { values: [{ kind: 'lost-type', name: 'LevelSP', was }] }).lines;
 		expect(l.text.length).toBeLessThan(260);
 		expect(l.whole).toBe(`now ${was}`);
+	});
+});
+
+describe('revertedText', () => {
+	const at = '2026-12-20T14:02:00Z';
+	const values = [{ kind: 'lost-type', what: 'tag', name: 'LevelSP', was: '71.5', now: '62' }, { kind: 'lost-gone', what: 'tag', name: 'OldName', was: '8.5' }];
+	it('gives each value as it is and as it was', () => {
+		const t = revertedText('lift', { at, values, more: 2 });
+		expect(t.head).toBe("The change that this reverts lost 4 saved values of lift, and the revert doesn't bring them back.");
+		expect(t.at).toMatch(/^The old values are from .+, before that change started\.$/);
+		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP: 62 now, was 71.5.', 'OldName: nothing saved now, was 8.5.', 'And 2 more.']);
+		expect(t.end).toBe('Write them down before you approve if they still matter, and enter them again after the revert.');
+		expect(revertedText('lift', { values: values.slice(0, 1) }).end).toBe('Write it down before you approve if it still matters, and enter it again after the revert.');
+	});
+	it('gives only the names where the unit does not show its values', () => {
+		const bare = values.map(({ kind, what, name }) => ({ kind, what, name }));
+		const t = revertedText('lift', { at, values: bare, why: 'sign-in' });
+		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP.', 'OldName.', "The values aren't shown here, because lift asks for a sign-in of its own."]);
+		expect(t.end).toBeUndefined();
+		expect(revertedText('lift', { at, values: bare, why: 'no-word' }).lines.at(-1)!.text).toBe("The values aren't shown while lift doesn't answer.");
+	});
+	it('says so when it has no list', () => {
+		for (const why of ['trouble', 'unread', 'gone']) expect(revertedText('lift', { values: [], why }).head).toContain('saved values of lift');
+		expect(revertedText('', { values: [], why: 'trouble' }).head).toBe("Cuttle couldn't look up which saved values the change that this reverts lost.");
+		expect(revertedText('lift', { values: [], some: true }).head).toBe("The change that this reverts may have lost saved values of lift. Cuttle can't say which.");
+	});
+	it('folds a long value', () => {
+		const was = '1'.repeat(300);
+		expect(revertedText('lift', { values: [{ kind: 'lost-gone', what: 'tag', name: 'A', was }] }).lines[0].whole).toBe(`was ${was}\nnothing saved now`);
 	});
 });
 

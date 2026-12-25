@@ -50,6 +50,7 @@ const (
 // LostValue is one saved value that a version didn't take over.
 type LostValue struct {
 	Kind string          `json:"kind"`
+	What string          `json:"what,omitempty"` // "tag", "variable" or "member": two of them can have one name
 	Name string          `json:"name"`
 	Was  json.RawMessage `json:"was"`
 	// Started is what the version started with instead, as naut said it at the load; absent
@@ -60,6 +61,7 @@ type LostValue struct {
 // lostFile is <n>.lost beside the copies; n is that of the copy.
 type lostFile struct {
 	Commit string         `json:"commit"`
+	From   string         `json:"from,omitempty"` // the commit whose controller had saved the values
 	Lost   *contract.Lost `json:"lost,omitempty"` // nil: all was taken over
 	Values []LostValue    `json:"values,omitempty"`
 	// Open: the unit showed its live values without a sign-in of its own.
@@ -201,7 +203,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		return notCompared, nil // not kept: a later start looks again
 	}
 	said := readLoad(h.logPath(unit))
-	f := lostFile{Commit: c.to, Open: state == stateOpen}
+	f := lostFile{Commit: c.to, From: c.from, Open: state == stateOpen}
 	if none {
 		f.Lost, f.Values = allGone(before, noStore)
 	} else if unparsed {
@@ -576,7 +578,7 @@ func lost(before savedState, after *savedState, said loadSaid, lastErr string, k
 			some = some || l.saved != "null"
 			continue
 		}
-		v := LostValue{Kind: contract.LostType, Name: strings.SplitN(key, " ", 2)[1], Was: was}
+		v := lostValue(contract.LostType, key, was)
 		is, still := find(has, key)
 		if still && same(is, was) {
 			continue
@@ -596,7 +598,7 @@ func lost(before savedState, after *savedState, said loadSaid, lastErr string, k
 	if has != nil {
 		for key, was := range had {
 			if _, still := has[key]; !still && !seen[key] {
-				vs = append(vs, LostValue{Kind: contract.LostGone, Name: strings.SplitN(key, " ", 2)[1], Was: was})
+				vs = append(vs, lostValue(contract.LostGone, key, was))
 			}
 		}
 		for _, s := range before.Subst.Entries {
@@ -640,6 +642,11 @@ func lost(before savedState, after *savedState, said loadSaid, lastErr string, k
 		return nil, nil
 	}
 	return l, vs
+}
+
+func lostValue(kind, key string, was json.RawMessage) LostValue {
+	what, name, _ := strings.Cut(key, " ")
+	return LostValue{Kind: kind, What: what, Name: name, Was: was}
 }
 
 // flat is saved without the nulls. A null is no value to lose: a REAL that was no number.

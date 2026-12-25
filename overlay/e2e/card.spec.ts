@@ -443,6 +443,30 @@ test('saved values that the new version did not take over: each with its old val
 	}
 });
 
+test('a revert says which values the change had lost, old and present, above Approve', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	const note = page.getByLabel('Lost by the reverted change: lift-station');
+	await expect(note).toContainText("The change that this reverts lost 3 saved values of lift-station, and the revert doesn't bring them back.");
+	await expect(note).toContainText('LevelSP: 62 now, was 71.5.');
+	await expect(note).toContainText('OldName: nothing saved now, was 8.5.');
+	await expect(note).toContainText("It may have lost others. Cuttle can't say which.");
+	await expect(note.locator('pre')).toBeHidden();
+	await note.getByText('The whole value').click();
+	await expect(note.locator('pre')).toBeVisible();
+	await expect(page.getByLabel('Saved values of lift-station')).toContainText('fit this change');
+	const approve = page.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	for (const width of [390, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+		expect((await note.boundingBox())!.y).toBeLessThan((await approve.boundingBox())!.y);
+	}
+	await page.route('**/requests/r-revlost/lost', (r) => r.abort());
+	await page.reload();
+	await expect(page.getByLabel('Lost by the reverted change', { exact: true })).toContainText("Cuttle couldn't look up which saved values the change that this reverts lost.");
+	await expect(approve).toBeEnabled();
+});
+
 test('what approving would lose stands above Approve, and never holds it up', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-losing');
 	const lift = page.getByLabel('Saved values of lift-station');

@@ -45,6 +45,9 @@ type SavedChecker interface {
 	// Hidden is why unit's values aren't shown to who reads the card, "" when they are, as in
 	// api.LostUnit.
 	Hidden(ctx context.Context, unit string) string
+	// LostAt is what unit lost at the first start for whose list brought is true, and hasn't got
+	// back. found is false when no list of such a start is kept.
+	LostAt(ctx context.Context, unit string, brought func(contract.LostList) (bool, error)) (l api.RevertedUnit, found bool, err error)
 }
 
 // savedSettles is how long after a unit's start the copy of its saved file can still be the one

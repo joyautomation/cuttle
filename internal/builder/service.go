@@ -1122,6 +1122,7 @@ func (s *Service) Lost(ctx context.Context, c api.Caller, id string) (api.LostRe
 	out := api.LostResponse{Units: map[string]api.LostUnit{}}
 	if r.State == store.Review {
 		out.Units = s.Builder.savedValues(ctx, r)
+		out.Reverted = s.Builder.revertedLost(ctx, r)
 		return out, nil
 	}
 	if r.Apply == nil || s.LostValues == nil {

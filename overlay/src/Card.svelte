@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED } from './card';
+	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -82,13 +82,14 @@
 		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
 	}
 	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
-	let old = $state<LostResponse['units']>({}), oldOf = '';
-	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost) || !!d?.saved?.some((c) => c.lines?.length));
+	let old = $state<LostResponse['units']>({}), reverted = $state<NonNullable<LostResponse['reverted']>>({}), oldOf = '';
+	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost) || !!d?.saved?.some((c) => c.lines?.length) || d?.state === 'review' && !!d.revert_of);
 	$effect(() => {
 		void tick;
 		const mine = id;
-		if (oldOf !== mine) { oldOf = mine; old = {}; } // the same request keeps them until the answer
-		if (anyLost) client.lost(mine).then((r) => { if (mine === id) old = r.units; }, () => { if (mine === id) old = {}; }); // the names say enough
+		if (oldOf !== mine) { oldOf = mine; old = {}; reverted = {}; } // the same request keeps them until the answer
+		if (anyLost) client.lost(mine).then((r) => { if (mine === id) { old = r.units; reverted = r.reverted ?? {}; } },
+			() => { if (mine === id) { old = {}; reverted = d?.revert_of ? { '': { values: [], why: 'trouble' } } : {}; } }); // the names say enough, but a revert's list has none elsewhere
 	});
 	$effect(() => { void id; void tick; void draft.lost; load(); loadEvents(); });
 
@@ -441,6 +442,14 @@
 					{#if s.lines.length}<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
 					{#if s.end}<p>{s.end}</p>{/if}
 					{#if s.left}<details><summary><Icon name="chevron-right" size={18} />What isn't checked</summary><p>{SAVED_LEFT_OUT}</p></details>{/if}
+				</div>
+			{/each}
+			{#each d.revert_of ? Object.keys(reverted).sort() : [] as u}
+				{@const s = revertedText(u, reverted[u])}
+				<div class="flag amber saved" role="note" aria-label="Lost by the reverted change{u ? `: ${clean(u)}` : ''}">
+					<p><b>{s.head}</b>{#if s.at}{' '}{s.at}{/if}</p>
+					{#if s.lines.length}<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
+					{#if s.end}<p>{s.end}</p>{/if}
 				</div>
 			{/each}
 			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}

@@ -51,6 +51,10 @@ type Workspace interface {
 	// Stage builds the commit Merge would put on main and keeps it, with
 	// main untouched. It makes every check Merge makes.
 	Stage(ctx context.Context, m MergeSpec) (string, error)
+	// Holds: commit is old, or comes after it. What can't be read is a no.
+	Holds(ctx context.Context, commit, old string) bool
+	// HasCommit: the repo has the commit oid.
+	HasCommit(ctx context.Context, oid string) bool
 	// DropStage forgets the commit Stage kept for id (none is fine).
 	DropStage(ctx context.Context, id string) error
 	// Land moves main to staged, a commit Stage built for m, and to

@@ -303,7 +303,8 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   initial value. A value whose tag the change renames or removes is dropped too. After the apply the card lists what was
   not taken over, with the old values, for as long as Cuttle keeps them (the last 20 starts of a unit). Reverting the
   change doesn't bring a value back: enter it again. (Only if the change takes out the unit's `retain:` section does a
-  revert bring them back, until another version that saves values runs. The card says so.)
+  revert bring them back, until another version that saves values runs. The card says so.) The card of the revert lists
+  the values that the change lost and that differ now, old and present, for as long as Cuttle has that list.
   The card also says it before you approve: Cuttle loads the change once in a sandbox, with a copy of what the unit has
   saved, and lists what would be lost, or says that it couldn't check. That is a few seconds after the checks have passed,
   and again when the unit was started anew. It can't check while the unit doesn't run what `main` has, or runs another

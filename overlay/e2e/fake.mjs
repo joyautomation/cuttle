@@ -138,6 +138,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	// In review: what approving it would do to the units' saved values.
 	const at = '2026-12-24T14:02:00Z';
 	add('r-losing', review, { saved: [{ unit: 'lift-station', at, lines: lost.lines.slice(0, 2) }, { unit: 'overview', at }, { unit: 'pump-house', at, why: 'moved' }, { unit: 'spare', at, why: 'down' }, { unit: 'tank-farm', at, why: 'along' }] });
+	// A revert in review, and what the change it reverts had lost.
+	add('r-revlost', review, { title: 'Revert: Seal-in rung', revert_of: 'r-lost', saved: [{ unit: 'lift-station', at }] });
+	state.revertedAnswer = { units: {}, reverted: { 'lift-station': { at, some: true, values: [{ kind: 'lost-gone', what: 'tag', name: 'OldName', was: '8.5' }, { kind: 'lost-type', what: 'tag', name: 'LevelSP', was: '71.5', now: '62' },
+		{ kind: 'lost-type', what: 'tag', name: 'Recipe', was: JSON.stringify(Array.from({ length: 120 }, (_, i) => i / 4)), now: '[0,0]' }] } } };
 	add('r-unchecked', review, { saved: [{ unit: '', why: 'checking' }] });
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));
@@ -264,7 +268,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
-			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(state.lostAnswer)); return; }
+			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : state.lostAnswer)); return; }
 			if (m[2] === 'revert') { state.decisions.push({ id: m[1], action: 'revert', origin }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
 			if (m[1] === 'r-stale' && m[2] === 'approve') {
 				for await (const c of req) void c;

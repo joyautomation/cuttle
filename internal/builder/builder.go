@@ -112,6 +112,7 @@ type Builder struct {
 	savedBy   map[string]savedCheck // what Saved said, per request in review (savedcheck.go)
 	savedDue  time.Time             // when to look again at a request whose unit was started just now, or whose answer has a git error
 	savedOn   map[string][]string   // the units that a commit wants, for its cards (savedWants)
+	afterOf   map[[2]string]bool    // whether the first commit holds the second (after)
 	twinNow   map[string]*twinRun   // the start that twinOf's links are of
 	gating    string                // the request whose gate runs now, "" for none
 	stopped   map[string]string     // requests whose gate run was stopped, until it starts again: the revert it was for

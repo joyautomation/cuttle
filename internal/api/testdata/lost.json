@@ -4,4 +4,10 @@
     {"kind": "lost-type", "name": "LevelSP", "was": "71.5", "started": "62"}
   ]},
   "overview": {"values": [], "why": "sign-in"}
+}, "reverted": {
+  "lift-station": {"at": "2026-12-20T14:02:00Z", "values": [
+    {"kind": "lost-gone", "what": "tag", "name": "OldName", "was": "8.5"},
+    {"kind": "lost-type", "what": "tag", "name": "LevelSP", "was": "71.5", "now": "62"}
+  ], "more": 1, "some": true},
+  "overview": {"values": [], "why": "gone"}
 }}

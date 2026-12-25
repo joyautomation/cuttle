@@ -387,6 +387,28 @@ func TestTheCardOfAChangeMadeBeforeAFailedOne(t *testing.T) {
 	if u := d.Apply.Units[0]; u.Lost == nil || len(u.Lost.Lines) != 1 || u.Lost.Lines[0].Kind != contract.LostType {
 		t.Fatalf("nothing was lost, so this test shows nothing: %+v", u)
 	}
+
+	// The revert of x says what x lost, though that was at z's apply. An agent's view has none.
+	l.write(`{"name":"Setpoint","value":44}`)
+	st, b := l.c.do("POST", "/_cuttle/api/requests/"+x+"/revert", "application/json", nil)
+	var made api.CreateResponse
+	if st != http.StatusCreated || json.Unmarshal(b, &made) != nil {
+		t.Fatalf("revert: %d %s", st, b)
+	}
+	l.until(made.ID, store.Review)
+	var res api.LostResponse
+	waitFor(t, "the present value", 30*time.Second, func() bool {
+		st, b = l.c.do("GET", "/_cuttle/api/requests/"+made.ID+"/lost", "", nil)
+		res = api.LostResponse{}
+		return st == http.StatusOK && json.Unmarshal(b, &res) == nil && len(res.Reverted["lift"].Values) == 1 && res.Reverted["lift"].Values[0].Now == "44"
+	})
+	got := res.Reverted["lift"]
+	if v := got.Values[0]; v.Kind != contract.LostType || v.What != "tag" || v.Name != "Setpoint" || v.Was != "61.5" || got.Why != "" || got.At.IsZero() {
+		t.Fatalf("%+v", got)
+	}
+	if _, b := l.c.do("GET", "/_cuttle/api/requests/"+made.ID, "", nil); strings.Contains(string(b), "61.5") {
+		t.Error("the request itself has the value")
+	}
 }
 
 // The same, and what made the change fail is gone since. The other request only adds a note, so

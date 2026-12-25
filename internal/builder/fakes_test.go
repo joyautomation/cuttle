@@ -324,6 +324,14 @@ func (w *memWS) Merges(ctx context.Context, without string) ([]Merge, error) {
 }
 
 // holds: c is old, or comes after it.
+func (w *memWS) Holds(_ context.Context, c, old string) bool { return w.holds(c, old) }
+
+func (w *memWS) HasCommit(_ context.Context, c string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.commits[c] != nil
+}
+
 func (w *memWS) holds(c, old string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()

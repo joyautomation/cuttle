@@ -63,6 +63,16 @@ type Lost struct {
 	Lines []UndoneLine `json:"lines"`
 }
 
+// LostList names the list of what one start didn't take over of a unit's saved values.
+type LostList struct {
+	N  int       // as in Lost
+	At time.Time // as in Lost, zero when nothing was lost
+	To string    // the commit that started
+	// From is the commit that was started before it and had saved the values, "" when that isn't
+	// known. The unit can have gone on to another one since without a start.
+	From string
+}
+
 // Kinds of a line in Lost, in the order in which they are listed.
 const (
 	LostType        = "lost-type"         // the value doesn't fit the new type
