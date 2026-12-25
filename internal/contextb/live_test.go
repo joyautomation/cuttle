@@ -107,6 +107,7 @@ func TestACutTakesTheGoodValuesFirst(t *testing.T) {
 		t.Errorf("%d values shown, want %d", n, maxLive)
 	}
 	// As many marked as there is room for: none of those cut is one.
+	delete(st.Forces, "T102")
 	for _, n := range tags[:maxLive] {
 		st.Forces[n] = 1
 	}
