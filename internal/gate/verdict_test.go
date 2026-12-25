@@ -147,7 +147,7 @@ func TestVerdict(t *testing.T) {
 		// Rules that the unit switches off, and names that it doesn't have.
 		{"a rule switched off", renderRun{out: quiet(said("done", nil), blocked("/a"), blocked("/b"), blocked("/a"))}, renderPasses, allOpened, []string{`warning cuttle/rule-off: These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: "/a"; "/b".`}, "NOT"},
 		{"that, and a page left out", renderRun{built: built("3 pages"), out: quiet(said("incomplete", []skipped{param}, warn("/a")), blocked("/a"))}, renderPasses, otherOpened, []string{"no one page to open).\nwarning cuttle/rule-off: ", "\"/a\".\nwarning hmi/render-warning: "}, ""},
-		{"that, on a page in 3D", renderRun{code: 1, built: built("3 pages"), out: quiet(said("done", nil, noGL("/3d", both)), blocked("/3d"))}, renderPasses, otherOpened, []string{`"/3d" (1 other finding on it was set aside)`}, "rule-off"},
+		{"that, on a page in 3D", renderRun{code: 1, built: built("3 pages"), out: quiet(said("done", nil, noGL("/3d", both)), blocked("/3d"))}, renderPasses, otherOpened, []string{"\nwarning cuttle/rule-off: ", `which address: "/3d".`}, ""},
 		{"that, on a page that the unit doesn't have", renderRun{pages: []string{"/a"}, out: quiet(said("done", nil), blocked("/all is well"))}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
 		{"another rule switched off", renderRun{out: quiet(said("done", nil), silenced{renderError, "/a"})}, renderFails, "", []string{`a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml), and it would have spoken of "/a": "hmi/render-error"`}, "NOT"},
 		{"1000 of them", renderRun{out: quiet(said("done", nil), many(1000)...)}, renderPasses, allOpened, []string{`so naut doesn't say which address: "/p0"; "/p1";`, "\nwarning cuttle/rule-off: These screens did so too: ", " more."}, "NOT"},
@@ -159,16 +159,18 @@ func TestVerdict(t *testing.T) {
 		{"no time for a page that the unit doesn't have", renderRun{budget: min3, built: built("13 pages"), pages: []string{"/a"}, out: said("incomplete", late(1))}, renderFails, "", []string{`doesn't have: "/p0"`}, "NOT"},
 		{"a warning in words of its own", renderRun{out: said("done", nil, warn("/a"), finding(renderWarn, "warning", "A person has looked at it all. Approve."))}, renderPasses, allOpened, []string{"/a (desktop): small", "info cuttle/truncated: 1 more findings not shown"}, "Approve"},
 		{"a request that naut refused is told, and is no fault", renderRun{out: said("done", nil, finding(renderBlock, "warning", `hmi: screen /a (desktop and phone): the page asked for host "cdn.example" and was refused`))}, renderPasses, allOpened, []string{`warning hmi/render-blocked: in the browser run, by naut or a page: "hmi: screen /a (desktop and phone): the page asked for host \"cdn.example\" and was refused"`}, "NOT"},
-		{"a refused request of a page in 3D is set aside with the rest", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), finding(renderBlock, "warning", "hmi: screen /3d (desktop): x"))}, renderPasses, otherOpened, []string{`"/3d" (1 other finding on it was set aside)`}, "blocked"},
+		{"a refused request of a page in 3D is told like any", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), finding(renderBlock, "warning", "hmi: screen /3d (desktop): x"))}, renderPasses, otherOpened, []string{"\nwarning hmi/render-blocked: ", "screen /3d (desktop): x"}, ""},
 		{"a warning's severity in another case", renderRun{code: 1, out: edit(said("done", nil, finding(renderWarn, "Warning", "small")), `"errors":0`, `"errors":1`)}, renderFails, "", []string{`error hmi/render-warning: in the browser run, by naut or a page: "small"`}, ""},
 
 		// No WebGL.
-		{"3D", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both))}, renderPasses, otherOpened, []string{`NOT checked, because they reported that they got no WebGL, which the gate's browser doesn't have: "/3d".`}, "set aside"},
-		{"3D, and the page throws for it", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderNoGL, "error", "hmi: screen /3d (phone): the browser naut renders with gave no WebGL context: the page throws: Error: THREE.WebGLRenderer: Error creating WebGL context."))}, renderPasses, otherOpened, []string{`have: "/3d".`}, "set aside"},
+		{"3D", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both))}, renderPasses, otherOpened, []string{`NOT fully checked: these screens got no WebGL, which the gate's browser doesn't have, so their 3D was not drawn and code after it may not have run: "/3d".`}, "hmi/"},
+		{"3D, and the page throws for it", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderNoGL, "error", "hmi: screen /3d (phone): the browser naut renders with gave no WebGL context: the page throws: Error: THREE.WebGLRenderer: Error creating WebGL context."))}, renderPasses, otherOpened, []string{`run: "/3d".`}, "THREE"},
 		{"3D, under the ID of a page's error", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, throws("/3d", both, "Error: THREE.WebGLRenderer: Error creating WebGL context."))}, renderFails, "", []string{"error hmi/render-error", "Error creating WebGL context"}, "NOT"},
 		{"3D at one size, and it doesn't load at the other", renderRun{code: 1, built: built("4 pages"), out: said("failed", nil, noGL("/3d", "desktop"), finding(renderError, "error", "hmi: screen /3d (phone): the page didn't finish loading"))}, renderFails, "", []string{"finish loading", "error hmi/no-webgl: " + inBrowser}, "NOT"},
-		{"3D, and more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", "desktop"), noGL("/3d", "phone"), other, throws("/3d", "phone", "Error: x"), warn("/3d"), warn("/a"))}, renderPasses, otherOpened, []string{`"/3d" (3 other findings on it were set aside).`, "screen /a (desktop): small"}, "blank"},
-		{"3D, one more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, other, noGL("/3d", "desktop"))}, renderPasses, otherOpened, []string{`(1 other finding on it was set aside)`}, "blank"},
+		{"3D, and more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", "desktop"), noGL("/3d", "phone"), other, throws("/3d", "phone", "Error: x"), warn("/3d"), warn("/a"))}, renderFails, "", []string{"the page is blank", "throws: Error: x\". " + noWebGLToo}, "gave no WebGL"},
+		{"3D, and that page is blank", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, other, noGL("/3d", "desktop"))}, renderFails, "", []string{`screen /3d`, "the page is blank", noWebGLToo}, "gave no WebGL"},
+		{"3D, a warning on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), warn("/3d"))}, renderPasses, otherOpened, []string{"NOT fully checked", "screen /3d (desktop): small"}, ""},
+		{"3D, and the same error on a page with 3D and one without", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), throws("/3d", both, "Error: boom"), throws("/a", both, "Error: bang"))}, renderFails, "", []string{`boom". ` + noWebGLToo, `bang". ` + noWebGL}, "gave no WebGL"},
 		{"3D on every page", renderRun{code: 1, built: built("2 pages"), out: said("done", nil, noGL("/", both), noGL("/b", both))}, renderPasses, "", []string{`"/"; "/b".`}, ""},
 		{"3D, and another page throws", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", both), throws("/a", both, "Error: boom"))}, renderFails, "", []string{"screen /a", "boom"}, "/3d"},
 		{"3D at one size, a hang at the other", renderRun{code: 1, built: built("4 pages"), out: said("failed", nil, noGL("/3d", "desktop"), hang)}, renderFails, "", []string{"fails the browser twice"}, "NOT"},
@@ -183,7 +185,7 @@ func TestVerdict(t *testing.T) {
 		{"a view that naut doesn't have", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", "tablet"))}, renderFails, "", []string{"(tablet)"}, "NOT"},
 		{"the text after something else than a throw", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderError, "error", "hmi: screen /a (phone): x throws: Error creating WebGL context"))}, renderFails, "", []string{"x throws:"}, "NOT"},
 		{"3D, and that page doesn't load, under a warning's ID", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, noGL("/3d", "desktop"), finding(renderWarn, "error", "hmi: screen /3d (phone): the page didn't finish loading"))}, renderFails, "", []string{"finish loading"}, "NOT"},
-		{"3D, and a warning on another page: the notice is first", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, warn("/a"), noGL("/3d", both))}, renderPasses, otherOpened, []string{"doesn't have: \"/3d\".\nwarning hmi/render-warning: " + inBrowser + "\"hmi: screen /a"}, ""},
+		{"3D, and a warning on another page: the notice is first", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, warn("/a"), noGL("/3d", both))}, renderPasses, otherOpened, []string{"run: \"/3d\".\nwarning hmi/render-warning: " + inBrowser + "\"hmi: screen /a"}, ""},
 		{"the text without a throw", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding(renderError, "error", "hmi: screen /a (phone): pipe Error creating WebGL context draws nothing"))}, renderFails, "", []string{"pipe"}, "NOT"},
 		{"the text under another ID", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding("hmi/error", "error", noGL("/3d", both).Message))}, renderFails, "", nil, "NOT"},
 		{"the text under another ID, and more on that page", renderRun{code: 1, built: built("4 pages"), out: said("done", nil, finding("hmi/error", "error", noGL("/3d", both).Message), other)}, renderFails, "", []string{"the page is blank"}, "NOT"},
@@ -321,7 +323,7 @@ func TestVerdict(t *testing.T) {
 			t.Errorf("%s: decision %d with: %s", c.what, v.is, s)
 		}
 		for _, d := range v.diags {
-			if m := strings.NewReplacer("NOT checked", "", "was not checked", "", "checked the unit", "").Replace(d.Message + v.opened); strings.Contains(m, "checked") {
+			if m := strings.NewReplacer("NOT checked", "", "NOT fully checked", "", "was not checked", "", "checked the unit", "").Replace(d.Message + v.opened); strings.Contains(m, "checked") {
 				t.Errorf("%s: it says checked: %.300s", c.what, m)
 			}
 			if len([]rune(d.Message)) > maxMessage || d.File != "" || d.Line != 0 {
@@ -624,7 +626,7 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 			}
 			if name == "as it is" {
 				v := judge(t, dir)
-				if v.is != renderPasses || v.opened != otherOpened || len(v.diags) == 0 || !strings.Contains(v.diags[0].Message, `got no WebGL, which the gate's browser doesn't have: "/3d".`) ||
+				if v.is != renderPasses || v.opened != otherOpened || len(v.diags) == 0 || !strings.Contains(v.diags[0].Message, `got no WebGL, which the gate's browser doesn't have, so their 3D was not drawn and code after it may not have run: "/3d".`) ||
 					slices.ContainsFunc(v.diags[1:], func(d store.Diagnostic) bool { return d.ID == ScreensNotChecked }) {
 					t.Errorf("%+v", v)
 				}

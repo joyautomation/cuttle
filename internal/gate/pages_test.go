@@ -329,13 +329,13 @@ func TestRealNautSilencedWithChrome(t *testing.T) {
 	}
 }
 
-// A layout that throws for want of WebGL keeps every page from drawing, but naut's
-// router is there: the pages are NOT checked, and the unit doesn't fail.
+// A layout that throws for want of WebGL keeps every page from drawing: naut also
+// finds them blank, and that fails the unit.
 func TestRealNautLayoutNoWebGLWithChrome(t *testing.T) {
 	files := maps.Clone(realUnits()["page"])
 	files["hmi/src/routes/+layout.svelte"] = "<script>throw new Error('Error creating WebGL context.')</script>\n<slot />\n"
 	res, v := renderReal(t)(t, "u", files)
-	if *res.Render != "done" || v.is != renderPasses || v.opened != "" || !strings.Contains(text(v), `doesn't have: "/" (1 other finding`) {
+	if *res.Render != "done" || v.is != renderFails || !strings.Contains(text(v), "the page is blank") || !strings.Contains(text(v), noWebGLToo) {
 		t.Errorf("naut says %q, and the verdict is %+v", *res.Render, v)
 	}
 }

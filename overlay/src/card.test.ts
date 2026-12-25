@@ -131,6 +131,10 @@ describe('the step that opens screens', () => {
 		expect(step('hmi-build', false)).toEqual(['screens build: FAILED', false]);
 		expect(step('check', true)).toEqual(['check: passed', false]);
 	});
+	it('brings what the gate did not see to where the person approves', () => {
+		const message = 'NOT fully checked: these screens got no WebGL, so their 3D was not drawn: "/3d".';
+		expect(screenNotices({ n: 1, gate: [{ unit: 'lift', step: 'screens', ok: true, req_ids: [], diagnostics: [note(message), opened] }] } as unknown as Parameters<typeof screenNotices>[0])).toEqual([{ unit: 'lift', message }]);
+	});
 	it('gets no tick, for nobody knows whether a screen is right', () => {
 		const row = (ok: boolean, ...diagnostics: { severity: 'warning' | 'info'; id: string; message: string }[]) => {
 			const { blind, seen } = gateByReq([{ unit: 'lift', step: 'screens', ok, req_ids: [], diagnostics }])[0].results[0];
