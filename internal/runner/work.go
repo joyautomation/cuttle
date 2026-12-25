@@ -450,7 +450,13 @@ func (l *lease) runRound(n int, dir string) error {
 		r.logf("runner: lease %s round %d: the upload was refused for good: %v", l.id, n, err)
 		return nil
 	case refused != nil && (a == refused || errors.Is(err, errDeadline)):
-		return l.refusedOnTheWay(n, archive, refused)
+		l.release(n, l.refusedWhy(archive, refused))
+		return &ErrStopTaking{Why: l.refusedWhy(archive, refused)}
+	case refused != nil && errors.Is(err, errLost) && l.pastDeadline():
+		// Cuttle ended the lease before the runner's own timer did: there
+		// is nothing to give back, and the refusals are no less a reason
+		// to stop.
+		return &ErrStopTaking{Why: l.refusedWhy(archive, refused)}
 	default:
 		return err
 	}
@@ -476,8 +482,11 @@ func (l *lease) upload(ctx context.Context, n int, archive string) (err error, r
 			// Cut short, or answered as the round ended. A refusal that
 			// isn't Cuttle's says nothing new then, and what ended the
 			// round does. Cuttle's own answer stands.
-			if errors.As(err, &a) && a.foreign() {
-				return context.Cause(ctx)
+			if errors.As(err, &a) {
+				if a.foreign() {
+					return context.Cause(ctx)
+				}
+				refused = nil // Cuttle answered: the way is open
 			}
 			return err
 		case !errors.As(err, &a) || !a.foreign():
@@ -495,20 +504,26 @@ func (l *lease) upload(ctx context.Context, n int, archive string) (err error, r
 	return err, refused
 }
 
-// refusedOnTheWay ends a round whose upload something between here and
-// Cuttle keeps refusing. Its work is lost, and the next round's would be too,
-// after the agent was paid for it: the runner gives the round back and stops.
-func (l *lease) refusedOnTheWay(n int, archive string, a *APIError) error {
-	why := fmt.Sprintf("something between this machine and Cuttle refused the upload (%s), not Cuttle itself", a.Message)
-	if a.Status == http.StatusRequestEntityTooLarge {
-		size := int64(0)
-		if fi, err := os.Stat(archive); err == nil {
-			size = fi.Size()
-		}
-		why = fmt.Sprintf("a proxy between this machine and Cuttle refuses uploads of this size (%d bytes): raise its limit for request bodies", size)
+// refusedWhy is why a runner stops when something between here and Cuttle
+// keeps refusing a round's upload: its work is lost, and the next round's
+// would be too, after the agent was paid for it.
+func (l *lease) refusedWhy(archive string, a *APIError) string {
+	if a.Status != http.StatusRequestEntityTooLarge {
+		return fmt.Sprintf("something between this machine and Cuttle refused the upload (%s), not Cuttle itself", a.Message)
 	}
-	l.release(n, why)
-	return &ErrStopTaking{Why: why}
+	size := int64(0)
+	if fi, err := os.Stat(archive); err == nil {
+		size = fi.Size()
+	}
+	return fmt.Sprintf("a proxy between this machine and Cuttle refuses uploads of this size (%d bytes): raise its limit for request bodies", size)
+}
+
+// pastDeadline reports whether Cuttle ended the lease for the round's
+// deadline.
+func (l *lease) pastDeadline() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lostWhy == string(runnerapi.ReasonDeadline)
 }
 
 // fetchFailed handles a context fetch that failed for good.
