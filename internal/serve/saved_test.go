@@ -70,6 +70,10 @@ func (s *savedHost) saves(b string) {
 	s.h.mu.Lock()
 	root := s.h.roots["u"]
 	s.h.mu.Unlock()
+	if root == "" {
+		s.t.Error("nothing runs that could save")
+		return
+	}
 	if err := os.WriteFile(filepath.Join(root, retainFile), []byte(b), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -462,8 +466,9 @@ func TestTheListOfALostResultComesBack(t *testing.T) {
 
 // leftover is what people typed on the failed version while Cuttle was dead.
 func (s *savedHost) leftover(b string) {
-	s.saves(b)
-	os.WriteFile(s.h.retainPath("u"), []byte(b), 0o600)
+	if err := os.WriteFile(s.h.retainPath("u"), []byte(b), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
 }
 
 // A state folder that was copied without its files' times makes no old copy new, and neither
