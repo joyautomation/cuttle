@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/gitws"
@@ -106,7 +107,7 @@ func TestNewService(t *testing.T) {
 		t.Skipf("newDeps: %v", err)
 	}
 	defer d.Store.Close()
-	inst := &instance.Instance{Twins: &twin.Manager{}}
+	inst := &instance.Instance{Twins: &twin.Manager{}, Naut: fixedNaut{}}
 	tok := runnertoken.OpenRegistry(state)
 	times := builder.Times{TTL: 3 * time.Second}
 	// No agent runs in Cuttle: the gate and the context builder are
@@ -117,10 +118,24 @@ func TestNewService(t *testing.T) {
 		svc.Builder.Tokens != tok || svc.Builder.Times != times || svc.Builder.Timeout != 7*time.Minute {
 		t.Fatalf("%+v %v", svc, err)
 	}
+	if svc.NautMoved == nil || svc.NautMoved() != api.NautChanged {
+		t.Error("the offer isn't told when naut has moved")
+	}
+	if svc.NautNow == nil {
+		t.Error("an approval doesn't look at naut again")
+	} else if moved, ok := svc.NautNow(ctx); moved != api.NautRepointed || !ok {
+		t.Errorf("an approval's look says %q %v", moved, ok)
+	}
 	if g := svc.Builder.Gate.(*gate.Gate); g.Browser != browser || g.Runner != d.Runner {
 		t.Errorf("the gate's browser is %p and its runner %p, want %p and %p", g.Browser, g.Runner, browser, d.Runner)
 	}
 }
+
+// fixedNaut answers apart to the offer and to an approval, so that a swap shows.
+type fixedNaut struct{}
+
+func (fixedNaut) Moved() string                      { return api.NautChanged }
+func (fixedNaut) Now(context.Context) (string, bool) { return api.NautRepointed, true }
 
 // The agent's flags moved to cuttle runner: serve refuses them loudly.
 func TestMovedFlags(t *testing.T) {

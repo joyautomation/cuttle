@@ -371,6 +371,12 @@ export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ?
 export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'
 	+ (a.ok ? '' : ' It was not tried again after that. If the machine was still starting up then, that can be why it failed.');
 
+/** Said while naut isn't the one Cuttle started with. */
+export const NAUT_MOVED = {
+	repointed: 'The naut setting now leads to another naut. Units and checks go on with the old one until Cuttle is restarted, which restarts the units too.',
+	changed: "The naut that Cuttle's checks looked at is gone, changed or couldn't be started. A unit may run one that they didn't look at, or may not start. Make sure the naut setting leads to one that can be run, then restart Cuttle, which restarts the units too.",
+} as const;
+
 /** What Cuttle's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
 export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	const out: string[] = [];

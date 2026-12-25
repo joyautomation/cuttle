@@ -41,6 +41,8 @@ type Spec struct {
 	// so stopping works. port is the pool port leased for this run (0 if
 	// Port is false). cmd.Env must be set (see Env).
 	Cmd func(ctx context.Context, port int) *exec.Cmd
+	// ExecFailed, when there is one, is told the file that couldn't be executed at a start.
+	ExecFailed func(path string)
 	// Port leases a pool port for each run and releases it when the run ends.
 	Port bool
 	// MinBackoff and MaxBackoff bound the restart delay (doubling).
@@ -200,11 +202,11 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, lf)
 		// The child holds the lock; our copy would outlive it.
 		defer lf.Close()
-		if err := cmd.Start(); err != nil {
+		if err := start(cmd, spec); err != nil {
 			return err.Error()
 		}
 		lf.Close()
-	} else if err := cmd.Start(); err != nil {
+	} else if err := start(cmd, spec); err != nil {
 		return err.Error()
 	}
 	pgid := cmd.Process.Pid
@@ -272,4 +274,12 @@ func (s *Supervisor) Statuses() []Status {
 	s.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+func start(cmd *exec.Cmd, spec Spec) error {
+	err := cmd.Start()
+	if err != nil && spec.ExecFailed != nil {
+		spec.ExecFailed(cmd.Path)
+	}
+	return err
 }

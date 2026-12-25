@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -223,12 +224,13 @@ func runServe(args []string) int {
 	keepPort(pool, runnerAddr, "--runner-addr")
 	sup := serve.NewSupervisor(pool)
 	frontOrigin := origin
-	nauts := &serve.NautHost{Naut: *naut, StateDir: *state, Export: deps.Export, Sup: sup, Ctx: ctx}
+	watch := newNautWatch(*naut, sb.Naut, log.Printf)
+	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Sup: sup, Ctx: ctx}
 	inst := &instance.Instance{
 		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
 		Pool: pool, Sup: sup, Nauts: nauts,
 		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name, Changes: deps.Repo.Changes},
-		UnitTree: deps.Repo.UnitTree,
+		UnitTree: deps.Repo.UnitTree, Naut: watch,
 		Twins: &twin.Manager{Runner: deps.Runner, Naut: sb.Naut, StateDir: *state, Pool: pool,
 			Host: host, FrontOrigin: frontOrigin},
 	}

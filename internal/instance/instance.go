@@ -27,6 +27,13 @@ import (
 	"github.com/joyautomation/cuttle/internal/twin"
 )
 
+// NautWatch says how naut differs from the one that Cuttle started with: Moved from the last
+// look, waiting for nothing; Now from one made for the call, and false when none came in time.
+type NautWatch interface {
+	Moved() string
+	Now(context.Context) (string, bool)
+}
+
 // Instance is the runtime of one cuttle instance.
 type Instance struct {
 	Name        string
@@ -38,6 +45,8 @@ type Instance struct {
 	Nauts       *serve.NautHost
 	Rec         *reconcile.Reconciler
 	Twins       *twin.Manager
+	// Naut, when there is one, watches naut for api.InstanceStatus.NautMoved.
+	Naut NautWatch
 	// UnitTree gives the tree id of units/<unit> at a commit (gitws's
 	// Repo.UnitTree), for /instance's tree. Nil: no trees.
 	UnitTree func(ctx context.Context, commit, unit string) (string, error)
@@ -201,6 +210,9 @@ func (i *Instance) Status(ctx context.Context) api.InstanceStatus {
 	}
 	i.mu.Unlock()
 	out := api.InstanceStatus{Instance: i.Name, Units: []api.UnitStatus{}}
+	if i.Naut != nil {
+		out.NautMoved = i.Naut.Moved()
+	}
 	names := make([]string, 0, len(running))
 	for u := range running {
 		names = append(names, u)

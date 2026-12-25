@@ -258,8 +258,13 @@ ran before the change that it takes out, and a check can be newer than that. A f
 finish, can't be approved. The offer needs the `naut` of step 2, built from that commit in a clean clone: with a newer
 one, or one built with `-tags` or without its commit in it (`-buildvcs=false`), all checks work as before, but failed ones
 can't be approved.
-`cuttle serve` looks up `--naut` for its checks once, when it starts: after you point it at another `naut`, a link too,
-restart Cuttle.
+`cuttle serve` looks up `--naut` once, when it starts, and its checks and its units both use the file it found. After you
+point it at another `naut`, a link too, restart Cuttle; that restarts the units as well. Until then they all go on with the
+old one. If that file is gone or can't be executed, and `--naut` leads to another that can be, a unit still starts, from
+that one, which the checks haven't looked at. A file replaced in place is started from its old path, and Cuttle only says
+so; one rewritten in place with the same size and time isn't noticed. The front page, each card and the log of
+`cuttle serve` say when `--naut` leads elsewhere or the checked file is no longer as it was, and failed checks can't be
+approved until the restart.
 
 `cuttle serve --remote <url>` pushes every approved change to a git server of yours before it goes onto the plant. A revert
 can go the other way round, with **Apply now, push later** on its card. Read
