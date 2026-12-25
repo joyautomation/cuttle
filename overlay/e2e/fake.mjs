@@ -199,6 +199,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id: 'r-diagram', state: 'review', round })}\n\n`);
 	};
 	state.moveNaut = (kind) => { state.naut = kind; for (const r of streams) r.write(`event: instance\ndata: ${JSON.stringify({ instance: 'dev-1', runners: [], units: [], naut_moved: kind })}\n\n`); };
+	state.saved = (not_copied) => { for (const r of streams) r.write(`event: instance\ndata: ${JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: '', not_copied }] })}\n\n`); };
 	state.tell = (id) => { const d = details[id]; for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id, state: d.state, round: d.round })}\n\n`); };
 	const pageFor = (twin) => `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="margin:0"><div data-mimic-file="lift.mimic.json" style="width:min(600px,100%);height:400px">
 <div data-eq-id="pump-2" style="position:absolute;left:100px;top:100px;width:80px;height:80px;background:#69c">pump</div></div>

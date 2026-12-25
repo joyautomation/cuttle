@@ -207,7 +207,10 @@ export interface Ref { kind: 'reef-gap' | string; id: string }
 export interface UnitStatus {
 	/** tree: units/<unit>'s git tree id at commit; "" for a unit that isn't running */
 	unit: string; commit: string; tree: string; healthy: boolean; port: number; url: string; last_apply?: UnitApply;
+	/** there while the unit's saved values aren't copied; copy: when the copy that a later start loads was written */
+	not_copied?: NotCopied;
 }
+export interface NotCopied { why: 'too_big' | 'failed'; copy?: string }
 export interface RunnerBudget {
 	day: string; cap_usd: number; spent_usd: number; remaining_usd: number; resets_at: string; exhausted: boolean; error?: string;
 }

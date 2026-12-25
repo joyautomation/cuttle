@@ -1,0 +1,120 @@
+package serve
+
+// Saved values that are too large to copy, or whose copy can't be written: it is said while
+// the unit runs, and the copy made before stays.
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+)
+
+// sized is state padded to n bytes, as naut's indented save of many values is.
+func sized(state string, n int) string {
+	return state + strings.Repeat(" ", n-len(state))
+}
+
+func (s *savedHost) copied() string {
+	b, _ := os.ReadFile(s.h.retainPath("u"))
+	return string(b)
+}
+
+func TestTheCapOfTheSavedValues(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	said := logs(t)
+	just := sized(stateB, MaxSaved)
+	s.saves(just)
+	s.h.SaveRetain()
+	if s.copied() != just || s.h.NotCopied("u") != nil {
+		t.Fatalf("at the cap: %d bytes copied, %+v", len(s.copied()), s.h.NotCopied("u"))
+	}
+	fi, err := os.Stat(s.h.retainPath("u"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.saves(sized(stateA, MaxSaved+1))
+	for range 3 {
+		s.h.SaveRetain()
+	}
+	if s.copied() != just {
+		t.Fatal("over the cap, the copy made before changed")
+	}
+	n := s.h.NotCopied("u")
+	if n == nil || n.Why != contract.NotCopiedTooBig || n.Copy == nil || !n.Copy.Equal(fi.ModTime()) {
+		t.Fatalf("over the cap: %+v", n)
+	}
+	if got := strings.Count(said.String(), "are not copied"); got != 1 {
+		t.Errorf("said %d times: %s", got, said.String())
+	}
+
+	// An apply doesn't stop the unit: its next start would be on older values.
+	ua := s.apply("c3", "c1", nil)
+	if ua.OK || !ua.Untouched || ua.Commit != "c1" || !strings.Contains(ua.Error, "over 16 MiB") || !strings.Contains(ua.Error, "Restarting Cuttle applies the change") {
+		t.Fatalf("apply over the cap: %+v", ua)
+	}
+
+	s.saves(stateA)
+	s.h.SaveRetain()
+	if s.copied() != stateA || s.h.NotCopied("u") != nil {
+		t.Fatalf("small again: %d bytes copied, %+v", len(s.copied()), s.h.NotCopied("u"))
+	}
+	if got := strings.Count(said.String(), "are copied again"); got != 1 {
+		t.Errorf("said %d times: %s", got, said.String())
+	}
+}
+
+func TestACopyThatCantBeWrittenIsSaid(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.SaveRetain()
+	said := logs(t)
+	testHookWrite = func(path string) error {
+		if path == s.h.retainPath("u") {
+			return errors.New("no room (this test's)")
+		}
+		return nil
+	}
+	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
+	s.saves(stateB)
+	s.h.SaveRetain()
+	s.h.SaveRetain()
+	if n := s.h.NotCopied("u"); n == nil || n.Why != contract.NotCopiedFailed || n.Copy == nil || s.copied() != stateA {
+		t.Fatalf("%+v, copy %s", n, s.copied())
+	}
+	if got := strings.Count(said.String(), "are not copied"); got != 1 {
+		t.Errorf("said %d times: %s", got, said.String())
+	}
+	// The run ends, and so does what is said of its copies.
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.h.NotCopied("u"); n != nil {
+		t.Errorf("after the stop: %+v", n)
+	}
+}
+
+// Between the old cap of 4 MiB and the new one, a roll-back still starts on the copy, whole.
+func TestARollBackOfLargeSavedValues(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	large := sized(stateA, 5<<20)
+	s.saves(large)
+	s.failedSaves()
+	ua := s.apply("c2", "c1", nil)
+	if ua.OK || !ua.RolledBack || ua.NoCopy || ua.Undone == nil || !ua.Undone.Back {
+		t.Fatalf("%+v", ua)
+	}
+	for _, l := range ua.Undone.Lines {
+		if l.Kind == contract.UndoneUnknown {
+			t.Errorf("what the roll-back undid is not known: %+v", ua.Undone.Lines)
+		}
+	}
+	if s.has() != large {
+		t.Errorf("the old version started on %d bytes, not the %d that it saved", len(s.has()), len(large))
+	}
+}

@@ -28,7 +28,7 @@ const (
 	defaultSave = 17 * time.Second
 	saveEnd     = 3 * time.Second
 	maxDryLog   = 4 << 20
-	maxDrySave  = 16 << 20
+	maxDrySave  = serve.MaxSaved
 )
 
 // dryLog keeps what naut says, in memory alone: values are in it. Past maxDryLog it is no use.

@@ -169,7 +169,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		return f.Lost, nil // found at an earlier start
 	}
 	notCompared.N, notCompared.At = c.n, c.at
-	copied, err := readRegular(filepath.Join(h.beforeDir(unit), c.name))
+	copied, err := readSavedFile(filepath.Join(h.beforeDir(unit), c.name))
 	if err != nil {
 		return notCompared, nil
 	}
@@ -303,7 +303,7 @@ func (h *NautHost) logRead(unit string) {
 }
 
 func (h *NautHost) readLost(unit string, n int) (f lostFile, ok bool) {
-	b, err := readRegular(h.lostPath(unit, n))
+	b, err := readSavedFile(h.lostPath(unit, n))
 	return f, err == nil && json.Unmarshal(b, &f) == nil
 }
 
@@ -406,7 +406,7 @@ func (h *NautHost) firstSave(ctx context.Context, unit string) *savedState {
 	for root != "" && !h.Ending() {
 		if fi, err := os.Lstat(path); err == nil && (carried == nil || !os.SameFile(fi, carried) || !fi.ModTime().Equal(carried.ModTime())) {
 			var s savedState
-			if b, err := readRegular(path); err == nil && len(b) > 0 && parseSaved(b, &s) == nil {
+			if b, err := readSavedFile(path); err == nil && len(b) > 0 && parseSaved(b, &s) == nil {
 				return &s
 			}
 		}
