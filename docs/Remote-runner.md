@@ -225,8 +225,14 @@ sudo sh ~/guest-setup.sh lima https://<name>:8443 subscription own-ca
 It takes some minutes: it downloads `claude` (300 MB) and builds `naut`. At the end it prints how to put the token and the
 key in, and how to start the runner. From then on the runner starts with the virtual machine.
 
-- **It is only for a fresh machine that does nothing else,** and refuses any other before it changes anything.
+- **It is only for a fresh machine that does nothing else.** Before it changes anything it refuses one that isn't a virtual machine
+  on Apple's virtualization with Ubuntu 24.04, or that has a program for containers, another person's account, another folder in
+  `/home`, or files in your home there that it doesn't know. It looks nowhere else: not at hidden files in your home, nor at work
+  in `/srv` or `/var`. Once it has begun, a later run no longer looks at accounts and homes.
 - **It can run again:** after a run that stopped half-way, or to install a newer Cuttle. Unpack that one and print its own script.
+  If the runner is running then, **the update takes effect only after a restart of the runner, and the restart is needed**: until
+  then the old runner works with new programs that it hasn't checked. The script doesn't restart it, since that ends a request that is
+  worked on; it says so at its end, with the command.
 - **The machine updates itself,** and restarts at 04:00 when an update needs it. A request that is worked on then is
   cut off, and Cuttle gives it to a runner again.
 - **When the runner ends** it is started again after a minute, but not after exit code 3 or 4, which want a person.

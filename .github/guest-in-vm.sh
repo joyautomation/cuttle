@@ -149,11 +149,6 @@ setup() {
   sudo sh "$S" "${ok[@]}" >/tmp/out
   ! grep -E 'is new|getting|building' /tmp/out || die "it did work again"
   sums >/tmp/after; diff /tmp/before /tmp/after
-
-  step "again, with two programs changed (guards has one that is gone)"
-  echo x | sudo tee -a /opt/cuttle/bin/claude /opt/cuttle/bin/cuttle >/dev/null
-  sudo sh "$S" "${ok[@]}" | grep -E 'is new|getting'
-  sums | grep -v '^[0-9]* bin/' >/tmp/after; diff <(grep -v '^[0-9]* bin/' /tmp/before) /tmp/after
 }
 
 # The checks of the runner's own account, by the program that has them.
@@ -267,7 +262,19 @@ starts() {
   local pid; pid=$(prop MainPID)
   sudo sh "$S" "${ok[@]}" >/tmp/out
   grep -F "still runs as it was" /tmp/out || { cat /tmp/out; die "it doesn't say so"; }
+  ! grep -F "NEEDS A RESTART" /tmp/out || die "nothing is new, and it wants a restart"
   [ "$pid" != 0 ] && [ "$(prop MainPID)" = "$pid" ] || die "it was $pid and is $(prop MainPID)"
+
+  step "again, with two programs changed (guards has one that is gone): the runner needs a restart, and a person does it"
+  sums >/tmp/before
+  echo x | sudo tee -a /opt/cuttle/bin/claude /opt/cuttle/bin/cuttle >/dev/null
+  sudo sh "$S" "${ok[@]}" >/tmp/out
+  for f in claude cuttle; do grep -F "bin/$f is new" /tmp/out || { cat /tmp/out; die "$f isn't new"; }; done
+  sums | grep -v '^[0-9]* bin/' >/tmp/after; diff <(grep -v '^[0-9]* bin/' /tmp/before) /tmp/after
+  grep -F "NEEDS A RESTART" /tmp/out || { cat /tmp/out; die "it doesn't say that the restart is needed"; }
+  ! grep -F "still runs as it was" /tmp/out || die "it says both"
+  grep -F "sudo systemctl --user -M cuttle@ restart cuttle-runner" /tmp/out || die "it doesn't say how"
+  [ "$(prop MainPID)" = "$pid" ] || die "it was $pid and is $(prop MainPID)"
   user stop cuttle-runner
   sudo rm $unit.d/ci.conf
   user daemon-reload

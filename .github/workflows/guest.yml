@@ -10,10 +10,14 @@ on:
       - .github/fake-agent.sh
       - internal/guest/**
       - internal/guestsetup/**
-      - internal/sandbox/ubuntu*
+      - internal/sandbox/**
+      - internal/adapter/claude/**
+      - internal/front/**
       - internal/runner/**
+      - internal/runnerapi/**
       - cmd/cuttle/guest_setup.go
       - cmd/cuttle/runner.go
+      - cmd/cuttle/serve_runner.go
   schedule:
     - cron: "41 5 * * 2"
   workflow_dispatch:

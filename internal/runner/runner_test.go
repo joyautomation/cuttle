@@ -747,6 +747,21 @@ func TestTokenThatCuttleRefusesStopsTheRunner(t *testing.T) {
 	}
 }
 
+// "internal" is Cuttle's own trouble, such as a token file that it can't read
+// now: a good runner tries again until it is over.
+func TestInternalIsTriedAgain(t *testing.T) {
+	h := newHarness(t, writes(nil))
+	h.srv.take = func(i int, b runnerapi.TakeBody) (int, any) {
+		if i < 2 {
+			return apiErr(runnerapi.CodeInternal, nil)
+		}
+		return http.StatusNoContent, nil
+	}
+	if err := h.run(t, func() bool { return len(h.srv.takes) >= 4 }); err != nil {
+		t.Fatalf("the runner ended: %v", err)
+	}
+}
+
 func TestAgentThatCantStartStopsTheRunner(t *testing.T) {
 	a := &funcAdapter{run: func(ctx context.Context, job adapter.Job, ev chan<- adapter.Event) (adapter.Result, error) {
 		return adapter.Result{}, adapter.NotStarted(errors.New("claude: start: no such file"))

@@ -53,6 +53,7 @@ mark=/etc/cuttle/guest
 bin=/opt/cuttle/bin
 lib=/opt/cuttle/libexec
 work= # the directory for downloads, while there is one
+updated= # 1 once this run has made a program new
 
 say() { echo "cuttle guest setup: $*"; }
 stop() { say "$*" >&2; exit 1; }
@@ -177,6 +178,7 @@ program() {
   chown root:root "$1"
   chmod 0755 "$1"
   mv -fT "$1" "$bin/$2"
+  updated=1
   say "$bin/$2 is new"
 }
 
@@ -210,7 +212,7 @@ install_packages() {
     sleep 15
   done
   # The second try is for a run that was cut off in the middle of dpkg's work.
-  add_packages || { dpkg --configure -a && add_packages; }
+  add_packages || { dpkg --configure -a; add_packages; }
   put /etc/apt/apt.conf.d/52cuttle-guest <<'CONF'
 // Cuttle's guest: nobody signs in here to do updates.
 APT::Periodic::Update-Package-Lists "1";
@@ -344,7 +346,14 @@ UNIT
 finish() {
   say "done."
   if systemctl --user -M cuttle@ --quiet is-active cuttle-runner.service; then
-    echo "The runner still runs as it was. To start it anew, which ends a request that it works on:"
+    if [ -n "$updated" ]; then
+      # It checked claude and naut when it started, and starts them by their paths.
+      echo "The runner still runs, and it NEEDS A RESTART: the update takes effect only then, and until then the old"
+      echo "runner works with new programs that it hasn't checked. This ends a request that it works on:"
+    else
+      echo "The runner still runs as it was. To start it anew, which ends a request that it works on (needed if an"
+      echo "earlier run of this script said so, or was cut off):"
+    fi
     echo "  sudo systemctl --user -M cuttle@ restart cuttle-runner"
     return 0
   fi
