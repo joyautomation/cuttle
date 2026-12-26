@@ -160,9 +160,6 @@ jobs:
             ${{ matrix.part == 1 && format('{0}/list.txt', runner.temp) || '' }}
           if-no-files-found: error
           overwrite: true
-      # TEMPORARY: a part that fails on the first try, after its upload.
-      - if: matrix.part == 2 && github.run_attempt == 1
-        run: exit 1
   # The check that main asks for, as the go job is.
   chrome:
     needs: chrome-part
