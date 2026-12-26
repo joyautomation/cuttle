@@ -61,10 +61,15 @@ func good(t *testing.T, files map[string]string) *Host {
 		}
 	}
 	return &Host{
-		Root: root, UID: 1001, GID: 1001,
-		Groups:  func() ([]int, error) { return []int{1001}, nil },
-		VM:      func(context.Context) (string, error) { return "apple", nil },
-		Account: func(context.Context, int) error { return nil },
+		Root: root, UID: 1001, GID: 1002, // not the same: a check that takes one for the other fails
+		Groups: func() ([]int, error) { return []int{1002}, nil },
+		VM:     func(context.Context) (string, error) { return "apple", nil },
+		Account: func(_ context.Context, gid int) error {
+			if gid != 1002 {
+				return fmt.Errorf("asked about group %d", gid)
+			}
+			return nil
+		},
 		Dial:    func(string) error { return os.ErrNotExist },
 		StateFS: func(string) (FS, error) { return FS{Magic: magicExt, MountID: 22, Size: 64 << 30}, nil },
 		Now:     time.Now,
@@ -342,9 +347,9 @@ func TestNoWayToRoot(t *testing.T) {
 		says   string
 	}{
 		"root":                 {func(h *Host) { h.UID = 0 }, nil, "root"},
-		"another group":        {func(h *Host) { h.Groups = func() ([]int, error) { return []int{1001, 27}, nil } }, nil, "27"},
+		"another group":        {func(h *Host) { h.Groups = func() ([]int, error) { return []int{1002, 27}, nil } }, nil, "27"},
 		"only another group":   {func(h *Host) { h.Groups = func() ([]int, error) { return []int{100}, nil } }, nil, "gpasswd -d"},
-		"root's group":         {func(h *Host) { h.GID = 0; h.Groups = func() ([]int, error) { return []int{0}, nil } }, nil, "group"},
+		"root's group":         {func(h *Host) { h.GID = 0; h.Groups = func() ([]int, error) { return []int{0}, nil } }, nil, "group is root's"},
 		"groups unreadable":    {func(h *Host) { h.Groups = func() ([]int, error) { return nil, errors.New("no groups") } }, nil, "no groups"},
 		"new privileges":       {nil, map[string]string{"proc/self/status": status("NoNewPrivs", "0")}, "NoNewPrivileges=yes"},
 		"privileges unknown":   {nil, map[string]string{"proc/self/status": strings.Replace(cleanStatus, "NoNewPrivs", "Other", 1)}, "NoNewPrivileges=yes"},
@@ -504,7 +509,7 @@ func TestAccountIsAskedHourly(t *testing.T) {
 	h, n, now := good(t, nil), 0, time.Now()
 	var fails error
 	h.Now = func() time.Time { return now }
-	h.Account = func(_ context.Context, gid int) error { n += gid - 1000; return fails }
+	h.Account = func(_ context.Context, gid int) error { n += gid - 1001; return fails }
 	g, err := h.Declare(t.Context(), "vm")
 	if err != nil {
 		t.Fatal(err)
@@ -600,6 +605,25 @@ func TestReadsSudosAnswer(t *testing.T) {
 	} {
 		refused(t, what, probe(t, clean(t, says(c.text, c.code), no)), c.says)
 		refused(t, what+", to -l", probe(t, clean(t, no, says(c.text, c.code))), c.says)
+	}
+}
+
+// What sudo prints can hold a line that looks like one of the script's own.
+func TestSudoCannotAnswerForTheOthers(t *testing.T) {
+	no := says(needsPassword, 1)
+	inDocker := `[ "$1" = -un ] && echo cuttle || echo 1001 999`
+	for what, c := range map[string]struct{ root, list, id, says string }{
+		"there is no sudo":       {says("== sudo 1", 0), says("== sudo 1", 0), "", "without a password"},
+		"a rule, and no sudo":    {no, says("    (root) NOPASSWD: ALL\n== sudo 127", 0), "", "without a password"},
+		"no rule":                {no, says(needsPassword+"\n== rules 1", 0), "", "without a password"},
+		"other groups":           {no, says("1001\n== groups 0\n"+needsPassword, 1), inDocker, "999"},
+		"a mark that isn't ours": {no, says("1001\n== ABCDEFGHIJKLMNOPQRSTUVWXYZ groups 0\n"+needsPassword, 1), inDocker, "999"},
+	} {
+		p := clean(t, c.root, c.list)
+		if c.id != "" {
+			p.id = script(t, "id", c.id)
+		}
+		refused(t, what, probe(t, p), c.says)
 	}
 }
 
@@ -722,6 +746,33 @@ func TestKernel(t *testing.T) {
 		}
 	}
 	refused(t, "an empty kernel release", check(t, good(t, map[string]string{"proc/sys/kernel/osrelease": "\n"}), "vm"), "osrelease")
+}
+
+// What the runner itself asks goes by the user manager, about its own group. The
+// stand-in only notes what it is told to start.
+func TestThisHostAsksTheUserManager(t *testing.T) {
+	run := script(t, "systemd-run", `printf '%s\n' "$@" >"$0.args"; exit 1`)
+	t.Setenv("PATH", filepath.Dir(run)+":"+os.Getenv("PATH"))
+	var marks []string
+	for range 2 {
+		refused(t, "a user manager that fails", ThisHost().Account(t.Context(), 4242), "user manager")
+		b, err := os.ReadFile(run + ".args")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, after, ok := strings.Cut(string(b), accountScript)
+		if want := "--user\n--pipe\n--wait\n--collect\n--quiet\n--property=RuntimeMaxSec=15\n--expand-environment=no\n--\n/bin/sh\n-c\n"; before != want {
+			t.Errorf("before the script: %q, want %q", before, want)
+		}
+		mark, rest := strings.CutPrefix(after, "\nsh\nsudo\nid\ngetent\n4242\n")
+		if !ok || !rest || len(strings.TrimSpace(mark)) < 20 {
+			t.Errorf("after the script: %q", after)
+		}
+		marks = append(marks, mark)
+	}
+	if marks[0] == marks[1] {
+		t.Errorf("the same mark twice: %q", marks[0])
+	}
 }
 
 func TestThisHost(t *testing.T) {
