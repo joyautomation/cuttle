@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -39,7 +37,7 @@ const (
 
 type tagArgs struct {
 	Unit    string   `json:"unit" jsonschema:"the unit, as get_system names it"`
-	Tags    []string `json:"tags" jsonschema:"1 to 40 tag names or patterns, such as P101 or Tank*; * matches any run of characters, dots too. A pattern matches a whole tag, never a member of one"`
+	Tags    []string `json:"tags" jsonschema:"1 to 40 tag names or patterns, such as P101 or Tank*; * matches any run of characters, dots and slashes too. A pattern matches a whole tag, never a member of one"`
 	FromRow int      `json:"from_row,omitempty" jsonschema:"the value to start at; 1 if left out"`
 }
 
@@ -341,27 +339,11 @@ func flatten(st unitread.State, meta unitread.Meta, patterns []string) ([]rawRow
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(marks)) {
-		if m := marks[k]; !used[k] && matches(patterns, m.Name) {
+		if m := marks[k]; !used[k] && unitread.Matches(patterns, m.Name) {
 			rows = append(rows, rawRow{name: m.Name, value: m.Value, quality: m.Quality, forced: m.Forced})
 		}
 	}
 	return rows, nil
-}
-
-// matches reports whether a pattern matches n or the tag it is part of, by
-// the controller's own rule.
-func matches(patterns []string, n string) bool {
-	root := unitread.Root(n)
-	for _, p := range patterns {
-		p = strings.TrimSpace(p)
-		if ok, _ := path.Match(p, n); ok {
-			return true
-		}
-		if ok, _ := path.Match(p, root); ok {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) readAlarms(ctx context.Context, _ api.Caller, in alarmArgs) (alarmView, error) {

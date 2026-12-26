@@ -2,6 +2,7 @@ package unitread
 
 import (
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -98,9 +99,9 @@ func TestQueries(t *testing.T) {
 	u := fakeUnit(t)
 	ctx := t.Context()
 	for want, call := range map[string]func() error{
-		"/api/state?tags=P*,T1.Level": func() error { _, err := u.State(ctx, "lift", []string{"P*", "T1.Level"}); return err },
-		"/api/meta":                   func() error { _, err := u.Meta(ctx, "lift"); return err },
-		"/api/program":                func() error { _, err := u.Program(ctx, "lift", ""); return err },
+		"/api/state":   func() error { _, err := u.State(ctx, "lift", []string{"P*", "T1.Level"}); return err },
+		"/api/meta":    func() error { _, err := u.Meta(ctx, "lift"); return err },
+		"/api/program": func() error { _, err := u.Program(ctx, "lift", ""); return err },
 		// A task is a value, whatever it holds.
 		"/api/program?task=a&pou=b#c/../..": func() error { _, err := u.Program(ctx, "lift", "a&pou=b#c/../.."); return err },
 		"/api/alarms":                       func() error { _, err := u.Alarms(ctx, "lift"); return err },
@@ -129,7 +130,7 @@ func TestQueries(t *testing.T) {
 func TestRefusedBeforeTheUnit(t *testing.T) {
 	u := fakeUnit(t)
 	for name, p := range map[string][]string{
-		"none": nil, "blank": {"P*", "  "}, "empty": {""}, "a comma": {","}, "two in one": {"P*,*"}, "too many": slices.Repeat([]string{"P*"}, MaxPatterns+1),
+		"none": nil, "blank": {"P*", "  "}, "empty": {""}, "a comma": {","}, "two in one": {"P*,*"}, "a bad glob": {"P*", "x[a"}, "too many": slices.Repeat([]string{"P*"}, MaxPatterns+1),
 	} {
 		if _, err := u.State(t.Context(), "lift", p); code(err) != api.CodeValidation {
 			t.Errorf("patterns, %s: %v", name, err)
@@ -157,7 +158,7 @@ func TestRefusedBeforeTheUnit(t *testing.T) {
 func TestUnitErrors(t *testing.T) {
 	u := fakeUnit(t)
 	for status, want := range map[int]map[string]string{
-		400: {"state": api.CodeValidation},
+		400: {},
 		401: {"state": api.CodeForbidden, "meta": api.CodeForbidden, "program": api.CodeForbidden, "alarms": api.CodeForbidden, "journal": api.CodeForbidden},
 		403: {"state": api.CodeForbidden, "meta": api.CodeForbidden, "program": api.CodeForbidden, "alarms": api.CodeForbidden, "journal": api.CodeForbidden},
 		404: {"program": api.CodeNotFound, "alarms": api.CodeNotFound, "journal": api.CodeNotFound},
@@ -259,5 +260,49 @@ func TestABadAnswerIsNotQuoted(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not the JSON expected, at byte") || strings.Contains(err.Error(), "4242") || strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "'S'") {
 			t.Errorf("%s: %v", body, err)
 		}
+	}
+}
+
+// The tags are matched here: * spans a "/" as it does a dot, a quality goes
+// with the tag it is inside, and the forces stay whole.
+func TestStateMatchesPatternsItself(t *testing.T) {
+	u := fakeUnit(t)
+	u.does(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"tags":{"Area/Level":1,"Area/Flow":2,"Pump":{"Speed":3},"Other":4},
+			"quality":{"Area/Level":"bad","Pump.Speed":"stale","Other":"bad"},
+			"forces":{"Other":4},"stuck":[{"task":"slow"}]}`))
+	})
+	for _, c := range []struct {
+		patterns      []string
+		tags, quality []string
+	}{
+		{[]string{"*"}, []string{"Area/Flow", "Area/Level", "Other", "Pump"}, []string{"Area/Level", "Other", "Pump.Speed"}},
+		{[]string{"Area*"}, []string{"Area/Flow", "Area/Level"}, []string{"Area/Level"}},
+		{[]string{" Area/L* ", "Pump"}, []string{"Area/Level", "Pump"}, []string{"Area/Level", "Pump.Speed"}},
+		{[]string{"Area?Flow"}, []string{"Area/Flow"}, nil},
+		{[]string{"Level"}, nil, nil},
+	} {
+		s, err := u.State(t.Context(), "lift", c.patterns)
+		tags, quality := slices.Sorted(maps.Keys(s.Tags)), slices.Sorted(maps.Keys(s.Quality))
+		if err != nil || !slices.Equal(tags, c.tags) || !slices.Equal(quality, c.quality) || len(s.Forces) != 1 || len(s.Stuck) != 1 {
+			t.Errorf("%q: %v %v %+v, %v", c.patterns, tags, quality, s, err)
+		}
+	}
+}
+
+// A unit too big to read at once is asked to narrow it itself.
+func TestStateOfABigUnitIsNarrowedByTheUnit(t *testing.T) {
+	u := fakeUnit(t)
+	u.does(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("tags") == "" {
+			w.Write([]byte(`{"tags":{"A":"` + strings.Repeat("a", MaxBody) + `"}}`))
+			return
+		}
+		w.Write([]byte(`{"tags":{"P1":1}}`))
+	})
+	s, err := u.State(t.Context(), "lift", []string{"P*", "T1"})
+	last, n := u.asked()
+	if err != nil || len(s.Tags) != 1 || n != 2 || last.URL.Query().Get("tags") != "P*,T1" {
+		t.Errorf("%v after %d calls, the last %s: %v", s.Tags, n, last.URL, err)
 	}
 }
