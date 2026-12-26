@@ -502,12 +502,15 @@ type StartFailed struct {
 
 // RunnerStatus is one runner in GET /instance.
 type RunnerStatus struct {
-	Name    string    `json:"name"` // the token's
-	Auth    string    `json:"auth"` // the token's: api-key or subscription
-	Agent   string    `json:"agent"`
-	Model   string    `json:"model"`
-	Version string    `json:"version"`
-	SeenAt  time.Time `json:"seen_at"` // its last take or heartbeat
+	Name    string `json:"name"` // the token's
+	Auth    string `json:"auth"` // the token's: api-key or subscription
+	Agent   string `json:"agent"`
+	Model   string `json:"model"`
+	Version string `json:"version"`
+	// Kernel is its guest's, when it runs in one made for it. The runner says
+	// so itself; Cuttle can't check it.
+	Kernel string    `json:"kernel,omitempty"`
+	SeenAt time.Time `json:"seen_at"` // its last take or heartbeat
 	// Polling: it called take in the last 60 s.
 	Polling bool `json:"polling"`
 	// Blocked is Cuttle's reason for not leasing to it: a version

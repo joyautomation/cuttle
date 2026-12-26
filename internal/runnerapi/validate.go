@@ -171,6 +171,11 @@ func (r Runner) Validate() error {
 			return e
 		}
 	}
+	if r.Kernel != "" {
+		if e := version("runner.kernel", r.Kernel); e != nil {
+			return e
+		}
+	}
 	if !r.Auth.Valid() {
 		return invalid("runner.auth must be %q or %q", AuthAPIKey, AuthSubscription)
 	}

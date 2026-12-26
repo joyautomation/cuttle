@@ -226,6 +226,8 @@ export interface RunnerStatus {
 	blocked?: string; lease?: { request: string; round: number }; budget?: RunnerBudget;
 	/** its runner restarted in the last 10 minutes, or two programs hold its token */
 	two_programs?: boolean;
+	/** the kernel of the guest it runs in, when it was made for the runner */
+	kernel?: string;
 }
 export interface InstanceEvent { instance: string; units: UnitStatus[]; runners: RunnerStatus[]; stub?: boolean;
 	/** from a start with a remote that isn't known to have a revert which the plant runs, until a push carries it */

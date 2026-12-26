@@ -1,0 +1,147 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/guest"
+)
+
+// runRunner on a host made of files, which change may change: what it exits
+// with, what it says, and the bodies with which it asked for work.
+func runOnHost(t *testing.T, change func(*guest.Host), kernel, vm string, args ...string) (code int, said string, takes []string) {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(p, s string, mode os.FileMode) string {
+		p = filepath.Join(dir, p)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(s), mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write("root/proc/sys/kernel/osrelease", kernel, 0o644)
+	write("root/proc/self/mountinfo", "22 1 254:1 / / rw - ext4 /dev/vda1 rw\n", 0o644)
+	old := thisHost
+	t.Cleanup(func() { thisHost = old })
+	thisHost = func() *guest.Host {
+		h := guest.ThisHost()
+		h.Root = filepath.Join(dir, "root")
+		h.VM = func(context.Context) (string, error) { return vm, nil }
+		if change != nil {
+			change(h)
+		}
+		return h
+	}
+	var mu sync.Mutex
+	// The first take ends the runner, if it gets that far.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		takes = append(takes, string(b))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		io.WriteString(w, `{"error":{"code":"unauthenticated","message":"no"}}`)
+	}))
+	defer srv.Close()
+	token := write("token", "cuttle_rt_"+strings.Repeat("a", 43)+"\n", 0o600)
+	naut := write("naut", "#!/bin/sh\necho nautilus 0.0.0-test\n", 0o755)
+	agent := write("agent", "#!/bin/sh\n", 0o755)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	out := make(chan string)
+	go func() { b, _ := io.ReadAll(r); out <- string(b) }()
+	code = runRunner(append([]string{"--server", srv.URL, "--token-file", token, "--state", filepath.Join(dir, "state"), "--naut", naut, "--fake-agent", agent}, args...))
+	os.Stderr = stderr
+	w.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	return code, <-out, takes
+}
+
+func TestRunnerInAGuest(t *testing.T) {
+	const wsl = "6.6.87.2-microsoft-standard-WSL2"
+	for _, c := range []struct {
+		what, kernel, vm string
+		args             []string
+		code             int
+		takes            bool
+		says, not        string
+	}{
+		{"an ordinary Linux", "6.8.0-49-generic", "none", nil, 1, true, "taking from", "guest"},
+		{"a cloud VM", "6.17.0-1010-azure", "microsoft", nil, 1, true, "taking from", "guest"},
+		{"WSL", wsl, "microsoft", nil, 1, true, "WARNING: this is WSL", "--guest"},
+		{"a Mac's VM", "6.8.0-49-generic", "apple", nil, exitGuest, false, "--guest=lima", "taking from"},
+		{"declared, and not one", "6.8.0-49-generic", "none", []string{"--guest=lima"}, exitGuest, false, `"none"`, "taking from"},
+		{"declared, and a mount that isn't listed", "6.8.0-49-generic", "apple", []string{"--guest=lima"}, exitGuest, false, `"/" (ext4) is mounted here`, ""},
+		{"a kind that isn't finished", wsl, "microsoft", []string{"--guest=wsl"}, 2, false, "not finished", "taking from"},
+		{"no such kind", "6.8.0-49-generic", "none", []string{"--guest=docker"}, 2, false, "lima", "taking from"},
+		{"an empty kind", "6.8.0-49-generic", "none", []string{"--guest="}, 2, false, "lima", "taking from"},
+		{"--max-disk without a guest", "6.8.0-49-generic", "none", []string{"--max-disk=64"}, 2, false, "--guest", "taking from"},
+		{"--max-disk 0", "6.8.0-49-generic", "apple", []string{"--guest=lima", "--max-disk=0"}, 2, false, "--max-disk", "taking from"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t0 := time.Now()
+			code, said, takes := runOnHost(t, nil, c.kernel, c.vm, c.args...)
+			if code != c.code || (len(takes) > 0) != c.takes || !strings.Contains(said, c.says) || c.not != "" && strings.Contains(said, c.not) {
+				t.Errorf("exit %d after %d takes, want %d:\n%s", code, len(takes), c.code, said)
+			}
+			if d := time.Since(t0); d > 20*time.Second {
+				t.Errorf("it took %v", d)
+			}
+		})
+	}
+}
+
+// A guest that passes every check takes work and says which kernel it has.
+// No kind has its list of mounts yet, so this one is the test's.
+func TestRunnerInAGuestThatPasses(t *testing.T) {
+	kinds := guest.Kinds
+	t.Cleanup(func() { guest.Kinds = kinds })
+	guest.Kinds = []guest.Kind{{Name: "lima", VM: "apple", Types: []string{"ext4"}}}
+	const ext4 = 0xef53
+	for _, c := range []struct {
+		what  string
+		size  int64
+		args  []string
+		warns bool
+	}{
+		{"a small disk", 64 << 30, nil, false},
+		{"a disk above the default", 257 << 30, nil, true},
+		{"a disk above --max-disk", 64 << 30, []string{"--max-disk=63"}, true},
+		{"a disk of --max-disk", 64 << 30, []string{"--max-disk=64"}, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			code, said, takes := runOnHost(t, func(h *guest.Host) {
+				status := filepath.Join(h.Root, "proc/self/status")
+				if err := os.WriteFile(status, []byte("CapInh:\t0\nCapPrm:\t0\nCapEff:\t0\nCapAmb:\t0\nNoNewPrivs:\t1\n"), 0o644); err != nil {
+					t.Error(err)
+				}
+				h.UID, h.GID = 1001, 1001
+				h.Groups = func() ([]int, error) { return []int{1001}, nil }
+				h.Account = func(context.Context, int) error { return nil }
+				h.Dial = func(string) error { return os.ErrNotExist }
+				h.StateFS = func(string) (guest.FS, error) { return guest.FS{Magic: ext4, MountID: 22, Size: c.size}, nil }
+			}, "6.8.0-49-generic", "apple", append([]string{"--guest=lima"}, c.args...)...)
+			if code != 1 || len(takes) == 0 || !strings.Contains(takes[0], `"kernel":"6.8.0-49-generic"`) {
+				t.Errorf("exit %d, takes %q:\n%s", code, takes, said)
+			}
+			if strings.Contains(said, "WARNING: the guest's disk may grow") != c.warns {
+				t.Errorf("a warning about the disk, want %v:\n%s", c.warns, said)
+			}
+		})
+	}
+}

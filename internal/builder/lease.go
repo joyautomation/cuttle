@@ -1865,7 +1865,7 @@ func (b *Builder) Runners() []api.RunnerStatus {
 	out := []api.RunnerStatus{}
 	for id, s := range b.l.runners {
 		x := api.RunnerStatus{Name: s.name, Auth: string(s.auth), Agent: s.info.Agent, Model: s.info.Model,
-			Version: s.info.Version, SeenAt: s.seen.UTC(), Polling: now.Sub(s.polled) < b.Times.TTL,
+			Version: s.info.Version, Kernel: s.info.Kernel, SeenAt: s.seen.UTC(), Polling: now.Sub(s.polled) < b.Times.TTL,
 			Blocked: s.blocked, Lease: held[id],
 			TwoPrograms: !s.swapped.IsZero() && now.Sub(s.swapped) < twoProgramsShown}
 		if s.budget != nil {

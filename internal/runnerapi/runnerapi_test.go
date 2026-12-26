@@ -273,6 +273,7 @@ func TestTakeValidate(t *testing.T) {
 		"naut_version":   func(b *TakeBody) { b.Runner.NautVersion = "nautilus 0.23" },
 		"agent_version":  func(b *TakeBody) { b.Runner.AgentVersion = strings.Repeat("1", 65) },
 		"auth":           func(b *TakeBody) { b.Runner.Auth = "fake" },
+		"kernel":         func(b *TakeBody) { b.Runner.Kernel = "6.8 <b>" },
 		"budget NaN":     func(b *TakeBody) { b.Runner.Budget.SpentUSD = math.NaN() },
 		"budget -1":      func(b *TakeBody) { b.Runner.Budget.CapUSD = -1 },
 		"budget day":     func(b *TakeBody) { b.Runner.Budget.Day = "12/12/2026" },
@@ -301,6 +302,14 @@ func TestTakeValidate(t *testing.T) {
 	}
 	if b.Leases = LeaseVersion; b.Validate() != nil {
 		t.Error("leases 2 refused")
+	}
+	// Only a runner in a declared guest names its kernel: a Cuttle from
+	// before the field refuses a take that has it.
+	if out, _ := json.Marshal(b); strings.Contains(string(out), "kernel") {
+		t.Errorf("a take without a kernel says %s", out)
+	}
+	if b.Runner.Kernel = "6.6.87.2-microsoft-standard-WSL2"; b.Validate() != nil {
+		t.Error("a kernel release refused")
 	}
 }
 
