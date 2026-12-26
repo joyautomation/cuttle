@@ -33,6 +33,7 @@ var (
 	ErrLocked         = errors.New("store: another cuttle holds this state directory")
 	ErrDecisionChange = errors.New("store: Update may not change Decision; use Transition")
 	ErrNoApproval     = errors.New("store: entering approved needs an approve decision")
+	ErrNoAgain        = errors.New("store: only a person's Try again leaves apply-failed")
 	ErrNotRegular     = errors.New("store: not a regular file")
 )
 
@@ -312,8 +313,9 @@ func (f *File) update(id string, fn func(*Request) error, fixed func(*Decision) 
 // so no code path can approve without the checks.
 func (f *File) Transition(id string, to State, fn func(*Request) error) (Request, error) {
 	return f.change(id, func(r *Request) error {
-		if err := Transition(r.State, to); err != nil {
-			return &WrongStateError{State: r.State, Why: err.Error()}
+		from := r.State
+		if err := Transition(from, to); err != nil {
+			return &WrongStateError{State: from, Why: err.Error()}
 		}
 		if fn != nil {
 			if err := fn(r); err != nil {
@@ -322,6 +324,9 @@ func (f *File) Transition(id string, to State, fn func(*Request) error) (Request
 		}
 		if to == Approved && (r.Decision == nil || r.Decision.Kind != Approve) {
 			return ErrNoApproval
+		}
+		if from == ApplyFailed && r.Again == nil {
+			return ErrNoAgain
 		}
 		if to != Working && to != Gating {
 			// A runner's lease lasts until the request leaves working and

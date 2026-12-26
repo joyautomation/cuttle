@@ -12,6 +12,7 @@ var allowed = map[[2]State]bool{
 	{Review, Queued}: true, {Review, Approved}: true, {Review, Rejected}: true,
 	{Approved, Applying}: true, {Approved, Queued}: true, {Approved, Review}: true, {Approved, Failed}: true, {Approved, Rejected}: true,
 	{Applying, Applied}: true, {Applying, ApplyFailed}: true,
+	{ApplyFailed, Applying}: true,
 }
 
 func TestTransitions(t *testing.T) {
