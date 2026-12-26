@@ -597,6 +597,7 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 	d.Can = s.can(c, r)
 	if only(c, authz.Front) == nil && person(c) == nil {
 		d.Saved = s.Builder.SavedChecks(ctx, r)
+		d.AlsoPuts = s.Builder.AlsoPuts(ctx, r)
 		o, err := s.overrideView(ctx, r)
 		if err != nil {
 			s.Logf("service: %s: whether its failed checks can be overridden is unread: %v", r.ID, err)

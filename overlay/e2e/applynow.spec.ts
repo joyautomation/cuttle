@@ -189,3 +189,19 @@ test('the list says it to everybody, until the push', async ({ page }) => {
 	fake.state.tell('r-ahead');
 	await expect(top).toHaveCount(0);
 });
+
+test('a change in review says which changes it also puts on a unit, and stops when the unit has them', async ({ page }) => {
+	await page.clock.install();
+	const card = await open(page, 'r-alsoputs'), line = card.getByLabel('Also on lift-station');
+	await expect(line).toHaveText("Approving this also puts the change r-applyfail and the revert r-ahead on lift-station, which didn't take them.");
+	await expect(line.getByRole('link', { name: 'r-ahead' })).toHaveAttribute('href', '#/requests/r-ahead');
+	// The saved values' line about the same unit doesn't say it a second time.
+	await expect(card.getByLabel('Saved values of lift-station')).toContainText("which main has and the unit doesn't run.");
+	await expect(card.getByLabel('Saved values of lift-station')).not.toContainText('failed and was put back');
+	await fits(page);
+	// Another request gives the unit what it lacked: the open card finds out on its own.
+	fake.details['r-alsoputs'].also_puts = undefined;
+	await page.clock.fastForward(21_000);
+	await expect(line).toHaveCount(0);
+	await fits(page);
+});

@@ -161,6 +161,11 @@ type Detail struct {
 	// ApplyAgain is set when some unit didn't take the merge and it can go onto the plant once
 	// more, for a person. Empty for an agent.
 	ApplyAgain *AgainOffer `json:"apply_again,omitempty"`
+	// AlsoPuts is set in review, for a person: the units that didn't take a change or revert that
+	// main has, and that approving this one brings to all of main, so that the change goes onto
+	// them again. It is read from what the units run now, and only what is known is in it.
+	// Empty for an agent.
+	AlsoPuts []AlsoPut `json:"also_puts,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
 	// it, one line, when that lets a revert through. Empty for an agent.
 	GitFix string `json:"git_fix,omitempty"`
@@ -200,6 +205,19 @@ type AgainUnit struct {
 	Unit   string `json:"unit"`
 	Commit string `json:"commit,omitempty"`
 	Has    bool   `json:"has,omitempty"`
+}
+
+// AlsoPut is a unit that approving a request also puts changes on that it didn't take.
+// Requests are newest first.
+type AlsoPut struct {
+	Unit     string        `json:"unit"`
+	Requests []AlsoRequest `json:"requests"`
+}
+
+// AlsoRequest is a request on main that the unit lacks and failed to take. Revert: it is a revert.
+type AlsoRequest struct {
+	ID     string `json:"id"`
+	Revert bool   `json:"revert,omitempty"`
 }
 
 // Override: Hash goes back in ApproveBody.Override. With Blocked, a sentence without its

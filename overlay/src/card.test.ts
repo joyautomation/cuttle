@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { alsoText, atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -742,4 +742,13 @@ it('says nothing of a start before there was one', () => {
 	const words = keptValues({ file: 'exports/c-1/units/lift/retain.json', size: 17000000, at: '2026-10-05T12:00:05Z' });
 	expect(words).not.toMatch(/start|initial values|copy written/);
 	expect(words).toContain('exports/c-1/units/lift/retain.json');
+});
+
+describe('alsoText', () => {
+	it('names the change or the revert that a unit did not take, and cuts a long list', () => {
+		expect(alsoText({ unit: 'lift', requests: [{ id: 'r-1' }] })).toEqual({ pre: 'Approving this also puts ', items: [{ word: 'the change ', id: 'r-1' }], more: 0, post: " on lift, which didn't take it." });
+		const t = alsoText({ unit: 'lift', requests: [{ id: 'r-2', revert: true }, ...Array.from({ length: 6 }, (_, i) => ({ id: 'r-c' + i }))] });
+		expect(t.items.map((i) => i.word + i.id).slice(0, 2)).toEqual(['the revert r-2', 'the change r-c0']);
+		expect([t.items.length, t.more, t.post]).toEqual([5, 2, " on lift, which didn't take them."]);
+	});
 });

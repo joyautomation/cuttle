@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
+import type { AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -381,6 +381,13 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 	};
 }
 
+/** What approving a request also puts on a unit that didn't take it: the words around the links to the requests, at most SOME of them, and how many more there are. */
+export function alsoText(a: AlsoPut): { pre: string; items: { word: string; id: string }[]; more: number; post: string } {
+	const items = a.requests.slice(0, SOME).map((r) => ({ word: r.revert ? 'the revert ' : 'the change ', id: r.id }));
+	return { pre: 'Approving this also puts ', items, more: a.requests.length - items.length,
+		post: ` on ${clean(a.unit)}, which didn't take ${a.requests.length === 1 ? 'it' : 'them'}.` };
+}
+
 /** Why Cuttle has no answer, after "Cuttle couldn't check what this does to the saved values of lift". */
 const NOT_CHECKED: Record<string, string> = {
 	moved: ': this change was made on another version of the unit than the one that runs now, or main has a change to it that isn\'t running. Cuttle can check once the unit runs what main has and this change was made on that',
@@ -392,12 +399,12 @@ const NOT_CHECKED: Record<string, string> = {
 	'not-loaded': ': with this change naut doesn\'t start from the unit\'s saved values',
 };
 /** What approving a change would do to what a unit has saved. mild: nothing is lost. */
-export function savedText(c: SavedCheck, by?: LostResponse['units'][string]): { head: string; at?: string; lines: { text: string; whole?: string }[]; end?: string; mild: boolean; left: boolean } {
+export function savedText(c: SavedCheck, by?: LostResponse['units'][string], named = false): { head: string; at?: string; lines: { text: string; whole?: string }[]; end?: string; mild: boolean; left: boolean } {
 	const unit = clean(c.unit), of = unit ? `the saved values of ${unit}` : 'the saved values';
 	const at = c.at && !c.at.startsWith('0001') ? when(c.at) : '';
 	if (c.why === 'over-cap') return { head: `${cap(of)} are over 16 MiB, so no copy of them can be made: Cuttle won't restart ${unit || 'the unit'} for this change, unless it already fails its health check.`, lines: [], end: 'If you approve it, restarting Cuttle applies it, and the unit then starts from the copy that the front page names, or from its initial values if there is none. Write down the values that matter first.', mild: false, left: true };
 	if (c.why === 'checking') return { head: `Cuttle hasn't checked yet what this does to ${of}.`, lines: [], mild: true, left: false };
-	if (c.why) return { head: `Cuttle couldn't check what this does to ${of}${NOT_CHECKED[c.why] ?? ''}.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
+	if (c.why) return { head: `Cuttle couldn't check what this does to ${of}${c.why === 'along' && named ? NOT_CHECKED.along.split('. ')[0] : NOT_CHECKED[c.why] ?? ''}.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
 	const all = c.lines ?? [], has = (k: string) => all.some((l) => l.kind === k);
 	if (!all.length) return { head: `The saved values of ${unit} fit this change${at ? ` (checked ${at})` : ''}.`, lines: [], mild: true, left: true };
 	const lines: { text: string; whole?: string }[] = [];

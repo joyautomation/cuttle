@@ -268,7 +268,8 @@ and the card say so. A unit that failed only because something else wasn't up ye
 that click too. If the older version doesn't start either, the unit is down, and nothing newer is tried in its place.
 Some failed changes are still tried without a click:
 
-- by the next change that is approved, whatever it is about: it brings along what `main` has and a unit doesn't run;
+- by the next change that is approved, whatever it is about: it brings along what `main` has and a unit doesn't run, and its card
+  says so for each unit that didn't take a change, with a link to it;
 - at a start, on a unit that is new in the change and so has no older version;
 - at a start, on a unit that the change was never tried on, as no copy of its saved values could be made: it wasn't stopped for
   the change, or an earlier start left it on its older version. If the change fails then, later starts don't try it again. A
