@@ -150,3 +150,59 @@ func TestHowFarARevertIs(t *testing.T) {
 		t.Error("with no decision")
 	}
 }
+
+// Try again leaves apply-failed for applying, and nothing else does: only with a person's word.
+func TestOnlyAPersonsWordLeavesApplyFailed(t *testing.T) {
+	f := open(t)
+	x, err := f.CreateNew(Request{Title: "x", Text: "x", By: "ana", State: Queued})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []State{Working, Gating, Review, Approved, Applying, ApplyFailed} {
+		if _, err := f.Transition(x.ID, s, func(y *Request) error {
+			y.Decision = &Decision{Kind: Approve, By: "ana"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.Transition(x.ID, Applying, nil); !errors.Is(err, ErrNoAgain) {
+		t.Errorf("without a word: %v", err)
+	}
+	got, err := f.Transition(x.ID, Applying, func(y *Request) error { y.Again = &Again{By: "ben"}; return nil })
+	if err != nil || !got.AppliesAgain() || !got.PlantNext() || got.GoesNow() || got.PushOwed() || got.Ahead() {
+		t.Errorf("%v: %+v", err, got)
+	}
+}
+
+// A result ends the try, wherever its marker is, and each end has another number.
+func TestAResultEndsTheTry(t *testing.T) {
+	now := time.Now()
+	for _, end := range []func(*Request){func(r *Request) { r.SetResult(contract.ApplyResult{OK: true}) }, (*Request).EndAgain} {
+		click := &Decision{Kind: Approve, ApplyNow: &ApplyNow{AppliedAt: &now, Again: &Again{By: "ben"}}}
+		r := Request{State: Applying, Again: &Again{By: "ben"}, Results: 3, Decision: click, Apply: &contract.ApplyResult{Commit: "old"}}
+		if end(&r); r.AppliesAgain() || r.AgainBy() != nil || r.Results != 4 || click.ApplyNow.Again == nil {
+			t.Errorf("%+v", r)
+		}
+	}
+}
+
+func TestWhatCanBeTriedAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*Request)
+		can    bool
+	}{
+		"failed":      {func(*Request) {}, true},
+		"it is OK":    {func(r *Request) { r.Apply.OK = true }, false},
+		"no result":   {func(r *Request) { r.Apply = nil }, false},
+		"first apply": {func(r *Request) { r.State = Applying }, false},
+		"applied":     {func(r *Request) { r.State = Applied }, false},
+		"on its way":  {func(r *Request) { r.State, r.Again = Applying, &Again{} }, false},
+		"no approval": {func(r *Request) { r.Decision = nil }, false},
+	} {
+		r := Request{State: ApplyFailed, Apply: &contract.ApplyResult{}, Decision: &Decision{Kind: Approve}}
+		if c.change(&r); r.CanApplyAgain() != c.can {
+			t.Errorf("%s: %v", name, r.CanApplyAgain())
+		}
+	}
+}

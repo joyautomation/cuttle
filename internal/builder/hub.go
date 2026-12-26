@@ -204,8 +204,9 @@ func remoteStep(r store.Request) (s struct {
 	again   bool // and is to go there once more
 }) {
 	if r.Decision != nil && r.Decision.ApplyNow != nil {
-		s.now, s.onPlant, s.again = true, r.Decision.ApplyNow.AppliedAt != nil, r.Decision.ApplyNow.Again != nil
+		s.now, s.onPlant = true, r.Decision.ApplyNow.AppliedAt != nil
 	}
+	s.again = r.AgainBy() != nil
 	if r.Remote != nil {
 		s.phase, s.pushed, s.trouble = r.Remote.Phase, r.Remote.MainPushed, r.Remote.Trouble
 	}

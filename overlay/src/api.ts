@@ -50,7 +50,7 @@ export interface Client {
 	/** Puts an approved revert on the plant before the git server has it: the offer that the card showed, unchanged. */
 	applyNow(id: string, o: ApplyOffer): Promise<Detail>;
 	/** Puts a revert that is ahead of the git server on the plant once more. appliedAt names the result that the card showed. */
-	applyAgain(id: string, appliedAt: string): Promise<Detail>;
+	applyAgain(id: string, result: number): Promise<Detail>;
 	/** Takes on someone else's queued request; text is the picker's own words, all their runner gets. */
 	pickup(id: string, text: string): Promise<Detail>;
 	drop(id: string): Promise<Detail>;
@@ -110,7 +110,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		approve: (id, v) => act(`/requests/${enc(id)}/approve`, json(v)),
 		reject: (id, reason) => act(`/requests/${enc(id)}/reject`, json({ reason })),
 		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
-		applyAgain: (id, appliedAt) => act(`/requests/${enc(id)}/apply-again`, json({ applied_at: appliedAt })),
+		applyAgain: (id, result) => act(`/requests/${enc(id)}/apply-again`, json({ result })),
 		revert: (id) => act(`/requests/${enc(id)}/revert`, {}),
 		pickup: (id, text) => act(`/requests/${enc(id)}/pickup`, json({ text })),
 		drop: (id) => act(`/requests/${enc(id)}/drop`, {}),

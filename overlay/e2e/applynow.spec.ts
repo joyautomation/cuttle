@@ -110,11 +110,12 @@ test('a revert that a unit did not take goes there once more, in two steps', asy
 	const first = box.getByRole('button', { name: 'Try again' });
 	await first.click();
 	await expect(box.getByRole('alert')).toContainText('Put this revert on the plant once more?');
+	await expect(box.getByRole('alert')).toContainText('lift-station runs 5d0f3c2a9e1b, without this revert.');
 	await fits(page);
 	await box.getByRole('button', { name: 'Back' }).click();
 	expect(fake.state.decisions).toEqual([]);
 	await first.click();
-	fake.details['r-ahead'].decision.apply_now.applied_at = '2026-12-15T16:15:00.123456789Z'; // another result asks again
+	fake.details['r-ahead'].apply_again.result = 2; // another result asks again
 	fake.state.tell('r-ahead');
 	await expect(box.getByRole('alert')).toHaveCount(0);
 	await first.click();
@@ -123,9 +124,29 @@ test('a revert that a unit did not take goes there once more, in two steps', asy
 	await sure.click();
 	await expect.poll(() => fake.state.decisions.length).toBe(1);
 	const sent = fake.state.decisions[0];
-	expect([sent.action, JSON.parse(sent.body)]).toEqual(['apply-again', { applied_at: '2026-12-15T16:15:00.123456789Z' }]);
+	expect([sent.action, JSON.parse(sent.body)]).toEqual(['apply-again', { result: 2 }]);
 	await expect(red).toContainText('admin is putting this revert on the plant once more');
 	await expect(box).toHaveCount(0);
+	await fits(page);
+});
+
+test('a change that a unit did not take goes there once more, and the card says whose result it shows', async ({ page }) => {
+	const card = await open(page, 'r-applyfail'), box = card.getByLabel('Try again', { exact: true });
+	await box.getByRole('button', { name: 'Try again' }).click();
+	const warn = box.getByRole('alert');
+	await expect(warn).toContainText('Put this change on the plant once more?');
+	await expect(warn).toContainText('booster is down.');
+	await expect(warn).toContainText('wet-well runs this change.');
+	await expect(warn).toContainText('Old values that were ticked to be put back are not put back this time.');
+	await fits(page);
+	await box.getByRole('button', { name: 'Put it on the plant' }).click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	expect(JSON.parse(fake.state.decisions[0].body)).toEqual({ result: 1 });
+	const red = card.getByLabel('Once more');
+	await expect(red).toContainText('admin is putting this change on the plant once more');
+	await expect(red).toContainText('The result below is from the try before.');
+	await expect(box).toHaveCount(0);
+	await expect(card.getByRole('button', { name: 'Revert this change' })).toHaveCount(0);
 	await fits(page);
 });
 

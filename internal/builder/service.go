@@ -607,7 +607,9 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		} else if d.ApplyNow != nil && d.ApplyNow.Blocked == "" {
 			d.Can = append(d.Can, api.CanApplyNow)
 		}
-		if s.Builder.Remote != nil && r.CanApplyAgain() {
+		if d.ApplyAgain, err = s.Builder.AgainOffer(ctx, r); err != nil {
+			s.Logf("service: %s: whether it can be tried again is unread: %v", r.ID, err)
+		} else if d.ApplyAgain != nil {
 			d.Can = append(d.Can, api.CanApplyAgain)
 		}
 		if d.GitFix, err = s.Builder.gitFix(ctx, r); err != nil {
@@ -704,6 +706,11 @@ func (s *Service) bare(r store.Request) api.Detail {
 	// upload token id never leave the server.
 	lease := api.ViewOf(r.Lease)
 	r.Lease = nil
+	if a := r.AgainBy(); a != nil && r.Again == nil { // an older Cuttle's place for it
+		d, n := *r.Decision, *r.Decision.ApplyNow
+		n.Again, d.ApplyNow = nil, &n
+		r.Again, r.Decision = a, &d
+	}
 	for i := range r.Rounds {
 		r.Rounds[i].Lease, r.Rounds[i].UploadToken = "", ""
 	}
@@ -938,10 +945,10 @@ func (s *Service) ApplyNow(ctx context.Context, c api.Caller, id string, b api.A
 	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.ApplyNow(ctx, id, c.User, ApplySeen(b)) })
 }
 
-// ApplyAgain implements api.Service: a person puts a revert that is ahead of the git server,
-// and that some unit didn't take, on the plant once more.
+// ApplyAgain implements api.Service: a person puts a merge that some unit didn't take
+// on the plant once more.
 func (s *Service) ApplyAgain(ctx context.Context, c api.Caller, id string, b api.ApplyAgainBody) (api.Detail, error) {
-	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.ApplyAgain(id, c.User, b.AppliedAt) })
+	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.ApplyAgain(ctx, id, c.User, b.Result) })
 }
 
 // toPlant asks both walls, then sends.
@@ -1053,18 +1060,21 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 		Where: store.Where{Instance: s.InstanceName, Unit: target.Where.Unit, Page: target.Where.Page}, RevertOf: id}
 	// One open revert per request: checked under the create lock, so a
 	// double click files one.
+	s.Builder.clickMu.Lock() // not beside a click that puts the target on the plant once more
 	nid, err := s.create(r, nil, func() error {
 		all, err := s.Store.List()
 		if err != nil {
 			return err
 		}
-		for _, x := range all {
-			if x.RevertOf == id && !x.State.Terminal() {
-				return &store.WrongStateError{State: target.State, Why: "request " + x.ID + " is reverting it already"}
-			}
+		if x := byID(all)[id]; x == nil || x.State != target.State {
+			return &store.WrongStateError{State: target.State, Why: "the request has moved on"}
+		}
+		if x := openRevert(all, id); x != "" {
+			return &store.WrongStateError{State: target.State, Why: "request " + x + " is reverting it already"}
 		}
 		return nil
 	}, nil)
+	s.Builder.clickMu.Unlock()
 	if err != nil {
 		return api.CreateResponse{}, err
 	}

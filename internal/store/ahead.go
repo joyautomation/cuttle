@@ -1,5 +1,7 @@
 package store
 
+import "github.com/joyautomation/cuttle/internal/contract"
+
 // A revert can go onto the plant before the remote has it (Decision.ApplyNow). It stays
 // applying until its push is through, and holds main that long. These say how far it is.
 
@@ -19,18 +21,48 @@ func (r Request) PushOwed() bool { return r.applyNow() && r.State == Applying }
 // Ahead: the plant had it before the remote, which still lacks it.
 func (r Request) Ahead() bool { return r.PushOwed() && r.Decision.ApplyNow.AppliedAt != nil }
 
+// AgainBy is the word that sends it onto the plant once more, nil for none.
+func (r Request) AgainBy() *Again {
+	switch d := r.Decision; {
+	case r.Again != nil:
+		return r.Again
+	case d != nil && d.ApplyNow != nil && d.ApplyNow.AppliedAt != nil:
+		return d.ApplyNow.Again
+	}
+	return nil
+}
+
 // AppliesAgain: a person sent it onto the plant once more, and the new result isn't there
 // yet. A push that gets through meanwhile changes nothing of that.
 func (r Request) AppliesAgain() bool {
-	return r.State == Applying && r.Decision != nil && r.Decision.Kind == Approve && r.Decision.ApplyNow != nil &&
-		r.Decision.ApplyNow.AppliedAt != nil && r.Decision.ApplyNow.Again != nil
+	return r.State == Applying && r.approved() && !r.GoesNow() && r.AgainBy() != nil
 }
+
+func (r Request) approved() bool { return r.Decision != nil && r.Decision.Kind == Approve }
 
 // PlantNext: a person's word sends it onto the plant, for the first time or once more,
 // whatever the remote does.
 func (r Request) PlantNext() bool { return r.GoesNow() || r.AppliesAgain() }
 
-// CanApplyAgain: it is ahead, some unit didn't take it, and nobody sent it there again.
+// CanApplyAgain: some unit didn't take it, it has ended or is ahead, and nobody sent it there
+// again. Whether main and the plant let it is the builder's to say.
 func (r Request) CanApplyAgain() bool {
-	return r.Ahead() && r.Decision.ApplyNow.Again == nil && r.Apply != nil && !r.Apply.OK
+	return (r.State == ApplyFailed || r.Ahead()) && r.approved() && r.AgainBy() == nil && r.Apply != nil && !r.Apply.OK
+}
+
+// SetResult saves the end of an apply.
+func (r *Request) SetResult(res contract.ApplyResult) {
+	r.Apply = &res
+	r.EndAgain()
+}
+
+// EndAgain ends a try that a person asked for: without SetResult, the last result stays.
+func (r *Request) EndAgain() {
+	r.Again = nil
+	r.Results++
+	if d := r.Decision; d != nil && d.ApplyNow != nil && d.ApplyNow.Again != nil {
+		x, a := *d, *d.ApplyNow
+		a.Again, x.ApplyNow = nil, &a
+		r.Decision = &x
+	}
 }

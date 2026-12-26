@@ -41,6 +41,11 @@ type Request struct {
 	// had moved) and merged: the commit that was applied.
 	Merge string                `json:"merge,omitempty"`
 	Apply *contract.ApplyResult `json:"apply,omitempty"` // the reconciler's result, from applying on
+	// Again is set while the merge is to go onto the plant once more, at a person's word. The
+	// new result takes the place of the old one, and clears this (SetResult).
+	Again *Again `json:"again,omitempty"`
+	// Results counts the ends of its applies. A click on Try again names the one that it saw.
+	Results int `json:"results,omitempty"`
 	// Record is the commit on main that holds .cuttle/requests/<id>.md:
 	// the merge for an approval, a commit of its own for a rejection.
 	Record   string `json:"record,omitempty"`
@@ -478,12 +483,11 @@ type ApplyNow struct {
 	// AppliedAt is when the units had their result (Request.Apply). From then on only the
 	// push is owed, and nothing applies again unless Again says so.
 	AppliedAt *time.Time `json:"applied_at,omitempty"`
-	// Again is set while it is to go onto the plant once more. The new result takes the
-	// place of the old one, and clears this.
+	// Again is where Request.Again was before every change had it. It is only read.
 	Again *Again `json:"again,omitempty"`
 }
 
-// Again is a person's word that a revert which some unit didn't take goes there once more.
+// Again is a person's word that a merge which some unit didn't take goes there once more.
 type Again struct {
 	By string    `json:"by"`
 	At time.Time `json:"at"`

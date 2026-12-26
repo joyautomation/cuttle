@@ -59,11 +59,7 @@
       "along": [
         "r-20261212-0003"
       ],
-      "applied_at": "2026-12-15T16:10:20Z",
-      "again": {
-        "by": "admin",
-        "at": "2026-12-15T16:20:00Z"
-      }
+      "applied_at": "2026-12-15T16:10:20Z"
     }
   },
   "remote": {
@@ -109,5 +105,10 @@
   },
   "twins": [],
   "revert_of": "r-20261209-0007",
-  "git_fix": "git fetch origin refs/heads/cuttle/r-20261215-0013 && git fetch origin refs/heads/main && git push origin 7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b:refs/heads/by-hand-7a8b9c0d1e2f && git push --force-with-lease=refs/heads/main:7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b origin 5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d:refs/heads/main"
+  "git_fix": "git fetch origin refs/heads/cuttle/r-20261215-0013 && git fetch origin refs/heads/main && git push origin 7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b:refs/heads/by-hand-7a8b9c0d1e2f && git push --force-with-lease=refs/heads/main:7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b origin 5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d:refs/heads/main",
+  "again": {
+    "by": "admin",
+    "at": "2026-12-15T16:20:00Z"
+  },
+  "results": 1
 }

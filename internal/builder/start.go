@@ -70,7 +70,7 @@ type StartPlan struct {
 	// arrived are requests that the remote turned out to have: their records don't say so yet.
 	arrived []string
 	newest  *store.Request // of the newest merge that Commit holds
-	cut     *store.Request // whose apply Cuttle's end cut off, and whose merge Commit is; nil: none
+	cut     *store.Request // whose apply Cuttle's end cut off, and whose merge Commit is, or holds as the newest when it was a click's; nil: none
 	since   string         // what a unit's way back is from: "the restart", or "the change" that was cut off
 	undone  map[string]string
 }
@@ -334,9 +334,10 @@ func byID(all []store.Request) map[string]*store.Request {
 
 func pushed(r store.Request) bool { return r.Remote != nil && r.Remote.MainPushed }
 
-// onPlant: r ended with its merge on at least one unit.
+// onPlant: r ended with its merge on at least one unit. One that is tried again since is as
+// its last result says.
 func onPlant(r store.Request) bool {
-	if r.State != store.ApplyFailed {
+	if r.State != store.ApplyFailed && !r.AppliesAgain() {
 		return r.State == store.Applied
 	}
 	return r.Apply != nil && slices.ContainsFunc(r.Apply.Units, func(u contract.UnitApply) bool { return u.OK && u.Commit == r.Merge })
@@ -365,7 +366,7 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 	p.newest = by[ms[i].ID]
 	var r, cut *store.Request
 	if r = p.newest; r != nil && r.State == store.Applying && !pushWaits(*r) && (r.Apply == nil || r.AppliesAgain()) {
-		if r.Merge == p.Commit {
+		if r.Merge == p.Commit || r.AppliesAgain() { // above the merge that a click is for are only records
 			p.cut = r
 		}
 		if r.Apply == nil {
@@ -498,8 +499,8 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 	b.mu.Lock()
 	b.unpushed, b.startFailed = p.Unpushed, failed
 	b.startApply = nil
-	if p.cut != nil && covers(res, runs) {
-		b.startApply = &startApply{id: p.cut.ID, again: againAt(*p.cut), res: res}
+	if p.cut != nil && covers(res, runs, p.cut.AppliesAgain()) {
+		b.startApply = &startApply{id: p.cut.ID, again: againAt(*p.cut), res: asOf(res, p.cut.Merge)}
 	}
 	b.mu.Unlock()
 
@@ -540,14 +541,15 @@ type startApply struct {
 }
 
 // covers: res says of every unit that runs has, which are all that an apply would touch, what
-// it runs now. One that is down doesn't count: trying it once more stops nothing.
-func covers(res contract.ApplyResult, runs map[string]string) bool {
+// it runs now. One that is down doesn't count: trying it once more stops nothing. But a click
+// is for one try, so with click it does.
+func covers(res contract.ApplyResult, runs map[string]string, click bool) bool {
 	if runs == nil {
 		return false
 	}
 	seen := map[string]bool{}
 	for _, u := range res.Units {
-		seen[u.Unit] = u.OK || u.RolledBack
+		seen[u.Unit] = u.OK || u.RolledBack || click
 	}
 	for u := range runs {
 		if !seen[u] {
@@ -557,11 +559,35 @@ func covers(res contract.ApplyResult, runs map[string]string) bool {
 	return true
 }
 
+// asOf is res of a start on a record above merge, as merge's own: a record changes nothing that a
+// unit reads.
+func asOf(res contract.ApplyResult, merge string) contract.ApplyResult {
+	units := slices.Clone(res.Units)
+	for i := range units {
+		if units[i].Commit == res.Commit {
+			units[i].Commit = merge
+		}
+	}
+	res.Commit, res.Units = merge, units
+	return res
+}
+
 func againAt(r store.Request) time.Time {
 	if r.AppliesAgain() {
-		return r.Decision.ApplyNow.Again.At
+		return r.AgainBy().At
 	}
 	return time.Time{}
+}
+
+// startHas: byStart has a result for r.
+func (b *Builder) startHas(r store.Request) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.startApply.of(r)
+}
+
+func (s *startApply) of(r store.Request) bool {
+	return s != nil && s.id == r.ID && s.res.Commit == r.Merge && s.again.Equal(againAt(r))
 }
 
 // byStart is the result that the start had for r, nil when r has to be applied. Another
@@ -570,7 +596,7 @@ func (b *Builder) byStart(r store.Request) (res *contract.ApplyResult, first boo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.startApply
-	if s == nil || s.id != r.ID || s.res.Commit != r.Merge || !s.again.Equal(againAt(r)) {
+	if !s.of(r) {
 		b.startApply = nil
 		return nil, false
 	}

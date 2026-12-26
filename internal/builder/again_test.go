@@ -32,7 +32,8 @@ func notTaken(t *testing.T) *cutEnv {
 
 func (e *cutEnv) again() error {
 	e.t.Helper()
-	_, err := e.b.ApplyAgain(e.rv, "ben", *e.get(e.rv).Decision.ApplyNow.AppliedAt)
+	seen := e.get(e.rv).Results
+	_, err := e.b.ApplyAgain(e.ctx, e.rv, "ben", &seen)
 	return err
 }
 
@@ -67,7 +68,7 @@ func TestARevertGoesOntoThePlantOnceMore(t *testing.T) {
 		e.ck.add(time.Second)
 		e.ok(e.again())
 		r := e.get(e.rv)
-		if a := r.Decision.ApplyNow; !r.Ahead() || !holdsMain(r) || a.Again == nil || a.Again.By != "ben" || a.By != "ana" || stoppable(r) {
+		if a := r.Decision.ApplyNow; !r.Ahead() || !holdsMain(r) || r.Again == nil || r.Again.By != "ben" || a.By != "ana" || stoppable(r) {
 			t.Fatalf("after the click: %+v", a)
 		}
 		if n := e.service().WithRunners(api.InstanceStatus{}).Ahead; len(n) != 1 || n[0].Again == nil || n[0].Again.By != "ben" {
@@ -78,7 +79,7 @@ func TestARevertGoesOntoThePlantOnceMore(t *testing.T) {
 		}
 		e.one() // at once: its next try at the push isn't due
 		r = e.want(e.rv, store.Applying)
-		if a := r.Decision.ApplyNow; !r.Ahead() || a.Again != nil || !a.AppliedAt.After(*was.Decision.ApplyNow.AppliedAt) || r.Apply.OK == sick || e.p.swaps[r.Merge] != 1 {
+		if a := r.Decision.ApplyNow; !r.Ahead() || r.AgainBy() != nil || !a.AppliedAt.After(*was.Decision.ApplyNow.AppliedAt) || r.Apply.OK == sick || e.p.swaps[r.Merge] != 1 {
 			t.Fatalf("sick %v: %+v %+v, applied %v", sick, a, r.Apply, e.p.swaps)
 		}
 		if can := r.CanApplyAgain(); can != sick {
@@ -107,7 +108,7 @@ func TestCutOffAnywhereOnceMoreEndsRight(t *testing.T) {
 				e.drive(fmt.Sprint("cut at ", at), back, true)
 				failed := how != "died after" && c.at > 0 && c.what[at-1] == "apply"
 				r := e.want(e.rv, endState(&contract.ApplyResult{OK: !failed}))
-				if !r.Remote.MainPushed || r.Apply.OK == failed || r.Decision.ApplyNow.Again != nil {
+				if !r.Remote.MainPushed || r.Apply.OK == failed || r.AgainBy() != nil {
 					t.Fatalf("cut at %d: %+v %+v %+v", at, r.Remote, r.Apply, r.Decision.ApplyNow)
 				}
 				e.want(e.x, store.Applied)
@@ -130,7 +131,7 @@ func TestOnceMoreWithoutTheRemote(t *testing.T) {
 		_, err := e.b.Step(e.ctx)
 		e.ok(err)
 	}
-	if r := e.want(e.rv, store.Applied); r.Remote.MainPushed || !r.Apply.OK || r.Decision.ApplyNow.Again != nil {
+	if r := e.want(e.rv, store.Applied); r.Remote.MainPushed || !r.Apply.OK || r.AgainBy() != nil {
 		t.Errorf("%+v %+v", r.Remote, r.Decision.ApplyNow)
 	}
 }
@@ -160,7 +161,7 @@ func TestOnceMoreDuringItsPush(t *testing.T) {
 				e.one() // no waiting for the next try at the push
 			}
 			r := e.want(e.rv, store.Applied)
-			if !r.Remote.MainPushed || !r.Apply.OK || r.Decision.ApplyNow.Again != nil || e.p.swaps[r.Merge] != 1 {
+			if !r.Remote.MainPushed || !r.Apply.OK || r.AgainBy() != nil || e.p.swaps[r.Merge] != 1 {
 				t.Errorf("refused %v, late %v: %+v %+v, applied %v", refused, late, r.Remote, r.Decision.ApplyNow, e.p.swaps)
 			}
 			if after := strings.Contains(e.said(), "On the plant.\n"); after == refused {
@@ -190,8 +191,8 @@ func TestOnceMoreEndsThePushThatHangs(t *testing.T) {
 	e := notTaken(t)
 	e.fr.down(nil)
 	clicked := make(chan error, 1)
-	seen := *e.get(e.rv).Decision.ApplyNow.AppliedAt
-	e.b.Remote = hungPush{e.fr, func() { _, err := e.b.ApplyAgain(e.rv, "ben", seen); clicked <- err }}
+	seen := e.get(e.rv).Results
+	e.b.Remote = hungPush{e.fr, func() { _, err := e.b.ApplyAgain(e.ctx, e.rv, "ben", &seen); clicked <- err }}
 	e.ck.add(6 * time.Minute)
 	began := time.Now()
 	e.one()
@@ -210,15 +211,15 @@ func TestOnceMoreEndsThePushThatHangs(t *testing.T) {
 // unit didn't take.
 func TestOnceMoreRefuses(t *testing.T) {
 	e := notTaken(t)
-	refused := func(what string, seen time.Time) {
+	refused := func(what string, seen int) {
 		t.Helper()
 		var wrong *store.WrongStateError
-		if _, err := e.b.ApplyAgain(e.rv, "ben", seen); !errors.As(err, &wrong) {
+		if _, err := e.b.ApplyAgain(e.ctx, e.rv, "ben", &seen); !errors.As(err, &wrong) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	first := *e.get(e.rv).Decision.ApplyNow.AppliedAt
-	refused("another result", first.Add(time.Nanosecond))
+	first := e.get(e.rv).Results
+	refused("another result", first+1)
 	remote := e.b.Remote
 	e.b.Remote = nil
 	refused("no remote", first)
@@ -235,10 +236,10 @@ func TestOnceMoreRefuses(t *testing.T) {
 	e.p.sick = false
 	e.ok(e.again())
 	e.one()
-	refused("every unit runs it", *e.get(e.rv).Decision.ApplyNow.AppliedAt)
+	refused("every unit runs it", e.get(e.rv).Results)
 	for id, want := range map[string]bool{e.x: true, "r-none": false} {
 		var wrong *store.WrongStateError
-		if _, err := e.b.ApplyAgain(id, "ben", first); err == nil || errors.As(err, &wrong) != want {
+		if _, err := e.b.ApplyAgain(e.ctx, id, "ben", &first); err == nil || errors.As(err, &wrong) != want {
 			t.Errorf("%s: %v", id, err)
 		}
 	}
@@ -370,7 +371,8 @@ func TestOnlyAPersonAppliesAgain(t *testing.T) {
 	if !offered(front) || offered(agent) {
 		t.Errorf("offered: front %v, agent %v", offered(front), offered(agent))
 	}
-	b := api.ApplyAgainBody{AppliedAt: *e.get(e.rv).Decision.ApplyNow.AppliedAt}
+	seen := e.get(e.rv).Results
+	b := api.ApplyAgainBody{Result: &seen}
 	for name, c := range map[string]api.Caller{"agent": agent, "unit page": unitPage,
 		"service": {From: authz.Service, Service: "reef"}, "twin": {User: "admin", From: authz.Twin}, "runner": {User: "admin", From: authz.Runner}} {
 		for wall, w := range map[string]*[]authz.Kind{"none": nil, "its own": &onCard, "the second": &decides} {
@@ -404,7 +406,7 @@ func TestOnlyAPersonAppliesAgain(t *testing.T) {
 	e.b.Remote = remote
 	d, err := s.ApplyAgain(e.ctx, front, e.rv, b)
 	e.ok(err)
-	if a := d.Decision.ApplyNow.Again; a == nil || a.By != "admin" || slices.Contains(d.Can, api.CanApplyAgain) {
+	if a := d.Again; a == nil || a.By != "admin" || slices.Contains(d.Can, api.CanApplyAgain) {
 		t.Errorf("after the click: %+v, can %v", a, d.Can)
 	}
 	if _, err := s.ApplyAgain(e.ctx, front, e.rv, b); code(err) != api.CodeWrongState {
@@ -427,7 +429,7 @@ func TestOnceMoreThatCannotBeMade(t *testing.T) {
 	e.b.Applier = noApply{}
 	e.b.Step(e.ctx)
 	r := e.want(e.rv, store.Applying)
-	if len(was) == 0 || !reflect.DeepEqual(r.Apply.Units, was) || r.Apply.OK || r.Apply.Error != "system.yaml can't be read" || r.Decision.ApplyNow.Again != nil {
+	if len(was) == 0 || !reflect.DeepEqual(r.Apply.Units, was) || r.Apply.OK || r.Apply.Error != "system.yaml can't be read" || r.AgainBy() != nil {
 		t.Errorf("%+v, before it %+v", r.Apply, was)
 	}
 }

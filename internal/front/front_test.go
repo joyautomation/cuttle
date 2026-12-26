@@ -254,14 +254,18 @@ func TestOriginRulesReachService(t *testing.T) {
 		t.Fatalf("front apply-now: %d %+v", r.StatusCode, svc.applied)
 	}
 	// And once more: the front only, with the result that it saw.
-	saw = `{"applied_at":"2026-12-24T01:02:03.123456789Z"}`
+	saw = `{"result":0}`
 	for _, o := range []string{twinO, unitO, "", "null"} {
 		if r := post("/_cuttle/api/requests/r1/apply-again", o, saw); r.StatusCode != 403 {
 			t.Errorf("apply-again from %q: %d", o, r.StatusCode)
 		}
 	}
-	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, saw); r.StatusCode != 200 || svc.again.AppliedAt.Nanosecond() != 123456789 {
+	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, saw); r.StatusCode != 200 || svc.again.Result == nil || *svc.again.Result != 0 {
 		t.Fatalf("front apply-again: %d %+v", r.StatusCode, svc.again)
+	}
+	// A page from before the results had numbers names none.
+	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, `{"applied_at":"2026-12-24T01:02:03.123456789Z"}`); r.StatusCode != 200 || svc.again.Result != nil {
+		t.Fatalf("an old page's apply-again: %d %+v", r.StatusCode, svc.again)
 	}
 	// The share route: the front only.
 	for _, o := range []string{twinO, unitO, ""} {

@@ -145,7 +145,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-unchecked', review, { saved: [{ unit: '', why: 'checking' }] });
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));
-	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false }, can: ['apply-again'] });
+	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false }, can: ['apply-again'], results: 1, apply_again: { result: 1, units: [{ unit: 'lift-station', commit: '5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d' }] } });
 	add('r-gating', fixture('detail_gating'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
 	add('r-withdrawn', fixture('detail_withdrawn'));
@@ -157,7 +157,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	state.onPlant = (id) => { const x = fixture('detail_ahead'); Object.assign(details[id], { state: x.state, decision: x.decision, merge: x.merge, apply: x.apply, remote: x.remote }); state.tell(id); };
 	const ACTS = {
 		'apply-now': (d, b) => Object.assign(d, { can: undefined, apply_now: undefined, decision: { ...d.decision, apply_now: { by: 'admin', at: '2026-12-15T16:10:00Z', why: b.why, along: b.along } } }),
-		'apply-again': (d) => Object.assign(d, { can: undefined, decision: { ...d.decision, apply_now: { ...d.decision.apply_now, again: { by: 'admin', at: '2026-12-15T16:20:00Z' } } } }),
+		'apply-again': (d) => Object.assign(d, { state: 'applying', can: undefined, apply_again: undefined, again: { by: 'admin', at: '2026-12-15T16:20:00Z' } }),
 		stop: (d, b) => withdrawn[b.phase]
 			? Object.assign(d, { state: 'rejected', can: undefined, waiting: undefined, decision: { kind: 'reject', by: 'admin', at: '', round: 1, reason: b.reason, withdrawn: withdrawn[b.phase] } })
 			: b.phase === 'ci'

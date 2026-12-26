@@ -24,7 +24,7 @@ const changes: [string, number, (c: Client) => Promise<unknown>][] = [
 	['answer', ACT_LIMIT, (c) => c.answer('r', [])],
 	['revert', ACT_LIMIT, (c) => c.revert('r')],
 	['applyNow', ACT_LIMIT, (c) => c.applyNow('r', { round: 1, commit: 'c', tree: 't', at: '', along: [], starts: [], named: [] } as never)],
-	['applyAgain', ACT_LIMIT, (c) => c.applyAgain('r', '')],
+	['applyAgain', ACT_LIMIT, (c) => c.applyAgain('r', 0)],
 	['pickup', ACT_LIMIT, (c) => c.pickup('r', 'x')],
 	['drop', ACT_LIMIT, (c) => c.drop('r')],
 	['withdraw', WITHDRAW_LIMIT, (c) => c.withdraw('r', 'checks', 1, '')],

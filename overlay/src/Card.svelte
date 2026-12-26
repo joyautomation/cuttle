@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { aheadLines, atStartText, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
+	import { aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -188,9 +188,10 @@
 	const now = $derived(d ? applyNowOf(d) : undefined);
 	let sureNow = $state(''); // the offer that the second step is about
 	const applyNow = () => { const o = d?.apply_now; sureNow = ''; return o && act(() => client.applyNow(d!.id, o)); };
-	const again = $derived(d?.can?.includes('apply-again') ? d.decision?.apply_now?.applied_at : undefined);
-	let sureAgain = $state(''); // the result that the second step is about
-	const applyAgain = () => { const at = again; sureAgain = ''; return at && act(() => client.applyAgain(d!.id, at)); };
+	const again = $derived(d?.can?.includes('apply-again') ? againOf(d) : undefined);
+	const onceMore = $derived(d ? againLines(d) : undefined);
+	let sureAgain = $state(''); // the offer that the second step is about
+	const applyAgain = () => { const o = again; sureAgain = ''; return o && act(() => client.applyAgain(d!.id, o.result)); };
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
@@ -249,6 +250,9 @@
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}
 	{#if ahead}
 		<div class={ahead.red ? 'flag red' : 'meta'} role={ahead.red ? 'status' : undefined} aria-label={ahead.red ? 'Ahead of the git server' : undefined}>{#each ahead.lines as l, i}<p>{#if ahead.red && !i}<b>{l}</b>{:else}{l}{/if}</p>{/each}</div>
+	{/if}
+	{#if onceMore}
+		<div class="flag red" role="status" aria-label="Once more">{#each onceMore as l, i}<p>{#if i}{l}{:else}<b>{l}</b>{/if}</p>{/each}</div>
 	{/if}
 	{#if endedLine}
 		<section aria-label="How it ended"><p class="notice">{endedLine}</p>{#if d.decision?.reason}<Prose text={d.decision.reason} />{/if}</section>
@@ -352,11 +356,11 @@
 	{/if}
 	{#if again}
 		<section class="actions" aria-label="Try again">
-			{#if sureAgain === again}
-				<div class="flag red" role="alert"><p><b>Put this revert on the plant once more?</b></p><p>A unit that runs it already isn't touched. The others are changed over or restarted, and one that can't run it is put back again.</p></div>
+			{#if sureAgain === again.key}
+				<div class="flag red" role="alert"><p><b>{again.head}</b></p>{#each again.lines as l}<p>{l}</p>{/each}</div>
 				<button class="reject" disabled={wait} onclick={applyAgain}>Put it on the plant</button>
 				<button disabled={wait} onclick={() => (sureAgain = '')}>Back</button>
-			{:else}<button disabled={wait} onclick={() => (sureAgain = again)}>Try again</button>{/if}
+			{:else}<button disabled={wait} onclick={() => (sureAgain = again.key)}>Try again</button>{/if}
 		</section>
 	{/if}
 	{#if d.can?.includes('pickup')}
@@ -413,7 +417,7 @@
 					{#if u.put_back?.length}<ul class="notice" aria-label="Old values of {clean(u.unit)}">{#each putBackLines(u) as l}<li>{l}</li>{/each}</ul>{/if}
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
-				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}A revert files a new request.</p>{/if}
+				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}{again ? 'Try again, above, puts it on the plant once more. ' : ''}A revert files a new request.</p>{/if}
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}

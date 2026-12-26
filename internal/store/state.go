@@ -20,7 +20,7 @@ const (
 	Applying    State = "applying"     // merged; the reconciler is applying it
 	Applied     State = "applied"      // terminal: applied and healthy
 	Rejected    State = "rejected"     // terminal
-	ApplyFailed State = "apply-failed" // terminal: main keeps the commit; the unit was rolled back
+	ApplyFailed State = "apply-failed" // terminal: main keeps the commit; the unit was rolled back. Only a person's Try again leaves it
 	Failed      State = "failed"       // terminal: a builder error left nothing to review
 )
 
@@ -72,6 +72,9 @@ var transitions = map[State][]State{
 		Applied,
 		ApplyFailed,
 	},
+	ApplyFailed: {
+		Applying, // a person has it put on the plant once more (Request.Again)
+	},
 }
 
 // Valid reports whether s is a known state.
@@ -84,8 +87,11 @@ func (s State) Valid() bool {
 	return false
 }
 
-// Terminal reports whether no transition leaves s.
-func (s State) Terminal() bool { return s.Valid() && len(transitions[s]) == 0 }
+// Terminal reports whether s is an end: Cuttle does nothing more by itself. Only a person's
+// word leaves one, and only apply-failed.
+func (s State) Terminal() bool {
+	return s == ApplyFailed || s.Valid() && len(transitions[s]) == 0
+}
 
 // CanTransition reports whether from → to is allowed.
 func CanTransition(from, to State) bool {

@@ -598,7 +598,7 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 			}
 			x.Remote.Trouble = ""
 			x.Remote.Detail += ". The change stays on main and goes out with the next approval unless it is reverted"
-			x.Apply = &contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
+			x.SetResult(contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}})
 			return nil
 		}))
 	}
@@ -791,7 +791,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		if errors.As(err, &ref) && r.RevertOf == "" {
 			_, terr := b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
 				x.Remote.Trouble, x.Remote.Detail = "", "merged here, not pushed: "+shortText(ref.Why)
-				x.Apply = &contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
+				x.SetResult(contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}})
 				return nil
 			}))
 			return true, terr

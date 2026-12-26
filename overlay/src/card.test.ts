@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -613,7 +613,7 @@ describe('a revert that goes onto the plant before its push', () => {
 	});
 	it('says that the git server lacks the branch when there are no commands for a main changed by hand', () => {
 		const d = fx('detail_ahead_again'), all = () => aheadLines(d)!.lines.join(' ');
-		d.decision!.apply_now!.again = undefined;
+		d.again = undefined;
 		expect(all()).toMatch(/has to put it back to a commit that Cuttle made/);
 		d.remote!.at_branch = undefined; d.git_fix = undefined;
 		expect(all()).toContain("doesn't have the branch that the git commands for this need (cuttle/r-20261215-0013)");
@@ -660,6 +660,26 @@ describe('a revert that goes onto the plant before its push', () => {
 		d.waiting = { why: 'local', text: 'a step failed here' }; expect(aheadLines(d)!.lines[1]).toBe('a step failed here.');
 		d.remote!.main_pushed = true; expect(aheadLines(d)!.lines).toHaveLength(2);
 		d.state = 'apply-failed'; expect(aheadLines(d)!.red).toBe(false);
+	});
+	it('names what each unit runs before a try again, and the number of the result goes back', () => {
+		const d = fx('detail_apply_failed'), o = againOf(d)!;
+		expect([o.result, o.head]).toEqual([1, 'Put this change on the plant once more?']);
+		expect(o.lines).toEqual(['booster is down.', 'lift-station runs 0c9e8d7f6a5b, without this change.', 'wet-well runs this change.',
+			expect.stringMatching(/^A unit that runs it already isn't touched while it is well\./), expect.stringMatching(/isn't checked again\.$/), expect.stringMatching(/^Old values that were ticked/)]);
+		d.apply_again!.ticked = undefined; d.apply_again!.units = []; d.revert_of = 'r-1';
+		expect(againOf(d)!.head).toBe('Put this revert on the plant once more?'); expect(againOf(d)!.lines).toHaveLength(2);
+		expect(againOf(d)!.key).not.toBe(o.key); // what the units run has changed: it asks again
+		d.apply_again = undefined; expect(againOf(d)).toBeUndefined();
+	});
+	it('says that an ordinary change goes there once more, and whose result is shown', () => {
+		const d = fx('detail_apply_failed');
+		expect(againLines(d)).toBeUndefined();
+		d.state = 'applying'; expect(againLines(d)).toBeUndefined(); // its first apply
+		d.again = { by: 'ben', at: '2026-12-15T16:20:00Z' };
+		expect(againLines(d)).toEqual([expect.stringMatching(/^ben is putting this change on the plant once more \(since /), 'The result below is from the try before.']);
+		expect(aheadLines(d)).toBeUndefined();
+		d.state = 'apply-failed'; expect(againLines(d)).toBeUndefined();
+		expect(againLines(fx('detail_ahead_again'))).toBeUndefined(); // aheadLines has it
 	});
 	it('says that it waits, and not that it goes, when another request holds it up', () => {
 		const d = fx('detail_remote_down');
