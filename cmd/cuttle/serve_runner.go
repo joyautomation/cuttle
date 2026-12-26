@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -75,8 +76,11 @@ func leaseTimes(s string) (builder.Times, error) {
 func lookup(reg *runnertoken.Registry) func(string) (runnerapi.Caller, error) {
 	return func(bearer string) (runnerapi.Caller, error) {
 		t, err := reg.Lookup(bearer)
-		if err != nil {
+		switch {
+		case errors.Is(err, runnertoken.ErrUnknown):
 			return runnerapi.Caller{}, err
+		case err != nil:
+			return runnerapi.Caller{}, fmt.Errorf("%w: %v", front.ErrTokenFile, err)
 		}
 		return t.Caller(), nil
 	}

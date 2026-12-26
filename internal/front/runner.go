@@ -15,6 +15,10 @@ import (
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 )
 
+// ErrTokenFile is Lookup's error when it can't tell whether a token is good,
+// because the file with the tokens can't be read or trusted.
+var ErrTokenFile = errors.New("the token file can't be read")
+
 // Runner serves the runner API, /_cuttle/runner/v1/. It
 // is a handler tree of its own: its handlers hold a runnerapi.Server, with
 // exactly the six runner methods, and no api.Service, so a runner token can
@@ -23,7 +27,7 @@ import (
 type Runner struct {
 	Server runnerapi.Server
 	// Lookup checks a bearer: the caller it names, or an error for an
-	// unknown or revoked token, or a token file that can't be trusted.
+	// unknown or revoked token, or ErrTokenFile. Either way nothing is served.
 	Lookup func(bearer string) (runnerapi.Caller, error)
 	Logf   func(format string, args ...any)
 
@@ -106,7 +110,7 @@ func (h *Runner) tellRefused(r *http.Request) {
 	h.logf("cuttle runner api: %d calls without a good runner token since the last line like this, the latest %s", n, from)
 }
 
-// caller checks the bearer. Failures answer 401 and say nothing more.
+// caller checks the bearer. A bad one gets a 401 that says nothing more.
 func (h *Runner) caller(w http.ResponseWriter, r *http.Request) (runnerapi.Caller, bool) {
 	a := r.Header.Get("Authorization")
 	tok, ok := strings.CutPrefix(a, "Bearer ")
@@ -116,6 +120,11 @@ func (h *Runner) caller(w http.ResponseWriter, r *http.Request) (runnerapi.Calle
 		return runnerapi.Caller{}, false
 	}
 	c, err := h.Lookup(tok)
+	if errors.Is(err, ErrTokenFile) {
+		// Not the token's fault, as far as anybody knows: a runner tries again after this.
+		runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeInternal, Message: "Cuttle can't check runner tokens now; its log says why"}, nil)
+		return runnerapi.Caller{}, false
+	}
 	if err != nil {
 		h.tellRefused(r)
 		runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeUnauthenticated, Message: "unknown or revoked runner token"}, nil)

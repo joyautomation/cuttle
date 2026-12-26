@@ -81,9 +81,9 @@ func TestRunnerInAGuest(t *testing.T) {
 		takes            bool
 		says, not        string
 	}{
-		{"an ordinary Linux", "6.8.0-49-generic", "none", nil, 1, true, "taking from", "guest"},
-		{"a cloud VM", "6.17.0-1010-azure", "microsoft", nil, 1, true, "taking from", "guest"},
-		{"WSL", wsl, "microsoft", nil, 1, true, "WARNING: this is WSL", "--guest"},
+		{"an ordinary Linux", "6.8.0-49-generic", "none", nil, exitStopTaken, true, "taking from", "guest"},
+		{"a cloud VM", "6.17.0-1010-azure", "microsoft", nil, exitStopTaken, true, "taking from", "guest"},
+		{"WSL", wsl, "microsoft", nil, exitStopTaken, true, "WARNING: this is WSL", "--guest"},
 		{"a Mac's VM", "6.8.0-49-generic", "apple", nil, exitGuest, false, "--guest=lima", "taking from"},
 		{"declared, and not one", "6.8.0-49-generic", "none", []string{"--guest=lima"}, exitGuest, false, `"none"`, "taking from"},
 		{"declared, and a mount that isn't listed", "6.8.0-49-generic", "apple", []string{"--guest=lima"}, exitGuest, false, `"/" (ext4) is mounted here`, ""},
@@ -136,7 +136,7 @@ func TestRunnerInAGuestThatPasses(t *testing.T) {
 				h.Dial = func(string) error { return os.ErrNotExist }
 				h.StateFS = func(string) (guest.FS, error) { return guest.FS{Magic: ext4, MountID: 22, Size: c.size}, nil }
 			}, "6.8.0-49-generic", "apple", append([]string{"--guest=lima"}, c.args...)...)
-			if code != 1 || len(takes) == 0 || !strings.Contains(takes[0], `"kernel":"6.8.0-49-generic"`) {
+			if code != exitStopTaken || len(takes) == 0 || !strings.Contains(takes[0], `"kernel":"6.8.0-49-generic"`) {
 				t.Errorf("exit %d, takes %q:\n%s", code, takes, said)
 			}
 			if strings.Contains(said, "WARNING: the guest's disk may grow") != c.warns {

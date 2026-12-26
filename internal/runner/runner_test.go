@@ -710,6 +710,58 @@ func TestRoundBudget(t *testing.T) {
 	}
 }
 
+// Only Cuttle's own word that it doesn't take the token wants a person. The same
+// from a proxy, or another refusal, ends the runner as before.
+func TestTokenThatCuttleRefusesStopsTheRunner(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		answer func(w http.ResponseWriter)
+		stops  bool
+	}{
+		{"Cuttle", func(w http.ResponseWriter) { st, b := apiErr(runnerapi.CodeUnauthenticated, nil); writeJSON(w, st, b) }, true},
+		{"Cuttle, forbidden", func(w http.ResponseWriter) { st, b := apiErr(runnerapi.CodeForbidden, nil); writeJSON(w, st, b) }, false},
+		{"a proxy's page", func(w http.ResponseWriter) { w.WriteHeader(401); io.WriteString(w, "<html>sign in") }, false},
+		{"a proxy's JSON", func(w http.ResponseWriter) { writeJSON(w, 401, map[string]string{"error": "unauthenticated"}) }, false},
+		{"a proxy, nothing", func(w http.ResponseWriter) { w.WriteHeader(401) }, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			h := newHarness(t, &funcAdapter{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { c.answer(w) }))
+			defer srv.Close()
+			u, err := url.Parse(srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.runner.Client = NewClient(u, testToken, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err = h.runner.Run(ctx)
+			var stop *ErrStopTaking
+			if err == nil || errors.As(err, &stop) != c.stops {
+				t.Fatalf("got %v, want a stop: %v", err, c.stops)
+			}
+			if c.stops && !strings.Contains(err.Error(), "unauthenticated") {
+				t.Errorf("it doesn't say why: %v", err)
+			}
+		})
+	}
+}
+
+// "internal" is Cuttle's own trouble, such as a token file that it can't read
+// now: a good runner tries again until it is over.
+func TestInternalIsTriedAgain(t *testing.T) {
+	h := newHarness(t, writes(nil))
+	h.srv.take = func(i int, b runnerapi.TakeBody) (int, any) {
+		if i < 2 {
+			return apiErr(runnerapi.CodeInternal, nil)
+		}
+		return http.StatusNoContent, nil
+	}
+	if err := h.run(t, func() bool { return len(h.srv.takes) >= 4 }); err != nil {
+		t.Fatalf("the runner ended: %v", err)
+	}
+}
+
 func TestAgentThatCantStartStopsTheRunner(t *testing.T) {
 	a := &funcAdapter{run: func(ctx context.Context, job adapter.Job, ev chan<- adapter.Event) (adapter.Result, error) {
 		return adapter.Result{}, adapter.NotStarted(errors.New("claude: start: no such file"))
