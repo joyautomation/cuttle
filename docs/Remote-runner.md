@@ -157,8 +157,8 @@ the README's step 6 makes the Claude token. The log should say
 `taking from https://<name>:8443`, and no line with `retrying` after it.
 
 If a supervisor such as systemd starts it, let it start again after an end, but not after exit code 3 (another `naut`
-version) or 4 (the runner stopped taking requests): these want a person. So does a runner that ends with `unauthenticated` (exit
-code 1, like other errors): its token is revoked or wrong, and starting it again won't help. After exit code 5 (a check
+version) or 4 (the runner stopped taking requests: the agent can't start, or Cuttle doesn't take the token, which is revoked or
+wrong): these want a person. After exit code 5 (a check
 of [its virtual machine](#in-a-virtual-machine-on-a-mac-or-in-wsl) failed, and no request was taken) let it start again, once a minute.
 
 ## In a virtual machine on a Mac, or in WSL
@@ -198,7 +198,7 @@ from your own files, if none of them are in it. **Nobody has tried this page's s
 | "holds something else than certificates" | You may have copied a key. Take the certificate only, and if it was the CA's key, make a new CA. |
 | "the runners' address doesn't go by this name" | `--runner-origin` is not what the runner has as `--server`, or the proxy doesn't pass on the name. |
 | "the runner API isn't on this address" | The proxy passes on to the front page's address, not to `--runner-addr`. |
-| "unauthenticated" | The token was revoked, or is another Cuttle's. |
+| "unauthenticated", exit code 4 | The token was revoked, or is another Cuttle's. |
 | `runner.auth "subscription" is not the token's "api-key"`, or the other way round | The token and the Claude option don't fit together. Make a token of the other kind (step 2), or use the other command of step 4. |
 | exit code 5, or a line with `--guest` | A check of the virtual machine failed; the line says which, and what to change. |
 | "runner.kernel" or "unknown field" | Cuttle is older than this runner: upgrade Cuttle first. |
