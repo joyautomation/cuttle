@@ -584,3 +584,122 @@ func TestARevertThatHasEndedIsTriedAgain(t *testing.T) {
 		}
 	}
 }
+
+// revertUnderLock files a revert of id when the click, which has its lock, reads the requests.
+type revertUnderLock struct {
+	store.Store
+	b  *Builder
+	do func()
+}
+
+func (s *revertUnderLock) List() ([]store.Request, error) {
+	if s.b.clickMu.TryLock() {
+		s.b.clickMu.Unlock()
+	} else if do := s.do; do != nil {
+		s.do = nil
+		do()
+	}
+	return s.Store.List()
+}
+
+// The click looks for a revert once more under its lock: one that was filed since the offer was
+// read is first.
+func TestAClickAfterARevertThatItsOfferDidNotSee(t *testing.T) {
+	e, _, id := failed(t)
+	seen, filed := e.get(id).Results, false
+	e.b.Store = &revertUnderLock{e.st, e.b, func() { filed = true; e.revert(id) }}
+	if _, err := e.b.ApplyAgain(e.ctx, id, "ben", &seen); !refusedState(err) || !filed {
+		t.Errorf("%v, filed %v", err, filed)
+	}
+	if r := e.want(id, store.ApplyFailed); r.Again != nil {
+		t.Errorf("%+v", r.Again)
+	}
+}
+
+// endsBefore has do happen between the click's read and its write.
+type endsBefore struct {
+	store.Store
+	do func()
+}
+
+func (s *endsBefore) Update(id string, fn func(*store.Request) error) (store.Request, error) {
+	if do := s.do; do != nil {
+		s.do = nil
+		do()
+	}
+	return s.Store.Update(id, fn)
+}
+
+// The push of a revert that is ahead gets through beside a click, and the revert ends by the
+// result that the click names. A click on a request that has ended is another one: it is refused,
+// as nothing would apply this one.
+func TestAClickOnARevertThatEndsMeanwhile(t *testing.T) {
+	e := notTaken(t)
+	e.b.Store = &endsBefore{e.b.Store, func() {
+		_, err := e.st.Transition(e.rv, store.ApplyFailed, func(x *store.Request) error { x.Remote.MainPushed = true; return nil })
+		e.ok(err)
+	}}
+	if err := e.again(); !refusedState(err) {
+		t.Errorf("the click: %v", err)
+	}
+	if r := e.want(e.rv, store.ApplyFailed); r.Again != nil || !r.CanApplyAgain() {
+		t.Errorf("%+v", r.Again)
+	}
+}
+
+// What the start came to is one click's result, also for a second click at the same time by the
+// clock.
+func TestAResultOfTheStartIsTakenOnce(t *testing.T) {
+	e, _, id := failed(t)
+	at := time.Now()
+	e.b.Now = func() time.Time { return at }
+	e.ok(e.tryAgain(id))
+	e.h.dies = true
+	e.untilDeath(func() { e.b.Step(e.ctx) })
+	e.serve(false)
+	e.starts()()
+	if r := e.ends(id, store.ApplyFailed); !r.Apply.AtStart || r.Results != 2 {
+		t.Fatalf("%+v", r.Apply)
+	}
+	n := e.tries("lift")
+	e.h.well = true
+	e.ok(e.tryAgain(id))
+	if r := e.ends(id, store.Applied); r.Apply.AtStart || e.tries("lift") != n+1 {
+		t.Errorf("the second click: %+v, tries %d, before %d", r.Apply, e.tries("lift"), n)
+	}
+}
+
+func TestAResultIsKeptUntilItsOwnRequestHasOne(t *testing.T) {
+	b := &Builder{unsaved: &startApply{id: "r-1"}, startApply: &startApply{id: "r-1"}}
+	if b.saved("r-2"); b.unsaved == nil || b.startApply == nil {
+		t.Error("another request's took it away")
+	}
+	if b.saved("r-1"); b.unsaved != nil || b.startApply != nil {
+		t.Error("it is still kept")
+	}
+}
+
+// The step of a revert that went ahead, was pushed and is tried again keeps failing: it gives up
+// as any other does, with the old result, and holds nothing back.
+func TestATryAfterThePushGivesUp(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	e, good, id := failed(t)
+	fr := newFakeRemote()
+	fr.remoteMain, _ = e.ws.Head(e.ctx)
+	e.b.Remote = fr
+	_, err := e.st.Transition(id, store.Applying, func(x *store.Request) error {
+		d := *x.Decision
+		d.ApplyNow = &store.ApplyNow{By: "ana", At: at, AppliedAt: &at}
+		x.RevertOf, x.Remote, x.Decision, x.Again = "r-gone", &store.RemoteGate{MainPushed: true}, &d, &store.Again{By: "ana"}
+		return nil
+	})
+	e.ok(err)
+	ws := e.b.WS
+	e.b.WS = noDiff{ws}
+	for range MaxErrors {
+		e.b.Step(e.ctx)
+	}
+	if r := e.want(id, store.ApplyFailed); r.Again != nil || r.Results != 2 || len(r.Apply.Units) != 2 || r.Apply.Units[0].Commit != good || !e.offered(id) {
+		t.Errorf("%+v", r.Apply)
+	}
+}

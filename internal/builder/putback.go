@@ -62,6 +62,11 @@ func holdsChoice(r store.Request, approved time.Time) bool {
 	return keepsChoice(r) && r.Decision.At.Equal(approved)
 }
 
+// neverStarted: the approval of approved ended before r's apply came to any unit.
+func neverStarted(r store.Request, approved time.Time) bool {
+	return r.State == store.ApplyFailed && r.Decision != nil && r.Decision.At.Equal(approved) && r.Apply != nil && len(r.Apply.Units) == 0
+}
+
 // offerPutBack takes the ticks from l that the revert isn't known to take. fits is what is known of
 // it, if that holds.
 func offerPutBack(l *api.RevertedUnit, fits map[string]bool, holds bool) {
@@ -149,12 +154,18 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 	return done, nil
 }
 
-func (b *Builder) dropPutBack(unit, id string) {
+func (b *Builder) dropPutBack(unit, id string) error {
 	err := b.Saved.DropPutBack(unit, id)
 	if err != nil && !b.putLogged {
 		b.Logf("builder: %s: removing the old values of %s that were to be put back: %v", id, unit, err)
 	}
 	b.putLogged = err != nil
+	return err
+}
+
+// notPutBack says in the activity of r that what was chosen for unit isn't put back.
+func (b *Builder) notPutBack(r store.Request, unit string) {
+	b.say(r, "The old values that were to be put back into "+unit+" are not: it wasn't started")
 }
 
 // sweepPutBacks removes every choice whose approval is gone, or whose revert has its result. It
@@ -170,8 +181,11 @@ func (b *Builder) sweepPutBacks() {
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			continue
 		}
-		if err != nil || !holdsChoice(r, p.Approved) {
-			b.dropPutBack(p.Unit, p.Request)
+		if err == nil && holdsChoice(r, p.Approved) {
+			continue
+		}
+		if b.dropPutBack(p.Unit, p.Request) == nil && err == nil && len(p.Names) > 0 && neverStarted(r, p.Approved) {
+			b.notPutBack(r, p.Unit) // a try of it later doesn't either
 		}
 	}
 }
@@ -226,7 +240,7 @@ func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
 	}
 	for u := range b.chosen(r) {
 		if !slices.ContainsFunc(res.Units, func(x contract.UnitApply) bool { return x.Unit == u }) {
-			b.say(r, "The old values that were to be put back into "+u+" are not: it wasn't started")
+			b.notPutBack(r, u)
 		}
 	}
 	for i := range res.Units {

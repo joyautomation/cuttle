@@ -183,9 +183,8 @@ func (b *Builder) pick(all []store.Request) (job *store.Request, heldBack []stri
 	}
 	for _, r := range all {
 		if (r.State == store.Approved && r.GoesNow() || r.AppliesAgain()) && b.pushWaits(r) {
-			// Merged, and its step kept failing: it rests, and holds its place on main. One that
-			// is applied again does so after its push too: a later change that got onto the plant
-			// meanwhile would go off it again.
+			// Merged, and its step kept failing: it rests, and holds its place on main. A later
+			// change that got onto the plant meanwhile would go off it again.
 			approved, rejected = nil, nil
 		}
 	}

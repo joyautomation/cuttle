@@ -299,6 +299,38 @@ func TestAPutBackOfAUnitWithoutAResult(t *testing.T) {
 	}
 }
 
+// Its apply gave up before any unit was tried: the choice goes, and the activity says so once. A
+// later try puts nothing back.
+func TestAPutBackOfARevertThatGaveUp(t *testing.T) {
+	for _, units := range [][]contract.UnitApply{{}, {{Unit: "lift", OK: true}}} {
+		e, r := putSetup(t)
+		e.ok(e.approves(r, "t1"))
+		_, err := e.st.Transition(r, store.Applying, func(x *store.Request) error { x.Merge = "m"; return nil })
+		e.ok(err)
+		_, err = e.st.Transition(r, store.ApplyFailed, func(x *store.Request) error {
+			x.SetResult(contract.ApplyResult{Commit: "m", Units: units})
+			return nil
+		})
+		e.ok(err)
+		said := 0
+		e.b.Sink = sinkFunc(func(id string, _ int, ev Event) {
+			if id == r && strings.Contains(ev.Text, "back into lift are not") {
+				said++
+			}
+		})
+		e.f.dropErr = errors.New("busy")
+		e.b.sweepPutBacks()
+		if e.f.dropErr = nil; said != 0 {
+			t.Error("it says so of a choice that is still there")
+		}
+		e.b.sweepPutBacks()
+		e.b.sweepPutBacks()
+		if want := 1 - len(units); said != want || len(e.f.kept) != 0 {
+			t.Errorf("%d units in its result: said %d times, kept %v", len(units), said, e.f.kept)
+		}
+	}
+}
+
 // A choice is kept for one approval that has no result yet, however a request left that.
 func TestAChoiceGoesWithItsApproval(t *testing.T) {
 	at := time.Date(2026, 12, 25, 9, 0, 0, 5, time.UTC)

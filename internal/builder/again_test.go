@@ -277,9 +277,9 @@ func TestOnceMoreGoesFirst(t *testing.T) {
 	}
 }
 
-// Its step keeps failing here: it rests, says so, and nothing lands on it meanwhile. That
-// holds after its push as well, with a remote and without: the later change would go off
-// the plant again. A click ends an earlier rest.
+// Its step keeps failing here: it rests, says so, and nothing lands on it meanwhile: the later
+// change would go off the plant again. After its push it ends instead, with a remote and
+// without, by what the try came to, and the later change goes on. A click ends an earlier rest.
 func TestNothingLandsBeforeOnceMoreIsDone(t *testing.T) {
 	for _, c := range []struct{ pushed, remote bool }{{false, true}, {true, true}, {true, false}} {
 		e := notTaken(t)
@@ -304,6 +304,18 @@ func TestNothingLandsBeforeOnceMoreIsDone(t *testing.T) {
 			if did, err := e.b.Step(e.ctx); !did || err == nil {
 				t.Fatalf("%+v, error %d: %v %v", c, i, did, err)
 			}
+		}
+		if c.pushed {
+			if r := e.want(e.rv, store.Applied); r.AgainBy() != nil || !r.Apply.OK || e.p.swaps[r.Merge] != 1 {
+				t.Errorf("%+v: %+v, applied %v", c, r.Apply, e.p.swaps)
+			}
+			ns.on = false
+			for i := 0; i < 8 && !e.get(e.x).State.Terminal(); i++ {
+				e.b.Step(e.ctx)
+				e.ck.add(time.Minute)
+			}
+			e.want(e.x, store.Applied)
+			continue
 		}
 		e.quiet(fmt.Sprintf("%+v: it rests, and nothing gets past it", c))
 		if r := e.want(e.rv, store.Applying); !r.AppliesAgain() || e.get(e.x).Merge != "" {

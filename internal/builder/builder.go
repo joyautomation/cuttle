@@ -96,7 +96,7 @@ type Builder struct {
 	ciDue     map[string]time.Time           // when a waiting request's next CI read is due
 	pushTries map[string]int                 // failed pushes of main in a row, per request (backoff)
 	landMu    sync.Mutex                     // Land, the push of main and a person's Stop: one at a time
-	clickMu   sync.Mutex                     // Land and a person's ApplyNow; taken after landMu, never held in a call of the remote's
+	clickMu   sync.Mutex                     // Land, and a person's ApplyNow, ApplyAgain and Revert: one at a time; taken after landMu, never held in a call of the remote's
 	asking    context.CancelFunc             // ends the call of the remote's that the loop is in, nil for none (ask)
 	hurry     bool                           // an ApplyNow came since the step began
 	dropped   map[string]droppedClick        // why a person's ApplyNow wasn't followed, by request, until the next one
@@ -722,7 +722,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	if gerr != nil {
 		b.Logf("builder: %s: giving up: %v", r.ID, gerr)
 	} else {
-		b.saved()
+		b.saved(r.ID)
 		if end, e := b.Store.Get(r.ID); e == nil && end.State.Terminal() {
 			b.endRemote(context.Background(), end)
 		}
