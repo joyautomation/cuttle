@@ -8,6 +8,7 @@ package guest
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -472,17 +473,21 @@ var errSudo = errors.New("the runner's account can use sudo without a password, 
 
 // viaManager has the user's systemd start a program. It starts it without the
 // runner's no_new_privs, as it would for whatever got out of the sandbox.
+// Without --expand-environment=no (systemd 254 and later) it would put its own
+// values into a script that says ${...} or $$.
 func viaManager(args ...string) []string {
 	return append([]string{"systemd-run", "--user", "--pipe", "--wait", "--collect", "--quiet",
-		"--property=RuntimeMaxSec=" + strconv.Itoa(int(accountTimeout/time.Second)), "--"}, args...)
+		"--property=RuntimeMaxSec=" + strconv.Itoa(int(accountTimeout/time.Second)), "--expand-environment=no", "--"}, args...)
 }
 
 // programs are what askAccount starts.
 type programs struct{ sudo, id, getent string }
 
-// accountScript prints each answer, then "== name exit-code" on a line of its own.
+// accountScript prints each answer, then "== mark name exit-code" on a line of its
+// own. The mark is new each time, so nothing that sudo prints can be taken for one.
 const accountScript = `LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin; export LC_ALL PATH
-ask() { k=$1; shift; "$@" 2>&1; printf '\n== %s %s\n' "$k" "$?"; }
+mark=$5
+ask() { k=$1; shift; "$@" 2>&1; printf '\n== %s %s %s\n' "$mark" "$k" "$?"; }
 name=$("$2" -un)
 ask name "$2" -un
 ask groups "$2" -G "$name"
@@ -508,7 +513,8 @@ type answer struct {
 func askAccount(ctx context.Context, via func(...string) []string, p programs, gid int, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	argv := via("/bin/sh", "-c", accountScript, "sh", p.sudo, p.id, p.getent, strconv.Itoa(gid))
+	mark := rand.Text()
+	argv := via("/bin/sh", "-c", accountScript, "sh", p.sudo, p.id, p.getent, strconv.Itoa(gid), mark)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.WaitDelay = time.Second
 	var out bytes.Buffer
@@ -520,8 +526,8 @@ func askAccount(ctx context.Context, via func(...string) []string, p programs, g
 	said := map[string]answer{}
 	var text []string
 	for _, l := range strings.Split(out.String(), "\n") {
-		if f := strings.Fields(l); len(f) == 3 && f[0] == "==" {
-			said[f[1]] = answer{strings.TrimSpace(strings.Join(text, "\n")), f[2]}
+		if f := strings.Fields(l); len(f) == 4 && f[0] == "==" && f[1] == mark {
+			said[f[2]] = answer{strings.TrimSpace(strings.Join(text, "\n")), f[3]}
 			text = nil
 		} else {
 			text = append(text, l)
