@@ -44,8 +44,23 @@ func TestStuckTasksAreBounded(t *testing.T) {
 		!strings.Contains(got, "3 more tasks are not scanning: what they write is old too.\n"+notKnown) {
 		t.Errorf("got:\n%s", got)
 	}
-	if got := stuck(t, tasks[:unitread.MaxStuck]...); strings.Contains(got, "more tasks") {
+	one := stuck(t, tasks[:unitread.MaxStuck+1]...)
+	if !strings.Contains(one, "1 more task is not scanning: what it writes is old too.\n"+notKnown) {
+		t.Errorf("one more:\n%s", one)
+	}
+	if two := stuck(t, tasks[:unitread.MaxStuck+2]...); !strings.Contains(two, "2 more tasks are not scanning") {
+		t.Errorf("two more:\n%s", two)
+	}
+	if got := stuck(t, tasks[:unitread.MaxStuck]...); strings.Contains(got, "more task") {
 		t.Errorf("all are told:\n%s", got)
+	}
+}
+
+func TestAnUnreadStuckListIsSaid(t *testing.T) {
+	got := section(t, []string{"A"}, known(unitread.State{Tags: map[string]any{"A": 1}, StuckUnread: true}))
+	want := "Whether a task has stopped scanning couldn't be read: a value may be old.\n\n- `A` = `1`\n\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 

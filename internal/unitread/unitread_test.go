@@ -130,7 +130,7 @@ func TestQueries(t *testing.T) {
 func TestRefusedBeforeTheUnit(t *testing.T) {
 	u := fakeUnit(t)
 	for name, p := range map[string][]string{
-		"none": nil, "blank": {"P*", "  "}, "empty": {""}, "a comma": {","}, "two in one": {"P*,*"}, "a bad glob": {"P*", "x[a"}, "too many": slices.Repeat([]string{"P*"}, MaxPatterns+1),
+		"none": nil, "blank": {"P*", "  "}, "empty": {""}, "a comma": {","}, "two in one": {"P*,*"}, "a bad glob": {"P*", "x[a"}, "an escape of a trimmed blank": {`P*\ `}, "too many": slices.Repeat([]string{"P*"}, MaxPatterns+1),
 	} {
 		if _, err := u.State(t.Context(), "lift", p); code(err) != api.CodeValidation {
 			t.Errorf("patterns, %s: %v", name, err)
@@ -302,7 +302,50 @@ func TestStateOfABigUnitIsNarrowedByTheUnit(t *testing.T) {
 	})
 	s, err := u.State(t.Context(), "lift", []string{"P*", "T1"})
 	last, n := u.asked()
-	if err != nil || len(s.Tags) != 1 || n != 2 || last.URL.Query().Get("tags") != "P*,T1" {
-		t.Errorf("%v after %d calls, the last %s: %v", s.Tags, n, last.URL, err)
+	if err != nil || len(s.Tags) != 1 || !s.Narrowed || n != 2 || last.URL.Query().Get("tags") != "P*,T1" {
+		t.Errorf("%+v after %d calls, the last %s: %v", s, n, last.URL, err)
+	}
+	u.does(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("tags") == "" {
+			w.Write([]byte(`{"tags":{"A":"` + strings.Repeat("a", MaxBody) + `"}}`))
+			return
+		}
+		http.Error(w, "EVIL words", http.StatusBadRequest)
+	})
+	if _, err := u.State(t.Context(), "lift", []string{"P*"}); code(err) != api.CodeValidation || strings.Contains(err.Error(), "EVIL") {
+		t.Errorf("a pattern the unit refuses: %v", err)
+	}
+}
+
+// A list of stuck tasks of another shape costs the list, not the read.
+func TestAStuckListOfAnotherShape(t *testing.T) {
+	u := fakeUnit(t)
+	read := func(stuck string) map[string]State {
+		u.does(func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"tags":{"A":9007199254740993}` + stuck + `}`))
+		})
+		matched, err := u.State(t.Context(), "lift", []string{"A"})
+		if err != nil {
+			t.Fatalf("%s: %v", stuck, err)
+		}
+		whole, err := u.Whole(t.Context(), "lift")
+		if err != nil {
+			t.Fatalf("%s: %v", stuck, err)
+		}
+		return map[string]State{"State": matched, "Whole": whole}
+	}
+	for _, v := range []string{`"slow"`, `{"task":"slow"}`, `["slow"]`, `[{"task":"a"},{"task":"slow","sinceMs":1.5}]`, `[{"task":"slow","sinceMs":"1"}]`, `7`} {
+		for name, s := range read(`,"stuck":` + v) {
+			if !s.StuckUnread || len(s.Stuck) != 0 || len(s.Tags) != 1 || s.Tags["A"].(interface{ String() string }).String() != "9007199254740993" {
+				t.Errorf("%s, %s: %+v", name, v, s)
+			}
+		}
+	}
+	for v, n := range map[string]int{``: 0, `,"stuck":null`: 0, `,"stuck":[]`: 0, `,"stuck":[{"task":"slow","sinceMs":5,"why":1}]`: 1} {
+		for name, s := range read(v) {
+			if s.StuckUnread || s.Narrowed || len(s.Stuck) != n {
+				t.Errorf("%s, %s: %+v", name, v, s)
+			}
+		}
 	}
 }

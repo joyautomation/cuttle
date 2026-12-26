@@ -585,6 +585,9 @@ func owner(declared map[string]bool, name string) string {
 // stuckLines says which tasks aren't scanning. Their values aren't marked:
 // which tags a task writes isn't known.
 func stuckLines(w *bytes.Buffer, st unitread.State) {
+	if st.StuckUnread {
+		w.WriteString("Whether a task has stopped scanning couldn't be read: a value may be old.\n\n")
+	}
 	named, more := st.Stalled()
 	if len(named) == 0 {
 		return
@@ -600,7 +603,9 @@ func stuckLines(w *bytes.Buffer, st unitread.State) {
 		}
 		fmt.Fprintf(w, "Task %s %s: %s old, not live.\n", val(hidden(t.Task)), since, writes)
 	}
-	if more > 0 {
+	if more == 1 {
+		w.WriteString("1 more task is not scanning: what it writes is old too.\n")
+	} else if more > 1 {
 		fmt.Fprintf(w, "%d more tasks are not scanning: what they write is old too.\n", more)
 	}
 	w.WriteString("Which tags a task writes isn't known here, so no value is marked for this.\n\n")

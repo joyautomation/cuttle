@@ -61,7 +61,30 @@ type State struct {
 	Forces  map[string]any    `json:"forces"`
 	// Stuck is the tasks that aren't scanning. A controller too old to say
 	// gives none.
-	Stuck []StuckTask `json:"stuck"`
+	Stuck []StuckTask `json:"-"`
+	// StuckUnread: the list was of another shape, so Stuck says nothing.
+	StuckUnread bool `json:"-"`
+	// Narrowed: the controller matched the patterns, not Cuttle.
+	Narrowed bool `json:"-"`
+}
+
+// UnmarshalJSON takes the stuck tasks apart from the rest, so that a list of
+// another shape costs no value.
+func (s *State) UnmarshalJSON(b []byte) error {
+	type plain State
+	in := struct {
+		*plain
+		Stuck json.RawMessage `json:"stuck"`
+	}{plain: (*plain)(s)}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber() // as get does: this decoder is a new one
+	if err := d.Decode(&in); err != nil {
+		return err
+	}
+	if len(in.Stuck) > 0 && json.Unmarshal(in.Stuck, &s.Stuck) != nil {
+		s.Stuck, s.StuckUnread = nil, true
+	}
+	return nil
 }
 
 // Meta is GET /api/meta: each tag's type and description. Quality is true
@@ -171,18 +194,20 @@ func (r *Reader) State(ctx context.Context, unit string, patterns []string) (Sta
 		}
 	}
 	for _, p := range patterns {
-		if _, err := path.Match(flat(p), ""); err != nil {
+		if _, err := path.Match(flat(strings.TrimSpace(p)), ""); err != nil {
 			return State{}, invalid("the unit refused a tag pattern")
 		}
 	}
-	// The controller's own patterns don't match a "/", so the tags are read
-	// whole and matched here.
+	// The controller's * and ? don't span a "/", so the tags are read whole
+	// and matched here.
 	out, err := r.Whole(ctx, unit)
 	if e := (*api.Error)(nil); errors.As(err, &e) && e.Code == api.CodeTooLarge {
 		// Too much to take at once: the controller narrows it, and a name
 		// with a "/" is then matched only as the controller does.
-		out = State{}
-		err = r.get(ctx, unit, pathState, url.Values{"tags": {strings.Join(patterns, ",")}}, &out, nil)
+		out = State{Narrowed: true}
+		err = r.get(ctx, unit, pathState, url.Values{"tags": {strings.Join(patterns, ",")}}, &out, map[int]error{
+			http.StatusBadRequest: invalid("the unit refused a tag pattern"),
+		})
 		return out, err
 	}
 	if err != nil {
@@ -220,8 +245,8 @@ func matchAny(patterns []string, name string) bool {
 // flat takes from a "/" what path.Match makes of it: a * then spans it.
 func flat(s string) string { return strings.ReplaceAll(s, "/", "\x00") }
 
-// Whole reads every tag. It asks without patterns: no pattern matches a tag
-// whose name holds a "/".
+// Whole reads every tag. It asks without patterns: the controller's * and ?
+// leave out a name that holds a "/".
 func (r *Reader) Whole(ctx context.Context, unit string) (State, error) {
 	var out State
 	err := r.get(ctx, unit, pathState, nil, &out, nil)

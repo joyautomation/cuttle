@@ -52,3 +52,27 @@ func TestReadTagsSaysWhatIsNotScanning(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+func TestReadTagsSaysWhatItCouldNotRead(t *testing.T) {
+	read := func(st unitread.State) string {
+		s := &Server{units: stateOnly{st: st}}
+		v, err := s.readTags(t.Context(), api.Caller{}, tagArgs{Unit: "lift", Tags: []string{"*"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := read(unitread.State{}); strings.Contains(got, "scanning") || strings.Contains(got, "slash") {
+		t.Errorf("all was read: %s", got)
+	}
+	if got := read(unitread.State{StuckUnread: true}); !strings.Contains(got, `"not_scanning_unread":true`) || strings.Contains(got, "slash") {
+		t.Errorf("%s", got)
+	}
+	if got := read(unitread.State{Narrowed: true}); !strings.Contains(got, `"slash_names_may_be_missing":true`) || strings.Contains(got, "unread") {
+		t.Errorf("%s", got)
+	}
+}
