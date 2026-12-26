@@ -119,8 +119,10 @@ in_vm booted
 
 step "a request"
 "$cuttle" service-token add --state state --name ci --out service-token
-api() { curl -fsS -H "Authorization: Bearer $(cat service-token)" "$@"; }
-id=$(api -F text="Say what the program does" -F refs='[{"kind":"ci","id":"vm/1"}]' http://127.0.0.1:8080/_cuttle/service/v1/requests | jq -r .id)
+api() { curl -sS --fail-with-body -H "Authorization: Bearer $(cat service-token)" "$@"; }
+api -F text="Say what the program does" -F refs='[{"kind":"reef-gap","id":"vm/1"}]' http://127.0.0.1:8080/_cuttle/service/v1/requests >request.json ||
+  die "it doesn't take the request: $(cat request.json)"
+id=$(jq -er .id request.json)
 echo "$id"
 for _ in $(seq 100); do
   state=$(api "http://127.0.0.1:8080/_cuttle/service/v1/requests/$id" | jq -r .state)
@@ -128,6 +130,8 @@ for _ in $(seq 100); do
   sleep 3
 done
 [ "$state" = review ] || die "the request is $state"
+# A round that failed on the runner also ends in review, so look for the agent's change.
+git --git-dir system.git show "req/$id:units/scada/README.md" | grep -F "changed by CI's fake agent" || die "$id is in review without the agent's change"
 echo "$id is in $state"
 "$cuttle" runner-token revoke --state state --name vm
 in_vm revoked
