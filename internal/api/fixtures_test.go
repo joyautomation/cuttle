@@ -220,9 +220,10 @@ func present(v any, prefix string, out map[string]bool) {
 var diffKinds = regexp.MustCompile(`^diff\.(screens|logic|tests|config|system)`)
 
 // neverShown are fields the store keeps that the API scrubs: a
-// round's lease id and the token id of its upload. No fixture may show
+// round's lease id, the token id of its upload, and the old place of again. No fixture may show
 // them, and the coverage check doesn't ask for them.
-var neverShown = map[string]bool{"rounds[].lease": true, "rounds[].upload_token": true}
+var neverShown = map[string]bool{"rounds[].lease": true, "rounds[].upload_token": true,
+	"decision.apply_now.again": true, "decision.apply_now.again.by": true, "decision.apply_now.again.at": true}
 
 // The detail fixtures together, and the instance fixture, show every field,
 // so the overlay sees a value for each one.

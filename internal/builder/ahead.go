@@ -40,7 +40,7 @@ func (s ApplySeen) of(x store.Request) error {
 	}
 	d := x.Decision
 	if d.Round != s.Round || d.Commit != s.Commit || d.Tree != s.Tree || !d.At.Equal(s.At) || troubleOf(x) != s.Why {
-		return &store.WrongStateError{State: x.State, Why: "the request has moved on from what the card showed"}
+		return &store.WrongStateError{State: x.State, Why: whyMoved}
 	}
 	return nil
 }
@@ -212,43 +212,6 @@ func (b *Builder) saveClick(r store.Request, by string, seen ApplySeen, g goes) 
 		x.Decision = &d
 		return nil
 	})
-}
-
-// ApplyAgain is a person's word that the revert id, which is ahead and which some unit
-// didn't take, goes onto the plant once more. seen is when the result that they saw was
-// saved. The caller has checked who. It is the same commit of the same approval, so there
-// is nothing new to check, and a unit that runs it keeps running.
-func (b *Builder) ApplyAgain(id, by string, seen time.Time) (store.Request, error) {
-	b.init()
-	if b.Remote == nil {
-		return store.Request{}, &store.WrongStateError{Why: "Cuttle runs without a git server"}
-	}
-	out, err := b.Store.UpdateApplyNow(id, func(x *store.Request) error {
-		switch {
-		case !x.CanApplyAgain():
-			return &store.WrongStateError{State: x.State, Why: "it isn't a revert that some unit didn't take and whose push isn't through"}
-		case !x.Decision.ApplyNow.AppliedAt.Equal(seen):
-			return &store.WrongStateError{State: x.State, Why: "the request has moved on from what the card showed"}
-		}
-		d, a := *x.Decision, *x.Decision.ApplyNow
-		a.Again = &store.Again{By: by, At: b.now().UTC()}
-		d.ApplyNow = &a
-		x.Decision = &d
-		return nil
-	})
-	if err != nil {
-		return store.Request{}, err
-	}
-	b.say(out, oneLine(by)+" puts this revert on the plant once more")
-	b.mu.Lock()
-	b.hurry = true
-	delete(b.rest, id)
-	if b.asking != nil {
-		b.asking()
-	}
-	b.mu.Unlock()
-	b.Wake()
-	return out, nil
 }
 
 // whyNow is Cuttle's words for what kept the revert waiting: they go into a commit.
@@ -504,7 +467,7 @@ func stillGoing(cur, was store.Request) error {
 
 // errPutOff is a call of the remote's that a person's ApplyNow or ApplyAgain ended. It says nothing of
 // the remote, nor of the request that the call was for.
-var errPutOff = errors.New("put off for a revert that goes onto the plant now")
+var errPutOff = errors.New("put off for what a person puts on the plant now")
 
 // ask makes one call of the remote's that a person's ApplyNow ends (errPutOff).
 func (b *Builder) ask(outer context.Context, call func(context.Context) error) error {
@@ -537,14 +500,29 @@ func (b *Builder) noHurry() {
 
 // applyFirst puts r on the plant before the push, or once more, and saves the units' result
 // and that it has one in a single write. A crash before that write applies again, which does
-// nothing to a unit that runs r. A shutdown is no result.
+// nothing to a unit that runs r. A shutdown is no result. What ended before its push, or
+// never went before it, ends with that write as well.
 func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Request, error) {
-	res, err := b.converge(ctx, r)
+	apply := b.converge
+	if r.AppliesAgain() {
+		apply = b.tryOnce
+	}
+	res, err := apply(ctx, r)
 	if err != nil {
 		return r, err
 	}
 	if ctx.Err() != nil {
 		return r, ctx.Err()
+	}
+	if a := r.Decision.ApplyNow; a == nil || a.AppliedAt == nil && !r.GoesNow() {
+		r, err := b.Store.Transition(r.ID, endState(&res), store.From(store.Applying, func(x *store.Request) error {
+			x.SetResult(res)
+			return nil
+		}))
+		if err == nil {
+			b.saved()
+		}
+		return r, err
 	}
 	now := b.now().UTC()
 	r, err = b.Store.UpdateApplyNow(r.ID, func(x *store.Request) error {
@@ -552,14 +530,18 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 			return &store.WrongStateError{State: x.State, Why: "it isn't on its way to the plant"}
 		}
 		d, a := *x.Decision, *x.Decision.ApplyNow
-		a.AppliedAt, a.Again = &now, nil
+		if a.AppliedAt == nil || x.PushOwed() {
+			a.AppliedAt = &now // after its push it stays when it was there before that
+		}
 		d.ApplyNow = &a
-		x.Decision, x.Apply = &d, &res
+		x.Decision = &d
+		x.SetResult(res)
 		return nil
 	})
 	if err != nil {
 		return r, err
 	}
+	b.saved()
 	b.mu.Lock()
 	delete(b.rest, r.ID)
 	delete(b.ciDue, r.ID)
@@ -727,7 +709,7 @@ func (b *Builder) aheadNews(st *api.InstanceStatus) {
 			continue
 		}
 		a := r.Decision.ApplyNow
-		x := api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt, Again: a.Again,
+		x := api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt, Again: r.AgainBy(),
 			OK: a.AppliedAt != nil && allRunIt(r.Apply)}
 		st.Ahead = append(st.Ahead, x)
 		if st.UnpushedRevert != nil && st.UnpushedRevert.Request == r.ID {

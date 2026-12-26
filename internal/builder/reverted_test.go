@@ -240,9 +240,16 @@ func (g *countGit) After(ctx context.Context, c, old string) (bool, error) {
 	return g.Workspace.After(ctx, c, old)
 }
 
-// A revert that lift took and tank didn't is applied again. Lift runs it then, so the second result
-// says nothing about lift's start, and the first is gone.
+// A revert that lift took and tank didn't is applied again. Lift runs it then, so the second try
+// says nothing about lift's start: its line is the first one's. An older Cuttle saved the second,
+// and the first was gone.
 func TestTheListOfARevertThatWasAppliedAgain(t *testing.T) {
+	for _, older := range []bool{false, true} {
+		listOfARevertThatWasAppliedAgain(t, older)
+	}
+}
+
+func listOfARevertThatWasAppliedAgain(t *testing.T, older bool) {
 	o, fr, ck, target := remoteOrder(t)
 	e := &cutEnv{orderEnv: o, fr: fr, ck: ck, p: &plant{swaps: map[string]int{}}}
 	e.wire(&cutter{}, true)
@@ -271,15 +278,21 @@ func TestTheListOfARevertThatWasAppliedAgain(t *testing.T) {
 		t.Fatalf("%+v, runs %v", r.Apply, h.runs)
 	}
 	h.sick = false
-	_, err := e.b.ApplyAgain(rv, "ben", *e.get(rv).Decision.ApplyNow.AppliedAt)
+	seen := e.get(rv).Results
+	_, err := e.b.ApplyAgain(e.ctx, rv, "ben", &seen)
 	e.ok(err)
 	e.one()
 	fr.down(nil)
 	ck.add(6 * time.Minute)
 	steps(rv)
 	r := e.want(rv, store.Applied)
-	if i := slices.IndexFunc(r.Apply.Units, func(u contract.UnitApply) bool { return u.Unit == "lift" }); i < 0 || r.Apply.Units[i].Action != contract.ActionNone {
-		t.Fatalf("this test shows nothing: %+v", r.Apply)
+	if i := slices.IndexFunc(r.Apply.Units, func(u contract.UnitApply) bool { return u.Unit == "lift" }); i < 0 || r.Apply.Units[i].Action == contract.ActionNone {
+		t.Fatalf("lift's line: %+v", r.Apply)
+	} else if !older {
+		return // that line has the list (TestKeptLines)
+	} else {
+		_, err := e.st.Update(rv, func(x *store.Request) error { x.Apply.Units[i].Action = contract.ActionNone; return nil })
+		e.ok(err)
 	}
 	e.b.Saved = &fakeSaved{lists: []contract.LostList{{From: before, To: ran}}, wants: func(string) ([]string, error) { return nil, nil }}
 	back := e.revert(rv)

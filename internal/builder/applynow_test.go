@@ -15,7 +15,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
-func (e *cutEnv) service() *Service {
+func (e *orderEnv) service() *Service {
 	e.t.Helper()
 	s, err := NewService(e.st, e.b, "dev-1", nil)
 	e.ok(err)

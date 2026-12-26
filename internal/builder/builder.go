@@ -128,6 +128,7 @@ type Builder struct {
 	unpushed    *api.UnpushedRevert    // what the start found, until a push carries it (start.go)
 	startFailed map[string]startFailed // by unit, those that couldn't run the start's commit
 	startApply  *startApply            // the start's result, while a request can take it for its own
+	unsaved     *startApply            // the result of the last click on Try again, for when it can't be saved
 
 	holdEnd time.Time // when the last step's hold ends, zero if it held nothing (under mu)
 }
@@ -598,8 +599,8 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 		b.lastStop = ""
 	}
 	if errors.Is(err, errPutOff) {
-		// Its call of the remote's was ended for a revert that goes onto the plant now.
-		b.Logf("builder: %s: put off for a revert that goes onto the plant now: %v", r.ID, err)
+		// Its call of the remote's was ended for what a person puts on the plant now.
+		b.Logf("builder: %s: put off for what a person puts on the plant now: %v", r.ID, err)
 		return true, nil
 	}
 	if b.personEnded(*r, err) {
@@ -648,9 +649,20 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	reason := fmt.Sprintf("builder error: the step failed %d times", MaxErrors)
 	switch cur.State {
 	case store.Applying:
-		_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
+		to, res := store.ApplyFailed, b.unsavedOf(cur)
+		if res != nil {
+			to = endState(res)
+		}
+		_, gerr = b.Store.Transition(r.ID, to, store.From(store.Applying, func(x *store.Request) error {
 			noTrouble(x)
-			x.Apply = &contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
+			switch {
+			case res != nil:
+				x.SetResult(*res)
+			case x.AppliesAgain():
+				x.EndAgain() // the old result still says what each unit runs
+			default:
+				x.SetResult(contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}})
+			}
 			return nil
 		}))
 	case store.Rejected:
@@ -697,7 +709,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		if gerr == nil {
 			_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
 				noTrouble(x)
-				x.Apply = &contract.ApplyResult{Commit: m, OK: false, Units: []contract.UnitApply{}}
+				x.SetResult(contract.ApplyResult{Commit: m, OK: false, Units: []contract.UnitApply{}})
 				return nil
 			}))
 		}
@@ -1629,8 +1641,18 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if r.AppliesAgain() && b.unsavedOf(r) == nil && !b.startHas(r) {
+		// This loop is the only one that merges, so nothing comes between this look and the apply.
+		why, err := b.overtaken(ctx, r)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			return b.notFollowed(r, why)
+		}
+	}
 	if r.PlantNext() {
-		if r, err = b.applyFirst(ctx, r); err != nil {
+		if r, err = b.applyFirst(ctx, r); err != nil || r.State.Terminal() {
 			return err
 		}
 	}
@@ -1659,7 +1681,7 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 		return err
 	}
 	_, err = b.Store.Transition(id, endState(&res), store.From(store.Applying, func(x *store.Request) error {
-		x.Apply = &res
+		x.SetResult(res)
 		return nil
 	}))
 	return err

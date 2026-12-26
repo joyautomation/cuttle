@@ -158,6 +158,9 @@ type Detail struct {
 	// they send back to put it on the plant before the git server has it, or why they
 	// can't yet. Empty for an agent.
 	ApplyNow *ApplyOffer `json:"apply_now,omitempty"`
+	// ApplyAgain is set when some unit didn't take the merge and it can go onto the plant once
+	// more, for a person. Empty for an agent.
+	ApplyAgain *AgainOffer `json:"apply_again,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
 	// it, one line, when that lets a revert through. Empty for an agent.
 	GitFix string `json:"git_fix,omitempty"`
@@ -183,6 +186,22 @@ type ApplyOffer struct {
 	Dropped string `json:"dropped,omitempty"`
 }
 
+// AgainOffer is what a person sees before they have a merge put on the plant once more. Result
+// goes back in ApplyAgainBody.
+type AgainOffer struct {
+	Result int         `json:"result"`
+	Units  []AgainUnit `json:"units"` // what each unit runs now, sorted; empty when that isn't known
+	// Ticked: its first apply was to put old values back. This one doesn't.
+	Ticked bool `json:"ticked,omitempty"`
+}
+
+// AgainUnit is a unit, the commit that it runs ("" when it is down), and whether that has the merge.
+type AgainUnit struct {
+	Unit   string `json:"unit"`
+	Commit string `json:"commit,omitempty"`
+	Has    bool   `json:"has,omitempty"`
+}
+
 // Override: Hash goes back in ApproveBody.Override. With Blocked, a sentence without its
 // full stop, the other two are empty.
 type Override struct {
@@ -200,7 +219,7 @@ const (
 	CanStopChecks = "stop-checks" // the same, phase StopChecks
 	CanStopMerge  = "stop-merge"  // the same, phase StopMerge
 	CanApplyNow   = "apply-now"   // POST /requests/{id}/apply-now, with Detail.ApplyNow
-	CanApplyAgain = "apply-again" // POST /requests/{id}/apply-again
+	CanApplyAgain = "apply-again" // POST /requests/{id}/apply-again, with Detail.ApplyAgain
 )
 
 // Waiting.Why.
@@ -375,10 +394,12 @@ type ApplyNowBody struct {
 	Named  []string      `json:"named,omitempty"`
 }
 
-// ApplyAgainBody is POST /requests/{id}/apply-again. AppliedAt names the result that the
-// card showed (decision.apply_now.applied_at): with a newer one the answer is wrong_state.
+// ApplyAgainBody is POST /requests/{id}/apply-again. Result is AgainOffer's, which
+// names the result that the card showed: with a newer one, or none, the answer is wrong_state.
 type ApplyAgainBody struct {
-	AppliedAt time.Time `json:"applied_at"`
+	Result *int `json:"result"`
+	// AppliedAt is from a page that was loaded before Result was there. It names nothing now.
+	AppliedAt time.Time `json:"applied_at,omitzero"`
 }
 
 // RejectBody is POST /requests/{id}/reject.
@@ -545,7 +566,8 @@ type Intake interface {
 }
 
 // RequestStatus is a service's view of its request: no text, diff, agent
-// output, attachment URL or person's words.
+// output, attachment URL or person's words. apply-failed isn't always its last state: a person
+// can have the change put on the plant once more, and it is applying again then.
 type RequestStatus struct {
 	ID          string      `json:"id"`
 	State       store.State `json:"state"`
@@ -772,7 +794,8 @@ type Service interface {
 	// ApplyNow puts an approved revert on the plant before the git server has it, if all
 	// that the card showed still holds; wrong_state otherwise. Same rights as a decision.
 	ApplyNow(ctx context.Context, c Caller, id string, b ApplyNowBody) (Detail, error)
-	// ApplyAgain puts a revert once more on the plant that is there before the git server has
+	// ApplyAgain puts a merge that some unit didn't take on the plant once more: one that has
+	// ended, or a revert that is there before the git server has
 	// it, and that some unit didn't take; wrong_state for any other. Same rights as a decision.
 	ApplyAgain(ctx context.Context, c Caller, id string, b ApplyAgainBody) (Detail, error)
 	Reject(ctx context.Context, c Caller, id string, b RejectBody) (Detail, error)

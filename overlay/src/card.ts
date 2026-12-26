@@ -231,8 +231,8 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	}
 	if (!a.applied_at) return undefined;
 	if (d.state !== 'applying') return { red: false, lines: [`${by} ${d.apply?.ok ? 'put this on' : 'sent this to'} the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.${d.apply?.ok ? '' : ' It did not go onto every unit: the result below says which.'}`] };
-	if (a.again) {
-		return { red: true, lines: [`${clean(a.again.by)} is putting this revert on the plant once more (since ${when(a.again.at)}).`,
+	if (d.again) {
+		return { red: true, lines: [`${clean(d.again.by)} is putting this revert on the plant once more (since ${when(d.again.at)}).`,
 			...(d.waiting ? [sentence(d.waiting.text)] : []), ...(g?.main_pushed ? [] : ['Cuttle changes nothing else on the plant until the git server has it.'])] };
 	}
 	if (g?.main_pushed) return undefined;
@@ -245,6 +245,28 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 			: `This revert did not go onto every unit: the result below says which. ${by} sent it there on ${when(a.applied_at)}, before the git server had it.`,
 		'Cuttle changes nothing else on the plant until the git server has it.', next,
 	] };
+}
+
+/** The red lines on any other request that a person has put on the plant once more; aheadLines has them for a revert that went ahead. */
+export function againLines(d: Detail): string[] | undefined {
+	if (d.state !== 'applying' || !d.again || d.decision?.apply_now?.applied_at) return undefined;
+	return [`${clean(d.again.by)} is putting this ${d.revert_of ? 'revert' : 'change'} on the plant once more (since ${when(d.again.at)}).`,
+		...(d.waiting ? [sentence(d.waiting.text)] : []), 'The result below is from the try before.'];
+}
+
+/** What a person reads before they try again. key names the result and what the units ran: another one asks again. */
+export function againOf(d: Detail): { key: string; result: number; head: string; lines: string[] } | undefined {
+	const o = d.apply_again, what = d.revert_of ? 'revert' : 'change';
+	if (!o) return undefined;
+	return {
+		key: JSON.stringify(o), result: o.result, head: `Put this ${what} on the plant once more?`,
+		lines: [
+			...o.units.map((u) => `${clean(u.unit)} ${u.has ? `runs this ${what}.` : u.commit ? `runs ${clean(u.commit).slice(0, 12)}, without this ${what}.` : 'is down.'}`),
+			'A unit that runs it already isn\'t touched while it is well. The others are changed over or restarted, and one that can\'t run it is put back again.',
+			'It is the same commit that was approved, so it isn\'t checked again.',
+			...(o.ticked ? ['Old values that were ticked to be put back are not put back this time.'] : []),
+		],
+	};
 }
 
 /** The commands that let a revert through at the git server, and what is said above them. */

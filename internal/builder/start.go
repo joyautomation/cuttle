@@ -334,9 +334,10 @@ func byID(all []store.Request) map[string]*store.Request {
 
 func pushed(r store.Request) bool { return r.Remote != nil && r.Remote.MainPushed }
 
-// onPlant: r ended with its merge on at least one unit.
+// onPlant: r ended with its merge on at least one unit. One that is tried again since is as
+// its last result says.
 func onPlant(r store.Request) bool {
-	if r.State != store.ApplyFailed {
+	if r.State != store.ApplyFailed && !r.AppliesAgain() {
 		return r.State == store.Applied
 	}
 	return r.Apply != nil && slices.ContainsFunc(r.Apply.Units, func(u contract.UnitApply) bool { return u.OK && u.Commit == r.Merge })
@@ -559,9 +560,20 @@ func covers(res contract.ApplyResult, runs map[string]string) bool {
 
 func againAt(r store.Request) time.Time {
 	if r.AppliesAgain() {
-		return r.Decision.ApplyNow.Again.At
+		return r.AgainBy().At
 	}
 	return time.Time{}
+}
+
+// startHas: byStart has a result for r.
+func (b *Builder) startHas(r store.Request) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.startApply.of(r)
+}
+
+func (s *startApply) of(r store.Request) bool {
+	return s != nil && s.id == r.ID && s.res.Commit == r.Merge && s.again.Equal(againAt(r))
 }
 
 // byStart is the result that the start had for r, nil when r has to be applied. Another
@@ -570,7 +582,7 @@ func (b *Builder) byStart(r store.Request) (res *contract.ApplyResult, first boo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.startApply
-	if s == nil || s.id != r.ID || s.res.Commit != r.Merge || !s.again.Equal(againAt(r)) {
+	if !s.of(r) {
 		b.startApply = nil
 		return nil, false
 	}

@@ -73,13 +73,14 @@ export interface Twin { unit: string; url: string; notes?: TwinNote[] }
  * followed; sentences without a full stop. starts: the units that are down and start with everything on main, which is what along
  * is then; named: what of it another unit lacks */
 export interface ApplyOffer { round: number; commit: string; tree: string; at: string; why?: string; along: string[]; starts?: string[]; named?: string[]; blocked?: string; dropped?: string }
+export interface AgainOffer { result: number; units: { unit: string; commit?: string; has?: boolean }[]; ticked?: boolean }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
 	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Cuttle's words */
 	withdrawn?: string;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
 	overrode?: { hash: string; failed: FailedStep[] };
 	/** on the approval of a revert that a person put on the plant before its push; applied_at once the units had their result */
-	apply_now?: { by: string; at: string; why?: string; along?: string[]; starts?: string[]; main?: string; applied_at?: string; again?: Again };
+	apply_now?: { by: string; at: string; why?: string; along?: string[]; starts?: string[]; main?: string; applied_at?: string };
 }
 /** unit is "" for the check of the system */
 export interface FailedStep { unit: string; step: string; errors: number }
@@ -162,6 +163,12 @@ export interface Detail {
 	can?: ('pickup' | 'drop' | 'stop-ci' | 'stop-push' | 'stop-checks' | 'stop-merge' | 'apply-now' | 'apply-again' | string)[];
 	/** on an approved revert whose push isn't through */
 	apply_now?: ApplyOffer;
+	/** a person has it put on the plant once more: who, until the new result is there */
+	again?: Again;
+	/** some unit didn't take it, and it can go onto the plant once more: result goes back with the click. commit is absent for a
+	 * unit that is down; has: that commit has it. No units: nobody can say what they run. ticked: its first apply was to put
+	 * old values back */
+	apply_again?: AgainOffer;
 	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, one line */
 	git_fix?: string;
 	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the

@@ -461,3 +461,58 @@ func TestTheCardOfANoteAfterAFailedChange(t *testing.T) {
 		t.Fatalf("nothing was lost, so this test shows nothing: %+v", u)
 	}
 }
+
+// A change that a unit couldn't run is tried again at a click. The copy of what the unit had saved
+// is a new one each time, and what the version that runs at last didn't take over is in its result.
+func TestTryAgainWithSavedValues(t *testing.T) {
+	agent := "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"brief=$(cat; cat \"$CUTTLE_CONTEXT/context.md\" 2>/dev/null)\n" +
+		"case \"$brief\" in *'retype the setpoint'*) n=1 ;; *) n=0 ;; esac\n" +
+		"if [ \"$n\" = 0 ]; then\n" +
+		"printf 'a note\\n' >> NOTES.md\n" +
+		"else\n" + // the setpoint becomes a DINT, and main.st faults while Idx is 9
+		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' nautilus.yaml\n" +
+		"printf 'PROGRAM PSt\\nVAR Few : ARRAY[0..3] OF DINT; END_VAR\\nOut := Few[Idx];\\nEND_PROGRAM\\n' > main.st\n" +
+		"fi\necho '@cost 0.01'\n"
+	l := realLiftOn(t, agent, strings.Replace(savedManifest, "  - { name: Out,", "  - { name: Idx, role: setpoint, type: INT, init: 9 }\n  - { name: Out,", 1))
+	defer func() { l.down() }()
+	waitFor(t, "the saved setpoint", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	saved := func(id string) []contract.SavedCheck { return l.c.detail(id).Saved }
+	var x string
+	l.c, x = l.fileRequestText("retype the setpoint")
+	waitFor(t, "what it would lose", 2*time.Minute, func() bool { s := saved(x); return len(s) == 1 && len(s[0].Lines) == 1 })
+	l.approve(x)
+	d := l.until(x, store.ApplyFailed)
+	if !d.Apply.Units[0].RolledBack || setpoint(t, l.one()) != 61.5 {
+		t.Fatalf("%+v", d.Apply.Units)
+	}
+	if d.ApplyAgain == nil {
+		t.Fatalf("no offer: %+v", d.Can)
+	}
+	again := func() {
+		t.Helper()
+		o := l.c.detail(x).ApplyAgain
+		if st, b := l.c.do("POST", "/_cuttle/api/requests/"+x+"/apply-again", "application/json", strings.NewReader(fmt.Sprintf(`{"result":%d}`, o.Result))); st != http.StatusOK {
+			t.Fatalf("try again: %d %s", st, b)
+		}
+		waitFor(t, "the new result", time.Minute, func() bool { d = l.c.detail(x); return d.State != store.Applying })
+	}
+	// An operator enters another value, and it still fails: that value is kept.
+	l.write(`{"name":"Setpoint","value":44.5}`)
+	waitFor(t, "the new setpoint, saved", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "44.5")
+	})
+	again()
+	if d.State != store.ApplyFailed || !d.Apply.Units[0].RolledBack || d.Results != 2 || setpoint(t, l.one()) != 44.5 {
+		t.Fatalf("%s, result %d: %+v", d.State, d.Results, d.Apply.Units)
+	}
+	l.write(`{"name":"Idx","value":1}`)
+	again()
+	if u := d.Apply.Units[0]; d.State != store.Applied || u.Lost == nil || len(u.Lost.Lines) != 1 || u.Lost.Lines[0].Kind != contract.LostType || setpoint(t, l.one()) != 50 {
+		t.Errorf("%s: %+v", d.State, u)
+	}
+}

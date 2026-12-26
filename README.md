@@ -258,6 +258,11 @@ ran before the change that it takes out, and a check can be newer than that. A f
 finish, can't be approved. The offer needs the `naut` of step 2, built from that commit in a clean clone: with a newer
 one, or one built with `-tags` or without its commit in it (`-buildvcs=false`), all checks work as before, but failed ones
 can't be approved.
+When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
+commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
+on its way there and no revert of it is open. If Cuttle ends before that try has a result, each start of Cuttle makes it again
+until there is one. A failed change is also tried without that button: at every start of Cuttle, which then goes back to what
+the unit ran, and with the next change that is approved.
 `cuttle serve` looks up `--naut` once, when it starts, and its checks and its units both use the file it found. After you
 point it at another `naut`, a link too, restart Cuttle; that restarts the units as well. Until then they all go on with the
 old one. If that file is gone or can't be executed, and `--naut` leads to another that can be, a unit still starts, from
