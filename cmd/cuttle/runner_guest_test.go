@@ -127,12 +127,12 @@ func TestRunnerInAGuestThatPasses(t *testing.T) {
 		t.Run(c.what, func(t *testing.T) {
 			code, said, takes := runOnHost(t, func(h *guest.Host) {
 				status := filepath.Join(h.Root, "proc/self/status")
-				if err := os.WriteFile(status, []byte("Name:\tcuttle\nNoNewPrivs:\t1\n"), 0o644); err != nil {
+				if err := os.WriteFile(status, []byte("CapInh:\t0\nCapPrm:\t0\nCapEff:\t0\nCapAmb:\t0\nNoNewPrivs:\t1\n"), 0o644); err != nil {
 					t.Error(err)
 				}
 				h.UID, h.GID = 1001, 1001
 				h.Groups = func() ([]int, error) { return []int{1001}, nil }
-				h.Sudo = func(context.Context) error { return nil }
+				h.Account = func(context.Context, int) error { return nil }
 				h.Dial = func(string) error { return os.ErrNotExist }
 				h.StateFS = func(string) (guest.FS, error) { return guest.FS{Magic: ext4, MountID: 22, Size: c.size}, nil }
 			}, "6.8.0-49-generic", "apple", append([]string{"--guest=lima"}, c.args...)...)

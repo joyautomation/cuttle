@@ -507,7 +507,8 @@ type RunnerStatus struct {
 	Agent   string `json:"agent"`
 	Model   string `json:"model"`
 	Version string `json:"version"`
-	// Kernel is its guest's, when it runs in one made for it.
+	// Kernel is its guest's, when it runs in one made for it. The runner says
+	// so itself; Cuttle can't check it.
 	Kernel string    `json:"kernel,omitempty"`
 	SeenAt time.Time `json:"seen_at"` // its last take or heartbeat
 	// Polling: it called take in the last 60 s.

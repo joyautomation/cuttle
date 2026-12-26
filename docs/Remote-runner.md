@@ -166,10 +166,13 @@ of [its virtual machine](#in-a-virtual-machine-on-a-mac-or-in-wsl) failed, and n
 `cuttle runner` needs Linux. On a Mac or a Windows PC that is a virtual machine, which can also keep the agent away
 from your own files, if none of them are in it. **Nobody has tried this page's steps in one yet, and there is no setup for it here.**
 
-- **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): start the runner with `--guest=lima`. Before each request it checks
+- **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): start the runner with `--guest=lima`. Before it takes a request it checks
   that no folder of the Mac is mounted, that its files are on the machine's own disk, and that its account has no way to root:
-  no other groups than its own, no `sudo` without a password, no Docker, and `NoNewPrivileges=yes` in its systemd unit. If a
-  check fails or can't be made, it says why and ends with exit code 5. It can't see the Mac's settings, such as Lima's `hostLoopback`.
+  a group of its own and no other, no capabilities, no Docker, and `NoNewPrivileges=yes` in its systemd unit. At the start and then about once an
+  hour it also asks `sudo` and the user database: no rule of `sudo` may work without a password, not even for one command. If a
+  check fails or can't be made, it says why and ends with exit code 5. While a request is worked on nothing is checked. It can't
+  see the Mac's settings, such as Lima's `hostLoopback`. The account needs a systemd user manager (`loginctl enable-linger <account>`):
+  the runner asks `sudo` by way of it.
   **In this version `--guest=lima` refuses every machine**: the list of mounts that belong there is still missing.
 - **Any virtual machine on Apple's virtualization, also without Lima,** is refused without `--guest=lima`, so that none runs unchecked by mistake.
   The checks are the same for all of them. A Linux machine that isn't on a Mac is the way until they are finished.

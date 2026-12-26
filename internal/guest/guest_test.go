@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A clean Linux guest's mounts, as /proc/self/mountinfo has them.
@@ -22,9 +24,14 @@ const cleanMounts = `22 1 254:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw,dis
 26 22 0:24 / /run rw,nosuid - tmpfs tmpfs rw
 `
 
+// And the lines of its /proc/self/status that matter.
+const cleanStatus = "Name:\tcuttle\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n" +
+	"CapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t0\n"
+
 var testKinds = []Kind{
 	{Name: "vm", VM: "apple", Types: []string{"ext4", "proc", "sysfs", "devtmpfs", "tmpfs", "fusectl", "fuse.x", "9p"},
-		Paths: map[string]string{"/mnt/config": "iso9660", "/usr/lib/shared": "9p", "/a b": "9p"}},
+		Paths: map[string]Listed{"/mnt/config": {Type: "iso9660"}, "/usr/lib/shared": {Type: "9p"}, "/a b": {Type: "9p"},
+			"/opt/ro": {Type: "ext4"}, "/binfmt": {Type: "autofs", Writable: true}, "/shared": {Type: "virtiofs", Writable: true}}},
 	{Name: "sub", WSL: true, Types: []string{"ext4", "proc", "sysfs", "devtmpfs", "tmpfs"}},
 	{Name: "empty", VM: "apple"},
 }
@@ -36,7 +43,7 @@ func good(t *testing.T, files map[string]string) *Host {
 	all := map[string]string{
 		"proc/sys/kernel/osrelease": "6.8.0-49-generic\n",
 		"proc/self/mountinfo":       cleanMounts,
-		"proc/self/status":          "Name:\tcuttle\nNoNewPrivs:\t1\nSeccomp:\t0\n",
+		"proc/self/status":          cleanStatus,
 	}
 	for p, s := range files {
 		all[p] = s
@@ -57,7 +64,7 @@ func good(t *testing.T, files map[string]string) *Host {
 		Root: root, UID: 1001, GID: 1001,
 		Groups:  func() ([]int, error) { return []int{1001}, nil },
 		VM:      func(context.Context) (string, error) { return "apple", nil },
-		Sudo:    func(context.Context) error { return nil },
+		Account: func(context.Context, int) error { return nil },
 		Dial:    func(string) error { return os.ErrNotExist },
 		StateFS: func(string) (FS, error) { return FS{Magic: magicExt, MountID: 22, Size: 64 << 30}, nil },
 		Now:     time.Now,
@@ -180,28 +187,33 @@ func TestUndeclared(t *testing.T) {
 func TestMounts(t *testing.T) {
 	add := func(l string) string { return cleanMounts + l + "\n" }
 	for what, c := range map[string]struct{ text, says string }{
-		"a Windows drive":              {add(`90 22 0:50 / /mnt/c rw,noatime - 9p C:\134 rw,dirsync`), `"/mnt/c"`},
-		"a drive under another name":   {add(`90 22 0:50 / /home/x/c ro - 9p C:\134 ro`), `"/home/x/c"`},
-		"a shared folder":              {add("90 22 0:50 / /Users/x rw - virtiofs mount0 rw"), "virtiofs"},
-		"sshfs":                        {add("90 22 0:50 / /Users/x ro - fuse.sshfs :/Users/x ro"), "fuse.sshfs"},
-		"fuse, wrongly listed":         {add("90 22 0:50 / /y rw - fuse.x x rw"), "fuse.x"},
-		"a type nobody listed":         {add("90 22 0:50 / /data rw - zfs tank rw"), "zfs"},
-		"a listed type under /mnt":     {add("90 22 0:50 / /mnt/wsl rw - tmpfs none rw"), `"/mnt/wsl"`},
-		"/mnt itself":                  {add("90 22 0:50 / /mnt rw - tmpfs none rw"), `"/mnt"`},
-		"a listed path, writable":      {add("90 22 0:50 / /mnt/config rw - iso9660 /dev/sr0 rw"), "/mnt/config"},
-		"a listed path, half writable": {add("90 22 0:50 / /usr/lib/shared rw - 9p x rw,ro_not"), "/usr/lib/shared"},
-		"a listed path, another type":  {add("90 22 0:50 / /mnt/config ro - 9p x ro"), "/mnt/config"},
-		"below a listed path":          {add("90 22 0:50 / /mnt/config/x ro - iso9660 /dev/sr0 ro"), "/mnt/config/x"},
-		"an escaped path":              {add(`90 22 0:50 / /Users/a\040b rw - virtiofs m rw`), `"/Users/a b"`},
-		"a line break in a path":       {add(`90 22 0:50 / /x\012y rw - virtiofs m rw`), `"/x\ny"`},
-		"a cut line":                   {add("90 22 0:50 / /data"), "mountinfo"},
-		"a line cut in the middle":     {add("90 22 0:50 / /data - ext4 /dev/vda rw"), "mountinfo"},
-		"a line cut at the end":        {add("90 22 0:50 / /data rw - ext4 /dev/vda"), "mountinfo"},
-		"a blank at a path's end":      {add(`90 22 0:50 / /x\040 rw - virtiofs m rw`), `"/x "`},
-		"no separator":                 {add("90 22 0:50 / /data rw shared:1 ext4 /dev/vda rw"), "mountinfo"},
-		"a bad id":                     {add("x 22 0:50 / /data rw - ext4 /dev/vda rw"), "mountinfo"},
-		"empty":                        {"", "mountinfo"},
-		"absent":                       {"ABSENT", "can't read /proc/self/mountinfo"},
+		"a Windows drive":               {add(`90 22 0:50 / /mnt/c rw,noatime - 9p C:\134 rw,dirsync`), `"/mnt/c"`},
+		"a drive under another name":    {add(`90 22 0:50 / /home/x/c ro - 9p C:\134 ro`), `"/home/x/c"`},
+		"a shared folder":               {add("90 22 0:50 / /Users/x rw - virtiofs mount0 rw"), "virtiofs"},
+		"sshfs":                         {add("90 22 0:50 / /Users/x ro - fuse.sshfs :/Users/x ro"), "fuse.sshfs"},
+		"fuse, wrongly listed":          {add("90 22 0:50 / /y rw - fuse.x x rw"), "fuse.x"},
+		"a type nobody listed":          {add("90 22 0:50 / /data rw - zfs tank rw"), "zfs"},
+		"a listed type under /mnt":      {add("90 22 0:50 / /mnt/wsl rw - tmpfs none rw"), `"/mnt/wsl"`},
+		"/mnt itself":                   {add("90 22 0:50 / /mnt rw - tmpfs none rw"), `"/mnt"`},
+		"a listed path, writable":       {add("90 22 0:50 / /mnt/config rw - iso9660 /dev/sr0 rw"), "/mnt/config"},
+		"a listed path, half writable":  {add("90 22 0:50 / /usr/lib/shared rw - 9p x rw,ro_not"), "/usr/lib/shared"},
+		"a listed path, another type":   {add("90 22 0:50 / /mnt/config ro - 9p x ro"), "/mnt/config"},
+		"below a listed path":           {add("90 22 0:50 / /mnt/config/x ro - iso9660 /dev/sr0 ro"), "/mnt/config/x"},
+		"an escaped path":               {add(`90 22 0:50 / /Users/a\040b rw - virtiofs m rw`), `"/Users/a b"`},
+		"a line break in a path":        {add(`90 22 0:50 / /x\012y rw - virtiofs m rw`), `"/x\ny"`},
+		"a listed path, a listed type":  {add("90 22 0:50 / /opt/ro ro - tmpfs none ro"), "/opt/ro"},
+		"the same, writable":            {add("90 22 0:50 / /opt/ro rw - ext4 /dev/vdb rw"), "/opt/ro"},
+		"a writable path, another type": {add("90 22 0:50 / /binfmt rw - tmpfs none rw"), "/binfmt"},
+		"a share, listed as writable":   {add("90 22 0:50 / /shared rw - virtiofs m rw"), "/shared"},
+		"stacked on a listed path":      {add("90 22 0:50 / /usr/lib/shared ro - 9p x ro\n91 90 0:51 / /usr/lib/shared rw - virtiofs m rw"), "/usr/lib/shared"},
+		"a cut line":                    {add("90 22 0:50 / /data"), "mountinfo"},
+		"a line cut in the middle":      {add("90 22 0:50 / /data - ext4 /dev/vda rw"), "mountinfo"},
+		"a line cut at the end":         {add("90 22 0:50 / /data rw - ext4 /dev/vda"), "mountinfo"},
+		"a blank at a path's end":       {add(`90 22 0:50 / /x\040 rw - virtiofs m rw`), `"/x "`},
+		"no separator":                  {add("90 22 0:50 / /data rw shared:1 ext4 /dev/vda rw"), "mountinfo"},
+		"a bad id":                      {add("x 22 0:50 / /data rw - ext4 /dev/vda rw"), "mountinfo"},
+		"empty":                         {"", "mountinfo"},
+		"absent":                        {"ABSENT", "can't read /proc/self/mountinfo"},
 	} {
 		refused(t, what, check(t, good(t, map[string]string{"proc/self/mountinfo": c.text}), "vm"), c.says)
 	}
@@ -210,6 +222,7 @@ func TestMounts(t *testing.T) {
 		"read-only as a whole":             "90 22 0:50 / /usr/lib/shared rw - 9p x ro,trans=fd",
 		"a listed path with a blank in it": `90 22 0:50 / /a\040b ro - 9p x ro`,
 		"the kernel's fuse control":        "90 22 0:50 / /sys/fs/fuse/connections rw - fusectl fusectl rw",
+		"a path listed as writable":        "90 22 0:50 / /binfmt rw - autofs systemd-1 rw,fd=29,direct",
 		"beside /mnt":                      "90 22 0:50 / /mntx rw - tmpfs none rw",
 	} {
 		if err := check(t, good(t, map[string]string{"proc/self/mountinfo": add(l)}), "vm"); err != nil {
@@ -218,6 +231,17 @@ func TestMounts(t *testing.T) {
 	}
 	// A kind whose list isn't written yet takes no guest at all.
 	refused(t, "no list", check(t, good(t, nil), "empty"), `"/"`, "4 more")
+}
+
+// No list of types lets a folder of the host in, or a place where one appears
+// at its first use.
+func TestTypesThatNoListAllows(t *testing.T) {
+	for _, fs := range []string{"9p", "drvfs", "virtiofs", "vboxsf", "prl_fs", "vmhgfs", "cifs", "smb3", "nfs", "nfs4",
+		"fuse", "fuseblk", "fuse.sshfs", "autofs"} {
+		h := good(t, map[string]string{"proc/self/mountinfo": cleanMounts + "90 22 0:50 / /x ro - " + fs + " m ro\n"})
+		h.kinds = []Kind{{Name: "vm", VM: "apple", Types: append([]string{fs}, testKinds[0].Types...)}}
+		refused(t, fs, check(t, h, "vm"), "("+fs+")")
+	}
 }
 
 // The finished kinds may only list what a capture from a real guest showed.
@@ -317,17 +341,26 @@ func TestNoWayToRoot(t *testing.T) {
 		files  map[string]string
 		says   string
 	}{
-		"root":                {func(h *Host) { h.UID = 0 }, nil, "root"},
-		"another group":       {func(h *Host) { h.Groups = func() ([]int, error) { return []int{1001, 27}, nil } }, nil, "27"},
-		"only another group":  {func(h *Host) { h.Groups = func() ([]int, error) { return []int{100}, nil } }, nil, "gpasswd -d"},
-		"root's group":        {func(h *Host) { h.GID = 0; h.Groups = func() ([]int, error) { return []int{0}, nil } }, nil, "group"},
-		"groups unreadable":   {func(h *Host) { h.Groups = func() ([]int, error) { return nil, errors.New("no groups") } }, nil, "no groups"},
-		"new privileges":      {nil, map[string]string{"proc/self/status": "NoNewPrivs:\t0\n"}, "NoNewPrivileges=yes"},
-		"privileges unknown":  {nil, map[string]string{"proc/self/status": "Name:\tx\n"}, "NoNewPrivileges=yes"},
-		"status unreadable":   {nil, map[string]string{"proc/self/status": "ABSENT"}, "status"},
-		"sudo works":          {func(h *Host) { h.Sudo = func(context.Context) error { return errSudo } }, nil, "sudo"},
-		"docker answers":      {func(h *Host) { h.Dial = only("/run/docker.sock", nil) }, nil, "who can use it can become root"},
-		"the user's docker":   {func(h *Host) { h.Dial = only("/run/user/1001/docker.sock", nil) }, nil, "/run/user/1001/docker.sock"},
+		"root":                 {func(h *Host) { h.UID = 0 }, nil, "root"},
+		"another group":        {func(h *Host) { h.Groups = func() ([]int, error) { return []int{1001, 27}, nil } }, nil, "27"},
+		"only another group":   {func(h *Host) { h.Groups = func() ([]int, error) { return []int{100}, nil } }, nil, "gpasswd -d"},
+		"root's group":         {func(h *Host) { h.GID = 0; h.Groups = func() ([]int, error) { return []int{0}, nil } }, nil, "group"},
+		"groups unreadable":    {func(h *Host) { h.Groups = func() ([]int, error) { return nil, errors.New("no groups") } }, nil, "no groups"},
+		"new privileges":       {nil, map[string]string{"proc/self/status": status("NoNewPrivs", "0")}, "NoNewPrivileges=yes"},
+		"privileges unknown":   {nil, map[string]string{"proc/self/status": strings.Replace(cleanStatus, "NoNewPrivs", "Other", 1)}, "NoNewPrivileges=yes"},
+		"privileges in a name": {nil, map[string]string{"proc/self/status": strings.Replace(status("NoNewPrivs", "0"), "cuttle", "x NoNewPrivs:\t1", 1)}, "NoNewPrivileges=yes"},
+		"effective":            {nil, map[string]string{"proc/self/status": status("CapEff", "0000000000200000")}, "CapEff"},
+		"permitted":            {nil, map[string]string{"proc/self/status": status("CapPrm", "000001ffffffffff")}, "CapPrm"},
+		"inheritable":          {nil, map[string]string{"proc/self/status": status("CapInh", "0000000000000001")}, "CapInh"},
+		"ambient":              {nil, map[string]string{"proc/self/status": status("CapAmb", "8000000000000000")}, "CapAmb"},
+		"capabilities unknown": {nil, map[string]string{"proc/self/status": strings.Replace(cleanStatus, "CapAmb", "Other", 1)}, "CapAmb"},
+		"status unreadable":    {nil, map[string]string{"proc/self/status": "ABSENT"}, "status"},
+		"sudo works":           {func(h *Host) { h.Account = func(context.Context, int) error { return errSudo } }, nil, "sudo"},
+		"docker answers":       {func(h *Host) { h.Dial = only("/run/docker.sock", nil) }, nil, "who can use it can become root"},
+		"the user's docker":    {func(h *Host) { h.Dial = only("/run/user/1001/docker.sock", nil) }, nil, "/run/user/1001/docker.sock"},
+		"docker, no answer": {func(h *Host) {
+			h.Dial = only("/run/docker.sock", &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded})
+		}, nil, "/run/docker.sock"},
 		"docker, odd failure": {func(h *Host) { h.Dial = only("/run/docker.sock", syscall.EMFILE) }, nil, "/run/docker.sock"},
 	} {
 		h := good(t, c.files)
@@ -347,6 +380,28 @@ func TestNoWayToRoot(t *testing.T) {
 	h.Groups = func() ([]int, error) { return nil, nil } // the primary group needn't be listed
 	if err := check(t, h, "vm"); err != nil {
 		t.Error(err)
+	}
+}
+
+// status is a clean one with another value for a field.
+func status(field, value string) string {
+	lines := strings.Split(cleanStatus, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, field+":") {
+			lines[i] = field + ":\t" + value
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestEverySocketIsTried(t *testing.T) {
+	for _, p := range []string{"/run/docker.sock", "/var/run/docker.sock", "/run/user/1001/docker.sock",
+		"/run/podman/podman.sock", "/run/user/1001/podman/podman.sock",
+		"/run/containerd/containerd.sock", "/run/crio/crio.sock", "/run/buildkit/buildkitd.sock",
+		"/var/lib/lxd/unix.socket", "/var/snap/lxd/common/lxd/unix.socket", "/run/incus/unix.socket", "/var/lib/incus/unix.socket"} {
+		h := good(t, nil)
+		h.Dial = only(p, nil)
+		refused(t, p, check(t, h, "vm"), p+" answers")
 	}
 }
 
@@ -379,12 +434,77 @@ func TestDialSocket(t *testing.T) {
 	}
 }
 
-// Each try of sudo is a line in the guest's log, so it isn't tried before every take.
-func TestSudoIsTriedHourly(t *testing.T) {
+// A socket whose queue is full neither takes a connection nor refuses it.
+func TestSocketThatDoesNotAnswer(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s")
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: p}); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Listen(fd, 0); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		var c net.Conn
+		if c, err = net.DialTimeout("unix", p, 100*time.Millisecond); err != nil {
+			break
+		}
+		defer c.Close()
+	}
+	if err == nil {
+		t.Fatal("the queue isn't full")
+	}
+	h := good(t, nil)
+	h.Dial = func(path string) error {
+		if path == "/run/incus/unix.socket" {
+			return dialSocket(p)
+		}
+		return os.ErrNotExist
+	}
+	refused(t, "a full queue", check(t, h, "vm"), "can't tell whether /run/incus/unix.socket")
+}
+
+func TestDetectVM(t *testing.T) {
+	for _, c := range []struct {
+		what, body, want string
+		fails            bool
+	}{
+		{"apple", "echo apple", "apple", false},
+		{"none, with exit code 1", "echo none; exit 1", "none", false},
+		{"nothing", "exit 0", "", true},
+		{"a failure without a word", "exit 1", "", true},
+		{"a hang", "exec sleep 30", "", true},
+		{"an answer, then a hang", "echo apple; exec sleep 30", "", true},
+	} {
+		dir := t.TempDir()
+		body := "#!/bin/sh\n[ \"$*\" = --vm ] || { echo \"asked with $*\"; exit; }\n" + c.body + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "systemd-detect-virt"), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+":/usr/bin:/bin")
+		ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
+		got, err := detectVM(ctx)
+		cancel()
+		if got != c.want || (err != nil) != c.fails {
+			t.Errorf("%s: %q, %v", c.what, got, err)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if got, err := detectVM(t.Context()); err == nil {
+		t.Errorf("without the program: %q", got)
+	}
+}
+
+// Each try of sudo is a line in the guest's log, so the account isn't asked before every take.
+func TestAccountIsAskedHourly(t *testing.T) {
 	h, n, now := good(t, nil), 0, time.Now()
 	var fails error
 	h.Now = func() time.Time { return now }
-	h.Sudo = func(context.Context) error { n++; return fails }
+	h.Account = func(_ context.Context, gid int) error { n += gid - 1000; return fails }
 	g, err := h.Declare(t.Context(), "vm")
 	if err != nil {
 		t.Fatal(err)
@@ -405,62 +525,162 @@ func TestSudoIsTriedHourly(t *testing.T) {
 	want(4, false) // a try that failed doesn't count as one
 }
 
-// sudoSays is a sudo that prints text and exits so.
-func sudoSays(t *testing.T, text string, code int) string {
-	p := filepath.Join(t.TempDir(), "sudo")
-	s := fmt.Sprintf("#!/bin/sh\ncat >&2 <<'E'\n%s\nE\nexit %d\n", text, code)
-	if err := os.WriteFile(p, []byte(s), 0o755); err != nil {
+// script writes a stand-in for a program.
+func script(t *testing.T, name, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
+// says is a stand-in's body that prints text and exits so.
+func says(text string, code int) string {
+	return fmt.Sprintf("cat <<'E'\n%s\nE\nexit %d", text, code)
+}
+
+// clean are stand-ins for an account without a way to root: id, getent, and
+// a sudo that answers `-n true` and `-n -l` as given. No test may ask the
+// machine's own sudo.
+func clean(t *testing.T, root, list string) programs {
+	return programs{
+		id: script(t, "id", `case "$*" in -un) echo cuttle ;; "-G cuttle") echo 1001 ;; *) echo "id $*"; exit 9 ;; esac`),
+		getent: script(t, "getent", `case "$*" in
+"group 1001") echo cuttle:x:1001: ;;
+passwd) echo root:x:0:0::/root:/bin/sh; echo cuttle:x:1001:1001::/home/cuttle:/bin/sh; echo ann:x:1000:1000::/home/ann:/bin/sh ;;
+*) echo "getent $*"; exit 9 ;; esac`),
+		sudo: script(t, "sudo", "case \"$*\" in\n\"-n true\") "+root+" ;;\n\"-n -l\") "+list+" ;;\n*) echo \"sudo $*\"; exit 9 ;; esac"),
+	}
+}
+
+const needsPassword = "sudo: a password is required"
+
 // direct runs the probe's command without the user manager.
 func direct(args ...string) []string { return args }
 
+func probe(t *testing.T, p programs) error {
+	t.Helper()
+	return askAccount(t.Context(), direct, p, 1001, 5*time.Second)
+}
+
 func TestReadsSudosAnswer(t *testing.T) {
-	probe := func(sudo string) error {
-		return sudoProbe(t.Context(), direct, sudo, 5*time.Second)
-	}
-	for text, code := range map[string]int{
-		"sudo: a password is required":                 1,
-		"sudo: interactive authentication is required": 1,
-		"Sorry, user cuttle may not run sudo on box.":  1,
-		"cuttle is not in the sudoers file.":           1,
-		"noise first\nsudo: a password is required\n":  1,
+	no := says(needsPassword, 1)
+	for _, text := range []string{
+		needsPassword,
+		"sudo: interactive authentication is required",
+		"Sorry, user cuttle may not run sudo on box.",
+		"cuttle is not in the sudoers file.",
+		"noise first\nsudo: a password is required\n",
 	} {
-		if err := probe(sudoSays(t, text, code)); err != nil {
+		if err := probe(t, clean(t, says(text, 1), no)); err != nil {
 			t.Errorf("%q: %v", text, err)
 		}
+		if err := probe(t, clean(t, no, says(text, 1))); err != nil {
+			t.Errorf("%q to -l: %v", text, err)
+		}
 	}
-	if err := probe("/no/such/sudo"); err != nil {
+	none := clean(t, no, no)
+	none.sudo = "/no/such/sudo"
+	if err := probe(t, none); err != nil {
 		t.Errorf("no sudo: %v", err)
 	}
-	refused(t, "sudo works", probe(sudoSays(t, "", 0)), "without a password")
-	refused(t, "sudo works and talks", probe(sudoSays(t, "sudo: a password is required", 0)), "without a password")
-	refused(t, "an answer nobody knows", probe(sudoSays(t, "sudo: unable to stat /etc/sudoers", 1)), "unable to stat")
-	refused(t, "the flag", probe(sudoSays(t, `sudo: The "no new privileges" flag is set, which prevents sudo from running as root.`, 1)), "no new privileges")
-	refused(t, "killed", probe(sudoSays(t, "sudo: a password is required", 137)), "137")
+	const rule = "User cuttle may run the following commands on box:\n    (root) NOPASSWD: /usr/bin/docker"
+	for what, c := range map[string]struct {
+		text string
+		code int
+		says string
+	}{
+		"it works":               {"", 0, "without a password"},
+		"it works and talks":     {needsPassword, 0, "without a password"},
+		"an answer nobody knows": {"sudo: unable to stat /etc/sudoers", 1, "unable to stat"},
+		"the flag":               {`sudo: The "no new privileges" flag is set, which prevents sudo from running as root.`, 1, "no new privileges"},
+		"killed":                 {needsPassword, 137, "137"},
+		"a rule for one command": {rule, 0, "without a password"},
+	} {
+		refused(t, what, probe(t, clean(t, says(c.text, c.code), no)), c.says)
+		refused(t, what+", to -l", probe(t, clean(t, no, says(c.text, c.code))), c.says)
+	}
+}
+
+// Its answers are read in English, whatever the runner's own language is.
+func TestSudoInAnotherLanguage(t *testing.T) {
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	t.Setenv("LANGUAGE", "de")
+	p := clean(t, "", "")
+	p.sudo = script(t, "sudo", `[ "$LC_ALL" = C ] && echo "`+needsPassword+`" || echo "sudo: Ein Passwort ist notwendig"; exit 1`)
+	if err := probe(t, p); err != nil {
+		t.Error(err)
+	}
+}
+
+// The user database can say more than the process: a group that the account
+// got after its user manager began is one that a program can still enter.
+func TestTheAccountsGroups(t *testing.T) {
+	no := says(needsPassword, 1)
+	group := func(line string) string {
+		return `[ "$1" = passwd ] && echo cuttle:x:1001:1001::/:/bin/sh || echo ` + line
+	}
+	for what, c := range map[string]struct{ id, getent, says string }{
+		"another group":              {`[ "$1" = -un ] && echo cuttle || echo 1001 999`, "", "999"},
+		"only another group":         {`[ "$1" = -un ] && echo cuttle || echo 6`, "", "group 6"},
+		"no group":                   {`[ "$1" = -un ] && echo cuttle || true`, "", "can't read the account's groups"},
+		"groups, with an error":      {`[ "$1" = -un ] && echo cuttle || { echo 1001; exit 1; }`, "", "groups"},
+		"no name":                    {`[ "$1" = -un ] && { echo "id: cannot find name"; exit 1; }; echo 1001`, "", "has no name"},
+		"the group is another's":     {"", group("disk:x:1001:"), `"disk"`},
+		"the group has a member":     {"", group("cuttle:x:1001:cuttle,ann"), `"ann"`},
+		"another number":             {"", group("cuttle:x:100:"), "group 1001"},
+		"a group that isn't there":   {"", `[ "$1" = passwd ] && echo cuttle:x:1001:1001::/:/bin/sh || exit 2`, "group 1001"},
+		"a line that is cut":         {"", group("cuttle:x"), "group 1001"},
+		"another's own group":        {"", `[ "$1" = passwd ] && echo ann:x:1000:1001::/:/bin/sh || echo cuttle:x:1001:`, `"ann"`},
+		"the accounts can't be read": {"", `[ "$1" = passwd ] && exit 1; echo cuttle:x:1001:`, "accounts"},
+	} {
+		p := clean(t, no, no)
+		if c.id != "" {
+			p.id = script(t, "id", c.id)
+		}
+		if c.getent != "" {
+			p.getent = script(t, "getent", c.getent)
+		}
+		refused(t, what, probe(t, p), c.says)
+	}
+	p := clean(t, no, no)
+	p.getent = script(t, "getent", group("cuttle:x:1001:cuttle"))
+	if err := probe(t, p); err != nil {
+		t.Errorf("the group names the account itself: %v", err)
+	}
 }
 
 func TestSudoThatHangs(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "sudo")
-	os.WriteFile(p, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755)
+	p := clean(t, "exec sleep 30", "exec sleep 30")
 	t0 := time.Now()
-	refused(t, "a sudo that hangs", sudoProbe(t.Context(), direct, p, 300*time.Millisecond), "no answer")
+	refused(t, "a sudo that hangs", askAccount(t.Context(), direct, p, 1001, 300*time.Millisecond), "no answer")
 	if d := time.Since(t0); d > 5*time.Second {
 		t.Errorf("it took %v", d)
+	}
+	// A runner that is told to stop meanwhile.
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	t0 = time.Now()
+	if err := askAccount(ctx, direct, p, 1001, 20*time.Second); err == nil || time.Since(t0) > 5*time.Second {
+		t.Errorf("told to stop: %v after %v", err, time.Since(t0))
 	}
 }
 
 func TestNoUserManager(t *testing.T) {
-	none := func(args ...string) []string { return append([]string{"/bin/false"}, args...) }
-	refused(t, "no user manager", sudoProbe(t.Context(), none, "/usr/bin/sudo", 5*time.Second), "user manager")
-	gone := func(args ...string) []string { return append([]string{"/no/such/systemd-run"}, args...) }
-	refused(t, "no systemd-run", sudoProbe(t.Context(), gone, "/usr/bin/sudo", 5*time.Second), "user manager")
-	// One that says it failed, whatever was printed.
-	fails := func(args ...string) []string { return append([]string{"/bin/sh", "-c", `"$@"; exit 1`, "sh"}, args...) }
-	refused(t, "a user manager that fails", sudoProbe(t.Context(), fails, sudoSays(t, "sudo: a password is required", 1), 5*time.Second), "user manager")
+	no := says(needsPassword, 1)
+	for what, via := range map[string]func(...string) []string{
+		"no user manager": func(args ...string) []string { return append([]string{"/bin/false"}, args...) },
+		"no systemd-run":  func(args ...string) []string { return append([]string{"/no/such/systemd-run"}, args...) },
+		// One that says it failed, whatever was printed, and one that says it didn't.
+		"one that fails": func(args ...string) []string { return append([]string{"/bin/sh", "-c", `"$@"; exit 1`, "sh"}, args...) },
+		"one that cuts off": func(args ...string) []string {
+			return append([]string{"/bin/sh", "-c", `"$@" | head -n 12`, "sh"}, args...)
+		},
+		"one without a word": func(args ...string) []string { return []string{"/bin/true"} },
+	} {
+		refused(t, what, askAccount(t.Context(), via, clean(t, no, no), 1001, 5*time.Second), "user manager")
+	}
 }
 
 // The runner has no_new_privs, under which sudo fails whatever sudoers says.
@@ -470,7 +690,7 @@ func TestNoUserManager(t *testing.T) {
 func TestSudoIsAskedWithoutNoNewPrivs(t *testing.T) {
 	const child = "CUTTLE_GUEST_PROBE_SUDO"
 	if sudo := os.Getenv(child); sudo != "" {
-		err := sudoProbe(t.Context(), viaManager, sudo, 20*time.Second)
+		err := askAccount(t.Context(), viaManager, programs{sudo: sudo, id: "id", getent: "getent"}, os.Getgid(), 20*time.Second)
 		if !errors.Is(err, errSudo) {
 			t.Errorf("CHILD: got %v, want %v", err, errSudo)
 		}
@@ -479,12 +699,9 @@ func TestSudoIsAskedWithoutNoNewPrivs(t *testing.T) {
 	if err := exec.Command("systemd-run", "--user", "--wait", "-q", "/bin/true").Run(); err != nil {
 		t.Skipf("no systemd user manager here: %v", err)
 	}
-	sudo := filepath.Join(t.TempDir(), "sudo")
-	os.WriteFile(sudo, []byte(`#!/bin/sh
-grep -q 'NoNewPrivs:.0' /proc/self/status && exit 0
+	sudo := script(t, "sudo", `grep -q 'NoNewPrivs:.0' /proc/self/status && exit 0
 echo 'sudo: a password is required' >&2
-exit 1
-`), 0o755)
+exit 1`)
 	cmd := exec.Command("setpriv", "--no-new-privs", os.Args[0], "-test.run", "^TestSudoIsAskedWithoutNoNewPrivs$", "-test.v")
 	cmd.Env = append(os.Environ(), child+"="+sudo)
 	if out, err := cmd.CombinedOutput(); err != nil {
