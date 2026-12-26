@@ -1,0 +1,9 @@
+# Which part of CI's chrome job runs which of the tests that need the gate's browser,
+# as test-parts.txt has it for the others. A new test or package needs no line here.
+1 internal/gate TestRealNautVerdictWithChrome
+1 internal/gate TestRealNautServesItselfWithChrome
+1 cmd/cuttle *
+1 internal/scopetest *
+1 * *
+2 internal/gate *
+2 internal/sandbox *

@@ -119,10 +119,18 @@ jobs:
           merge-multiple: true
       # The parts ran every test that go lists, each once.
       - run: bash .github/test-parts.sh check "$RUNNER_TEMP/tests/list.txt" "$RUNNER_TEMP"/tests/ran-*.txt
-  # The tests that start the gate's own browser, installed as a person does.
-  chrome:
+  # The tests that start the gate's own browser, installed as a person does. In parts
+  # too: .github/test-parts-chrome.txt.
+  chrome-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      ONLY_CHROME: "1"
+      TEST_PARTS: .github/test-parts-chrome.txt
     steps:
       - uses: actions/checkout@v4
         with:
@@ -137,12 +145,45 @@ jobs:
       - run: |
           go run ./cmd/cuttle gate-browser install
           echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
-      # internal/gate alone can need more than the 10 minutes that go gives a package.
-      # -v: which of them ran, how long each took, and what a skipped one says.
       - run: |
-          set -o pipefail
-          go test -race -v -timeout 25m -run "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          bash .github/test-parts.sh run ${{ matrix.part }} "$RUNNER_TEMP/tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
+          bash .github/test-parts.sh names "$RUNNER_TEMP/tests.log" >"$RUNNER_TEMP/ran-${{ matrix.part }}.txt"
+      # After part 1's tests, which built nearly all that a list needs.
+      - if: matrix.part == 1
+        run: bash .github/test-parts.sh list >"$RUNNER_TEMP/list.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chrome-ran-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/ran-${{ matrix.part }}.txt
+            ${{ matrix.part == 1 && format('{0}/list.txt', runner.temp) || '' }}
+          if-no-files-found: error
+          overwrite: true
+  # The check that main asks for, as the go job is.
+  chrome:
+    needs: chrome-part
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TEST_PARTS: .github/test-parts-chrome.txt
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          test -n "$RESULTS"
+          for r in $RESULTS; do test "$r" = success; done
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: chrome-*
+          path: ${{ runner.temp }}/tests
+          merge-multiple: true
+      - run: bash .github/test-parts.sh check "$RUNNER_TEMP/tests/list.txt" "$RUNNER_TEMP"/tests/ran-*.txt
   # arm64, on real hardware: the sandbox with the escape tests, the packer, the
   # git walls and the command. Its seccomp filter has its own call numbers.
   # In the same parts as above, as far as they have these packages.
