@@ -1694,9 +1694,39 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
 	res, err := b.bring(ctx, r)
 	if err == nil {
+		b.nameLast(&res, r.Apply)
 		b.tellPutBack(r, &res)
 	}
 	return res, err
+}
+
+// nameLast has the line of a unit that is down and that this apply didn't bring up name the version
+// that it ran last, for the starts to come (Start.back). It is never the one that just failed. old is
+// the result before a click, nil for none: it can know what this Cuttle doesn't.
+func (b *Builder) nameLast(res, old *contract.ApplyResult) {
+	res.Units = slices.Clone(res.Units) // the start's result has them too
+	for i := range res.Units {
+		u := &res.Units[i]
+		if u.OK || u.Commit != "" {
+			continue
+		}
+		var last []string
+		if b.Ran != nil {
+			last = append(last, b.Ran(u.Unit))
+		}
+		if old != nil {
+			for _, x := range old.Units {
+				if x.Unit == u.Unit {
+					last = append(last, x.Commit)
+				}
+			}
+		}
+		for _, c := range last {
+			if u.Commit == "" && c != res.Commit {
+				u.Commit = c
+			}
+		}
+	}
 }
 
 func (b *Builder) bring(ctx context.Context, r store.Request) (contract.ApplyResult, error) {

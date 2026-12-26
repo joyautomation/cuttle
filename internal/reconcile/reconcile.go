@@ -239,6 +239,11 @@ func (r *Reconciler) remember(ua contract.UnitApply, back string) {
 		r.last = map[string]contract.UnitApply{}
 	}
 	r.last[ua.Unit] = ua
+	if ua.OK && ua.Action == contract.ActionStop {
+		// Taken off this instance. If a change brings it back, it is new there, as after a restart.
+		delete(r.ran, ua.Unit)
+		return
+	}
 	if ua.Commit == "" {
 		ua.Commit = back
 	}
@@ -251,7 +256,7 @@ func (r *Reconciler) remember(ua contract.UnitApply, back string) {
 }
 
 // Ran is the commit that a unit ran last, also when it doesn't run now: "" when it never ran
-// since Cuttle's start and the start didn't know either.
+// since Cuttle's start and the start didn't know either, or was taken off this instance since.
 func (r *Reconciler) Ran(unit string) string {
 	r.lastMu.Lock()
 	defer r.lastMu.Unlock()

@@ -292,6 +292,11 @@ describe('startLines', () => {
 			"tank runs an older version, 0123456789ab, without the change r-4. It didn't take that change, and Cuttle didn't try it again at its start.",
 			"tank is down. It couldn't run the change r-4 when Cuttle started.",
 			"tank is down. It couldn't run the change r-4, and what it ran before didn't start."]);
+		expect([f, not, { ...f, commit: '' }, { ...not, commit: '' }].map((u) => all({ ...u, request: '' }))).toEqual([
+			"tank runs an older version, 0123456789ab. It couldn't run the commit that Cuttle started on.",
+			'tank runs an older version, 0123456789ab. It was not started on the commit that Cuttle started on.',
+			"tank is down. It couldn't run the commit that Cuttle started on.",
+			"tank is down. It was not started on the commit that Cuttle started on, and what it ran before didn't start."]);
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
 	});

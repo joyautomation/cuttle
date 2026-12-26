@@ -612,4 +612,7 @@ func TestRan(t *testing.T) {
 	h.startErr = nil
 	apply("5", "")
 	want("it runs again", "5", true)
+	h.sys.Assign = nil
+	apply("6", "")
+	want("taken off the instance", "", false)
 }

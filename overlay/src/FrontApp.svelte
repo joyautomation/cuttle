@@ -58,7 +58,7 @@
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
 		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
-		{#each older as u (u.unit + u.request)}{@const t = startNotice(u)}<p class="ahead" role="status" aria-label="Since Cuttle's start"><b>{t.before}<a href="#/requests/{encodeURIComponent(u.request)}">{u.request}</a>{t.after}</b></p>{/each}
+		{#each older as u (u.unit + u.request)}{@const t = startNotice(u)}<p class="ahead" role="status" aria-label="Since Cuttle's start"><b>{t.before}{#if u.request}<a href="#/requests/{encodeURIComponent(u.request)}">{u.request}</a>{/if}{t.after}</b></p>{/each}
 		{#if naut}<p class="ahead" role="status">{NAUT_MOVED[naut]}</p>{/if}
 		{#each uncopied as u (u)}<p class="ahead" role="status">{u}: {NO_COPY}</p>{/each}
 		{#each unsaved as u (u.unit)}

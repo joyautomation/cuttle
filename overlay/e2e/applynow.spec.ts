@@ -160,6 +160,19 @@ test('the list says which units run an older version since the start', async ({ 
 	await expect(page).toHaveURL(/#\/requests\/r-ahead$/);
 });
 
+test('the list has no link when the commit of the start has no request', async ({ page }) => {
+	await page.route('**/_cuttle/api/instance', async (route) => {
+		const res = await route.fetch(), i = await res.json();
+		await route.fulfill({ response: res, json: { ...i, start_failed: [{ unit: 'overview', commit: '', request: '' }] } });
+	});
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/');
+	const line = page.getByLabel('Requests').getByLabel("Since Cuttle's start");
+	await expect(line).toHaveText("overview is down. It couldn't run the commit that Cuttle started on.");
+	await expect(line.getByRole('link')).toHaveCount(0);
+	await fits(page);
+});
+
 test('the list says it to everybody, until the push', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(fake.front + '/_cuttle/');

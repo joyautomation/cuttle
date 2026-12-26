@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -88,5 +90,62 @@ func TestAStartWithoutRoomForACopyTriesNothing(t *testing.T) {
 	s.again()
 	if ua := s.apply("c3", "", map[string]string{"u": "c1"}); !ua.OK || ua.NotTried {
 		t.Errorf("with room: %+v", ua)
+	}
+}
+
+// The unit was only relabelled to c3, and the way back from c2 ends before anything is copied: its
+// file says c1, and the result c3. They are the same to it, so c2 isn't tried at each start. When
+// they aren't, or nobody can compare them, it is.
+func TestARelabelledUnitThatWasLeftDown(t *testing.T) {
+	differ := func(unit string, files ...string) func(context.Context, string, string) (map[string][]string, error) {
+		return func(_ context.Context, from, to string) (map[string][]string, error) {
+			if from == "c1" && to == "c3" {
+				return map[string][]string{unit: files}, nil
+			}
+			return map[string][]string{"u": {"nautilus.yaml"}}, nil
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		changes func(context.Context, string, string) (map[string][]string, error)
+		want    bool
+	}{
+		{"a file that no unit reads", differ("", "README.md"), true},
+		{"another unit's", differ("v", "nautilus.yaml"), true},
+		{"its own", differ("u", "programs/main.st"), false},
+		{"one that each unit may read", differ("", "shared/limits.yaml"), false},
+		{"can't be compared", func(context.Context, string, string) (map[string][]string, error) {
+			return nil, errors.New("no such commit")
+		}, false},
+		{"nobody compares", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			res, err := s.r.Apply(s.h.Ctx, contract.ApplyRequest{Commit: "c3", Prev: "c1", Changed: map[string][]string{"": {"README.md"}}})
+			if err != nil || res.Units[0].Commit != "c3" || res.Units[0].Action != contract.ActionNone {
+				t.Fatalf("not relabelled: %+v %v", res, err)
+			}
+			export := s.h.Export
+			s.bare("c3")
+			s.failedSaves()
+			if ua := s.apply("c2", "c3", nil); ua.OK || ua.RolledBack || ua.Commit != "c3" || s.h.Running()["u"] != "" {
+				t.Fatalf("not left down: %+v", ua)
+			}
+			for range 2 {
+				s.again()
+				s.h.Export, s.h.Changes = export, tc.changes
+				if got := s.h.Wrote("u", "c3"); got != tc.want || s.h.Wrote("u", "c2") || !s.h.Wrote("u", "c1") {
+					t.Fatalf("c3 wrote it: %v, want %v (%s)", got, tc.want, s.kinds())
+				}
+			}
+			if !tc.want {
+				return
+			}
+			res, err = s.r.Apply(s.h.Ctx, contract.ApplyRequest{Commit: "c2", Stay: map[string]string{"u": "c3"}})
+			if err != nil || !res.Units[0].RolledBack || s.h.Running()["u"] != "c3" || s.has() != stateA {
+				t.Errorf("%+v %v, it has %s", res, err, s.has())
+			}
+		})
 	}
 }

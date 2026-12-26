@@ -351,11 +351,30 @@ func (h *NautHost) setTrial(unit string, on bool) bool {
 
 // Wrote says whether commit is known to be the version that wrote the unit's saved file last.
 // Cuttle's start goes by it (builder.Start.Wrote): only that version can start on the file as it is.
+// A unit that was relabelled runs commit under the name of an earlier one, so that one counts too
+// if nothing that the unit reads differs between them. What can't be compared is a no.
 func (h *NautHost) Wrote(unit, commit string) bool {
 	l := h.savedLock(unit)
 	l.Lock()
-	defer l.Unlock()
-	return commit != "" && wrote(h.copies(unit)) == label(commit)
+	by := wrote(h.copies(unit))
+	l.Unlock()
+	switch {
+	case commit == "" || by == "":
+		return false
+	case by == label(commit):
+		return true
+	case h.Changes == nil:
+		return false
+	}
+	ctx, cancel := context.WithTimeout(h.Ctx, 10*time.Second)
+	defer cancel()
+	differ, err := h.Changes(ctx, by, commit)
+	if err != nil {
+		log.Printf("cuttle: %s: whether %s and %s are the same to it can't be read: %v", unit, short(by), short(commit), err)
+		return false
+	}
+	own, root := reconcile.Touches(differ, unit)
+	return !own && !root
 }
 
 // keepBefore makes the copy that belongs before unit's start on commit, if another commit

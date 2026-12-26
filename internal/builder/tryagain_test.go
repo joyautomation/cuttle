@@ -897,3 +897,93 @@ func TestAResultOfAStartNamesTheOldVersionOfAUnitThatIsDown(t *testing.T) {
 		t.Errorf("%v", e.h.got)
 	}
 }
+
+// The lift is down, as neither version ran at a start, and a click or the next change doesn't bring
+// it up either. The result still names the version that it ran last, so later starts find that.
+func TestAUnitThatIsDownKeepsItsOldVersion(t *testing.T) {
+	for _, how := range []string{"a click", "the next change"} {
+		// A failed version that started wrote the saved values: one start tries it, with the way back.
+		for fails, tries := range map[string][]int{"it doesn't start": {1, 1}, "it isn't healthy": {2, 1}} {
+			t.Run(how+", "+fails, func(t *testing.T) {
+				e, good, id := failed(t)
+				bad := e.get(id).Merge
+				e.serve(false)
+				e.h.dead = true
+				e.starts()()
+				if _, runs := e.h.runs["lift"]; runs || e.get(id).Apply.Units[0].Commit != good {
+					t.Fatalf("runs %v, %+v", e.h.runs, e.get(id).Apply)
+				}
+				e.h.dead = fails == "it doesn't start"
+				head := bad
+				if how == "a click" {
+					e.ok(e.tryAgain(id))
+				} else {
+					id = e.inReview(map[string]string{"units/tank/programs/y.st": "y"})
+					e.ok(e.approve(id))
+				}
+				r := e.ends(id, store.ApplyFailed)
+				if head = r.Merge; r.Apply.AtStart || r.Apply.Units[0].OK || r.Apply.Units[0].RolledBack || r.Apply.Units[0].Commit != good {
+					t.Errorf("the result: %+v", r.Apply)
+				}
+				// It is still down for everybody who asks.
+				o, err := e.b.AgainOffer(e.ctx, r)
+				if err != nil || o == nil || o.Units[0].Commit != "" || o.Units[0].Has {
+					t.Errorf("the offer: %+v %v", o, err)
+				}
+				if _, runs := e.h.runs["lift"]; runs {
+					t.Errorf("runs %v", e.h.runs)
+				}
+				for i, want := range tries {
+					e.serve(false)
+					e.starts()()
+					if e.runs("a start", good, head); e.tries("lift") != want {
+						t.Errorf("start %d: %v, want %d", i, e.h.got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// What a unit that is down ran last is never the version that just failed, and nothing is said
+// of one that never ran, or of a line that names a version.
+func TestWhatADownUnitRanLast(t *testing.T) {
+	line := func(c string, ok bool) *contract.ApplyResult {
+		return &contract.ApplyResult{Commit: "m2", Units: []contract.UnitApply{{Unit: "lift", OK: ok, Commit: c}}}
+	}
+	for name, c := range map[string]struct {
+		res, old  *contract.ApplyResult
+		ran, want string
+	}{
+		"it ran":                      {line("", false), nil, "m1", "m1"},
+		"it never ran":                {line("", false), nil, "", ""},
+		"the version that failed":     {line("", false), nil, "m2", ""},
+		"and the click's old line":    {line("", false), line("m1", false), "m2", "m1"},
+		"only the old line knows":     {line("", false), line("m1", false), "", "m1"},
+		"the old line has the failed": {line("", false), line("m2", true), "", ""},
+		"taken off":                   {line("", true), nil, "m1", ""},
+		"put back":                    {line("m0", false), nil, "m1", "m0"},
+	} {
+		b := &Builder{Ran: func(string) string { return c.ran }}
+		given := c.res.Units
+		b.nameLast(c.res, c.old)
+		if c.res.Units[0].Commit != c.want || c.want == "m1" && given[0].Commit != "" {
+			t.Errorf("%s: %q, want %q; the given %+v", name, c.res.Units[0].Commit, c.want, given)
+		}
+	}
+}
+
+// The request got another result meanwhile: what the start came to isn't written over that.
+func TestAStartWritesNothingOverANewerResult(t *testing.T) {
+	e, _, id := failed(t)
+	e.neverTried(id, false)
+	e.serve(false)
+	tell := e.starts()
+	_, err := e.st.Update(id, func(x *store.Request) error { x.Results++; return nil })
+	e.ok(err)
+	was := e.get(id)
+	tell()
+	if r := e.get(id); e.tries("lift") != 2 || r.Results != was.Results || !reflect.DeepEqual(r.Apply, was.Apply) {
+		t.Errorf("results %d, before %d; %+v", r.Results, was.Results, r.Apply)
+	}
+}

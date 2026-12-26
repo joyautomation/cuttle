@@ -50,6 +50,9 @@ type NautHost struct {
 	// start and restart; failed is the file that couldn't be executed at the start before, or "".
 	// Without one it is Naut.
 	Pick func(failed string) string
+	// Changes lists the files that differ between two commits, as Reconciler.Changes does. Wrote
+	// asks it. Nil: nobody compares.
+	Changes func(ctx context.Context, from, to string) (map[string][]string, error)
 
 	mu      sync.Mutex
 	units   map[string]string      // unit -> commit it runs

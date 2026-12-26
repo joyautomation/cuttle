@@ -516,7 +516,7 @@ type UnpushedRevert struct {
 type StartFailed struct {
 	Unit    string `json:"unit"`
 	Commit  string `json:"commit"`  // what it runs instead, "" when it is down
-	Request string `json:"request"` // the newest one in the commit that it couldn't run
+	Request string `json:"request"` // the newest one in the commit that it couldn't run, "" when there is none
 	// StillHas is the newest request whose change it runs although a later revert undid it.
 	StillHas string `json:"still_has,omitempty"`
 	// NotTried: the start didn't try it on the unit. As a rule it didn't take Request before.

@@ -549,8 +549,11 @@ export const NAUT_MOVED = {
 	changed: "The naut that Cuttle's checks looked at is gone, changed or couldn't be started. A unit may run one that they didn't look at, or may not start. Make sure the naut setting leads to one that can be run, then restart Cuttle, which restarts the units too.",
 } as const;
 
-/** For the whole plant, above the list: a unit that doesn't run what Cuttle started on. The request's own id is a link. */
-export const startNotice = (u: StartFailed): { before: string; after: string } => u.commit
+/** For the whole plant, above the list: a unit that doesn't run what Cuttle started on. The request's own id is a link; without one there is none, and the line is about the commit. */
+export const startNotice = (u: StartFailed): { before: string; after: string } => !u.request
+	? { before: `${clean(u.unit)} ${u.commit ? `runs an older version, ${clean(u.commit).slice(0, 12)}` : 'is down'}. `,
+		after: u.not_tried ? `It was not started on the commit that Cuttle started on${u.commit ? '' : ', and what it ran before didn\'t start'}.` : 'It couldn\'t run the commit that Cuttle started on.' }
+	: u.commit
 	? { before: `${clean(u.unit)} runs an older version, ${clean(u.commit).slice(0, 12)}, without the change `,
 		after: u.not_tried ? '. It didn\'t take that change, and Cuttle didn\'t try it again at its start.' : '. It couldn\'t run that change when Cuttle started.' }
 	: { before: `${clean(u.unit)} is down. It couldn't run the change `, after: u.not_tried ? ', and what it ran before didn\'t start.' : ' when Cuttle started.' };

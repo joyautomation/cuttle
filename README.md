@@ -270,8 +270,9 @@ Some failed changes are still tried without a click:
 
 - by the next change that is approved, whatever it is about: it brings along what `main` has and a unit doesn't run;
 - at a start, on a unit that is new in the change and so has no older version;
-- at a start, on a unit that wasn't stopped for the change, as no copy of its saved values could be made. If it fails then,
-  later starts don't try it again;
+- at a start, on a unit that the change was never tried on, as no copy of its saved values could be made: it wasn't stopped for
+  the change, or an earlier start left it on its older version. If the change fails then, later starts don't try it again. A
+  start that can make no copy either hasn't tried it, so the next start does, as long as there is no room;
 - at a start, when it isn't known that the older version wrote the unit's saved values last. If the change fails again, the
   unit goes back;
 - at a start, when Cuttle ended before the result of an apply was saved.
@@ -357,7 +358,7 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 - **Saved values over 16 MiB are not copied** (the size of the unit's saved file). The unit runs on, the front page says
   so, and which copy a later start loads. While it runs, Cuttle doesn't apply a change that would restart it, not even one
   that makes the values smaller, unless it already fails its health check: then the change goes in and it starts on that
-  copy. Restarting `cuttle serve` applies it (once: if it fails then, a later start doesn't try it again), and the unit then starts from that older copy: write
+  copy. Restarting `cuttle serve` applies it (once: if it fails then, a later start doesn't try it again; a start that has no room for a copy tries nothing, and the next one does), and the unit then starts from that older copy: write
   down what matters first. The same notice is there when a copy can't be written (a full disk). Each unit's copies can add
   up to about 15 times the size of its saved file, with the lists of values not taken over
   (for the last 20 starts) on top. What a run had saved when its values couldn't be copied stays in

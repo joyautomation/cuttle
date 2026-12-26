@@ -225,7 +225,7 @@ func runServe(args []string) int {
 	sup := serve.NewSupervisor(pool)
 	frontOrigin := origin
 	watch := newNautWatch(*naut, sb.Naut, log.Printf)
-	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Sup: sup, Ctx: ctx}
+	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Changes: deps.Repo.Changes, Sup: sup, Ctx: ctx}
 	inst := &instance.Instance{
 		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
 		Pool: pool, Sup: sup, Nauts: nauts,

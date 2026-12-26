@@ -44,7 +44,7 @@ type UnitApply struct {
 	Action     Action    `json:"action"`
 	OK         bool      `json:"ok"`
 	Error      string    `json:"error"`
-	Commit     string    `json:"commit"`      // the commit the unit runs now
+	Commit     string    `json:"commit"`      // the commit the unit runs now; if it failed and isn't RolledBack, what it ran last: it can be down
 	RolledBack bool      `json:"rolled_back"` // the unit went back to its previous commit
 	At         time.Time `json:"at"`
 	// Untouched, with RolledBack: the unit was never stopped, so it still runs Commit.
