@@ -61,6 +61,8 @@ func TestAChangeThatAUnitDidNotTakeIsTriedAgain(t *testing.T) {
 			t.Fatalf("the offer: %+v", o)
 		}
 		e.h.well = well
+		at := time.Now() // two clicks can have the same time: a result is still only its own click's
+		e.b.Now = func() time.Time { return at }
 		lifts, tanks := e.tries("lift"), e.tries("tank")
 		e.ok(e.tryAgain(id))
 		if r := e.want(id, store.Applying); !r.AppliesAgain() || r.Again.By != "ben" || e.offered(id) {
@@ -72,6 +74,12 @@ func TestAChangeThatAUnitDidNotTakeIsTriedAgain(t *testing.T) {
 			e.runs("no better", good, r.Merge)
 			if r.Results != 2 || r.Again != nil || !e.offered(id) || e.tries("lift") != lifts+2 {
 				t.Errorf("no better: %+v, tries %v", r.Apply, e.h.got)
+			}
+			e.h.well = true
+			e.ok(e.tryAgain(id))
+			e.one()
+			if r := e.want(id, store.Applied); r.Results != 3 {
+				t.Errorf("the third try: %+v", r.Apply)
 			}
 			continue
 		}
@@ -458,5 +466,60 @@ func TestTheCardOffersToTryAChangeAgain(t *testing.T) {
 	old := store.Request{State: store.Applying, Decision: &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{AppliedAt: &at, Again: &store.Again{By: "ben"}}}}
 	if d := s.bare(old); d.Again == nil || d.Again.By != "ben" || d.Decision.ApplyNow.Again != nil || old.Decision.ApplyNow.Again == nil {
 		t.Errorf("an old marker: %+v", d.Again)
+	}
+}
+
+// Cuttle ends in the middle of the try, and is started with a git server that it didn't have
+// before. The start has made the try: what it came to is saved, whatever else has changed.
+func TestATryThatTheStartMadeIsSaved(t *testing.T) {
+	e, _, id := failed(t)
+	e.ok(e.tryAgain(id))
+	e.h.dies = true
+	e.untilDeath(func() { e.b.Step(e.ctx) })
+	fr := newFakeRemote()
+	fr.remoteMain, _ = e.ws.Head(e.ctx)
+	e.b.Remote = fr
+	e.serve(false)
+	e.h.well = true
+	e.starts()()
+	if r := e.ends(id, store.Applied); !r.Apply.AtStart || !r.Apply.OK {
+		t.Errorf("%+v", r.Apply)
+	}
+}
+
+// clickBetween has do happen right after the first read of a request.
+type clickBetween struct {
+	store.Store
+	do func()
+}
+
+func (s *clickBetween) Get(id string) (store.Request, error) {
+	r, err := s.Store.Get(id)
+	if do := s.do; do != nil {
+		s.do = nil
+		do()
+	}
+	return r, err
+}
+
+// Of a click and a revert at the same moment, one is first and the other is refused.
+func TestAClickAndARevertAtOnce(t *testing.T) {
+	e, _, id := failed(t)
+	s := e.service()
+	e.b.clickMu.Lock() // the click has it
+	reverted := make(chan error, 1)
+	go func() { _, err := s.Revert(e.ctx, front, id); reverted <- err }()
+	time.Sleep(100 * time.Millisecond) // it has read the request by now
+	_, err := e.st.Transition(id, store.Applying, func(x *store.Request) error { x.Again = &store.Again{By: "ben"}; return nil })
+	e.ok(err)
+	e.b.clickMu.Unlock()
+	if err := <-reverted; code(err) != api.CodeWrongState {
+		t.Errorf("a revert after the click: %v", err)
+	}
+	e, _, id = failed(t)
+	seen := e.get(id).Results
+	e.b.Store = &clickBetween{e.st, func() { e.revert(id) }}
+	if _, err := e.b.ApplyAgain(e.ctx, id, "ben", &seen); !refusedState(err) {
+		t.Errorf("a click after the revert: %v", err)
 	}
 }
