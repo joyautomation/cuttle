@@ -266,28 +266,51 @@ func (e *orderEnv) saidOf() (said string) {
 }
 
 // Cuttle ends in the middle of the try. The start makes it, with the way back to what the unit
-// ran, and its result is the click's. A record on top of the merge, or a unit that the start left
-// down, has the loop try as well.
+// ran, and its result is the click's: no unit is changed over once more after it. That is so with
+// a record on main above the merge as well, and when the start leaves the unit down.
 func TestADeathInTheTry(t *testing.T) {
-	for _, well := range []bool{true, false} {
+	for name, c := range map[string]struct{ well, record, down bool }{
+		"well": {well: true}, "sick": {}, "well, a record above": {well: true, record: true}, "sick, a record above": {record: true},
+		"sick, and it was down before": {down: true}, "both": {record: true, down: true},
+	} {
 		e, good, id := failed(t)
+		if c.down {
+			delete(e.h.runs, "lift")
+			_, err := e.st.Update(id, func(x *store.Request) error {
+				x.Apply.Units[0].RolledBack, x.Apply.Units[0].Commit = false, ""
+				return nil
+			})
+			e.ok(err)
+		}
+		if c.record {
+			e.record()
+		}
 		e.ok(e.tryAgain(id))
 		e.h.dies = true
 		e.untilDeath(func() { e.b.Step(e.ctx) })
 		if r := e.want(id, store.Applying); !r.AppliesAgain() {
-			t.Fatalf("%+v", r)
+			t.Fatalf("%s: %+v", name, r)
 		}
+		head, _ := e.ws.Head(e.ctx)
 		e.serve(false)
-		e.h.well = well
+		e.h.well = c.well
 		e.starts()()
-		r, end, runs, tries := e.get(id), store.ApplyFailed, good, 2
-		if well {
-			end, runs, tries = store.Applied, r.Merge, 1
+		end, lift, tries := store.ApplyFailed, good, 2
+		switch {
+		case c.well:
+			end, lift, tries = store.Applied, head, 1
+		case c.down:
+			lift, tries = "", 1
 		}
-		r = e.ends(id, end)
-		e.runs("after the start", runs, r.Merge)
-		if !r.Apply.AtStart || r.Results != 2 || r.Again != nil || e.tries("lift") != tries || e.tries("tank") != 1 {
-			t.Errorf("well %v: %+v, tries %v", well, r.Apply, e.h.got)
+		r := e.ends(id, end)
+		if e.h.runs["lift"] != lift || e.h.runs["tank"] != head {
+			t.Errorf("%s: runs %v", name, e.h.runs)
+		}
+		if !r.Apply.AtStart || r.Apply.Commit != r.Merge || r.Results != 2 || r.Again != nil || e.tries("lift") != tries || e.tries("tank") != 1 {
+			t.Errorf("%s: %+v, tries %v", name, r.Apply, e.h.got)
+		}
+		if u := r.Apply.Units[1]; u.Commit != r.Merge || !onPlant(r) && !c.well {
+			t.Errorf("%s: tank's line: %+v", name, u)
 		}
 	}
 }
@@ -521,5 +544,43 @@ func TestAClickAndARevertAtOnce(t *testing.T) {
 	e.b.Store = &clickBetween{e.st, func() { e.revert(id) }}
 	if _, err := e.b.ApplyAgain(e.ctx, id, "ben", &seen); !refusedState(err) {
 		t.Errorf("a click after the revert: %v", err)
+	}
+}
+
+// A revert that never went ahead of the git server, and one that did and ended after its push,
+// are tried again like any other change: nothing is pushed, and main isn't held.
+func TestARevertThatHasEndedIsTriedAgain(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	for name, now := range map[string]*store.ApplyNow{"never ahead": nil, "ahead, then pushed": {By: "ana", At: at, AppliedAt: &at}} {
+		for _, well := range []bool{true, false} {
+			e, _, id := failed(t)
+			fr := newFakeRemote()
+			fr.remoteMain, _ = e.ws.Head(e.ctx)
+			e.b.Remote = fr
+			// The store lets only an approval change ApplyNow: written past that.
+			_, err := e.st.Transition(id, store.Applying, func(x *store.Request) error {
+				d := *x.Decision
+				d.ApplyNow = now
+				x.RevertOf, x.Remote, x.Decision, x.Again = "r-gone", &store.RemoteGate{MainPushed: true}, &d, &store.Again{By: "ana"}
+				return nil
+			})
+			e.ok(err)
+			_, err = e.st.Transition(id, store.ApplyFailed, func(x *store.Request) error { x.EndAgain(); return nil })
+			e.ok(err)
+			e.h.well = well
+			e.ok(e.tryAgain(id))
+			if r := e.get(id); holdsMain(r) || r.PushOwed() || r.GoesNow() || r.Ahead() || !r.AppliesAgain() {
+				t.Errorf("%s: after the click: %+v", name, r.Remote)
+			}
+			e.one()
+			end := store.ApplyFailed
+			if well {
+				end = store.Applied
+			}
+			r := e.want(id, end)
+			if a := r.Decision.ApplyNow; r.Again != nil || r.Results != 3 || (a == nil) != (now == nil) || a != nil && !a.AppliedAt.Equal(at) || fr.count("pushmain") != 0 {
+				t.Errorf("%s: %+v, the git server: %v", name, a, fr.log)
+			}
+		}
 	}
 }

@@ -130,6 +130,26 @@ test('a revert that a unit did not take goes there once more, in two steps', asy
 	await fits(page);
 });
 
+test('a change that a unit did not take goes there once more, and the card says whose result it shows', async ({ page }) => {
+	const card = await open(page, 'r-applyfail'), box = card.getByLabel('Try again', { exact: true });
+	await box.getByRole('button', { name: 'Try again' }).click();
+	const warn = box.getByRole('alert');
+	await expect(warn).toContainText('Put this change on the plant once more?');
+	await expect(warn).toContainText('booster is down.');
+	await expect(warn).toContainText('wet-well runs this change.');
+	await expect(warn).toContainText('Old values that were ticked to be put back are not put back this time.');
+	await fits(page);
+	await box.getByRole('button', { name: 'Put it on the plant' }).click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	expect(JSON.parse(fake.state.decisions[0].body)).toEqual({ result: 1 });
+	const red = card.getByLabel('Once more');
+	await expect(red).toContainText('admin is putting this change on the plant once more');
+	await expect(red).toContainText('The result below is from the try before.');
+	await expect(box).toHaveCount(0);
+	await expect(card.getByRole('button', { name: 'Revert this change' })).toHaveCount(0);
+	await fits(page);
+});
+
 test('the list says it to everybody, until the push', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(fake.front + '/_cuttle/');

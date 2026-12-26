@@ -721,8 +721,11 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	}
 	if gerr != nil {
 		b.Logf("builder: %s: giving up: %v", r.ID, gerr)
-	} else if end, e := b.Store.Get(r.ID); e == nil && end.State.Terminal() {
-		b.endRemote(context.Background(), end)
+	} else {
+		b.saved()
+		if end, e := b.Store.Get(r.ID); e == nil && end.State.Terminal() {
+			b.endRemote(context.Background(), end)
+		}
 	}
 	b.mu.Lock()
 	delete(b.errs, r.ID)

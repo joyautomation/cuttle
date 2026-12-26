@@ -500,8 +500,8 @@ func (b *Builder) noHurry() {
 
 // applyFirst puts r on the plant before the push, or once more, and saves the units' result
 // and that it has one in a single write. A crash before that write applies again, which does
-// nothing to a unit that runs r. A shutdown is no result. What ended before its push, or
-// never went before it, ends with that write as well.
+// nothing to a unit that runs r. A shutdown is no result. A change that never went ahead
+// of the git server ends with that write as well.
 func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Request, error) {
 	apply := b.converge
 	if r.AppliesAgain() {
