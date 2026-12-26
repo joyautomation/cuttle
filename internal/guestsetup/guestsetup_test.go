@@ -181,12 +181,19 @@ func TestPins(t *testing.T) {
 	}
 	text, _ := script(t, "cuttle")
 	seen := map[string]bool{}
-	for _, n := range []string{"claude_sum_amd64", "claude_sum_arm64", "go_sum_amd64", "go_sum_arm64"} {
-		v := value(t, text, n)
-		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(v) || seen[v] {
-			t.Errorf("%s is %q", n, v)
+	for name, want := range map[string]string{
+		"claude_version": claudeVersion, "claude_sum_amd64": claudeSumAMD64, "claude_sum_arm64": claudeSumARM64,
+		"go_version": goVersion, "go_sum_amd64": goSumAMD64, "go_sum_arm64": goSumARM64,
+		"naut_repo": nautRepo, "naut_commit": nautCommit,
+	} {
+		got := value(t, text, name)
+		if got != want || seen[got] {
+			t.Errorf("%s is %q, want %q, and no other's value", name, got, want)
 		}
-		seen[v] = true
+		seen[got] = true
+		if strings.Contains(name, "_sum_") && !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(got) {
+			t.Errorf("%s is no sha256: %q", name, got)
+		}
 	}
 }
 
