@@ -48,7 +48,9 @@ type Builder struct {
 	Runs func(commit string) (map[string]string, error)
 	// Ran is the commit that a unit ran last, "" for unknown (reconcile.Reconciler.Ran).
 	// Nil: nobody knows.
-	Ran            func(unit string) string
+	Ran func(unit string) string
+	// Wanted are the units that commit wants on this instance (reconcile.Reconciler.Wanted).
+	Wanted         func(commit string) ([]string, error)
 	ContextBuilder ContextBuilder
 	Sink           EventSink
 	// Saved says before the approval what a change does to the units' saved values. Nil: nobody
@@ -109,18 +111,19 @@ type Builder struct {
 	// cut short for a revert, started once it has gone.
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
-	savedBy   map[string]savedCheck // what Saved said, per request in review (savedcheck.go)
-	putMu     sync.Mutex            // a choice of values to put back and its approval are one (putback.go)
-	putLogged bool                  // that one can't be removed
-	savedDue  time.Time             // when to look again at a request whose unit was started just now, or whose answer has a git error
-	savedOn   map[string][]string   // the units that a commit wants, for its cards (savedWants)
-	afterOf   map[[2]string]bool    // whether the first commit holds the second (after)
-	twinNow   map[string]*twinRun   // the start that twinOf's links are of
-	gating    string                // the request whose gate runs now, "" for none
-	stopped   map[string]string     // requests whose gate run was stopped, until it starts again: the revert it was for
-	heldBack  map[string]time.Time  // requests that what an earlier gate run left keeps waiting, since when
-	lookAgain time.Time             // when to ask again whether it is gone, zero for never
-	lastStop  string                // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
+	savedBy   map[string]savedCheck  // what Saved said, per request in review (savedcheck.go)
+	putMu     sync.Mutex             // a choice of values to put back and its approval are one (putback.go)
+	putLogged bool                   // that one can't be removed
+	savedDue  time.Time              // when to look again at a request whose unit was started just now, or whose answer has a git error
+	savedOn   map[string][]string    // the units that a commit wants, for its cards (savedWants)
+	afterOf   map[[2]string]bool     // whether the first commit holds the second (after)
+	pathsOf   map[[2]string][]string // the paths that differ between two commits (pathsBetween)
+	twinNow   map[string]*twinRun    // the start that twinOf's links are of
+	gating    string                 // the request whose gate runs now, "" for none
+	stopped   map[string]string      // requests whose gate run was stopped, until it starts again: the revert it was for
+	heldBack  map[string]time.Time   // requests that what an earlier gate run left keeps waiting, since when
+	lookAgain time.Time              // when to ask again whether it is gone, zero for never
+	lastStop  string                 // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
 
 	l           leases                 // the protocol's in-memory side (lease.go)
 	maps        mapCache               // runner-labels.yaml at the last commit read (labels.go)

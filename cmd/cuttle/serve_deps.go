@@ -186,7 +186,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 	}
 	g := &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser}
 	b := &builder.Builder{
-		Store: d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran,
+		Store: d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran, Wanted: inst.Rec.Wanted,
 		State: state, Attachments: att,
 		Gate:        g,
 		NautVersion: o.NautVersion, Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,

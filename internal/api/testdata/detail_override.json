@@ -201,5 +201,8 @@
         "errors": 4
       }
     ]
-  }
+  },
+  "also_puts": [
+    {"unit": "lift-station", "requests": [{"id": "r-20261209-0004"}, {"id": "r-20261209-0002", "revert": true}]}
+  ]
 }

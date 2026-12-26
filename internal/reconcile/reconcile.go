@@ -214,6 +214,17 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 	return res, nil
 }
 
+// Wanted are the units that commit wants here, sorted.
+func (r *Reconciler) Wanted(commit string) ([]string, error) {
+	sys, err := r.Host.System(commit)
+	if err != nil {
+		return nil, fmt.Errorf("reading system.yaml at %s: %w", commit, err)
+	}
+	us := sys.UnitsOn(r.Instance)
+	sort.Strings(us)
+	return us, nil
+}
+
 // Runs gives the commit that each unit runs which commit wants here, or which runs now,
 // "" for one that doesn't run. An apply that is under way can change it meanwhile.
 func (r *Reconciler) Runs(commit string) (map[string]string, error) {

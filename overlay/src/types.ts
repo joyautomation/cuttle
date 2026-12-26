@@ -98,6 +98,8 @@ export interface UnitApply {
 	/** on a revert: what became of each old value that its approval was to put back */
 	put_back?: UndoneLine[];
 }
+/** A unit that approving a request also puts changes on, which it didn't take. */
+export interface AlsoPut { unit: string; requests: { id: string; revert?: boolean }[] }
 /** What the version that runs now didn't take over of what the unit had saved; names only. client.lost has the values. */
 export interface Lost { n: number; at: string; lines: UndoneLine[] }
 /** Without why and lines, every saved value fits. unit is empty while it isn't known which units it is about. */
@@ -140,6 +142,8 @@ export interface Detail {
 	diff: Diff; twins: Twin[];
 	/** in review: what approving it would do to the saved values of each unit that it restarts; client.lost has the values */
 	saved?: SavedCheck[];
+	/** in review: the units that didn't take changes that main has, which approving this puts on them, newest first. client reads it live; empty when nothing is known. */
+	also_puts?: AlsoPut[];
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */

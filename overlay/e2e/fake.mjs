@@ -142,6 +142,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-revlost', review, { title: 'Revert: Seal-in rung', revert_of: 'r-lost', saved: [{ unit: 'lift-station', at }] });
 	state.revertedAnswer = { units: {}, reverted: { 'lift-station': { at, some: true, values: [{ kind: 'lost-gone', what: 'tag', name: 'OldName', was: '8.5', unfit: true }, { kind: 'lost-type', what: 'tag', name: 'LevelSP', was: '71.5', now: '62', tick: 't-62' },
 		{ kind: 'lost-type', what: 'tag', name: 'Recipe', was: JSON.stringify(Array.from({ length: 120 }, (_, i) => i / 4)), now: '[0,0]', tick: 't-recipe' }, { kind: 'lost-type', what: '', name: 'Mode', was: '3', now_why: 'old-list' }, { kind: 'lost-gone', what: 'tag', name: 'Table', was: '7'.repeat(4000) + '…', cut: true }] } } };
+	add('r-alsoputs', review, { saved: [{ unit: 'lift-station', at, why: 'along' }], also_puts: [{ unit: 'lift-station', requests: [{ id: 'r-applyfail' }, { id: 'r-ahead', revert: true }] }] });
 	add('r-unchecked', review, { saved: [{ unit: '', why: 'checking' }] });
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));

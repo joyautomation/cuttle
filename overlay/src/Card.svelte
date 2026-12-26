@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
+	import { alsoText, aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -119,9 +119,9 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now; d.git_fix = r.git_fix;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.git_fix = r.git_fix;
 	}
-	const watching = $derived(d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	const watching = $derived(d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
 		const t = setInterval(refresh, 20_000);
@@ -466,8 +466,12 @@
 	{/if}
 	{#if d.state === 'review'}
 		<section class="actions" aria-label="Decide">
+			{#each d.also_puts ?? [] as a}
+				{@const t = alsoText(a)}
+				<p class="notice" role="note" aria-label="Also on {clean(a.unit)}">{t.pre}{#each t.items as it, i}{i === 0 ? '' : i < t.items.length - 1 || t.more ? ', ' : ' and '}{it.word}<a href="#/requests/{encodeURIComponent(it.id)}">{clean(it.id)}</a>{/each}{#if t.more} and {t.more} more{/if}{t.post}</p>
+			{/each}
 			{#each d.saved ?? [] as c}
-				{@const s = savedText(c, old[c.unit])}
+				{@const s = savedText(c, old[c.unit], !!d.also_puts?.some((a) => a.unit === c.unit))}
 				<div class={s.mild ? 'saved' : 'flag amber saved'} role="note" aria-label="Saved values{c.unit ? ` of ${clean(c.unit)}` : ''}">
 					<p>{#if s.mild}{s.head}{:else}<b>{s.head}</b>{/if}{#if s.at}{' '}{s.at}{/if}</p>
 					{#if s.lines.length}<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}

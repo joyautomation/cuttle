@@ -1064,9 +1064,17 @@ type units struct {
 	wrote map[string]string
 }
 
-func (u *units) System(string) (*system.System, error) {
-	return &system.System{Version: 1, Instances: []system.Instance{{Name: "dev-1"}},
-		Assign: []system.Assign{{Unit: "lift", On: "dev-1"}, {Unit: "tank", On: "dev-1"}}}, nil
+func (u *units) System(c string) (*system.System, error) {
+	sys := &system.System{Version: 1, Instances: []system.Instance{{Name: "dev-1"}},
+		Assign: []system.Assign{{Unit: "lift", On: "dev-1"}, {Unit: "tank", On: "dev-1"}}}
+	if u.ws != nil {
+		u.ws.mu.Lock()
+		defer u.ws.mu.Unlock()
+		if cm := u.ws.commits[c]; cm != nil && cm.files["drop-lift"] != "" { // a commit that takes the lift off this instance
+			sys.Assign = sys.Assign[1:]
+		}
+	}
+	return sys, nil
 }
 func (u *units) Running() map[string]string { return maps.Clone(u.runs) }
 func (u *units) Relabel(unit, c string)     { u.runs[unit] = c }
