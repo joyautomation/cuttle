@@ -40,14 +40,18 @@ runs() {
   shift 2
   : >"$CALLS"
   bash "$here/test-parts.sh" run "$part" "$top/log" >"$top/out" 2>&1 || bad "$name: it failed"
-  printf 'test -race -v -timeout 25m -skip %s\n' "$@" | sort >"$top/want"
+  printf 'test -race -v -timeout 25m %s\n' "$@" | sort >"$top/want"
   sort "$CALLS" | diff "$top/want" - >"$top/out" || bad "$name"
 }
-runs names-and-the-rest-of-another 1 "WithChrome\$ $m/a -run ^(TestSlow|TestSlower)\$" "WithChrome\$|^(TestBig)\$ $m/b"
-runs the-rest-and-a-name 2 "WithChrome\$|^(TestSlow|TestSlower)\$ $m/a" "WithChrome\$ $m/b -run ^(TestBig)\$"
-runs the-other-packages 3 "WithChrome\$ $m/c $m/d"
-PACKAGES='./b ./d' runs only-its-packages 1 "WithChrome\$|^(TestBig)\$ $m/b"
-PACKAGES='./b ./d' runs only-its-other-packages 3 "WithChrome\$ $m/d"
+runs names-and-the-rest-of-another 1 "-skip WithChrome\$ $m/a -run ^(TestSlow|TestSlower)\$" "-skip WithChrome\$|^(TestBig)\$ $m/b"
+runs the-rest-and-a-name 2 "-skip WithChrome\$|^(TestSlow|TestSlower)\$ $m/a" "-skip WithChrome\$ $m/b -run ^(TestBig)\$"
+runs the-other-packages 3 "-skip WithChrome\$ $m/c $m/d"
+PACKAGES='./b ./d' runs only-its-packages 1 "-skip WithChrome\$|^(TestBig)\$ $m/b"
+PACKAGES='./b ./d' runs only-its-other-packages 3 "-skip WithChrome\$ $m/d"
+# Only the browser's tests: the same parts, and no test that $CHROME_TESTS doesn't match.
+ONLY_CHROME=1 runs chrome-names 1 "$m/a -run ^(TestSlow|TestSlower)\$" "-skip ^(TestBig)\$ $m/b -run WithChrome\$"
+ONLY_CHROME=1 runs chrome-rest 2 "-skip ^(TestSlow|TestSlower)\$ $m/a -run WithChrome\$" "$m/b -run ^(TestBig)\$"
+ONLY_CHROME=1 runs chrome-other-packages 3 "$m/c $m/d -run WithChrome\$"
 # A failure in any of a part's go tests, the first or the last, fails it.
 for p in a b; do
   if FAIL_IN=$p bash "$here/test-parts.sh" run 1 "$top/log" >"$top/out" 2>&1; then bad "a failure in $p passes"; fi
@@ -70,6 +74,9 @@ bash "$here/test-parts.sh" list >"$top/out"
 [ "$(cat "$top/out")" = $'x/a TestOne\nx/a TestTwoWithChrome\nx/b TestOne' ] || bad list
 WITHOUT_CHROME=1 bash "$here/test-parts.sh" list >"$top/out"
 [ "$(cat "$top/out")" = $'x/a TestOne\nx/b TestOne' ] || bad list-without-chrome
+ONLY_CHROME=1 bash "$here/test-parts.sh" list >"$top/out"
+[ "$(cat "$top/out")" = 'x/a TestTwoWithChrome' ] || bad list-only-chrome
+if ONLY_CHROME=1 WITHOUT_CHROME=1 bash "$here/test-parts.sh" list >"$top/out" 2>&1; then bad "with and without the browser's tests passes"; fi
 if LIST_EXIT=1 bash "$here/test-parts.sh" list >"$top/out" 2>&1; then bad "a list that failed passes"; fi
 
 # check <name> <pass|fail> <the list> <a part's names>...
@@ -90,6 +97,8 @@ check one-more fail "$all" "$all" "$m/c TestNew\n"
 check nothing-ran fail "$all" ""
 check empty-list fail "" ""
 check named-and-gone fail "$m/a TestSlow\n" "$m/a TestSlow\n"
+# A test without the browser's name, named in the browser's file: it ran, and isn't in that list.
+check named-and-not-the-browsers fail "$m/a TestSlowWithChrome\n" "$m/a TestSlowWithChrome\n$m/a TestSlow\n"
 check package-not-asked-for pass "$m/a TestSlow\n$m/a TestSlower\n" "$m/a TestSlow\n$m/a TestSlower\n"
 [ "$failed" = 0 ] && echo "test-parts: all cases pass"
 exit $failed

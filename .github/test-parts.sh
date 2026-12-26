@@ -8,12 +8,17 @@
 #   test-parts.sh check <list> <names>... fail unless the names are the list, each once
 #
 # $PACKAGES: the packages, all by default. $CHROME_TESTS: `run` leaves out the tests
-# that it matches, and so does `list` with $WITHOUT_CHROME set.
+# that it matches, and so does `list` with $WITHOUT_CHROME set. With $ONLY_CHROME set
+# both take those tests and no others. $TEST_PARTS: another file than test-parts.txt.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 parts=${TEST_PARTS:-$here/test-parts.txt}
 module=github.com/joyautomation/cuttle
 read -ra packages <<<"${PACKAGES:-./...}"
+if [ -n "${ONLY_CHROME:-}" ] && [ -n "${WITHOUT_CHROME:-}" ]; then
+  echo "test-parts: ONLY_CHROME and WITHOUT_CHROME are both set" >&2
+  exit 2
+fi
 
 # rows <part>: that part's rows of the file, without comments.
 rows() { awk -v p="$1" '!/^#/ && NF && $1 == p' "$parts"; }
@@ -30,7 +35,8 @@ run() {
   # One go test for each package of the part, all at the same time: -run and -skip
   # go by name alone, in every package that a go test is given.
   while read -r pkg; do
-    local args=() skip=$CHROME_TESTS
+    local args=() only="" skip=$CHROME_TESTS
+    [ -z "${ONLY_CHROME:-}" ] || { only=$CHROME_TESTS; skip=""; }
     if [ "$pkg" = "*" ]; then
       # Every package that the file doesn't name.
       mapfile -t args < <(grep -vxF -f <(awk -v m="$module/" '!/^#/ && NF && $2 != "*" { print m $2 }' "$parts") <<<"$all")
@@ -40,14 +46,14 @@ run() {
       if [[ "|$names|" == *"|*|"* ]]; then
         # Every test of the package that the file doesn't name.
         names=$(named "$pkg")
-        [ -z "$names" ] || skip="$skip|^($names)\$"
+        [ -z "$names" ] || skip="${skip:+$skip|}^($names)\$"
       else
-        args+=(-run "^($names)\$")
+        only="^($names)\$"
       fi
     fi
     [ ${#args[@]} -gt 0 ] || continue # none of $PACKAGES
     i=$((i + 1))
-    go test -race -v -timeout 25m -skip "$skip" "${args[@]}" >"$dir/$i" 2>&1 &
+    go test -race -v -timeout 25m ${skip:+-skip "$skip"} "${args[@]}" ${only:+-run "$only"} >"$dir/$i" 2>&1 &
     pids+=($!)
   done < <(rows "$part" | awk '!seen[$2]++ { print $2 }')
   [ "$i" -gt 0 ] || { echo "test-parts: part $part has none of ${packages[*]}" >&2; exit 1; }
@@ -73,8 +79,8 @@ names() {
 list() {
   local out
   out=$(go test -race -list . "${packages[@]}") || { printf '%s\n' "$out" >&2; exit 1; }
-  awk -v chrome="${WITHOUT_CHROME:+${CHROME_TESTS:?}}" '
-    /^(Test|Fuzz|Example)[^ \t]*$/ && (chrome == "" || $0 !~ chrome) { t[++n] = $0 }
+  awk -v without="${WITHOUT_CHROME:+${CHROME_TESTS:?}}" -v only="${ONLY_CHROME:+${CHROME_TESTS:?}}" '
+    /^(Test|Fuzz|Example)[^ \t]*$/ && (without == "" || $0 !~ without) && (only == "" || $0 ~ only) { t[++n] = $0 }
     /^ok  \t/ { split($0, f, "\t"); for (i = 1; i <= n; i++) print f[2], t[i]; n = 0 }
   ' <<<"$out"
 }
