@@ -73,6 +73,7 @@ in_vm refusals
 in_vm killed
 in_vm setup
 in_vm account
+in_vm guards
 in_vm copy
 
 step "Cuttle on this machine, behind Caddy, as docs/Remote-runner.md has it"
