@@ -90,7 +90,13 @@ func TestGateStopsInEachStep(t *testing.T) {
 				}
 				return ps, sleeping
 			}
+			// The stand-in says it hangs when its sleep is forked, which may be
+			// before the sleep is the program: wait, within a limit, for it.
 			ps, sleeping := alive()
+			for end := time.Now().Add(30 * time.Second); (!sleeping || scope && len(ps) < 3) && time.Now().Before(end); {
+				time.Sleep(50 * time.Millisecond)
+				ps, sleeping = alive()
+			}
 			if !sleeping || scope && len(ps) < 3 { // bubblewrap, the stand-in and its sleep
 				t.Fatalf("not the processes of the run: %q", ps)
 			}
