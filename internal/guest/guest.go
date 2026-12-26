@@ -33,12 +33,18 @@ type Kind struct {
 	// Types are the filesystems that may be mounted, from a capture of a
 	// real guest. Never one that shows a folder of the host.
 	Types []string
-	// Paths are mounts allowed beside those, by their exact path, with their
-	// type, and only read-only.
-	Paths map[string]string
+	// Paths are mounts allowed beside those, by their exact path. Whose folder
+	// it is can't be seen from inside: any of that type passes there.
+	Paths map[string]Listed
 	// Unfinished: some of the kind's checks don't exist yet, so no runner
 	// may count on it.
 	Unfinished bool
+}
+
+// Listed is what may be mounted at a path.
+type Listed struct {
+	Type     string
+	Writable bool // never for a folder of the host
 }
 
 // Kinds are the guests that --guest names. A kind without a mount list
@@ -67,9 +73,9 @@ type Host struct {
 	Root     string // where /proc and /run are
 	UID, GID int
 	Groups   func() ([]int, error)
-	VM       func(context.Context) (string, error) // systemd-detect-virt --vm
-	Sudo     func(context.Context) error           // nil: sudo gives no root
-	Dial     func(path string) error               // connects to a unix socket
+	VM       func(context.Context) (string, error)    // systemd-detect-virt --vm
+	Account  func(ctx context.Context, gid int) error // nil: by the user database and sudo it has no way to root
+	Dial     func(path string) error                  // connects to a unix socket
 	StateFS  func(dir string) (FS, error)
 	Now      func() time.Time
 
@@ -91,21 +97,22 @@ const (
 
 // Each program that a check starts has this long. No answer is a refusal.
 const (
-	virtTimeout = 5 * time.Second
-	sudoTimeout = 15 * time.Second
-	dialTimeout = time.Second
+	virtTimeout    = 5 * time.Second
+	accountTimeout = 15 * time.Second
+	dialTimeout    = time.Second
 )
 
-// sudoEvery is how often sudo is tried: each try is a line in the guest's log.
-const sudoEvery = time.Hour
+// accountEvery is how often the account is asked about: each try of sudo is a
+// line in the guest's log.
+const accountEvery = time.Hour
 
 // ThisHost is the machine that the runner is on.
 func ThisHost() *Host {
 	return &Host{
 		Root: "/", UID: os.Getuid(), GID: os.Getgid(), Groups: os.Getgroups,
 		VM: detectVM,
-		Sudo: func(ctx context.Context) error {
-			return sudoProbe(ctx, viaManager, "sudo", sudoTimeout)
+		Account: func(ctx context.Context, gid int) error {
+			return askAccount(ctx, viaManager, programs{"sudo", "id", "getent"}, gid, accountTimeout)
 		},
 		Dial: dialSocket, StateFS: stateFS, Now: time.Now, kinds: Kinds,
 	}
@@ -154,10 +161,10 @@ func (h *Host) Undeclared(ctx context.Context) (warning string, err error) {
 
 // Guest is a guest whose kind was declared and is the host's.
 type Guest struct {
-	Kernel string // its release, as a runner may say it
-	host   *Host
-	kind   Kind
-	sudoAt time.Time // the last try of sudo that gave no root
+	Kernel  string // its release, as a runner may say it
+	host    *Host
+	kind    Kind
+	askedAt time.Time // when the account last had no way to root
 }
 
 // Declare checks --guest against the host's own marks.
@@ -285,9 +292,10 @@ func hostShare(fstype string) bool {
 
 func (k Kind) allows(m mount) bool {
 	if t, ok := k.Paths[m.path]; ok {
-		return t == m.fstype && m.readOnly
+		return t.Type == m.fstype && (m.readOnly || t.Writable && !hostShare(m.fstype))
 	}
-	if hostShare(m.fstype) || m.path == "/mnt" || strings.HasPrefix(m.path, "/mnt/") {
+	// autofs: a place where something is mounted at its first use.
+	if hostShare(m.fstype) || m.fstype == "autofs" || m.path == "/mnt" || strings.HasPrefix(m.path, "/mnt/") {
 		return false
 	}
 	return slices.Contains(k.Types, m.fstype)
@@ -383,8 +391,13 @@ func (g *Guest) checkRoot(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("can't read /proc/self/status: %w", err)
 	}
-	if !strings.Contains("\n"+status, "\nNoNewPrivs:\t1\n") {
+	if statusField(status, "NoNewPrivs") != "1" {
 		return errors.New("the runner must be started with NoNewPrivileges=yes in its systemd unit (or by setpriv --no-new-privs)")
+	}
+	for _, f := range []string{"CapEff", "CapPrm", "CapInh", "CapAmb"} {
+		if v := statusField(status, f); v == "" || strings.Trim(v, "0") != "" {
+			return fmt.Errorf("the runner must have no capabilities, and /proc/self/status has %s %q: take AmbientCapabilities= out of its systemd unit", f, v)
+		}
 	}
 	for _, p := range h.sockets() {
 		err := h.Dial(p)
@@ -396,13 +409,23 @@ func (g *Guest) checkRoot(ctx context.Context) error {
 			return fmt.Errorf("can't tell whether %s answers the runner's account: %w", p, err)
 		}
 	}
-	if now := h.Now(); now.Sub(g.sudoAt) >= sudoEvery { // also at first: sudoAt is zero
-		if err := h.Sudo(ctx); err != nil {
+	if now := h.Now(); now.Sub(g.askedAt) >= accountEvery { // also at first: askedAt is zero
+		if err := h.Account(ctx, h.GID); err != nil {
 			return err
 		}
-		g.sudoAt = now
+		g.askedAt = now
 	}
 	return nil
+}
+
+// statusField is the value on a field's own line of /proc/self/status, or "".
+func statusField(status, field string) string {
+	for _, l := range strings.Split(status, "\n") {
+		if v, ok := strings.CutPrefix(l, field+":\t"); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // sockets are those of the programs that run containers, which give root to
@@ -445,51 +468,139 @@ func first(errs ...error) error {
 	return nil
 }
 
-var errSudo = errors.New("the runner's account can use sudo without a password: take that right away (look in /etc/sudoers and /etc/sudoers.d)")
+var errSudo = errors.New("the runner's account can use sudo without a password, for everything or for some commands: take that right away (look in /etc/sudoers and /etc/sudoers.d)")
 
 // viaManager has the user's systemd start a program. It starts it without the
 // runner's no_new_privs, as it would for whatever got out of the sandbox.
 func viaManager(args ...string) []string {
 	return append([]string{"systemd-run", "--user", "--pipe", "--wait", "--collect", "--quiet",
-		"--property=RuntimeMaxSec=" + strconv.Itoa(int(sudoTimeout/time.Second)), "--"}, args...)
+		"--property=RuntimeMaxSec=" + strconv.Itoa(int(accountTimeout/time.Second)), "--"}, args...)
 }
 
-// sudoProbe asks sudo for root, without a password. It must be asked by way
-// of the user manager: with the runner's own no_new_privs sudo always fails,
-// whatever it would give to a program without.
-func sudoProbe(ctx context.Context, via func(...string) []string, sudo string, limit time.Duration) error {
+// programs are what askAccount starts.
+type programs struct{ sudo, id, getent string }
+
+// accountScript prints each answer, then "== name exit-code" on a line of its own.
+const accountScript = `LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin; export LC_ALL PATH
+ask() { k=$1; shift; "$@" 2>&1; printf '\n== %s %s\n' "$k" "$?"; }
+name=$("$2" -un)
+ask name "$2" -un
+ask groups "$2" -G "$name"
+ask group "$3" group "$4"
+ask accounts "$3" passwd
+ask sudo command -v "$1"
+if command -v "$1" >/dev/null; then
+  ask root "$1" -n true
+  ask rules "$1" -n -l
+fi
+ask end true`
+
+type answer struct {
+	text string
+	code string
+}
+
+// askAccount looks for what the runner's own process doesn't show. sudo must be
+// asked by way of the user manager: with the runner's own no_new_privs it
+// always fails, whatever it would give to a program without. And the user
+// database can name a group that the account got after the user manager
+// began: a program that has no no_new_privs can enter it (sg).
+func askAccount(ctx context.Context, via func(...string) []string, p programs, gid int, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	// "asked" says that the script ran, "sudo N" how sudo ended.
-	const script = `echo asked; PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
-command -v "$1" >/dev/null || { echo "sudo none"; exit 0; }
-"$1" -n true 2>&1; echo "sudo $?"`
-	argv := via("/bin/sh", "-c", script, "sh", sudo)
+	argv := via("/bin/sh", "-c", accountScript, "sh", p.sudo, p.id, p.getent, strconv.Itoa(gid))
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.WaitDelay = time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return fmt.Errorf("asking sudo for root, by way of the user manager (systemd --user), gave no answer within %v", limit)
+		return fmt.Errorf("asking sudo and the user database, by way of the user manager (systemd --user), gave no answer within %v", limit)
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	last := lines[len(lines)-1]
-	if err != nil || lines[0] != "asked" || !strings.HasPrefix(last, "sudo ") {
-		return fmt.Errorf("the user manager (systemd --user) can't start a program, so whether sudo gives root is unknown: %v: %q", err, out.String())
+	said := map[string]answer{}
+	var text []string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if f := strings.Fields(l); len(f) == 3 && f[0] == "==" {
+			said[f[1]] = answer{strings.TrimSpace(strings.Join(text, "\n")), f[2]}
+			text = nil
+		} else {
+			text = append(text, l)
+		}
 	}
-	said := strings.Join(lines[1:len(lines)-1], " ")
-	switch last {
-	case "sudo none":
-		return nil
-	case "sudo 0":
+	if err != nil || said["end"].code != "0" {
+		return fmt.Errorf("the user manager (systemd --user) can't start a program, so whether the account has a way to root is unknown: %v: %s", err, short(out.String()))
+	}
+	if said["sudo"].code == "0" {
+		for _, q := range []string{"root", "rules"} { // -n true, and -n -l: exit code 0 as soon as one rule needs no password
+			if err := sudoRefuses(said[q]); err != nil {
+				return err
+			}
+		}
+	}
+	return ownGroup(said, gid)
+}
+
+// sudoRefuses is nil when sudo said that it gives nothing without a password.
+func sudoRefuses(a answer) error {
+	switch a.code {
+	case "0":
 		return errSudo
-	case "sudo 1":
+	case "1":
 		for _, no := range []string{"a password is required", "interactive authentication is required", "may not run sudo", "not in the sudoers file"} {
-			if strings.Contains(said, no) {
+			if strings.Contains(a.text, no) {
 				return nil
 			}
 		}
 	}
-	return fmt.Errorf("sudo gave an answer that isn't known (%s): %q", strings.TrimPrefix(last, "sudo "), said)
+	return fmt.Errorf("sudo gave an answer that isn't known (%s): %s", a.code, short(a.text))
+}
+
+// ownGroup is nil when the user database has the account in one group, gid,
+// that has its name and nobody else.
+func ownGroup(said map[string]answer, gid int) error {
+	name := said["name"].text
+	if said["name"].code != "0" || name == "" {
+		return fmt.Errorf("the user database has no name for the runner's account: %s", short(name))
+	}
+	groups := strings.Fields(said["groups"].text)
+	if said["groups"].code != "0" || len(groups) == 0 {
+		return fmt.Errorf("can't read the account's groups in the user database: %s", short(said["groups"].text))
+	}
+	own := strconv.Itoa(gid)
+	for _, id := range groups {
+		if id != own {
+			return fmt.Errorf("the user database has the runner's account in group %s beside its own, and a group can be a way to root: take it out (sudo gpasswd -d <account> <group>; `id %s` names them)", id, short(name))
+		}
+	}
+	g := strings.Split(said["group"].text, ":")
+	if said["group"].code != "0" || len(g) != 4 || g[2] != own {
+		return fmt.Errorf("can't read group %d, the runner's own, in the user database: %s", gid, short(said["group"].text))
+	}
+	const want = "give its account a group of its own, with its name and no other member"
+	if g[0] != name {
+		return fmt.Errorf("the runner's group is %s and its account is %s: %s", short(g[0]), short(name), want)
+	}
+	for _, m := range strings.Split(g[3], ",") {
+		if m != "" && m != name {
+			return fmt.Errorf("%s is in the runner's own group too: %s", short(m), want)
+		}
+	}
+	if said["accounts"].code != "0" {
+		return fmt.Errorf("can't read the accounts in the user database: %s", short(said["accounts"].text))
+	}
+	for _, l := range strings.Split(said["accounts"].text, "\n") {
+		if f := strings.Split(l, ":"); len(f) > 3 && f[3] == own && f[0] != name {
+			return fmt.Errorf("%s has the runner's own group too: %s", short(f[0]), want)
+		}
+	}
+	return nil
+}
+
+// short is a program's words, quoted for one line of a log.
+func short(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return strconv.Quote(s)
 }

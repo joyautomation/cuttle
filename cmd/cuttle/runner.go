@@ -84,7 +84,7 @@ func runRunner(args []string) int {
 	dailyBudget := fs.Float64("daily-budget-usd", 50, "the most this runner's agent may spend in a UTC day, all rounds together (above 0; there is no unlimited)")
 	roundBudget := fs.Float64("round-budget-usd", 0, "an optional ceiling on one round's spend; 0 is none")
 	script := fs.String("fake-agent", "", "development: a script that plays the agent (no model)")
-	guestKind := fs.String("guest", "", "the kind of virtual machine that was made for this runner on a Mac or a PC: lima. The runner then checks, before each request, that the machine shows it nothing of the host (docs/Remote-runner.md)")
+	guestKind := fs.String("guest", "", "the kind of virtual machine that was made for this runner on a Mac or a PC: lima. The runner then checks, before it takes a request, that no folder of the host is mounted and that its account has no way to root (docs/Remote-runner.md)")
 	maxDisk := fs.Int64("max-disk", 256, "with --guest: warn when the guest's disk may grow beyond this many GiB")
 	models := map[string]string{}
 	fs.Func("model-for", "KIND=MODEL, repeatable: the model for one kind of round (first, gate, answers, comment, rebase, restart); --model for the rest", func(v string) error {
