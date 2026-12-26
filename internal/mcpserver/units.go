@@ -250,24 +250,15 @@ func (r rawRow) view() valueRow {
 	return v
 }
 
-// key makes a name comparable: the controller's don't tell case apart.
-func key(s string) string { return strings.ToUpper(s) }
-
 // flatten makes st's tags rows, so that no name is a JSON key. A quality or
 // force goes on the row of its own name and on everything beneath it. One
 // with no such row, a tag that never had a value or an array's element under
 // the program's own index, gets a row to itself, if the patterns match it:
 // the controller sends every force it holds, asked for or not.
 func flatten(st unitread.State, meta unitread.Meta, patterns []string) ([]rawRow, error) {
-	quality, forces, tags := map[string]string{}, map[string]any{}, map[string]unitread.TagMeta{}
-	for k, v := range st.Quality {
-		quality[key(k)] = v
-	}
-	for k, v := range st.Forces {
-		forces[key(k)] = v
-	}
+	marks, tags := st.Marks(), map[string]unitread.TagMeta{}
 	for k, v := range meta.Tags {
-		tags[key(k)] = v
+		tags[unitread.Key(k)] = v
 	}
 	used := map[string]bool{}
 	var rows []rawRow
@@ -276,12 +267,13 @@ func flatten(st unitread.State, meta unitread.Meta, patterns []string) ([]rawRow
 		if len(rows) >= maxValues {
 			return &api.Error{Code: api.CodeTooLarge, Message: fmt.Sprintf("these tags hold over %d values: narrow the patterns", maxValues)}
 		}
-		k := key(r.name)
-		if q, ok := quality[k]; ok {
-			r.quality, used[k] = q, true
-		}
-		if _, ok := forces[k]; ok {
-			r.forced, used[k] = true, true
+		k := unitread.Key(r.name)
+		if m, ok := marks[k]; ok {
+			used[k] = true
+			if m.Quality != "" {
+				r.quality = m.Quality
+			}
+			r.forced = r.forced || m.Forced
 		}
 		r.typ, r.desc, r.unit = "", tags[k].Desc, tags[k].Unit
 		if t != nil {
@@ -327,28 +319,17 @@ func flatten(st unitread.State, meta unitread.Meta, patterns []string) ([]rawRow
 	}
 	for _, n := range slices.Sorted(maps.Keys(st.Tags)) {
 		var t *unitread.TypeInfo
-		if m, ok := tags[key(n)]; ok {
+		if m, ok := tags[unitread.Key(n)]; ok {
 			t = &m.TypeInfo
 		}
 		if err := walk(rawRow{name: n, value: st.Tags[n]}, t, 0); err != nil {
 			return nil, err
 		}
 	}
-	rest := map[string]rawRow{}
-	for n, q := range st.Quality {
-		if k := key(n); !used[k] && matches(patterns, n) {
-			rest[k] = rawRow{name: n, quality: q}
+	for _, k := range slices.Sorted(maps.Keys(marks)) {
+		if m := marks[k]; !used[k] && matches(patterns, m.Name) {
+			rows = append(rows, rawRow{name: m.Name, value: m.Value, quality: m.Quality, forced: m.Forced})
 		}
-	}
-	for n, f := range st.Forces {
-		if k := key(n); !used[k] && matches(patterns, n) {
-			r := rest[k]
-			r.name, r.value, r.forced = n, f, true
-			rest[k] = r
-		}
-	}
-	for _, k := range slices.Sorted(maps.Keys(rest)) {
-		rows = append(rows, rest[k])
 	}
 	return rows, nil
 }
@@ -356,10 +337,7 @@ func flatten(st unitread.State, meta unitread.Meta, patterns []string) ([]rawRow
 // matches reports whether a pattern matches n or the tag it is part of, by
 // the controller's own rule.
 func matches(patterns []string, n string) bool {
-	root := n
-	if i := strings.IndexAny(n, ".["); i > 0 {
-		root = n[:i]
-	}
+	root := unitread.Root(n)
 	for _, p := range patterns {
 		p = strings.TrimSpace(p)
 		if ok, _ := path.Match(p, n); ok {

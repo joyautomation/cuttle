@@ -172,6 +172,14 @@ func (r *Reader) State(ctx context.Context, unit string, patterns []string) (Sta
 	return out, err
 }
 
+// Whole reads every tag. It asks without patterns: no pattern matches a tag
+// whose name holds a "/".
+func (r *Reader) Whole(ctx context.Context, unit string) (State, error) {
+	var out State
+	err := r.get(ctx, unit, pathState, nil, &out, nil)
+	return out, err
+}
+
 // Meta reads what the unit's tags are.
 func (r *Reader) Meta(ctx context.Context, unit string) (Meta, error) {
 	var out Meta
