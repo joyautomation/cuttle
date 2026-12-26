@@ -164,7 +164,7 @@ of [its virtual machine](#in-a-virtual-machine-on-a-mac-or-in-wsl) failed, and n
 ## In a virtual machine on a Mac, or in WSL
 
 `cuttle runner` needs Linux. On a Mac or a Windows PC that is a virtual machine, which can also keep the agent away
-from your own files, if none of them are in it. **Nobody has tried this page's steps in one yet, and there is no setup for it here.**
+from your own files, if none of them are in it. [A script makes one](#make-the-virtual-machine-on-a-mac). **Nobody has tried it on a real Mac yet.**
 
 - **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): start the runner with `--guest=lima`. Before it takes a request it checks
   that no folder of the Mac is mounted, that its files are on the machine's own disk, and that its account has no way to root:
@@ -173,7 +173,8 @@ from your own files, if none of them are in it. **Nobody has tried this page's s
   check fails or can't be made, it says why and ends with exit code 5. While a request is worked on nothing is checked. It can't
   see the Mac's settings, such as Lima's `hostLoopback`. The account needs a systemd user manager (`loginctl enable-linger <account>`):
   the runner asks `sudo` by way of it, and that takes systemd 254 or later (Ubuntu 24.04 has 255).
-  Make the account with `useradd -m`: Ubuntu's `adduser` also puts it into the group `users`, and an account in a second group is refused.
+  The script below makes the account and the unit so. By hand, make the account with `useradd -m`: Ubuntu's `adduser` also puts it
+  into the group `users`, and an account in a second group is refused.
   In a system unit with `User=`, also set `XDG_RUNTIME_DIR=/run/user/<uid>`: such a unit doesn't have it, and without it the
   runner can't reach the user manager, `enable-linger` or not.
   **In this version `--guest=lima` refuses every machine**: the list of mounts that belong there is still missing.
@@ -183,6 +184,53 @@ from your own files, if none of them are in it. **Nobody has tried this page's s
   files. `--guest=wsl` is not finished.
 - **Upgrade Cuttle first, then the runner.** A runner with `--guest` tells Cuttle its kernel's version, and a Cuttle from
   before that refuses it.
+
+### Make the virtual machine on a Mac
+
+**In this version the runner in it takes no requests yet** (see above). CI runs these steps in a virtual machine on
+x86-64 Linux that has the names of a Mac's. Not tried: a real Mac, Lima, and an arm64 machine.
+
+Do steps 1 and 2 first. Then, on the Mac, make a machine that shares no folder with it and has no program for containers:
+
+```sh
+brew install lima
+limactl create --name=cuttle --vm-type=vz --mount-none --containerd=none '--set=.networkOpts.hostLoopback = false' \
+  --cpus=4 --memory=8 --disk=60 template:ubuntu-24.04
+limactl start cuttle
+```
+
+`hostLoopback = false` (Lima 2.3 or later) keeps the machine away from programs that listen only on the Mac itself. The runner
+can't check that. What the Mac offers to its whole network the machine still reaches, like any other computer there.
+
+Put Cuttle's archive for `linux_arm64` (`linux_amd64` on an Intel Mac) into it. Check it first, as the README says:
+
+```sh
+limactl copy cuttle_<version>_linux_arm64.tar.gz cuttle:
+limactl shell --workdir=/ cuttle
+```
+
+You are now in the machine. Print the setup, read it, and run it:
+
+```sh
+cd
+tar -xzf cuttle_*.tar.gz
+./cuttle guest-setup | cat > ~/guest-setup.sh
+less ~/guest-setup.sh                 # read it: the next line runs it as root
+sudo sh ~/guest-setup.sh lima https://<name>:8443 subscription own-ca
+```
+
+- `subscription` is for your own Claude plan; `api-key` is for an Anthropic API key, with a token made for that.
+- `own-ca` goes with Caddy and its `root.crt`. Leave it out with Tailscale.
+
+It takes some minutes: it downloads `claude` (300 MB) and builds `naut`. At the end it prints how to put the token and the
+key in, and how to start the runner. From then on the runner starts with the virtual machine.
+
+- **It is only for a fresh machine that does nothing else,** and refuses any other before it changes anything.
+- **It can run again:** after a run that stopped half-way, or to install a newer Cuttle. Unpack that one and print its own script.
+- **The machine updates itself,** and restarts at 04:00 when an update needs it. A request that is worked on then is
+  cut off, and Cuttle gives it to a runner again.
+- **When the runner ends** it is started again after a minute, but not after exit code 3 or 4, which want a person.
+- **To take it all away,** delete the machine: `limactl delete --force cuttle`. Then [revoke its token](#stop-a-runner).
 
 ## If it doesn't work
 
