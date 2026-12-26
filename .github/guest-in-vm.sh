@@ -74,7 +74,7 @@ refusals() {
   step "a machine that somebody uses"
   sudo useradd -M -N -s /usr/sbin/nologin anna
   no "it has the account anna." "${ok[@]}"; sudo userdel anna
-  sudo useradd -m -u 502 ben
+  sudo useradd -m -u 502 -s /usr/sbin/nologin ben
   no "it has the account ben." "${ok[@]}"; sudo userdel -r ben 2>/dev/null
   sudo useradd -r -M -N -s /bin/bash carl
   no "it has the account carl." "${ok[@]}"; sudo userdel carl
@@ -132,7 +132,10 @@ setup() {
   [ "$(id -Gn cuttle)" = cuttle ] || die "groups"
   [ "$(sudo passwd -S cuttle | cut -d' ' -f2)" = L ] || die "the account has a password"
   sudo -l -U cuttle | grep -F "is not allowed to run sudo" || die "sudo"
+  [ "$(getent passwd cuttle | cut -d: -f7)" = /usr/sbin/nologin ] || die "the account has a shell"
   [ -e /var/lib/systemd/linger/cuttle ] || die "no linger"
+  # One at a time: with two names it is enough for is-enabled that one of them is.
+  for f in service path; do systemctl is-enabled cuttle-bwrap-copy.$f || die "cuttle-bwrap-copy.$f isn't enabled"; done
   systemd-analyze verify --user $unit
   apt-config dump | grep -E '^Unattended-Upgrade::Automatic-Reboot|^APT::Periodic::(Unattended-Upgrade|Update-Package-Lists) '
   [ "$(apt-config dump | grep -c -E '^Unattended-Upgrade::Automatic-Reboot(-WithUsers)? "true";$')" = 2 ] || die "no restart after an update"
@@ -147,8 +150,8 @@ setup() {
   ! grep -E 'is new|getting|building' /tmp/out || die "it did work again"
   sums >/tmp/after; diff /tmp/before /tmp/after
 
-  step "again, with one program changed and one gone"
-  echo x | sudo tee -a /opt/cuttle/bin/claude >/dev/null; sudo rm /opt/cuttle/bin/cuttle
+  step "again, with two programs changed (guards has one that is gone)"
+  echo x | sudo tee -a /opt/cuttle/bin/claude /opt/cuttle/bin/cuttle >/dev/null
   sudo sh "$S" "${ok[@]}" | grep -E 'is new|getting'
   sums | grep -v '^[0-9]* bin/' >/tmp/after; diff <(grep -v '^[0-9]* bin/' /tmp/before) /tmp/after
 }
@@ -176,6 +179,31 @@ account() {
   sudo gpasswd -d cuttle users
 }
 
+# stops TEXT [SCRIPT]: a run on a guest that is set up stops with TEXT.
+stops() {
+  ! sudo sh "${2:-$S}" "${ok[@]}" >/tmp/out 2>&1 || die "it ran, without: $1"
+  grep -F -- "$1" /tmp/out || { cat /tmp/out; die "another reason than: $1"; }
+}
+guards() {
+  step "a download that isn't what it should be"
+  sudo rm /opt/cuttle/bin/claude
+  sed -E 's/^(claude_sum_amd64=).*/\1'"$(printf %064d 0)/" $S >/tmp/other-sum.sh
+  ! cmp -s $S /tmp/other-sum.sh || die "no sum to change"
+  stops "isn't what it should be" /tmp/other-sum.sh
+  [ ! -e /opt/cuttle/bin/claude ] || die "it was installed"
+  [ -z "$(sudo sh -c 'ls -d /opt/cuttle/setup.* 2>/dev/null')" ] || die "it was kept"
+
+  step "two runs at once"
+  ! sudo flock /run/cuttle-guest-setup.lock sh "$S" "${ok[@]}" >/tmp/out 2>&1 || die "both ran"
+  grep -F "another run of this script is at work" /tmp/out || { cat /tmp/out; die "another reason"; }
+
+  step "a folder that others can write to, and a mark that isn't root's"
+  sudo chmod o+w /opt/cuttle/bin; stops "cuttle guest setup: /opt/cuttle/bin must be a directory that only root can write to"; sudo chmod o-w /opt/cuttle/bin
+  sudo chown cuttle /opt/cuttle/libexec; stops "cuttle guest setup: /opt/cuttle/libexec must be"; sudo chown root /opt/cuttle/libexec
+  sudo chown cuttle /etc/cuttle/guest; stops "isn't this script's. Nothing was changed."; sudo chown root /etc/cuttle/guest
+  sudo sh "$S" "${ok[@]}" | grep -F "bin/claude is new"
+}
+
 copy() {
   step "bubblewrap is updated, and so is its copy"
   echo x | sudo tee -a /opt/cuttle/libexec/cuttle-bwrap >/dev/null
@@ -192,6 +220,23 @@ ended() { [ "$(prop ActiveState)" != activating ] && [ "$(prop ExecMainStatus)" 
 restarted() { [ "$(prop NRestarts)" -ge 2 ]; }
 
 starts() {
+  step "with one of its files missing the runner doesn't start"
+  local f
+  for f in runner-token anthropic-key root.crt; do
+    sudo sh -c "cd ~cuttle/.config/cuttle && mv $f away"
+    user start cuttle-runner
+    [ "$(prop ActiveState) $(prop ConditionResult)" = "inactive no" ] || die "it starts without $f"
+    sudo sh -c "cd ~cuttle/.config/cuttle && mv away $f"
+  done
+
+  step "another account with the same files doesn't run it"
+  mkdir -p ~/.config/cuttle; touch ~/.config/cuttle/{runner-token,anthropic-key,root.crt}
+  systemctl --user daemon-reload
+  systemctl --user start cuttle-runner
+  f=$(systemctl --user show -p ActiveState -p ConditionResult --value cuttle-runner | sort | xargs)
+  [ "$f" = "inactive no" ] || die "$(id -un) runs it: $f"
+  rm -r ~/.config/cuttle
+
   step "with its keys the runner starts, and refuses to work here (no list of mounts yet)"
   user start cuttle-runner
   until_true 30 "exit code 5" sh -c "sudo systemctl --user -M cuttle@ show -p ExecMainStatus --value cuttle-runner | grep -qx 5"
@@ -215,6 +260,15 @@ starts() {
     esac
     user stop cuttle-runner
   done
+
+  step "the setup again, while the runner works: it isn't cut off"
+  printf '[Service]\nExecStart=\nExecStart=/bin/sleep 600\n' | dropin
+  user start cuttle-runner
+  local pid; pid=$(prop MainPID)
+  sudo sh "$S" "${ok[@]}" >/tmp/out
+  grep -F "still runs as it was" /tmp/out || { cat /tmp/out; die "it doesn't say so"; }
+  [ "$pid" != 0 ] && [ "$(prop MainPID)" = "$pid" ] || die "it was $pid and is $(prop MainPID)"
+  user stop cuttle-runner
   sudo rm $unit.d/ci.conf
   user daemon-reload
 }
@@ -238,6 +292,7 @@ booted() {
   pid=$(prop MainPID)
   sudo grep -E '^(NoNewPrivs|Uid|Groups|CapEff)' "/proc/$pid/status"
   sudo grep -qx "NoNewPrivs:	1" "/proc/$pid/status" || die "no_new_privs isn't on"
+  sudo grep -qx "Umask:	0077" "/proc/$pid/status" || die "others can read what it writes: $(sudo grep Umask "/proc/$pid/status")"
 
   step "a script plays the agent from here on"
   sudo install -m 0755 /tmp/ci/fake-agent.sh /opt/fake-agent.sh
