@@ -16,6 +16,10 @@ TestLiveCLIWritesOnlyInTheTree: run by the walls job
 TestRealCLICrash: run by the walls job
 TestCoreDumpHandler: run by the walls job
 #
+# Where the machine can't: the arm64 machines of CI have no 32-bit ARM mode, so the
+# test that such a process is killed has nothing to run there (it fails on amd64's).
+TestAProcessOfAnotherABIIsKilled: no 32-bit ARM on this machine; the amd64 jobs run it
+#
 # Not tests of their own: another test starts them.
 TestFakeNautProcess: a helper process of TestServiceEndToEnd
 TestHelperInside: a helper of TestAProcessOutsideIsOutOfReach
