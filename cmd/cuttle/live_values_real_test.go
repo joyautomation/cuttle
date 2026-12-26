@@ -179,6 +179,7 @@ func TestLiveValuesSayForcedAndUnhealthy(t *testing.T) {
 
 // A tag's own name may hold a dot or a slash: it keeps its line and its mark.
 func TestLiveValuesOfNamesWithADotOrASlash(t *testing.T) {
+	tools := map[string]string{}
 	s := liveSectionFromUnit(t, func(_, man string) string {
 		return strings.Replace(man, "\ntags:\n", "\ntags:\n"+
 			"  - { name: Area/Level, role: setpoint, type: REAL, init: 2 }\n"+
@@ -196,6 +197,9 @@ func TestLiveValuesOfNamesWithADotOrASlash(t *testing.T) {
 			state := apiAnswer(addr, "/api/state")
 			return strings.Contains(state, `"Area/Level":9`) && strings.Contains(state, `"Site.Level":9`) && !strings.Contains(state, `"quality":{`)
 		})
+		for _, pattern := range []string{"*", "Area*", "Area/F*"} {
+			tools[pattern] = readTags(t, addr, pattern)
+		}
 	})
 	for _, want := range []string{
 		"- `Area/Level` = `9` (forced)\n",
@@ -204,6 +208,18 @@ func TestLiveValuesOfNamesWithADotOrASlash(t *testing.T) {
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in:\n%s", want, s)
+		}
+	}
+	// The tag tool too, where * spans a slash as it does a dot.
+	for pattern, names := range map[string][]string{
+		"*":       {`"forced":true,"name":"Area/Level"`, `"name":"Area/Flow"`, `"name":"Level"`},
+		"Area*":   {`"name":"Area/Level"`, `"name":"Area/Flow"`},
+		"Area/F*": {`"name":"Area/Flow"`, `"total_rows":1`},
+	} {
+		for _, want := range names {
+			if !strings.Contains(tools[pattern], want) {
+				t.Errorf("%s: no %s in %s", pattern, want, tools[pattern])
+			}
 		}
 	}
 }

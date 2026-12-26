@@ -1,6 +1,10 @@
 package unitread
 
-import "strings"
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
 
 // Key makes a name comparable: the controller's don't tell case apart.
 func Key(name string) string { return strings.ToUpper(name) }
@@ -38,4 +42,35 @@ func (s State) Marks() map[string]Mark {
 		out[Key(n)] = m
 	}
 	return out
+}
+
+// StuckTask is a task that isn't scanning. Until it does, what it writes, and
+// for MainTask the inputs, is as it was at SinceMs. The controller doesn't say
+// which tags those are.
+type StuckTask struct {
+	Task    string `json:"task"`
+	SinceMs int64  `json:"sinceMs"`
+}
+
+// MainTask is the controller's name for the task that reads the inputs.
+const MainTask = "main"
+
+// MaxStuck is how many stuck tasks are named; the rest are counted.
+const MaxStuck = 5
+
+// Stalled are the State's stuck tasks to name, MainTask first and then by
+// name, and how many more there are.
+func (s State) Stalled() (named []StuckTask, more int) {
+	all := slices.Clone(s.Stuck)
+	slices.SortFunc(all, func(a, b StuckTask) int {
+		if x, y := a.Task == MainTask, b.Task == MainTask; x != y {
+			if x {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.Task, b.Task)
+	})
+	n := min(len(all), MaxStuck)
+	return all[:n], len(all) - n
 }
