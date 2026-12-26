@@ -3,12 +3,14 @@
 # test needs no line here, and a new package is in part 5.
 #
 # The named ones are the slow ones, spread so that no part takes much longer than
-# the others. When one part gets slow, move some of its tests to another.
+# the others. When one part gets slow, move some of its tests to another. (go says
+# 0.00s for a test whose subtests run in parallel: their own lines have the time.)
 1 cmd/cuttle TestRestartsKeepWhatThePlantRuns
 1 cmd/cuttle TestServeKeepsItsOwnPortsFromTheUnits
 1 cmd/cuttle TestTickedValuesWithAKillAndAProgramsOnlyRevert
 1 cmd/cuttle TestStartPlantProbeIsBounded
 1 cmd/cuttle TestAStopBeforeTheFirstSaveKeepsTheVersionAndTheList
+1 cmd/cuttle TestTheUnitsKeepToTheCheckedNaut
 1 internal/serve TestNautHostRestartKeepsRetainAndTracksPort
 1 internal/serve TestAFailedApplyKeepsSavedValues
 1 internal/serve TestASecondUndoOfTheSameNotes
@@ -28,6 +30,7 @@
 2 cmd/cuttle TestAnOldValueThatNautRefusesHasNoBox
 2 cmd/cuttle TestAListOfAnOlderCuttleOnTheCard
 2 cmd/cuttle TestARevertGoesOntoThePlantBeforeItsPush
+2 cmd/cuttle TestARevertThatFailsTakesTheTickedValuesWithIt
 2 internal/gate *
 2 internal/serve TestAHalvedSavedFileHoldsUpNoApply
 2 internal/serve TestTheWayOutOfSavedValuesOverTheCap
@@ -51,6 +54,7 @@
 3 cmd/cuttle TestNoSecretReadableWhereNautRuns
 3 cmd/cuttle TestNewSandboxRoots
 3 cmd/cuttle TestRunnerSubscriptionStart
+3 cmd/cuttle TestOwnRunnerBackToBack
 3 internal/serve *
 4 cmd/cuttle *
 4 internal/gate TestRealNautScreensInTheSandbox
