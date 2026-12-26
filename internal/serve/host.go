@@ -677,7 +677,8 @@ func (h *NautHost) Stop(unit string) error {
 
 // Activate: not available. A live unit runs from a plain export with no git
 // around it, and naut's activate needs git history. The
-// reconciler restarts instead.
+// reconciler restarts instead. A swap that works has to note who writes the saved file from
+// then on, as keepBefore does at a start: NautHost.Wrote goes by that.
 func (h *NautHost) Activate(ctx context.Context, unit, commit string) error {
 	return fmt.Errorf("this host can't swap a running program yet (no git around the export): %w", reconcile.ErrNotActivatable)
 }

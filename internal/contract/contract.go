@@ -22,6 +22,9 @@ type ApplyRequest struct {
 	// Back is only for the apply of a start, when no unit runs: the commit that a unit
 	// goes back to if it can't run Commit. Without one it stays down.
 	Back map[string]string
+	// Stay is only for the apply of a start too: the commit that a unit starts on instead of
+	// Commit, which it didn't take before. Commit isn't tried on it, and its outcome isn't OK.
+	Stay map[string]string
 }
 
 // Action is what the runtime did to a unit.
@@ -46,6 +49,9 @@ type UnitApply struct {
 	At         time.Time `json:"at"`
 	// Untouched, with RolledBack: the unit was never stopped, so it still runs Commit.
 	Untouched bool `json:"untouched,omitempty"`
+	// NotTried: Cuttle started and didn't start the unit on the commit of the apply. It
+	// didn't take that before (ApplyRequest.Stay), or no copy of its saved values could be made.
+	NotTried bool `json:"not_tried,omitempty"`
 	// NoCopy: the unit was started and no copy of its saved values could be made before.
 	NoCopy bool `json:"no_copy,omitempty"`
 	// Undone is what the roll-back changed of what the unit had saved.

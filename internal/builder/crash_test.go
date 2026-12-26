@@ -49,12 +49,19 @@ type crashEnv struct {
 	h    *frail
 	last string // instance.Instance notes this one after an apply that is OK everywhere
 	say  []string
+	// wrote is the version that each unit was started on last, which outlives a Cuttle.
+	wrote map[string]string
 }
+
+func (e *crashEnv) hasWritten(unit, commit string) bool { return e.wrote[unit] == commit }
 
 // serve is a new Cuttle, on a machine where nothing runs.
 func (e *crashEnv) serve(dies bool) {
 	old := e.b
-	e.h = &frail{units: &units{runs: map[string]string{}, ws: e.ws, got: map[string][]string{}}, dies: dies}
+	if e.wrote == nil {
+		e.wrote = map[string]string{}
+	}
+	e.h = &frail{units: &units{runs: map[string]string{}, ws: e.ws, got: map[string][]string{}, wrote: e.wrote}, dies: dies}
 	rec := &reconcile.Reconciler{Host: e.h, Instance: "dev-1", HealthWait: time.Millisecond, Changes: e.changes}
 	e.b = &Builder{Store: old.Store, WS: old.WS, Remote: old.Remote, Gate: old.Gate, Twins: old.Twins, Sink: old.Sink, ContextBuilder: old.ContextBuilder,
 		State: old.State, Attachments: old.Attachments, NautVersion: old.NautVersion, Timeout: old.Timeout, Now: old.Now,
@@ -85,7 +92,7 @@ func (e *crashEnv) starts() (tell func()) {
 	head, err := e.ws.Head(e.ctx)
 	e.ok(err)
 	p, err := Start{Remote: e.b.Remote, Head: head, Last: e.last, List: e.st.List, Merges: func() ([]Merge, error) { return e.ws.Merges(e.ctx, "") },
-		Exists: func(c string) bool { return e.ws.commits[c] != nil }, Holds: e.ws.holds, Wants: func(string, string) bool { return true },
+		Exists: func(c string) bool { return e.ws.commits[c] != nil }, Holds: e.ws.holds, Wants: func(string, string) bool { return true }, Wrote: e.hasWritten,
 		Units: func(string) ([]string, error) { return []string{"lift", "tank"}, nil }, Logf: e.t.Logf}.Plan(e.ctx)
 	e.ok(err)
 	var res contract.ApplyResult

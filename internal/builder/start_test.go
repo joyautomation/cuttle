@@ -27,6 +27,7 @@ type history struct {
 	listNo error
 	noMain bool
 	wants  func(commit, unit string) bool
+	wrote  func(unit, commit string) bool // nil: nobody knows, so what failed is tried again
 	log    []string
 }
 
@@ -49,7 +50,7 @@ func (h *history) plan() (StartPlan, error) {
 	if wants == nil {
 		wants = func(string, string) bool { return true }
 	}
-	return Start{Remote: h.remote, Head: at(h.n), Last: h.last, Holds: h.holds, Wants: wants,
+	return Start{Remote: h.remote, Head: at(h.n), Last: h.last, Holds: h.holds, Wants: wants, Wrote: h.wrote,
 		Units:  func(string) ([]string, error) { return []string{"lift", "tank"}, nil },
 		Exists: func(c string) bool { return h.holds(at(h.n), c) },
 		List:   func() ([]store.Request, error) { return h.reqs, h.listNo },
@@ -402,6 +403,8 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 	odd := half(done(2, &yes), "x1")
 	itself := half(done(2, &yes), "m2")
 	newer := half(done(2, &yes), "m3")
+	unknown := half(done(2, &yes), "")
+	unknown.Apply.Units[1].RolledBack = false
 	crashed := done(2, &yes)
 	crashed.Apply = nil
 	crashed3 := done(3, nil)
@@ -437,7 +440,9 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 		"last is before it":               {history{n: 2, reqs: []store.Request{ordinary}, last: "m1"}, "m1"},
 		"last is after the start":         {history{n: 3, reqs: []store.Request{ordinary, done(3, &no)}, last: "m3", remote: asked{held: "m2"}}, "m1"},
 		"last isn't known":                {history{n: 2, reqs: []store.Request{ordinary}, last: "x"}, "m1"},
-		"the way back failed too":         {history{n: 2, reqs: []store.Request{sick}}, ""},
+		"the way back failed too":         {history{n: 2, reqs: []store.Request{sick}}, "m1"},
+		"down, nobody knows what it ran":  {history{n: 2, reqs: []store.Request{unknown}}, ""},
+		"on the one that failed":          {history{n: 3, reqs: []store.Request{itself, nothing(3)}}, ""},
 		"nowhere":                         {history{n: 2, reqs: []store.Request{nowhere}}, ""},
 		"not on main":                     {history{n: 2, reqs: []store.Request{odd}}, ""},
 		"the start's own commit":          {history{n: 2, reqs: []store.Request{itself}}, ""},
@@ -452,6 +457,16 @@ func TestWhatAUnitGoesBackTo(t *testing.T) {
 		p := h.must()
 		if p.Back["tank"] != c.back || p.Back["lift"] != "" {
 			t.Errorf("%s: %v, want %q", name, p.Back, c.back)
+		}
+		// The old version wrote what is saved: the unit starts on it at once.
+		asked := ""
+		h.wrote = func(u, commit string) bool { asked += u + " " + commit; return true }
+		if p := h.must(); len(p.Back) != 0 || p.Stay["tank"] != c.back || p.Stay["lift"] != "" || (asked != "") != (c.back != "") || c.back != "" && asked != "tank m1" {
+			t.Errorf("%s: stays %v, back %v, want %q; asked %q", name, p.Stay, p.Back, c.back, asked)
+		}
+		h.wrote = func(string, string) bool { return false }
+		if p := h.must(); p.Stay != nil || p.Back["tank"] != c.back {
+			t.Errorf("%s: another version ran since: stays %v, back %v, want %q", name, p.Stay, p.Back, c.back)
 		}
 		if h.noMain || h.listNo != nil {
 			if p.Commit != "m2" || !strings.Contains(strings.Join(h.log, ""), "nothing to go back to") {
@@ -589,6 +604,68 @@ func TestAUnitThatCantRunTheStartRunsWhatItRan(t *testing.T) {
 	h := &history{t: t, n: 2, reqs: []store.Request{done(1, nil), half(undoes(done(2, nil), "r-1"), "m0")}}
 	if _, _, _, st := h.start(map[string]string{"m2": "error"}); len(st.StartFailed) != 1 || st.StartFailed[0].Commit != "m0" || st.StartFailed[0].StillHas != "" {
 		t.Errorf("older: %+v", st.StartFailed)
+	}
+}
+
+// A unit that didn't take a change stays on what it ran, at every start, until a person or the
+// next change says otherwise. Not a moment is the failed version on the plant.
+func TestAStartDoesNotTryAFailedChangeAgain(t *testing.T) {
+	down := half(done(2, nil), "m1")
+	down.Apply.Units[1].RolledBack = false
+	for name, c := range map[string]struct {
+		n    int
+		x    store.Request
+		more []store.Request
+	}{
+		"put back":                      {2, half(done(2, nil), "m1"), nil},
+		"left down":                     {2, down, nil},
+		"a revert":                      {2, half(undoes(done(2, nil), "r-1"), "m1"), nil},
+		"one above it changed nothing":  {3, half(done(2, nil), "m1"), []store.Request{nothing(3)}},
+		"one above it waits":            {3, half(done(2, nil), "m1"), []store.Request{waiting(3)}},
+		"a rejection's record above it": {3, half(done(2, nil), "m1"), nil},
+	} {
+		h := &history{t: t, n: c.n, reqs: append([]store.Request{done(1, nil), c.x}, c.more...), last: "m1", wrote: func(u, commit string) bool { return u == "tank" && commit == "m1" }}
+		head := at(c.n)
+		for range 3 {
+			u, rec, _, st := h.start(map[string]string{"m2": "error", "m3": "error"})
+			if !maps.Equal(u.runs, map[string]string{"lift": head, "tank": "m1"}) || !slices.Equal(u.got["tank"], []string{"stopped", "started"}) || h.last != "m1" {
+				t.Errorf("%s: runs %v, tank %v, last %q", name, u.runs, u.got["tank"], h.last)
+			}
+			ua, _ := rec.LastApply("tank")
+			if ua.OK || !ua.NotTried || !ua.RolledBack || ua.Commit != "m1" || rec.Ran("tank") != "m1" {
+				t.Errorf("%s: %+v", name, ua)
+			}
+			if want := []api.StartFailed{{Unit: "tank", Commit: "m1", Request: "r-2", StillHas: c.x.RevertOf, NotTried: true}}; !slices.Equal(st.StartFailed, want) {
+				t.Errorf("%s: %+v", name, st.StartFailed)
+			}
+			if log := strings.Join(h.log, "\n"); !strings.Contains(log, "tank didn't take the change r-2 before") || !strings.Contains(log, "tank runs m1, as before the restart") {
+				t.Errorf("%s: the log: %s", name, log)
+			}
+		}
+		// The old version doesn't run either: nothing newer is tried instead.
+		u, rec, _, st := h.start(map[string]string{"m1": "error"})
+		if u.runs["tank"] != "" || h.last != "m1" || len(st.StartFailed) != 1 || st.StartFailed[0].Commit != "" || rec.Ran("tank") != "m1" ||
+			!strings.Contains(strings.Join(h.log, "\n"), "tank is down: it can't run m1 either") {
+			t.Errorf("%s: neither: runs %v, last %q, %+v, %v", name, u.runs, h.last, st.StartFailed, h.log)
+		}
+		// Nor when it isn't well there. It is left running, as after any roll-back.
+		if u, _, _, _ := h.start(map[string]string{"m1": "sick"}); u.runs["tank"] != "m1" || h.last != "m1" {
+			t.Errorf("%s: sick there: runs %v, last %q", name, u.runs, h.last)
+		}
+	}
+	// A unit that is new in the change has no old version: it is tried.
+	first := half(done(2, nil), "")
+	first.Apply.Units[1].RolledBack = false
+	h := &history{t: t, n: 2, reqs: []store.Request{done(1, nil), first}, wrote: func(string, string) bool { return true }}
+	if u, _, _, _ := h.start(nil); u.runs["tank"] != "m2" {
+		t.Errorf("a new unit: runs %v", u.runs)
+	}
+	// Above the failed one is one whose apply was cut off: that one is tried.
+	cut := done(3, nil)
+	cut.State, cut.Apply = store.Applying, nil
+	h = &history{t: t, n: 3, reqs: []store.Request{done(1, nil), half(done(2, nil), "m1"), cut}, wrote: func(string, string) bool { return true }}
+	if p := h.must(); p.Stay != nil || p.Back["tank"] != "m1" {
+		t.Errorf("a newer one was cut off: stays %v, back %v", p.Stay, p.Back)
 	}
 }
 

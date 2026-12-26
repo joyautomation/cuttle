@@ -273,7 +273,8 @@
         "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
         "rolled_back": true,
         "at": "2026-12-09T18:12:30Z",
-        "untouched": true
+        "untouched": true,
+        "not_tried": true
       },
       {
         "unit": "wet-well",

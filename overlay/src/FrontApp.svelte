@@ -4,11 +4,11 @@
 	import { FRONT, loginUrl, makeClient } from './api';
 	import Card from './Card.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
-	import { aheadNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
+	import { aheadNotice, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
-	import type { AgentEvent, AheadRevert, Summary, UnitStatus, InstanceEvent } from './types';
+	import type { AgentEvent, AheadRevert, Summary, UnitStatus, InstanceEvent, StartFailed } from './types';
 
 	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
@@ -23,6 +23,7 @@
 	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
 	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
 	let ahead = $state<AheadRevert[]>([]);
+	let older = $state<StartFailed[]>([]); // units that don't run what Cuttle started on
 	let unsaved = $state<UnitStatus[]>([]); // units whose saved values aren't copied now, or weren't when a run ended
 	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
@@ -34,7 +35,7 @@
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
 		clearTimeout(instRetry);
-		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; naut = i.naut_moved; ahead = i.ahead ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
+		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; naut = i.naut_moved; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = (i.units ?? []).filter((u) => u.url && safeHref(u.url)); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
@@ -57,6 +58,7 @@
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
 		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
+		{#each older as u (u.unit + u.request)}{@const t = startNotice(u)}<p class="ahead" role="status" aria-label="Since Cuttle's start"><b>{t.before}<a href="#/requests/{encodeURIComponent(u.request)}">{u.request}</a>{t.after}</b></p>{/each}
 		{#if naut}<p class="ahead" role="status">{NAUT_MOVED[naut]}</p>{/if}
 		{#each uncopied as u (u)}<p class="ahead" role="status">{u}: {NO_COPY}</p>{/each}
 		{#each unsaved as u (u.unit)}

@@ -295,7 +295,8 @@ func runServe(args []string) int {
 			}
 			return sys.UnitsOn(name), nil
 		},
-		Last: inst.Last(), Forget: inst.ForgetLast, PutBack: svc.Builder.UsePutBack,
+		Wrote: nauts.Wrote,
+		Last:  inst.Last(), Forget: inst.ForgetLast, PutBack: svc.Builder.UsePutBack,
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
 	if errors.Is(err, contract.ErrCutOff) {
 		return 0 // told to stop during the start: the next one does it

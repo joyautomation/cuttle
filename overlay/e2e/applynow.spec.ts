@@ -96,9 +96,9 @@ test('a main that was changed by hand comes with the commands that put it back',
 	await fits(page);
 });
 
-test('a unit that could not run it when Cuttle started is on the card before the push', async ({ page }) => {
+test('a unit that the start left on its older version is on the card before the push', async ({ page }) => {
 	const card = await open(page, 'r-ahead');
-	await expect(card.getByLabel('Result')).toContainText("overview couldn't run this when Cuttle started.");
+	await expect(card.getByLabel('Result')).toContainText("overview runs 0c9e8d7f6a5b, as before, but isn't healthy, and still has the change r-20261209-0003, which was undone. It didn't take this change, and Cuttle didn't try it again at its start.");
 	await expect(card.getByLabel('Result')).not.toContainText('A revert files a new request');
 	await expect(card.getByRole('button', { name: 'Stop the push' })).toHaveCount(0);
 });
@@ -148,6 +148,16 @@ test('a change that a unit did not take goes there once more, and the card says 
 	await expect(box).toHaveCount(0);
 	await expect(card.getByRole('button', { name: 'Revert this change' })).toHaveCount(0);
 	await fits(page);
+});
+
+test('the list says which units run an older version since the start', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/');
+	const line = page.getByLabel('Requests').getByLabel("Since Cuttle's start").filter({ hasText: 'r-ahead' });
+	await expect(line).toContainText("overview runs an older version, 0c9e8d7f6a5b, without the change r-ahead. It didn't take that change, and Cuttle didn't try it again at its start.");
+	await fits(page);
+	await line.getByRole('link', { name: 'r-ahead' }).click();
+	await expect(page).toHaveURL(/#\/requests\/r-ahead$/);
 });
 
 test('the list says it to everybody, until the push', async ({ page }) => {

@@ -126,17 +126,18 @@ func TestRestartsKeepWhatThePlantRuns(t *testing.T) {
 		t.Errorf("the server has %s", got)
 	}
 
-	// A second edit makes the lift sick: it is put back, and stays so over a restart.
+	// A second edit makes the lift sick: it is put back, and stays so over a restart, which
+	// doesn't try it again.
 	sick := change()
 	sickMerge := land(sick, store.ApplyFailed)
 	lift(next)
 	serve(with)
 	change()
 	lift(next)
-	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: sick}) {
+	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: sick, NotTried: true}) {
 		t.Errorf("start_failed %+v", f)
 	}
-	if last() != next || !strings.Contains(srv.out.String(), "lift can't run "+sickMerge) {
+	if last() != next || !strings.Contains(srv.out.String(), "this start, on "+sickMerge+", doesn't try it again") || strings.Contains(srv.out.String(), "lift can't run") {
 		t.Errorf("last-applied %s", last())
 	}
 
@@ -159,7 +160,7 @@ func TestRestartsKeepWhatThePlantRuns(t *testing.T) {
 	serve(args)
 	change()
 	lift(next)
-	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: waits}) {
+	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: sick, NotTried: true}) {
 		t.Errorf("start_failed %+v", f)
 	}
 	until(waits, store.ApplyFailed) // without a remote it gives up
@@ -180,22 +181,22 @@ func TestRestartsKeepWhatThePlantRuns(t *testing.T) {
 	serve(args)
 	change()
 	lift(next)
-	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: refused}) {
+	if f := inst().StartFailed; len(f) != 1 || f[0] != (api.StartFailed{Unit: "lift", Commit: next, Request: sick, NotTried: true}) {
 		t.Errorf("start_failed %+v", f)
 	}
-	if !strings.Contains(srv.out.String(), "lift can't run "+refusedMerge) {
+	if !strings.Contains(srv.out.String(), "this start, on "+refusedMerge) {
 		t.Errorf("it didn't start on %s", refusedMerge)
 	}
 
 	// Say that merge once ran everywhere. A start on the server's commit goes below it, and
-	// the lift can't run that one either: it isn't noted as what ran everywhere any more.
+	// the lift didn't take that one either: it isn't noted as what ran everywhere any more.
 	if err := os.WriteFile(filepath.Join(e.state, "last-applied"), []byte(refusedMerge+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	serve(with)
 	change()
 	lift(next)
-	if last() != "" || !strings.Contains(srv.out.String(), "lift can't run "+sickMerge) {
+	if last() != "" || !strings.Contains(srv.out.String(), "this start, on "+sickMerge) {
 		t.Errorf("last-applied has %q", last())
 	}
 }

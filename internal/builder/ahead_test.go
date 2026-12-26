@@ -1060,6 +1060,8 @@ type units struct {
 	runs map[string]string
 	ws   *memWS
 	got  map[string][]string
+	// wrote, when it is there, gets the version that each unit is started on.
+	wrote map[string]string
 }
 
 func (u *units) System(string) (*system.System, error) {
@@ -1071,6 +1073,9 @@ func (u *units) Relabel(unit, c string)     { u.runs[unit] = c }
 func (u *units) Start(_ context.Context, unit, c string) error {
 	u.got[unit] = append(u.got[unit], "started")
 	u.runs[unit] = c
+	if u.wrote != nil {
+		u.wrote[unit] = c
+	}
 	return nil
 }
 func (u *units) Stop(unit string) error {

@@ -349,8 +349,18 @@ func (h *NautHost) setTrial(unit string, on bool) bool {
 	return was
 }
 
+// Wrote says whether commit is known to be the version that wrote the unit's saved file last.
+// Cuttle's start goes by it (builder.Start.Wrote): only that version can start on the file as it is.
+func (h *NautHost) Wrote(unit, commit string) bool {
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	return commit != "" && wrote(h.copies(unit)) == label(commit)
+}
+
 // keepBefore makes the copy that belongs before unit's start on commit, if another commit
-// wrote the file. need: without a copy it is an error.
+// wrote the file. need: without a copy it is an error. Every way to have a unit run another
+// version has to come through here: Wrote goes by the copies' labels.
 func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.Kept, error) {
 	trial := h.setTrial(unit, false)
 	defer os.Remove(filepath.Join(h.beforeDir(unit), trialFile))
@@ -364,7 +374,7 @@ func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.K
 			err = writeSynced(filepath.Join(h.beforeDir(unit), trialFile), b)
 		}
 		if err != nil {
-			return reconcile.Kept{}, fmt.Errorf("the unit is not started on %s: its saved values could not be copied: %w", short(commit), err)
+			return reconcile.Kept{}, fmt.Errorf("the unit is not started on %s: %w: %w", short(commit), reconcile.ErrNotCopied, err)
 		}
 		trial = true
 	}
