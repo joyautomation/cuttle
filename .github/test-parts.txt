@@ -1,0 +1,62 @@
+# Which job of CI runs which Go tests (.github/test-parts.sh): the part, the package
+# and the test. * is every test, or every package, that no other line names: so a new
+# test needs no line here, and a new package is in part 5.
+#
+# The named ones are the slow ones, spread so that no part takes much longer than
+# the others. When one part gets slow, move some of its tests to another. (go says
+# 0.00s for a test whose subtests run in parallel: their own lines have the time.)
+1 cmd/cuttle TestRestartsKeepWhatThePlantRuns
+1 cmd/cuttle TestServeKeepsItsOwnPortsFromTheUnits
+1 cmd/cuttle TestTickedValuesWithAKillAndAProgramsOnlyRevert
+1 cmd/cuttle TestStartPlantProbeIsBounded
+1 cmd/cuttle TestAStopBeforeTheFirstSaveKeepsTheVersionAndTheList
+1 cmd/cuttle TestTheUnitsKeepToTheCheckedNaut
+1 internal/serve TestNautHostRestartKeepsRetainAndTracksPort
+1 internal/serve TestAFailedApplyKeepsSavedValues
+1 internal/serve TestASecondUndoOfTheSameNotes
+1 internal/serve TestAPutBackWhoseNotesCannotEnd
+1 internal/serve TestWhichKeptFilesStay
+1 internal/serve TestAnotherTryAfterThePutBackWasTakenOut
+1 internal/serve TestAnUndoLeavesWhatAPersonEntered
+1 internal/serve TestAWriteDuringAFailedApplyIsNamed
+1 internal/serve TestAPutBackThatWentWellStays
+1 internal/serve TestAnUndonePutBackIsItsOwn
+1 internal/serve TestTheEarlierRollBackOfLargeSavedValuesIsListed
+2 cmd/cuttle TestAKillInAFailedApplyKeepsTheSetpoint
+2 cmd/cuttle TestLogicHashIsWhatTheControllerRuns
+2 cmd/cuttle TestTheCardOfANoteAfterAFailedChange
+2 cmd/cuttle TestServeKilledInTheHealthWait
+2 cmd/cuttle TestTheCardSaysBeforeApproveWhatWouldBeLost
+2 cmd/cuttle TestAnOldValueThatNautRefusesHasNoBox
+2 cmd/cuttle TestAListOfAnOlderCuttleOnTheCard
+2 cmd/cuttle TestARevertGoesOntoThePlantBeforeItsPush
+2 cmd/cuttle TestARevertThatFailsTakesTheTickedValuesWithIt
+2 internal/gate *
+2 internal/serve TestAHalvedSavedFileHoldsUpNoApply
+2 internal/serve TestTheWayOutOfSavedValuesOverTheCap
+2 internal/serve TestARealNautNotesWhatAPersonEntered
+2 internal/serve TestTheFirstKeptFileOutlivesRestarts
+2 internal/serve TestAStartOnAFailedCommitKeepsSavedValues
+2 internal/serve TestARealNautThatSavesNothing
+2 internal/serve TestACrashDuringAFailedApplyLosesNothing
+2 internal/serve TestWhatARollBackStartsOnAfterADeath
+2 internal/serve TestAPutBackAfterAKillInTheRollBack
+2 internal/serve TestARealNautWithADeadDeviceLosesNothing
+2 internal/serve TestTheListOfALostResultComesBack
+2 internal/serve TestARollBackUndoesWhatTheFailedVersionTook
+2 internal/serve TestAStartThatFailsLeavesTheMark
+3 cmd/cuttle TestTheRevertsCardAfterAKillInTheChangesApply
+3 cmd/cuttle TestAChangeThatFailsLosesNoSavedValue
+3 cmd/cuttle TestServeStoppedBeforeTheFirstUnit
+3 cmd/cuttle TestServeStoppedInTheHealthWait
+3 cmd/cuttle TestLogicSubfolderViewAgainstRealNaut
+3 cmd/cuttle TestTheCommandsOnTheCardLetARevertThrough
+3 cmd/cuttle TestNoSecretReadableWhereNautRuns
+3 cmd/cuttle TestNewSandboxRoots
+3 cmd/cuttle TestRunnerSubscriptionStart
+3 cmd/cuttle TestOwnRunnerBackToBack
+3 internal/serve *
+4 cmd/cuttle *
+4 internal/gate TestRealNautScreensInTheSandbox
+4 internal/gate TestLiveGate
+5 * *
