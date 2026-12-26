@@ -48,6 +48,20 @@ var deniedCommon = []string{
 // deniedENOSYS fail with ENOSYS rather than EPERM.
 var deniedENOSYS = []string{"io_uring_setup", "io_uring_enter", "io_uring_register"}
 
+// The calls that a rule of the filters looks at, by name. Each filter takes
+// its numbers from these, and the table test asks every one of them for a
+// number on each architecture, so a call added here can't be left without one.
+var (
+	// argCalls are checked by their arguments in every profile; the order is
+	// the one seccompProgram reads them in (ioctl, socket, prlimit64).
+	argCalls = []string{"ioctl", "socket", "prlimit64"}
+	// renderCalls' rules, besides clone3, which Render refuses outright.
+	renderRuleCalls = []string{"clone", "unshare", "socketpair", "setsockopt", "getsockopt"}
+	renderClone3    = "clone3"
+	// coreLockCalls are the calls that can set the core limit (setrlimit, prlimit64).
+	coreLockCalls = []string{"setrlimit", "prlimit64"}
+)
+
 // socketFamilies are the address families socket() may open, per
 // profile; any other fails with EAFNOSUPPORT. The helper needs AF_UNIX and
 // AF_INET for the forwards (Out dials a unix socket, In dials loopback);
@@ -178,7 +192,7 @@ func seccompProgram(profile Profile) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	special, err := syscallNumbers([]string{"ioctl", "socket", "prlimit64"})
+	special, err := syscallNumbers(argCalls)
 	if err != nil {
 		return nil, err
 	}
@@ -293,8 +307,8 @@ var (
 // renderCalls sends the calls that Render has rules for to them. The syscall
 // number is loaded.
 func (a *bpfAsm) renderCalls() error {
-	names := []string{"clone", "unshare", "socketpair", "setsockopt", "getsockopt"}
-	nrs, err := syscallNumbers(append(names, "clone3"))
+	names := renderRuleCalls
+	nrs, err := syscallNumbers(append(slices.Clone(names), renderClone3))
 	if err != nil {
 		return err
 	}
@@ -378,7 +392,7 @@ func coreLockProgram() ([]unix.SockFilter, error) {
 	if !ok {
 		return nil, fmt.Errorf("sandbox: no seccomp filter for %s", runtime.GOARCH)
 	}
-	nrs, err := syscallNumbers([]string{"setrlimit", "prlimit64"})
+	nrs, err := syscallNumbers(coreLockCalls)
 	if err != nil {
 		return nil, err
 	}
