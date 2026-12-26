@@ -16,10 +16,15 @@ env:
   # The tests that need the gate's browser, by their names.
   CHROME_TESTS: WithChrome$
 jobs:
-  go:
+  # The Go tests run in parts, side by side: .github/test-parts.txt says which test is
+  # in which. This job does the rest of what Go code needs, once, and lists the tests.
+  go-checks:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           # The Go that release.yml builds with, here and in every job below:
@@ -40,6 +45,33 @@ jobs:
       - run: bash .github/release-test.sh
       # What collects the release's license texts.
       - run: node --test .github/release-licenses-test.mjs
+      - run: bash .github/test-skips-test.sh
+      - run: bash .github/test-parts-test.sh
+      # A test program that only lists its tests starts under bubblewrap too.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: WITHOUT_CHROME=1 bash .github/test-parts.sh list >"$RUNNER_TEMP/list.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-list
+          path: ${{ runner.temp }}/list.txt
+          if-no-files-found: error
+          overwrite: true
+  go-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          check-latest: true
       - run: git --version
       # The sandbox tests run under real bubblewrap and fail, not
       # skip, in CI. Ubuntu 24.04 blocks unprivileged user namespaces
@@ -50,18 +82,55 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/test-machine.sh
       # Without the gate's browser: a test that needs it and hasn't the name that
-      # $CHROME_TESTS asks for fails here. So each one runs in one of the two jobs.
-      - run: bash .github/test-skips-test.sh
+      # $CHROME_TESTS asks for fails here. So each one runs here or in the chrome job.
       # -v and test-skips.sh: a test that skips without a line in
       # .github/tests-not-run.txt fails the job.
       - run: |
-          set -o pipefail
-          go test -race -v -timeout 25m -skip "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          bash .github/test-parts.sh run ${{ matrix.part }} "$RUNNER_TEMP/tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
-  # The tests that start the gate's own browser, installed as a person does.
-  chrome:
+          bash .github/test-parts.sh names "$RUNNER_TEMP/tests.log" >"$RUNNER_TEMP/ran-${{ matrix.part }}.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-ran-${{ matrix.part }}
+          path: ${{ runner.temp }}/ran-${{ matrix.part }}.txt
+          if-no-files-found: error
+          overwrite: true
+  # The check that main asks for. always(): GitHub takes a required job that was
+  # skipped for one that passed, and it would be skipped when a part fails.
+  go:
+    needs: [go-checks, go-part]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          test -n "$RESULTS"
+          for r in $RESULTS; do test "$r" = success; done
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: go-*
+          path: ${{ runner.temp }}/tests
+          merge-multiple: true
+      # The parts ran every test that go lists, each once.
+      - run: bash .github/test-parts.sh check "$RUNNER_TEMP/tests/list.txt" "$RUNNER_TEMP"/tests/ran-*.txt
+  # The tests that start the gate's own browser, installed as a person does. In parts
+  # too: .github/test-parts-chrome.txt.
+  chrome-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      ONLY_CHROME: "1"
+      TEST_PARTS: .github/test-parts-chrome.txt
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,15 +145,53 @@ jobs:
       - run: |
           go run ./cmd/cuttle gate-browser install
           echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
-      # internal/gate alone can need more than the 10 minutes that go gives a package.
-      # -v: which of them ran, how long each took, and what a skipped one says.
       - run: |
-          set -o pipefail
-          go test -race -v -timeout 25m -run "$CHROME_TESTS" ./... 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          bash .github/test-parts.sh run ${{ matrix.part }} "$RUNNER_TEMP/tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
+          bash .github/test-parts.sh names "$RUNNER_TEMP/tests.log" >"$RUNNER_TEMP/ran-${{ matrix.part }}.txt"
+      # After part 1's tests, which built nearly all that a list needs.
+      - if: matrix.part == 1
+        run: bash .github/test-parts.sh list >"$RUNNER_TEMP/list.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chrome-ran-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/ran-${{ matrix.part }}.txt
+            ${{ matrix.part == 1 && format('{0}/list.txt', runner.temp) || '' }}
+          if-no-files-found: error
+          overwrite: true
+  # The check that main asks for, as the go job is.
+  chrome:
+    needs: chrome-part
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TEST_PARTS: .github/test-parts-chrome.txt
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          test -n "$RESULTS"
+          for r in $RESULTS; do test "$r" = success; done
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: chrome-*
+          path: ${{ runner.temp }}/tests
+          merge-multiple: true
+      - run: bash .github/test-parts.sh check "$RUNNER_TEMP/tests/list.txt" "$RUNNER_TEMP"/tests/ran-*.txt
   # arm64, on real hardware: the sandbox with the escape tests, the packer, the
   # git walls and the command. Its seccomp filter has its own call numbers.
-  arm64:
+  # In the same parts as above, as far as they have these packages.
+  arm64-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
@@ -100,25 +207,62 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: go vet ./...
+      - if: matrix.part == 1
+        run: go vet ./...
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
       - run: bwrap --version
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/arm64-chrome.sh
       - run: bash .github/test-machine.sh
       # As the go and chrome jobs do, in that order: first without the gate's
-      # browser, then the tests that need it.
+      # browser, then the tests that need it, in one part.
       - run: |
-          set -o pipefail
-          go test -race -v -timeout 25m -skip "$CHROME_TESTS" $PACKAGES 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          bash .github/test-parts.sh run ${{ matrix.part }} "$RUNNER_TEMP/tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/tests.log"
-      - run: |
+          bash .github/test-parts.sh names "$RUNNER_TEMP/tests.log" >"$RUNNER_TEMP/ran-${{ matrix.part }}.txt"
+      - if: matrix.part == 5
+        run: |
           go run ./cmd/cuttle gate-browser install
           echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
-      - run: |
+      - if: matrix.part == 5
+        run: |
           set -o pipefail
           go test -race -v -timeout 25m -run "$CHROME_TESTS" $PACKAGES 2>&1 | tee "$RUNNER_TEMP/chrome-tests.log"
           bash .github/test-skips.sh "$RUNNER_TEMP/chrome-tests.log"
+          bash .github/test-parts.sh names "$RUNNER_TEMP/chrome-tests.log" >>"$RUNNER_TEMP/ran-5.txt"
+      # All of them, the browser's too. Beside the results, so it comes with part 1's.
+      - if: matrix.part == 1
+        run: bash .github/test-parts.sh list >"$RUNNER_TEMP/list.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm64-ran-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/ran-${{ matrix.part }}.txt
+            ${{ matrix.part == 1 && format('{0}/list.txt', runner.temp) || '' }}
+          if-no-files-found: error
+          overwrite: true
+  # The check that main asks for, as the go job is.
+  arm64:
+    needs: arm64-part
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          test -n "$RESULTS"
+          for r in $RESULTS; do test "$r" = success; done
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: arm64-*
+          path: ${{ runner.temp }}/tests
+          merge-multiple: true
+      - run: bash .github/test-parts.sh check "$RUNNER_TEMP/tests/list.txt" "$RUNNER_TEMP"/tests/ran-*.txt
   # The tests that need the claude CLI or apport. No secret: a stand-in answers
   # for the model's API, and walls.sh shuts the way to the real one.
   walls:

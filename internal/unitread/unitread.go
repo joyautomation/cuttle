@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,9 @@ type State struct {
 	Tags    map[string]any    `json:"tags"`
 	Quality map[string]string `json:"quality"`
 	Forces  map[string]any    `json:"forces"`
+	// Stuck is the tasks that aren't scanning. A controller too old to say
+	// gives none.
+	Stuck []StuckTask `json:"stuck"`
 }
 
 // Meta is GET /api/meta: each tag's type and description. Quality is true
@@ -153,7 +157,8 @@ func invalid(format string, a ...any) error {
 
 func notFound(msg string) error { return &api.Error{Code: api.CodeNotFound, Message: msg} }
 
-// State reads the tags that match patterns: globs, where * also spans dots.
+// State reads the tags that match patterns: globs, where * also spans dots and
+// slashes.
 // With none, or only blank ones, the controller would answer every tag, so
 // that is refused, and so is a comma, which would make two of one.
 func (r *Reader) State(ctx context.Context, unit string, patterns []string) (State, error) {
@@ -165,10 +170,61 @@ func (r *Reader) State(ctx context.Context, unit string, patterns []string) (Sta
 			return State{}, invalid("a tag pattern can't be blank or hold a comma")
 		}
 	}
+	for _, p := range patterns {
+		if _, err := path.Match(flat(p), ""); err != nil {
+			return State{}, invalid("the unit refused a tag pattern")
+		}
+	}
+	// The controller's own patterns don't match a "/", so the tags are read
+	// whole and matched here.
+	out, err := r.Whole(ctx, unit)
+	if e := (*api.Error)(nil); errors.As(err, &e) && e.Code == api.CodeTooLarge {
+		// Too much to take at once: the controller narrows it, and a name
+		// with a "/" is then matched only as the controller does.
+		out = State{}
+		err = r.get(ctx, unit, pathState, url.Values{"tags": {strings.Join(patterns, ",")}}, &out, nil)
+		return out, err
+	}
+	if err != nil {
+		return State{}, err
+	}
+	for n := range out.Tags {
+		if !matchAny(patterns, n) {
+			delete(out.Tags, n)
+		}
+	}
+	// What is wrong inside a tag goes with it. The forces stay whole, as the
+	// controller sends them.
+	for n := range out.Quality {
+		if !Matches(patterns, n) {
+			delete(out.Quality, n)
+		}
+	}
+	return out, nil
+}
+
+// Matches reports whether a pattern matches name or the tag it is part of.
+func Matches(patterns []string, name string) bool {
+	return matchAny(patterns, name) || matchAny(patterns, Root(name))
+}
+
+func matchAny(patterns []string, name string) bool {
+	for _, p := range patterns {
+		if ok, _ := path.Match(flat(strings.TrimSpace(p)), flat(name)); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// flat takes from a "/" what path.Match makes of it: a * then spans it.
+func flat(s string) string { return strings.ReplaceAll(s, "/", "\x00") }
+
+// Whole reads every tag. It asks without patterns: no pattern matches a tag
+// whose name holds a "/".
+func (r *Reader) Whole(ctx context.Context, unit string) (State, error) {
 	var out State
-	err := r.get(ctx, unit, pathState, url.Values{"tags": {strings.Join(patterns, ",")}}, &out, map[int]error{
-		http.StatusBadRequest: invalid("the unit refused a tag pattern"),
-	})
+	err := r.get(ctx, unit, pathState, nil, &out, nil)
 	return out, err
 }
 
