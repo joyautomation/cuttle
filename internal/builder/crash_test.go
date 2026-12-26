@@ -74,7 +74,7 @@ func (e *crashEnv) serve(dies bool) {
 	rec := &reconcile.Reconciler{Host: e.h, Instance: "dev-1", HealthWait: time.Millisecond, Changes: e.changes}
 	e.b = &Builder{Store: old.Store, WS: old.WS, Remote: old.Remote, Gate: old.Gate, Twins: old.Twins, Sink: old.Sink, ContextBuilder: old.ContextBuilder,
 		State: old.State, Attachments: old.Attachments, NautVersion: old.NautVersion, Timeout: old.Timeout, Now: old.Now,
-		RemoteTimes: old.RemoteTimes, Runs: rec.Runs, Ran: rec.Ran,
+		RemoteTimes: old.RemoteTimes, Runs: rec.Runs, Ran: rec.Ran, Wanted: rec.Wanted,
 		Logf: func(f string, a ...any) { e.say = append(e.say, fmt.Sprintf(f, a...)) },
 		Applier: applyFunc(func(q contract.ApplyRequest) (contract.ApplyResult, error) {
 			res, err := rec.Apply(e.ctx, q)

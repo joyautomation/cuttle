@@ -468,7 +468,7 @@
 		<section class="actions" aria-label="Decide">
 			{#each d.also_puts ?? [] as a}
 				{@const t = alsoText(a)}
-				<p class="notice" aria-label="Also on {clean(a.unit)}">{t.pre}{#each t.items as it, i}{i === 0 ? '' : i < t.items.length - 1 || t.more ? ', ' : ' and '}{it.word}<a href="#/requests/{encodeURIComponent(it.id)}">{clean(it.id)}</a>{/each}{#if t.more} and {t.more} more{/if}{t.post}</p>
+				<p class="notice" role="note" aria-label="Also on {clean(a.unit)}">{t.pre}{#each t.items as it, i}{i === 0 ? '' : i < t.items.length - 1 || t.more ? ', ' : ' and '}{it.word}<a href="#/requests/{encodeURIComponent(it.id)}">{clean(it.id)}</a>{/each}{#if t.more} and {t.more} more{/if}{t.post}</p>
 			{/each}
 			{#each d.saved ?? [] as c}
 				{@const s = savedText(c, old[c.unit], !!d.also_puts?.some((a) => a.unit === c.unit))}

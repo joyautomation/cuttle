@@ -1,12 +1,15 @@
 package builder
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -162,5 +165,115 @@ func TestOnlyAPersonReadsWhatItAlsoPuts(t *testing.T) {
 	}
 	if p := got(front, x); p != nil {
 		t.Errorf("not in review: %+v", p)
+	}
+}
+
+// y takes x out by hand: the approval gives lift nothing but a new label, and the card says
+// nothing. With two failed changes it names the one that y leaves in.
+func TestACardAndAChangeThatTakesOneOutByHand(t *testing.T) {
+	e, _, x := failed(t)
+	x2 := e.inReview(map[string]string{"units/lift/programs/extra.st": "e"})
+	e.ok(e.approve(x2))
+	e.one()
+	e.want(x2, store.ApplyFailed)
+	y := e.inReview(map[string]string{"units/lift/programs/main.st": "good", "units/tank/programs/x.st": "y"})
+	e.wantAlso("x out by hand", y, lifts(api.AlsoRequest{ID: x2}))
+	_ = x
+	// A lift that is down is started by the approval, whatever differs.
+	delete(e.h.runs, "lift")
+	e.wantAlso("down", y, lifts(api.AlsoRequest{ID: x2}, api.AlsoRequest{ID: x}))
+}
+
+func TestACardAndAChangeThatTakesAnOutOfThisInstance(t *testing.T) {
+	e, _, _ := failed(t)
+	y := e.inReview(map[string]string{"drop-lift": "1"})
+	e.wantAlso("lift is taken off", y, nil)
+	// Nobody can say what it wants: nothing is said.
+	e.b.Wanted = nil
+	e.wantAlso("whether it is wanted can't be read", y, nil)
+}
+
+// shyHost doesn't start the lift on a commit with a shared file.
+type shyHost struct{ *frail }
+
+func (h shyHost) Start(ctx context.Context, unit, c string) error {
+	if _, bad := h.ws.commits[c].files["shared/limits.yaml"]; bad && unit == "lift" {
+		h.got[unit] = append(h.got[unit], "started")
+		return errors.New("it doesn't start")
+	}
+	return h.frail.Start(ctx, unit, c)
+}
+
+// x changes only a file that every unit reads: the unit that doesn't take it is named, and a
+// later change about another unit that fails on it for that reason isn't.
+func TestACardAndAChangeToAFileForEveryUnit(t *testing.T) {
+	e := &crashEnv{orderEnv: orderSetup(t)}
+	e.serve(false)
+	e.starts()()
+	e.onPlant(lift("good"))
+	rec := &reconcile.Reconciler{Host: shyHost{e.h}, Instance: "dev-1", HealthWait: 1, Changes: e.changes}
+	e.b.Runs, e.b.Ran, e.b.Wanted = rec.Runs, rec.Ran, rec.Wanted
+	e.b.Applier = applyFunc(func(q contract.ApplyRequest) (contract.ApplyResult, error) { return rec.Apply(e.ctx, q) })
+	x := e.inReview(map[string]string{"shared/limits.yaml": "max: 1"})
+	e.ok(e.approve(x))
+	e.one()
+	e.want(x, store.ApplyFailed)
+	y := e.inReview(tankOnly)
+	e.wantAlso("root only", y, lifts(api.AlsoRequest{ID: x}))
+	z := e.inReview(map[string]string{"units/tank/programs/x.st": "z"})
+	e.ok(e.approve(z))
+	e.one()
+	e.want(z, store.ApplyFailed)
+	e.wantAlso("then another", e.inReview(map[string]string{"units/tank/programs/x.st": "w"}), lifts(api.AlsoRequest{ID: x}))
+}
+
+// While Try again runs, the change still isn't taken.
+func TestACardWhileATryRuns(t *testing.T) {
+	e, _, x := failed(t)
+	y := e.inReview(tankOnly)
+	e.ok(e.tryAgain(x))
+	e.wantAlso("during", y, lifts(api.AlsoRequest{ID: x}))
+}
+
+type countWS struct {
+	Workspace
+	n int
+}
+
+func (w *countWS) Head(ctx context.Context) (string, error) { w.n++; return w.Workspace.Head(ctx) }
+func (w *countWS) Merges(ctx context.Context, c string) ([]Merge, error) {
+	w.n++
+	return w.Workspace.Merges(ctx, c)
+}
+func (w *countWS) Diff(ctx context.Context, a, b string) ([]api.FileDiff, error) {
+	w.n++
+	return w.Workspace.Diff(ctx, a, b)
+}
+
+// With nothing that failed, only the store is read. With something, a look is asked for once.
+func TestACardReadsOnlyTheStoreWhenNothingFailed(t *testing.T) {
+	e := &crashEnv{orderEnv: orderSetup(t)}
+	e.serve(false)
+	e.starts()()
+	e.onPlant(lift("good"))
+	y := e.inReview(tankOnly)
+	runs, n := e.b.Runs, 0
+	e.b.Runs = func(c string) (map[string]string, error) { n++; return runs(c) }
+	ws := &countWS{Workspace: e.b.WS}
+	e.b.WS = ws
+	e.wantAlso("nothing failed", y, nil)
+	if n != 0 || ws.n != 0 {
+		t.Errorf("runs %d, git %d", n, ws.n)
+	}
+	// The paths of a change are read once, however often the card is.
+	e2, _, _ := failed(t)
+	y2 := e2.inReview(tankOnly)
+	w2 := &countWS{Workspace: e2.b.WS}
+	e2.b.WS = w2
+	e2.also(y2)
+	first := w2.n
+	e2.also(y2)
+	if first == 0 || w2.n-first >= first {
+		t.Errorf("git: %d, then %d more", first, w2.n-first)
 	}
 }
