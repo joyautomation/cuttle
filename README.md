@@ -261,8 +261,22 @@ can't be approved.
 When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
 commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
 on its way there and no revert of it is open. If Cuttle ends before that try has a result, each start of Cuttle makes it again
-until there is one. A failed change is also tried without that button: at every start of Cuttle, which goes back to what the unit
-ran if it still can't run it, and with the next change that is approved.
+until there is one.
+
+A start of Cuttle doesn't try a failed change again: the unit starts on the version that it ran before, and the front page
+and the card say so. A unit that failed only because something else wasn't up yet (a server that was still booting, say) needs
+that click too. If the older version doesn't start either, the unit is down, and nothing newer is tried in its place.
+Some failed changes are still tried without a click:
+
+- by the next change that is approved, whatever it is about: it brings along what `main` has and a unit doesn't run;
+- at a start, on a unit that is new in the change and so has no older version;
+- at a start, on a unit that the change was never tried on, as no copy of its saved values could be made: it wasn't stopped for
+  the change, or an earlier start left it on its older version. If the change fails then, later starts don't try it again. A
+  start that can make no copy either hasn't tried it, so the next start does, as long as there is no room;
+- at a start, when it isn't known that the older version wrote the unit's saved values last. If the change fails again, the
+  unit goes back;
+- at a start, when Cuttle ended before the result of an apply was saved.
+
 `cuttle serve` looks up `--naut` once, when it starts, and its checks and its units both use the file it found. After you
 point it at another `naut`, a link too, restart Cuttle; that restarts the units as well. Until then they all go on with the
 old one. If that file is gone or can't be executed, and `--naut` leads to another that can be, a unit still starts, from
@@ -344,7 +358,7 @@ They keep the sign-in token and the runner token you already have, and skip `ini
 - **Saved values over 16 MiB are not copied** (the size of the unit's saved file). The unit runs on, the front page says
   so, and which copy a later start loads. While it runs, Cuttle doesn't apply a change that would restart it, not even one
   that makes the values smaller, unless it already fails its health check: then the change goes in and it starts on that
-  copy. Restarting `cuttle serve` applies it, and the unit then starts from that older copy: write
+  copy. Restarting `cuttle serve` applies it (once: if it fails then, a later start doesn't try it again; a start that has no room for a copy tries nothing, and the next one does), and the unit then starts from that older copy: write
   down what matters first. The same notice is there when a copy can't be written (a full disk). Each unit's copies can add
   up to about 15 times the size of its saved file, with the lists of values not taken over
   (for the last 20 starts) on top. What a run had saved when its values couldn't be copied stays in

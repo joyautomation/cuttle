@@ -5,6 +5,7 @@ package builder
 // can't run the commit would stay down although it ran before.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,8 @@ type Start struct {
 	Wants func(commit, unit string) bool
 	// Units are the units that system.yaml at commit has on this instance.
 	Units func(commit string) ([]string, error)
+	// Wrote: the unit's saved file is as commit left it. nil: nobody knows.
+	Wrote func(unit, commit string) bool
 	// Last is the commit of the last apply in which every unit was OK, "" for unknown.
 	Last string
 	// Forget drops what Last came from; a start whose plan is Below calls it before it applies.
@@ -61,6 +64,9 @@ type StartPlan struct {
 	Commit string
 	// Back is, by unit, the commit that it ran when it couldn't run what Commit brings.
 	Back map[string]string
+	// Stay is, by unit, the commit that it starts on instead: it didn't take what Commit brings,
+	// and that isn't tried again without a person's word.
+	Stay map[string]string
 	// Unpushed is the revert that the plant runs and the remote lacks, nil for none.
 	Unpushed *api.UnpushedRevert
 	// Below: the start leaves Last, so that is no longer what ran everywhere last, also when
@@ -73,11 +79,13 @@ type StartPlan struct {
 	cut     *store.Request // whose apply Cuttle's end cut off, and whose merge Commit is, or holds as the newest when it was a click's; nil: none
 	since   string         // what a unit's way back is from: "the restart", or "the change" that was cut off
 	undone  map[string]string
+	failed  *store.Request  // whose result says what the units in Back, Stay and untried ran; nil: none
+	untried map[string]bool // the units that failed's merge was never started on, so this start tries it
 }
 
 // Request is the start apply of the plan.
 func (p StartPlan) Request() contract.ApplyRequest {
-	return contract.ApplyRequest{Commit: p.Commit, Back: p.Back}
+	return contract.ApplyRequest{Commit: p.Commit, Back: p.Back, Stay: p.Stay}
 }
 
 // Plan chooses. The plant starts on:
@@ -344,7 +352,9 @@ func onPlant(r store.Request) bool {
 }
 
 // back finds what a unit that can't run the start's commit goes back to: the commit that
-// the newest apply in it put the unit back on. A merge whose saved result names no unit (its
+// the newest apply in it put the unit back on, or that the unit ran before it and couldn't be put
+// back on. When that apply tried its merge on the unit, the start doesn't do so again: the unit
+// starts on the old commit at once. A merge whose saved result names no unit (its
 // push was refused or stopped, or its apply gave up) changed nothing on the plant, and neither
 // did one whose push still waits, so the one below it counts. A later apply that was OK everywhere makes the result old.
 //
@@ -413,24 +423,43 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 	if s.Last != "" && s.Holds(p.Commit, s.Last) && s.Holds(s.Last, ms[i].Commit) {
 		return
 	}
+	p.failed = r
 	for _, u := range r.Apply.Units {
-		if u.RolledBack || cut != nil && u.OK {
-			s.goesBack(p, u.Unit, u.Commit, in, by)
+		if u.OK && cut == nil || u.Commit == "" || !u.OK && u.Commit == r.Merge || !s.goesBack(p, u.Unit, u.Commit, in, by) {
+			continue
+		}
+		switch {
+		case u.OK || cut != nil || r.AppliesAgain():
+			// What the start brings was never tried to the end, or a person wants it tried again.
+		case u.Untouched || u.NotTried:
+			if p.untried == nil {
+				p.untried = map[string]bool{}
+			}
+			p.untried[u.Unit] = true
+		case s.Wrote != nil && s.Wrote(u.Unit, u.Commit):
+			// Else another version ran since, and the old one could start on what that saved. The
+			// way back from a try has the copy from before it.
+			if p.Stay == nil {
+				p.Stay = map[string]string{}
+			}
+			p.Stay[u.Unit] = u.Commit
+			delete(p.Back, u.Unit)
 		}
 	}
 }
 
 // goesBack notes that unit goes back to commit, if that is on main, below the start's commit,
 // and has the unit here.
-func (s Start) goesBack(p *StartPlan, unit, commit string, in []Merge, by map[string]*store.Request) {
+func (s Start) goesBack(p *StartPlan, unit, commit string, in []Merge, by map[string]*store.Request) bool {
 	if commit == p.Commit || !s.Holds(s.Head, commit) || !s.Holds(p.Commit, commit) || !s.Wants(commit, unit) {
-		return
+		return false
 	}
 	if p.Back == nil {
 		p.Back, p.undone = map[string]string{}, map[string]string{}
 	}
 	p.Back[unit] = commit
 	p.undone[unit] = s.undoneIn(commit, in, by)
+	return true
 }
 
 // pushWaits: r is merged and its push of main isn't through, so its apply can't have begun.
@@ -477,8 +506,11 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 		if u.OK {
 			continue
 		}
-		f := startFailed{at: u.At, back: p.Back[u.Unit], undone: p.undone[u.Unit]}
-		if p.newest != nil {
+		stay := p.Stay[u.Unit]
+		f := startFailed{at: u.At, back: cmp.Or(stay, p.Back[u.Unit]), undone: p.undone[u.Unit], notTried: u.NotTried}
+		if stay != "" {
+			f.request = p.failed.ID
+		} else if p.newest != nil {
 			f.request = p.newest.ID
 		}
 		failed[u.Unit] = f
@@ -494,13 +526,18 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 				text += ", and still has the change " + f.undone + " that was undone"
 			}
 		}
+		if stay != "" {
+			b.Logf("cuttle serve: %s didn't take the change %s before, so this start, on %s, doesn't try it again (%s): %s", u.Unit, f.request, p.Commit, u.Error, text)
+			continue
+		}
 		b.Logf("cuttle serve: %s can't run %s, the start's commit (%s): %s", u.Unit, p.Commit, u.Error, text)
 	}
+	b.keepTried(p, res)
 	b.mu.Lock()
 	b.unpushed, b.startFailed = p.Unpushed, failed
 	b.startApply = nil
 	if p.cut != nil && covers(res, runs, p.cut.AppliesAgain()) {
-		b.startApply = &startApply{id: p.cut.ID, again: againAt(*p.cut), res: asOf(res, p.cut.Merge)}
+		b.startApply = &startApply{id: p.cut.ID, again: againAt(*p.cut), res: asOf(res, p.cut.Merge, p.Back)}
 	}
 	b.mu.Unlock()
 
@@ -559,14 +596,54 @@ func covers(res contract.ApplyResult, runs map[string]string, click bool) bool {
 	return true
 }
 
+// keepTried saves what this start came to on the units that the newest result says were never
+// started on its merge. They have been now, so the next start doesn't do it again.
+func (b *Builder) keepTried(p StartPlan, res contract.ApplyResult) {
+	tried := slices.DeleteFunc(slices.Clone(res.Units), func(u contract.UnitApply) bool { return !p.untried[u.Unit] || u.OK || u.NotTried })
+	if len(tried) == 0 {
+		return
+	}
+	var names []string
+	r, err := b.Store.Update(p.failed.ID, func(x *store.Request) error {
+		names = nil
+		if x.Apply == nil || x.Results != p.failed.Results {
+			return errNoChange
+		}
+		for _, u := range tried {
+			if j := slices.IndexFunc(x.Apply.Units, func(o contract.UnitApply) bool { return o.Unit == u.Unit }); j >= 0 {
+				u.PutBack = x.Apply.Units[j].PutBack
+				x.Apply.Units[j] = lastRan(u, p.Back)
+				names = append(names, u.Unit)
+			}
+		}
+		x.Results++ // a card that shows the old one asks again
+		return nil
+	})
+	if err != nil {
+		b.Logf("builder: %s: what the start came to can't be saved, so the next one tries it again: %v", p.failed.ID, err)
+		return
+	}
+	b.say(r, "Cuttle's start tried this on "+strings.Join(names, ", ")+", which it had not been started on before. It failed, and later starts don't try it again")
+}
+
+// lastRan is u with what it ran before the start, by back, when it is down now: the next start
+// finds that there.
+func lastRan(u contract.UnitApply, back map[string]string) contract.UnitApply {
+	if !u.OK && u.Commit == "" {
+		u.Commit = back[u.Unit]
+	}
+	return u
+}
+
 // asOf is res of a start on a record above merge, as merge's own: a record changes nothing that a
 // unit reads.
-func asOf(res contract.ApplyResult, merge string) contract.ApplyResult {
+func asOf(res contract.ApplyResult, merge string, back map[string]string) contract.ApplyResult {
 	units := slices.Clone(res.Units)
 	for i := range units {
 		if units[i].Commit == res.Commit {
 			units[i].Commit = merge
 		}
+		units[i] = lastRan(units[i], back)
 	}
 	res.Commit, res.Units = merge, units
 	return res
@@ -611,6 +688,7 @@ type startFailed struct {
 	at           time.Time // of its outcome: a later apply has another
 	request      string    // of the newest merge in that commit
 	back, undone string
+	notTried     bool // the unit wasn't started on it
 }
 
 // startNews adds to st what the start did, as far as it still holds.
@@ -623,7 +701,7 @@ func (b *Builder) startNews(st *api.InstanceStatus) {
 		if !ok || u.LastApply == nil || !u.LastApply.At.Equal(f.at) {
 			continue
 		}
-		x := api.StartFailed{Unit: u.Unit, Commit: u.Commit, Request: f.request}
+		x := api.StartFailed{Unit: u.Unit, Commit: u.Commit, Request: f.request, NotTried: f.notTried}
 		if u.Commit == f.back {
 			x.StillHas = f.undone
 		}

@@ -254,7 +254,7 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	clean("main", []byte(gitOut(t, l.repo, "log", "-p", "main")))
 	clean("the log", []byte(l.srv.out.String()))
 
-	// Main keeps the change, so the next start tries it again, and puts the unit back again.
+	// Main keeps the change, and the next start doesn't try it again.
 	endServe(t, l.srv)
 	l.up()
 	if v := setpoint(t, l.one()); v != 61.5 {
@@ -265,7 +265,7 @@ func TestAChangeThatFailsLosesNoSavedValue(t *testing.T) {
 	if code, b := c.do("GET", "/_cuttle/api/instance", "", nil); code != http.StatusOK || json.Unmarshal(b, &st) != nil {
 		t.Fatalf("instance: %d %s", code, b)
 	}
-	if len(st.StartFailed) != 1 || st.StartFailed[0].Request != id || st.Units[0].LastApply == nil || st.Units[0].LastApply.Undone == nil {
+	if len(st.StartFailed) != 1 || st.StartFailed[0].Request != id || !st.StartFailed[0].NotTried || st.Units[0].LastApply == nil || !st.Units[0].LastApply.NotTried || st.Units[0].LastApply.Undone != nil {
 		t.Errorf("the start says %+v, %+v", st.StartFailed, st.Units)
 	}
 	if fi, err := os.Stat(filepath.Join(l.state, "retain", "lift.before")); err != nil || fi.Mode().Perm() != 0o700 {

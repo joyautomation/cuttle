@@ -10,6 +10,8 @@ The commit on `main` names who did it and why the revert was waiting **when they
 
 A unit that can't run the revert is put back to what it ran. The card then offers **Try again**, which puts the same
 revert on the plant once more: before its push is through, and after it until a newer change has been on its way there.
+A restart of Cuttle doesn't try it again on such a unit, which goes on with the change that you took out. The front page
+says so.
 
 Whatever keeps a revert from the git server, its approval stays and it waits: no answer, a refused token, a protected
 `main`, checks there that failed or never ran. When its push of `main` is refused, or somebody changed `main` there by

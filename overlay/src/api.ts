@@ -49,7 +49,7 @@ export interface Client {
 	revert(id: string): Promise<{ id: string }>;
 	/** Puts an approved revert on the plant before the git server has it: the offer that the card showed, unchanged. */
 	applyNow(id: string, o: ApplyOffer): Promise<Detail>;
-	/** Puts a revert that is ahead of the git server on the plant once more. appliedAt names the result that the card showed. */
+	/** Puts a change that some unit didn't take on the plant once more. result is the number of the result that the card showed. */
 	applyAgain(id: string, result: number): Promise<Detail>;
 	/** Takes on someone else's queued request; text is the picker's own words, all their runner gets. */
 	pickup(id: string, text: string): Promise<Detail>;

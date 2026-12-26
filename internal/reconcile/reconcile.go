@@ -3,6 +3,7 @@
 package reconcile
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,10 @@ var ErrNotActivatable = errors.New("commit not activatable")
 // ErrNoRoom is in what Keeper.TryKeep returns when nothing more can be written: a unit that is
 // stopped then can't come back either.
 var ErrNoRoom = errors.New("no room on the disk")
+
+// ErrNotCopied is in what Keeper.StartKeep returns when it needs a copy and can't make one: the
+// version wasn't started.
+var ErrNotCopied = errors.New("its saved values could not be copied")
 
 // Host is what the reconciler drives: the real implementation supervises
 // naut run children, a fake stands in for tests.
@@ -204,7 +209,7 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 			res.OK = false
 		}
 		res.Units = append(res.Units, ua)
-		r.remember(ua, req.Back[u])
+		r.remember(ua, cmp.Or(req.Stay[u], req.Back[u]))
 	}
 	return res, nil
 }
@@ -234,6 +239,11 @@ func (r *Reconciler) remember(ua contract.UnitApply, back string) {
 		r.last = map[string]contract.UnitApply{}
 	}
 	r.last[ua.Unit] = ua
+	if ua.OK && ua.Action == contract.ActionStop {
+		// Taken off this instance. If a change brings it back, it is new there, as after a restart.
+		delete(r.ran, ua.Unit)
+		return
+	}
 	if ua.Commit == "" {
 		ua.Commit = back
 	}
@@ -246,7 +256,7 @@ func (r *Reconciler) remember(ua contract.UnitApply, back string) {
 }
 
 // Ran is the commit that a unit ran last, also when it doesn't run now: "" when it never ran
-// since Cuttle's start and the start didn't know either.
+// since Cuttle's start and the start didn't know either, or was taken off this instance since.
 func (r *Reconciler) Ran(unit string) string {
 	r.lastMu.Lock()
 	defer r.lastMu.Unlock()
@@ -292,12 +302,19 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		return ua
 	case !isRunning:
 		ua.Action = contract.ActionStart
+		if old := req.Stay[unit]; old != "" {
+			// The old version wrote what is saved, so this is a start like any other of it. Never
+			// OK: the instance would note that every unit runs Commit.
+			ua.OK, ua.NotTried, ua.Error = false, true, "not tried again at Cuttle's start: the unit didn't take it before"
+			return r.putBack(ctx, ua, old, &Kept{})
+		}
 		back := req.Back[unit]
 		// With something to go back to, no copy means that: it needs none.
 		k, err := r.start(ctx, unit, req.Commit, back != "")
 		ua.NoCopy = k.None && err == nil
 		if err != nil {
 			if back != "" {
+				ua.NotTried = errors.Is(err, ErrNotCopied)
 				return r.rollback(ctx, ua, back, err, &k)
 			}
 			return fail(err)
@@ -448,6 +465,11 @@ func (r *Reconciler) rollback(ctx context.Context, ua contract.UnitApply, prev s
 	if prev == "" {
 		return ua
 	}
+	return r.putBack(ctx, ua, prev, k)
+}
+
+// putBack starts the unit on prev, and adds to ua, which has failed, what came of it.
+func (r *Reconciler) putBack(ctx context.Context, ua contract.UnitApply, prev string, k *Kept) contract.UnitApply {
 	// A cancelled request must not leave the unit stopped.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.healthWait()+time.Minute)
 	defer cancel()

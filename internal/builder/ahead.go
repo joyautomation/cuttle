@@ -520,7 +520,7 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 			return nil
 		}))
 		if err == nil {
-			b.saved()
+			b.saved(r.ID)
 		}
 		return r, err
 	}
@@ -541,7 +541,7 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	if err != nil {
 		return r, err
 	}
-	b.saved()
+	b.saved(r.ID)
 	b.mu.Lock()
 	delete(b.rest, r.ID)
 	delete(b.ciDue, r.ID)
@@ -631,14 +631,16 @@ func (b *Builder) offerBranch(ctx context.Context, r store.Request) (up bool, ch
 
 // keepsGoing is giveUp for a request that a person sent onto the plant, that is on main,
 // or may be, and whose push is owed or whose result is saved: ending it would say that the
-// plant doesn't run it. It rests, longer
-// each time, and is tried again.
+// plant doesn't run it. It rests, longer each time, and is tried again.
 func (b *Builder) keepsGoing(cur store.Request) bool {
 	if d := cur.Decision; d == nil || d.ApplyNow == nil || cur.State != store.Approved && cur.State != store.Applying {
 		return false
 	}
 	if cur.State == store.Applying && !cur.PushOwed() && cur.Decision.ApplyNow.AppliedAt == nil {
 		return false // pushed first: it ends as any other
+	}
+	if cur.AppliesAgain() && !cur.PushOwed() {
+		return false // it had ended: the old result still says what the units run
 	}
 	if cur.State == store.Approved {
 		if _, merged, err := b.WS.Merged(context.Background(), cur.ID); err == nil && !merged {

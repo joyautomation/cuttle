@@ -89,6 +89,8 @@ export interface UnitApply {
 	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
 	/** with rolled_back: the unit was never stopped */
 	untouched?: boolean;
+	/** Cuttle started and didn't start the unit on this commit */
+	not_tried?: boolean;
 	/** it was started, and no copy of its saved values could be made before */
 	no_copy?: boolean;
 	undone?: Undone;
@@ -237,7 +239,7 @@ export interface RunnerStatus {
 export interface InstanceEvent { instance: string; units: UnitStatus[]; runners: RunnerStatus[]; stub?: boolean;
 	/** from a start with a remote that isn't known to have a revert which the plant runs, until a push carries it */
 	unpushed_revert?: UnpushedRevert;
-	/** units that couldn't run the commit Cuttle started on, until the next apply */
+	/** units that couldn't run the commit Cuttle started on, or that it wasn't tried on, until the next apply */
 	start_failed?: StartFailed[];
 	/** naut isn't the one Cuttle started with */
 	naut_moved?: 'repointed' | 'changed';
@@ -253,6 +255,7 @@ export interface UnpushedRevert {
 	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[];
 }
 /** commit: what the unit runs instead, '' when it is down. request: the newest one in the commit that it couldn't run.
- * still_has: the newest request whose change it runs although a later revert undid it. */
-export interface StartFailed { unit: string; commit: string; request: string; still_has?: string }
+ * still_has: the newest request whose change it runs although a later revert undid it.
+ * not_tried: the start didn't try it on the unit, which as a rule didn't take request before. */
+export interface StartFailed { unit: string; commit: string; request: string; still_has?: string; not_tried?: boolean }
 export interface EventsResponse { round: number; events: AgentEvent[] }

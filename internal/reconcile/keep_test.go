@@ -179,3 +179,37 @@ func TestWhoIsAskedWhatWasLost(t *testing.T) {
 		t.Fatalf("%+v, asked %q", ua, h.lost)
 	}
 }
+
+// At a start a unit stays on the version that it is said to stay on. The commit isn't tried, no
+// other version wrote what is saved, and the outcome isn't OK, so nobody notes that all is well.
+func TestAUnitStaysOnTheOldVersionAtAStart(t *testing.T) {
+	for old, well := range map[string]bool{"a": true, "bad": false} {
+		h, r := keepRig("")
+		res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Stay: map[string]string{"u": old}})
+		if err != nil || res.OK || len(res.Units) != 1 {
+			t.Fatalf("%+v %v", res, err)
+		}
+		ua := res.Units[0]
+		if ua.OK || !ua.NotTried || ua.RolledBack != well || well && ua.Commit != old || h.run["u"] != old || h.well != 0 || len(h.lost) != 0 {
+			t.Errorf("%s: %+v, runs %v, well %d, asked %v", old, ua, h.run, h.well, h.lost)
+		}
+		if !reflect.DeepEqual(h.calls, []string{"stop u", "back u " + old}) || !reflect.DeepEqual(h.got, []Kept{{}}) {
+			t.Errorf("%s: calls %q, given %+v", old, h.calls, h.got)
+		}
+		if r.Ran("u") != old {
+			t.Errorf("%s: ran %q", old, r.Ran("u"))
+		}
+	}
+}
+
+// A start that can't have a copy doesn't try the commit, and says so: another start may.
+func TestAStartWithoutACopyIsNoTry(t *testing.T) {
+	for err, not := range map[error]bool{fmt.Errorf("not started: %w: full", ErrNotCopied): true, errors.New("no"): false} {
+		h, r := keepRig("")
+		h.startErr = func(_, c string) error { return err }
+		res, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Back: map[string]string{"u": "a"}})
+		if ua := res.Units[0]; ua.OK || !ua.RolledBack || ua.NotTried != not || h.run["u"] != "a" {
+			t.Errorf("%v: %+v", err, ua)
+		}
+	}
+}

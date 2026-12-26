@@ -225,7 +225,7 @@ func runServe(args []string) int {
 	sup := serve.NewSupervisor(pool)
 	frontOrigin := origin
 	watch := newNautWatch(*naut, sb.Naut, log.Printf)
-	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Sup: sup, Ctx: ctx}
+	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Changes: deps.Repo.Changes, Sup: sup, Ctx: ctx}
 	inst := &instance.Instance{
 		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
 		Pool: pool, Sup: sup, Nauts: nauts,
@@ -295,7 +295,8 @@ func runServe(args []string) int {
 			}
 			return sys.UnitsOn(name), nil
 		},
-		Last: inst.Last(), Forget: inst.ForgetLast, PutBack: svc.Builder.UsePutBack,
+		Wrote: nauts.Wrote,
+		Last:  inst.Last(), Forget: inst.ForgetLast, PutBack: svc.Builder.UsePutBack,
 		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
 	if errors.Is(err, contract.ErrCutOff) {
 		return 0 // told to stop during the start: the next one does it

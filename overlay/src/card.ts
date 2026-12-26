@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, UnitApply } from './types';
+import type { AgentEvent, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -534,7 +534,7 @@ export function keptValues(k: KeptValues): string {
 
 /** What a unit's part of an apply came to. */
 export const unitOutcome = (u: UnitApply): string => (u.ok ? 'ok' : 'failed')
-	+ (u.untouched ? ', it was not stopped and runs the previous commit' : u.rolled_back ? ', rolled back to the previous commit' : '');
+	+ (u.untouched ? ', it was not stopped and runs the previous commit' : u.not_tried && u.rolled_back ? ', it was not started on this and runs the previous commit' : u.rolled_back ? ', rolled back to the previous commit' : '');
 
 /** A unit's line under its name: one the apply did nothing to says so; a failure keeps its action and outcome. */
 export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ? 'unchanged' : `${u.action}: ${unitOutcome(u)}`);
@@ -549,6 +549,15 @@ export const NAUT_MOVED = {
 	changed: "The naut that Cuttle's checks looked at is gone, changed or couldn't be started. A unit may run one that they didn't look at, or may not start. Make sure the naut setting leads to one that can be run, then restart Cuttle, which restarts the units too.",
 } as const;
 
+/** For the whole plant, above the list: a unit that doesn't run what Cuttle started on. The request's own id is a link; without one there is none, and the line is about the commit. */
+export const startNotice = (u: StartFailed): { before: string; after: string } => !u.request
+	? { before: `${clean(u.unit)} ${u.commit ? `runs an older version, ${clean(u.commit).slice(0, 12)}` : 'is down'}. `,
+		after: u.not_tried ? `It was not started on the commit that Cuttle started on${u.commit ? '' : ', and what it ran before didn\'t start'}.` : 'It couldn\'t run the commit that Cuttle started on.' }
+	: u.commit
+	? { before: `${clean(u.unit)} runs an older version, ${clean(u.commit).slice(0, 12)}, without the change `,
+		after: u.not_tried ? '. It didn\'t take that change, and Cuttle didn\'t try it again at its start.' : '. It couldn\'t run that change when Cuttle started.' }
+	: { before: `${clean(u.unit)} is down. It couldn't run the change `, after: u.not_tried ? ', and what it ran before didn\'t start.' : ' when Cuttle started.' };
+
 /** What Cuttle's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
 export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	const out: string[] = [];
@@ -560,9 +569,11 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	for (const u of i?.start_failed ?? []) {
 		if (u.request !== id) continue;
 		const well = i?.units.find((x) => x.unit === u.unit)?.healthy !== false;
-		out.push(!u.commit ? `${clean(u.unit)} is down: it couldn't run this when Cuttle started.`
-			: `${clean(u.unit)} couldn't run this when Cuttle started. It runs ${clean(u.commit).slice(0, 12)}, as before${well ? '' : ', but isn\'t healthy'}`
-				+ (u.still_has ? `, and still has the change ${clean(u.still_has)}, which was undone.` : '.'));
+		const old = `${clean(u.commit).slice(0, 12)}, as before${well ? '' : ', but isn\'t healthy'}`
+			+ (u.still_has ? `, and still has the change ${clean(u.still_has)}, which was undone.` : '.');
+		if (u.not_tried) out.push(`${clean(u.unit)} ${u.commit ? `runs ${old}` : 'is down: what it ran before didn\'t start either.'} It didn't take this change, and Cuttle didn't try it again at its start.`);
+		else out.push(!u.commit ? `${clean(u.unit)} is down: it couldn't run this when Cuttle started.`
+			: `${clean(u.unit)} couldn't run this when Cuttle started. It runs ${old}`);
 		const t = undoneText(i!.units.find((x) => x.unit === u.unit)?.last_apply ?? ({} as UnitApply));
 		if (t) out.push(t.head, ...t.lines, ...(t.rest ? [`Other values that changed: ${t.rest}`] : []));
 	}

@@ -255,10 +255,14 @@ func (b *Builder) unsavedOf(r store.Request) *contract.ApplyResult {
 	return nil
 }
 
-// saved forgets the kept result.
-func (b *Builder) saved() {
+// saved forgets the results that were kept for id: it has one now.
+func (b *Builder) saved(id string) {
 	b.mu.Lock()
-	b.unsaved = nil
+	for _, kept := range []**startApply{&b.unsaved, &b.startApply} {
+		if *kept != nil && (*kept).id == id {
+			*kept = nil
+		}
+	}
 	b.mu.Unlock()
 }
 

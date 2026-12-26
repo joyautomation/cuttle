@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, RemoteGate, UnitApply } from './types';
 
@@ -281,6 +281,22 @@ describe('startLines', () => {
 			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before.",
 			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before, and still has the change r-3, which was undone.",
 			"tank is down: it couldn't run this when Cuttle started."]);
+		const not = { ...f, not_tried: true }, why = " It didn't take this change, and Cuttle didn't try it again at its start.";
+		expect(startLines('r-4', at({ start_failed: [not, { ...not, still_has: 'r-3' }, { ...not, commit: '' }] }))).toEqual([
+			'tank runs 0123456789ab, as before.' + why,
+			'tank runs 0123456789ab, as before, and still has the change r-3, which was undone.' + why,
+			"tank is down: what it ran before didn't start either." + why]);
+		const all = (u: typeof f) => { const n = startNotice(u); return n.before + u.request + n.after; };
+		expect([f, not, { ...f, commit: '' }, { ...not, commit: '' }].map(all)).toEqual([
+			"tank runs an older version, 0123456789ab, without the change r-4. It couldn't run that change when Cuttle started.",
+			"tank runs an older version, 0123456789ab, without the change r-4. It didn't take that change, and Cuttle didn't try it again at its start.",
+			"tank is down. It couldn't run the change r-4 when Cuttle started.",
+			"tank is down. It couldn't run the change r-4, and what it ran before didn't start."]);
+		expect([f, not, { ...f, commit: '' }, { ...not, commit: '' }].map((u) => all({ ...u, request: '' }))).toEqual([
+			"tank runs an older version, 0123456789ab. It couldn't run the commit that Cuttle started on.",
+			'tank runs an older version, 0123456789ab. It was not started on the commit that Cuttle started on.',
+			"tank is down. It couldn't run the commit that Cuttle started on.",
+			"tank is down. It was not started on the commit that Cuttle started on, and what it ran before didn't start."]);
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
 	});
@@ -489,6 +505,7 @@ describe('undoneText', () => {
 	it('tells a unit that was not stopped from one that was rolled back', () => {
 		expect(unitOutcome(failed)).toBe('failed, rolled back to the previous commit');
 		expect(unitOutcome({ ...failed, untouched: true } as UnitApply)).toBe('failed, it was not stopped and runs the previous commit');
+		expect(unitOutcome({ ...failed, not_tried: true } as UnitApply)).toBe('failed, it was not started on this and runs the previous commit');
 	});
 	it('calls a unit unchanged only when the apply did nothing to it and did not fail', () => {
 		expect(unitSaid({ ...failed, action: 'none', ok: true, rolled_back: false } as UnitApply)).toBe('unchanged');

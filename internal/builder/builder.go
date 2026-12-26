@@ -96,7 +96,7 @@ type Builder struct {
 	ciDue     map[string]time.Time           // when a waiting request's next CI read is due
 	pushTries map[string]int                 // failed pushes of main in a row, per request (backoff)
 	landMu    sync.Mutex                     // Land, the push of main and a person's Stop: one at a time
-	clickMu   sync.Mutex                     // Land and a person's ApplyNow; taken after landMu, never held in a call of the remote's
+	clickMu   sync.Mutex                     // Land, and a person's ApplyNow, ApplyAgain and Revert: one at a time; taken after landMu, never held in a call of the remote's
 	asking    context.CancelFunc             // ends the call of the remote's that the loop is in, nil for none (ask)
 	hurry     bool                           // an ApplyNow came since the step began
 	dropped   map[string]droppedClick        // why a person's ApplyNow wasn't followed, by request, until the next one
@@ -722,7 +722,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	if gerr != nil {
 		b.Logf("builder: %s: giving up: %v", r.ID, gerr)
 	} else {
-		b.saved()
+		b.saved(r.ID)
 		if end, e := b.Store.Get(r.ID); e == nil && end.State.Terminal() {
 			b.endRemote(context.Background(), end)
 		}
@@ -1694,9 +1694,39 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
 	res, err := b.bring(ctx, r)
 	if err == nil {
+		b.nameLast(&res, r.Apply)
 		b.tellPutBack(r, &res)
 	}
 	return res, err
+}
+
+// nameLast has the line of a unit that is down and that this apply didn't bring up name the version
+// that it ran last, for the starts to come (Start.back). It is never the one that just failed. old is
+// the result before a click, nil for none: it can know what this Cuttle doesn't.
+func (b *Builder) nameLast(res, old *contract.ApplyResult) {
+	res.Units = slices.Clone(res.Units) // the start's result has them too
+	for i := range res.Units {
+		u := &res.Units[i]
+		if u.OK || u.Commit != "" {
+			continue
+		}
+		var last []string
+		if b.Ran != nil {
+			last = append(last, b.Ran(u.Unit))
+		}
+		if old != nil {
+			for _, x := range old.Units {
+				if x.Unit == u.Unit {
+					last = append(last, x.Commit)
+				}
+			}
+		}
+		for _, c := range last {
+			if u.Commit == "" && c != res.Commit {
+				u.Commit = c
+			}
+		}
+	}
 }
 
 func (b *Builder) bring(ctx context.Context, r store.Request) (contract.ApplyResult, error) {

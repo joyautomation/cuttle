@@ -460,7 +460,7 @@ type InstanceStatus struct {
 	// UnpushedRevert is there from a start with a remote that isn't known to have a revert
 	// which the plant runs, until a push carries it.
 	UnpushedRevert *UnpushedRevert `json:"unpushed_revert,omitempty"`
-	// StartFailed are the units that couldn't run the commit Cuttle started on, until the next apply.
+	// StartFailed are the units that couldn't run, or weren't tried on, the commit Cuttle started on, until the next apply.
 	StartFailed []StartFailed `json:"start_failed,omitempty"`
 	// Ahead are the reverts that a person put on the plant before the git server has them,
 	// or that are on their way there, until their push is through: one on main first.
@@ -512,13 +512,15 @@ type UnpushedRevert struct {
 	WentBack []string `json:"went_back"`
 }
 
-// StartFailed is a unit that couldn't run the commit Cuttle started on.
+// StartFailed is a unit that doesn't run the commit Cuttle started on.
 type StartFailed struct {
 	Unit    string `json:"unit"`
 	Commit  string `json:"commit"`  // what it runs instead, "" when it is down
-	Request string `json:"request"` // the newest one in the commit that it couldn't run
+	Request string `json:"request"` // the newest one in the commit that it couldn't run, "" when there is none
 	// StillHas is the newest request whose change it runs although a later revert undid it.
 	StillHas string `json:"still_has,omitempty"`
+	// NotTried: the start didn't try it on the unit. As a rule it didn't take Request before.
+	NotTried bool `json:"not_tried,omitempty"`
 }
 
 // RunnerStatus is one runner in GET /instance.
