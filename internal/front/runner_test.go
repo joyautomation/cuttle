@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -326,5 +327,36 @@ func TestEveryRunnerRoute(t *testing.T) {
 	}
 	if len(srv.calls) != 0 {
 		t.Errorf("a refused body reached the server: %v", srv.calls)
+	}
+}
+
+// A token file that can't be read says nothing about the caller's token: the
+// answer is one that a runner tries again after, and never that the token is bad.
+func TestRunnerTokenFileThatCantBeRead(t *testing.T) {
+	var lines []string
+	srv := &fakeRunnerSrv{}
+	h := (&Runner{Server: srv, Logf: func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) },
+		Lookup: func(string) (runnerapi.Caller, error) {
+			return runnerapi.Caller{}, fmt.Errorf("%w: /secret/place", ErrTokenFile)
+		}}).Handler()
+	call := func(auth string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, runnerapi.TakePath(), strings.NewReader(takeBody()))
+		r.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := call("Bearer " + testBearer)
+	if w.Code != 500 || rErrCode(t, w.Body.Bytes()) != runnerapi.CodeInternal || strings.Contains(w.Body.String(), "secret") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if len(lines) != 0 {
+		t.Errorf("logged as a bad token: %q", lines)
+	}
+	if w := call("Bearer nope"); w.Code != 401 {
+		t.Errorf("no token at all: %d", w.Code)
+	}
+	if len(srv.calls) != 0 {
+		t.Errorf("it got through: %v", srv.calls)
 	}
 }
