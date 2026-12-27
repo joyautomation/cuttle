@@ -254,6 +254,7 @@ func TestFirewallsRules(t *testing.T) {
 	}
 	const want = `# What the runner's account may reach. Accounts by number: 1001 cuttle, 1000 this guest's login.
 # Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
+# Sockets that the kernel makes (smc, rxrpc) have no number and can answer: modprobe's block is what stops those.
 # The last rule of output has no number, so it refuses what no other rule knows.
 table inet cuttle_egress
 delete table inet cuttle_egress

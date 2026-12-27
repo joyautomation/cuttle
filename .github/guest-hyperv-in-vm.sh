@@ -171,8 +171,9 @@ hv_rules() {
 }
 
 # Programs that listen, of the account (18081, by MPTCP 18083, by SMC 18084) and of
-# this login (18082). Each sends "from <account>" to whoever connects or sends first.
-# SMC is loaded since hv_rules.
+# this login (18082). Each reads what came and then sends "from <account>": closing a connection with
+# something unread in it would throw the answer away. The log says what each one read.
+# SMC is loaded since hv_rules, so the kernel's block does nothing here: these are the rules alone.
 hv_serve() {
   cat >/tmp/serve.py <<'P'
 import getpass, select, socket, sys
@@ -194,7 +195,10 @@ while True:
         try:
             if s.type == socket.SOCK_DGRAM: s.sendto(me, s.recvfrom(100)[1])
             else:
-                c = s.accept()[0]; c.sendall(me); c.close()
+                with s.accept()[0] as c:
+                    c.settimeout(5)
+                    print(s.getsockname()[1], "read", c.recv(100), flush=True)
+                    c.sendall(me)
         except OSError as e: print(e, flush=True)
 P
   step "listeners of the account and of this login"
@@ -204,6 +208,8 @@ P
   until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[123] ")" = 5 ]'
   ss -tuln
 }
+# What the account's listeners read, for the job's log.
+hv_served() { sudo journalctl -q --no-pager -o cat _UID="$(id -u cuttle)" | grep -E '^1808[0-9] read |Errno|timed out' || true; }
 # hv_order before: the older order. hv_order now: the rules' own.
 hv_order() {
   step "the rules' order: $1"

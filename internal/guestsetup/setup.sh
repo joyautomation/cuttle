@@ -295,9 +295,11 @@ add_packages() {
 
 # The kernel loads these when any account asks for such a socket. vsock is the way
 # to the Windows host, and the others stand on it. The packets of smc and rxrpc are
-# the kernel's own, so the firewall can't tell whose they are; it refuses them,
-# and this is a second line. A module that is loaded already stays, so then the
-# guest must start anew, before there is an account that could use it.
+# the kernel's own, so the firewall can't tell whose they are. It refuses those
+# that open a connection, and there this is a second line. But it lets out answers
+# to whoever connects to such a socket, and only this stops those. A module that
+# is loaded already stays, so then the guest must start anew, before there is an
+# account that could use it.
 block_modules() {
   conf=/etc/modprobe.d/cuttle-no-vsock.conf
   modules="vsock hv_sock vsock_loopback vsock_diag vhost_vsock vmw_vsock_vmci_transport vmw_vmci vmw_vsock_virtio_transport vmw_vsock_virtio_transport_common smc smc_diag rxrpc"
@@ -388,6 +390,7 @@ install_firewall() {
   put "$rules" <<RULES
 # What the runner's account may reach. Accounts by number: $uid cuttle, $admin_uid this guest's login.
 # Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
+# Sockets that the kernel makes (smc, rxrpc) have no number and can answer: modprobe's block is what stops those.
 # The last rule of output has no number, so it refuses what no other rule knows.
 table inet cuttle_egress
 delete table inet cuttle_egress

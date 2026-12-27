@@ -39,6 +39,10 @@ print(got.decode() or "nothing")
 P
 }
 # answers WHAT WANT: what the account's listeners send, by TCP, MPTCP and UDP. The login's always answers.
+# And so does the account's by SMC, under either order. That is a known limit of the rules: the kernel makes
+# the socket below, so its packets have no account's number, neither when the connection is made nor for what is
+# left to send when the program closes it. Plain TCP on this side is enough, since SMC falls back to it.
+# Only modprobe's block stops that one, and hv_blocked has it.
 answers() {
   local p
   for p in tcp:18082 udp:18082; do [ "$(from ${p/:/ })" = "from joe" ] || die "$1: the login's listener doesn't answer by $p"; done
@@ -46,7 +50,9 @@ answers() {
     got=$(from ${p/:/ }); echo "$1: $p: $got"
     [ "$got" = "$2" ] || die "$1: $p gave \"$got\", not \"$2\""
   done
-  echo "$1: a listener by SMC: $(from tcp 18084)"
+  got=$(from tcp 18084); echo "$1: a listener by SMC (known limit: only the kernel's block stops it): $got"
+  in_vm hv_served
+  [ "$got" = "from cuttle" ] || die "$1: the listener by SMC gave \"$got\", not the known limit's \"from cuttle\""
 }
 
 step "the machine"
