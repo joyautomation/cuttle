@@ -34,8 +34,9 @@
 #   /etc/apt/preferences.d/cuttle-guest   root's programs that could fetch something for the runner stay out
 #   /etc/hosts, /etc/systemd/resolved.conf.d/50-cuttle.conf   Cuttle's name, and the DNS server
 #   /etc/subuid, /etc/subgid          the account's lines go
+#   /etc/cron.deny, /etc/at.deny      a line for the account: their jobs would start without the firewall's rules
 #   /etc/cuttle/egress.nft, /etc/cuttle/egress-check.sh   the guest's firewall: what the account may reach
-#   /etc/systemd/system/cuttle-egress.service, user@<number>.service.d   without it nothing of the account starts
+#   /etc/systemd/system/cuttle-egress.service, user@<number>.service.d   without it systemd starts nothing of the account
 #   nftables.service                  masked: it would empty that firewall
 # To take it away, delete the guest.
 set -eu
@@ -180,6 +181,10 @@ check_hyperv() {
   done
   [ ! -e /usr/bin/cloud-init ] || [ -e /etc/cloud/cloud-init.disabled ] ||
     refuse "cloud-init is on: a disk that somebody attaches later could change this guest. Turn it off: sudo touch /etc/cloud/cloud-init.disabled"
+  # Where there is such a list of who may, the list of who may not isn't read.
+  for f in /etc/cron.allow /etc/at.allow; do
+    [ ! -e $f ] || ! grep -q '^[[:space:]]*cuttle[[:space:]]*$' $f || refuse "$f lets the account cuttle have jobs, which would start without the guest's firewall. Take its line out."
+  done
   # Another address for Cuttle's name, in a line that isn't ours.
   got=$(awk -v name="$name" -v ip="$cuttle_ip" '/# cuttle guest-setup$/ { next } { sub(/#.*/, "") }
     { for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name) && $1 != ip) print $1 }' /etc/hosts | head -n 1)
@@ -375,22 +380,29 @@ install_firewall() {
     { [ ! -e $f ] || grep -v -e '^cuttle:' -e "^$uid:" $f || true; } | put $f
   done
 
+  # cron and at start an account's jobs by themselves, also when the rules didn't load.
+  for f in /etc/cron.deny /etc/at.deny; do
+    { [ ! -e $f ] || grep -vx cuttle $f || true; echo cuttle; } | put $f
+  done
+
   put "$rules" <<RULES
 # What the runner's account may reach. Accounts by number: $uid cuttle, $admin_uid this guest's login.
+# Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
 # The last rule of output has no number, so it refuses what no other rule knows.
 table inet cuttle_egress
 delete table inet cuttle_egress
 table inet cuttle_egress {
   chain output {
     type filter hook output priority filter; policy accept;
-    ct state established,related accept
     meta skuid $uid jump runner
+    ct state established,related accept
     meta skuid 0-999 accept
     meta skuid $admin_uid accept
     meta skuid 61184-65519 accept
     counter reject with icmpx admin-prohibited
   }
   chain runner {
+    ct state established,related ct direction original accept
     ip daddr 127.0.0.53 udp dport 53 accept
     ip daddr 127.0.0.53 tcp dport 53 accept
     ip daddr { 160.79.104.0/23, 153.61.224.0/22 } tcp dport 443 accept
@@ -401,9 +413,16 @@ table inet cuttle_egress {
 RULES
   put /etc/cuttle/egress-check.sh <<'CHECK'
 #!/bin/sh
-# The last rule of each chain must be a plain reject, with no account and no other condition in it.
+# The first rule of output must send the account's packets to its chain, and the first one there must know only connections that
+# the account opened. The last rule of each chain must be a plain reject, with no account and no other condition in it.
 for c in output runner; do
-  /usr/sbin/nft list chain inet cuttle_egress $c | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ' | tail -1 |
+  case $c in
+  output) first='meta skuid [0-9]+ jump runner' ;;
+  runner) first='ct state established,related ct direction original accept' ;;
+  esac
+  lines=$(/usr/sbin/nft list chain inet cuttle_egress $c | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ')
+  printf '%s\n' "$lines" | head -n 1 | grep -qE "^[[:space:]]*$first\$" || { echo "chain $c does not begin with \"$first\""; exit 1; }
+  printf '%s\n' "$lines" | tail -n 1 |
     grep -qE '^[[:space:]]*(counter packets [0-9]+ bytes [0-9]+ )?reject( with icmpx admin-prohibited)?$' || { echo "chain $c does not end in a plain reject"; exit 1; }
 done
 CHECK
@@ -442,7 +461,9 @@ UNIT
 }
 
 firewall_failed() {
-  systemctl stop "user@$uid.service" || true
+  # The firewall's unit too, or a start of the account by hand would find it active, and nobody would
+  # load and check the file again. Stopping it leaves the rules that the kernel has.
+  systemctl stop "user@$uid.service" cuttle-egress.service || true
   stop "the guest's firewall ($rules) doesn't load, for the reason above, so the runner is STOPPED. It starts again only with rules that load: run this script again"
 }
 

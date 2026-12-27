@@ -12,11 +12,42 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/guest-vm-lib.sh"
 
 nic=,ipv6=off # else QEMU names a second DNS server, by IPv6
+# So that this machine can be one that connects to a program in the guest: hv_serve has the ports.
+for p in 18081 18082 18083 18084; do nic+=",hostfwd=tcp:127.0.0.1:$p-:$p,hostfwd=udp:127.0.0.1:$p-:$p"; done
 boot() {
   start -cpu host,kvm=off -smbios "type=0,vendor=Microsoft Corporation" -smbios "type=1,manufacturer=Microsoft Corporation,product=Hyper-V"
   [ "$(vm systemd-detect-virt --vm)" = microsoft ] || die "the machine is $(vm systemd-detect-virt --vm)"
 }
 again() { step "a restart"; stop; boot; }
+
+# from PROTOCOL PORT: what a program in the guest sends to this machine when this
+# one connects or sends first, or "nothing". Only data counts: QEMU itself takes the connection
+# here, whatever the guest does with it.
+from() {
+  python3 - "$1" "$2" <<'P'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if sys.argv[1] == "udp" else socket.SOCK_STREAM)
+s.settimeout(8)
+got = b""
+try:
+    s.connect(("127.0.0.1", int(sys.argv[2])))
+    s.send(b"hello")
+    got = s.recv(100)
+except OSError:
+    pass
+print(got.decode() or "nothing")
+P
+}
+# answers WHAT WANT: what the account's listeners send, by TCP, MPTCP and UDP. The login's always answers.
+answers() {
+  local p
+  for p in tcp:18082 udp:18082; do [ "$(from ${p/:/ })" = "from joe" ] || die "$1: the login's listener doesn't answer by $p"; done
+  for p in tcp:18081 udp:18081 tcp:18083; do
+    got=$(from ${p/:/ }); echo "$1: $p: $got"
+    [ "$got" = "$2" ] || die "$1: $p gave \"$got\", not \"$2\""
+  done
+  echo "$1: a listener by SMC: $(from tcp 18084)"
+}
 
 step "the machine"
 new_disk
@@ -44,6 +75,11 @@ in_vm hv_restart_first
 again
 in_vm hv_setup
 in_vm hv_rules
+in_vm hv_serve
+in_vm hv_order before
+answers "the older order of the rules" "from cuttle"
+in_vm hv_order now
+answers "the rules" nothing
 again
 in_vm hv_blocked
 in_vm hv_again

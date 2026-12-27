@@ -243,7 +243,8 @@ func between(t *testing.T, text, from, end string) string {
 
 // The rules as they were tried in a real guest on Hyper-V. Every character counts:
 // with "meta skuid >= 1000" in the last rule of output, a program of the account
-// gets out by a socket whose packets are the kernel's own.
+// gets out by a socket whose packets are the kernel's own, and with "established"
+// before the account's jump it answers whoever connects to it.
 func TestFirewallsRules(t *testing.T) {
 	text, _ := script(t, "cuttle")
 	body := between(t, text, `  put "$rules" <<RULES`, "RULES")
@@ -252,20 +253,22 @@ func TestFirewallsRules(t *testing.T) {
 		t.Fatalf("%v: %s", err, got)
 	}
 	const want = `# What the runner's account may reach. Accounts by number: 1001 cuttle, 1000 this guest's login.
+# Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
 # The last rule of output has no number, so it refuses what no other rule knows.
 table inet cuttle_egress
 delete table inet cuttle_egress
 table inet cuttle_egress {
   chain output {
     type filter hook output priority filter; policy accept;
-    ct state established,related accept
     meta skuid 1001 jump runner
+    ct state established,related accept
     meta skuid 0-999 accept
     meta skuid 1000 accept
     meta skuid 61184-65519 accept
     counter reject with icmpx admin-prohibited
   }
   chain runner {
+    ct state established,related ct direction original accept
     ip daddr 127.0.0.53 udp dport 53 accept
     ip daddr 127.0.0.53 tcp dport 53 accept
     ip daddr { 160.79.104.0/23, 153.61.224.0/22 } tcp dport 443 accept
@@ -287,8 +290,13 @@ table inet cuttle_egress {
 	if strings.Contains(unit, "Condition") {
 		t.Error("the firewall's unit has a condition")
 	}
-	// Restarting it would end the account's programs.
-	if regexp.MustCompile(`(?m)^[^#\n]*(restart|stop)[^\n]* cuttle-egress`).MatchString(text) {
+	// Restarting it would end the account's programs. Only when the rules don't load that is
+	// wanted, and then the unit must be stopped, or it counts as met at the next start.
+	failed := between(t, text, "firewall_failed() {", "}")
+	if !regexp.MustCompile(`(?m)^  systemctl stop "user@\$uid\.service" cuttle-egress\.service \|\| true$`).MatchString(failed) {
+		t.Error("with rules that don't load the firewall's unit goes on")
+	}
+	if regexp.MustCompile(`(?m)^[^#\n]*(restart|stop)[^\n]* cuttle-egress`).MatchString(strings.Replace(text, failed, "", 1)) {
 		t.Error("the script restarts or stops the firewall's unit")
 	}
 }
@@ -304,10 +312,12 @@ func TestFirewallsCheck(t *testing.T) {
 	if strings.Count(check, nft) != 1 {
 		t.Fatal("it asks nft in another way")
 	}
+	first := map[string]string{"output": "meta skuid 1001 jump runner", "runner": "ct state established,related ct direction original accept"}
+	begin := func(output, runner string) { first["output"], first["runner"] = output, runner }
 	run := func(output, runner string) error {
 		dir := t.TempDir()
 		for c, last := range map[string]string{"output": output, "runner": runner} {
-			s := "table inet cuttle_egress {\n\tchain " + c + " {\n\t\ttype filter hook output priority filter; policy accept;\n\t\tct state established,related accept\n"
+			s := "table inet cuttle_egress {\n\tchain " + c + " {\n\t\ttype filter hook output priority filter; policy accept;\n\t\t" + first[c] + "\n\t\tct state established,related accept\n"
 			if last != "" {
 				s += "\t\t" + last + "\n"
 			}
@@ -332,6 +342,72 @@ func TestFirewallsCheck(t *testing.T) {
 		if run(good, bad) == nil {
 			t.Errorf("%q as the last rule of runner passes", bad)
 		}
+	}
+	jump, own := first["output"], first["runner"]
+	for _, bad := range []string{"ct state established,related accept", "accept", "meta skuid 1001 accept", "meta skuid 1001 jump runner2", "meta skuid != 1001 jump runner"} {
+		if begin(bad, own); run(good, good) == nil {
+			t.Errorf("%q as the first rule of output passes", bad)
+		}
+	}
+	for _, bad := range []string{"ct state established,related accept", "ct direction original accept", "accept", "ct state established,related ct direction reply accept"} {
+		if begin(jump, bad); run(good, good) == nil {
+			t.Errorf("%q as the first rule of runner passes", bad)
+		}
+	}
+	if begin(jump, own); run(good, good) != nil {
+		t.Error("the control fails")
+	}
+}
+
+// The lists of cron and at, whose jobs start without the firewall's unit.
+func TestNoJobsOfCronAndAt(t *testing.T) {
+	text, _ := script(t, "cuttle")
+	dir := t.TempDir()
+	in := func(s string) string { return strings.ReplaceAll(s, "/etc/", dir+"/") }
+	put := "put() {\n" + between(t, text, "put() {", "}") + "}\n"
+	deny := "for f in /etc/cron.deny /etc/at.deny; do\n" + between(t, text, "  for f in /etc/cron.deny /etc/at.deny; do", "  done") + "done\n"
+	allow := "for f in /etc/cron.allow /etc/at.allow; do\n" + between(t, text, "  for f in /etc/cron.allow /etc/at.allow; do", "  done") + "done\n"
+	sh := func(s string) ([]byte, error) { return exec.Command("/bin/sh", "-euc", in(s)).CombinedOutput() }
+	for _, c := range [][2]string{{"ABSENT", "cuttle\n"}, {"", "cuttle\n"}, {"news\ncuttle2", "news\ncuttle2\ncuttle\n"}, {"cuttle\nnews\n", "news\ncuttle\n"}} {
+		for _, f := range []string{"cron.deny", "at.deny"} {
+			p := filepath.Join(dir, f)
+			os.Remove(p)
+			if c[0] != "ABSENT" {
+				if err := os.WriteFile(p, []byte(c[0]), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for range 2 {
+			if out, err := sh(put + deny); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			for _, f := range []string{"cron.deny", "at.deny"} {
+				if got, err := os.ReadFile(filepath.Join(dir, f)); err != nil || string(got) != c[1] {
+					t.Errorf("%s was %q and is %q, %v", f, c[0], got, err)
+				}
+			}
+		}
+	}
+	const refuse = "refuse() { echo \"$*\"; exit 1; }\n"
+	if out, err := sh(refuse + allow); err != nil {
+		t.Errorf("no lists of who may: %v %s", err, out)
+	}
+	for _, f := range []string{"cron.allow", "at.allow"} {
+		p := filepath.Join(dir, f)
+		for s, ok := range map[string]bool{"": true, "ann\ncuttle2\n": true, "ann\ncuttle\n": false, " cuttle ": false} {
+			if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := sh(refuse + allow); (err == nil) != ok || !ok && !strings.Contains(string(out), f+" lets the account cuttle") {
+				t.Errorf("%s with %q: %v %s", f, s, err, out)
+			}
+		}
+		os.Remove(p)
+	}
+	// Before a program of the account can run.
+	if strings.Index(text, "for f in /etc/cron.deny") > strings.Index(text, "\nfirewall_failed() {") {
+		t.Error("the lists aren't written with the firewall")
 	}
 }
 

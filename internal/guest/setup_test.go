@@ -25,7 +25,7 @@ func TestGuestFromTheSetup(t *testing.T) {
 		vm = "microsoft"
 		// What a guest for Hyper-V has beyond the others. (CI's machine only has the
 		// name: no UEFI and none of Hyper-V's devices.)
-		for what, f := range map[string]func() error{"programs": h.checkDaemons, "sockets to the host": h.checkVsock, "one number": h.checkOneUID} {
+		for what, f := range map[string]func() error{"no filter": h.checkNoFilter, "programs": h.checkDaemons, "sockets to the host": h.checkVsock, "one number": h.checkOneUID} {
 			if err := f(); err != nil {
 				t.Errorf("%s: %v", what, err)
 			}

@@ -65,9 +65,13 @@ hv_purge() {
   echo "192.0.2.9 other Cuttle.Test" | sudo tee -a /etc/hosts >/dev/null
   no "/etc/hosts has 192.0.2.9 for cuttle.test" "${hv[@]}"
   sudo sed -i '/Cuttle.Test/d' /etc/hosts
+  local f
+  for f in /etc/cron.allow /etc/at.allow; do
+    echo cuttle | sudo tee $f >/dev/null; no "$f lets the account cuttle" "${hv[@]}"; sudo rm $f
+  done
   # So that the rules are tried against SMC: the image has rxrpc and vsock, and no smc.
   sudo apt-get -q update >/dev/null
-  sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=600 install "linux-modules-extra-$(uname -r)" >/dev/null
+  sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=600 install "linux-modules-extra-$(uname -r)" at >/dev/null
   modinfo -n smc vsock rxrpc
 }
 
@@ -116,6 +120,15 @@ hv_setup() {
   resolvectl dns; resolvectl domain
   [ "$(getent ahostsv4 cuttle.test | cut -d' ' -f1 | sort -u)" = 10.0.2.2 ] || die "Cuttle's name"
 
+  step "no jobs of cron and at for the account; the login may"
+  sudo cat /etc/cron.deny /etc/at.deny
+  ! echo '0 0 1 1 * true' | (cd / && sudo -u cuttle crontab -) 2>/tmp/err || die "the account has a crontab"
+  grep -F "not allowed" /tmp/err || { cat /tmp/err; die "crontab fails for another reason"; }
+  ! echo true | (cd / && sudo -u cuttle at now + 1 hour) 2>/tmp/err || die "the account has a job of at"
+  grep -F "You do not have permission to use at" /tmp/err || { cat /tmp/err; die "at fails for another reason"; }
+  echo '0 0 1 1 * true' | crontab - && crontab -l && crontab -r || die "joe has no crontab"
+  echo true | at now + 1 hour && atrm $(atq | cut -f1) || die "joe has no job of at"
+
   step "who gets out"
   local u
   for u in root joe; do [ "$(connects $u 10.0.2.2 8443)" = yes ] || die "$u can't reach Cuttle"; done
@@ -151,6 +164,55 @@ hv_rules() {
   [ $code = 3 ] && grep -F "The kernel has loaded smc" /tmp/out || { cat /tmp/out; die "exit code $code"; }
 }
 
+# Programs that listen, of the account (18081, by MPTCP 18083, by SMC 18084) and of
+# this login (18082). Each sends "from <account>" to whoever connects or sends first.
+# SMC is loaded since hv_rules.
+hv_serve() {
+  cat >/tmp/serve.py <<'P'
+import getpass, select, socket, sys
+me = ("from " + getpass.getuser()).encode()
+ls = []
+for a in sys.argv[1:]:
+    kind, port = a.split(":")
+    family, proto = {"mptcp": (socket.AF_INET, 262), "smc": (43, 0)}.get(kind, (socket.AF_INET, 0))
+    s = socket.socket(family, socket.SOCK_DGRAM if kind == "udp" else socket.SOCK_STREAM, proto)
+    if family == 43:  # Python has no addresses for it, and they are those of IPv4
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM, fileno=s.detach())
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", int(port)))
+    if kind != "udp": s.listen(8)
+    ls.append(s)
+print("listening", flush=True)
+while True:
+    for s in select.select(ls, [], [])[0]:
+        try:
+            if s.type == socket.SOCK_DGRAM: s.sendto(me, s.recvfrom(100)[1])
+            else:
+                c = s.accept()[0]; c.sendall(me); c.close()
+        except OSError as e: print(e, flush=True)
+P
+  step "listeners of the account and of this login"
+  opens 43 || die "no SMC: $(cat /tmp/err)"
+  sudo systemd-run --user -M cuttle@ --quiet --collect --unit=ci-serve python3 /tmp/serve.py tcp:18081 udp:18081 mptcp:18083 smc:18084
+  sudo systemd-run --uid=joe --quiet --collect --unit=ci-serve-joe python3 /tmp/serve.py tcp:18082 udp:18082
+  until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[123] ")" = 5 ]'
+  ss -tuln
+}
+# hv_order before: "established" stands before the account's jump, as once. hv_order now: the rules' own order.
+before_order() { sed -e '/ct direction original/d' -e '/^    ct state established,related accept$/d' -e 's/^    meta skuid [0-9]* jump runner$/    ct state established,related accept\n&/'; }
+hv_order() {
+  step "the rules' order: $1"
+  if [ "$1" = before ]; then
+    sudo cat $rules | before_order >/tmp/before.nft
+    sudo nft -f /tmp/before.nft
+    ! sudo sh /etc/cuttle/egress-check.sh >/tmp/out || die "the check takes that order"
+    grep -F "chain output does not begin with" /tmp/out || { cat /tmp/out; die "it fails for another reason"; }
+  else
+    sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+  fi
+  sudo nft list table inet cuttle_egress
+}
+
 hv_blocked() {
   step "after a restart: the firewall, and no SMC"
   no_sockets
@@ -176,6 +238,7 @@ hv_again() {
   sudo nft list chain inet cuttle_egress runner | grep -F "10.0.2.2 tcp dport 8443 accept" || die "the rules aren't back"
   [ "$pid" != 0 ] && [ "$(prop MainPID) $(manager)" = "$pid $m" ] || die "it was $pid under $m, and is $(prop MainPID) under $(manager)"
   [ "$(grep -c 'cuttle guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Cuttle's line"; }
+  for f in /etc/cron.deny /etc/at.deny; do [ "$(grep -cx cuttle $f)" = 1 ] || { cat $f; die "$f"; }; done
 
   step "another DNS server in the network's settings"
   local link; link=$(ip -o -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p')
@@ -201,8 +264,17 @@ hv_again() {
   step "rules that don't load: the runner is stopped, and the script says so"
   sed 's/policy accept;/policy nonsense;/' "$S" >/tmp/bad.sh
   ! cmp -s "$S" /tmp/bad.sh || die "nothing to change"
+  # The control: with the firewall's unit left active, a start by hand asks nobody about the rules.
+  sed '/^  systemctl stop "user@/s/ cuttle-egress.service//' /tmp/bad.sh >/tmp/half.sh
+  ! cmp -s /tmp/bad.sh /tmp/half.sh || die "nothing to change"
+  local u; u=user@$(id -u cuttle)
+  hv_stops "so the runner is STOPPED" /tmp/half.sh
+  sudo systemctl start "$u" || die "the control: $u doesn't start"
   hv_stops "so the runner is STOPPED" /tmp/bad.sh
-  [ "$(systemctl is-active "user@$(id -u cuttle)")" != active ] && ! pgrep -u cuttle || die "something of the account runs"
+  [ "$(systemctl is-active "$u")" != active ] && ! pgrep -u cuttle || die "something of the account runs"
+  ! sudo systemctl start "$u" || die "$u starts by hand, with a file that doesn't load"
+  ! pgrep -u cuttle || die "something of the account runs"
+  sudo nft list chain inet cuttle_egress runner | grep -F "reject" || die "the rules of the run before are gone"
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it doesn't come back"; }
   until_true 30 "the runner is back" sh -c "sudo systemctl --user -M cuttle@ is-active cuttle-runner"
   user stop cuttle-runner
