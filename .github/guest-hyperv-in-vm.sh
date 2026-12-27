@@ -137,7 +137,9 @@ hv_setup() {
   sudo install -m 0755 /tmp/ci/guest.test /opt/guest.test
 }
 
-# As the rules were once: the last one lets out every packet that has no account's number.
+# As the rules were once, in two parts. "Established" stood before the account's jump:
+before_order() { sed -e '/ct direction original/d' -e '/^    ct state established,related accept$/d' -e 's/^    meta skuid [0-9]* jump runner$/    ct state established,related accept\n&/'; }
+# And the last one let out every packet that has no account's number.
 old_shape() { sed -e '/meta skuid 0-999 accept/d' -e '/61184-65519/{n;s/counter reject/meta skuid >= 1000 counter reject/}'; }
 
 # The rules alone, with the kernel able to load SMC; off is the control.
@@ -152,9 +154,13 @@ hv_rules() {
   firewall on
   [ -n "$(loaded)" ] || die "SMC was never loaded"
   step "older rules, which SMC gets past: the runner sees it"
-  sudo cat $rules | old_shape >/tmp/old.nft
+  sudo cat $rules | old_shape | before_order >/tmp/old.nft
   sudo nft -f /tmp/old.nft
   firewall old
+  step "only the last rule is the older one: SMC gets out, and the account's listener can't answer it"
+  sudo cat $rules | old_shape >/tmp/last.nft
+  sudo nft -f /tmp/last.nft
+  firewall last
   sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   sudo mv /root/block $block
 
@@ -198,8 +204,7 @@ P
   until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[123] ")" = 5 ]'
   ss -tuln
 }
-# hv_order before: "established" stands before the account's jump, as once. hv_order now: the rules' own order.
-before_order() { sed -e '/ct direction original/d' -e '/^    ct state established,related accept$/d' -e 's/^    meta skuid [0-9]* jump runner$/    ct state established,related accept\n&/'; }
+# hv_order before: the older order. hv_order now: the rules' own.
 hv_order() {
   step "the rules' order: $1"
   if [ "$1" = before ]; then
