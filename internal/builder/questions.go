@@ -138,14 +138,37 @@ func SplitQuestions(text string) (questions []string, background string) {
 	var rest []string
 	var file []int // the chunk of each question
 	in := map[string]map[int]bool{}
+	whole := textOf(all)
+	parts, around := make([][]string, len(chunks)), make([]string, len(chunks))
+	asking := 0 // files that ask something
 	for i, c := range chunks {
-		q, bg := splitFile(c)
+		parts[i], around[i] = splitFile(c)
+		if len(parts[i]) > 0 {
+			asking++
+		}
+	}
+	for i, c := range chunks {
+		q, bg := parts[i], around[i]
+		// A file that asks the same words twice doesn't say which is which by
+		// its questions alone: it is one box, with every heading in its place,
+		// if that box can hold it, and its name where another file asks too.
+		room := 0
+		if asking > 1 {
+			room = len("From " + from[i] + ":\n\n")
+		}
+		if t := strings.TrimSpace(textOf(c)); repeats(q) && (len(t)+room <= maxItem || len(t) <= maxFinal && (asking == 1 || len(whole) <= maxFinal)) {
+			q, bg = []string{t}, ""
+		}
 		for _, x := range q {
 			questions, file = append(questions, x), append(file, i)
-			if in[x] == nil {
-				in[x] = map[int]bool{}
+		}
+		// A file's words are its questions', also where it is one box.
+		for _, x := range append(slices.Clip(q), parts[i]...) {
+			k := level(x)
+			if in[k] == nil {
+				in[k] = map[int]bool{}
 			}
-			in[x][i] = true
+			in[k][i] = true
 		}
 		if bg != "" {
 			if i > 0 {
@@ -155,15 +178,15 @@ func SplitQuestions(text string) (questions []string, background string) {
 		}
 	}
 	// The same words in two files are two questions, each about its own.
+	shared := func(q string) bool { return len(in[level(q)]) > 1 }
 	for i, x := range questions {
-		if len(in[x]) > 1 {
+		if shared(x) || repeats(parts[file[i]]) && slices.ContainsFunc(parts[file[i]], shared) {
 			questions[i] = "From " + from[file[i]] + ":\n\n" + x
 		}
 	}
 	background = strings.Join(rest, "\n\n")
 	// Too many to have a box each, or one too long for its box while the whole
 	// text fits one: one box, so that nothing is dropped.
-	whole := textOf(all)
 	long := slices.ContainsFunc(questions, func(q string) bool { return len(q) > maxItem })
 	if len(questions) > maxQuestions || len(questions) > 1 && long && len(whole) <= maxFinal {
 		questions, background = []string{whole}, ""
@@ -175,7 +198,39 @@ func SplitQuestions(text string) (questions []string, background string) {
 	for i := range questions {
 		questions[i] = cutAndSay(questions[i], limit)
 	}
+	number(questions)
 	return questions, cutAndSay(background, maxFinal)
+}
+
+// level is a question's words as a reader compares them: an answer is kept by
+// them, and two that differ only in case or space look like one.
+func level(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+
+// repeats is whether two of the questions are in the same words.
+func repeats(questions []string) bool {
+	seen := map[string]bool{}
+	for _, q := range questions {
+		if seen[level(q)] {
+			return true
+		}
+		seen[level(q)] = true
+	}
+	return false
+}
+
+// number puts before each question that still reads like another its number
+// among those.
+func number(questions []string) {
+	n, nth := map[string]int{}, map[string]int{}
+	for _, q := range questions {
+		n[level(q)]++
+	}
+	for i, q := range questions {
+		if k := level(q); n[k] > 1 {
+			nth[k]++
+			questions[i] = fmt.Sprintf("Question %d of %d in these words:\n\n%s", nth[k], n[k], q)
+		}
+	}
 }
 
 // contain indents every line of s after its first by pad, so that in Markdown

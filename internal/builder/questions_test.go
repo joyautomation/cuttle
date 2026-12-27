@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -240,6 +241,63 @@ func TestRecordOfAnOldRound(t *testing.T) {
 	want := "# t\n\n\n\n## Questions, round 1\n\n- # of pumps to run?\nand why\n\n## Answers\n\n- Q: # of pumps to run?\nand why\n  A: two\n"
 	if body != want {
 		t.Errorf("%q", body)
+	}
+}
+
+// Where one file asks the same words twice, it is one box with its whole text:
+// Cuttle says of no question which heading it stands under.
+func TestSplitQuestionsSameWords(t *testing.T) {
+	for _, text := range []string{
+		"## Pump 1\n- Latch?\n## Pump 2\n- Latch?",
+		"## Pump 1\n- Run dry?\n\n**Pump 2:**\n- Latch?\n\n## Pump 3\n- Latch?",
+		"## Pump 1\n### Start\n- Latch?\n## Pump 2\n### Start\n- Latch?",
+		"# Pump 1\n## Latch?\nx\n# Pump 2\n## Latch?\nx",
+		"## Pump 1\n### Start\n- Latch?\n## Pump 2\n### Stop\n- Latch?",
+		"## Latch?\nx\u00a0\n## Latch?\nx",
+		"- Latch?\n  - a\u00a0\n- Latch?\n  - a",
+		"1. Latch  ?\n2. latch\u2003?\n3. Mode?",
+	} {
+		if q, bg := SplitQuestions(text); len(q) != 1 || q[0] != text || bg != "" {
+			t.Errorf("%q: questions %q, background %q", text, q, bg)
+		}
+	}
+	// In two files each says its own; where a box can't hold a file, or its
+	// boxes still read alike, they are numbered.
+	long := strings.Repeat("why? ", maxFinal/8)
+	for name, c := range map[string]struct {
+		in   string
+		want []string
+	}{
+		"two files": {"1. Latch it?\n\n# From units/a/QUESTIONS.md\n\n1. latch\u00a0 it?",
+			[]string{"From the top folder:\n\nLatch it?", "From units/a/QUESTIONS.md:\n\nlatch\u00a0 it?"}},
+		"one file and a label's own words": {"## Pump 1\n- Latch?\n## Pump 2\n- Latch?\n\n# From b/QUESTIONS.md\n\nUnder \"Pump 1\":\n\nLatch?",
+			[]string{"## Pump 1\n- Latch?\n## Pump 2\n- Latch?", "Under \"Pump 1\":\n\nLatch?"}},
+		// A file that is one box still shares its words with the others.
+		"twins on top": {"## Pump 1\n- Latch?\n## Pump 2\n- Latch?\n\n# From units/pump3/QUESTIONS.md\n\n1. Latch?",
+			[]string{"From the top folder:\n\n## Pump 1\n- Latch?\n## Pump 2\n- Latch?", "From units/pump3/QUESTIONS.md:\n\nLatch?"}},
+		"twins in a folder": {"1. Latch?\n\n# From units/pump3/QUESTIONS.md\n\n## Pump 1\n- Latch?\n## Pump 2\n- Latch?",
+			[]string{"From the top folder:\n\nLatch?", "From units/pump3/QUESTIONS.md:\n\n## Pump 1\n- Latch?\n## Pump 2\n- Latch?"}},
+	} {
+		if q, _ := SplitQuestions(c.in); !reflect.DeepEqual(q, c.want) {
+			t.Errorf("%s: %q", name, q)
+		}
+	}
+	q, _ := SplitQuestions("1. " + long + "\n2. " + long)
+	if len(q) != 2 || !strings.HasPrefix(q[0], "Question 1 of 2 in these words:\n\n") || !strings.HasPrefix(q[1], "Question 2 of 2 in these words:\n\n") {
+		t.Errorf("too long for one box: %d boxes %.60q", len(q), q)
+	}
+}
+
+// The file's name takes room in a box too: no question is cut off for it.
+func TestSplitQuestionsNameTakesRoom(t *testing.T) {
+	const head, tail = "## Pump 1\n- Latch?\n\n", "\n\n## Pump 2\n- Latch?"
+	twins := head + strings.Repeat("x", maxItem-5-len(head)-len(tail)) + tail
+	text := twins + "\n\n# From a/QUESTIONS.md\n\n" + twins + "\n\n# From c/QUESTIONS.md\n\n" + strings.Repeat("y", maxFinal-3000)
+	q, _ := SplitQuestions(text)
+	// The third file is only there to make the whole too long for one box.
+	all := strings.Join(slices.DeleteFunc(slices.Clone(q), func(x string) bool { return strings.Contains(x, "yyy") }), "\n")
+	if strings.Count(all, "Latch?") != 4 || strings.Contains(all, "Cuttle cut off") {
+		t.Errorf("%d boxes %.80q", len(q), q)
 	}
 }
 
