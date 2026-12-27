@@ -52,3 +52,28 @@ describe('inline', () => {
 		expect(text('<script>alert(1)</script> [go](javascript:alert(1)) ![i](x)')).toBe('<script>alert(1)</script> [go](javascript:alert(1)) ![i](x)');
 	});
 });
+
+describe('blocks: lines that go on', () => {
+	it('keeps a wrapped line with its list item, and a numbered line on its own', () => {
+		expect(blocks('- a\n  b\n\nc\n1. d\n2. e')).toEqual([{ t: 'li', text: 'a b' }, { t: 'p', text: 'c' }, { t: 'p', text: '1. d' }, { t: 'p', text: '2. e' }]);
+	});
+});
+
+describe('blocks: what stands under an item', () => {
+	it('does not glue a table, a quote or a plus item into the item above', () => {
+		expect(blocks('- a\n| x | y |\n|---|---|').map((b) => b.t)).toEqual(['li', 'p']);
+		expect(blocks('- a\n> said')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '> said' }]);
+		expect(blocks('- a\n+ b')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '+ b' }]);
+	});
+	it('leaves the label of a question from the top file as it is', () => {
+		expect(inline('From the top folder:').map((s) => s.text).join('')).toBe('From the top folder:');
+		expect(inline('From units/a/QUESTIONS.md:').map((s) => s.text).join('')).toBe('From units/a/QUESTIONS.md:');
+	});
+	it('takes a longer fence as code, which a shorter one inside does not end', () => {
+		expect(blocks('````\ncode\n- x\n````\nafter')).toEqual([{ t: 'code', text: 'code\n- x' }, { t: 'p', text: 'after' }]);
+		expect(blocks('````md\n```\nx\n```\n````\nafter')).toEqual([{ t: 'code', text: '```\nx\n```' }, { t: 'p', text: 'after' }]);
+	});
+	it('shows a line of backticks that opens no code block', () => {
+		expect(blocks('```x``` is the tag. Latch?\n\nmore')).toEqual([{ t: 'p', text: '```x``` is the tag. Latch?' }, { t: 'p', text: 'more' }]);
+	});
+});

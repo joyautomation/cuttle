@@ -28,7 +28,7 @@ export interface Final {
 export interface Round {
 	n: number; kind: 'first' | 'answers' | 'gate' | 'comment' | 'rebase' | 'revert' | 'restart' | string; agent: string; model: string; started_at: string; ended_at?: string;
 	cost_usd: number; turns: number; minutes: number; exit_code: number; timed_out: boolean; over_budget?: boolean;
-	questions: string[]; final?: Final; commit: string; tree: string; gate: GateResult[];
+	questions: string[]; questions_background?: string; questions_contained?: boolean; final?: Final; commit: string; tree: string; gate: GateResult[];
 	/** the runner token's name (Cuttle's); agent and model are runner says */
 	runner?: string;
 	/** why a runner lost this round: lease-lost, released, revoked, restart */

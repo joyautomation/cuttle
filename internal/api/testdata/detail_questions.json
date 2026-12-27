@@ -10,6 +10,8 @@
       "started_at": "2026-12-09T18:20:05Z", "ended_at": "2026-12-09T18:22:08Z",
       "cost_usd": 0.22, "turns": 11, "minutes": 2.1, "exit_code": 0, "timed_out": false,
       "questions": ["Which hazards: dry running, dead-heading or overpressure?", "Should a trip latch until an operator resets it?", "May the change stop a pump that is in hand mode?"],
+      "questions_background": "The request names no unit of the plant; what follows assumes lift-station.",
+      "questions_contained": true,
       "final": {"summary": "The request needs decisions before any change; questions are in QUESTIONS.md.", "assumptions": [], "overrides": [], "units_changed": []},
       "commit": "", "tree": "",
       "gate": []

@@ -1,0 +1,377 @@
+package builder
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+var (
+	blankRuns   = regexp.MustCompile(`\n{3,}`)
+	headingLine = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`)
+	itemLine    = regexp.MustCompile(`^([ \t]*)(?:[-*+]|([0-9]{1,9})[.)])[ \t]+(.*)$`)
+	// joinedFrom is the line joinQuestions (gitws) puts before a file in a folder.
+	joinedFrom = regexp.MustCompile(`^# From (.+/QUESTIONS\.md)$`)
+	// numbered is a heading that says it is a question: "Q2.", "Question 3:".
+	// A number alone ("1. Context") says no such thing.
+	numbered   = regexp.MustCompile(`^(?:\*\*)?(?:[Qq][0-9]+|[Qq]uestion +[0-9]+)(?:[^\pL\pN]|$)`)
+	bareNumber = regexp.MustCompile(`^(?:\*\*)?[0-9]+[.)](?:[^\pL\pN]|$)`)
+	// quoted is text somebody else said, or code: a "?" in it asks nothing here.
+	quoted = regexp.MustCompile("`[^`]*`|\"[^\"]*\"|“[^”]*”")
+	// breaks makes every line break of the agent's a "\n": Markdown takes a
+	// lone "\r" for one too.
+	lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+)
+
+// qline is a line of QUESTIONS.md; a line of a code block is only text.
+type qline struct {
+	s    string
+	code bool
+}
+
+func qlines(text string) []qline {
+	var out []qline
+	fence := ""
+	for _, s := range strings.Split(lineBreaks.Replace(text), "\n") {
+		// Every file of a folder may start with a byte order mark.
+		s = untab(strings.TrimRight(strings.TrimPrefix(s, "\ufeff"), " \t"))
+		t := strings.TrimSpace(s)
+		switch {
+		case fence != "":
+			out = append(out, qline{s, true})
+			if strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "" {
+				fence = ""
+			}
+		// Backticks with more backticks behind them are text, not a fence.
+		case strings.HasPrefix(t, "~~~") || strings.HasPrefix(t, "```") && !strings.Contains(strings.TrimLeft(t, "`"), "`"):
+			fence = t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
+			out = append(out, qline{s, true})
+		default:
+			out = append(out, qline{s, false})
+		}
+	}
+	return out
+}
+
+// untab writes the tabs that indent a line as spaces, to columns of 4.
+func untab(s string) string {
+	n, i := 0, 0
+	for ; i < len(s) && (s[i] == ' ' || s[i] == '\t'); i++ {
+		if s[i] == '\t' {
+			n += 4 - n%4
+		} else {
+			n++
+		}
+	}
+	return strings.Repeat(" ", n) + s[i:]
+}
+
+func hasQuestion(lines []qline) bool {
+	var b strings.Builder
+	for _, l := range lines {
+		if !l.code {
+			b.WriteString(l.s + "\n")
+		}
+	}
+	return strings.Contains(quoted.ReplaceAllString(b.String(), ""), "?")
+}
+
+func textOf(lines []qline) string {
+	s := make([]string, len(lines))
+	for i, l := range lines {
+		s[i] = l.s
+	}
+	return strings.Trim(strings.Join(s, "\n"), "\n")
+}
+
+type section struct {
+	level       int // 0: what stands before the first heading
+	title, head string
+	body        []qline
+}
+
+func (s section) lines() []qline {
+	if s.level == 0 {
+		return s.body
+	}
+	return append([]qline{{s: s.head}}, s.body...)
+}
+
+func (s section) marked() bool {
+	return s.level > 0 && (numbered.MatchString(s.title) || strings.Contains(quoted.ReplaceAllString(s.title, ""), "?") ||
+		bareNumber.MatchString(s.title) && hasQuestion(s.body))
+}
+
+func sections(lines []qline) []section {
+	out := []section{{}}
+	for _, l := range lines {
+		if m := headingLine.FindStringSubmatch(l.s); m != nil && !l.code {
+			out = append(out, section{level: len(m[1]), title: m[2], head: l.s})
+			continue
+		}
+		out[len(out)-1].body = append(out[len(out)-1].body, l)
+	}
+	return out
+}
+
+// SplitQuestions turns QUESTIONS.md into one entry per question, and the text
+// around them that asks nothing. A heading that asks starts a question and owns
+// what is under it; without such headings, numbered items (or bullets that all
+// ask) are the questions. When it isn't clear what they are, the whole text is
+// one question: a box too few loses less than text that is gone.
+func SplitQuestions(text string) (questions []string, background string) {
+	questions = []string{}
+	text = lineBreaks.Replace(text)
+	var chunks [][]qline
+	var from []string
+	// The card writes a bare "QUESTIONS.md" in other words, so the top file goes without its name.
+	chunks, from = append(chunks, nil), append(from, "the top folder")
+	all := qlines(text)
+	for _, l := range all {
+		if m := joinedFrom.FindStringSubmatch(l.s); m != nil && !l.code {
+			chunks, from = append(chunks, nil), append(from, m[1])
+			continue
+		}
+		chunks[len(chunks)-1] = append(chunks[len(chunks)-1], l)
+	}
+	var rest []string
+	var file []int // the chunk of each question
+	in := map[string]map[int]bool{}
+	for i, c := range chunks {
+		q, bg := splitFile(c)
+		for _, x := range q {
+			questions, file = append(questions, x), append(file, i)
+			if in[x] == nil {
+				in[x] = map[int]bool{}
+			}
+			in[x][i] = true
+		}
+		if bg != "" {
+			if i > 0 {
+				bg = "From " + from[i] + ":\n\n" + bg
+			}
+			rest = append(rest, bg)
+		}
+	}
+	// The same words in two files are two questions, each about its own.
+	for i, x := range questions {
+		if len(in[x]) > 1 {
+			questions[i] = "From " + from[file[i]] + ":\n\n" + x
+		}
+	}
+	background = strings.Join(rest, "\n\n")
+	// Too many to have a box each, or one too long for its box while the whole
+	// text fits one: one box, so that nothing is dropped.
+	whole := textOf(all)
+	long := slices.ContainsFunc(questions, func(q string) bool { return len(q) > maxItem })
+	if len(questions) > maxQuestions || len(questions) > 1 && long && len(whole) <= maxFinal {
+		questions, background = []string{whole}, ""
+	}
+	limit := maxItem
+	if len(questions) == 1 {
+		limit = maxFinal
+	}
+	for i := range questions {
+		questions[i] = cutAndSay(questions[i], limit)
+	}
+	return questions, cutAndSay(background, maxFinal)
+}
+
+// contain indents every line of s after its first by pad, so that in Markdown
+// all of it stays in the list item it starts.
+func contain(s, pad string) string {
+	lines := strings.Split(lineBreaks.Replace(s), "\n")
+	// The first line stands right after "- ". Spaces before it would move where
+	// the item's text starts, and hyphens alone would make a rule of the line.
+	if lines[0] = strings.TrimLeft(lines[0], " \t"); strings.HasPrefix(lines[0], "-") && strings.Trim(lines[0], "- \t") == "" {
+		lines[0] = "\\" + lines[0]
+	}
+	for i := 1; i < len(lines); i++ {
+		if lines[i] != "" {
+			lines[i] = pad + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// quoteAll quotes every line of s.
+func quoteAll(s string) string {
+	lines := strings.Split(lineBreaks.Replace(s), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight("> "+l, " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// cutAndSay caps the agent's text and, when it does, says so under it.
+func cutAndSay(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + fmt.Sprintf("\n\n(Cuttle cut off the rest here: the text is over %d bytes.)", n)
+}
+
+func splitFile(lines []qline) ([]string, string) {
+	whole := textOf(lines)
+	ss := sections(lines)
+	if strings.TrimSpace(whole) == "" {
+		return nil, ""
+	}
+	one := []string{strings.TrimSpace(whole)}
+	words := false
+	for _, s := range ss {
+		words = words || textOf(s.body) != "" || s.marked()
+	}
+	if !words {
+		return one, "" // nothing but titles: they are still what was written
+	}
+	for _, s := range ss {
+		if s.marked() {
+			if q, bg, ok := byHeading(ss); ok {
+				return q, bg
+			}
+			return one, ""
+		}
+	}
+	if q, bg, found, ok := byItem(lines); found {
+		if ok {
+			return q, bg
+		}
+		return one, ""
+	}
+	// Headings that don't say they ask, over text that does.
+	var q, bg []string
+	for _, s := range ss {
+		switch {
+		case s.level > 0 && hasQuestion(s.body):
+			q = append(q, titled(s.title, s.body))
+		case s.level == 0 && hasQuestion(s.body):
+			return one, ""
+		default:
+			if t := textOf(s.lines()); t != "" {
+				bg = append(bg, t)
+			}
+		}
+	}
+	if len(q) == 0 {
+		return one, ""
+	}
+	return q, strings.Join(bg, "\n\n")
+}
+
+// titled is a question under its heading, without "#": it is quoted into
+// Markdown of Cuttle's own, where a heading would start a section.
+func titled(title string, body []qline) string {
+	t := "**" + strings.ReplaceAll(title, "**", "") + "**"
+	if b := textOf(body); b != "" {
+		t += "\n\n" + b
+	}
+	return t
+}
+
+// byHeading takes the headings that ask as the questions. Not ok: something
+// else in the file asks too.
+func byHeading(ss []section) (questions []string, background string, ok bool) {
+	var bg []string
+	var cur *section
+	var body []qline
+	flush := func() {
+		if cur != nil {
+			questions = append(questions, titled(cur.title, body))
+			cur, body = nil, nil
+		}
+	}
+	for i := range ss {
+		s := ss[i]
+		// A heading with nothing of its own over deeper questions is a title,
+		// unless it is numbered as a question.
+		title := !numbered.MatchString(s.title) && textOf(s.body) == "" && i+1 < len(ss) && ss[i+1].level > s.level && ss[i+1].marked()
+		switch {
+		case s.marked() && !title:
+			flush()
+			cur, body = &ss[i], s.body
+		case cur != nil && s.level > cur.level:
+			body = append(body[:len(body):len(body)], s.lines()...)
+		default:
+			flush()
+			if hasQuestion(s.body) {
+				return nil, "", false
+			}
+			if t := textOf(s.lines()); t != "" {
+				bg = append(bg, t)
+			}
+		}
+	}
+	flush()
+	return questions, strings.Join(bg, "\n\n"), true
+}
+
+// byItem takes the top-level list items as the questions. found: there is a
+// list. Not ok: it doesn't look like a list of questions.
+func byItem(lines []qline) (questions []string, background string, found, ok bool) {
+	top, hasNumbers := -1, false
+	for _, l := range lines {
+		if m := itemLine.FindStringSubmatch(l.s); m != nil && !l.code {
+			if n := len(m[1]); top < 0 || n < top {
+				top, hasNumbers = n, m[2] != ""
+			} else if n == top {
+				hasNumbers = hasNumbers || m[2] != ""
+			}
+		}
+	}
+	if top < 0 {
+		return nil, "", false, false
+	}
+	type item struct {
+		numbered bool
+		lines    []qline
+	}
+	var items []item
+	var other []qline
+	in, blank := false, false
+	for _, l := range lines {
+		t := strings.TrimSpace(l.s)
+		indent := len(l.s) - len(strings.TrimLeft(l.s, " \t"))
+		m := itemLine.FindStringSubmatch(l.s)
+		if l.code {
+			m = nil
+		}
+		heading := !l.code && headingLine.MatchString(l.s)
+		switch {
+		case t == "" && !l.code:
+			blank = true
+			if !in {
+				other = append(other, l)
+			}
+			continue
+		case m != nil && len(m[1]) < top+2 && (m[2] != "" || !hasNumbers || strings.Contains(m[3], "?") || !in):
+			items = append(items, item{m[2] != "", []qline{{s: strings.TrimSpace(m[3])}}})
+			in = true
+		case in && !heading && (indent >= top+2 || !blank || m != nil):
+			it := &items[len(items)-1]
+			if m != nil || l.code { // a list or code inside keeps its indent
+				it.lines = append(it.lines, qline{l.s[min(indent, top):], l.code})
+			} else {
+				it.lines = append(it.lines, qline{t, false})
+			}
+		default:
+			in = false
+			other = append(other, l)
+		}
+		blank = false
+	}
+	all := true
+	for _, it := range items {
+		a := hasQuestion(it.lines)
+		all = all && a
+		if !a && !it.numbered {
+			return nil, "", true, false
+		}
+		questions = append(questions, textOf(it.lines))
+	}
+	if !all && hasQuestion(other) {
+		return nil, "", true, false
+	}
+	return questions, blankRuns.ReplaceAllString(textOf(other), "\n\n"), true, true
+}
