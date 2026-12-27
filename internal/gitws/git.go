@@ -92,7 +92,12 @@ type Repo struct {
 	// .gitattributes could then mark a file -diff or merge=union.
 	emptyTree string
 
-	mu    sync.Mutex // serializes ref updates
+	mu sync.Mutex // serializes ref updates, and guards the next two
+	// durable are commits that are on the disk with all that they need: setRef
+	// put them there, or a ref named them before a sync of the whole disk.
+	durable    map[string]bool
+	syncFailed bool // a sync of the whole disk
+
 	trace func(argv, env []string, dir string)
 	sync  func(path string) error // syncPath, or a test's
 }
@@ -206,12 +211,12 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 	if err := r.dropEmpty(ctx); err != nil {
 		return nil, err
 	}
-	// setRef syncs what a commit adds to one that a ref has. That one may be
-	// from a Cuttle that didn't sync, seconds ago. An error is no reason not to
-	// start: it can be an old one, of any program's file on that disk.
-	r.logf("gitws: syncing the disk of %s", dir)
-	if err := Sync(dir); err != nil {
-		r.logf("%v; what an older Cuttle wrote there in the last minute may not survive a power cut", err)
+	// What the refs name may be from a Cuttle that didn't sync, seconds ago. An
+	// error is no reason not to start: it can be an old one, of any program's
+	// file on that disk. Then the first change syncs all that it needs.
+	if err := r.syncAll(ctx); err != nil {
+		r.logf("%v; what an older Cuttle wrote there in the last minute may not survive a power cut until a change goes through. "+
+			"The first one syncs every object, which can take long", err)
 	}
 	return r, nil
 }

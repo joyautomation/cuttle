@@ -17,9 +17,12 @@ import (
 
 // Each way to move a ref: what the new commit needs is on the disk before,
 // with its directories, and nothing is written after that; the ref's own
-// directories follow before the call returns.
+// directories follow before the call returns. Only what the commit have has is
+// left out, and only because an earlier step here was seen to sync it.
 func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 	r, main := newRepo(t, map[string]string{"units/a/x.st": "1\n2\n3\n4\n5\n", "units/b/y.st": "b\n"})
+	t.Cleanup(func() { syncfs = unix.Syncfs })
+	syncfs = func(int) error { t.Error("a sync of the whole disk"); return nil }
 	var events []string // git's arguments, or "sync <path below the repo>"
 	real := r.sync
 	r.sync = func(p string) error {
@@ -39,7 +42,16 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 		}
 		events = append(events, "git "+strings.Join(argv[i+1:], " "))
 	}
-	check := func(what, ref, base, commit string, err error) {
+	objects := func(commit, base string) []string {
+		t.Helper()
+		ids, err := r.run(ctx, nil, nil, "rev-list", "--objects", "--no-object-names", commit, "^"+base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Fields(string(ids))
+	}
+	seen := map[string]bool{} // what the steps so far synced
+	check := func(what, ref, base, have, commit string, err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -52,13 +64,13 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 			t.Fatalf("%s: %s didn't move: %q", what, ref, all)
 		}
 		before, after := all[:moved], all[moved+1:]
-		ids, err := r.run(ctx, nil, nil, "rev-list", "--objects", "--no-object-names", commit, "^"+base)
-		if err != nil {
-			t.Fatal(err)
-		}
-		oids := strings.Fields(string(ids))
+		oids := objects(commit, base)
 		if len(oids) < 3 {
 			t.Fatalf("%s: only %q is new", what, oids)
+		}
+		var had []string
+		if have != "" {
+			had = objects(have, base)
 		}
 		wrote := -1
 		for i, e := range before {
@@ -71,6 +83,16 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 		synced := before[wrote+1:]
 		need := []string{"objects"}
 		for _, o := range oids {
+			if slices.Contains(had, o) {
+				if !seen[o] {
+					t.Errorf("%s: no step before this one synced %s", what, o)
+				}
+				if slices.Contains(synced, "sync objects/"+o[:2]+"/"+o[2:]) {
+					t.Errorf("%s: %s is synced again", what, o)
+				}
+				continue
+			}
+			seen[o] = true
 			need = append(need, "objects/"+o[:2]+"/"+o[2:])
 			file, dir := slices.Index(synced, "sync objects/"+o[:2]+"/"+o[2:]), slices.Index(synced, "sync objects/"+o[:2])
 			if file < 0 || dir < file {
@@ -80,6 +102,11 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 		for _, n := range need {
 			if !slices.Contains(synced, "sync "+n) {
 				t.Errorf("%s: %s isn't synced before %s moves: %q", what, n, ref, synced)
+			}
+		}
+		for _, e := range synced {
+			if o, ok := strings.CutPrefix(e, "sync "); ok && strings.Count(o, "/") == 2 && !slices.Contains(need, o) {
+				t.Errorf("%s: %s is synced for nothing", what, o)
 			}
 		}
 		for d := filepath.Dir("refs/heads/" + ref); d != "."; d = filepath.Dir(d) {
@@ -99,34 +126,34 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 	write(t, dir, "units/new/deep/z.st", "z\n")
 	events = nil
 	ing, err := r.Ingest(ctx, id1, main, dir, nil)
-	check("ingest", "req/"+id1, main, ing.Commit, err)
+	check("ingest", "req/"+id1, main, "", ing.Commit, err)
 
 	write(t, dir, "units/a/x.st", "1\n2\n3\n4\nfive\n")
 	other, err := r.Ingest(ctx, id2, main, dir, nil)
-	check("a second ingest", "req/"+id2, main, other.Commit, err)
+	check("a second ingest", "req/"+id2, main, "", other.Commit, err)
 
 	merged, err := r.Merge(ctx, spec(id1, main, ing.Commit, ing.Tree))
-	check("merge", "main", main, merged, err)
+	check("merge", "main", main, ing.Commit, merged, err)
 
 	rp, err := r.Rebase(ctx, id2, other.Commit, merged)
 	if rp.Conflict != "" {
 		t.Fatal(rp.Conflict)
 	}
-	check("rebase", "req/"+id2, merged, rp.Commit, err)
+	check("rebase", "req/"+id2, merged, "", rp.Commit, err)
 
 	staged, err := r.Stage(ctx, spec(id2, merged, rp.Commit, rp.Tree))
-	check("stage", "cuttle-stage/"+id2, merged, staged, err)
+	check("stage", "cuttle-stage/"+id2, merged, rp.Commit, staged, err)
 	landed, err := r.Land(ctx, spec(id2, merged, rp.Commit, rp.Tree), staged)
-	check("land", "main", merged, landed, err)
+	check("land", "main", merged, staged, landed, err)
 
 	rv, err := r.Revert(ctx, id3, landed, landed)
 	if rv.Conflict != "" {
 		t.Fatal(rv.Conflict)
 	}
-	check("revert", "req/"+id3, landed, rv.Commit, err)
+	check("revert", "req/"+id3, landed, "", rv.Commit, err)
 
 	rec, err := r.Record(ctx, spec(id3, landed, "", ""))
-	check("record", "main", landed, rec, err)
+	check("record", "main", landed, "", rec, err)
 }
 
 // Git itself does what the setting says, whatever the repo's config has: it
@@ -171,7 +198,7 @@ func TestGitSyncsWhatItWrites(t *testing.T) {
 		return err
 	})
 	synced("a commit", 1, func() (err error) { c, err = r.commitTree(ctx, tree, main, "x\n"); return err })
-	synced("a ref", 1, func() error { return r.setRef(ctx, "main", c, main, main) })
+	synced("a ref", 1, func() error { return r.setRef(ctx, "main", c, main, "", main) })
 }
 
 // What a power cut left empty is never put on a ref. Git takes such a file for
@@ -232,7 +259,7 @@ func TestASyncThatFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.setRef(ctx, "main", ing.Commit, main, ing.Commit); !errors.Is(err, ErrMoved) {
+	if err := r.setRef(ctx, "main", ing.Commit, main, "", ing.Commit); !errors.Is(err, ErrMoved) {
 		t.Errorf("a compare and swap that fails: %v", err)
 	}
 }
@@ -253,8 +280,13 @@ func TestPackedObjectsNeedNoFile(t *testing.T) {
 	if _, err := r.run(ctx, nil, nil, "repack", "-a", "-d", "-q"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.setRef(ctx, "again", main, "", ""); err != nil {
-		t.Error(err)
+	pack := false
+	r.sync = func(p string) error {
+		pack = pack || p == filepath.Join(r.dir, "objects", "pack")
+		return syncPath(p)
+	}
+	if err := r.setRef(ctx, "again", main, "", "", ""); err != nil || !pack {
+		t.Errorf("%v, the packs' directory synced: %v", err, pack)
 	}
 }
 
@@ -458,5 +490,219 @@ func TestOpenLeavesADamagedMain(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// handCommit is a commit with one more file that no setRef has seen.
+func handCommit(t *testing.T, r *Repo, parent, file string) (commit, tree, blob string) {
+	t.Helper()
+	blob = r.blobID([]byte(file + "\n"))
+	err := r.writeBlob(ctx, []byte(file+"\n"), blob)
+	if err == nil {
+		tree, err = r.writeTree(ctx, parent, map[string]entry{file: {mode: modeFile, oid: blob}})
+	}
+	if err == nil {
+		commit, err = r.commitTree(ctx, tree, parent, file+"\n")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return commit, tree, blob
+}
+
+func handRef(t *testing.T, r *Repo, name, commit string) {
+	t.Helper()
+	if _, err := r.run(ctx, nil, nil, "update-ref", "refs/heads/"+name, commit); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mergeSpec(onto, commit, tree string) builder.MergeSpec {
+	return builder.MergeSpec{ID: id1, Onto: onto, Commit: commit, Tree: tree, Record: []byte("r\n"),
+		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}
+}
+
+// What a request's commit has is left out of a merge only when it is known to
+// be on the disk: a ref that names it is not enough.
+func TestOnlyADurableCommitIsLeftOut(t *testing.T) {
+	t.Cleanup(func() { syncfs = unix.Syncfs })
+	open := func(r *Repo) *Repo {
+		o, err := Open(ctx, r.dir, t.TempDir(), t.Logf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	for _, c := range []struct {
+		what      string
+		reopen    func(r *Repo, move func()) *Repo // move puts the request's ref there
+		req, base bool                             // whether the merge syncs the request's blob, and main's
+	}{
+		{"named before a start that synced", func(r *Repo, move func()) *Repo { move(); return open(r) }, false, false},
+		{"named before a start whose sync failed", func(r *Repo, move func()) *Repo {
+			move()
+			syncfs = func(int) error { return errors.New("bad disk") }
+			return open(r)
+		}, true, true},
+		{"named while the start synced", func(r *Repo, move func()) *Repo {
+			syncfs = func(int) error { move(); return nil }
+			return open(r)
+		}, true, false},
+		{"moved by hand since", func(r *Repo, move func()) *Repo { r = open(r); move(); return r }, true, false},
+		{"no ref at all", func(r *Repo, move func()) *Repo { return open(r) }, true, false},
+	} {
+		syncfs = unix.Syncfs
+		r, main := newRepo(t, map[string]string{"a": "a\n"})
+		commit, tree, blob := handCommit(t, r, main, "b")
+		r = c.reopen(r, func() { handRef(t, r, "req/"+id1, commit) })
+		syncfs = func(int) error { t.Errorf("%s: a sync of the whole disk", c.what); return nil }
+		var synced []string
+		r.sync = func(p string) error { synced = append(synced, p); return syncPath(p) }
+		merged, err := r.Merge(ctx, mergeSpec(main, commit, tree))
+		if err != nil {
+			t.Errorf("%s: %v", c.what, err)
+			continue
+		}
+		old := r.file(r.blobID([]byte("a\n")))
+		if got := slices.Contains(synced, r.file(blob)); got != c.req {
+			t.Errorf("%s: the request's blob is synced: %v, want %v", c.what, got, c.req)
+		}
+		if got := slices.Contains(synced, old); got != c.base {
+			t.Errorf("%s: main's blob is synced: %v, want %v", c.what, got, c.base)
+		}
+		if !slices.Contains(synced, r.file(merged)) {
+			t.Errorf("%s: the new commit isn't synced", c.what)
+		}
+		// From then on all of main is known to be there, and what it was before.
+		other, _, _ := handCommit(t, r, main, "c")
+		synced = nil
+		if err := r.setRef(ctx, "req/"+id2, other, main, "", ""); err != nil || slices.Contains(synced, old) || !slices.Contains(synced, r.file(other)) {
+			t.Errorf("%s: another request on the main before: %v, synced %q", c.what, err, synced)
+		}
+		synced = nil
+		if _, err := r.Record(ctx, mergeSpec(merged, "", "")); err != nil || slices.Contains(synced, old) || slices.Contains(synced, r.file(blob)) || len(synced) == 0 {
+			t.Errorf("%s: the change after it: %v, synced %q", c.what, err, synced)
+		}
+	}
+}
+
+// A main that somebody else moved while Cuttle runs: the whole disk is synced
+// before a change goes on it, or each object when that fails, or failed before.
+func TestAMainMovedByHandIsSyncedFirst(t *testing.T) {
+	t.Cleanup(func() { syncfs = unix.Syncfs })
+	bad := errors.New("bad disk")
+	for _, c := range []struct {
+		what        string
+		start, then error
+		calls       int
+		each        bool // each object is synced
+	}{
+		{"a good disk", nil, nil, 1, false},
+		{"a sync that fails", nil, bad, 1, true},
+		{"a start whose sync failed", bad, nil, 0, true},
+	} {
+		syncfs = unix.Syncfs
+		r, main := newRepo(t, map[string]string{"a": "a\n"})
+		syncfs = func(int) error { return c.start }
+		r, err := Open(ctx, r.dir, t.TempDir(), t.Logf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hand, _, blob := handCommit(t, r, main, "b")
+		handRef(t, r, "main", hand)
+		calls := 0
+		var synced []string
+		r.sync = func(p string) error { synced = append(synced, p); return syncPath(p) }
+		syncfs = func(int) error {
+			if calls++; len(synced) > 0 {
+				t.Errorf("%s: the whole disk is synced after %q", c.what, synced)
+			}
+			return c.then
+		}
+		for i := range 2 {
+			synced = nil
+			rec, err := r.Record(ctx, builder.MergeSpec{ID: id1, Onto: hand, Record: []byte(fmt.Sprint(i))})
+			if err != nil {
+				t.Fatalf("%s: %v", c.what, err)
+			}
+			for _, o := range []string{hand, blob, main} {
+				if got, want := slices.Contains(synced, r.file(o)), c.each && i == 0; got != want {
+					t.Errorf("%s: change %d: %s is synced: %v, want %v", c.what, i, o, got, want)
+				}
+			}
+			hand = rec
+		}
+		if calls != c.calls {
+			t.Errorf("%s: %d syncs of the whole disk, want %d", c.what, calls, c.calls)
+		}
+	}
+}
+
+// What is left out must still be there and whole: a power cut before the
+// start may have taken it.
+func TestWhatIsLeftOutIsLookedAt(t *testing.T) {
+	for _, c := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+		gone, land := c[0], c[1]
+		r, main := newRepo(t, map[string]string{"a": "a\n"})
+		commit, tree, blob := handCommit(t, r, main, "d/b")
+		handRef(t, r, "req/"+id1, commit)
+		now := func() time.Time { return time.Unix(1700000000, 0) }
+		r.Now = now
+		staged, err := r.Stage(ctx, mergeSpec(main, commit, tree))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err = Open(ctx, r.dir, t.TempDir(), t.Logf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Now = now
+		if !r.durable[commit] || !r.durable[staged] {
+			t.Fatal("the request's commit and the staged one aren't left out")
+		}
+		if gone {
+			err = os.Remove(r.file(blob))
+		} else {
+			empty(t, r, blob)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if land {
+			_, err = r.Land(ctx, mergeSpec(main, commit, tree), staged)
+		} else {
+			_, err = r.Merge(ctx, mergeSpec(main, commit, tree))
+		}
+		if h, _ := r.Head(ctx); err == nil || h != main || !gone && !strings.Contains(err.Error(), r.file(blob)+" is empty") {
+			t.Errorf("gone %v, land %v: %v, main moved: %v", gone, land, err, h != main)
+		}
+	}
+}
+
+// A stop is seen between any two syncs, and no ref moves after it.
+func TestAStopEndsTheSyncs(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"a": "a\n"})
+	total := 0
+	for at := 1; ; at++ {
+		stopped, stop := context.WithCancel(ctx)
+		n := 0
+		r.sync = func(p string) error {
+			if n++; n == at {
+				stop()
+			}
+			return syncPath(p)
+		}
+		_, err := r.Record(stopped, builder.MergeSpec{ID: id1, Onto: main, Record: []byte("r\n")})
+		stop()
+		if h, _ := r.Head(ctx); h != main {
+			total = at - 1 // the stop came after the ref moved
+			break
+		}
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrMoved) || !strings.Contains(err.Error(), "no ref was moved") || n != at {
+			t.Fatalf("stopped at sync %d: %d syncs, %v", at, n, err)
+		}
+	}
+	if total < 5 { // a commit, three trees, a blob, and their directories
+		t.Errorf("only %d syncs before the ref moved", total)
 	}
 }

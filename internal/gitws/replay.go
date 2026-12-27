@@ -296,7 +296,7 @@ func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	if err := r.setRef(ctx, "req/"+id, c, onto, ""); err != nil {
+	if err := r.setRef(ctx, "req/"+id, c, onto, "", ""); err != nil {
 		return builder.Replayed{}, err
 	}
 	rp.Commit = c
@@ -487,7 +487,7 @@ func (r *Repo) Stage(ctx context.Context, m builder.MergeSpec) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := r.setRef(ctx, "cuttle-stage/"+m.ID, c, m.Onto, ""); err != nil {
+	if err := r.setRef(ctx, "cuttle-stage/"+m.ID, c, m.Onto, m.Commit, ""); err != nil {
 		return "", err
 	}
 	return c, nil
@@ -586,7 +586,7 @@ func (r *Repo) Land(ctx context.Context, m builder.MergeSpec, staged string) (st
 	if cur != m.Onto {
 		return "", ErrMoved
 	}
-	if err := r.setRef(ctx, "main", staged, m.Onto, m.Onto); err != nil {
+	if err := r.setRef(ctx, "main", staged, m.Onto, staged, m.Onto); err != nil {
 		return "", err
 	}
 	return staged, nil
@@ -639,7 +639,7 @@ func (r *Repo) onMain(ctx context.Context, m builder.MergeSpec, tree string) (st
 	if err != nil {
 		return "", err
 	}
-	if err := r.setRef(ctx, "main", c, m.Onto, m.Onto); err != nil {
+	if err := r.setRef(ctx, "main", c, m.Onto, m.Commit, m.Onto); err != nil {
 		return "", err
 	}
 	return c, nil

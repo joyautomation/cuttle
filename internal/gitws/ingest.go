@@ -171,12 +171,13 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 }
 
 // setRef points refs/heads/<name> at commit. With old set, only if it
-// is at old now (compare and swap). base is a commit that a ref has already,
-// or "": what commit adds to it is on the disk before the ref moves, and the
-// ref before setRef returns. So no record of ours names a commit that a power
-// cut can take away. A ref that isn't at old is ErrMoved.
-func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error {
-	if err := r.syncObjects(ctx, commit, base); err != nil {
+// is at old now (compare and swap). All that commit needs is on the disk
+// before the ref moves, and the ref before setRef returns. So no record of
+// ours names a commit that a power cut can take away. base is a commit that
+// commit comes after, and have one that shares objects with it, or "": they
+// save syncs, if they are durable. A ref that isn't at old is ErrMoved.
+func (r *Repo) setRef(ctx context.Context, name, commit, base, have, old string) error {
+	if err := r.syncObjects(ctx, commit, base, have); err != nil {
 		return err
 	}
 	args := []string{"update-ref", "--no-deref", "refs/heads/" + name, commit}
@@ -187,6 +188,10 @@ func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error
 		return errors.Join(ErrMoved, err)
 	} else if err != nil {
 		return err
+	}
+	r.setDurable(commit)
+	if base != "" {
+		r.setDurable(base)
 	}
 	r.syncRef(name)
 	return nil
@@ -368,7 +373,7 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if err != nil {
 		return builder.Ingested{}, err
 	}
-	if err := r.setRef(ctx, "req/"+id, c, parent, ""); err != nil {
+	if err := r.setRef(ctx, "req/"+id, c, parent, "", ""); err != nil {
 		return builder.Ingested{}, err
 	}
 	ing.Commit, ing.Tree = c, tree
