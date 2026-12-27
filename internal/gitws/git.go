@@ -96,14 +96,15 @@ type Repo struct {
 	// durable are commits that are on the disk with all that they need: setRef
 	// put them there, or a ref named them before all of the repo was synced.
 	durable map[string]bool
-	// synced are the objects that setRef put there, file by file. A sync of the
+	// synced are the objects that setRef put there, file by file, each with its
+	// file's time then: a file with another time isn't the one synced. A sync of the
 	// whole disk is a weaker sign: a write that was lost may have been reported
 	// to an earlier start.
-	synced     map[string]bool
+	synced     map[string]time.Time
 	syncFailed bool // a sync of the whole disk
 
 	trace func(argv, env []string, dir string)
-	sync  func(path string) error // syncPath, or a test's
+	sync  func(path string) (time.Time, error) // syncPath, or a test's
 }
 
 // Init creates an empty bare repo at dir with main as its default branch.
@@ -166,7 +167,7 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 	r := &Repo{git: git, dir: dir, scratch: scratch,
 		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxFiles: DefaultMaxFiles,
 		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, Logf: logf, sync: syncPath,
-		durable: map[string]bool{}, synced: map[string]bool{}}
+		durable: map[string]bool{}, synced: map[string]time.Time{}}
 	if err := r.prepScratch(); err != nil {
 		return nil, err
 	}

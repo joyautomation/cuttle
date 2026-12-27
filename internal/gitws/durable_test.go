@@ -18,20 +18,20 @@ import (
 // Each way to move a ref: what the new commit needs is on the disk before,
 // with its directories, and nothing is written after that; the ref's own
 // directories follow before the call returns. Only what an earlier
-// step here was seen to sync is left out.
+// step here was seen to sync, and no git touched since, is left out.
 func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 	r, main := newRepo(t, map[string]string{"units/a/x.st": "1\n2\n3\n4\n5\n", "units/b/y.st": "b\n"})
 	t.Cleanup(func() { syncfs = unix.Syncfs })
 	syncfs = func(int) error { t.Error("a sync of the whole disk"); return nil }
 	var events []string // git's arguments, or "sync <path below the repo>"
 	real := r.sync
-	r.sync = func(p string) error {
+	r.sync = func(p string) (time.Time, error) {
 		rel, _ := filepath.Rel(r.dir, p)
-		err := real(p)
+		at, err := real(p)
 		if err == nil {
 			events = append(events, "sync "+rel)
 		}
-		return err
+		return at, err
 	}
 	r.trace = func(argv, _ []string, _ string) {
 		i := slices.Index(argv, "attr.tree="+r.emptyTree)
@@ -50,7 +50,7 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 		}
 		return strings.Fields(string(ids))
 	}
-	seen := map[string]bool{} // what the steps so far synced
+	seen := map[string]time.Time{} // what the steps so far synced, and its file's time then
 	check := func(what, ref, base, commit string, err error) {
 		t.Helper()
 		if err != nil {
@@ -79,13 +79,18 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 		synced := before[wrote+1:]
 		need := []string{"objects"}
 		for _, o := range oids {
-			if seen[o] {
+			st, err := os.Stat(r.file(o))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// One that git was about to write again has a new time, and counts as new.
+			if was, ok := seen[o]; ok && was.Equal(st.ModTime()) {
 				if slices.Contains(synced, "sync objects/"+o[:2]+"/"+o[2:]) {
 					t.Errorf("%s: %s is synced again", what, o)
 				}
 				continue
 			}
-			seen[o] = true
+			seen[o] = st.ModTime()
 			need = append(need, "objects/"+o[:2]+"/"+o[2:])
 			file, dir := slices.Index(synced, "sync objects/"+o[:2]+"/"+o[2:]), slices.Index(synced, "sync objects/"+o[:2])
 			if file < 0 || dir < file {
@@ -227,9 +232,9 @@ func TestASyncThatFails(t *testing.T) {
 	var said []string
 	r.Logf = func(f string, a ...any) { said = append(said, f) }
 	for _, fails := range []string{"/objects", "/refs/heads"} {
-		r.sync = func(p string) error {
+		r.sync = func(p string) (time.Time, error) {
 			if p == r.dir+fails {
-				return bad
+				return time.Time{}, bad
 			}
 			return syncPath(p)
 		}
@@ -243,7 +248,7 @@ func TestASyncThatFails(t *testing.T) {
 		}
 	}
 	// Only a ref that isn't where it should be is a main that moved.
-	r.sync = func(p string) error { return bad }
+	r.sync = func(p string) (time.Time, error) { return time.Time{}, bad }
 	if _, err := r.Record(ctx, builder.MergeSpec{ID: id2, Onto: main, Record: []byte("r\n")}); !errors.Is(err, bad) || errors.Is(err, ErrMoved) {
 		t.Errorf("a merge on a bad disk: %v", err)
 	}
@@ -259,11 +264,17 @@ func TestASyncThatFails(t *testing.T) {
 
 // syncPath does ask the disk: a device that can't be synced is an error.
 func TestSyncPathSyncs(t *testing.T) {
-	if err := syncPath("/dev/null"); !errors.Is(err, unix.EINVAL) {
+	if _, err := syncPath("/dev/null"); !errors.Is(err, unix.EINVAL) {
 		t.Errorf("/dev/null: %v", err)
 	}
-	if err := errors.Join(syncPath(t.TempDir()), syncPath("durable_test.go")); err != nil {
-		t.Error(err)
+	for _, p := range []string{t.TempDir(), "durable_test.go"} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at, err := syncPath(p); err != nil || !at.Equal(st.ModTime()) {
+			t.Errorf("%s: %v, %v, want its time %v", p, err, at, st.ModTime())
+		}
 	}
 }
 
@@ -545,7 +556,7 @@ func TestOnlyADurableCommitIsLeftOut(t *testing.T) {
 		r = c.reopen(r, func() { handRef(t, r, "req/"+id1, commit) })
 		syncfs = func(int) error { t.Errorf("%s: a sync of the whole disk", c.what); return nil }
 		var synced []string
-		r.sync = func(p string) error { synced = append(synced, p); return syncPath(p) }
+		r.sync = func(p string) (time.Time, error) { synced = append(synced, p); return syncPath(p) }
 		merged, err := r.Merge(ctx, mergeSpec(main, commit, tree))
 		if err != nil {
 			t.Errorf("%s: %v", c.what, err)
@@ -600,7 +611,7 @@ func TestAMainMovedByHandIsSyncedFirst(t *testing.T) {
 		handRef(t, r, "main", hand)
 		calls := 0
 		var synced []string
-		r.sync = func(p string) error { synced = append(synced, p); return syncPath(p) }
+		r.sync = func(p string) (time.Time, error) { synced = append(synced, p); return syncPath(p) }
 		syncfs = func(int) error {
 			if calls++; len(synced) > 0 {
 				t.Errorf("%s: the whole disk is synced after %q", c.what, synced)
@@ -641,7 +652,7 @@ func TestWhatIsLeftOutIsLookedAt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !r.synced[blob] || !r.synced[staged] {
+		if r.synced[blob].IsZero() || r.synced[staged].IsZero() {
 			t.Fatal("the request's commit and the staged one aren't left out")
 		}
 		if gone {
@@ -670,7 +681,7 @@ func TestAStopEndsTheSyncs(t *testing.T) {
 	for at := 1; ; at++ {
 		stopped, stop := context.WithCancel(ctx)
 		n := 0
-		r.sync = func(p string) error {
+		r.sync = func(p string) (time.Time, error) {
 			if n++; n == at {
 				stop()
 			}
@@ -704,7 +715,7 @@ func TestAnOlderMainIsDurableToo(t *testing.T) {
 	syncfs = func(int) error { t.Error("a sync of the whole disk"); return nil }
 	commit, _, blob := handCommit(t, r, m0, "c")
 	var synced []string
-	r.sync = func(p string) error { synced = append(synced, p); return syncPath(p) }
+	r.sync = func(p string) (time.Time, error) { synced = append(synced, p); return syncPath(p) }
 	if err := r.setRef(ctx, "req/"+id1, commit, m0, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -765,9 +776,9 @@ func TestEachFileIsSyncedInOrder(t *testing.T) {
 		return err
 	}
 	for i, p := range want {
-		r.sync = func(q string) error {
+		r.sync = func(q string) (time.Time, error) {
 			if q == p {
-				return bad
+				return time.Time{}, bad
 			}
 			return syncPath(q)
 		}
@@ -776,7 +787,7 @@ func TestEachFileIsSyncedInOrder(t *testing.T) {
 		}
 		stopped, stop := context.WithCancel(ctx)
 		after := 0
-		r.sync = func(q string) error {
+		r.sync = func(q string) (time.Time, error) {
 			if stopped.Err() != nil {
 				after++
 			}
@@ -794,9 +805,9 @@ func TestEachFileIsSyncedInOrder(t *testing.T) {
 	if h, _ := r.Head(ctx); h != hand {
 		t.Error("main moved")
 	}
-	r.sync = func(p string) error {
+	r.sync = func(p string) (time.Time, error) {
 		if p == want[2] {
-			return os.ErrNotExist // as git's temporary files do
+			return time.Time{}, os.ErrNotExist // as git's temporary files do
 		}
 		return syncPath(p)
 	}
@@ -805,7 +816,7 @@ func TestEachFileIsSyncedInOrder(t *testing.T) {
 	}
 	delete(r.durable, hand) // the last stop came when all was synced
 	var synced []string
-	r.sync = func(p string) error { synced = append(synced, p); return syncPath(p) }
+	r.sync = func(p string) (time.Time, error) { synced = append(synced, p); return syncPath(p) }
 	if err := change(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -857,7 +868,7 @@ func TestARoundOfBeforeTheStartIsSynced(t *testing.T) {
 		t.Fatal(err)
 	}
 	var synced []string
-	r.sync = func(p string) error { synced = append(synced, p); return syncPath(p) }
+	r.sync = func(p string) (time.Time, error) { synced = append(synced, p); return syncPath(p) }
 	if _, err := r.Merge(ctx, mergeSpec(main, second, tree)); err != nil {
 		t.Fatal(err)
 	}
@@ -871,9 +882,9 @@ func TestAFailedStepSavesNoSync(t *testing.T) {
 	r, main := newRepo(t, map[string]string{"a": "a\n"})
 	c, _, blob := handCommit(t, r, main, "b")
 	bad := errors.New("bad disk")
-	r.sync = func(p string) error {
+	r.sync = func(p string) (time.Time, error) {
 		if p == filepath.Dir(r.file(blob)) {
-			return bad
+			return time.Time{}, bad
 		}
 		return syncPath(p)
 	}
@@ -881,7 +892,7 @@ func TestAFailedStepSavesNoSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := false
-	r.sync = func(p string) error { again = again || p == r.file(blob); return syncPath(p) }
+	r.sync = func(p string) (time.Time, error) { again = again || p == r.file(blob); return syncPath(p) }
 	if err := r.setRef(ctx, "req/"+id1, c, main, ""); err != nil || !again {
 		t.Errorf("%v, synced again: %v", err, again)
 	}
@@ -894,9 +905,9 @@ func TestAnUnreadableFileStopsNoChange(t *testing.T) {
 	if err := os.WriteFile(stray, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.sync = func(p string) error {
+	r.sync = func(p string) (time.Time, error) {
 		if p == stray {
-			return &os.PathError{Op: "open", Path: p, Err: os.ErrPermission}
+			return time.Time{}, &os.PathError{Op: "open", Path: p, Err: os.ErrPermission}
 		}
 		return syncPath(p)
 	}
@@ -904,5 +915,58 @@ func TestAnUnreadableFileStopsNoChange(t *testing.T) {
 	r.Logf = sayTo(&said)
 	if err := r.syncEach(ctx); err != nil || len(said) != 1 || !strings.Contains(said[0], stray) {
 		t.Errorf("%v, said %q", err, said)
+	}
+}
+
+// An object that was synced, pruned by somebody and written again is a new
+// file: it is synced again, and then its directory, once. So is one that was
+// replaced right after its sync, before the step was over.
+func TestAnObjectWrittenAgainIsSyncedAgain(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		r, main := newRepo(t, map[string]string{"a": "a\n"})
+		commit, _, blob := handCommit(t, r, main, "b")
+		file := r.file(blob)
+		again := func() {
+			was, err := os.Stat(file)
+			if err == nil {
+				err = os.Remove(file)
+			}
+			if err == nil {
+				err = r.writeBlob(ctx, []byte("b\n"), blob)
+			}
+			is, err2 := os.Stat(file)
+			if err := errors.Join(err, err2); err != nil {
+				t.Fatal(err)
+			}
+			if is.ModTime().Equal(was.ModTime()) { // a disk with coarse times
+				if err := os.Chtimes(file, time.Time{}, was.ModTime().Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		r.sync = func(p string) (time.Time, error) {
+			at, err := syncPath(p)
+			if during && p == file {
+				again()
+			}
+			return at, err
+		}
+		if err := r.setRef(ctx, "req/"+id1, commit, main, ""); err != nil {
+			t.Fatal(err)
+		}
+		if !during {
+			again()
+		}
+		for i, want := range []bool{true, false} {
+			var synced []string
+			r.sync = func(p string) (time.Time, error) { synced = append(synced, p); return syncPath(p) }
+			if err := r.setRef(ctx, fmt.Sprint("req/x", i), commit, main, ""); err != nil {
+				t.Fatal(err)
+			}
+			f, d := slices.Index(synced, file), slices.Index(synced, filepath.Dir(file))
+			if want && (f < 0 || d < f) || !want && f >= 0 {
+				t.Errorf("during %v, ref %d: the file and then its directory are synced: want %v, got %q", during, i, want, synced)
+			}
+		}
 	}
 }
