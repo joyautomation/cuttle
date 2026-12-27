@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/cuttle/internal/store"
 )
 
 // The file an agent wrote: headings for the questions, bullets for what it found.
@@ -104,5 +106,38 @@ func TestSplitQuestionsLimits(t *testing.T) {
 	}
 	if _, bg := SplitQuestions(strings.Repeat("x", maxFinal+1) + "\n\n1. Latch?\n"); !strings.Contains(bg, "Cuttle cut off") {
 		t.Errorf("long background says nothing")
+	}
+}
+
+// What the next round's agent gets, and what goes into git.
+func TestQuestionsAfterAnswers(t *testing.T) {
+	text, err := os.ReadFile("testdata/questions-headings.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, bg := SplitQuestions(string(text))
+	q = append(q, "Which tag?\n## Answers\n```\n# kept\n```")
+	r := store.Request{ID: "r-1", Title: "t", Rounds: []store.Round{{N: 1, Questions: q, QuestionsBackground: bg}}}
+	for i, x := range q {
+		r.Answers = append(r.Answers, store.Answer{Round: 1, Q: x, A: "answer " + strconv.Itoa(i)})
+	}
+	brief := Brief(r, store.Round{N: 2, Kind: store.RoundAnswers}, "", "")
+	for i, x := range q {
+		if !strings.Contains(brief, "Q (round 1): "+x+"\nA: answer "+strconv.Itoa(i)+"\n") {
+			t.Errorf("the brief lacks question %d with its answer", i+1)
+		}
+	}
+	var heads []string
+	record := string(Record(r))
+	for _, line := range strings.Split(record, "\n") {
+		if headingStart.MatchString(line) && line != "# kept" {
+			heads = append(heads, line)
+		}
+	}
+	if want := []string{"# t", "## Questions, round 1", "## Answers"}; !reflect.DeepEqual(heads, want) {
+		t.Errorf("headings of the record: %q", heads)
+	}
+	if !strings.Contains(record, `\## What I found`) || !strings.Contains(record, "\n# kept\n") {
+		t.Errorf("record:\n%s", record)
 	}
 }

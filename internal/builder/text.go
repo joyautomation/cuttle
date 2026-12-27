@@ -525,10 +525,10 @@ func Record(r store.Request) []byte {
 		}
 		fmt.Fprintf(&b, "\n## Questions, round %d\n\n", x.N)
 		if x.QuestionsBackground != "" {
-			fmt.Fprintf(&b, "%s\n\n", x.QuestionsBackground)
+			fmt.Fprintf(&b, "%s\n\n", noHeadings(x.QuestionsBackground))
 		}
 		for _, q := range x.Questions {
-			fmt.Fprintf(&b, "- %s\n", q)
+			fmt.Fprintf(&b, "- %s\n", noHeadings(q))
 		}
 	}
 	if len(r.Answers) > 0 {
@@ -541,7 +541,7 @@ func Record(r store.Request) []byte {
 			if a.Via != "" {
 				by = " (" + byVia(a.By, a.Via) + ")"
 			}
-			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", a.Q, by, quoteVia(a.A, a.Via, "  > "))
+			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", noHeadings(a.Q), by, quoteVia(a.A, a.Via, "  > "))
 		}
 	}
 	if len(r.Comments) > 0 {

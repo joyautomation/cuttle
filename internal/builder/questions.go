@@ -7,9 +7,10 @@ import (
 )
 
 var (
-	blankRuns   = regexp.MustCompile(`\n{3,}`)
-	headingLine = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
-	itemLine    = regexp.MustCompile(`^([ \t]*)(?:[-*+]|([0-9]{1,9})[.)])[ \t]+(.*)$`)
+	headingStart = regexp.MustCompile(`^ {0,3}#{1,6}([ \t\r]|$)`)
+	blankRuns    = regexp.MustCompile(`\n{3,}`)
+	headingLine  = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
+	itemLine     = regexp.MustCompile(`^([ \t]*)(?:[-*+]|([0-9]{1,9})[.)])[ \t]+(.*)$`)
 	// joinedFrom is the line joinQuestions (gitws) puts before a file in a folder.
 	joinedFrom = regexp.MustCompile(`^# From (.+/QUESTIONS\.md)$`)
 	// numbered is a heading that says it is a question: "Q2.", "Question 3:", "1)".
@@ -136,6 +137,21 @@ func SplitQuestions(text string) (questions []string, background string) {
 	return questions, cutAndSay(background, maxFinal)
 }
 
+// noHeadings keeps the agent's words from standing as a section of the
+// request's record: a heading line shows its "#" and starts nothing. Lines of a
+// code block stay. A question kept before this had no such line, so an old
+// record is built again byte for byte.
+func noHeadings(s string) string {
+	lines := qlines(s)
+	out := strings.Split(s, "\n")
+	for i, l := range lines {
+		if !l.code && headingStart.MatchString(out[i]) {
+			out[i] = strings.Replace(out[i], "#", `\#`, 1)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 // cutAndSay caps the agent's text and, when it does, says so under it.
 func cutAndSay(s string, n int) string {
 	if len(s) <= n {
@@ -147,11 +163,11 @@ func cutAndSay(s string, n int) string {
 func splitFile(lines []qline) ([]string, string) {
 	whole := textOf(lines)
 	ss := sections(lines)
-	said := false
+	words := false
 	for _, s := range ss {
-		said = said || textOf(s.body) != "" || s.marked()
+		words = words || textOf(s.body) != "" || s.marked()
 	}
-	if !said {
+	if !words {
 		return nil, "" // nothing but titles
 	}
 	one := []string{strings.TrimSpace(whole)}
