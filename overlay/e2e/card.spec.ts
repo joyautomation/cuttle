@@ -201,6 +201,18 @@ test('an open card of a failed change follows what the units run, though nothing
 	await expect(res).toContainText('booster runs 1234567890ab, without this change.');
 });
 
+test('and reads it again by itself, when nothing is heard at all', async ({ page }) => {
+	const d = fake.details['r-applyfail'];
+	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { unit: u.unit } : u));
+	await page.clock.install();
+	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	const res = page.locator('section[aria-label="Result"]');
+	await expect(res).toContainText('booster is down now.');
+	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { ...u, commit: '1234567890abcdef', has: false } : u));
+	await page.clock.runFor(21_000);
+	await expect(res).toContainText('booster runs 1234567890ab, without this change.');
+});
+
 test('what an agent did is marked, with its person and its token', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(fake.front + '/_cuttle/#/requests/r-applied');
