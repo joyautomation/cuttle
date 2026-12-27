@@ -875,3 +875,38 @@ func TestKeepBranch(t *testing.T) {
 		t.Errorf("the upload: %v, at %s", err, at())
 	}
 }
+
+// The calls to the remote only read the system repo, so they have nothing of
+// it to sync. Each has the setting all the same.
+func TestTheRemoteLeavesTheSystemRepoAlone(t *testing.T) {
+	f := newFixture(t, nil)
+	c := f.commit(t, "", "a", "1\n")
+	look := func() string {
+		var b strings.Builder
+		filepath.Walk(f.sys, func(p string, fi os.FileInfo, err error) error {
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintln(&b, p, fi.Size(), fi.ModTime().UnixNano())
+			return nil
+		})
+		return b.String()
+	}
+	before := look()
+	ctx := context.Background()
+	if err := errors.Join(f.r.CheckMain(ctx, c), f.r.PushBranch(ctx, "r-20261226-0001", c), f.r.PushMain(ctx, c),
+		f.r.CheckMain(ctx, c), f.r.DeleteBranch(ctx, "r-20261226-0001")); err != nil {
+		t.Fatal(err)
+	}
+	if after := look(); after != before {
+		t.Errorf("the system repo changed:\n%s\nwas\n%s", after, before)
+	}
+	for _, a := range f.calls {
+		if s := strings.Join(a, " "); !strings.Contains(s, "-c core.fsync=objects,derived-metadata,reference -c core.fsyncMethod=fsync") {
+			t.Errorf("a git call without the setting: %q", s)
+		}
+	}
+	if len(f.calls) < 5 {
+		t.Errorf("only %d calls", len(f.calls))
+	}
+}

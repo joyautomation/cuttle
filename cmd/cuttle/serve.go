@@ -214,6 +214,7 @@ func runServe(args []string) int {
 		return 1
 	}
 	defer deps.Store.Close()
+	deps.Repo.Logf = tokens.Logf
 	pool, err := serve.NewPool(*lo, *hi)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)

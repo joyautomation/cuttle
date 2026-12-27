@@ -171,14 +171,23 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 }
 
 // setRef points refs/heads/<name> at commit. With old set, only if it
-// is at old now (compare and swap).
-func (r *Repo) setRef(ctx context.Context, name, commit, old string) error {
+// is at old now (compare and swap). base is a commit that a ref has already,
+// or "": what commit adds to it is on the disk before the ref moves, and the
+// ref before setRef returns. So no record of ours names a commit that a power
+// cut can take away.
+func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error {
+	if err := r.syncObjects(ctx, commit, base); err != nil {
+		return err
+	}
 	args := []string{"update-ref", "--no-deref", "refs/heads/" + name, commit}
 	if old != "" {
 		args = append(args, old)
 	}
-	_, err := r.run(ctx, nil, nil, args...)
-	return err
+	if _, err := r.run(ctx, nil, nil, args...); err != nil {
+		return err
+	}
+	r.syncRef(name)
+	return nil
 }
 
 func checkID(id string) error {
@@ -357,7 +366,7 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if err != nil {
 		return builder.Ingested{}, err
 	}
-	if err := r.setRef(ctx, "req/"+id, c, ""); err != nil {
+	if err := r.setRef(ctx, "req/"+id, c, parent, ""); err != nil {
 		return builder.Ingested{}, err
 	}
 	ing.Commit, ing.Tree = c, tree
