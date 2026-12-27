@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -118,54 +120,175 @@ func (r *Repo) dropEmpty(ctx context.Context) error {
 	return nil
 }
 
-// syncPath fsyncs a file or a directory. An object of the system repo is
-// never empty: one that is was lost in a power cut, and git takes it for
-// written.
-func syncPath(p string) error {
+// syncPath fsyncs a file or a directory. It gives the time of the very file
+// that it synced, whatever has the name by now.
+func syncPath(p string) (time.Time, error) {
 	f, err := os.Open(p)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err == nil {
+		err = notEmpty(p, st)
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return st.ModTime(), f.Sync()
+}
+
+// notEmpty: an object of the system repo is never empty. One that is was lost
+// in a power cut, and git takes it for written.
+func notEmpty(p string, st fs.FileInfo) error {
+	if st.Mode().IsRegular() && st.Size() == 0 {
+		return fmt.Errorf("gitws: %s is empty: it was lost, most likely in a power cut", p)
+	}
+	return nil
+}
+
+// syncAll puts everything in the repo on the disk, and then counts base and
+// what the refs named before that as durable. A ref that moves meanwhile isn't
+// counted. After a sync of the whole disk that failed another one proves
+// nothing, since Linux reports a lost write only once: then each file is asked.
+// At the start, with base "", that is left to the first change.
+func (r *Repo) syncAll(ctx context.Context, base string) error {
+	refs, err := r.run(ctx, nil, nil, "for-each-ref", "--format=%(objectname)", "refs/heads")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if st, err := f.Stat(); err != nil {
-		return err
-	} else if st.Mode().IsRegular() && st.Size() == 0 {
-		return fmt.Errorf("gitws: %s is empty: it was lost, most likely in a power cut", p)
+	if !r.syncFailed {
+		r.logf("gitws: syncing the disk of %s", r.dir)
+		if err := Sync(r.dir); err != nil {
+			r.syncFailed = true
+			if base == "" {
+				return err
+			}
+			r.logf("%v", err)
+		}
 	}
-	return f.Sync()
+	if r.syncFailed {
+		r.logf("gitws: syncing every object of %s: a sync of its whole disk failed", r.dir)
+		if err := r.syncEach(ctx); err != nil {
+			return err
+		}
+	}
+	for _, c := range append(strings.Fields(string(refs)), base) {
+		r.durable[c] = true
+	}
+	return nil
 }
 
-// syncObjects puts what commit has and base hasn't on the disk, with the
-// directories that it is in. An object that isn't a file of its own is in a
-// pack, which git syncs when it writes one with its defaults; Cuttle makes none.
+// syncEach syncs each file and directory below objects, a directory after what
+// is in it. What is empty was lost before, and no sync brings it back: that is
+// no reason to stop a change that doesn't need it.
+func (r *Repo) syncEach(ctx context.Context) error {
+	var dirs []string
+	err := filepath.WalkDir(filepath.Join(r.dir, "objects"), func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+			return nil
+		}
+		if err == nil && d.Type().IsRegular() {
+			var st fs.FileInfo
+			if st, err = d.Info(); err == nil && st.Size() > 0 {
+				_, err = r.sync(p)
+			}
+			if errors.Is(err, fs.ErrPermission) { // git can't read it either
+				r.logf("gitws: not synced: %v", err)
+				return nil
+			}
+		}
+		if errors.Is(err, fs.ErrNotExist) { // git's temporary file
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for _, d := range slices.Backward(dirs) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, err := r.sync(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isDurable: what a durable commit comes after is durable, too. Main is the one
+// that matters: a request may have begun on a main of before the start.
+func (r *Repo) isDurable(ctx context.Context, commit string) bool {
+	if r.durable[commit] {
+		return true
+	}
+	main, err := r.Head(ctx)
+	return err == nil && r.durable[main] && r.Holds(ctx, main, commit)
+}
+
+// syncObjects puts all that commit needs on the disk, with the directories
+// that it is in. What base has is there already, or is put there first: it is
+// left out. What this process synced for an earlier ref is only looked at,
+// unless its file has another time now: somebody may have pruned it, and git
+// wrote it again (or git, about to write it, only touched it). An object that
+// isn't a file of its own is in a pack, which git syncs when it writes one with
+// its defaults; Cuttle makes none.
 func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 	args := []string{"rev-list", "--objects", "--no-object-names", commit}
 	if base != "" {
+		// Somebody else moved base's ref since the start, or the start's sync failed.
+		if !r.isDurable(ctx, base) {
+			if err := r.syncAll(ctx, base); err != nil {
+				return err
+			}
+		}
 		args = append(args, "^"+base)
 	}
 	out, err := r.run(ctx, nil, nil, args...)
 	if err != nil {
 		return err
 	}
+	synced := map[string]time.Time{}
 	objects := filepath.Join(r.dir, "objects")
 	dirs := map[string]bool{objects: true}
 	for _, oid := range strings.Fields(string(out)) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err := checkOID("object", oid); err != nil {
 			return err
 		}
 		d := filepath.Join(objects, oid[:2])
-		if err := r.sync(filepath.Join(d, oid[2:])); errors.Is(err, fs.ErrNotExist) {
+		p := filepath.Join(d, oid[2:])
+		if was, ok := r.synced[oid]; ok {
+			// One that is gone or empty is for the sync below.
+			if st, err := os.Stat(p); err == nil && st.ModTime().Equal(was) {
+				continue
+			}
+		}
+		at, err := r.sync(p)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
 			return err
 		}
 		dirs[d] = true
+		synced[strings.Clone(oid)] = at // a copy: oid would keep all of out
 	}
 	for d := range dirs {
-		if err := r.sync(d); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, err := r.sync(d); err != nil {
 			return err
 		}
 	}
+	maps.Copy(r.synced, synced)
 	return nil
 }
 
@@ -174,7 +297,7 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 // move would do the change again.
 func (r *Repo) syncRef(name string) {
 	for d := path.Dir("refs/heads/" + name); d != "."; d = path.Dir(d) {
-		if err := r.sync(filepath.Join(r.dir, d)); err != nil {
+		if _, err := r.sync(filepath.Join(r.dir, d)); err != nil {
 			r.logf("gitws: %s moved, but syncing %s failed (a power cut now may undo it): %v", name, d, err)
 		}
 	}

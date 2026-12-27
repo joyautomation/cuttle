@@ -171,12 +171,14 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 }
 
 // setRef points refs/heads/<name> at commit. With old set, only if it
-// is at old now (compare and swap). base is a commit that a ref has already,
-// or "": what commit adds to it is on the disk before the ref moves, and the
-// ref before setRef returns. So no record of ours names a commit that a power
-// cut can take away. A ref that isn't at old is ErrMoved.
+// is at old now (compare and swap). All that commit needs is on the disk
+// before the ref moves, and the ref before setRef returns. So no record of
+// ours names a commit that a power cut can take away. base is a commit that
+// commit comes after, or "": it saves syncs. A ref that isn't at old is ErrMoved.
 func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error {
-	if err := r.syncObjects(ctx, commit, base); err != nil {
+	if err := r.syncObjects(ctx, commit, base); ctx.Err() != nil {
+		return fmt.Errorf("gitws: stopped while commit %s was being put on the disk, no ref was moved: %w", commit, ctx.Err())
+	} else if err != nil {
 		return err
 	}
 	args := []string{"update-ref", "--no-deref", "refs/heads/" + name, commit}
@@ -188,6 +190,7 @@ func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error
 	} else if err != nil {
 		return err
 	}
+	r.durable[commit] = true
 	r.syncRef(name)
 	return nil
 }
