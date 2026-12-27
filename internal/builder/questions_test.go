@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -271,6 +272,11 @@ func TestSplitQuestionsSameWords(t *testing.T) {
 			[]string{"From the top folder:\n\nLatch it?", "From units/a/QUESTIONS.md:\n\nlatch\u00a0 it?"}},
 		"one file and a label's own words": {"## Pump 1\n- Latch?\n## Pump 2\n- Latch?\n\n# From b/QUESTIONS.md\n\nUnder \"Pump 1\":\n\nLatch?",
 			[]string{"## Pump 1\n- Latch?\n## Pump 2\n- Latch?", "Under \"Pump 1\":\n\nLatch?"}},
+		// A file that is one box still shares its words with the others.
+		"twins on top": {"## Pump 1\n- Latch?\n## Pump 2\n- Latch?\n\n# From units/pump3/QUESTIONS.md\n\n1. Latch?",
+			[]string{"From the top folder:\n\n## Pump 1\n- Latch?\n## Pump 2\n- Latch?", "From units/pump3/QUESTIONS.md:\n\nLatch?"}},
+		"twins in a folder": {"1. Latch?\n\n# From units/pump3/QUESTIONS.md\n\n## Pump 1\n- Latch?\n## Pump 2\n- Latch?",
+			[]string{"From the top folder:\n\nLatch?", "From units/pump3/QUESTIONS.md:\n\n## Pump 1\n- Latch?\n## Pump 2\n- Latch?"}},
 	} {
 		if q, _ := SplitQuestions(c.in); !reflect.DeepEqual(q, c.want) {
 			t.Errorf("%s: %q", name, q)
@@ -279,6 +285,19 @@ func TestSplitQuestionsSameWords(t *testing.T) {
 	q, _ := SplitQuestions("1. " + long + "\n2. " + long)
 	if len(q) != 2 || !strings.HasPrefix(q[0], "Question 1 of 2 in these words:\n\n") || !strings.HasPrefix(q[1], "Question 2 of 2 in these words:\n\n") {
 		t.Errorf("too long for one box: %d boxes %.60q", len(q), q)
+	}
+}
+
+// The file's name takes room in a box too: no question is cut off for it.
+func TestSplitQuestionsNameTakesRoom(t *testing.T) {
+	const head, tail = "## Pump 1\n- Latch?\n\n", "\n\n## Pump 2\n- Latch?"
+	twins := head + strings.Repeat("x", maxItem-5-len(head)-len(tail)) + tail
+	text := twins + "\n\n# From a/QUESTIONS.md\n\n" + twins + "\n\n# From c/QUESTIONS.md\n\n" + strings.Repeat("y", maxFinal-3000)
+	q, _ := SplitQuestions(text)
+	// The third file is only there to make the whole too long for one box.
+	all := strings.Join(slices.DeleteFunc(slices.Clone(q), func(x string) bool { return strings.Contains(x, "yyy") }), "\n")
+	if strings.Count(all, "Latch?") != 4 || strings.Contains(all, "Cuttle cut off") {
+		t.Errorf("%d boxes %.80q", len(q), q)
 	}
 }
 

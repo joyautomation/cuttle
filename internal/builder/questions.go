@@ -151,12 +151,19 @@ func SplitQuestions(text string) (questions []string, background string) {
 		q, bg := parts[i], around[i]
 		// A file that asks the same words twice doesn't say which is which by
 		// its questions alone: it is one box, with every heading in its place,
-		// if that box can hold it.
-		if t := strings.TrimSpace(textOf(c)); repeats(q) && (len(t) <= maxItem || len(t) <= maxFinal && (asking == 1 || len(whole) <= maxFinal)) {
+		// if that box can hold it, and its name where another file asks too.
+		room := 0
+		if asking > 1 {
+			room = len("From " + from[i] + ":\n\n")
+		}
+		if t := strings.TrimSpace(textOf(c)); repeats(q) && (len(t)+room <= maxItem || len(t) <= maxFinal && (asking == 1 || len(whole) <= maxFinal)) {
 			q, bg = []string{t}, ""
 		}
 		for _, x := range q {
 			questions, file = append(questions, x), append(file, i)
+		}
+		// A file's words are its questions', also where it is one box.
+		for _, x := range append(slices.Clip(q), parts[i]...) {
 			k := level(x)
 			if in[k] == nil {
 				in[k] = map[int]bool{}
@@ -171,8 +178,9 @@ func SplitQuestions(text string) (questions []string, background string) {
 		}
 	}
 	// The same words in two files are two questions, each about its own.
+	shared := func(q string) bool { return len(in[level(q)]) > 1 }
 	for i, x := range questions {
-		if len(in[level(x)]) > 1 {
+		if shared(x) || repeats(parts[file[i]]) && slices.ContainsFunc(parts[file[i]], shared) {
 			questions[i] = "From " + from[file[i]] + ":\n\n" + x
 		}
 	}
