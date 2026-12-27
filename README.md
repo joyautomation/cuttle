@@ -248,7 +248,7 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
    The twin runs with `naut run --sim-only`, a second barrier under the sandbox: no device is connected and nothing real is
    reached. The card says where that makes it differ from the plant.
 5. Read the change. Press **Approve**. The card says **approved**, **applying**, then **applied**, and the unit restarts on the
-   new program.
+   new program. **approved** can pass too quickly to be seen.
 
 The approved change is a commit in the system repository: `git -C ~/cuttle-demo/system.git log --oneline`.
 
@@ -303,6 +303,28 @@ terminal, run the `export` lines of step 1 and 2 (`PATH`, `DEMO`), then the bloc
 They keep the sign-in token and the runner token you already have, and skip `init` (step 4). To remove the sandbox setup:
 [docs/Ubuntu-setup.md](docs/Ubuntu-setup.md).
 
+## 9. Update to a newer release
+
+This is for a release, not for a build from source. Stop Cuttle first (the block in step 8), and use a terminal that
+has the `export` lines of steps 1 and 2 (`PATH`, `DEMO`). Put the new version in `v`:
+
+```sh manual
+v=v0.1.1 a=amd64
+u=https://github.com/joyautomation/cuttle/releases/download/$v
+(cd $HOME/cuttle-dl && curl -fsSLO $u/cuttle_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS &&
+  sha256sum -c --ignore-missing SHA256SUMS && tar -xzf cuttle_${v}_linux_$a.tar.gz) &&
+  cp $HOME/cuttle-dl/cuttle $HOME/cuttle-dl/cuttle-mcp $DEMO/bin/ &&
+  git -C $DEMO/cuttle fetch -q --tags origin &&
+  git -C $DEMO/cuttle checkout -q $v &&
+  $DEMO/bin/cuttle version
+```
+
+The last line should be the new version. Then run step 2's **Both ways go on here** block again, which builds the
+`naut` that this version names, and start as step 8 says: the block of step 5 and the last block of step 6. Do not run
+`init` (step 4) again: your system repository, its history, saved values and tokens stay. Sign in again in the browser,
+as after every restart of `cuttle serve`. If the new release's README (now `$DEMO/cuttle/README.md`) names another Go
+or Claude Code version in step 1 or 6, install that one before you build and start.
+
 ## What does not work yet
 
 - **Development stage.** Formats and commands change without notice. Downloads are the archives on the [releases page](https://github.com/joyautomation/cuttle/releases); there is no package for `apt` or another package manager.
@@ -318,6 +340,10 @@ They keep the sign-in token and the runner token you already have, and skip `ini
   of `cuttle serve` looks at once. `serve.log` says whether it works, and names any libraries to install. Even with it some screens are left out, and the card says so: open the twin
   and look before you approve.
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
+- **A unit without `retain:` saves no values.** If its `nautilus.yaml` has no `retain:` section, a value that you write
+  on the unit is back at its initial value after every restart. The example's three field units are such.
+- **Keep few tabs in view.** With six or more tabs or windows of Cuttle visible at once, a page may not load, and a
+  press on a button such as **Approve** may answer "No answer from Cuttle". Hidden tabs are fine.
 - **Saved values can be lost when a change gives a tag another type.** If the saved value (a setpoint, say) doesn't fit
   the new type, the unit starts with that tag at its initial value; a struct with one such member starts whole at its
   initial value. A value whose tag the change renames or removes is dropped too. After the apply the card lists what was
