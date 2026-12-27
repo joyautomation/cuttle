@@ -239,6 +239,6 @@ hv_good_file() {
   step "the script puts it right"
   sudo sed -i '/meta skuid 0-999 accept/,$d' $rules
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it failed"; }
-  cmp $rules /root/good.nft
+  sudo cmp $rules /root/good.nft
   [ "$(systemctl is-active cuttle-egress "user@$(id -u cuttle)" | sort -u)" = active ] || die "the firewall or the account is down"
 }

@@ -305,7 +305,7 @@ block_modules() {
   fi
   for m in $modules; do
     if grep -q "^$m " /proc/modules; then
-      say "RESTART THIS GUEST, then run the same line again. The kernel has loaded $m, which must not be there, and only a restart takes it away. Nothing is set up yet."
+      say "RESTART THIS GUEST, then run the same line again. The kernel has loaded $m, which must not be there, and only a restart takes it away. This run did nothing else yet."
       exit 3
     fi
   done
