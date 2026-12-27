@@ -301,6 +301,131 @@ func TestSplitQuestionsNameTakesRoom(t *testing.T) {
 	}
 }
 
+// A line that leads in the next questions is no part of the one above, and the
+// boxes alone would not say which it leads in: the file is one box.
+func TestSplitQuestionsLeadLine(t *testing.T) {
+	for _, text := range []string{
+		"## Pumps\nPump 1:\n- Run dry?\nPump 2:\n- Latch?\nPump 3:\n- Latch?",
+		"## Pumps\n**Pump 1:**\n- Run dry?\n**Pump 2:**\n- Latch?\n**Pump 3:**\n- Latch?",
+		"## Pumps\nPump 1:\n- Run dry?\nPump 2:\n- Latch?\nPump 3:\n- Mode?",
+		"Pump 1:\n1. Run dry?\n__Pump 2__:\n2. Latch?",
+		"- Run dry?\nPump 2:\n\n- Latch?",
+		"- Run dry?\n\nPump 2:\n- Latch?",
+		// A wrapped question that ends in a colon looks the same: one box too.
+		"- Run dry?\n- Should it stop when the level is\nbelow this:\n- Latch?",
+	} {
+		for _, in := range []string{text, strings.ReplaceAll(text, "\n", "\r\n")} {
+			if q, bg := SplitQuestions(in); !reflect.DeepEqual(q, []string{text}) || bg != "" {
+				t.Errorf("%q: questions %q, background %q", in, q, bg)
+			}
+		}
+	}
+	// In a folder, the one box says which file it is, and the others too.
+	q, _ := SplitQuestions("1. Mode?\n\n# From a/QUESTIONS.md\n\n- Run dry?\nPump 2:\n- Mode?")
+	if want := []string{"From the top folder:\n\nMode?", "From a/QUESTIONS.md:\n\n- Run dry?\nPump 2:\n- Mode?"}; !reflect.DeepEqual(q, want) {
+		t.Errorf("two files: %q", q)
+	}
+	// Where one box can't hold the file, the line stands around the questions.
+	long := strings.Repeat("why? ", maxFinal/8)
+	q, bg := SplitQuestions("1. " + long + "\nPump 2:\n2. " + long + "so?")
+	if len(q) != 2 || strings.Contains(q[0], "Pump 2:") || bg != "Pump 2:" {
+		t.Errorf("too long for one box: %d boxes, background %q", len(q), bg)
+	}
+}
+
+// The other shapes a line that leads in the next question takes.
+func TestSplitQuestionsLeadShapes(t *testing.T) {
+	for _, lead := range []string{"**Pump 2**", "__Pump 2__", "Pump 2\uff1a", "Pump 2:\n(east)", "**Pump 2:**\n[east]"} {
+		text := "- Run dry?\n" + lead + "\n- Latch?"
+		if q, bg := SplitQuestions(text); !reflect.DeepEqual(q, []string{text}) || bg != "" {
+			t.Errorf("%q: questions %q, background %q", text, q, bg)
+		}
+	}
+	// An underlined heading is a heading, as one with "#" is.
+	for _, head := range []string{"Pump 2\n------", "Pump 2:\n======"} {
+		q, bg := SplitQuestions("- Run dry?\n" + head + "\n- Latch?")
+		if !reflect.DeepEqual(q, []string{"Run dry?", "Latch?"}) || bg != head {
+			t.Errorf("%q: questions %q, background %q", head, q, bg)
+		}
+	}
+	// Plain words lead nothing in.
+	for _, line := range []string{"Pump 2", "Pump 2 -", "<b>Pump 2:</b>", "`Pump 2:`", "**Pump** 2"} {
+		q, _ := SplitQuestions("- Run dry?\n" + line + "\n- Latch?")
+		if !reflect.DeepEqual(q, []string{"Run dry?\n" + line, "Latch?"}) {
+			t.Errorf("%q: questions %q", line, q)
+		}
+	}
+}
+
+func TestSplitQuestionsLeadAboveHeading(t *testing.T) {
+	for _, text := range []string{
+		"## Q1. Run dry?\n\nPump 2:\n\n## Q2. Latch?",
+		"**Pump 1:**\n\n## Latch?\n\n**Pump 2:**\n\n## Latch?\n\n**Pump 3:**\n\n## Latch?",
+		"## Q1. Run dry?\n**Pump 2**\n## Q2. Latch?",
+		"## Q1. Run dry?\nPump 2:\n(east)\n## Q2. Latch?",
+		"## Q1. Run dry?\nPump 2\n---\n## Q2. Latch?",
+		"## Q1. Run dry?\n## Notes\nPump 2:\n## Q2. Latch?",
+	} {
+		if q, bg := SplitQuestions(text); !reflect.DeepEqual(q, []string{text}) || bg != "" {
+			t.Errorf("%q: questions %q, background %q", text, q, bg)
+		}
+	}
+	// A heading without words ends the question above it here too.
+	q, bg := SplitQuestions("## Q1. Run dry?\n##\n## Q2. Latch?")
+	if !reflect.DeepEqual(q, []string{"**Q1. Run dry?**", "**Q2. Latch?**"}) || bg != "##" {
+		t.Errorf("questions %q, background %q", q, bg)
+	}
+	text := "## Q1. Run dry?\n##\nAnd the latch?\n## Q2. Mode?"
+	if q, _ := SplitQuestions(text); !reflect.DeepEqual(q, []string{text}) {
+		t.Errorf("a question after it: %q", q)
+	}
+}
+
+// Where one box can't hold the file, a wrapped question keeps its last line.
+func TestSplitQuestionsLongWrapped(t *testing.T) {
+	long := strings.Repeat("why? ", maxFinal/8)
+	q, bg := SplitQuestions("1. " + long + "\n2. Should the pump stop when the\nlevel is below this:\n3. " + long + "so?")
+	if len(q) != 3 || q[1] != "Should the pump stop when the\nlevel is below this:" || bg != "" {
+		t.Errorf("%d boxes, background %q", len(q), bg)
+	}
+	// After a blank the line was never part of the question above.
+	q, bg = SplitQuestions("1. " + long + "\n2. Run dry\n\nPump 2:\n3. " + long + "so?")
+	if len(q) != 3 || q[1] != "Run dry" || bg != "Pump 2:" {
+		t.Errorf("after a blank: %d boxes, background %q", len(q), bg)
+	}
+}
+
+// What stays as it was: a question's own wrapped lines, and what only looks
+// like a line that leads in.
+func TestSplitQuestionsWrappedLines(t *testing.T) {
+	for name, c := range map[string]struct {
+		in   string
+		want []string
+	}{
+		"wrapped": {"1. Should the pump stop\nwhen it runs dry?\n2. Mode?", []string{"Should the pump stop\nwhen it runs dry?", "Mode?"}},
+		"a colon over indented bullets": {"1. Which mode? One of\nthese:\n   - auto\n   - hand\n2. Latch?",
+			[]string{"Which mode? One of\nthese:\n   - auto\n   - hand", "Latch?"}},
+		"a colon over bullets that are options": {"1. Which mode?\nOptions:\n- auto\n- hand\n2. Latch?",
+			[]string{"Which mode?\nOptions:\n- auto\n- hand", "Latch?"}},
+		"a colon at the end":        {"- Run dry?\n- Latch?\nThe tags:", []string{"Run dry?", "Latch?\nThe tags:"}},
+		"in a code block":           {"- Is this right?\n```\nPump 2:\n- x\n```\n- Latch?", []string{"Is this right?\n```\nPump 2:\n- x\n```", "Latch?"}},
+		"a colon over a code block": {"- Is it?\nLike this:\n```\nx\n```\n- Latch?", []string{"Is it?\nLike this:\n```\nx\n```", "Latch?"}},
+		"a lead before the list":    {"Pump 1:\n- Run dry?\n- Latch?", []string{"Run dry?", "Latch?"}},
+	} {
+		if q, _ := SplitQuestions(c.in); !reflect.DeepEqual(q, c.want) {
+			t.Errorf("%s: %q", name, q)
+		}
+	}
+}
+
+// A heading without words is no part of the question above it.
+func TestSplitQuestionsEmptyHeading(t *testing.T) {
+	q, bg := SplitQuestions("- Run dry?\n##\n- Latch?")
+	if !reflect.DeepEqual(q, []string{"Run dry?", "Latch?"}) || bg != "##" {
+		t.Errorf("questions %q, background %q", q, bg)
+	}
+}
+
 // What the next round's agent gets, and what goes into git.
 func TestQuestionsAfterAnswers(t *testing.T) {
 	text, err := os.ReadFile("testdata/questions-headings.md")
