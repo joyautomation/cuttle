@@ -27,7 +27,7 @@ func TestRunnerWarnsInWSL(t *testing.T) {
 					os.Remove(filepath.Join(h.Root, "proc/sys/kernel/osrelease"))
 				}
 			}, c.kernel, "none")
-			if code != 1 || len(takes) != 1 || !strings.Contains(said, "taking from") {
+			if code != exitStopTaken || len(takes) != 1 || !strings.Contains(said, "taking from") {
 				t.Errorf("exit %d after %d takes:\n%s", code, len(takes), said)
 			}
 			if n := strings.Count(said, warning); n != c.warnings {

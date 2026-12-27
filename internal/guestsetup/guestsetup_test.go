@@ -206,7 +206,7 @@ func TestKinds(t *testing.T) {
 	}
 	for _, k := range m {
 		got, err := guest.Lookup(k[1])
-		if err != nil || got.VM != k[2] || got.Unfinished {
+		if err != nil || got.VM != k[2] {
 			t.Errorf("%s with %s: %+v %v", k[1], k[2], got, err)
 		}
 	}

@@ -71,7 +71,6 @@ check_args() {
   kind=$1 server=$2 mode=$3 ca=${4:-}
   case $kind in
   lima) virt=apple ;;
-  wsl) refuse "The setup for WSL is not finished in this version." ;;
   *) usage ;;
   esac
   case $server in https://?*) ;; *) usage ;; esac

@@ -49,7 +49,7 @@ refusals() {
   no usage vm "$url" api-key
   no usage lima http://cuttle.test api-key
   no usage lima https:// api-key
-  no "not finished" wsl "$url" api-key
+  no usage wsl "$url" api-key
   no "only a name and a port" lima 'https://cuttle.test:8443/%h' api-key
   no "only a name and a port" lima 'https://cuttle.test --fake-agent=x' api-key
   no "only a name and a port" lima $'https://cuttle.test\nExecStartPre=/bin/x' api-key
