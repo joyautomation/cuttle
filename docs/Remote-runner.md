@@ -251,6 +251,8 @@ none: the runner refuses it with `--guest`, and warns without. Beside [the check
 - it started by UEFI with Secure Boot on;
 - the integration services Key-Value Pair Exchange, VSS and Guest Service Interface are off, and their programs don't run;
 - no program in it can open a Hyper-V socket (`AF_VSOCK`) to the Windows host;
+- its own process has no filter of system calls (`RestrictAddressFamilies=`, `SystemCallFilter=` and the like in its unit), which could answer
+  in the kernel's place and hide what other programs of the account can reach;
 - its account has one user number only: no line in `/etc/subuid` and `/etc/subgid`, and no `newuidmap`;
 - the guest's own firewall stops the account from reaching anything but Cuttle, `api.anthropic.com` and names. The runner tries that at its
   first take and then every 10 minutes, with connects to itself, to ports 22, 135 and 445 of the Windows host, and to each `--egress-probe ADDRESS:PORT` that you give.
