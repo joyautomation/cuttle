@@ -208,7 +208,7 @@ func runServe(args []string) int {
 		// Fails closed: every MCP call gets 401 until it is fixed.
 		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: personal access tokens:", err)
 	}
-	deps, err := newDeps(ctx, *repo, *state, sb.Runner)
+	deps, err := newDeps(ctx, *repo, *state, sb.Runner, tokens.Logf)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 1

@@ -76,7 +76,7 @@ func TestBuilderOverRealRepo(t *testing.T) {
 	if err := gitws.Init(ctx, repoDir); err != nil {
 		t.Fatal(err)
 	}
-	repo, err := gitws.Open(ctx, repoDir, filepath.Join(tmp, "scratch"))
+	repo, err := gitws.Open(ctx, repoDir, filepath.Join(tmp, "scratch"), t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,11 +1,16 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/cuttle/internal/gitws"
 )
 
 func TestInitMakesTheExampleRepo(t *testing.T) {
@@ -81,5 +86,60 @@ func TestInitWithoutAnExample(t *testing.T) {
 	}
 	if rc := runInit([]string{"--repo", filepath.Join(t.TempDir(), "x.git"), "--example", "nope"}); rc != 2 {
 		t.Errorf("unknown example: exit %d", rc)
+	}
+}
+
+// init is on the disk when it says so: git syncs each object and the ref, and
+// after the last of them the disk is synced, for what git init itself leaves.
+func TestInitSyncsWhatItMakes(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "trace")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nGIT_TRACE2_EVENT='"+log+"' exec '"+git+"' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Cleanup(func() { syncStore = gitws.Sync })
+	dir := filepath.Join(t.TempDir(), "system.git")
+	bad := errors.New("bad disk")
+	var synced []string
+	fail := true
+	syncStore = func(d string) error {
+		if _, err := os.Stat(filepath.Join(d, "refs/heads/main")); err != nil {
+			t.Errorf("synced before main is there: %v", err)
+		}
+		synced = append(synced, d)
+		if fail {
+			return bad
+		}
+		return nil
+	}
+	if code := runInit([]string{"--repo", dir}); code != 1 {
+		t.Errorf("a disk that can't be synced: exit %d", code)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("it left a repo that may not last")
+	}
+	fail = false
+	os.Remove(log)
+	if code := runInit([]string{"--repo", dir}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if len(synced) != 2 || synced[1] != dir {
+		t.Errorf("synced %q", synced)
+	}
+	objects, _ := filepath.Glob(filepath.Join(dir, "objects/??/*"))
+	b, _ := os.ReadFile(log)
+	n := 0
+	// A counter, and before git 2.41 or so a data event.
+	flushes := regexp.MustCompile(`"category":"fsync",(?:"name":"|"key":"fsync/)hardware-flush","(?:count|value)":"?(\d+)`)
+	for _, m := range flushes.FindAllSubmatch(b, -1) {
+		c, _ := strconv.Atoi(string(m[1]))
+		n += c
+	}
+	if len(objects) < 4 || n < len(objects)+1 {
+		t.Errorf("git synced %d files, want at least %d objects and the ref:\n%s", n, len(objects), b)
 	}
 }

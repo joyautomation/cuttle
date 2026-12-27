@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/example"
@@ -86,9 +87,17 @@ func runInit(args []string) int {
 		os.RemoveAll(dir)
 		return fail(1, "%v", err)
 	}
+	// git init syncs nothing, not even the repo's config.
+	if err := syncStore(dir); err != nil {
+		os.RemoveAll(dir)
+		return fail(1, "%v", err)
+	}
 	fmt.Printf("made the system repo %s (%d files, one commit on main)\n", dir, len(files))
 	return 0
 }
+
+// syncStore is a variable for tests.
+var syncStore = gitws.Sync
 
 // seedCommit writes files as one commit on main of the bare repo, with git's
 // plumbing and a fixed identity: a clean machine has none configured.
@@ -103,8 +112,12 @@ func seedCommit(ctx context.Context, dir string, files map[string][]byte) error 
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + idx, "GIT_DIR=" + dir, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_AUTHOR_NAME=cuttle init", "GIT_AUTHOR_EMAIL=init@localhost", "GIT_COMMITTER_NAME=cuttle init", "GIT_COMMITTER_EMAIL=init@localhost",
 		"GIT_INDEX_FILE=" + filepath.Join(idx, "index")}
+	var durable []string
+	for _, d := range gitws.Durable {
+		durable = append(durable, "-c", d)
+	}
 	git := func(in []byte, a ...string) (string, error) {
-		c := exec.CommandContext(ctx, "git", a...)
+		c := exec.CommandContext(ctx, "git", slices.Concat(durable, a)...)
 		c.Env = env
 		c.Stdin = bytes.NewReader(in)
 		var out, errb bytes.Buffer

@@ -31,7 +31,7 @@ func newRepo(t *testing.T, files map[string]string) (*Repo, string) {
 	if err := Init(ctx, dir); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Open(ctx, dir, filepath.Join(t.TempDir(), "scratch"))
+	r, err := Open(ctx, dir, filepath.Join(t.TempDir(), "scratch"), t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func seed(t *testing.T, r *Repo, parent string, files map[string]string, raw map
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.setRef(ctx, "main", c, ""); err != nil {
+	if err := r.setRef(ctx, "main", c, parent, ""); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -569,7 +569,7 @@ func TestManifestKeys(t *testing.T) {
 func TestOpenRefuses(t *testing.T) {
 	dir := t.TempDir()
 	os.Mkdir(filepath.Join(dir, ".git"), 0o700)
-	if _, err := Open(ctx, dir, t.TempDir()); err == nil {
+	if _, err := Open(ctx, dir, t.TempDir(), t.Logf); err == nil {
 		t.Error("opened a non-bare repo")
 	}
 	if err := Init(ctx, dir); err == nil {

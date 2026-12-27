@@ -227,7 +227,9 @@ func (r *Remote) args(a ...string) []string {
 		"-c", "safe.bareRepository=explicit", "-c", "credential.helper=",
 		"-c", "protocol.allow=never", "-c", "protocol." + r.scheme + ".allow=always",
 		"-c", "http.followRedirects=false", "-c", "gc.auto=0",
-		"-c", "core.pager=cat"}
+		"-c", "core.pager=cat",
+		// None of these calls writes to the system repo. One that did would sync it (gitws.Durable).
+		"-c", "core.fsync=objects,derived-metadata,reference", "-c", "core.fsyncMethod=fsync"}
 	return append(out, a...)
 }
 

@@ -296,7 +296,7 @@ func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	if err := r.setRef(ctx, "req/"+id, c, ""); err != nil {
+	if err := r.setRef(ctx, "req/"+id, c, onto, ""); err != nil {
 		return builder.Replayed{}, err
 	}
 	rp.Commit = c
@@ -487,7 +487,7 @@ func (r *Repo) Stage(ctx context.Context, m builder.MergeSpec) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := r.setRef(ctx, "cuttle-stage/"+m.ID, c, ""); err != nil {
+	if err := r.setRef(ctx, "cuttle-stage/"+m.ID, c, m.Onto, ""); err != nil {
 		return "", err
 	}
 	return c, nil
@@ -525,7 +525,8 @@ func (r *Repo) HasCommit(ctx context.Context, oid string) bool {
 }
 
 // DropStage implements builder.Workspace: the staged ref of a request that
-// ended is deleted. A ref that isn't there is fine.
+// ended is deleted. A ref that isn't there is fine. Nothing is synced: after
+// a power cut the ref can be back, on a whole commit, and Stage overwrites it.
 func (r *Repo) DropStage(ctx context.Context, id string) error {
 	if err := checkID(id); err != nil {
 		return err
@@ -585,8 +586,8 @@ func (r *Repo) Land(ctx context.Context, m builder.MergeSpec, staged string) (st
 	if cur != m.Onto {
 		return "", ErrMoved
 	}
-	if err := r.setRef(ctx, "main", staged, m.Onto); err != nil {
-		return "", errors.Join(ErrMoved, err)
+	if err := r.setRef(ctx, "main", staged, m.Onto, m.Onto); err != nil {
+		return "", err
 	}
 	return staged, nil
 }
@@ -638,8 +639,8 @@ func (r *Repo) onMain(ctx context.Context, m builder.MergeSpec, tree string) (st
 	if err != nil {
 		return "", err
 	}
-	if err := r.setRef(ctx, "main", c, m.Onto); err != nil {
-		return "", errors.Join(ErrMoved, err)
+	if err := r.setRef(ctx, "main", c, m.Onto, m.Onto); err != nil {
+		return "", err
 	}
 	return c, nil
 }
