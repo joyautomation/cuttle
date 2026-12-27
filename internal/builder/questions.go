@@ -182,6 +182,11 @@ func SplitQuestions(text string) (questions []string, background string) {
 // all of it stays in the list item it starts.
 func contain(s, pad string) string {
 	lines := strings.Split(lineBreaks.Replace(s), "\n")
+	// The first line stands right after "- ". Spaces before it would move where
+	// the item's text starts, and hyphens alone would make a rule of the line.
+	if lines[0] = strings.TrimLeft(lines[0], " \t"); strings.HasPrefix(lines[0], "-") && strings.Trim(lines[0], "- \t") == "" {
+		lines[0] = "\\" + lines[0]
+	}
 	for i := 1; i < len(lines); i++ {
 		if lines[i] != "" {
 			lines[i] = pad + lines[i]

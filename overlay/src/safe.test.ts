@@ -69,6 +69,10 @@ describe('blocks: what stands under an item', () => {
 		expect(inline('From the top folder:').map((s) => s.text).join('')).toBe('From the top folder:');
 		expect(inline('From units/a/QUESTIONS.md:').map((s) => s.text).join('')).toBe('From units/a/QUESTIONS.md:');
 	});
+	it('takes a longer fence as code, which a shorter one inside does not end', () => {
+		expect(blocks('````\ncode\n- x\n````\nafter')).toEqual([{ t: 'code', text: 'code\n- x' }, { t: 'p', text: 'after' }]);
+		expect(blocks('````md\n```\nx\n```\n````\nafter')).toEqual([{ t: 'code', text: '```\nx\n```' }, { t: 'p', text: 'after' }]);
+	});
 	it('shows a line of backticks that opens no code block', () => {
 		expect(blocks('```x``` is the tag. Latch?\n\nmore')).toEqual([{ t: 'p', text: '```x``` is the tag. Latch?' }, { t: 'p', text: 'more' }]);
 	});

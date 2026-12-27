@@ -20,15 +20,17 @@ export function blocks(src: string): Block[] {
 	const out: Block[] = [];
 	const lines = src.replace(/\r\n?/g, '\n').split('\n');
 	let fence: string[] | null = null;
+	let mark = ''; // the backticks that opened it
 	let para: string[] = [];
 	let item: Block | null = null; // the list item that the next line may continue
 	const flush = () => { if (para.length) out.push({ t: 'p', text: para.join(' ') }); para = []; item = null; };
 	for (const raw of lines) {
 		const line = clean(raw);
 		// Backticks with more backticks behind them are text, not a fence.
-		if (fence ? /^```/.test(line) : /^```[^`]*$/.test(line)) {
+		const ticks = (fence ? /^(`{3,})\s*$/ : /^(`{3,})[^`]*$/).exec(line)?.[1];
+		if (ticks && (!fence || ticks.startsWith(mark))) {
 			if (fence) { out.push({ t: 'code', text: fence.join('\n') }); fence = null; }
-			else { flush(); fence = []; }
+			else { flush(); fence = []; mark = ticks; }
 			continue;
 		}
 		if (fence) { fence.push(line); continue; }

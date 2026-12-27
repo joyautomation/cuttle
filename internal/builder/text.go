@@ -89,7 +89,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 				round = a.Round
 				for _, x := range r.Rounds {
 					if x.N == round && x.QuestionsBackground != "" {
-						fmt.Fprintf(&b, "\nWhat you wrote around the questions, round %d:\n\n%s\n", round, x.QuestionsBackground)
+						fmt.Fprintf(&b, "\nWhat you wrote around the questions, round %d:\n\n%s\n", round, quoteAll(x.QuestionsBackground))
 					}
 				}
 			}
