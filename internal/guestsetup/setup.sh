@@ -257,6 +257,17 @@ program() {
   say "$bin/$2 is new"
 }
 
+# After a reload of systemd's units its login service can be silent for many
+# seconds (14 s each in one guest on Hyper-V), and what asks it meanwhile fails.
+wait_for_logins() {
+  n=0
+  until loginctl list-users >/dev/null 2>&1; do
+    n=$((n + 1))
+    [ $n -lt 5 ] || stop "systemd-logind doesn't answer. Restart the guest, then run this script again"
+    sleep 1
+  done
+}
+
 sum_is() { [ -f "$1" ] && [ "$(sha256sum <"$1" | cut -d' ' -f1)" = "$2" ]; }
 
 # fetch URL SUM FILE
@@ -571,6 +582,7 @@ RestartPreventExitStatus=3 4
 WantedBy=default.target
 UNIT
   systemctl start "user@$uid.service"
+  wait_for_logins
   systemctl --user -M cuttle@ daemon-reload
   systemctl --quiet --global enable cuttle-runner.service
 }
@@ -646,6 +658,7 @@ main() {
   make_account
   [ "$kind" != hyperv ] || install_firewall
   # From here on programs of the account can run.
+  wait_for_logins
   loginctl enable-linger cuttle
   root_dir /opt
   root_dir /opt/cuttle
