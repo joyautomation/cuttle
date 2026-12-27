@@ -13,6 +13,11 @@ var (
 	itemLine    = regexp.MustCompile(`^([ \t]*)(?:[-*+]|([0-9]{1,9})[.)])[ \t]+(.*)$`)
 	// emptyHeading is a heading with no words: it ends the item above all the same.
 	emptyHeading = regexp.MustCompile(`^ {0,3}#{1,6}$`)
+	// underline makes the line above it a heading; wholeBold and bracketed are
+	// lines that are bold, or in brackets, from end to end.
+	underline = regexp.MustCompile(`^ {0,3}(?:=+|-+)$`)
+	wholeBold = regexp.MustCompile(`^(?:\*\*[^*]+\*\*|__[^_]+__)$`)
+	bracketed = regexp.MustCompile(`^(?:\(.*\)|\[.*\])$`)
 	// joinedFrom is the line joinQuestions (gitws) puts before a file in a folder.
 	joinedFrom = regexp.MustCompile(`^# From (.+/QUESTIONS\.md)$`)
 	// numbered is a heading that says it is a question: "Q2.", "Question 3:".
@@ -103,6 +108,58 @@ func (s section) lines() []qline {
 func (s section) marked() bool {
 	return s.level > 0 && (numbered.MatchString(s.title) || strings.Contains(quoted.ReplaceAllString(s.title, ""), "?") ||
 		bareNumber.MatchString(s.title) && hasQuestion(s.body))
+}
+
+// plainText is whether the line is plain text: no code, list item or heading.
+func plainText(l qline) bool {
+	return !l.code && strings.TrimSpace(l.s) != "" && !itemLine.MatchString(l.s) &&
+		!headingLine.MatchString(l.s) && !emptyHeading.MatchString(l.s)
+}
+
+// underlined is whether line i is a heading by the line under it.
+func underlined(lines []qline, i int) bool {
+	return plainText(lines[i]) && !underline.MatchString(lines[i].s) &&
+		i+1 < len(lines) && !lines[i+1].code && underline.MatchString(lines[i+1].s)
+}
+
+// leadLines is how many lines from line i lead in what follows, as "Pump 2:"
+// does; 0 where line i is no such line.
+func leadLines(lines []qline, i int) int {
+	if !plainText(lines[i]) || underlined(lines, i) {
+		return 0
+	}
+	t := strings.TrimSpace(lines[i].s)
+	if c := strings.TrimRight(t, "*_"); strings.HasSuffix(c, ":") || strings.HasSuffix(c, "：") {
+		if i+1 < len(lines) && !lines[i+1].code && bracketed.MatchString(strings.TrimSpace(lines[i+1].s)) {
+			return 2
+		}
+		return 1
+	}
+	if wholeBold.MatchString(t) {
+		return 1
+	}
+	return 0
+}
+
+// endsInLead is whether the last text of lines leads in what follows.
+func endsInLead(lines []qline) bool {
+	last := len(lines) - 1
+	for last >= 0 && !lines[last].code && lines[last].s == "" {
+		last--
+	}
+	for i := max(last-1, 0); i <= last; i++ {
+		if len(lines[i].s)-len(strings.TrimLeft(lines[i].s, " ")) < 2 &&
+			(i+leadLines(lines, i) == last+1 || i == last-1 && underlined(lines, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// endsSentence is whether nothing of a sentence is left to come after s.
+func endsSentence(s string) bool {
+	s = strings.TrimRight(s, "*_")
+	return s != "" && strings.ContainsRune("?.!)]}", rune(s[len(s)-1]))
 }
 
 func sections(lines []qline) []section {
@@ -290,8 +347,8 @@ func splitFile(lines []qline) (questions []string, background string, divided bo
 	}
 	for _, s := range ss {
 		if s.marked() {
-			if q, bg, ok := byHeading(ss); ok {
-				return q, bg, false
+			if q, bg, divided, ok := byHeading(ss); ok {
+				return q, bg, divided
 			}
 			return one, "", false
 		}
@@ -333,13 +390,21 @@ func titled(title string, body []qline) string {
 }
 
 // byHeading takes the headings that ask as the questions. Not ok: something
-// else in the file asks too.
-func byHeading(ss []section) (questions []string, background string, ok bool) {
+// else in the file asks too. divided: the text above a question's heading ends
+// in a line that leads it in, such as "Pump 2:".
+func byHeading(ss []section) (questions []string, background string, divided, ok bool) {
 	var bg []string
 	var cur *section
 	var body []qline
+	asks := false // text after a heading without words asks, outside a box
 	flush := func() {
 		if cur != nil {
+			// A heading without words ends the question too.
+			if i := slices.IndexFunc(body, func(l qline) bool { return !l.code && emptyHeading.MatchString(l.s) }); i >= 0 {
+				asks = asks || hasQuestion(body[i:])
+				bg = append(bg, textOf(body[i:]))
+				body = body[:i]
+			}
 			questions = append(questions, titled(cur.title, body))
 			cur, body = nil, nil
 		}
@@ -349,6 +414,9 @@ func byHeading(ss []section) (questions []string, background string, ok bool) {
 		// A heading with nothing of its own over deeper questions is a title,
 		// unless it is numbered as a question.
 		title := !numbered.MatchString(s.title) && textOf(s.body) == "" && i+1 < len(ss) && ss[i+1].level > s.level && ss[i+1].marked()
+		if (cur != nil || len(questions) > 0 || s.marked() && !title) && i+1 < len(ss) && ss[i+1].marked() {
+			divided = divided || endsInLead(s.body)
+		}
 		switch {
 		case s.marked() && !title:
 			flush()
@@ -358,7 +426,7 @@ func byHeading(ss []section) (questions []string, background string, ok bool) {
 		default:
 			flush()
 			if hasQuestion(s.body) {
-				return nil, "", false
+				return nil, "", false, false
 			}
 			if t := textOf(s.lines()); t != "" {
 				bg = append(bg, t)
@@ -366,7 +434,10 @@ func byHeading(ss []section) (questions []string, background string, ok bool) {
 		}
 	}
 	flush()
-	return questions, strings.Join(bg, "\n\n"), true
+	if asks {
+		return nil, "", false, false
+	}
+	return questions, strings.Join(bg, "\n\n"), divided, true
 }
 
 // byItem takes the top-level list items as the questions. found: there is a
@@ -397,12 +468,13 @@ func byItem(lines []qline) (questions []string, background string, divided, foun
 	starts := func(m []string, in bool) bool {
 		return m != nil && len(m[1]) < top+2 && (m[2] != "" || !hasNumbers || strings.Contains(m[3], "?") || !in)
 	}
-	// leadsIn is whether line i ends in a colon and a question comes next.
+	// leadsIn is whether line i leads in a question that comes next.
 	leadsIn := func(i int) bool {
-		if !strings.HasSuffix(strings.TrimRight(lines[i].s, "*_"), ":") {
+		n := leadLines(lines, i)
+		if n == 0 {
 			return false
 		}
-		for _, l := range lines[i+1:] {
+		for _, l := range lines[i+n:] {
 			if l.code || l.s != "" {
 				return !l.code && starts(itemLine.FindStringSubmatch(l.s), true)
 			}
@@ -418,8 +490,16 @@ func byItem(lines []qline) (questions []string, background string, divided, foun
 			m = nil
 		}
 		heading := !l.code && (headingLine.MatchString(l.s) || emptyHeading.MatchString(l.s))
-		lead := !l.code && m == nil && !heading && indent < top+2 && leadsIn(i)
+		lead := indent < top+2 && leadsIn(i)
 		divided = divided || lead && len(items) > 0
+		// Such a line, or an underlined heading, leaves the item above only
+		// where that one's sentence has ended: a box must not lose the end of
+		// a wrapped question.
+		leaves := false
+		if in && indent < top+2 && (lead || underlined(lines, i)) {
+			above := items[len(items)-1].lines
+			leaves = endsSentence(above[len(above)-1].s)
+		}
 		switch {
 		case t == "" && !l.code:
 			blank = true
@@ -430,7 +510,7 @@ func byItem(lines []qline) (questions []string, background string, divided, foun
 		case starts(m, in):
 			items = append(items, item{m[2] != "", []qline{{s: strings.TrimSpace(m[3])}}})
 			in = true
-		case in && !heading && !lead && (indent >= top+2 || !blank || m != nil):
+		case in && !heading && !leaves && (indent >= top+2 || !blank || m != nil):
 			it := &items[len(items)-1]
 			if m != nil || l.code { // a list or code inside keeps its indent
 				it.lines = append(it.lines, qline{l.s[min(indent, top):], l.code})
