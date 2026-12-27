@@ -53,7 +53,8 @@ type network struct {
 // checkEgress looks at the firewall at the first take, and then every
 // egressEvery, before a take. What must be closed is a refusal each time. What
 // must answer is one at first only: later it says nothing about the firewall,
-// so it is a line in the log when it goes, and one when it is back.
+// so it is a line in the log when it goes, and one when it is back. The same
+// goes for an address outside this guest that has no route later.
 func (g *Guest) checkEgress(ctx context.Context) error {
 	h := g.host
 	if now := h.Now(); !g.probedAt.IsZero() && now.Sub(g.probedAt) < egressEvery && !now.Before(g.probedAt) {
@@ -78,11 +79,30 @@ func (g *Guest) checkEgress(ctx context.Context) error {
 		wg.Go(func() { errs[i] = h.Connect(a.family, a.to, probeTimeout) })
 	}
 	wg.Wait()
+	lost := map[string]bool{} // by address: the host's three ports are one line in the log
 	for i, a := range as {
-		if !a.open {
+		if a.open {
+			continue
+		}
+		noRoute := g.net != nil && a.noRoute(errs[i])
+		if !noRoute {
 			if err := a.judge(errs[i]); err != nil {
 				return err
 			}
+		}
+		k := a.route()
+		lost[k] = lost[k] || noRoute
+	}
+	for _, a := range as {
+		k := a.route()
+		if a.open || lost[k] == n.down[k] {
+			continue
+		}
+		n.down[k] = lost[k]
+		if lost[k] {
+			g.log("no route to %s now, so the guest's firewall isn't tried there", k)
+		} else {
+			g.log("there is a route to %s again", k)
 		}
 	}
 	for i, a := range as {
@@ -155,6 +175,15 @@ func (n *network) attempts(own netip.AddrPort, closed []netip.AddrPort) []attemp
 	}
 	return as
 }
+
+// noRoute: the connect ended before the firewall was asked, for want of a route.
+// This guest always has one to itself, so there it stays a refusal.
+func (a attempt) noRoute(err error) bool {
+	return errors.Is(err, syscall.ENETUNREACH) && !a.to.Addr().IsLoopback()
+}
+
+// route names where the attempt goes, whatever the port.
+func (a attempt) route() string { return fmt.Sprintf("%s (%s)", a.what, a.to.Addr()) }
 
 // judge says what the end of a connect that must fail means. Only the firewall's own refusal
 // counts: a timeout is something else that stopped it, today.

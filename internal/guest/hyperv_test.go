@@ -565,3 +565,79 @@ func TestOutageIsNoFaultOfTheFirewall(t *testing.T) {
 		delete(n.answer, k)
 	}
 }
+
+// A guest that loses its routes gets ENETUNREACH from the kernel for every
+// address but its own, before the firewall is asked.
+func TestLostRouteIsNoFaultOfTheFirewall(t *testing.T) {
+	outside := []string{"192.0.2.7:8443", "160.79.104.10:443", "160.79.104.10:80", "192.0.2.1:22", "192.0.2.1:135", "192.0.2.1:445", "192.0.2.99:502"}
+	h, n := goodHyperV(t, nil)
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	h.Now = func() time.Time { return now }
+	g, err := declareHyperV(t, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log []string
+	g.Log = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+	check := func() error {
+		now, log = now.Add(egressEvery), nil
+		return g.Check(t.Context(), "/state")
+	}
+	says := func(what string, want ...string) {
+		t.Helper()
+		if err := check(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if len(log) != len(want) {
+			t.Fatalf("%s: %q, want %q", what, log, want)
+		}
+		for i := range log {
+			if !strings.Contains(log[i], want[i]) {
+				t.Errorf("%s: %q, want %q", what, log[i], want[i])
+			}
+		}
+	}
+	says("at the start")
+	for _, k := range outside {
+		n.answer[k] = syscall.ENETUNREACH
+	}
+	says("the routes go", "no route to api.anthropic.com without TLS (160.79.104.10)", "no route to the Windows host (192.0.2.1)",
+		"no route to a closed address (192.0.2.99)", "can't reach Cuttle", "can't reach api.anthropic.com")
+	says("still gone")
+
+	// The connects to itself need no route, so they still show the firewall.
+	for _, k := range []string{theListener, "smc " + theListener} {
+		for _, c := range []struct {
+			err  error
+			says string
+		}{
+			{nil, "off or has a hole"},
+			{os.ErrDeadlineExceeded, "it wasn't the firewall"},
+			{syscall.ENETUNREACH, "it wasn't the firewall"},
+		} {
+			n.answer[k] = c.err
+			refused(t, fmt.Sprintf("%s: %v without routes", k, c.err), check(), c.says)
+		}
+		delete(n.answer, k)
+	}
+	// A lost route excuses only itself: any other answer from outside still counts.
+	for _, k := range outside[2:] {
+		for _, c := range []struct {
+			err  error
+			says string
+		}{
+			{nil, "off or has a hole"},
+			{os.ErrDeadlineExceeded, "it wasn't the firewall"},
+			{syscall.ECONNREFUSED, "it wasn't the firewall"},
+		} {
+			n.answer[k] = c.err
+			refused(t, fmt.Sprintf("%s: %v without routes", k, c.err), check(), c.says)
+		}
+		n.answer[k] = syscall.ENETUNREACH
+	}
+
+	clear(n.answer)
+	says("the routes are back", "a route to api.anthropic.com without TLS", "a route to the Windows host", "a route to a closed address",
+		"can reach Cuttle", "can reach api.anthropic.com")
+	says("still there")
+}
