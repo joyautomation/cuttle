@@ -5,12 +5,15 @@
 #
 #   ./cuttle guest-setup | cat > ~/guest-setup.sh
 #   less ~/guest-setup.sh
-#   sudo sh ~/guest-setup.sh KIND ADDRESS MODE [own-ca]
+#   sudo sh ~/guest-setup.sh lima ADDRESS MODE [own-ca]
+#   sudo sh ~/guest-setup.sh hyperv ADDRESS MODE CUTTLE_IP RESOLVER [own-ca]
 #
-#   KIND     lima
-#   ADDRESS  Cuttle's address for runners: https://<name>:8443
-#   MODE     api-key, or subscription for your own Claude plan
-#   own-ca   Cuttle's https certificate comes from a CA of your own (root.crt)
+#   lima, hyperv   what the guest runs on: a Mac, or Windows with Hyper-V
+#   ADDRESS    Cuttle's address for runners: https://<name>:8443
+#   MODE       api-key, or subscription for your own Claude plan
+#   CUTTLE_IP  the IPv4 address behind that name: the guest's firewall needs it
+#   RESOLVER   the IPv4 address of the DNS server that the guest asks
+#   own-ca     Cuttle's https certificate comes from a CA of your own (root.crt)
 #
 # It refuses a machine that isn't such a guest, before it changes anything. Run
 # it again at any time: after a run that stopped, or with a newer cuttle.
@@ -25,6 +28,15 @@
 #   /etc/apparmor.d/cuttle-bwrap      the profile of that copy
 #   /etc/systemd/system/cuttle-bwrap-copy.*      makes the copy again when Ubuntu updates bubblewrap
 #   /etc/systemd/user/cuttle-runner.service      the runner
+# And on Hyper-V, before the account:
+#   /etc/modprobe.d/cuttle-no-vsock.conf   no sockets to the Windows host, and none that the firewall can't tell the
+#                                     owner of; then the initramfs. The first run may end here and ask for a restart
+#   /etc/apt/preferences.d/cuttle-guest   root's programs that could fetch something for the runner stay out
+#   /etc/hosts, /etc/systemd/resolved.conf.d/50-cuttle.conf   Cuttle's name, and the DNS server
+#   /etc/subuid, /etc/subgid          the account's lines go
+#   /etc/cuttle/egress.nft, /etc/cuttle/egress-check.sh   the guest's firewall: what the account may reach
+#   /etc/systemd/system/cuttle-egress.service, user@<number>.service.d   without it nothing of the account starts
+#   nftables.service                  masked: it would empty that firewall
 # To take it away, delete the guest.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -50,6 +62,7 @@ naut_repo=@NAUT_REPO@
 naut_commit=@NAUT_COMMIT@
 
 mark=/etc/cuttle/guest
+rules=/etc/cuttle/egress.nft
 bin=/opt/cuttle/bin
 lib=/opt/cuttle/libexec
 work= # the directory for downloads, while there is one
@@ -61,23 +74,60 @@ refuse() { stop "$* Nothing was changed."; }
 
 usage() {
   echo "usage: sudo sh guest-setup.sh lima https://<name>:8443 api-key|subscription [own-ca]" >&2
+  echo "       sudo sh guest-setup.sh hyperv https://<name>:8443 api-key|subscription <Cuttle's IPv4 address> <DNS server's IPv4 address> [own-ca]" >&2
   exit 2
 }
 
 # --- What it refuses. Nothing here changes anything. ---
 
 check_args() {
-  [ $# -ge 3 ] && [ $# -le 4 ] || usage
-  kind=$1 server=$2 mode=$3 ca=${4:-}
+  [ $# -ge 3 ] || usage
+  kind=$1 server=$2 mode=$3
+  shift 3
   case $kind in
   lima) virt=apple ;;
+  hyperv) virt=microsoft ;;
   *) usage ;;
   esac
+  if [ "$kind" = hyperv ]; then
+    [ $# -ge 2 ] || usage
+    cuttle_ip=$1 resolver=$2
+    shift 2
+  fi
+  [ $# -le 1 ] || usage
+  ca=${1:-}
   case $server in https://?*) ;; *) usage ;; esac
   # It goes into the unit's text, where other characters could mean something.
   case ${server#https://} in *[!A-Za-z0-9.:-]*) refuse "The address may hold only a name and a port: https://<name>:8443." ;; esac
   case $mode in api-key | subscription) ;; *) usage ;; esac
   case $ca in '' | own-ca) ;; *) usage ;; esac
+  [ "$kind" != hyperv ] || check_network
+}
+
+# is_ipv4 TEXT: one address of one machine, in the usual form. It goes into the
+# firewall's rules, where other characters could mean something.
+is_ipv4() (
+  case $1 in '' | *[!0-9.]* | .* | *. | *..*) exit 1 ;; esac
+  IFS=.
+  set -- $1
+  [ $# = 4 ] || exit 1
+  for n in "$@"; do
+    case $n in 0?* | ????*) exit 1 ;; esac
+    [ "$n" -le 255 ] || exit 1
+  done
+  [ "$1" != 0 ] && [ "$1" != 127 ] && [ "$1" -lt 224 ]
+)
+
+check_network() {
+  is_ipv4 "$cuttle_ip" || refuse "Cuttle's address must be the IPv4 address of one machine, such as 192.0.2.7, and not this guest."
+  is_ipv4 "$resolver" || refuse "The DNS server must be the IPv4 address of one machine, such as 192.0.2.1, and not this guest."
+  name=${server#https://}
+  port=443
+  case $name in *:*) port=${name#*:} name=${name%%:*} ;; esac
+  case $port in '' | *[!0-9]* | 0* | ??????*) refuse "\"$port\" is no port: https://<name>:8443." ;; esac
+  [ "$port" -le 65535 ] || refuse "\"$port\" is no port: https://<name>:8443."
+  case $name in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9] | *..* | [Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]) refuse "\"$name\" is no name for Cuttle." ;; esac
+  case $name in *[!0-9.]*) ;; *) [ "$name" = "$cuttle_ip" ] || refuse "Cuttle's address is $cuttle_ip in one place and $name in the other." ;; esac
 }
 
 check_machine() {
@@ -108,6 +158,32 @@ check_programs() {
   for d in /snap/lxd /snap/docker /var/lib/lxd; do
     [ ! -e "$d" ] || refuse "$d is here. A guest for the runner has no program for containers: make one without it."
   done
+}
+
+# Root's programs that fetch or mount something when any account asks, those that
+# give an account further numbers, and those by which Windows reads and writes here.
+unwanted="snapd packagekit fwupd modemmanager udisks2 open-vm-tools lxd-installer multipath-tools open-iscsi fuse3 uidmap linux-cloud-tools-common"
+
+check_hyperv() {
+  [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] || refuse "Run this with sudo as the guest's own login, not as root: the firewall lets that login out."
+  admin_uid=$(id -u "$SUDO_USER") || refuse "There is no account $SUDO_USER."
+  here=
+  for p in $unwanted; do
+    got=$(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null || true)
+    case $got in '' | not-installed | config-files) ;; *) here="$here $p" ;; esac
+  done
+  [ -z "$here" ] || refuse "A guest for the runner on Hyper-V has none of these packages, by which the runner's account could get out or become another:$here. Take them out: sudo apt-get purge$here"
+  for d in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin; do
+    for p in newuidmap newgidmap; do
+      [ ! -e "$d/$p" ] || refuse "$d/$p is here, which gives an account further numbers. Take it out."
+    done
+  done
+  [ ! -e /usr/bin/cloud-init ] || [ -e /etc/cloud/cloud-init.disabled ] ||
+    refuse "cloud-init is on: a disk that somebody attaches later could change this guest. Turn it off: sudo touch /etc/cloud/cloud-init.disabled"
+  # Another address for Cuttle's name, in a line that isn't ours.
+  got=$(awk -v name="$name" -v ip="$cuttle_ip" '/# cuttle guest-setup$/ { next } { sub(/#.*/, "") }
+    { for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name) && $1 != ip) print $1 }' /etc/hosts | head -n 1)
+  [ -z "$got" ] || refuse "/etc/hosts has $got for $name, not $cuttle_ip."
 }
 
 is_ours() { [ -f "$mark" ] && [ ! -L "$mark" ] && [ "$(stat -c %u "$mark")" = 0 ]; }
@@ -198,7 +274,146 @@ root_dir() {
 }
 
 add_packages() {
-  apt-get -q -y -o DPkg::Lock::Timeout=900 install --no-install-recommends bubblewrap git curl ca-certificates unattended-upgrades
+  apt-get -q -y -o DPkg::Lock::Timeout=900 install --no-install-recommends bubblewrap git curl ca-certificates unattended-upgrades $more_packages
+}
+
+# The kernel loads these when any account asks for such a socket. vsock is the way
+# to the Windows host, and the others stand on it. The packets of smc and rxrpc are
+# the kernel's own, so the firewall can't tell whose they are; it refuses them,
+# and this is a second line. A module that is loaded already stays, so then the
+# guest must start anew, before there is an account that could use it.
+block_modules() {
+  conf=/etc/modprobe.d/cuttle-no-vsock.conf
+  modules="vsock hv_sock vsock_loopback vsock_diag vhost_vsock vmw_vsock_vmci_transport vmw_vmci vmw_vsock_virtio_transport vmw_vsock_virtio_transport_common smc smc_diag rxrpc"
+  for m in $modules; do echo "install $m /bin/false"; done | put $conf
+  # The first modules come from the initramfs, which has a copy of that file.
+  sum=$(sha256sum <$conf)
+  if [ "$(cat /etc/cuttle/initramfs 2>/dev/null)" != "$sum" ]; then
+    update-initramfs -u -k all
+    echo "$sum" | put /etc/cuttle/initramfs
+  fi
+  for m in $modules; do
+    if grep -q "^$m " /proc/modules; then
+      say "RESTART THIS GUEST, then run the same line again. The kernel has loaded $m, which must not be there, and only a restart takes it away. Nothing is set up yet."
+      exit 3
+    fi
+  done
+}
+
+# Cuttle's name needs no DNS server, and the guest asks one for the rest.
+name_cuttle() {
+  { grep -v '# cuttle guest-setup$' /etc/hosts || true
+    [ "$name" = "$cuttle_ip" ] || echo "$cuttle_ip $name # cuttle guest-setup"
+  } >/etc/cuttle/hosts
+  cmp -s /etc/cuttle/hosts /etc/hosts || put /etc/hosts </etc/cuttle/hosts
+  rm /etc/cuttle/hosts
+  mkdir -p /etc/systemd/resolved.conf.d
+  put /etc/systemd/resolved.conf.d/50-cuttle.conf <<CONF
+[Resolve]
+DNS=$resolver
+Domains=~.
+LLMNR=no
+MulticastDNS=no
+CONF
+  systemctl restart systemd-resolved.service
+}
+
+keep_out() {
+  put /etc/apt/preferences.d/cuttle-guest <<CONF
+Explanation: Cuttle's guest: programs of root that could fetch something for the runner's account
+Package: $unwanted
+Pin: release a=*
+Pin-Priority: -1
+CONF
+}
+
+# What the account may reach: names, Anthropic, Cuttle. The rules go by the
+# number of a packet's account. The last one has no number: it refuses every
+# other account, and every packet that has none.
+install_firewall() {
+  [ "$uid" -lt 60000 ] && [ "$uid" != "$admin_uid" ] || stop "the account cuttle has the number $uid, which the firewall can't tell from others"
+  # The kernel's name for the account is in the rules and in a file's name.
+  if [ -e "$rules" ]; then
+    got=$(sed -n 's/^    meta skuid \([0-9]*\) jump runner$/\1/p' "$rules")
+    [ -z "$got" ] || [ "$got" = "$uid" ] || stop "the firewall's rules ($rules) are for account number $got, and cuttle is $uid. Make a new guest"
+  fi
+  for f in /etc/systemd/system/user@*.service.d/cuttle-egress.conf; do
+    [ ! -e "$f" ] || [ "$f" = "/etc/systemd/system/user@$uid.service.d/cuttle-egress.conf" ] || stop "$f is for another account number than cuttle's, $uid. Make a new guest"
+  done
+  # useradd gives an account a range of further numbers.
+  for f in /etc/subuid /etc/subgid; do
+    { [ ! -e $f ] || grep -v -e '^cuttle:' -e "^$uid:" $f || true; } | put $f
+  done
+
+  put "$rules" <<RULES
+# What the runner's account may reach. Accounts by number: $uid cuttle, $admin_uid this guest's login.
+# The last rule of output has no number, so it refuses what no other rule knows.
+table inet cuttle_egress
+delete table inet cuttle_egress
+table inet cuttle_egress {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    ct state established,related accept
+    meta skuid $uid jump runner
+    meta skuid 0-999 accept
+    meta skuid $admin_uid accept
+    meta skuid 61184-65519 accept
+    counter reject with icmpx admin-prohibited
+  }
+  chain runner {
+    ip daddr 127.0.0.53 udp dport 53 accept
+    ip daddr 127.0.0.53 tcp dport 53 accept
+    ip daddr { 160.79.104.0/23, 153.61.224.0/22 } tcp dport 443 accept
+    ip daddr $cuttle_ip tcp dport $port accept
+    counter reject with icmpx admin-prohibited
+  }
+}
+RULES
+  put /etc/cuttle/egress-check.sh <<'CHECK'
+#!/bin/sh
+# The last rule of each chain must be a plain reject, with no account and no other condition in it.
+for c in output runner; do
+  /usr/sbin/nft list chain inet cuttle_egress $c | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ' | tail -1 |
+    grep -qE '^[[:space:]]*(counter packets [0-9]+ bytes [0-9]+ )?reject( with icmpx admin-prohibited)?$' || { echo "chain $c does not end in a plain reject"; exit 1; }
+done
+CHECK
+  # No Condition...= here: one that isn't met is no failure, and the account would start without rules.
+  put /etc/systemd/system/cuttle-egress.service <<'UNIT'
+[Unit]
+Description=Cuttle: what the runner's account may reach
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/cuttle/egress.nft
+ExecStart=/bin/sh /etc/cuttle/egress-check.sh
+[Install]
+WantedBy=multi-user.target
+UNIT
+  mkdir -p "/etc/systemd/system/user@$uid.service.d"
+  put "/etc/systemd/system/user@$uid.service.d/cuttle-egress.conf" <<'UNIT'
+[Unit]
+Requires=cuttle-egress.service
+After=cuttle-egress.service
+UNIT
+  # Ubuntu's own service starts and ends with an empty set of rules.
+  systemctl --quiet mask --now nftables.service
+  systemctl daemon-reload
+  systemctl --quiet enable cuttle-egress.service
+  if systemctl --quiet is-active cuttle-egress.service; then
+    # Never by a restart of the unit: that would end the account's programs, and a request with them.
+    nft -f "$rules" && sh /etc/cuttle/egress-check.sh || firewall_failed
+  else
+    systemctl start cuttle-egress.service || firewall_failed
+  fi
+}
+
+firewall_failed() {
+  systemctl stop "user@$uid.service" || true
+  stop "the guest's firewall ($rules) doesn't load, for the reason above, so the runner is STOPPED. It starts again only with rules that load: run this script again"
 }
 
 install_packages() {
@@ -228,7 +443,6 @@ make_account() {
   uid=$(id -u cuttle)
   [ "$uid" -ge 1000 ] && [ "$(id -G cuttle)" = "$(id -g cuttle)" ] && [ "$(id -Gn cuttle)" = cuttle ] ||
     stop "the account cuttle isn't as this script makes it: $(id cuttle). It must be in its own group only"
-  loginctl enable-linger cuttle
 }
 
 install_programs() {
@@ -356,10 +570,18 @@ finish() {
     echo "  sudo systemctl --user -M cuttle@ restart cuttle-runner"
     return 0
   fi
+  take="sudo -H -u cuttle sh -c 'umask 077; mkdir -p ~/.config/cuttle; cat > ~/.config/cuttle/<name>'"
+  if [ "$kind" = hyperv ]; then
+    where="On the PC that this guest runs on, in cmd.exe (PowerShell has no \"<\"), for each of these files:"
+    line="ssh $SUDO_USER@<guest> \"$take\" < <file>"
+  else
+    where="On the computer that this guest runs on, for each of these files:"
+    line="limactl shell <guest> $take < <file>"
+  fi
   cat <<TEXT
-Now the keys. On the computer that this guest runs on, for each of these files:
+Now the keys. $where
 
-  limactl shell <guest> sudo -H -u cuttle sh -c 'umask 077; mkdir -p ~/.config/cuttle; cat > ~/.config/cuttle/<name>' < <file>
+  $line
 
   <name>         <file>
   runner-token   what \`cuttle runner-token add --auth $mode\` made
@@ -383,6 +605,7 @@ main() {
   check_args "$@"
   check_machine
   check_programs
+  [ "$kind" != hyperv ] || check_hyperv
   check_fresh
   check_cuttle
 
@@ -393,8 +616,18 @@ main() {
 
   root_dir /etc/cuttle
   printf '# Made by `cuttle guest-setup`.\nkind=%s\n' "$kind" | put "$mark"
+  more_packages=
+  if [ "$kind" = hyperv ]; then
+    block_modules
+    name_cuttle
+    keep_out
+    more_packages=nftables
+  fi
   install_packages
   make_account
+  [ "$kind" != hyperv ] || install_firewall
+  # From here on programs of the account can run.
+  loginctl enable-linger cuttle
   root_dir /opt
   root_dir /opt/cuttle
   root_dir "$bin"
