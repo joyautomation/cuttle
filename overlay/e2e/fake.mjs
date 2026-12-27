@@ -29,7 +29,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	const q = clone(review); Object.assign(q, { id: 'r-q', title: 'Has questions', state: 'questions', commit: '', tree: '', flags: [] });
 	q.rounds = [{ ...q.rounds[0], questions: ['Latch the trip? ' + HOSTILE, 'Which tag?'] }];
 	q.round = 1;
-	const details = { [review.id]: review, 'r-nochange': nochange, 'r-hostile': hostile, 'r-stale': stale, 'r-q': q,
+	const qreal = clone(q); qreal.id = 'r-qreal';
+	const details = { [review.id]: review, 'r-nochange': nochange, 'r-hostile': hostile, 'r-stale': stale, 'r-q': q, 'r-qreal': qreal,
 		'r-applied': fixture('detail_applied'), 'r-applyfail': fixture('detail_apply_failed'), 'r-queued': fixture('detail_queued') };
 	state.details = details;
 	details['r-applied'].id = 'r-applied'; details['r-applyfail'].id = 'r-applyfail'; details['r-queued'].id = 'r-queued';
@@ -266,7 +267,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (res.destroyed) return;
 			res.writeHead(200, { 'content-type': 'application/json' }).end(body); return;
 		}
-		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|apply-now|apply-again|comment|reject|revert|events|lost|stop|pickup|drop))?$/.exec(path);
+		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|revert|events|lost|stop|pickup|drop))?$/.exec(path);
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }

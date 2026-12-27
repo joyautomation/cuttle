@@ -286,6 +286,7 @@
 	{#if questions.length}
 		<section aria-label="Questions">
 			<h3>Questions</h3>
+			{#if round?.questions_background}<Prose text={round.questions_background} />{/if}
 			{#each questions as q, i}
 				<label><Prose text={q} /><textarea rows="2" bind:value={draft.answers[i]}></textarea></label>
 			{/each}

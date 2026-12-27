@@ -840,16 +840,16 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		}))
 		return errors.Join(err, terr)
 	}
-	questions := SplitQuestions(ing.Questions)
+	questions, background := SplitQuestions(ing.Questions)
 	if len(questions) > 0 && len(ing.Changed) == 0 && !l.TimedOut && !l.OverBudget {
 		_, err := b.Store.Transition(r.ID, store.Questions, store.From(store.Working, func(x *store.Request) error {
-			x.Latest().Questions = questions
+			x.Latest().Questions, x.Latest().QuestionsBackground = questions, background
 			return nil
 		}))
 		return err
 	}
 	return b.toGating(ctx, r.ID, ing, func(x *store.Round) {
-		x.Questions = questions
+		x.Questions, x.QuestionsBackground = questions, background
 	}, l.OverBudget)
 }
 

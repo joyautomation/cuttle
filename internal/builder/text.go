@@ -102,7 +102,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 ## Rules
 
 Follow AGENTS.md at the root of the tree. In short:
-- When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop.
+- When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop. Write one numbered item per question, with its options and your proposal inside that item.
 - Before changing a unit the request didn't name, say so.
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
@@ -217,54 +217,6 @@ func cap(s string, n int) string {
 		return s[:n]
 	}
 	return s
-}
-
-// SplitQuestions turns QUESTIONS.md into one entry per question: a list
-// item or a numbered line starts a question; other lines continue it. A
-// file with no list is one question.
-func SplitQuestions(text string) []string {
-	var out []string
-	var cur []string
-	flush := func() {
-		if q := strings.TrimSpace(strings.Join(cur, "\n")); q != "" && len(out) < maxQuestions {
-			out = append(out, cap(q, maxItem))
-		}
-		cur = nil
-	}
-	for _, line := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "#") {
-			continue
-		}
-		if start := listItem(t); start != "" {
-			flush()
-			cur = []string{start}
-			continue
-		}
-		if t == "" {
-			continue
-		}
-		cur = append(cur, t)
-	}
-	flush()
-	if len(out) == 0 {
-		return []string{}
-	}
-	return out
-}
-
-func listItem(t string) string {
-	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
-		return strings.TrimSpace(t[2:])
-	}
-	i := 0
-	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
-		i++
-	}
-	if i > 0 && i < len(t) && (t[i] == '.' || t[i] == ')') {
-		return strings.TrimSpace(t[i+1:])
-	}
-	return ""
 }
 
 // UnitOf returns the unit a repo path belongs to: units/<u>/... → u.
@@ -572,6 +524,9 @@ func Record(r store.Request) []byte {
 			continue
 		}
 		fmt.Fprintf(&b, "\n## Questions, round %d\n\n", x.N)
+		if x.QuestionsBackground != "" {
+			fmt.Fprintf(&b, "%s\n\n", x.QuestionsBackground)
+		}
 		for _, q := range x.Questions {
 			fmt.Fprintf(&b, "- %s\n", q)
 		}

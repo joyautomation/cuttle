@@ -52,3 +52,9 @@ describe('inline', () => {
 		expect(text('<script>alert(1)</script> [go](javascript:alert(1)) ![i](x)')).toBe('<script>alert(1)</script> [go](javascript:alert(1)) ![i](x)');
 	});
 });
+
+describe('blocks: lines that go on', () => {
+	it('keeps a wrapped line with its list item, and a numbered line on its own', () => {
+		expect(blocks('- a\n  b\n\nc\n1. d\n2. e')).toEqual([{ t: 'li', text: 'a b' }, { t: 'p', text: 'c' }, { t: 'p', text: '1. d' }, { t: 'p', text: '2. e' }]);
+	});
+});

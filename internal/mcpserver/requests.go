@@ -79,6 +79,7 @@ type requestView struct {
 	PickupText   *words       `json:"pickup_text,omitempty"`
 	FailedReason *words       `json:"failed_reason,omitempty"`
 	Questions    []question   `json:"questions"`
+	Background   *words       `json:"questions_background,omitempty"`
 	Summary      *words       `json:"summary,omitempty"`
 	Assumptions  []words      `json:"assumptions"`
 	Overrides    []words      `json:"overrides"`
@@ -168,9 +169,9 @@ const (
 	maxScreens = 2100
 )
 
-// maxQuestion shows a question whole: the builder keeps at most 2000 bytes of
-// one, and an answer should be to all of it.
-const maxQuestion = 2000
+// maxQuestion shows a question whole: the builder keeps at most 16 KiB of one
+// (2000 bytes when there are several), and an answer should be to all of it.
+const maxQuestion = 16<<10 + 200
 
 func (a requestArgs) subject() string { return a.ID }
 func (a diffArgs) subject() string    { return a.ID }
@@ -312,6 +313,7 @@ func viewRequest(d api.Detail) requestView {
 			qs = append(qs, question{Number: i + 1, Text: rm.quote(byAgent, q, maxQuestion)})
 		}
 		v.Questions = keep(rm, qs)
+		v.Background = rm.fit(rm.quote(byAgent, l.QuestionsBackground, 3000))
 	}
 	var flags []flagView
 	for _, f := range d.Flags {

@@ -21,7 +21,8 @@ export function blocks(src: string): Block[] {
 	const lines = src.replace(/\r\n?/g, '\n').split('\n');
 	let fence: string[] | null = null;
 	let para: string[] = [];
-	const flush = () => { if (para.length) out.push({ t: 'p', text: para.join(' ') }); para = []; };
+	let item: Block | null = null; // the list item that the next line may continue
+	const flush = () => { if (para.length) out.push({ t: 'p', text: para.join(' ') }); para = []; item = null; };
 	for (const raw of lines) {
 		const line = clean(raw);
 		if (/^```/.test(line)) {
@@ -33,9 +34,15 @@ export function blocks(src: string): Block[] {
 		const h = /^#{1,6}\s+(.*)$/.exec(line);
 		const li = /^\s*[-*]\s+(.*)$/.exec(line);
 		if (h) { flush(); out.push({ t: 'h', text: h[1] }); }
-		else if (li) { flush(); out.push({ t: 'li', text: li[1] }); }
+		else if (li) { flush(); out.push(item = { t: 'li', text: li[1] }); }
 		else if (line.trim() === '') flush();
-		else para.push(line.trim());
+		else {
+			// A numbered line starts a line of its own: its number stays as written.
+			if (/^\s*\d{1,9}[.)]\s/.test(line)) flush();
+			// As in Markdown, a line right under a list item is the rest of it.
+			if (item) item.text += ' ' + line.trim();
+			else para.push(line.trim());
+		}
 	}
 	if (fence) out.push({ t: 'code', text: fence.join('\n') });
 	flush();
