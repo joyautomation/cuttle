@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
+	import { alsoText, aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -397,6 +397,8 @@
 				{#if d.apply.at_start}<p class="notice">{atStartText(d.apply)}</p>{/if}
 				{#each d.apply.units as u}
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(unitSaid(u))}{u.error ? ` (${clean(u.error)})` : ''}</p>
+					{@const runs = runsNow(d, u.unit, inst)}
+					{#if runs}<p class="unit">{runs}</p>{/if}
 					{@const undone = undoneText(u)}
 					{#if undone}
 						<div class="notice" role="note" aria-label="Saved values of {clean(u.unit)}">
