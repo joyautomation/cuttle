@@ -25,7 +25,8 @@ export function blocks(src: string): Block[] {
 	const flush = () => { if (para.length) out.push({ t: 'p', text: para.join(' ') }); para = []; item = null; };
 	for (const raw of lines) {
 		const line = clean(raw);
-		if (/^```/.test(line)) {
+		// Backticks with more backticks behind them are text, not a fence.
+		if (fence ? /^```/.test(line) : /^```[^`]*$/.test(line)) {
 			if (fence) { out.push({ t: 'code', text: fence.join('\n') }); fence = null; }
 			else { flush(); fence = []; }
 			continue;
@@ -39,6 +40,8 @@ export function blocks(src: string): Block[] {
 		else {
 			// A numbered line starts a line of its own: its number stays as written.
 			if (/^\s*\d{1,9}[.)]\s/.test(line)) flush();
+			// A table, a quote or a "+" item under an item is not the rest of it.
+			if (item && /^\s*(\||>|\+\s)/.test(line)) flush();
 			// As in Markdown, a line right under a list item is the rest of it.
 			if (item) item.text += ' ' + line.trim();
 			else para.push(line.trim());

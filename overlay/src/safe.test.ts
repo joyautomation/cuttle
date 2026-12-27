@@ -58,3 +58,14 @@ describe('blocks: lines that go on', () => {
 		expect(blocks('- a\n  b\n\nc\n1. d\n2. e')).toEqual([{ t: 'li', text: 'a b' }, { t: 'p', text: 'c' }, { t: 'p', text: '1. d' }, { t: 'p', text: '2. e' }]);
 	});
 });
+
+describe('blocks: what stands under an item', () => {
+	it('does not glue a table, a quote or a plus item into the item above', () => {
+		expect(blocks('- a\n| x | y |\n|---|---|').map((b) => b.t)).toEqual(['li', 'p']);
+		expect(blocks('- a\n> said')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '> said' }]);
+		expect(blocks('- a\n+ b')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '+ b' }]);
+	});
+	it('shows a line of backticks that opens no code block', () => {
+		expect(blocks('```x``` is the tag. Latch?\n\nmore')).toEqual([{ t: 'p', text: '```x``` is the tag. Latch?' }, { t: 'p', text: 'more' }]);
+	});
+});

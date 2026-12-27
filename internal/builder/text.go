@@ -81,7 +81,18 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 	}
 	if len(r.Answers) > 0 {
 		b.WriteString("\n## Your questions and the answers\n")
+		round := 0
 		for _, a := range r.Answers {
+			// What stood around the questions says what they are about, and
+			// often what was proposed. QUESTIONS.md is gone by now.
+			if a.Round != round {
+				round = a.Round
+				for _, x := range r.Rounds {
+					if x.N == round && x.QuestionsBackground != "" {
+						fmt.Fprintf(&b, "\nWhat you wrote around the questions, round %d:\n\n%s\n", round, x.QuestionsBackground)
+					}
+				}
+			}
 			fmt.Fprintf(&b, "\nQ (round %d): %s\nA: %s\n", a.Round, a.Q, a.A)
 		}
 	}
@@ -524,11 +535,14 @@ func Record(r store.Request) []byte {
 			continue
 		}
 		fmt.Fprintf(&b, "\n## Questions, round %d\n\n", x.N)
-		if x.QuestionsBackground != "" {
-			fmt.Fprintf(&b, "%s\n\n", noHeadings(x.QuestionsBackground))
+		if x.QuestionsContained && x.QuestionsBackground != "" {
+			fmt.Fprintf(&b, "%s\n\n", quoteAll(x.QuestionsBackground))
 		}
 		for _, q := range x.Questions {
-			fmt.Fprintf(&b, "- %s\n", noHeadings(q))
+			if x.QuestionsContained {
+				q = contain(q, "  ")
+			}
+			fmt.Fprintf(&b, "- %s\n", q)
 		}
 	}
 	if len(r.Answers) > 0 {
@@ -541,7 +555,11 @@ func Record(r store.Request) []byte {
 			if a.Via != "" {
 				by = " (" + byVia(a.By, a.Via) + ")"
 			}
-			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", noHeadings(a.Q), by, quoteVia(a.A, a.Via, "  > "))
+			q := a.Q
+			if slices.ContainsFunc(r.Rounds, func(x store.Round) bool { return x.N == a.Round && x.QuestionsContained }) {
+				q = contain(q, "    ") // further in than "  A:", so none of it reads as one
+			}
+			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", q, by, quoteVia(a.A, a.Via, "  > "))
 		}
 	}
 	if len(r.Comments) > 0 {

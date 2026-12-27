@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,5 +242,26 @@ func TestLogHoldsNoKey(t *testing.T) {
 	}
 	if strings.Contains(l, "sk-ant") || strings.Contains(l, "aaaa") {
 		t.Errorf("log:\n%s", l)
+	}
+}
+
+// A question too big for one answer is cut, never left out: answering needs its
+// number.
+func TestGetRequestKeepsEveryQuestion(t *testing.T) {
+	e := setup(t)
+	cs := e.connect("laptop")
+	e.f.detail = asking()
+	id := e.f.detail.ID
+	for name, qs := range map[string][]string{
+		"one":   {strings.Repeat("<a>&", 4000)},
+		"two":   {strings.Repeat("<a>&", 4000), "Short?"},
+		"fifty": slices.Repeat([]string{strings.Repeat("<", 2000)}, 50),
+	} {
+		e.f.detail.Rounds[1].Questions = qs
+		var v requestView
+		s := e.into(cs, "get_request", map[string]any{"id": id}, &v)
+		if len(v.Questions) != len(qs) || !v.Truncated || v.Questions[len(qs)-1].Text == nil || len(s) > maxResult {
+			t.Errorf("%s: %d of %d questions, truncated %v, %d bytes", name, len(v.Questions), len(qs), v.Truncated, len(s))
+		}
 	}
 }

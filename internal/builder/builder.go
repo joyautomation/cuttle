@@ -844,12 +844,14 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 	if len(questions) > 0 && len(ing.Changed) == 0 && !l.TimedOut && !l.OverBudget {
 		_, err := b.Store.Transition(r.ID, store.Questions, store.From(store.Working, func(x *store.Request) error {
 			x.Latest().Questions, x.Latest().QuestionsBackground = questions, background
+			x.Latest().QuestionsContained = len(questions) > 0
 			return nil
 		}))
 		return err
 	}
 	return b.toGating(ctx, r.ID, ing, func(x *store.Round) {
 		x.Questions, x.QuestionsBackground = questions, background
+		x.QuestionsContained = len(questions) > 0
 	}, l.OverBudget)
 }
 

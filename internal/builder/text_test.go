@@ -17,7 +17,7 @@ func TestSplitQuestions(t *testing.T) {
 	if got, _ := SplitQuestions("Should the trip latch?\nIt matters for restart."); len(got) != 1 {
 		t.Errorf("no list: %q", got)
 	}
-	if got, _ := SplitQuestions("# only a heading\n"); got == nil || len(got) != 0 {
+	if got, _ := SplitQuestions("\n \n"); got == nil || len(got) != 0 {
 		t.Errorf("empty: %#v", got)
 	}
 }

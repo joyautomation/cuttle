@@ -3,20 +3,25 @@ package builder
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 var (
-	headingStart = regexp.MustCompile(`^ {0,3}#{1,6}([ \t\r]|$)`)
-	blankRuns    = regexp.MustCompile(`\n{3,}`)
-	headingLine  = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
-	itemLine     = regexp.MustCompile(`^([ \t]*)(?:[-*+]|([0-9]{1,9})[.)])[ \t]+(.*)$`)
+	blankRuns   = regexp.MustCompile(`\n{3,}`)
+	headingLine = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`)
+	itemLine    = regexp.MustCompile(`^([ \t]*)(?:[-*+]|([0-9]{1,9})[.)])[ \t]+(.*)$`)
 	// joinedFrom is the line joinQuestions (gitws) puts before a file in a folder.
 	joinedFrom = regexp.MustCompile(`^# From (.+/QUESTIONS\.md)$`)
-	// numbered is a heading that says it is a question: "Q2.", "Question 3:", "1)".
-	numbered = regexp.MustCompile(`^(?:\*\*)?(?:[Qq][0-9]+|[Qq]uestion +[0-9]+|[0-9]+[.)])(?:[^\pL\pN]|$)`)
+	// numbered is a heading that says it is a question: "Q2.", "Question 3:".
+	// A number alone ("1. Context") says no such thing.
+	numbered   = regexp.MustCompile(`^(?:\*\*)?(?:[Qq][0-9]+|[Qq]uestion +[0-9]+)(?:[^\pL\pN]|$)`)
+	bareNumber = regexp.MustCompile(`^(?:\*\*)?[0-9]+[.)](?:[^\pL\pN]|$)`)
 	// quoted is text somebody else said, or code: a "?" in it asks nothing here.
 	quoted = regexp.MustCompile("`[^`]*`|\"[^\"]*\"|“[^”]*”")
+	// breaks makes every line break of the agent's a "\n": Markdown takes a
+	// lone "\r" for one too.
+	lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 )
 
 // qline is a line of QUESTIONS.md; a line of a code block is only text.
@@ -28,8 +33,9 @@ type qline struct {
 func qlines(text string) []qline {
 	var out []qline
 	fence := ""
-	for _, s := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		s = strings.TrimRight(s, " \t\r")
+	for _, s := range strings.Split(lineBreaks.Replace(text), "\n") {
+		// Every file of a folder may start with a byte order mark.
+		s = untab(strings.TrimRight(strings.TrimPrefix(s, "\ufeff"), " \t"))
 		t := strings.TrimSpace(s)
 		switch {
 		case fence != "":
@@ -37,7 +43,8 @@ func qlines(text string) []qline {
 			if strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "" {
 				fence = ""
 			}
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+		// Backticks with more backticks behind them are text, not a fence.
+		case strings.HasPrefix(t, "~~~") || strings.HasPrefix(t, "```") && !strings.Contains(strings.TrimLeft(t, "`"), "`"):
 			fence = t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
 			out = append(out, qline{s, true})
 		default:
@@ -45,6 +52,19 @@ func qlines(text string) []qline {
 		}
 	}
 	return out
+}
+
+// untab writes the tabs that indent a line as spaces, to columns of 4.
+func untab(s string) string {
+	n, i := 0, 0
+	for ; i < len(s) && (s[i] == ' ' || s[i] == '\t'); i++ {
+		if s[i] == '\t' {
+			n += 4 - n%4
+		} else {
+			n++
+		}
+	}
+	return strings.Repeat(" ", n) + s[i:]
 }
 
 func hasQuestion(lines []qline) bool {
@@ -79,7 +99,8 @@ func (s section) lines() []qline {
 }
 
 func (s section) marked() bool {
-	return s.level > 0 && (numbered.MatchString(s.title) || strings.Contains(quoted.ReplaceAllString(s.title, ""), "?"))
+	return s.level > 0 && (numbered.MatchString(s.title) || strings.Contains(quoted.ReplaceAllString(s.title, ""), "?") ||
+		bareNumber.MatchString(s.title) && hasQuestion(s.body))
 }
 
 func sections(lines []qline) []section {
@@ -101,10 +122,12 @@ func sections(lines []qline) []section {
 // one question: a box too few loses less than text that is gone.
 func SplitQuestions(text string) (questions []string, background string) {
 	questions = []string{}
+	text = lineBreaks.Replace(text)
 	var chunks [][]qline
 	var from []string
-	chunks, from = append(chunks, nil), append(from, "")
-	for _, l := range qlines(text) {
+	chunks, from = append(chunks, nil), append(from, "QUESTIONS.md")
+	all := qlines(text)
+	for _, l := range all {
 		if m := joinedFrom.FindStringSubmatch(l.s); m != nil && !l.code {
 			chunks, from = append(chunks, nil), append(from, m[1])
 			continue
@@ -112,20 +135,37 @@ func SplitQuestions(text string) (questions []string, background string) {
 		chunks[len(chunks)-1] = append(chunks[len(chunks)-1], l)
 	}
 	var rest []string
+	var file []int // the chunk of each question
+	in := map[string]map[int]bool{}
 	for i, c := range chunks {
 		q, bg := splitFile(c)
-		questions = append(questions, q...)
+		for _, x := range q {
+			questions, file = append(questions, x), append(file, i)
+			if in[x] == nil {
+				in[x] = map[int]bool{}
+			}
+			in[x][i] = true
+		}
 		if bg != "" {
-			if from[i] != "" {
+			if i > 0 {
 				bg = "From " + from[i] + ":\n\n" + bg
 			}
 			rest = append(rest, bg)
 		}
 	}
+	// The same words in two files are two questions, each about its own.
+	for i, x := range questions {
+		if len(in[x]) > 1 {
+			questions[i] = "From " + from[file[i]] + ":\n\n" + x
+		}
+	}
 	background = strings.Join(rest, "\n\n")
-	// Too many to have a box each: one box, so that none is dropped.
-	if len(questions) > maxQuestions {
-		questions, background = []string{strings.TrimSpace(text)}, ""
+	// Too many to have a box each, or one too long for its box while the whole
+	// text fits one: one box, so that nothing is dropped.
+	whole := textOf(all)
+	long := slices.ContainsFunc(questions, func(q string) bool { return len(q) > maxItem })
+	if len(questions) > maxQuestions || len(questions) > 1 && long && len(whole) <= maxFinal {
+		questions, background = []string{whole}, ""
 	}
 	limit := maxItem
 	if len(questions) == 1 {
@@ -137,19 +177,25 @@ func SplitQuestions(text string) (questions []string, background string) {
 	return questions, cutAndSay(background, maxFinal)
 }
 
-// noHeadings keeps the agent's words from standing as a section of the
-// request's record: a heading line shows its "#" and starts nothing. Lines of a
-// code block stay. A question kept before this had no such line, so an old
-// record is built again byte for byte.
-func noHeadings(s string) string {
-	lines := qlines(s)
-	out := strings.Split(s, "\n")
-	for i, l := range lines {
-		if !l.code && headingStart.MatchString(out[i]) {
-			out[i] = strings.Replace(out[i], "#", `\#`, 1)
+// contain indents every line of s after its first by pad, so that in Markdown
+// all of it stays in the list item it starts.
+func contain(s, pad string) string {
+	lines := strings.Split(lineBreaks.Replace(s), "\n")
+	for i := 1; i < len(lines); i++ {
+		if lines[i] != "" {
+			lines[i] = pad + lines[i]
 		}
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(lines, "\n")
+}
+
+// quoteAll quotes every line of s.
+func quoteAll(s string) string {
+	lines := strings.Split(lineBreaks.Replace(s), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight("> "+l, " ")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // cutAndSay caps the agent's text and, when it does, says so under it.
@@ -157,20 +203,23 @@ func cutAndSay(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return strings.ToValidUTF8(s[:n], "") + fmt.Sprintf("\n\n(Cuttle cut off the rest here: the text is over %d characters.)", n)
+	return strings.ToValidUTF8(s[:n], "") + fmt.Sprintf("\n\n(Cuttle cut off the rest here: the text is over %d bytes.)", n)
 }
 
 func splitFile(lines []qline) ([]string, string) {
 	whole := textOf(lines)
 	ss := sections(lines)
+	if strings.TrimSpace(whole) == "" {
+		return nil, ""
+	}
+	one := []string{strings.TrimSpace(whole)}
 	words := false
 	for _, s := range ss {
 		words = words || textOf(s.body) != "" || s.marked()
 	}
 	if !words {
-		return nil, "" // nothing but titles
+		return one, "" // nothing but titles: they are still what was written
 	}
-	one := []string{strings.TrimSpace(whole)}
 	for _, s := range ss {
 		if s.marked() {
 			if q, bg, ok := byHeading(ss); ok {
@@ -229,8 +278,9 @@ func byHeading(ss []section) (questions []string, background string, ok bool) {
 	}
 	for i := range ss {
 		s := ss[i]
-		// A heading with nothing of its own over deeper questions is a title.
-		title := textOf(s.body) == "" && i+1 < len(ss) && ss[i+1].level > s.level && ss[i+1].marked()
+		// A heading with nothing of its own over deeper questions is a title,
+		// unless it is numbered as a question.
+		title := !numbered.MatchString(s.title) && textOf(s.body) == "" && i+1 < len(ss) && ss[i+1].level > s.level && ss[i+1].marked()
 		switch {
 		case s.marked() && !title:
 			flush()

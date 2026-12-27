@@ -152,6 +152,35 @@ type comment struct {
 	Text  *words    `json:"text,omitempty"`
 }
 
+// askedIn is every question by its number, which answering needs: where they
+// don't all fit, their texts are cut, each to its share of the room left.
+func askedIn(m *room, texts []string) []question {
+	out := make([]question, len(texts))
+	for i := range texts {
+		out[i] = question{Number: i + 1}
+		m.left -= jsonLen(out[i]) + 1
+	}
+	need := 0
+	for i, s := range texts {
+		if out[i].Text = m.quote(byAgent, s, maxQuestion); out[i].Text != nil {
+			need += jsonLen(out[i].Text) + 40
+		}
+	}
+	short := need > m.left
+	for i := range out {
+		if !short {
+			out[i].Text = m.fit(out[i].Text)
+			continue
+		}
+		share := &room{left: m.left / (len(out) - i)}
+		had := share.left
+		out[i].Text = share.fit(out[i].Text)
+		m.left -= had - share.left
+		m.cut = m.cut || share.cut
+	}
+	return out
+}
+
 // Who wrote a text no person did.
 const (
 	byAgent  = "the round's agent"
@@ -308,11 +337,7 @@ func viewRequest(d api.Detail) requestView {
 	}
 	l := d.Latest()
 	if l != nil {
-		var qs []question
-		for i, q := range l.Questions {
-			qs = append(qs, question{Number: i + 1, Text: rm.quote(byAgent, q, maxQuestion)})
-		}
-		v.Questions = keep(rm, qs)
+		v.Questions = askedIn(rm, l.Questions)
 		v.Background = rm.fit(rm.quote(byAgent, l.QuestionsBackground, 3000))
 	}
 	var flags []flagView

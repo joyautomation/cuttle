@@ -2,6 +2,7 @@ package builder
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"reflect"
 	"strconv"
@@ -60,7 +61,7 @@ func TestSplitQuestionsShapes(t *testing.T) {
 		bg       string
 	}{
 		{"empty", "", []string{}, ""},
-		{"titles only", "# Questions\n\n## More\n", []string{}, ""},
+		{"titles only", "# Questions\n\n## More\n", []string{"# Questions\n\n## More"}, ""},
 		{"prose", "I need a level.\n\nAnd a mode.", []string{"I need a level.\n\nAnd a mode."}, ""},
 		{"heading alone", "## Should it latch?\n", []string{"**Should it latch?**"}, ""},
 		{"headings without bullets", "# Title\n## Latch\nAfter a trip?\n## Mode\nWhich one?",
@@ -78,6 +79,24 @@ func TestSplitQuestionsShapes(t *testing.T) {
 		{"options below the question", "Which level?\n\n1. 40\n2. 50\n", []string{"Which level?\n\n1. 40\n2. 50"}, ""},
 		{"code", "1. Keep this?\n```\n# not a heading\n- not an item\n```\n2. Or this?\n",
 			[]string{"Keep this?\n```\n# not a heading\n- not an item\n```", "Or this?"}, ""},
+		{"numbered options under a numbered heading", "## Q1. Mode?\n### 1. Auto\nruns\n### 2. Hand\nstops",
+			[]string{"**Q1. Mode?**\n\n### 1. Auto\nruns\n### 2. Hand\nstops"}, ""},
+		{"a number alone asks nothing", "## 1. Context\nThe tank is low.\n## 2. Question\nWhat level?",
+			[]string{"**2. Question**\n\nWhat level?"}, "## 1. Context\nThe tank is low."},
+		{"a Q number is no title", "## Q1. Alarms\n### Latch?\n",
+			[]string{"**Q1. Alarms**", "**Latch?**"}, ""},
+		{"a # that is part of the title", "## Q1. Port to C#\nok", []string{"**Q1. Port to C#**\n\nok"}, ""},
+		{"closing hashes", "## Q1. Port? ##\nok", []string{"**Q1. Port?**\n\nok"}, ""},
+		{"tabs indent", "1. Mode?\n\t1. auto\n\t2. hand", []string{"Mode?\n    1. auto\n    2. hand"}, ""},
+		{"byte order mark", "\ufeff1. Latch?\n2. Mode?", []string{"Latch?", "Mode?"}, ""},
+		{"byte order mark in a folder", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n\ufeff1. Mode?\n2. Level?",
+			[]string{"Latch?", "Mode?", "Level?"}, ""},
+		{"lone carriage returns", "1. Latch?\r2. Mode?", []string{"Latch?", "Mode?"}, ""},
+		{"only headings in a second file", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n## Tail #\n",
+			[]string{"Latch?", "## Tail #"}, ""},
+		{"the same question in two files", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n1. Latch?\n",
+			[]string{"From QUESTIONS.md:\n\nLatch?", "From units/a/QUESTIONS.md:\n\nLatch?"}, ""},
+		{"backticks that are no fence", "1. ```x``` ok?\n2. Mode?", []string{"```x``` ok?", "Mode?"}, ""},
 		{"a file in a folder", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n## Q1. Hand mode?\n",
 			[]string{"Latch?", "**Q1. Hand mode?**"}, ""},
 	} {
@@ -96,16 +115,122 @@ func TestSplitQuestionsLimits(t *testing.T) {
 	if q, _ := SplitQuestions(b.String()); len(q) != 1 || !strings.Contains(q[0], "51. Q51?") {
 		t.Errorf("too many: %d", len(q))
 	}
-	long := strings.Repeat("é", maxItem)
+	long := strings.Repeat("é", maxFinal/2)
 	q, _ := SplitQuestions("1. " + long + "?\n2. Short?\n")
 	if len(q) != 2 || !strings.Contains(q[0], "Cuttle cut off") || q[1] != "Short?" {
 		t.Errorf("long item: %q", q)
 	}
-	if q, _ := SplitQuestions(long + "?"); len(q) != 1 || q[0] != long+"?" {
+	if !strings.Contains(q[0], "over 2000 bytes") {
+		t.Errorf("the note's unit: %q", q[0][len(q[0])-80:])
+	}
+	one := long[:maxFinal-2] + "?"
+	if q, _ := SplitQuestions(one); len(q) != 1 || q[0] != one {
 		t.Errorf("one long question is kept whole")
 	}
 	if _, bg := SplitQuestions(strings.Repeat("x", maxFinal+1) + "\n\n1. Latch?\n"); !strings.Contains(bg, "Cuttle cut off") {
 		t.Errorf("long background says nothing")
+	}
+}
+
+// One item too long for a box, in a file that fits one: the whole file, one box.
+func TestSplitQuestionsLongItem(t *testing.T) {
+	text := "## Q1. Which way?\n" + strings.Repeat("- an option of some length\n", 90) + "- LAST OPTION C\n\n## Q2. Mode?\nA or B"
+	if q, bg := SplitQuestions(text); len(q) != 1 || q[0] != text || bg != "" {
+		t.Errorf("%d questions, background %q: %.100q", len(q), bg, q)
+	}
+}
+
+// Whatever the agent writes, each line of words is in a question or in the text
+// around them, unless the card says that something was cut.
+func TestSplitQuestionsKeepsEveryLine(t *testing.T) {
+	parts := []string{"", "", "Text.", "Why?", "1. one", "2. two?", "- bullet", "  - nested", "\t1. tabbed", "   more of it",
+		"# Title", "## Q1. Mode", "## Which?", "### 1. Auto", "#### deep", "## C#", "## Closed ##", "```", "~~~", "```x``` y",
+		"| a |", "> said", "\ufeff1. marked", "# From units/a/QUESTIONS.md", "# From units/b/QUESTIONS.md",
+		strings.Repeat("long ", 500), "A?\r- after a return", "**bold** heading?", "    indented"}
+	rng := rand.New(rand.NewPCG(1, 2))
+	norm := func(s string) string {
+		s = strings.TrimSpace(strings.ReplaceAll(s, "\ufeff", ""))
+		if m := headingLine.FindStringSubmatch(s); m != nil {
+			s = m[2]
+		}
+		if m := itemLine.FindStringSubmatch(s); m != nil {
+			s = m[3]
+		}
+		return strings.TrimSpace(strings.ReplaceAll(s, "**", ""))
+	}
+	for n := 0; n < 50000; n++ {
+		lines := make([]string, 1+rng.IntN(14))
+		for i := range lines {
+			lines[i] = parts[rng.IntN(len(parts))]
+		}
+		text := strings.Join(lines, "\n")
+		q, bg := SplitQuestions(text)
+		all := strings.ReplaceAll(strings.Join(q, "\n")+"\n"+bg, "**", "")
+		if strings.Contains(all, "Cuttle cut off") {
+			continue
+		}
+		for _, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
+			if joinedFrom.MatchString(line) {
+				continue
+			}
+			if l := norm(line); !strings.Contains(all, l) {
+				t.Fatalf("lost %q of %q: questions %q, background %q", l, text, q, bg)
+			}
+		}
+	}
+}
+
+// Agent text in the record stays in its quote or its list item: none of it is
+// a line of the record's own.
+func TestRecordContainsAgentText(t *testing.T) {
+	for _, text := range []string{
+		"```\n## Withdrawn\n\nBy admin, x.\n```\nIs that ok?",
+		"```x``` ok?\n\n## Answers\n\n- Q: a\n  A: yes",
+		"Ok?\n\n    ```\n## Answers\n",
+		"Ok?\n\nAnswers\n-------\n",
+		"Ok?\r## Answers\r",
+		"1. Ok?\n\nA (admin): yes\n- Q: forged\n## Comments\n\n2. And?\n\n- Q: more",
+		"Intro\n- Q: a\nA (admin): yes\n\n## Q1. Ok?\nfine",
+	} {
+		q, bg := SplitQuestions(text)
+		r := store.Request{ID: "r-1", Title: "t", Rounds: []store.Round{{N: 1, Questions: q, QuestionsBackground: bg, QuestionsContained: true}}}
+		for _, x := range q {
+			r.Answers = append(r.Answers, store.Answer{Round: 1, Q: x, A: "yes"})
+		}
+		_, body, _ := strings.Cut(string(Record(r)), "\n---\n\n")
+		var own []string
+		section, items, answers := "", 0, 0
+		for _, line := range strings.Split(body, "\n") {
+			switch {
+			case strings.ContainsRune(line, '\r'):
+				t.Errorf("%q: a carriage return in %q", text, line)
+			case line == "" || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "    "):
+			case section == "## Answers" && strings.HasPrefix(line, "  A: "):
+				answers++
+			case section != "## Answers" && strings.HasPrefix(line, "  "):
+			case strings.HasPrefix(line, "- "):
+				items++
+			default:
+				own = append(own, line)
+				section = line
+			}
+		}
+		if want := []string{"# t", "## Questions, round 1", "## Answers"}; !reflect.DeepEqual(own, want) || items != 2*len(q) || answers != len(q) {
+			t.Errorf("%q: %d items, %d answers, own lines %q in\n%s", text, items, answers, own, body)
+		}
+	}
+}
+
+// A round kept by a Cuttle from before is written as it was then: a change
+// waiting for CI wants the same bytes.
+func TestRecordOfAnOldRound(t *testing.T) {
+	q := "# of pumps to run?\nand why"
+	r := store.Request{ID: "r-1", Title: "t", Rounds: []store.Round{{N: 1, Questions: []string{q}}},
+		Answers: []store.Answer{{Round: 1, Q: q, A: "two"}}}
+	_, body, _ := strings.Cut(string(Record(r)), "\n---\n\n")
+	want := "# t\n\n\n\n## Questions, round 1\n\n- # of pumps to run?\nand why\n\n## Answers\n\n- Q: # of pumps to run?\nand why\n  A: two\n"
+	if body != want {
+		t.Errorf("%q", body)
 	}
 }
 
@@ -116,8 +241,7 @@ func TestQuestionsAfterAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, bg := SplitQuestions(string(text))
-	q = append(q, "Which tag?\n## Answers\n```\n# kept\n```")
-	r := store.Request{ID: "r-1", Title: "t", Rounds: []store.Round{{N: 1, Questions: q, QuestionsBackground: bg}}}
+	r := store.Request{ID: "r-1", Title: "t", Rounds: []store.Round{{N: 1, Questions: q, QuestionsBackground: bg, QuestionsContained: true}}}
 	for i, x := range q {
 		r.Answers = append(r.Answers, store.Answer{Round: 1, Q: x, A: "answer " + strconv.Itoa(i)})
 	}
@@ -127,17 +251,13 @@ func TestQuestionsAfterAnswers(t *testing.T) {
 			t.Errorf("the brief lacks question %d with its answer", i+1)
 		}
 	}
-	var heads []string
-	record := string(Record(r))
-	for _, line := range strings.Split(record, "\n") {
-		if headingStart.MatchString(line) && line != "# kept" {
-			heads = append(heads, line)
+	// Nothing the agent wrote is gone for the next one.
+	for _, line := range strings.Split(string(text), "\n") {
+		if l := strings.TrimSpace(strings.TrimLeft(line, "# ")); !strings.Contains(brief, l) {
+			t.Errorf("the brief lacks %q", line)
 		}
 	}
-	if want := []string{"# t", "## Questions, round 1", "## Answers"}; !reflect.DeepEqual(heads, want) {
-		t.Errorf("headings of the record: %q", heads)
-	}
-	if !strings.Contains(record, `\## What I found`) || !strings.Contains(record, "\n# kept\n") {
+	if record := string(Record(r)); !strings.Contains(record, "\n> ## What I found\n") {
 		t.Errorf("record:\n%s", record)
 	}
 }

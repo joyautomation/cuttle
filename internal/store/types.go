@@ -305,6 +305,9 @@ type Round struct {
 	// flagged runner-failed, or fails it.
 	RunnerFailed string   `json:"runner_failed,omitempty"`
 	Questions    []string `json:"questions"` // from QUESTIONS.md, one entry per question
+	// QuestionsContained is set on a round whose questions the record quotes
+	// and indents. A round without it is written as it always was.
+	QuestionsContained bool `json:"questions_contained,omitempty"`
 	// QuestionsBackground is what QUESTIONS.md says around its questions.
 	QuestionsBackground string        `json:"questions_background,omitempty"`
 	Final               *FinalMessage `json:"final,omitempty"`
