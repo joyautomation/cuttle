@@ -396,3 +396,26 @@ func TestLinesForTheKeys(t *testing.T) {
 		}
 	}
 }
+
+// What resolvectl prints, when the guest asks our DNS server alone and when not.
+func TestOtherResolvers(t *testing.T) {
+	text, _ := script(t, "cuttle")
+	f := "other_resolvers() {\n" + between(t, text, "other_resolvers() {", "}") + "}\n"
+	for in, want := range map[string]string{
+		"Global: 192.0.2.1\nLink 2 (eth0):\n":                     "",
+		"Global: 192.0.2.1\nLink 2 (eth0): 192.0.2.1\n":           "",
+		"Global: 192.0.2.1\nLink 2 (eth0): 192.0.2.1 192.0.2.9\n": " 192.0.2.9",
+		"Global: 192.0.2.1\nLink 2 (eth0): fec0::3\n":             " fec0::3",
+		"Global: 192.0.2.1 1.1.1.1\nLink 2 (eth0):\n":             " 1.1.1.1",
+		"Global: 192.0.2.10\n":                                    " 192.0.2.10",
+		"Global:\nLink 2 (eth0): 192.0.2.1\n":                     " no server for all names",
+		"Link 2 (eth0): 192.0.2.1\n":                              " no answer",
+		"":                                                        " no answer",
+	} {
+		cmd := exec.Command("/bin/sh", "-euc", "resolver=192.0.2.1\n"+f+"other_resolvers")
+		cmd.Stdin = strings.NewReader(in)
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+			t.Errorf("%q: %q, %v; want %q", in, out, err, want)
+		}
+	}
+}

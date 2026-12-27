@@ -169,6 +169,17 @@ hv_again() {
   [ "$pid" != 0 ] && [ "$(prop MainPID) $(manager)" = "$pid $m" ] || die "it was $pid under $m, and is $(prop MainPID) under $(manager)"
   [ "$(grep -c 'cuttle guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Cuttle's line"; }
 
+  step "another DNS server in the network's settings"
+  local link; link=$(ip -o -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+  sudo mkdir -p /etc/systemd/network/10-netplan-"$link".network.d
+  printf '[Network]\nDNS=192.0.2.53\n' | sudo tee /etc/systemd/network/10-netplan-"$link".network.d/ci.conf >/dev/null
+  sudo networkctl reload; sudo networkctl reconfigure "$link"
+  until_true 20 "the other server is known" sh -c "resolvectl dns | grep -F 192.0.2.53"
+  hv_stops "doesn't ask the DNS server 10.0.2.3 alone. systemd-resolved has: 192.0.2.53"
+  sudo rm -r /etc/systemd/network/10-netplan-"$link".network.d
+  sudo networkctl reload; sudo networkctl reconfigure "$link"
+  until_true 20 "it is gone" sh -c "! resolvectl dns | grep -F 192.0.2.53"
+
   step "rules for another account number"
   sudo sed -i "s/skuid $(id -u cuttle) jump/skuid 4242 jump/" $rules
   hv_stops "are for account number 4242"

@@ -11,6 +11,7 @@ cuttle=$1 guest_test=$2
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/guest-vm-lib.sh"
 
+nic=,ipv6=off # else QEMU names a second DNS server, by IPv6
 boot() {
   start -cpu host,kvm=off -smbios "type=0,vendor=Microsoft Corporation" -smbios "type=1,manufacturer=Microsoft Corporation,product=Hyper-V"
   [ "$(vm systemd-detect-virt --vm)" = microsoft ] || die "the machine is $(vm systemd-detect-virt --vm)"

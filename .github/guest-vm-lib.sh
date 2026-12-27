@@ -25,7 +25,7 @@ in_vm() { vm bash /tmp/ci/guest-in-vm.sh "$@"; }
 start() { # the machine's names and processor
   qemu-system-x86_64 -accel kvm -m 6144 -smp 4 -display none -monitor none -serial file:console.log \
     -drive file=disk.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw,readonly=on \
-    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 "$@" &
+    -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22${nic:-}" "$@" &
   qemu=$!
   for _ in $(seq 60); do vm true 2>/dev/null && break; kill -0 $qemu || die "qemu ended"; sleep 2; done
   vm cloud-init status --wait || [ $? = 2 ] || die "cloud-init" # 2: done, with a warning

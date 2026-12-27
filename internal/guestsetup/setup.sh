@@ -316,6 +316,25 @@ LLMNR=no
 MulticastDNS=no
 CONF
   systemctl restart systemd-resolved.service
+  # Read back: the network's own settings can name another server too.
+  n=0
+  until resolvectl dns | grep -q '^Global: *[^ ]'; do
+    n=$((n + 1))
+    [ $n -lt 10 ] || break
+    sleep 1
+  done
+  got=$(resolvectl dns | other_resolvers)
+  [ -z "$got" ] || stop "this guest doesn't ask the DNS server $resolver alone. systemd-resolved has:$got. Take the other out of the network's settings (/etc/netplan), restart the guest and run this script again"
+  got=$(sed -n 's/^nameserver[[:space:]]*//p' /etc/resolv.conf | sort -u | xargs)
+  [ "$got" = 127.0.0.53 ] || stop "programs here ask \"$got\" for names, not systemd-resolved (127.0.0.53): /etc/resolv.conf must be Ubuntu's link to /run/systemd/resolve/stub-resolv.conf"
+}
+
+# other_resolvers reads what resolvectl prints, and prints what isn't as it must be.
+other_resolvers() {
+  awk -v want="$resolver" '
+    /^Global:/ { global = 1; if (NF < 2) printf " no server for all names" }
+    { sub(/^[^:]*:/, ""); for (i = 1; i <= NF; i++) if ($i != want) printf " %s", $i }
+    END { if (!global) printf " no answer" }'
 }
 
 keep_out() {
