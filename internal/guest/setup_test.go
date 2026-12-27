@@ -64,6 +64,7 @@ func TestGuestFromTheSetup(t *testing.T) {
 //
 //	on        the rules are loaded, and the kernel has SMC
 //	off       they aren't: the control, without which "on" proves nothing
+//	old       the last rule only knows numbers from 1000: TCP is refused, and SMC gets out
 //	blocked   the rules are loaded, and the kernel can't load SMC
 func TestFirewallFromTheSetup(t *testing.T) {
 	state, cuttle := os.Getenv("CUTTLE_TEST_FIREWALL"), os.Getenv("CUTTLE_TEST_CUTTLE")
@@ -84,6 +85,8 @@ func TestFirewallFromTheSetup(t *testing.T) {
 		ok = refused(tcp) && refused(smc)
 	case "off":
 		ok = tcp == nil && smc == nil
+	case "old":
+		ok = refused(tcp) && smc == nil
 	case "blocked":
 		ok = refused(tcp) && errors.Is(smc, errNoFamily)
 	default:
@@ -96,9 +99,9 @@ func TestFirewallFromTheSetup(t *testing.T) {
 	g := &Guest{host: h, Reach: Reach{Cuttle: cuttle}}
 	err = g.checkEgress(t.Context())
 	t.Logf("the runner's check: %v", err)
-	if state == "off" {
-		if err == nil || !strings.Contains(err.Error(), "off or has a hole") {
-			t.Errorf("without the rules the runner's check says: %v", err)
+	if hole := map[string]string{"off": "can reach this guest itself (", "old": "can reach this guest itself, by SMC ("}[state]; hole != "" {
+		if err == nil || !strings.Contains(err.Error(), hole) {
+			t.Errorf("%s: the runner's check says: %v", state, err)
 		}
 	} else if err != nil {
 		t.Error(err)

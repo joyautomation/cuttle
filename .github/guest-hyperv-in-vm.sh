@@ -124,6 +124,9 @@ hv_setup() {
   sudo install -m 0755 /tmp/ci/guest.test /opt/guest.test
 }
 
+# As the rules were once: the last one lets out every packet that has no account's number.
+old_shape() { sed -e '/meta skuid 0-999 accept/d' -e '/61184-65519/{n;s/counter reject/meta skuid >= 1000 counter reject/}'; }
+
 # The rules alone, with the kernel able to load SMC; off is the control.
 hv_rules() {
   step "the firewall without the kernel's block, on, off, on"
@@ -135,6 +138,11 @@ hv_rules() {
   sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   firewall on
   [ -n "$(loaded)" ] || die "SMC was never loaded"
+  step "older rules, which SMC gets past: the runner sees it"
+  sudo cat $rules | old_shape >/tmp/old.nft
+  sudo nft -f /tmp/old.nft
+  firewall old
+  sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   sudo mv /root/block $block
 
   step "with SMC loaded the script wants a restart, also now"
@@ -210,8 +218,7 @@ hv_bad_file() {
   sudo cp $rules /root/good.nft
   case $1 in
   cut) sudo sed -i '/meta skuid 0-999 accept/,$d' $rules ;;
-  # As it was once: it lets out every packet that has no account's number.
-  old) sudo sed -i -e '/meta skuid 0-999 accept/d' -e '/61184-65519/{n;s/counter reject/meta skuid >= 1000 counter reject/}' $rules ;;
+  old) old_shape <$rules >/tmp/old.nft; sudo cp /tmp/old.nft $rules ;;
   esac
   cat $rules
   case $1 in
