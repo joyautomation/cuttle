@@ -87,7 +87,7 @@ git clone https://github.com/joyautomation/cuttle.git $DEMO/cuttle
 **With a release:** put the newest version from the [releases page](https://github.com/joyautomation/cuttle/releases) in `v`. The clone is of the same version: it names the Nautilus commit, and has the README and docs that go with it.
 
 ```sh manual
-v=v0.1.1 a=amd64
+v=v0.1.2 a=amd64
 u=https://github.com/joyautomation/cuttle/releases/download/$v
 (cd $HOME/cuttle-dl && curl -fsSLO $u/cuttle_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS && tar -xzf cuttle_${v}_linux_$a.tar.gz) &&
@@ -309,7 +309,7 @@ This is for a release, not for a build from source. Stop Cuttle first (the block
 has the `export` lines of steps 1 and 2 (`PATH`, `DEMO`). Put the new version in `v`:
 
 ```sh manual
-v=v0.1.1 a=amd64
+v=v0.1.2 a=amd64
 u=https://github.com/joyautomation/cuttle/releases/download/$v
 (cd $HOME/cuttle-dl && curl -fsSLO $u/cuttle_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS && tar -xzf cuttle_${v}_linux_$a.tar.gz) &&
