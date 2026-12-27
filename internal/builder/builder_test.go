@@ -262,7 +262,7 @@ fi
 }
 
 // A round kept by a Cuttle from before can ask the same words twice: each box
-// keeps its own answer.
+// keeps its own answer, and fewer or more than all of them are refused.
 func TestTheSameWordsAskedTwice(t *testing.T) {
 	e := setup(t, `printf -- '- Latch the trip?\n' > QUESTIONS.md
 echo "## Summary"; echo "Asked."
@@ -270,7 +270,7 @@ echo "## Summary"; echo "Asked."
 	id := e.create("make it safer", "lift")
 	e.step()
 	_, err := e.st.Update(id, func(r *store.Request) error {
-		r.Latest().Questions = []string{"Latch?", "Latch?"}
+		r.Latest().Questions = []string{"Latch?\n  x\u00a0", "Latch?\n  x"}
 		return nil
 	})
 	if err != nil {
@@ -281,11 +281,28 @@ echo "## Summary"; echo "Asked."
 		t.Fatal(err)
 	}
 	s.Logf = func(string, ...any) {}
-	d, err := s.Answer(e.ctx, front, id, api.AnswerBody{Answers: []api.QA{{Q: "Latch?", A: "yes"}, {Q: "Latch?", A: "no"}}})
+	answer := func(pairs ...string) (api.Detail, error) {
+		var b api.AnswerBody
+		for i := 0; i < len(pairs); i += 2 {
+			b.Answers = append(b.Answers, api.QA{Q: pairs[i], A: pairs[i+1]})
+		}
+		return s.Answer(e.ctx, front, id, b)
+	}
+	one, two := "Latch?\n  x\u00a0", "Latch?\n  x"
+	for name, as := range map[string][]string{
+		"one of the two": {two, "no"},
+		"one blank":      {one, " ", two, "no"},
+		"a correction":   {one, "yes", one, "no, a correction", two, "no"},
+	} {
+		if _, err := answer(as...); code(err) != api.CodeValidation {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	d, err := answer(one, "yes", two, "no")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Answers) != 2 || d.Answers[0].A != "yes" || d.Answers[1].A != "no" {
+	if len(d.Answers) != 2 || d.Answers[0].A != "yes" || d.Answers[1].A != "no" || d.Answers[0].Q != one || d.Answers[1].Q != two {
 		t.Errorf("%+v", d.Answers)
 	}
 }

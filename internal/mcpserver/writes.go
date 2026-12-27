@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -121,7 +122,7 @@ func (s *Server) addWrites(m *mcp.Server) {
 		seen := map[int]bool{}
 		// Two questions of the same words take their answers in order: give
 		// them in the questions' own.
-		if asked := slices.Clone(l.Questions); len(slices.Compact(slices.Sorted(slices.Values(asked)))) < len(asked) {
+		if sameWords(l.Questions) {
 			slices.SortStableFunc(in.Answers, func(a, b givenAnswer) int { return cmp.Compare(a.Number, b.Number) })
 		}
 		for _, a := range in.Answers {
@@ -148,4 +149,17 @@ func queued(d api.Detail, err error) (queuedView, error) {
 		return queuedView{}, err
 	}
 	return queuedView{ID: d.ID, State: d.State, Round: d.Round}, nil
+}
+
+// sameWords is whether two questions are the same but for space at the ends,
+// which is what the service takes for one.
+func sameWords(questions []string) bool {
+	seen := map[string]bool{}
+	for _, q := range questions {
+		if seen[strings.TrimSpace(q)] {
+			return true
+		}
+		seen[strings.TrimSpace(q)] = true
+	}
+	return false
 }

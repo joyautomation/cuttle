@@ -817,17 +817,18 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 		if l == nil || len(l.Questions) == 0 {
 			return &store.WrongStateError{State: r.State, Why: "the latest round asked nothing"}
 		}
-		// How often each is asked: a round kept by a Cuttle from before can ask
-		// the same words twice, and each asking takes its own answer, in order.
-		asked, times := map[string]string{}, map[string]int{}
+		// A round kept by a Cuttle from before can ask the same words more
+		// than once, apart from space at the ends: each asking takes its own
+		// answer, in order, and only all of them say which is which.
+		asked := map[string][]string{}
 		for _, q := range l.Questions {
-			asked[strings.TrimSpace(q)] = q
-			times[q]++
+			asked[strings.TrimSpace(q)] = append(asked[strings.TrimSpace(q)], q)
 		}
 		var got []store.Answer
-		seen := map[string]int{}
+		given, filled := map[string]int{}, map[string]int{}
 		for _, qa := range b.Answers {
-			q, ok := asked[strings.TrimSpace(qa.Q)]
+			k := strings.TrimSpace(qa.Q)
+			same, ok := asked[k]
 			if !ok {
 				return verr("an answer is to a question the agent didn't ask")
 			}
@@ -835,11 +836,18 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 			if err != nil {
 				return err
 			}
-			if a == "" || seen[q] >= times[q] {
+			n := given[k]
+			given[k]++
+			if a == "" || len(same) == 1 && filled[k] > 0 {
 				continue
 			}
-			seen[q]++
-			got = append(got, store.Answer{Round: l.N, Q: q, A: a, By: c.User, Via: c.Token})
+			filled[k]++
+			got = append(got, store.Answer{Round: l.N, Q: same[min(n, len(same)-1)], A: a, By: c.User, Via: c.Token})
+		}
+		for k, same := range asked {
+			if len(same) > 1 && given[k] > 0 && (given[k] != len(same) || filled[k] != len(same)) {
+				return verr(fmt.Sprintf("%d questions of the round are in the same words: answer every one of them, in their order", len(same)))
+			}
 		}
 		if len(got) == 0 {
 			return verr("no answers")
