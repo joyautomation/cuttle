@@ -332,6 +332,8 @@ or Claude Code version in step 1 or 6, install that one before you build and sta
 - **Linux only** for `cuttle` itself: Ubuntu 24.04, and a container does not work. This page has been run on x86-64
   only; on arm64, CI runs tests of the sandbox and of the gate. Releases have `cuttle-mcp` for Mac and Windows too.
   The runner needs Claude Code 2.1.346 exactly.
+- **WSL is not supported as a wall.** `cuttle runner` starts there with a warning: an agent that breaks out of the sandbox can
+  reach your Windows files and programs. Don't use it on a PC that can reach a plant.
 - **Screens are not checked as this page sets it up.** The gate opens a changed unit's screens only in a browser
   of its own, which no step above installs; without it the card says that they were not opened. To add it, run
   `chmod go-w ~/.local ~/.local/share` (the browser is refused where your group can write, as Claude Code's installer

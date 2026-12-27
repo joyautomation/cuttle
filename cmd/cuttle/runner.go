@@ -28,6 +28,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/adapter/claude"
 	"github.com/joyautomation/cuttle/internal/adapter/fake"
 	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/cuttle/internal/guest"
 	"github.com/joyautomation/cuttle/internal/modelproxy"
 	"github.com/joyautomation/cuttle/internal/runner"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
@@ -41,6 +42,9 @@ const (
 	exitVersion   = 3 // Cuttle runs another naut: install it, then restart
 	exitStopTaken = 4 // the agent can't start here: fix it, then restart
 )
+
+// hostRoot is where the machine's /proc and /run are; a variable for tests.
+var hostRoot = "/"
 
 // runnerOpts is what a runner is built from: the command's flags, or serve's
 // in-process development runner.
@@ -125,6 +129,10 @@ func runRunner(args []string) int {
 	if err := checkModes(*keyFile, *claudeTokenFile, *script); err != nil {
 		return fail(2, "%v", err)
 	}
+	lg := log.New(os.Stderr, "", log.LstdFlags)
+	if w := guest.WSLWarning(hostRoot); w != "" {
+		lg.Printf("cuttle runner: WARNING: %s", w)
+	}
 	if *claudeTokenFile != "" {
 		// First, before the runner reads any secret.
 		if err := runner.Guard(); err != nil {
@@ -135,7 +143,6 @@ func runRunner(args []string) int {
 	if err != nil {
 		return fail(2, "%v", err)
 	}
-	lg := log.New(os.Stderr, "", log.LstdFlags)
 	r, err := newRunner(context.Background(), runnerOpts{
 		State: *state, Naut: *naut, Claude: *claudeBin, ClaudeVersion: *claudeVersion, Model: *model, Models: models,
 		KeyFile: *keyFile, ClaudeTokenFile: *claudeTokenFile, Script: *script, DailyBudgetUSD: *dailyBudget, RoundBudgetUSD: *roundBudget, Log: lg,

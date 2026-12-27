@@ -118,7 +118,12 @@ token is only in that file and is printed nowhere.
 ## 3. Set up the runner's machine
 
 It needs what the Cuttle host needs: Linux, tested on Ubuntu 24.04, with the
-[sandbox set up](Ubuntu-setup.md); not a container. Put there:
+[sandbox set up](Ubuntu-setup.md); not a container.
+
+**WSL is not supported as a wall.** The runner starts there with a warning: an agent that breaks out of the sandbox can reach
+your Windows files and programs. Don't use it on a PC that can reach a plant.
+
+Put on the runner's machine:
 
 - `cuttle` and `naut`, built as in the [README](../README.md). **`naut` must be the very version that Cuttle runs**;
 - the `claude` program of the version that the README names;
