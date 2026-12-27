@@ -125,7 +125,8 @@ func SplitQuestions(text string) (questions []string, background string) {
 	text = lineBreaks.Replace(text)
 	var chunks [][]qline
 	var from []string
-	chunks, from = append(chunks, nil), append(from, "QUESTIONS.md")
+	// The card writes a bare "QUESTIONS.md" in other words, so the top file goes without its name.
+	chunks, from = append(chunks, nil), append(from, "the top folder")
 	all := qlines(text)
 	for _, l := range all {
 		if m := joinedFrom.FindStringSubmatch(l.s); m != nil && !l.code {

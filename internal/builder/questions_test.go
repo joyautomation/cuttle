@@ -95,8 +95,8 @@ func TestSplitQuestionsShapes(t *testing.T) {
 		{"only headings in a second file", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n## Tail #\n",
 			[]string{"Latch?", "## Tail #"}, ""},
 		{"the same question in two files", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n1. Latch?\n",
-			[]string{"From QUESTIONS.md:\n\nLatch?", "From units/a/QUESTIONS.md:\n\nLatch?"}, ""},
-		{"backticks that are no fence", "1. ```x``` ok?\n2. Mode?", []string{"```x``` ok?", "Mode?"}, ""},
+			[]string{"From the top folder:\n\nLatch?", "From units/a/QUESTIONS.md:\n\nLatch?"}, ""},
+		{"backticks that are no fence", "```x``` is the tag.\n\n1. Latch?\n2. Mode?", []string{"Latch?", "Mode?"}, "```x``` is the tag."},
 		{"a file in a folder", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n## Q1. Hand mode?\n",
 			[]string{"Latch?", "**Q1. Hand mode?**"}, ""},
 	} {

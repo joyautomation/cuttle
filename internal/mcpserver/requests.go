@@ -152,6 +152,15 @@ type comment struct {
 	Text  *words    `json:"text,omitempty"`
 }
 
+// roomFor is what the questions take when none is cut.
+func roomFor(texts []string) int {
+	n, aside := 0, &room{}
+	for i, s := range texts {
+		n += jsonLen(question{Number: i + 1, Text: aside.quote(byAgent, s, maxQuestion)}) + 41
+	}
+	return n
+}
+
 // askedIn is every question by its number, which answering needs: where they
 // don't all fit, their texts are cut, each to its share of the room left.
 func askedIn(m *room, texts []string) []question {
@@ -312,6 +321,13 @@ func viewRequest(d api.Detail) requestView {
 		v.RemotePhase = string(d.Remote.Phase)
 	}
 	rm := roomIn(v)
+	l := d.Latest()
+	// The questions have their room kept, up to half: a long request text mustn't take it.
+	held := 0
+	if l != nil {
+		held = min(roomFor(l.Questions), rm.left/2)
+		rm.left -= held
+	}
 	v.Title = rm.fit(rm.quote(d.By, builder.AgentTitle(d.Request), 200))
 	v.Text = rm.fit(rm.quote(d.By, d.Text, 6000))
 	v.PickupText = rm.fit(rm.quote(d.PickedBy, d.PickupText, 3000))
@@ -335,7 +351,7 @@ func viewRequest(d api.Detail) requestView {
 		}
 		return keep(rm, out)
 	}
-	l := d.Latest()
+	rm.left += held
 	if l != nil {
 		v.Questions = askedIn(rm, l.Questions)
 		v.Background = rm.fit(rm.quote(byAgent, l.QuestionsBackground, 3000))

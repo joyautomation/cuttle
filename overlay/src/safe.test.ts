@@ -65,6 +65,10 @@ describe('blocks: what stands under an item', () => {
 		expect(blocks('- a\n> said')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '> said' }]);
 		expect(blocks('- a\n+ b')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '+ b' }]);
 	});
+	it('leaves the label of a question from the top file as it is', () => {
+		expect(inline('From the top folder:').map((s) => s.text).join('')).toBe('From the top folder:');
+		expect(inline('From units/a/QUESTIONS.md:').map((s) => s.text).join('')).toBe('From units/a/QUESTIONS.md:');
+	});
 	it('shows a line of backticks that opens no code block', () => {
 		expect(blocks('```x``` is the tag. Latch?\n\nmore')).toEqual([{ t: 'p', text: '```x``` is the tag. Latch?' }, { t: 'p', text: 'more' }]);
 	});

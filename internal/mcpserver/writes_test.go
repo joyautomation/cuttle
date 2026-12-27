@@ -258,9 +258,11 @@ func TestGetRequestKeepsEveryQuestion(t *testing.T) {
 		"fifty": slices.Repeat([]string{strings.Repeat("<", 2000)}, 50),
 	} {
 		e.f.detail.Rounds[1].Questions = qs
+		// A long request text takes its room first, and leaves the questions theirs.
+		e.f.detail.Text = strings.Repeat("<", 20000)
 		var v requestView
 		s := e.into(cs, "get_request", map[string]any{"id": id}, &v)
-		if len(v.Questions) != len(qs) || !v.Truncated || v.Questions[len(qs)-1].Text == nil || len(s) > maxResult {
+		if len(v.Questions) != len(qs) || !v.Truncated || v.Questions[0].Text == nil || v.Questions[len(qs)-1].Text == nil || len(s) > maxResult {
 			t.Errorf("%s: %d of %d questions, truncated %v, %d bytes", name, len(v.Questions), len(qs), v.Truncated, len(s))
 		}
 	}
