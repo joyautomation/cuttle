@@ -192,6 +192,10 @@ func (r *Repo) syncEach(ctx context.Context) error {
 			if st, err = d.Info(); err == nil && st.Size() > 0 {
 				err = r.sync(p)
 			}
+			if errors.Is(err, fs.ErrPermission) { // git can't read it either
+				r.logf("gitws: not synced: %v", err)
+				return nil
+			}
 		}
 		if errors.Is(err, fs.ErrNotExist) { // git's temporary file
 			return nil
@@ -224,41 +228,28 @@ func (r *Repo) isDurable(ctx context.Context, commit string) bool {
 
 // syncObjects puts all that commit needs on the disk, with the directories
 // that it is in. What base has is there already, or is put there first: it is
-// left out. What have has is only looked at, if this process put it there. An
+// left out. What this process synced for an earlier ref is only looked at. An
 // object that isn't a file of its own is in a pack, which git syncs when it
 // writes one with its defaults; Cuttle makes none.
-func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error {
-	// Somebody else moved base's ref since the start, or the start's sync failed.
-	if base != "" && !r.isDurable(ctx, base) {
-		if err := r.syncAll(ctx, base); err != nil {
-			return err
+func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
+	args := []string{"rev-list", "--objects", "--no-object-names", commit}
+	if base != "" {
+		// Somebody else moved base's ref since the start, or the start's sync failed.
+		if !r.isDurable(ctx, base) {
+			if err := r.syncAll(ctx, base); err != nil {
+				return err
+			}
 		}
+		args = append(args, "^"+base)
 	}
-	list := func(c string) ([]string, error) {
-		args := []string{"rev-list", "--objects", "--no-object-names", c}
-		if base != "" {
-			args = append(args, "^"+base)
-		}
-		out, err := r.run(ctx, nil, nil, args...)
-		return strings.Fields(string(out)), err
-	}
-	oids, err := list(commit)
+	out, err := r.run(ctx, nil, nil, args...)
 	if err != nil {
 		return err
 	}
-	there := map[string]bool{}
-	if r.synced[have] {
-		had, err := list(have)
-		if err != nil {
-			return err
-		}
-		for _, oid := range had {
-			there[oid] = true
-		}
-	}
+	var synced []string
 	objects := filepath.Join(r.dir, "objects")
 	dirs := map[string]bool{objects: true}
-	for _, oid := range oids {
+	for _, oid := range strings.Fields(string(out)) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -267,7 +258,7 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error
 		}
 		d := filepath.Join(objects, oid[:2])
 		p := filepath.Join(d, oid[2:])
-		if there[oid] {
+		if r.synced[oid] {
 			if st, err := os.Stat(p); err == nil {
 				if err := notEmpty(p, st); err != nil {
 					return err
@@ -283,6 +274,7 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error
 			return err
 		}
 		dirs[d] = true
+		synced = append(synced, oid)
 	}
 	for d := range dirs {
 		if ctx.Err() != nil {
@@ -291,6 +283,9 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error
 		if err := r.sync(d); err != nil {
 			return err
 		}
+	}
+	for _, oid := range synced {
+		r.synced[oid] = true
 	}
 	return nil
 }

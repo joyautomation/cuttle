@@ -96,9 +96,9 @@ type Repo struct {
 	// durable are commits that are on the disk with all that they need: setRef
 	// put them there, or a ref named them before all of the repo was synced.
 	durable map[string]bool
-	// synced are those that setRef put there, file by file. A sync of the whole
-	// disk is a weaker sign: a write that was lost may have been reported to an
-	// earlier start.
+	// synced are the objects that setRef put there, file by file. A sync of the
+	// whole disk is a weaker sign: a write that was lost may have been reported
+	// to an earlier start.
 	synced     map[string]bool
 	syncFailed bool // a sync of the whole disk
 

@@ -64,7 +64,7 @@ func seed(t *testing.T, r *Repo, parent string, files map[string]string, raw map
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.setRef(ctx, "main", c, parent, "", ""); err != nil {
+	if err := r.setRef(ctx, "main", c, parent, ""); err != nil {
 		t.Fatal(err)
 	}
 	return c

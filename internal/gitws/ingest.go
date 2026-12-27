@@ -174,10 +174,9 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 // is at old now (compare and swap). All that commit needs is on the disk
 // before the ref moves, and the ref before setRef returns. So no record of
 // ours names a commit that a power cut can take away. base is a commit that
-// commit comes after, and have one that shares objects with it, or "":
-// they save syncs. A ref that isn't at old is ErrMoved.
-func (r *Repo) setRef(ctx context.Context, name, commit, base, have, old string) error {
-	if err := r.syncObjects(ctx, commit, base, have); ctx.Err() != nil {
+// commit comes after, or "": it saves syncs. A ref that isn't at old is ErrMoved.
+func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error {
+	if err := r.syncObjects(ctx, commit, base); ctx.Err() != nil {
 		return fmt.Errorf("gitws: stopped while commit %s was being put on the disk, no ref was moved: %w", commit, ctx.Err())
 	} else if err != nil {
 		return err
@@ -191,7 +190,7 @@ func (r *Repo) setRef(ctx context.Context, name, commit, base, have, old string)
 	} else if err != nil {
 		return err
 	}
-	r.durable[commit], r.synced[commit] = true, true
+	r.durable[commit] = true
 	r.syncRef(name)
 	return nil
 }
@@ -372,7 +371,7 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if err != nil {
 		return builder.Ingested{}, err
 	}
-	if err := r.setRef(ctx, "req/"+id, c, parent, "", ""); err != nil {
+	if err := r.setRef(ctx, "req/"+id, c, parent, ""); err != nil {
 		return builder.Ingested{}, err
 	}
 	ing.Commit, ing.Tree = c, tree
