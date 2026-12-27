@@ -51,3 +51,25 @@ jobs:
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/guest.test" ./internal/guest
           "$RUNNER_TEMP/cuttle" gate-browser install
       - run: bash .github/guest-vm.sh "$RUNNER_TEMP/cuttle" "$RUNNER_TEMP/naut" "$RUNNER_TEMP/guest.test"
+
+  # The same script for Hyper-V. The machine only has the name of one there, so this
+  # shows the script and the guest's firewall, and nothing of Hyper-V.
+  guest-hyperv-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          sudo chmod 0666 /dev/kvm
+      - run: |
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/cuttle" ./cmd/cuttle
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/guest.test" ./internal/guest
+      - run: bash .github/guest-hyperv-vm.sh "$RUNNER_TEMP/cuttle" "$RUNNER_TEMP/guest.test"
