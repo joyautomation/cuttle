@@ -92,10 +92,14 @@ type Repo struct {
 	// .gitattributes could then mark a file -diff or merge=union.
 	emptyTree string
 
-	mu sync.Mutex // serializes ref updates, and guards the next two
+	mu sync.Mutex // serializes ref updates, and guards the next three
 	// durable are commits that are on the disk with all that they need: setRef
-	// put them there, or a ref named them before a sync of the whole disk.
-	durable    map[string]bool
+	// put them there, or a ref named them before all of the repo was synced.
+	durable map[string]bool
+	// synced are those that setRef put there, file by file. A sync of the whole
+	// disk is a weaker sign: a write that was lost may have been reported to an
+	// earlier start.
+	synced     map[string]bool
 	syncFailed bool // a sync of the whole disk
 
 	trace func(argv, env []string, dir string)
@@ -161,7 +165,8 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 	}
 	r := &Repo{git: git, dir: dir, scratch: scratch,
 		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxFiles: DefaultMaxFiles,
-		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, Logf: logf, sync: syncPath}
+		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, Logf: logf, sync: syncPath,
+		durable: map[string]bool{}, synced: map[string]bool{}}
 	if err := r.prepScratch(); err != nil {
 		return nil, err
 	}
@@ -213,8 +218,8 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 	}
 	// What the refs name may be from a Cuttle that didn't sync, seconds ago. An
 	// error is no reason not to start: it can be an old one, of any program's
-	// file on that disk. Then the first change syncs all that it needs.
-	if err := r.syncAll(ctx); err != nil {
+	// file on that disk. Then the first change syncs every object.
+	if err := r.syncAll(ctx, ""); err != nil {
 		r.logf("%v; what an older Cuttle wrote there in the last minute may not survive a power cut until a change goes through. "+
 			"The first one syncs every object, which can take long", err)
 	}

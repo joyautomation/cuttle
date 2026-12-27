@@ -142,48 +142,101 @@ func notEmpty(p string, st fs.FileInfo) error {
 	return nil
 }
 
-// syncAll syncs the whole disk that the repo is on, and then counts what the
-// refs named before that as durable. A ref that moves meanwhile isn't counted.
-func (r *Repo) syncAll(ctx context.Context) error {
+// syncAll puts everything in the repo on the disk, and then counts base and
+// what the refs named before that as durable. A ref that moves meanwhile isn't
+// counted. After a sync of the whole disk that failed another one proves
+// nothing, since Linux reports a lost write only once: then each file is asked.
+// At the start, with base "", that is left to the first change.
+func (r *Repo) syncAll(ctx context.Context, base string) error {
 	refs, err := r.run(ctx, nil, nil, "for-each-ref", "--format=%(objectname)", "refs/heads")
 	if err != nil {
 		return err
 	}
-	r.logf("gitws: syncing the disk of %s", r.dir)
-	if err := Sync(r.dir); err != nil {
-		r.syncFailed = true
-		return err
+	if !r.syncFailed {
+		r.logf("gitws: syncing the disk of %s", r.dir)
+		if err := Sync(r.dir); err != nil {
+			r.syncFailed = true
+			if base == "" {
+				return err
+			}
+			r.logf("%v", err)
+		}
 	}
-	for _, c := range strings.Fields(string(refs)) {
-		r.setDurable(c)
+	if r.syncFailed {
+		r.logf("gitws: syncing every object of %s: a sync of its whole disk failed", r.dir)
+		if err := r.syncEach(ctx); err != nil {
+			return err
+		}
+	}
+	for _, c := range append(strings.Fields(string(refs)), base) {
+		r.durable[c] = true
 	}
 	return nil
 }
 
-func (r *Repo) setDurable(commit string) {
-	if r.durable == nil {
-		r.durable = map[string]bool{}
+// syncEach syncs each file and directory below objects, a directory after what
+// is in it. What is empty was lost before, and no sync brings it back: that is
+// no reason to stop a change that doesn't need it.
+func (r *Repo) syncEach(ctx context.Context) error {
+	var dirs []string
+	err := filepath.WalkDir(filepath.Join(r.dir, "objects"), func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+			return nil
+		}
+		if err == nil && d.Type().IsRegular() {
+			var st fs.FileInfo
+			if st, err = d.Info(); err == nil && st.Size() > 0 {
+				err = r.sync(p)
+			}
+		}
+		if errors.Is(err, fs.ErrNotExist) { // git's temporary file
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
 	}
-	r.durable[commit] = true
+	for _, d := range slices.Backward(dirs) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := r.sync(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isDurable: what a durable commit comes after is durable, too. Main is the one
+// that matters: a request may have begun on a main of before the start.
+func (r *Repo) isDurable(ctx context.Context, commit string) bool {
+	if r.durable[commit] {
+		return true
+	}
+	main, err := r.Head(ctx)
+	return err == nil && r.durable[main] && r.Holds(ctx, main, commit)
 }
 
 // syncObjects puts all that commit needs on the disk, with the directories
-// that it is in. What a durable commit has is there already: base's is left
-// out, and have's is only looked at, since a power cut before this start may
-// have taken some of it. An object that isn't a file of its own is in a pack,
-// which git syncs when it writes one with its defaults; Cuttle makes none.
+// that it is in. What base has is there already, or is put there first: it is
+// left out. What have has is only looked at, if this process put it there. An
+// object that isn't a file of its own is in a pack, which git syncs when it
+// writes one with its defaults; Cuttle makes none.
 func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error {
-	// Somebody else moved base's ref since the start. After a sync that failed
-	// another one proves nothing: Linux reports a lost write only once. Then
-	// each file is asked.
-	if base != "" && !r.durable[base] && !r.syncFailed {
-		if err := r.syncAll(ctx); err != nil {
-			r.logf("%v; syncing every object instead", err)
+	// Somebody else moved base's ref since the start, or the start's sync failed.
+	if base != "" && !r.isDurable(ctx, base) {
+		if err := r.syncAll(ctx, base); err != nil {
+			return err
 		}
 	}
 	list := func(c string) ([]string, error) {
 		args := []string{"rev-list", "--objects", "--no-object-names", c}
-		if r.durable[base] {
+		if base != "" {
 			args = append(args, "^"+base)
 		}
 		out, err := r.run(ctx, nil, nil, args...)
@@ -194,7 +247,7 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error
 		return err
 	}
 	there := map[string]bool{}
-	if r.durable[have] {
+	if r.synced[have] {
 		had, err := list(have)
 		if err != nil {
 			return err
@@ -206,8 +259,8 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error
 	objects := filepath.Join(r.dir, "objects")
 	dirs := map[string]bool{objects: true}
 	for _, oid := range oids {
-		if err := ctx.Err(); err != nil {
-			return stoppedSync(commit, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if err := checkOID("object", oid); err != nil {
 			return err
@@ -225,7 +278,6 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error
 			continue
 		}
 		if err := r.sync(p); errors.Is(err, fs.ErrNotExist) {
-			dirs[filepath.Join(objects, "pack")] = true
 			continue
 		} else if err != nil {
 			return err
@@ -233,21 +285,14 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base, have string) error
 		dirs[d] = true
 	}
 	for d := range dirs {
-		if err := ctx.Err(); err != nil {
-			return stoppedSync(commit, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if err := r.sync(d); err != nil {
 			return err
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return stoppedSync(commit, err)
-	}
 	return nil
-}
-
-func stoppedSync(commit string, err error) error {
-	return fmt.Errorf("gitws: stopped while commit %s was being put on the disk, no ref was moved: %w", commit, err)
 }
 
 // syncRef puts the directories of refs/heads/<name> on the disk. The ref has
