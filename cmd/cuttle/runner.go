@@ -195,6 +195,7 @@ func runRunner(args []string) int {
 		if w := g.DiskWarning(r.State, *maxDisk<<30); w != "" {
 			lg.Printf("cuttle runner: WARNING: %s", w)
 		}
+		g.Log = func(f string, a ...any) { lg.Printf("cuttle runner: WARNING: "+f, a...) }
 		g.Reach = guest.Reach{Cuttle: hostPort(u), Closed: closed}
 		r.Info.Kernel = g.Kernel
 		r.Ready = func(ctx context.Context) error { return g.Check(ctx, r.State) }

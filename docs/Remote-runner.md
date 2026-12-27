@@ -254,7 +254,8 @@ none: the runner refuses it with `--guest`, and warns without. Beside [the check
 - its account has one user number only: no line in `/etc/subuid` and `/etc/subgid`, and no `newuidmap`;
 - the guest's own firewall stops the account from reaching anything but Cuttle, `api.anthropic.com` and names. The runner tries that at its
   first take and then every 10 minutes, with connects to itself, to ports 22, 135 and 445 of the Windows host, and to each `--egress-probe ADDRESS:PORT` that you give.
-  Cuttle and `api.anthropic.com` must answer then: when one doesn't, the runner exits with code 5, and its unit starts it again.
+  At the first take Cuttle and `api.anthropic.com` must answer too, or the runner exits with code 5 and its unit starts it again.
+  Later it only logs when one of them stops answering, and when it is back.
 
 **Without `--guest=hyperv` nothing is checked and nothing is said**, since a cloud machine looks the same. And the runner can't see the
 settings on Windows: the rules on the virtual switch, checkpoints, or who can copy the disk.

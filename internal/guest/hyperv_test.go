@@ -3,6 +3,7 @@ package guest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"os"
@@ -504,5 +505,59 @@ func TestThisHostHasTheWaysForHyperV(t *testing.T) {
 	}
 	if n, err := h.User(); err != nil || n == "" || strings.ContainsAny(n, ":\n") {
 		t.Errorf("%q, %v", n, err)
+	}
+}
+
+// Later an outage is a line in the log when it begins and one when it ends. It
+// neither stops the runner nor hides a hole.
+func TestOutageIsNoFaultOfTheFirewall(t *testing.T) {
+	const cuttle, model = "192.0.2.7:8443", "160.79.104.10:443"
+	h, n := goodHyperV(t, nil)
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	h.Now = func() time.Time { return now }
+	g, err := declareHyperV(t, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log []string
+	g.Log = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+	if err := g.Check(t.Context(), "/state"); err != nil || len(log) != 0 {
+		t.Fatalf("%v, %q", err, log)
+	}
+	// Names and the route are gone too: they were needed at the start only.
+	h.Resolve = func(context.Context, string) (netip.Addr, error) { return netip.Addr{}, errors.New("no names") }
+	if err := os.Remove(filepath.Join(h.Root, aRoute)); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		cuttle, model error
+		says          []string
+	}{
+		{os.ErrDeadlineExceeded, nil, []string{"can't reach Cuttle"}},
+		{syscall.ECONNREFUSED, nil, nil},
+		{syscall.ECONNREFUSED, os.ErrDeadlineExceeded, []string{"can't reach api.anthropic.com"}},
+		{nil, nil, []string{"can reach Cuttle", "can reach api.anthropic.com"}},
+		{nil, nil, nil},
+		{os.ErrDeadlineExceeded, os.ErrDeadlineExceeded, []string{"can't reach Cuttle", "can't reach api.anthropic.com"}},
+	} {
+		now, log = now.Add(egressEvery), nil
+		n.answer[cuttle], n.answer[model] = c.cuttle, c.model
+		if err := g.Check(t.Context(), "/state"); err != nil {
+			t.Errorf("%d: %v", i, err)
+		}
+		if len(log) != len(c.says) {
+			t.Fatalf("%d: %q, want %q", i, log, c.says)
+		}
+		for j := range log {
+			if !strings.Contains(log[j], c.says[j]) {
+				t.Errorf("%d: %q, want %q", i, log[j], c.says[j])
+			}
+		}
+	}
+	for _, k := range []string{theListener, "smc " + theListener, "192.0.2.1:445"} {
+		now = now.Add(egressEvery)
+		n.answer[k] = nil
+		refused(t, k+" during an outage", g.Check(t.Context(), "/state"), "off or has a hole")
+		delete(n.answer, k)
 	}
 }

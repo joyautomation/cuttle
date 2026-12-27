@@ -185,6 +185,8 @@ func (h *Host) Undeclared(ctx context.Context) error {
 type Guest struct {
 	Kernel   string // its release, as a runner may say it
 	Reach    Reach  // for a kind whose firewall is checked
+	Log      func(format string, a ...any)
+	net      *network // nil until the firewall was first seen at work
 	host     *Host
 	kind     Kind
 	askedAt  time.Time // when the account last had no way to root

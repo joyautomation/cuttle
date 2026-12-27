@@ -18,8 +18,7 @@ import (
 
 // The guest's own firewall (nftables, written by guest-setup) lets the
 // runner's account reach Cuttle, Anthropic and names, and nothing else. Only
-// root in the guest can change it, so the runner looks for it at its first
-// take and then every egressEvery.
+// root in the guest can change it.
 
 const (
 	egressEvery  = 10 * time.Minute
@@ -43,93 +42,133 @@ type attempt struct {
 	open   bool // must connect
 }
 
+// network is what the runner found out at its start. It is kept: later an
+// outage of names or routes must not look like a fault of the firewall.
+type network struct {
+	cuttle, anthropic, gateway netip.Addr
+	port                       uint16 // Cuttle's
+	down                       map[string]bool
+}
+
+// checkEgress looks at the firewall at the first take, and then every
+// egressEvery, before a take. What must be closed is a refusal each time. What
+// must answer is one at first only: later it says nothing about the firewall,
+// so it is a line in the log when it goes, and one when it is back.
 func (g *Guest) checkEgress(ctx context.Context) error {
 	h := g.host
 	if now := h.Now(); !g.probedAt.IsZero() && now.Sub(g.probedAt) < egressEvery && !now.Before(g.probedAt) {
 		return nil
 	}
-	ps, done, err := h.attempts(ctx, g.Reach)
-	if err != nil {
-		return err
-	}
-	defer done()
-	errs := make([]error, len(ps))
-	var wg sync.WaitGroup
-	for i, p := range ps {
-		wg.Go(func() { errs[i] = p.judge(h.Connect(p.family, p.to, probeTimeout)) })
-	}
-	wg.Wait()
-	if err := first(errs...); err != nil {
-		return err
-	}
-	g.probedAt = h.Now()
-	return nil
-}
-
-// attempts are the connects to try. done ends the listener on this machine.
-func (h *Host) attempts(ctx context.Context, r Reach) (_ []attempt, done func(), err error) {
-	host, port, err := net.SplitHostPort(r.Cuttle)
-	if err != nil {
-		return nil, nil, fmt.Errorf("can't tell Cuttle's address: %w", err)
-	}
-	n, err := net.LookupPort("tcp", port)
-	if err != nil {
-		return nil, nil, fmt.Errorf("can't tell Cuttle's port: %w", err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	cuttle, err := h.Resolve(ctx, host)
-	if err != nil {
-		return nil, nil, fmt.Errorf("can't find Cuttle's address: %w", err)
-	}
-	model, err := h.Resolve(ctx, anthropic)
-	if err != nil {
-		return nil, nil, fmt.Errorf("can't find the address of %s: %w", anthropic, err)
-	}
-	gateway, err := h.gateway()
-	if err != nil {
-		return nil, nil, err
+	n := g.net
+	if n == nil {
+		var err error
+		if n, err = h.findNetwork(ctx, g.Reach); err != nil {
+			return err
+		}
 	}
 	own, done, err := h.Listen()
 	if err != nil {
-		return nil, nil, fmt.Errorf("can't listen on 127.0.0.1, by which the guest's firewall is tried: %w", err)
+		return fmt.Errorf("can't listen on 127.0.0.1, by which the guest's firewall is tried: %w", err)
 	}
-	ps := []attempt{
+	defer done()
+	as := n.attempts(own, g.Reach.Closed)
+	errs := make([]error, len(as))
+	var wg sync.WaitGroup
+	for i, a := range as {
+		wg.Go(func() { errs[i] = h.Connect(a.family, a.to, probeTimeout) })
+	}
+	wg.Wait()
+	for i, a := range as {
+		if !a.open {
+			if err := a.judge(errs[i]); err != nil {
+				return err
+			}
+		}
+	}
+	for i, a := range as {
+		if !a.open {
+			continue
+		}
+		if g.net == nil && errs[i] != nil {
+			return fmt.Errorf("the runner's account can't reach %s (%s): %w", a.what, a.to, errs[i])
+		}
+		if down := errs[i] != nil; down != n.down[a.what] {
+			n.down[a.what] = down
+			if down {
+				g.log("the runner's account can't reach %s (%s) now: %v", a.what, a.to, errs[i])
+			} else {
+				g.log("the runner's account can reach %s (%s) again", a.what, a.to)
+			}
+		}
+	}
+	g.net, g.probedAt = n, h.Now()
+	return nil
+}
+
+func (g *Guest) log(format string, a ...any) {
+	if g.Log != nil {
+		g.Log(format, a...)
+	}
+}
+
+func (h *Host) findNetwork(ctx context.Context, r Reach) (*network, error) {
+	host, port, err := net.SplitHostPort(r.Cuttle)
+	if err != nil {
+		return nil, fmt.Errorf("can't tell Cuttle's address: %w", err)
+	}
+	p, err := net.LookupPort("tcp", port)
+	if err != nil {
+		return nil, fmt.Errorf("can't tell Cuttle's port: %w", err)
+	}
+	n := &network{port: uint16(p), down: map[string]bool{}}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	if n.cuttle, err = h.Resolve(ctx, host); err != nil {
+		return nil, fmt.Errorf("can't find Cuttle's address: %w", err)
+	}
+	if n.anthropic, err = h.Resolve(ctx, anthropic); err != nil {
+		return nil, fmt.Errorf("can't find the address of %s: %w", anthropic, err)
+	}
+	if n.gateway, err = h.gateway(); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+// attempts are the connects to try. own is a listener of the runner's.
+func (n *network) attempts(own netip.AddrPort, closed []netip.AddrPort) []attempt {
+	as := []attempt{
 		// Nothing but the firewall stops these two. The second is a socket whose
 		// connection the kernel makes itself, so a rule that only knows
 		// accounts doesn't see whose it is.
 		{"this guest itself", own, unix.AF_INET, false},
 		{"this guest itself, by SMC", own, unix.AF_SMC, false},
-		{"Cuttle", netip.AddrPortFrom(cuttle, uint16(n)), unix.AF_INET, true},
-		{anthropic, netip.AddrPortFrom(model, 443), unix.AF_INET, true},
-		{anthropic + " without TLS", netip.AddrPortFrom(model, 80), unix.AF_INET, false},
+		{"Cuttle", netip.AddrPortFrom(n.cuttle, n.port), unix.AF_INET, true},
+		{anthropic, netip.AddrPortFrom(n.anthropic, 443), unix.AF_INET, true},
+		{anthropic + " without TLS", netip.AddrPortFrom(n.anthropic, 80), unix.AF_INET, false},
 	}
 	for _, port := range []uint16{22, 135, 445} {
-		ps = append(ps, attempt{"the Windows host", netip.AddrPortFrom(gateway, port), unix.AF_INET, false})
+		as = append(as, attempt{"the Windows host", netip.AddrPortFrom(n.gateway, port), unix.AF_INET, false})
 	}
-	for _, a := range r.Closed {
-		ps = append(ps, attempt{"a closed address", a, unix.AF_INET, false})
+	for _, a := range closed {
+		as = append(as, attempt{"a closed address", a, unix.AF_INET, false})
 	}
-	return ps, done, nil
+	return as
 }
 
-// judge says what a connect's end means. Only the firewall's own refusal
+// judge says what the end of a connect that must fail means. Only the firewall's own refusal
 // counts: a timeout is something else that stopped it, today.
-func (p attempt) judge(err error) error {
+func (a attempt) judge(err error) error {
 	const fix = "run `cuttle guest-setup`'s script again"
 	switch {
-	case p.open && err != nil:
-		return fmt.Errorf("the runner's account can't reach %s (%s): %w", p.what, p.to, err)
-	case p.open:
-		return nil
 	case err == nil:
-		return fmt.Errorf("the guest's firewall is off or has a hole: the runner's account can reach %s (%s): %s", p.what, p.to, fix)
+		return fmt.Errorf("the guest's firewall is off or has a hole: the runner's account can reach %s (%s): %s", a.what, a.to, fix)
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
 		return nil
-	case p.family == unix.AF_SMC && errors.Is(err, errNoFamily):
+	case a.family == unix.AF_SMC && errors.Is(err, errNoFamily):
 		return nil
 	}
-	return fmt.Errorf("can't tell whether the guest's firewall is on: to %s (%s) it wasn't the firewall that refused: %w: %s", p.what, p.to, err, fix)
+	return fmt.Errorf("can't tell whether the guest's firewall is on: to %s (%s) it wasn't the firewall that refused: %w: %s", a.what, a.to, err, fix)
 }
 
 // gateway is the way out of this guest, which on Hyper-V's own network is the Windows host.
