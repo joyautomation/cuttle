@@ -132,8 +132,10 @@ func Init(ctx context.Context, dir string) error {
 
 // Open opens the bare repo at dir. scratch is a directory of the
 // builder's own (created if missing); the work tree git is pointed at is
-// an empty dir inside it, so nothing in any checkout is ever read.
-func Open(ctx context.Context, dir, scratch string) (*Repo, error) {
+// an empty dir inside it, so nothing in any checkout is ever read. logf
+// becomes the repo's Logf. Only one process may have the repo open: Open
+// removes what a power cut left empty.
+func Open(ctx context.Context, dir, scratch string, logf func(format string, a ...any)) (*Repo, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		return nil, err
@@ -154,7 +156,7 @@ func Open(ctx context.Context, dir, scratch string) (*Repo, error) {
 	}
 	r := &Repo{git: git, dir: dir, scratch: scratch,
 		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxFiles: DefaultMaxFiles,
-		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, sync: syncPath}
+		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, Logf: logf, sync: syncPath}
 	if err := r.prepScratch(); err != nil {
 		return nil, err
 	}
@@ -201,12 +203,23 @@ func Open(ctx context.Context, dir, scratch string) (*Repo, error) {
 		return nil, err
 	}
 	r.emptyTree = empty
-	// setRef syncs what a commit adds to one that a ref has. That one may be
-	// from a Cuttle that didn't sync, seconds ago.
-	if err := Sync(dir); err != nil {
+	if err := r.dropEmpty(ctx); err != nil {
 		return nil, err
 	}
+	// setRef syncs what a commit adds to one that a ref has. That one may be
+	// from a Cuttle that didn't sync, seconds ago. An error is no reason not to
+	// start: it can be an old one, of any program's file on that disk.
+	r.logf("gitws: syncing the disk of %s", dir)
+	if err := Sync(dir); err != nil {
+		r.logf("%v; what an older Cuttle wrote there in the last minute may not survive a power cut", err)
+	}
 	return r, nil
+}
+
+func (r *Repo) logf(format string, a ...any) {
+	if r.Logf != nil {
+		r.Logf(format, a...)
+	}
 }
 
 // ownDir checks the system repo is a real directory of ours that no one

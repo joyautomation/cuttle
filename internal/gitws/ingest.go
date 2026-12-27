@@ -174,7 +174,7 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 // is at old now (compare and swap). base is a commit that a ref has already,
 // or "": what commit adds to it is on the disk before the ref moves, and the
 // ref before setRef returns. So no record of ours names a commit that a power
-// cut can take away.
+// cut can take away. A ref that isn't at old is ErrMoved.
 func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error {
 	if err := r.syncObjects(ctx, commit, base); err != nil {
 		return err
@@ -183,7 +183,9 @@ func (r *Repo) setRef(ctx context.Context, name, commit, base, old string) error
 	if old != "" {
 		args = append(args, old)
 	}
-	if _, err := r.run(ctx, nil, nil, args...); err != nil {
+	if _, err := r.run(ctx, nil, nil, args...); err != nil && old != "" {
+		return errors.Join(ErrMoved, err)
+	} else if err != nil {
 		return err
 	}
 	r.syncRef(name)

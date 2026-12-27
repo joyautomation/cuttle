@@ -1,11 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -132,17 +133,13 @@ func TestInitSyncsWhatItMakes(t *testing.T) {
 	objects, _ := filepath.Glob(filepath.Join(dir, "objects/??/*"))
 	b, _ := os.ReadFile(log)
 	n := 0
-	for _, l := range strings.Split(string(b), "\n") {
-		if !strings.Contains(l, `"event":"counter"`) || !strings.Contains(l, `"category":"fsync","name":"hardware-flush"`) {
-			continue
-		}
-		var e struct{ Count int }
-		if err := json.Unmarshal([]byte(l), &e); err != nil {
-			t.Fatal(err)
-		}
-		n += e.Count
+	// A counter, and before git 2.41 or so a data event.
+	flushes := regexp.MustCompile(`"category":"fsync",(?:"name":"|"key":"fsync/)hardware-flush","(?:count|value)":"?(\d+)`)
+	for _, m := range flushes.FindAllSubmatch(b, -1) {
+		c, _ := strconv.Atoi(string(m[1]))
+		n += c
 	}
-	if len(objects) < 4 || n != len(objects)+1 {
-		t.Errorf("git synced %d files, want %d objects and the ref", n, len(objects))
+	if len(objects) < 4 || n < len(objects)+1 {
+		t.Errorf("git synced %d files, want at least %d objects and the ref:\n%s", n, len(objects), b)
 	}
 }

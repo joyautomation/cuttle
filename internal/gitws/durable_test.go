@@ -1,12 +1,15 @@
 package gitws
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
 	"golang.org/x/sys/unix"
@@ -151,7 +154,8 @@ func TestGitSyncsWhatItWrites(t *testing.T) {
 		b, _ := os.ReadFile(log)
 		n := 0
 		for _, l := range strings.Split(string(b), "\n") {
-			if strings.Contains(l, `"event":"counter"`) && strings.Contains(l, `"category":"fsync","name":"hardware-flush"`) {
+			// A counter, and before git 2.41 or so a data event.
+			if strings.Contains(l, `"category":"fsync","name":"hardware-flush"`) || strings.Contains(l, `"category":"fsync","key":"fsync/hardware-flush"`) {
 				n++
 			}
 		}
@@ -218,6 +222,19 @@ func TestASyncThatFails(t *testing.T) {
 			t.Errorf("%s: %v, ref %v, said %q", fails, err, gone, said)
 		}
 	}
+	// Only a ref that isn't where it should be is a main that moved.
+	r.sync = func(p string) error { return bad }
+	if _, err := r.Record(ctx, builder.MergeSpec{ID: id2, Onto: main, Record: []byte("r\n")}); !errors.Is(err, bad) || errors.Is(err, ErrMoved) {
+		t.Errorf("a merge on a bad disk: %v", err)
+	}
+	r.sync = syncPath
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.setRef(ctx, "main", ing.Commit, main, ing.Commit); !errors.Is(err, ErrMoved) {
+		t.Errorf("a compare and swap that fails: %v", err)
+	}
 }
 
 // syncPath does ask the disk: a device that can't be synced is an error.
@@ -241,14 +258,205 @@ func TestPackedObjectsNeedNoFile(t *testing.T) {
 	}
 }
 
-// Open syncs what an older Cuttle may have left, and says when it can't.
+// Open syncs what an older Cuttle may have left. A disk that reports an error,
+// which can be an old one of any program, is no reason not to start.
 func TestOpenSyncsTheDisk(t *testing.T) {
-	r, _ := newRepo(t, map[string]string{"a": "a\n"})
+	r, main := newRepo(t, map[string]string{"a": "a\n"})
 	t.Cleanup(func() { syncfs = unix.Syncfs })
-	calls := 0
-	bad := errors.New("bad disk")
-	syncfs = func(int) error { calls++; return bad }
-	if _, err := Open(ctx, r.dir, t.TempDir()); !errors.Is(err, bad) || calls != 1 {
-		t.Errorf("%v after %d calls", err, calls)
+	for _, bad := range []error{nil, errors.New("bad disk")} {
+		var said []string
+		calls := 0
+		syncfs = func(int) error {
+			if calls++; len(said) != 1 || !strings.Contains(said[0], "syncing the disk of "+r.dir) {
+				t.Errorf("said before the sync: %q", said)
+			}
+			return bad
+		}
+		o, err := Open(ctx, r.dir, t.TempDir(), sayTo(&said))
+		if err != nil || calls != 1 {
+			t.Fatalf("%v: %v after %d calls", bad, err, calls)
+		}
+		if h, err := o.Head(ctx); err != nil || h != main {
+			t.Errorf("%v: head %s, %v", bad, h, err)
+		}
+		if bad == nil && len(said) != 1 || bad != nil && (len(said) != 2 || !strings.Contains(said[1], "bad disk")) {
+			t.Errorf("%v: said %q", bad, said)
+		}
+	}
+	if err := Sync(filepath.Join(r.dir, "nothing")); err == nil {
+		t.Error("synced a directory that isn't there")
+	}
+}
+
+func sayTo(said *[]string) func(string, ...any) {
+	return func(f string, a ...any) { *said = append(*said, fmt.Sprintf(f, a...)) }
+}
+
+func (r *Repo) file(oid string) string { return filepath.Join(r.dir, "objects", oid[:2], oid[2:]) }
+
+// empty makes an object's file what a power cut can leave.
+func empty(t *testing.T, r *Repo, oid string) {
+	t.Helper()
+	p := r.file(oid)
+	if err := errors.Join(os.Chmod(p, 0o600), os.Truncate(p, 0)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A change whose blob, trees and commit a power cut left empty: the next
+// start removes them, and the same change, to the byte, goes through.
+func TestOpenRemovesEmptyObjects(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"a": "a\n"})
+	now := func() time.Time { return time.Unix(1700000000, 0) }
+	r.Now = now
+	dir := export(t, r, main)
+	write(t, dir, "d/b", "new\n")
+	first, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := r.run(ctx, nil, nil, "rev-list", "--objects", "--no-object-names", first.Commit, "^"+main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := strings.Fields(string(ids))
+	if len(lost) != 4 {
+		t.Fatalf("%q is new, want a commit, two trees and a blob", lost)
+	}
+	if err := os.Remove(filepath.Join(r.dir, "refs/heads/req", id1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range lost {
+		empty(t, r, o)
+	}
+	if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil {
+		t.Fatal("the empty objects were no obstacle")
+	}
+	// Not objects: git's temporary file, names that are no id, and a directory.
+	fan := filepath.Join(r.dir, "objects", lost[0][:2])
+	other := filepath.Join(r.dir, "objects", "info")
+	keep := []string{filepath.Join(fan, "tmp_obj_AbCdEf"), filepath.Join(fan, strings.Repeat("a", 37)), filepath.Join(fan, strings.Repeat("a", 62)),
+		filepath.Join(fan, strings.Repeat("g", 38)), filepath.Join(other, strings.Repeat("a", 38)), filepath.Join(fan, strings.Repeat("b", 38), "x"),
+		filepath.Join(r.dir, "objects", "abc", strings.Repeat("a", 37))}
+	for _, p := range keep {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link, fifo := filepath.Join(fan, strings.Repeat("c", 38)), filepath.Join(fan, strings.Repeat("d", 38))
+	if err := errors.Join(os.Symlink(keep[0], link), unix.Mkfifo(fifo, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	o, err := Open(ctx, r.dir, t.TempDir(), sayTo(&said))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range lost {
+		if _, err := os.Lstat(r.file(id)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", id, err)
+		}
+		if n := strings.Count(strings.Join(said, "\n"), "removed "+r.file(id)+","); n != 1 {
+			t.Errorf("%s is said %d times: %q", id, n, said)
+		}
+	}
+	for _, p := range append(keep, link, fifo, r.file(main)) {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("it took more: %v", err)
+		}
+	}
+	if len(said) != len(lost)+1 { // and the sync
+		t.Errorf("said %q", said)
+	}
+	o.Now = now
+	if again, err := o.Ingest(ctx, id1, main, dir, nil); err != nil || again.Commit != first.Commit {
+		t.Errorf("the same change: %+v, %v", again, err)
+	}
+}
+
+// One that can't be removed is said, and the start goes on.
+func TestOpenGoesOnWhenAnEmptyObjectStays(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root removes anything")
+	}
+	r, _ := newRepo(t, map[string]string{"a": "a\n"})
+	oid := r.blobID([]byte("new\n"))
+	if err := r.writeBlob(ctx, []byte("new\n"), oid); err != nil {
+		t.Fatal(err)
+	}
+	empty(t, r, oid)
+	fan := filepath.Dir(r.file(oid))
+	os.Chmod(fan, 0o500)
+	defer os.Chmod(fan, 0o700)
+	var said []string
+	if _, err := Open(ctx, r.dir, t.TempDir(), sayTo(&said)); err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(said, "\n"); len(said) != 2 || !strings.Contains(all, r.file(oid)+" is empty") || !strings.Contains(all, "permission denied") {
+		t.Errorf("said %q", said)
+	}
+}
+
+// A repo with no main yet has nothing that could need them. A start that is
+// told to stop while git looks at main takes nothing.
+func TestOpenRemovesEmptyObjectsWithoutMain(t *testing.T) {
+	r, _ := newRepo(t, map[string]string{"a": "a\n"})
+	oid := r.blobID([]byte("new\n"))
+	if err := r.writeBlob(ctx, []byte("new\n"), oid); err != nil {
+		t.Fatal(err)
+	}
+	empty(t, r, oid)
+	stopped, stop := context.WithCancel(ctx)
+	r.trace = func(argv, _ []string, _ string) {
+		if slices.Contains(argv, "rev-list") {
+			stop()
+		}
+	}
+	if err := r.dropEmpty(stopped); !errors.Is(err, context.Canceled) {
+		t.Errorf("told to stop: %v", err)
+	}
+	if _, err := os.Stat(r.file(oid)); err != nil {
+		t.Error(err)
+	}
+	if err := os.Remove(filepath.Join(r.dir, "refs/heads/main")); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	if _, err := Open(ctx, r.dir, t.TempDir(), sayTo(&said)); err != nil || len(said) != 2 || !strings.Contains(said[0], "removed "+r.file(oid)) {
+		t.Errorf("%v, said %q", err, said)
+	}
+}
+
+// When main itself needs an empty object, nothing is removed: each start says
+// the same. Without main's commit there is no start.
+func TestOpenLeavesADamagedMain(t *testing.T) {
+	for _, what := range []string{"main", "main^{tree}", "main:d", "main:d/b"} {
+		r, main := newRepo(t, map[string]string{"d/b": "b\n"})
+		oid, err := r.line(ctx, "rev-parse", "--verify", "refs/heads/"+what)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loose := r.blobID([]byte("new\n"))
+		if err := r.writeBlob(ctx, []byte("new\n"), loose); err != nil {
+			t.Fatal(err)
+		}
+		empty(t, r, loose)
+		empty(t, r, oid)
+		for range 2 {
+			var said []string
+			_, err := Open(ctx, r.dir, t.TempDir(), sayTo(&said))
+			if what == "main" {
+				if err == nil || !strings.Contains(err.Error(), "main is on commit "+main+", whose file is empty") || len(said) > 0 {
+					t.Errorf("%s: %v, said %q", what, err, said)
+				}
+			} else if err != nil || len(said) != 2 || !strings.Contains(said[0], "main's commit "+main+" needs an object") || !strings.Contains(said[0], oid) {
+				t.Errorf("%s: %v, said %q", what, err, said)
+			}
+			for _, id := range []string{oid, loose} {
+				if _, err := os.Stat(r.file(id)); err != nil {
+					t.Errorf("%s: %v", what, err)
+				}
+			}
+		}
 	}
 }

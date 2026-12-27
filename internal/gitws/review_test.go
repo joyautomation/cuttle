@@ -208,25 +208,25 @@ func TestReviewOpenRefuses(t *testing.T) {
 	}
 	dir := mk(t)
 	os.Chmod(dir, 0o755)
-	if _, err := Open(ctx, dir, t.TempDir()); err == nil {
+	if _, err := Open(ctx, dir, t.TempDir(), t.Logf); err == nil {
 		t.Error("opened a 0755 repo")
 	}
 	dir = mk(t)
 	os.MkdirAll(filepath.Join(dir, "info"), 0o700)
 	os.WriteFile(filepath.Join(dir, "info", "attributes"), []byte("* -diff\n"), 0o600)
-	if _, err := Open(ctx, dir, t.TempDir()); err == nil {
+	if _, err := Open(ctx, dir, t.TempDir(), t.Logf); err == nil {
 		t.Error("opened a repo with info/attributes")
 	}
 	dir = mk(t)
 	cfg := filepath.Join(dir, "config")
 	b, _ := os.ReadFile(cfg)
 	os.WriteFile(cfg, []byte(strings.Replace(string(b), "bare = true", "bare = false", 1)), 0o600)
-	if _, err := Open(ctx, dir, t.TempDir()); err == nil {
+	if _, err := Open(ctx, dir, t.TempDir(), t.Logf); err == nil {
 		t.Error("opened a repo with core.bare false")
 	}
 	link := filepath.Join(t.TempDir(), "link.git")
 	os.Symlink(mk(t), link)
-	if _, err := Open(ctx, link, t.TempDir()); err == nil {
+	if _, err := Open(ctx, link, t.TempDir(), t.Logf); err == nil {
 		t.Error("opened a symlinked repo")
 	}
 }

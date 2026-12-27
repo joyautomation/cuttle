@@ -525,7 +525,8 @@ func (r *Repo) HasCommit(ctx context.Context, oid string) bool {
 }
 
 // DropStage implements builder.Workspace: the staged ref of a request that
-// ended is deleted. A ref that isn't there is fine.
+// ended is deleted. A ref that isn't there is fine. Nothing is synced: after
+// a power cut the ref can be back, on a whole commit, and Stage overwrites it.
 func (r *Repo) DropStage(ctx context.Context, id string) error {
 	if err := checkID(id); err != nil {
 		return err
@@ -586,7 +587,7 @@ func (r *Repo) Land(ctx context.Context, m builder.MergeSpec, staged string) (st
 		return "", ErrMoved
 	}
 	if err := r.setRef(ctx, "main", staged, m.Onto, m.Onto); err != nil {
-		return "", errors.Join(ErrMoved, err)
+		return "", err
 	}
 	return staged, nil
 }
@@ -639,7 +640,7 @@ func (r *Repo) onMain(ctx context.Context, m builder.MergeSpec, tree string) (st
 		return "", err
 	}
 	if err := r.setRef(ctx, "main", c, m.Onto, m.Onto); err != nil {
-		return "", errors.Join(ErrMoved, err)
+		return "", err
 	}
 	return c, nil
 }

@@ -80,7 +80,7 @@ func TestDiagramsRunInTheRealSandbox(t *testing.T) {
 	head := git("rev-parse", "HEAD")
 	git("push", "-q", repo, "HEAD:refs/heads/main")
 
-	d, err := newDeps(ctx, repo, state, sb.Runner)
+	d, err := newDeps(ctx, repo, state, sb.Runner, t.Logf)
 	if err != nil {
 		t.Skipf("newDeps: %v", err)
 	}

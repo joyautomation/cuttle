@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -43,6 +44,80 @@ func Sync(dir string) error {
 	return nil
 }
 
+// emptyObjects are the loose objects whose file is empty: their ids. Git
+// gives a file its object's name only when it is whole, so a power cut made
+// them. What can't be read is logged and left out.
+func (r *Repo) emptyObjects() []string {
+	objects := filepath.Join(r.dir, "objects")
+	dirs, err := os.ReadDir(objects)
+	if err != nil {
+		r.logf("gitws: looking for empty objects: %v", err)
+	}
+	var ids []string
+	for _, d := range dirs {
+		if !d.IsDir() || len(d.Name()) != 2 {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(objects, d.Name()))
+		if err != nil {
+			r.logf("gitws: looking for empty objects: %v", err)
+		}
+		for _, f := range files {
+			id := d.Name() + f.Name()
+			if len(id) != len(r.emptyTree) || checkOID("object", id) != nil {
+				continue
+			}
+			if st, err := f.Info(); err != nil {
+				r.logf("gitws: looking for empty objects: %v", err)
+			} else if st.Mode().IsRegular() && st.Size() == 0 {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// dropEmpty removes the empty objects. Git takes such a file for the object
+// and doesn't write it again, so no change that needs it could go through.
+// When main itself is damaged nothing is removed, so that every start says
+// the same; main's commit is then an error, since nothing runs without it.
+func (r *Repo) dropEmpty(ctx context.Context) error {
+	ids := r.emptyObjects()
+	if len(ids) == 0 {
+		return nil
+	}
+	const lost = "it was lost, most likely in a power cut"
+	// The commit that main names, whether it can be read or not. No main yet: "".
+	main, err := r.line(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/main")
+	if err != nil {
+		return err
+	}
+	if main != "" {
+		if slices.Contains(ids, main) {
+			return fmt.Errorf("gitws: main is on commit %s, whose file is empty: %s. Nothing was changed. "+
+				"Bring the system repo back from a copy, or put main on the last commit that is whole", main, lost)
+		}
+		out, err := r.run(ctx, nil, nil, "rev-list", "--objects", "--no-object-names", "--no-walk", main)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		needs := strings.Fields(string(out))
+		if err != nil || slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(needs, id) }) {
+			r.logf("gitws: main's commit %s needs an object that can't be read: %s. Empty and left as they are: %s", main, lost, strings.Join(ids, " "))
+			return nil
+		}
+	}
+	for _, id := range ids {
+		p := filepath.Join(r.dir, "objects", id[:2], id[2:])
+		if err := os.Remove(p); err != nil {
+			r.logf("gitws: %s is empty: %s. Removing it failed, so a change that needs it can't go through: %v", p, lost, err)
+			continue
+		}
+		r.logf("gitws: removed %s, which was empty: %s. Git writes it again when a change needs it", p, lost)
+	}
+	return nil
+}
+
 // syncPath fsyncs a file or a directory. An object of the system repo is
 // never empty: one that is was lost in a power cut, and git takes it for
 // written.
@@ -62,7 +137,7 @@ func syncPath(p string) error {
 
 // syncObjects puts what commit has and base hasn't on the disk, with the
 // directories that it is in. An object that isn't a file of its own is in a
-// pack, which git syncs.
+// pack, which git syncs when it writes one with its defaults; Cuttle makes none.
 func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 	args := []string{"rev-list", "--objects", "--no-object-names", commit}
 	if base != "" {
@@ -99,8 +174,8 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 // move would do the change again.
 func (r *Repo) syncRef(name string) {
 	for d := path.Dir("refs/heads/" + name); d != "."; d = path.Dir(d) {
-		if err := r.sync(filepath.Join(r.dir, d)); err != nil && r.Logf != nil {
-			r.Logf("gitws: %s moved, but syncing %s failed (a power cut now may undo it): %v", name, d, err)
+		if err := r.sync(filepath.Join(r.dir, d)); err != nil {
+			r.logf("gitws: %s moved, but syncing %s failed (a power cut now may undo it): %v", name, d, err)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,11 +103,15 @@ func TestNewService(t *testing.T) {
 	if err := gitws.Init(ctx, repo); err != nil {
 		t.Skipf("gitws.Init: %v", err)
 	}
-	d, err := newDeps(ctx, repo, state, &sandbox.Bwrap{})
+	var said []string
+	d, err := newDeps(ctx, repo, state, &sandbox.Bwrap{}, func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) })
 	if err != nil {
 		t.Skipf("newDeps: %v", err)
 	}
 	defer d.Store.Close()
+	if len(said) != 1 || !strings.Contains(said[0], "syncing the disk of "+repo) {
+		t.Errorf("opening the repo said %q", said)
+	}
 	inst := &instance.Instance{Twins: &twin.Manager{}, Naut: fixedNaut{}}
 	tok := runnertoken.OpenRegistry(state)
 	times := builder.Times{TTL: 3 * time.Second}
