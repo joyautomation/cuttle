@@ -78,6 +78,37 @@ func TestReadWalls(t *testing.T) {
 			t.Errorf("%s passed: %v", l, err)
 		}
 	}
+	// The same for the child that gives the first zygote its empty root.
+	const helper = "user=own pid=own net=own root=naut's filters=+0 nnp=1 caps=1ffffffffff oom=1000 briefly\n"
+	if _, err := ReadWalls(good + "kind=zygote " + helper); err != nil {
+		t.Errorf("the zygote's helper: %v", err)
+	}
+	var alone strings.Builder
+	for l := range strings.Lines(good) {
+		if !strings.HasPrefix(l, "kind=zygote ") {
+			alone.WriteString(l)
+		}
+	}
+	if _, err := ReadWalls(alone.String() + "kind=zygote " + helper); !errors.As(err, &walls) || walls.Wrong != nil || !slices.Equal(walls.Missing, []string{"zygote"}) {
+		t.Errorf("the helper alone: %v", err)
+	}
+	for _, l := range []string{
+		"kind=zygote " + strings.Replace(helper, " briefly", "", 1), // it stayed
+		"kind=renderer " + helper,                                   // it became a page's process
+		"kind=browser " + helper,
+		"kind=gpu-process " + helper,
+		"kind=zygote-unsandboxed " + helper,
+		"kind=zygote " + strings.Replace(helper, "user=own", "user=naut's", 1),
+		"kind=zygote " + strings.Replace(helper, "pid=own", "pid=naut's", 1),
+		"kind=zygote " + strings.Replace(helper, "net=own", "net=naut's", 1),
+		"kind=zygote " + strings.Replace(helper, "root=naut's", "root=?", 1),
+		"kind=zygote " + strings.Replace(helper, "filters=+0", "filters=-1", 1),
+		"kind=zygote " + strings.Replace(helper, "nnp=1", "nnp=0", 1),
+	} {
+		if _, err := ReadWalls(good + l); !errors.As(err, &walls) || len(walls.Wrong) == 0 || !strings.Contains(walls.Wrong[0], " has ") {
+			t.Errorf("%s passed: %v", l, err)
+		}
+	}
 	if said, err := ReadWalls("{}\n"); err == nil || said != "{}\n" {
 		t.Errorf("no process at all: %q %v", said, err)
 	}

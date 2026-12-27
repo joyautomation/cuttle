@@ -53,6 +53,12 @@ const (
 	// the browser has: its rights are rights in that namespace alone. It is no
 	// fault, and it isn't the browser. One that stays is a fault.
 	wallsForkTest = "user=own pid=naut's net=naut's root=naut's filters=+0 nnp=1 caps="
+	// The first zygote gets its empty root from a child that calls chroot for both
+	// and ends, after about 0.1 ms. It has the zygote's command line, the root of
+	// before and all rights in the zygote's namespace. The zygote waits for it, so
+	// nothing of a page is there yet. It is no fault, and it isn't the zygote. One
+	// that stays is a fault.
+	wallsChrootHelper = "user=own pid=own net=own root=naut's filters=+0 nnp=1 caps="
 )
 
 const (
@@ -111,7 +117,8 @@ func ReadWalls(out string) (said string, err error) {
 		}
 		kind, walls, _ := strings.Cut(l, " ")
 		walls, rest, _ := strings.Cut(walls, " oom=")
-		if kind == "browser" && strings.HasPrefix(walls, wallsForkTest) && strings.HasSuffix(rest, briefly) {
+		if strings.HasSuffix(rest, briefly) && (kind == "browser" && strings.HasPrefix(walls, wallsForkTest) ||
+			kind == "zygote" && strings.HasPrefix(walls, wallsChrootHelper)) {
 			continue
 		}
 		seen[kind]++
