@@ -817,12 +817,15 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 		if l == nil || len(l.Questions) == 0 {
 			return &store.WrongStateError{State: r.State, Why: "the latest round asked nothing"}
 		}
-		asked := map[string]string{}
+		// How often each is asked: a round kept by a Cuttle from before can ask
+		// the same words twice, and each asking takes its own answer, in order.
+		asked, times := map[string]string{}, map[string]int{}
 		for _, q := range l.Questions {
 			asked[strings.TrimSpace(q)] = q
+			times[q]++
 		}
 		var got []store.Answer
-		seen := map[string]bool{}
+		seen := map[string]int{}
 		for _, qa := range b.Answers {
 			q, ok := asked[strings.TrimSpace(qa.Q)]
 			if !ok {
@@ -832,16 +835,16 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 			if err != nil {
 				return err
 			}
-			if a == "" || seen[q] {
+			if a == "" || seen[q] >= times[q] {
 				continue
 			}
-			seen[q] = true
+			seen[q]++
 			got = append(got, store.Answer{Round: l.N, Q: q, A: a, By: c.User, Via: c.Token})
 		}
 		if len(got) == 0 {
 			return verr("no answers")
 		}
-		if c.From == authz.Agent && len(got) < len(asked) {
+		if c.From == authz.Agent && len(got) < len(l.Questions) {
 			return verr("answer every question of the round, in one call")
 		}
 		if err := startsRound(c, r); err != nil {

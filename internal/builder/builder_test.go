@@ -261,6 +261,35 @@ fi
 	}
 }
 
+// A round kept by a Cuttle from before can ask the same words twice: each box
+// keeps its own answer.
+func TestTheSameWordsAskedTwice(t *testing.T) {
+	e := setup(t, `printf -- '- Latch the trip?\n' > QUESTIONS.md
+echo "## Summary"; echo "Asked."
+`)
+	id := e.create("make it safer", "lift")
+	e.step()
+	_, err := e.st.Update(id, func(r *store.Request) error {
+		r.Latest().Questions = []string{"Latch?", "Latch?"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewService(e.st, e.b, "dev-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Logf = func(string, ...any) {}
+	d, err := s.Answer(e.ctx, front, id, api.AnswerBody{Answers: []api.QA{{Q: "Latch?", A: "yes"}, {Q: "Latch?", A: "no"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Answers) != 2 || d.Answers[0].A != "yes" || d.Answers[1].A != "no" {
+		t.Errorf("%+v", d.Answers)
+	}
+}
+
 // The gate fails every round: 3 rounds since the person's input, then review
 // with the failure shown. A comment resets the count.
 func TestGateLimit(t *testing.T) {

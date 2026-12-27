@@ -138,8 +138,10 @@ func SplitQuestions(text string) (questions []string, background string) {
 	var rest []string
 	var file []int // the chunk of each question
 	in := map[string]map[int]bool{}
+	var apart []string // what tells each from the same words in its file
 	for i, c := range chunks {
-		q, bg := splitFile(c)
+		q, under, bg := splitFile(c)
+		apart = append(apart, tellApart(q, under)...)
 		for _, x := range q {
 			questions, file = append(questions, x), append(file, i)
 			if in[x] == nil {
@@ -154,10 +156,12 @@ func SplitQuestions(text string) (questions []string, background string) {
 			rest = append(rest, bg)
 		}
 	}
-	// The same words in two files are two questions, each about its own.
+	// The same words in two files are two questions, each about its own, and
+	// an answer is kept by its question's words: they have to differ.
 	for i, x := range questions {
+		questions[i] = apart[i] + x
 		if len(in[x]) > 1 {
-			questions[i] = "From " + from[file[i]] + ":\n\n" + x
+			questions[i] = "From " + from[file[i]] + ":\n\n" + questions[i]
 		}
 	}
 	background = strings.Join(rest, "\n\n")
@@ -176,6 +180,34 @@ func SplitQuestions(text string) (questions []string, background string) {
 		questions[i] = cutAndSay(questions[i], limit)
 	}
 	return questions, cutAndSay(background, maxFinal)
+}
+
+// tellApart is what goes before each of one file's questions: nothing for one
+// asked once. Where the same words stand more than once, the heading each
+// stands under, or its number among them where the headings don't differ.
+func tellApart(questions, under []string) []string {
+	out := make([]string, len(questions))
+	for i, x := range questions {
+		n, nth, shared := 0, 0, false
+		for j, y := range questions {
+			if y != x {
+				continue
+			}
+			n++
+			if j <= i {
+				nth++
+			}
+			shared = shared || j != i && under != nil && under[j] == under[i]
+		}
+		switch {
+		case n == 1:
+		case under != nil && under[i] != "" && !shared:
+			out[i] = "Under \"" + under[i] + "\":\n\n"
+		default:
+			out[i] = fmt.Sprintf("Question %d of %d in these words:\n\n", nth, n)
+		}
+	}
+	return out
 }
 
 // contain indents every line of s after its first by pad, so that in Markdown
@@ -212,11 +244,13 @@ func cutAndSay(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "") + fmt.Sprintf("\n\n(Cuttle cut off the rest here: the text is over %d bytes.)", n)
 }
 
-func splitFile(lines []qline) ([]string, string) {
+// splitFile is one file's questions and the text around them. under, for the
+// questions of a list, is the heading each stands under.
+func splitFile(lines []qline) (questions, under []string, background string) {
 	whole := textOf(lines)
 	ss := sections(lines)
 	if strings.TrimSpace(whole) == "" {
-		return nil, ""
+		return nil, nil, ""
 	}
 	one := []string{strings.TrimSpace(whole)}
 	words := false
@@ -224,21 +258,21 @@ func splitFile(lines []qline) ([]string, string) {
 		words = words || textOf(s.body) != "" || s.marked()
 	}
 	if !words {
-		return one, "" // nothing but titles: they are still what was written
+		return one, nil, "" // nothing but titles: they are still what was written
 	}
 	for _, s := range ss {
 		if s.marked() {
 			if q, bg, ok := byHeading(ss); ok {
-				return q, bg
+				return q, nil, bg
 			}
-			return one, ""
+			return one, nil, ""
 		}
 	}
-	if q, bg, found, ok := byItem(lines); found {
+	if q, u, bg, found, ok := byItem(lines); found {
 		if ok {
-			return q, bg
+			return q, u, bg
 		}
-		return one, ""
+		return one, nil, ""
 	}
 	// Headings that don't say they ask, over text that does.
 	var q, bg []string
@@ -247,7 +281,7 @@ func splitFile(lines []qline) ([]string, string) {
 		case s.level > 0 && hasQuestion(s.body):
 			q = append(q, titled(s.title, s.body))
 		case s.level == 0 && hasQuestion(s.body):
-			return one, ""
+			return one, nil, ""
 		default:
 			if t := textOf(s.lines()); t != "" {
 				bg = append(bg, t)
@@ -255,9 +289,9 @@ func splitFile(lines []qline) ([]string, string) {
 		}
 	}
 	if len(q) == 0 {
-		return one, ""
+		return one, nil, ""
 	}
-	return q, strings.Join(bg, "\n\n")
+	return q, nil, strings.Join(bg, "\n\n")
 }
 
 // titled is a question under its heading, without "#": it is quoted into
@@ -309,7 +343,7 @@ func byHeading(ss []section) (questions []string, background string, ok bool) {
 
 // byItem takes the top-level list items as the questions. found: there is a
 // list. Not ok: it doesn't look like a list of questions.
-func byItem(lines []qline) (questions []string, background string, found, ok bool) {
+func byItem(lines []qline) (questions, under []string, background string, found, ok bool) {
 	top, hasNumbers := -1, false
 	for _, l := range lines {
 		if m := itemLine.FindStringSubmatch(l.s); m != nil && !l.code {
@@ -321,15 +355,16 @@ func byItem(lines []qline) (questions []string, background string, found, ok boo
 		}
 	}
 	if top < 0 {
-		return nil, "", false, false
+		return nil, nil, "", false, false
 	}
 	type item struct {
 		numbered bool
 		lines    []qline
+		under    string
 	}
 	var items []item
 	var other []qline
-	in, blank := false, false
+	in, blank, last := false, false, "" // last: the heading last passed
 	for _, l := range lines {
 		t := strings.TrimSpace(l.s)
 		indent := len(l.s) - len(strings.TrimLeft(l.s, " \t"))
@@ -346,7 +381,7 @@ func byItem(lines []qline) (questions []string, background string, found, ok boo
 			}
 			continue
 		case m != nil && len(m[1]) < top+2 && (m[2] != "" || !hasNumbers || strings.Contains(m[3], "?") || !in):
-			items = append(items, item{m[2] != "", []qline{{s: strings.TrimSpace(m[3])}}})
+			items = append(items, item{m[2] != "", []qline{{s: strings.TrimSpace(m[3])}}, last})
 			in = true
 		case in && !heading && (indent >= top+2 || !blank || m != nil):
 			it := &items[len(items)-1]
@@ -356,6 +391,9 @@ func byItem(lines []qline) (questions []string, background string, found, ok boo
 				it.lines = append(it.lines, qline{t, false})
 			}
 		default:
+			if heading {
+				last = headingLine.FindStringSubmatch(l.s)[2]
+			}
 			in = false
 			other = append(other, l)
 		}
@@ -366,12 +404,12 @@ func byItem(lines []qline) (questions []string, background string, found, ok boo
 		a := hasQuestion(it.lines)
 		all = all && a
 		if !a && !it.numbered {
-			return nil, "", true, false
+			return nil, nil, "", true, false
 		}
-		questions = append(questions, textOf(it.lines))
+		questions, under = append(questions, textOf(it.lines)), append(under, it.under)
 	}
 	if !all && hasQuestion(other) {
-		return nil, "", true, false
+		return nil, nil, "", true, false
 	}
-	return questions, blankRuns.ReplaceAllString(textOf(other), "\n\n"), true, true
+	return questions, under, blankRuns.ReplaceAllString(textOf(other), "\n\n"), true, true
 }

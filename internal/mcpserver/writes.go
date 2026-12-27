@@ -1,8 +1,10 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -117,6 +119,11 @@ func (s *Server) addWrites(m *mcp.Server) {
 		}
 		var b api.AnswerBody
 		seen := map[int]bool{}
+		// Two questions of the same words take their answers in order: give
+		// them in the questions' own.
+		if asked := slices.Clone(l.Questions); len(slices.Compact(slices.Sorted(slices.Values(asked)))) < len(asked) {
+			slices.SortStableFunc(in.Answers, func(a, b givenAnswer) int { return cmp.Compare(a.Number, b.Number) })
+		}
 		for _, a := range in.Answers {
 			if a.Number < 1 || a.Number > len(l.Questions) || seen[a.Number] {
 				return queuedView{}, &api.Error{Code: api.CodeValidation, Message: fmt.Sprintf("the round asked questions 1 to %d: answer each once", len(l.Questions))}

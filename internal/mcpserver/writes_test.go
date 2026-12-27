@@ -267,3 +267,17 @@ func TestGetRequestKeepsEveryQuestion(t *testing.T) {
 		}
 	}
 }
+
+// Two questions of the same words are told apart by their numbers, in whatever
+// order the answers come.
+func TestAnswerTwoOfTheSameWords(t *testing.T) {
+	e := setup(t)
+	cs := e.connect("laptop")
+	e.f.detail = asking()
+	e.f.detail.Rounds[1].Questions = []string{"Latch?", "Latch?"}
+	s, bad := e.call(cs, "answer_questions", map[string]any{"id": e.f.detail.ID, "round": 2, "answers": []any{
+		map[string]any{"number": 2, "answer": "second"}, map[string]any{"number": 1, "answer": "first"}}})
+	if want := []api.QA{{Q: "Latch?", A: "first"}, {Q: "Latch?", A: "second"}}; bad || len(e.f.answered) != 1 || !slices.Equal(e.f.answered[0].Answers, want) {
+		t.Errorf("%s: %+v", s, e.f.answered)
+	}
+}
