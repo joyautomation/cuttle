@@ -132,6 +132,11 @@ test('a revert that a unit did not take goes there once more, in two steps', asy
 
 test('a change that a unit did not take goes there once more, and the card says whose result it shows', async ({ page }) => {
 	const card = await open(page, 'r-applyfail'), box = card.getByLabel('Try again', { exact: true });
+	// under each unit that didn't take it: what it runs now, and nothing made up for one that is down
+	const result = card.getByRole('region', { name: 'Result' });
+	await expect(result).toContainText('lift-station runs 0c9e8d7f6a5b, without this change.');
+	await expect(result).toContainText('booster is down now.');
+	await expect(result).not.toContainText('wet-well runs');
 	await box.getByRole('button', { name: 'Try again' }).click();
 	const warn = box.getByRole('alert');
 	await expect(warn).toContainText('Put this change on the plant once more?');

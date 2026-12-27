@@ -294,6 +294,11 @@
   "can": [
     "apply-again"
   ],
+  "apply_runs": [
+    {"unit": "booster"},
+    {"unit": "lift-station", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"},
+    {"unit": "wet-well", "commit": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b", "has": true}
+  ],
   "apply_again": {
     "result": 1,
     "units": [

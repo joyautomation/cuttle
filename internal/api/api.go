@@ -161,6 +161,9 @@ type Detail struct {
 	// ApplyAgain is set when some unit didn't take the merge and it can go onto the plant once
 	// more, for a person. Empty for an agent.
 	ApplyAgain *AgainOffer `json:"apply_again,omitempty"`
+	// ApplyRuns is what each unit runs now, for a person, when some unit didn't take the
+	// merge, whether or not it can be tried again. Sorted. Absent when that isn't known.
+	ApplyRuns []AgainUnit `json:"apply_runs,omitempty"`
 	// AlsoPuts is set in review, for a person: the units that didn't take a change or revert that
 	// main has, and that approving this one brings to all of main, so that the change goes onto
 	// them again. It is read from what the units run now, and only what is known is in it.

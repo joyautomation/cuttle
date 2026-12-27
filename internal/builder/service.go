@@ -613,6 +613,12 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		} else if d.ApplyAgain != nil {
 			d.Can = append(d.Can, api.CanApplyAgain)
 		}
+		// During another try nothing is said: the card shows the one before, as it says.
+		if d.Again == nil {
+			if d.ApplyRuns, err = s.Builder.ApplyRuns(ctx, r); err != nil {
+				s.Logf("service: %s: what its units run is unread: %v", r.ID, err)
+			}
+		}
 		if d.GitFix, err = s.Builder.gitFix(ctx, r); err != nil {
 			s.Logf("service: %s: how to let it through at the git server is unread: %v", r.ID, err)
 		}
