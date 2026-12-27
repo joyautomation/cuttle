@@ -212,6 +212,10 @@ func TestHyperVIsNotWSLOrAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(h.Root, "run/WSL"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "WSL's mark, later", g.Check(t.Context(), "/state"), "this is WSL")
 	h.Container = func(context.Context) (string, error) { return "wsl", nil }
 	refused(t, "later", g.Check(t.Context(), "/state"), `"wsl"`)
 }
