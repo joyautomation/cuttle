@@ -289,6 +289,22 @@ func TestHyperVFiles(t *testing.T) {
 	}
 }
 
+// A filter of system calls answers for the kernel. Also one that can't be seen refuses.
+func TestHyperVWithAFilter(t *testing.T) {
+	for what, status := range map[string]string{
+		"strict":        strings.Replace(cleanStatus, "Seccomp:\t0", "Seccomp:\t1", 1),
+		"a filter":      strings.Replace(cleanStatus, "Seccomp:\t0", "Seccomp:\t2", 1),
+		"no word on it": strings.Replace(cleanStatus, "Seccomp:\t0\n", "", 1),
+		"by a name":     strings.Replace(strings.Replace(cleanStatus, "Seccomp:\t0\n", "", 1), "cuttle", "x Seccomp:\t0", 1),
+	} {
+		h, n := goodHyperV(t, map[string]string{"proc/self/status": status})
+		refused(t, what, checkHyperV(t, h), "--guest=hyperv", "filter of system calls", "RestrictAddressFamilies=")
+		if len(n.tried) != 0 {
+			t.Errorf("%s: it tried the network first", what)
+		}
+	}
+}
+
 func TestHyperVAccountsName(t *testing.T) {
 	for what, f := range map[string]func() (string, error){
 		"none":     func() (string, error) { return "", nil },
@@ -329,21 +345,16 @@ func TestGuestsFirewall(t *testing.T) {
 			err  error
 			says string
 		}{
-			"connects":          {nil, "off or has a hole"},
-			"a timeout":         {os.ErrDeadlineExceeded, "it wasn't the firewall"},
-			"nobody listens":    {syscall.ECONNREFUSED, "it wasn't the firewall"},
-			"no way there":      {syscall.ENETUNREACH, "it wasn't the firewall"},
-			"the kernel's no":   {syscall.EACCES, ""},
-			"the kernel's no 2": {syscall.EPERM, ""},
+			"connects":       {nil, "off or has a hole"},
+			"a timeout":      {os.ErrDeadlineExceeded, "it wasn't the firewall"},
+			"nobody listens": {syscall.ECONNREFUSED, "it wasn't the firewall"},
+			"no way there":   {syscall.ENETUNREACH, "it wasn't the firewall"},
+			"a limit's no":   {syscall.EACCES, "it wasn't the firewall"},
+			"a limit's no 2": {syscall.EPERM, "it wasn't the firewall"},
 		} {
 			h, n := goodHyperV(t, nil)
 			n.answer[k] = c.err
-			err := checkHyperV(t, h)
-			if c.says != "" {
-				refused(t, k+" "+what, err, c.says)
-			} else if err != nil {
-				t.Errorf("%s %s: %v", k, what, err)
-			}
+			refused(t, k+" "+what, checkHyperV(t, h), c.says)
 		}
 	}
 	// No such family is an answer for SMC alone.
@@ -488,6 +499,31 @@ func TestConnect(t *testing.T) {
 			t.Errorf("a listener that doesn't answer: %v after %v", err, d)
 		}
 		break
+	}
+}
+
+// Without a socket nothing was tried, so whatever the kernel said then must not
+// read as an answer of the firewall. Here the process may open no more files.
+func TestConnectWithoutASocket(t *testing.T) {
+	var old unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+		t.Fatal(err)
+	}
+	none := old
+	none.Cur = 0
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &none); err != nil {
+		t.Fatal(err)
+	}
+	err := connect(unix.AF_INET, netip.MustParseAddrPort("127.0.0.1:1"), time.Second)
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "too many open files") {
+		t.Fatalf("it had a socket: %v", err)
+	}
+	var no syscall.Errno
+	if errors.As(err, &no) {
+		t.Errorf("reads as an answer of connect: %#v", no)
 	}
 }
 

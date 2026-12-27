@@ -163,7 +163,7 @@ func TestRunnerTriesItsAddresses(t *testing.T) {
 			var tried []string
 			code, said, takes := runOnHost(t, func(h *guest.Host) {
 				for p, s := range map[string]string{
-					"proc/self/status":                 "CapInh:\t0\nCapPrm:\t0\nCapEff:\t0\nCapAmb:\t0\nNoNewPrivs:\t1\n",
+					"proc/self/status":                 "CapInh:\t0\nCapPrm:\t0\nCapEff:\t0\nCapAmb:\t0\nNoNewPrivs:\t1\nSeccomp:\t0\n",
 					"proc/1/comm":                      "systemd\n",
 					"proc/modules":                     "hv_netvsc 1 0 - Live 0x0\n",
 					"proc/net/route":                   "Iface\neth0 00000000 010200C0 0003 0 0 0 00000000 0 0 0\n",

@@ -186,13 +186,14 @@ func (a attempt) noRoute(err error) bool {
 func (a attempt) route() string { return fmt.Sprintf("%s (%s)", a.what, a.to.Addr()) }
 
 // judge says what the end of a connect that must fail means. Only the firewall's own refusal
-// counts: a timeout is something else that stopped it, today.
+// counts, which the kernel gives as EHOSTUNREACH. A timeout is something else that stopped it,
+// today, and "permission denied" can come from a limit on the runner alone, with no firewall.
 func (a attempt) judge(err error) error {
 	const fix = "run `cuttle guest-setup`'s script again"
 	switch {
 	case err == nil:
 		return fmt.Errorf("the guest's firewall is off or has a hole: the runner's account can reach %s (%s): %s", a.what, a.to, fix)
-	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+	case errors.Is(err, syscall.EHOSTUNREACH):
 		return nil
 	case a.family == unix.AF_SMC && errors.Is(err, errNoFamily):
 		return nil
@@ -265,23 +266,36 @@ func connect(family int, to netip.AddrPort, limit time.Duration) error {
 }
 
 func connectOnce(family int, to netip.AddrPort, limit time.Duration) error {
-	fd, err := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if errors.Is(err, unix.EAFNOSUPPORT) {
-		return errNoFamily
+	fd, err := stream(family, limit)
+	if errors.Is(err, errNoFamily) {
+		return err
 	}
 	if err != nil {
-		return fmt.Errorf("socket: %w", err)
+		return fmt.Errorf("no socket to try it with: %v", err) // not %w: only what connect says can be the firewall's
 	}
 	defer unix.Close(fd)
-	tv := unix.NsecToTimeval(max(limit, time.Millisecond).Nanoseconds())
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &tv); err != nil {
-		return fmt.Errorf("setsockopt: %w", err)
-	}
 	err = unix.Connect(fd, &unix.SockaddrInet4{Port: int(to.Port()), Addr: to.Addr().As4()})
 	if errors.Is(err, unix.EINPROGRESS) || errors.Is(err, unix.EAGAIN) { // what a blocking connect says at its limit
 		return os.ErrDeadlineExceeded
 	}
 	return err
+}
+
+// stream is a socket whose connect ends after limit.
+func stream(family int, limit time.Duration) (int, error) {
+	fd, err := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if errors.Is(err, unix.EAFNOSUPPORT) {
+		return -1, errNoFamily
+	}
+	if err != nil {
+		return -1, err
+	}
+	tv := unix.NsecToTimeval(max(limit, time.Millisecond).Nanoseconds())
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &tv); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
 }
 
 // openVsock tries for a socket of the family, and connects to nothing.

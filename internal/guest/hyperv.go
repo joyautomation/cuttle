@@ -49,13 +49,28 @@ func hypervChecks(ctx context.Context, g *Guest) error {
 	h := g.host
 	for _, f := range []func() error{
 		func() error { return hypervMarks(ctx, h) },
-		h.checkSecureBoot, h.checkVMBus, h.checkVsock, h.checkOneUID,
+		h.checkNoFilter, h.checkSecureBoot, h.checkVMBus, h.checkVsock, h.checkOneUID,
 	} {
 		if err := f(); err != nil {
 			return err
 		}
 	}
 	return g.checkEgress(ctx)
+}
+
+// checkNoFilter: a filter of system calls on the runner alone answers in the
+// kernel's place, so the tries for sockets below would say nothing about the
+// account's other programs, which have no such filter.
+func (h *Host) checkNoFilter() error {
+	status, err := h.read("/proc/self/status")
+	if err != nil {
+		return fmt.Errorf("can't tell whether the runner has a filter of system calls: %w", err)
+	}
+	if v := statusField(status, "Seccomp"); v != "0" {
+		return fmt.Errorf("the runner has a filter of system calls (/proc/self/status has Seccomp %q, not \"0\"), which can hide from it what other programs of its account can reach: "+
+			"take RestrictAddressFamilies=, SystemCallFilter= and the like out of its systemd unit", v)
+	}
+	return nil
 }
 
 const secureBoot = "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
