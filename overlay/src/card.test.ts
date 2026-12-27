@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { alsoText, atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
-import type { Detail, RemoteGate, UnitApply } from './types';
+import type { Detail, InstanceEvent, RemoteGate, UnitApply } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
 
@@ -757,7 +757,7 @@ import { runsNow } from './card';
 describe('runsNow', () => {
 	const units = (...u: { unit: string; ok: boolean }[]) => u as unknown as UnitApply[];
 	const d = (over: Partial<Detail> = {}) => ({ id: 'r-4', apply: { commit: 'm', ok: false, units: units({ unit: 'tank', ok: false }, { unit: 'pump', ok: false }, { unit: 'sim', ok: true }) },
-		apply_again: { result: 1, units: [{ unit: 'tank', commit: '0123456789abcdef' }, { unit: 'pump' }, { unit: 'sim', commit: 'fedcba9876543210' }] }, ...over }) as unknown as Detail;
+		apply_runs: [{ unit: 'tank', commit: '0123456789abcdef' }, { unit: 'pump' }, { unit: 'sim', commit: 'fedcba9876543210' }], ...over }) as unknown as Detail;
 	it('names what a unit that did not take the change runs, and says down without a version', () => {
 		expect(runsNow(d(), 'tank')).toBe('tank runs 0123456789ab, without this change.');
 		expect(runsNow(d(), 'pump')).toBe('pump is down now.');
@@ -765,9 +765,13 @@ describe('runsNow', () => {
 	});
 	it('says nothing of a unit that took it, or without word of what runs', () => {
 		expect(runsNow(d(), 'sim')).toBeUndefined();
-		expect(runsNow(d({ apply_again: undefined }), 'tank')).toBeUndefined();
-		const has = { result: 1, units: [{ unit: 'tank', commit: 'aa', has: true }] };
-		expect(runsNow(d({ apply_again: has }), 'tank')).toBeUndefined();
+		expect(runsNow(d({ apply_runs: undefined }), 'tank')).toBeUndefined();
+		expect(runsNow(d({ apply_runs: [{ unit: 'tank', commit: 'aa', has: true }] }), 'tank')).toBeUndefined();
+	});
+	it('says it of a unit that is not healthy', () => {
+		const told = { instance: 'a', runners: [], units: [{ unit: 'tank', healthy: false }, { unit: 'pump', healthy: false }] } as unknown as InstanceEvent;
+		expect(runsNow(d(), 'tank', told)).toBe("tank runs 0123456789ab, without this change, but isn't healthy.");
+		expect(runsNow(d(), 'pump', told)).toBe('pump is down now.');
 	});
 	it("leaves the unit to the last start's own words where it has some", () => {
 		const told = { instance: 'a', runners: [], units: [], start_failed: [{ unit: 'tank', commit: 'c', request: 'r-4' }] };

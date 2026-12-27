@@ -191,6 +191,16 @@ test('an apply failure shows the per-unit outcome and offers a revert that files
 	expect(fake.state.decisions.some((x: { id: string; action: string }) => x.id === 'r-applyfail' && x.action === 'revert')).toBe(true);
 });
 
+test('an open card of a failed change follows what the units run, though nothing happens to the request', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	const res = page.locator('section[aria-label="Result"]');
+	await expect(res).toContainText('booster is down now.');
+	const d = fake.details['r-applyfail'];
+	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { ...u, commit: '1234567890abcdef', has: false } : u));
+	fake.state.saved(undefined); // another request's apply: only the instance says something
+	await expect(res).toContainText('booster runs 1234567890ab, without this change.');
+});
+
 test('what an agent did is marked, with its person and its token', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(fake.front + '/_cuttle/#/requests/r-applied');

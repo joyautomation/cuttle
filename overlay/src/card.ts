@@ -254,14 +254,15 @@ export function againLines(d: Detail): string[] | undefined {
 		...(d.waiting ? [sentence(d.waiting.text)] : []), 'The result below is from the try before.'];
 }
 
-/** What a unit that didn't take the change runs now, under its line of the result. Cuttle says it with the offer to try
- * again; without that nothing here knows, and nothing is said. told: what Cuttle's last start says of the units. */
+/** What a unit that didn't take the change runs now, under its line of the result: nothing where Cuttle doesn't
+ * say. told: what Cuttle's status and its last start say of the units. */
 export function runsNow(d: Detail, unit: string, told?: InstanceEvent): string | undefined {
-	const u = d.apply_again?.units.find((x) => x.unit === unit);
+	const u = d.apply_runs?.find((x) => x.unit === unit);
 	if (!u || u.has || !d.apply?.units.some((a) => a.unit === unit && !a.ok)) return undefined;
 	if (told?.start_failed?.some((s) => s.unit === unit && s.request === d.id)) return undefined;
 	const what = d.revert_of ? 'revert' : 'change';
-	return u.commit ? `${clean(unit)} runs ${clean(u.commit).slice(0, 12)}, without this ${what}.` : `${clean(unit)} is down now.`;
+	const unwell = told?.units.find((x) => x.unit === unit)?.healthy === false;
+	return u.commit ? `${clean(unit)} runs ${clean(u.commit).slice(0, 12)}, without this ${what}${unwell ? ', but isn\'t healthy' : ''}.` : `${clean(unit)} is down now.`;
 }
 
 /** What a person reads before they try again. key names the result and what the units ran: another one asks again. */

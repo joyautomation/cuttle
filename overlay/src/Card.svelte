@@ -14,7 +14,7 @@
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
 	// `shown` counts the times the page was shown again after being hidden, with no stream meanwhile.
-	let { client, id, tick = '', shown = 0, live = [], draft: given, naut }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft; naut?: InstanceEvent['naut_moved'] } = $props();
+	let { client, id, tick = '', shown = 0, live = [], draft: given, naut, heard = 0 }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft; naut?: InstanceEvent['naut_moved']; heard?: number } = $props();
 	const own = newDraft();
 	const draft = $derived(given ?? own);
 
@@ -75,7 +75,8 @@
 	let inst = $state<InstanceEvent>();
 	// So can a revert that is on the plant before its push: it is still applying.
 	const ended = $derived(d?.state === 'applied' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
-	$effect(() => { void id; void tick; if (ended) client.instance().then((i) => (inst = i), () => {}); });
+	const loadInst = () => client.instance().then((i) => (inst = i), () => {});
+	$effect(() => { void id; void tick; void heard; if (ended) void untrack(loadInst); });
 	const sinceStart = $derived(ended ? startLines(id, inst) : []);
 	let fetched = $state<AgentEvent[]>([]);
 	async function loadEvents() {
@@ -119,12 +120,16 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.git_fix = r.git_fix;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.git_fix = r.git_fix;
 	}
-	const watching = $derived(d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	// What a unit runs after a change that it didn't take also moves with another request's apply, or by
+	// itself, and no event of this request tells of it.
+	const failedOn = $derived(!!d?.apply && !d.apply.ok);
+	$effect(() => { void heard; if (untrack(() => failedOn)) void untrack(refresh); });
+	const watching = $derived(failedOn || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
-		const t = setInterval(refresh, 20_000);
+		const t = setInterval(() => { void refresh(); if (failedOn && ended) void loadInst(); }, 20_000);
 		return () => clearInterval(t);
 	});
 	const runnerLine = $derived(d ? runnerText(d) : undefined);

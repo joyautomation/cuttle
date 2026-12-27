@@ -174,7 +174,7 @@ export interface Detail {
 	/** some unit didn't take it, and it can go onto the plant once more: result goes back with the click. commit is absent for a
 	 * unit that is down; has: that commit has it. No units: nobody can say what they run. ticked: its first apply was to put
 	 * old values back */
-	apply_again?: AgainOffer;
+	apply_again?: AgainOffer; apply_runs?: AgainOffer['units'];
 	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, one line */
 	git_fix?: string;
 	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the
