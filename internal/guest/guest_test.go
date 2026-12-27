@@ -30,9 +30,8 @@ const cleanStatus = "Name:\tcuttle\nCapInh:\t0000000000000000\nCapPrm:\t00000000
 
 var testKinds = []Kind{
 	{Name: "vm", VM: "apple", Types: []string{"ext4", "proc", "sysfs", "devtmpfs", "tmpfs", "fusectl", "fuse.x", "9p"},
-		Paths: map[string]Listed{"/mnt/config": {Type: "iso9660"}, "/usr/lib/shared": {Type: "9p"}, "/a b": {Type: "9p"},
-			"/opt/ro": {Type: "ext4"}, "/binfmt": {Type: "autofs", Writable: true}, "/shared": {Type: "virtiofs", Writable: true}}},
-	{Name: "sub", WSL: true, Types: []string{"ext4", "proc", "sysfs", "devtmpfs", "tmpfs"}},
+		Paths: map[string][]Listed{"/mnt/config": {{Type: "iso9660"}}, "/usr/lib/shared": {{Type: "9p"}}, "/a b": {{Type: "9p"}},
+			"/opt/ro": {{Type: "ext4"}}, "/binfmt": {{Type: "autofs", Writable: true}}, "/shared": {{Type: "virtiofs", Writable: true}}}},
 	{Name: "empty", VM: "apple"},
 }
 
@@ -107,18 +106,12 @@ func TestGoodGuestPasses(t *testing.T) {
 	if err := check(t, good(t, nil), "vm"); err != nil {
 		t.Error(err)
 	}
-	h := good(t, map[string]string{"proc/sys/kernel/osrelease": "6.6.87.2-microsoft-standard-WSL2\n"})
-	h.VM = func(context.Context) (string, error) { return "microsoft", nil }
-	if err := check(t, h, "sub"); err != nil {
-		t.Error(err)
-	}
 }
 
 func TestDeclaredKindMustBeTheHosts(t *testing.T) {
 	vm := func(s string, err error) func(context.Context) (string, error) {
 		return func(context.Context) (string, error) { return s, err }
 	}
-	wsl := "6.6.87.2-microsoft-standard-WSL2\n"
 	for _, c := range []struct {
 		what, kind string
 		files      map[string]string
@@ -130,9 +123,7 @@ func TestDeclaredKindMustBeTheHosts(t *testing.T) {
 		{"vm on qemu", "vm", nil, vm("qemu", nil), "qemu"},
 		{"vm on bare Linux", "vm", nil, vm("none", nil), "none"},
 		{"vm, no answer", "vm", nil, vm("", errors.New("not found")), "not found"},
-		{"vm in WSL", "vm", map[string]string{"proc/sys/kernel/osrelease": wsl}, vm("apple", nil), "WSL"},
-		{"sub on a VM", "sub", nil, vm("apple", nil), "WSL"},
-		{"sub, kernel unreadable", "sub", map[string]string{"proc/sys/kernel/osrelease": "ABSENT"}, vm("none", nil), "osrelease"},
+		{"vm in WSL", "vm", map[string]string{"run/WSL/1_interop": ""}, vm("apple", nil), "this is WSL"},
 		{"vm, kernel unreadable", "vm", map[string]string{"proc/sys/kernel/osrelease": "ABSENT"}, vm("apple", nil), "osrelease"},
 	} {
 		h := good(t, c.files)
@@ -140,29 +131,15 @@ func TestDeclaredKindMustBeTheHosts(t *testing.T) {
 		_, err := h.Declare(t.Context(), c.kind)
 		refused(t, c.what, err, c.says)
 	}
-	// Any one mark is WSL's.
-	for what, files := range map[string]map[string]string{
-		"its kernel":     {"proc/sys/kernel/osrelease": wsl},
-		"WSL1":           {"proc/sys/kernel/osrelease": "4.4.0-19041-Microsoft\n"},
-		"its run dir":    {"run/WSL/1_interop": ""},
-		"its binfmt":     {"proc/sys/fs/binfmt_misc/WSLInterop": "enabled\n"},
-		"its new binfmt": {"proc/sys/fs/binfmt_misc/WSLInterop-late": "enabled\n"},
-	} {
-		h := good(t, files)
-		h.VM = vm("none", nil)
-		if _, err := h.Declare(t.Context(), "sub"); err != nil {
-			t.Errorf("%s: %v", what, err)
-		}
-	}
 }
 
-// Without --guest only two hosts are told apart. Everything else goes on as
+// Without --guest only one host is told apart. Everything else goes on as
 // if this package weren't there, also where nothing can be read.
 func TestUndeclared(t *testing.T) {
 	for _, c := range []struct {
 		what, kernel, vm string
 		vmErr            error
-		warns, refuses   bool
+		refuses          bool
 	}{
 		{what: "bare Linux", kernel: "6.8.0-49-generic", vm: "none"},
 		{what: "a cloud VM on Hyper-V", kernel: "6.17.0-1010-azure", vm: "microsoft"},
@@ -170,18 +147,15 @@ func TestUndeclared(t *testing.T) {
 		{what: "qemu", kernel: "6.8.0-49-generic", vm: "qemu"},
 		{what: "no systemd-detect-virt", kernel: "6.8.0-49-generic", vmErr: exec.ErrNotFound},
 		{what: "nothing readable", kernel: "ABSENT", vmErr: exec.ErrNotFound},
-		{what: "WSL2", kernel: "6.6.87.2-microsoft-standard-WSL2", vm: "microsoft", warns: true},
+		{what: "WSL2", kernel: "6.6.87.2-microsoft-standard-WSL2", vm: "microsoft"},
 		{what: "a Mac's VM", kernel: "6.8.0-49-generic", vm: "apple", refuses: true},
 	} {
 		h := good(t, map[string]string{"proc/sys/kernel/osrelease": c.kernel, "proc/self/mountinfo": "ABSENT", "proc/self/status": "ABSENT"})
 		h.VM = func(context.Context) (string, error) { return c.vm, c.vmErr }
 		h.kinds = Kinds
-		warn, err := h.Undeclared(t.Context())
-		if (warn != "") != c.warns || (err != nil) != c.refuses {
-			t.Errorf("%s: warning %q, error %v", c.what, warn, err)
-		}
-		if strings.Contains(warn, "\n") {
-			t.Errorf("%s: more than one line: %q", c.what, warn)
+		err := h.Undeclared(t.Context())
+		if (err != nil) != c.refuses {
+			t.Errorf("%s: %v", c.what, err)
 		}
 		if c.refuses {
 			refused(t, c.what, err, "--guest=lima")
@@ -256,11 +230,11 @@ func TestKindsAreUnlistedUntilCaptured(t *testing.T) {
 			t.Errorf("%s has a mount list: give this test the capture it is from", k.Name)
 		}
 	}
-	if k, err := Lookup("lima"); err != nil || k.Unfinished {
+	if k, err := Lookup("lima"); err != nil || k.VM != "apple" {
 		t.Errorf("lima: %+v, %v", k, err)
 	}
-	if k, err := Lookup("wsl"); err != nil || !k.Unfinished {
-		t.Errorf("wsl: %+v, %v", k, err)
+	if k, err := Lookup("wsl"); err == nil {
+		t.Errorf("wsl is no kind: %+v", k)
 	}
 }
 
@@ -735,12 +709,12 @@ exit 1`)
 
 func TestKernel(t *testing.T) {
 	for in, want := range map[string]string{
-		"6.6.87.2-microsoft-standard-WSL2\n": "6.6.87.2-microsoft-standard-WSL2",
-		"6.8.0+\n":                           "6.8.0+",
-		"6.8.0 <b>~x\n":                      "6.8.0__b__x",
-		strings.Repeat("9", 80):              strings.Repeat("9", 64),
+		"6.8.0-49-generic\n":    "6.8.0-49-generic",
+		"6.8.0+\n":              "6.8.0+",
+		"6.8.0 <b>~x\n":         "6.8.0__b__x",
+		strings.Repeat("9", 80): strings.Repeat("9", 64),
 	} {
-		g, err := good(t, map[string]string{"proc/sys/kernel/osrelease": in}).Declare(t.Context(), map[bool]string{true: "sub", false: "vm"}[strings.Contains(in, "microsoft")])
+		g, err := good(t, map[string]string{"proc/sys/kernel/osrelease": in}).Declare(t.Context(), "vm")
 		if err != nil || g.Kernel != want {
 			t.Errorf("%q: %v, %v", in, g, err)
 		}
@@ -784,7 +758,29 @@ func TestThisHost(t *testing.T) {
 		t.Error(err)
 	}
 	// No machine that runs the tests is a guest of a finished kind.
-	if _, err := h.Undeclared(t.Context()); err != nil {
+	if err := h.Undeclared(t.Context()); err != nil {
 		t.Error(err)
+	}
+}
+
+// Two mounts on one path, each on the path's list: an autofs and what it mounted.
+func TestTwoMountsOnOnePath(t *testing.T) {
+	const autofs, share = "90 22 0:50 / /two rw - autofs systemd-1 rw,direct\n", "91 90 0:51 / /two ro - 9p x ro\n"
+	kinds := []Kind{{Name: "vm", VM: "apple", Types: testKinds[0].Types,
+		Paths: map[string][]Listed{"/two": {{Type: "autofs", Writable: true}, {Type: "9p", Writable: true}}}}}
+	for what, l := range map[string]string{"both": autofs + share, "the first": autofs, "the second": share} {
+		h := good(t, map[string]string{"proc/self/mountinfo": cleanMounts + l})
+		h.kinds = kinds
+		if err := check(t, h, "vm"); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	for what, l := range map[string]string{
+		"a third type":                        "91 90 0:51 / /two ro - tmpfs none ro\n",
+		"the share, writable as the first is": "91 90 0:51 / /two rw - 9p x rw\n",
+	} {
+		h := good(t, map[string]string{"proc/self/mountinfo": cleanMounts + autofs + l})
+		h.kinds = kinds
+		refused(t, what, check(t, h, "vm"), `"/two"`)
 	}
 }

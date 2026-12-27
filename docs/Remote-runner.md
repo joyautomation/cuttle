@@ -164,11 +164,11 @@ the README's step 6 makes the Claude token. The log should say
 If a supervisor such as systemd starts it, let it start again after an end, but not after exit code 3 (another `naut`
 version) or 4 (the runner stopped taking requests): these want a person. So does a runner that ends with `unauthenticated` (exit
 code 1, like other errors): its token is revoked or wrong, and starting it again won't help. After exit code 5 (a check
-of [its virtual machine](#in-a-virtual-machine-on-a-mac-or-in-wsl) failed, and no request was taken) let it start again, once a minute.
+of [its virtual machine](#in-a-virtual-machine-on-a-mac) failed, and no request was taken) let it start again, once a minute.
 
-## In a virtual machine on a Mac, or in WSL
+## In a virtual machine on a Mac
 
-`cuttle runner` needs Linux. On a Mac or a Windows PC that is a virtual machine, which can also keep the agent away
+`cuttle runner` needs Linux. On a Mac that is a virtual machine, which can also keep the agent away
 from your own files, if none of them are in it. **Nobody has tried this page's steps in one yet, and there is no setup for it here.**
 
 - **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): start the runner with `--guest=lima`. Before it takes a request it checks
@@ -184,8 +184,6 @@ from your own files, if none of them are in it. **Nobody has tried this page's s
   **In this version `--guest=lima` refuses every machine**: the list of mounts that belong there is still missing.
 - **Any virtual machine on Apple's virtualization, also without Lima,** is refused without `--guest=lima`, so that none runs unchecked by mistake.
   The checks are the same for all of them. A Linux machine that isn't on a Mac is the way until they are finished.
-- **In WSL** the runner starts as on any Linux, with a warning: what gets out of the sandbox there reaches your Windows
-  files. `--guest=wsl` is not finished.
 - **Upgrade Cuttle first, then the runner.** A runner with `--guest` tells Cuttle its kernel's version, and a Cuttle from
   before that refuses it.
 

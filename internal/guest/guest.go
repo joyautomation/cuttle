@@ -1,5 +1,5 @@
 // Package guest looks at the Linux that a runner is in, when that Linux is a
-// guest made for the runner on a person's Windows PC or Mac. There a second
+// guest made for the runner on a person's Mac. There a second
 // wall stands between the sandbox and the person's files, and these checks
 // see from inside that it has no hole: no folder of the host, no way to
 // root. What can't be read is refused.
@@ -28,18 +28,15 @@ import (
 // Kind is a way to make a guest, by its name in --guest.
 type Kind struct {
 	Name string
-	// The marks: WSL's own, or what systemd-detect-virt --vm prints.
-	WSL bool
-	VM  string
+	VM   string // its mark: what systemd-detect-virt --vm prints
 	// Types are the filesystems that may be mounted, from a capture of a
 	// real guest. Never one that shows a folder of the host.
 	Types []string
 	// Paths are mounts allowed beside those, by their exact path. Whose folder
-	// it is can't be seen from inside: any of that type passes there.
-	Paths map[string]Listed
-	// Unfinished: some of the kind's checks don't exist yet, so no runner
-	// may count on it.
-	Unfinished bool
+	// it is can't be seen from inside: any of a listed type passes there. A
+	// path may carry more than one mount (an autofs with the real filesystem
+	// on top), so it has a list; a mount passes if any of it fits.
+	Paths map[string][]Listed
 }
 
 // Listed is what may be mounted at a path.
@@ -52,7 +49,6 @@ type Listed struct {
 // refuses every guest: its list comes from a real one, not from a guess.
 var Kinds = []Kind{
 	{Name: "lima", VM: "apple"},
-	{Name: "wsl", WSL: true, Unfinished: true},
 }
 
 // Lookup is the kind of that name.
@@ -126,38 +122,20 @@ func (h *Host) read(path string) (string, error) {
 
 const osrelease = "/proc/sys/kernel/osrelease"
 
-// wslMark is what says that this is WSL, or "".
-func (h *Host) wslMark(kernel string) string {
-	if strings.Contains(strings.ToLower(kernel), "microsoft") {
-		return "its kernel is " + strconv.Quote(kernel)
-	}
-	for _, p := range []string{"/run/WSL", "/proc/sys/fs/binfmt_misc/WSLInterop*"} {
-		if m, _ := filepath.Glob(filepath.Join(h.Root, p)); len(m) > 0 {
-			return "it has " + p
-		}
-	}
-	return ""
-}
-
 // Undeclared looks at a host whose runner has no --guest. A guest that the
-// checks are ready for is refused, so that none goes without them unseen, and
-// one that they aren't ready for gets a warning. Any other host, also one
-// that can't be read, goes on as it is.
-func (h *Host) Undeclared(ctx context.Context) (warning string, err error) {
-	kernel, _ := h.read(osrelease)
-	if h.wslMark(strings.TrimSpace(kernel)) != "" {
-		return "this is WSL: the sandbox works as on any Linux, but whatever gets out of it reaches your Windows files; checks for a WSL of the runner's own are not finished", nil
-	}
+// checks are for is refused, so that none goes without them unseen. Any
+// other host, also one that can't be read, goes on as it is.
+func (h *Host) Undeclared(ctx context.Context) error {
 	vm, err := h.VM(ctx)
 	if err != nil {
-		return "", nil
+		return nil
 	}
 	for _, k := range h.kinds {
-		if k.VM != "" && k.VM == vm && !k.Unfinished {
-			return "", fmt.Errorf("this is a virtual machine on a Mac: start the runner with --guest=%s, which checks that it can't reach the Mac's files (docs/Remote-runner.md says how to set one up)", k.Name)
+		if k.VM == vm {
+			return fmt.Errorf("this is a virtual machine on a Mac: start the runner with --guest=%s, which checks that it can't reach the Mac's files (docs/Remote-runner.md says how to set one up)", k.Name)
 		}
 	}
-	return "", nil
+	return nil
 }
 
 // Guest is a guest whose kind was declared and is the host's.
@@ -179,21 +157,15 @@ func (h *Host) Declare(ctx context.Context, name string) (*Guest, error) {
 	if err != nil || kernel == "" {
 		return nil, fmt.Errorf("--guest=%s: can't tell what this machine is: %s gives nothing (%v)", name, osrelease, err)
 	}
-	mark := h.wslMark(kernel)
-	switch {
-	case k.WSL && mark == "":
-		return nil, fmt.Errorf("--guest=%s: this isn't WSL: leave --guest out on an ordinary Linux", name)
-	case !k.WSL && mark != "":
-		return nil, fmt.Errorf("--guest=%s: this is WSL (%s)", name, mark)
+	if isWSL(h.Root) {
+		return nil, fmt.Errorf("--guest=%s: this is WSL", name)
 	}
-	if k.VM != "" {
-		vm, err := h.VM(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("--guest=%s: can't tell what this machine is: systemd-detect-virt: %v", name, err)
-		}
-		if vm != k.VM {
-			return nil, fmt.Errorf("--guest=%s: systemd-detect-virt says %q here, not %q: make the guest as docs/Remote-runner.md says, or leave --guest out if this is no guest", name, vm, k.VM)
-		}
+	vm, err := h.VM(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("--guest=%s: can't tell what this machine is: systemd-detect-virt: %v", name, err)
+	}
+	if vm != k.VM {
+		return nil, fmt.Errorf("--guest=%s: systemd-detect-virt says %q here, not %q: make the guest as docs/Remote-runner.md says, or leave --guest out if this is no guest", name, vm, k.VM)
 	}
 	return &Guest{Kernel: plain(kernel), host: h, kind: k}, nil
 }
@@ -292,8 +264,10 @@ func hostShare(fstype string) bool {
 }
 
 func (k Kind) allows(m mount) bool {
-	if t, ok := k.Paths[m.path]; ok {
-		return t.Type == m.fstype && (m.readOnly || t.Writable && !hostShare(m.fstype))
+	if ls, ok := k.Paths[m.path]; ok {
+		return slices.ContainsFunc(ls, func(l Listed) bool {
+			return l.Type == m.fstype && (m.readOnly || l.Writable && !hostShare(m.fstype))
+		})
 	}
 	// autofs: a place where something is mounted at its first use.
 	if hostShare(m.fstype) || m.fstype == "autofs" || m.path == "/mnt" || strings.HasPrefix(m.path, "/mnt/") {
