@@ -56,14 +56,20 @@
 	window.addEventListener('message', function (ev) {
 		if (ev.source !== card || card === window || watching) return;
 		watching = true;
-		var opened = 0, last = '', still = 0, framed = 0, before = 0;
+		var opened = 0, last = '', still = 0, framed = 0, unframed = 0, before = 0;
 		requestAnimationFrame(function tick(ts) {
 			var step = before ? Math.min(ts - before, 50) : 0; // a sleep counts as one short frame
 			before = ts;
 			var view = document.querySelector('.svelte-flow__viewport');
 			var now = view && document.querySelector('.svelte-flow__node') ? view.style.transform : '';
 			var zoom = /scale\(([\d.]+)\)/.exec(now);
-			if (!zoom || now === 'translate(0px, 0px) scale(1)') return requestAnimationFrame(tick);
+			if (!zoom || now === 'translate(0px, 0px) scale(1)') {
+				// A ladder, an SFC or an empty diagram is never framed: that wait ends too, counted
+				// in awake time like the other.
+				unframed += step;
+				if (unframed < 6000) requestAnimationFrame(tick);
+				return;
+			}
 			if (!opened) opened = parseFloat(zoom[1]); // the viewer's own choice
 			still = now === last ? still + step : 0;
 			last = now;
