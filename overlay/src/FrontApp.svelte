@@ -22,6 +22,7 @@
 	// Unsent text per request id: the card is unmounted on Back, the draft is not.
 	const drafts = new Map<string, Draft>(); // plain: made during render, each draft is reactive itself
 	const draftOf = (k: string) => { let d = drafts.get(k); if (!d) drafts.set(k, (d = newDraft())); return d; };
+	let all = $state<UnitStatus[]>([]); // also those without a page
 	const linked = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.url && safeHref(x.url));
 	let ahead = $state<AheadRevert[]>([]);
 	let older = $state<StartFailed[]>([]); // units that don't run what Cuttle started on
@@ -37,14 +38,14 @@
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
 		clearTimeout(instRetry);
-		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
+		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
 	let heard = $state(0); // instance events
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; unsaved = unsavedOf(i.units); if (i.follows) units = linked(i.units); }, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -62,7 +63,7 @@
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
 		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
 		{#each older as u (u.unit + u.request)}{@const t = startNotice(u)}<p class="ahead" role="status" aria-label="Since Cuttle's start"><b>{t.before}{#if u.request}<a href="#/requests/{encodeURIComponent(u.request)}">{u.request}</a>{/if}{t.after}</b></p>{/each}
-		{#if follows}{@const f = followLines(follows)}
+		{#if follows}{@const f = followLines(follows, all)}
 			{#each f.bad as l (l)}<p class="ahead" role="status">{l}</p>{/each}
 			<p class="now" role="status">{f.now}</p>
 		{/if}

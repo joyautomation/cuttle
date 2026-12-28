@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
-import type { Detail, InstanceEvent, RemoteGate, UnitApply } from './types';
+import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
 
@@ -828,8 +828,14 @@ describe('a following instance', () => {
 	it('says what it runs, and nothing else when all is well', () => {
 		const l = followLines(f);
 		expect(l.bad).toEqual([]);
-		expect(l.now).toMatch(/plc-1.*number 7.*5d0f3c2a9e1b\. The git server was last heard/);
+		expect(l.now).toMatch(/number 7.*plc-1.*5d0f3c2a9e1b\. The git server was last heard/);
 		expect(followLines({}).now).toMatch(/no go-ahead yet.*hasn't been heard/);
+	});
+	it('names a unit that did not take it', () => {
+		const u = { unit: 'well', commit: '0c9e8d7f6a5b4c3d', healthy: true, last_apply: { ok: false } } as unknown as UnitStatus;
+		expect(followLines(f, [u]).bad).toEqual(["well didn't take the version that is obeyed. It runs 0c9e8d7f6a5b. It isn't tried again before a newer go-ahead."]);
+		expect(followLines(f, [{ ...u, healthy: false }]).bad[0]).toContain('It is down.');
+		expect(followLines(f, [{ ...u, last_apply: { ok: true } } as unknown as UnitStatus]).bad).toEqual([]);
 	});
 	it('says each thing that is wrong', () => {
 		expect(followLines({ ...f, waiting: 'W', not_named: true, without_server: true, refused: 'R', trouble: 'T' }).bad.map((x) => x.slice(0, 14)))

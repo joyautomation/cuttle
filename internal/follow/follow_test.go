@@ -190,6 +190,24 @@ func TestItCatchesUpOverAGap(t *testing.T) {
 	}
 }
 
+// Only the two files are signed, and not which commits lie below them. Here a go-ahead that
+// names one before it which nobody has is put on top of a good one that follows ours.
+func TestTheWayBackGoesByTheHashes(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	f := b.start()
+	b.down = true
+	b.version(map[string]string{"units/tank/x.st": "2"})
+	b.sign(nil)
+	b.version(map[string]string{"units/tank/x.st": "3"})
+	b.sign(func(r *goahead.Record) { r.Number, r.Prev = 4, strings.Repeat("2", 64) })
+	b.down = false
+	b.turn(f)
+	b.refused(f, "lead elsewhere")
+	b.runs("tank=" + c1)
+}
+
 func TestStartWithoutTheServer(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
