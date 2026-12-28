@@ -322,7 +322,28 @@ hv_down() {
   [ "$(systemctl is-active "$u")" = inactive ] || die "$u is $(systemctl is-active "$u")"
   ! sudo systemctl start "$u" || die "$u starts by hand"
   ! pgrep -u cuttle || die "something of the account runs"
+  # A sign-in of the account, by PAM as ssh does it: logind makes a session, and asks for the account's unit again.
+  sudo systemd-run --quiet --wait --collect -p User=cuttle -p PAMName=login /bin/true || echo "the sign-in: $?"
+  sudo journalctl -q -b -o cat _COMM=systemd-logind | grep "New session .* of user cuttle" || die "logind saw no sign-in"
+  [ "$(systemctl is-active "$u")" = inactive ] || die "$u is $(systemctl is-active "$u") after a sign-in"
+  ! pgrep -u cuttle || die "something of the account runs after a sign-in"
+  hv_quiet
   sudo cp /root/good.nft $rules
+}
+
+# hv_quiet: logind and systemd are at rest after a start with a bad file. They once asked each other about the
+# account's unit for ever, in about every third start: logind then takes a whole processor, and more and more memory.
+hv_quiet() {
+  local g=/sys/fs/cgroup/system.slice/systemd-logind.service a b m p q
+  [ "$(systemctl is-active cuttle-egress)" = failed ] || die "the firewall's unit is $(systemctl is-active cuttle-egress)"
+  sleep 5
+  a=$(sed -n 's/^usage_usec //p' $g/cpu.stat) p=$(cut -d' ' -f14,15 /proc/1/stat | tr ' ' +)
+  sleep 5
+  b=$(sed -n 's/^usage_usec //p' $g/cpu.stat) q=$(cut -d' ' -f14,15 /proc/1/stat | tr ' ' +)
+  m=$(cat $g/memory.current)
+  echo "in 5 s logind took $(((b - a) / 1000)) ms and systemd $(((q - p) * 10)) ms; logind has $((m / 1048576)) MB"
+  [ $((b - a)) -lt 500000 ] && [ $(((q - p) * 10)) -lt 500 ] && [ "$m" -lt 52428800 ] || die "logind and systemd don't come to rest"
+  timeout 5 loginctl list-users >/dev/null || die "logind doesn't answer"
 }
 
 hv_good_file() {

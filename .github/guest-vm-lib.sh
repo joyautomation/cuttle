@@ -8,7 +8,17 @@ url=https://cuttle.test:8443
 
 die() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
-trap 'code=$?; [ $code = 0 ] || for f in console.log serve.log caddy.log; do [ ! -e "$T/$f" ] || { echo "== the end of $f"; tail -n 30 "$T/$f"; }; done; kill $(jobs -p) 2>/dev/null; exit $code' EXIT
+# why_not prints what the machine says about its login service, if it still lets this login in.
+why_not() {
+  echo "== the machine's own words"
+  timeout 180 ssh "${opts[@]}" -p 2222 joe@127.0.0.1 'uptime
+    timeout 20 loginctl list-users
+    systemctl status systemd-logind dbus --no-pager -n 5
+    systemctl list-jobs --no-pager
+    systemctl --failed --no-pager
+    for u in systemd-logind dbus "user@$(id -u cuttle)" cuttle-egress; do echo "-- $u"; sudo journalctl -b --no-pager -o short-monotonic -u "$u" | tail -n 25; done' 2>&1 | cut -c1-300 || true
+}
+trap 'code=$?; [ $code = 0 ] || { [ -z "${qemu:-}" ] || ! kill -0 "$qemu" 2>/dev/null || why_not; }; [ $code = 0 ] || for f in console.log serve.log caddy.log; do [ ! -e "$T/$f" ] || { echo "== the end of $f"; tail -n 30 "$T/$f"; }; done; kill $(jobs -p) 2>/dev/null; exit $code' EXIT
 
 # new_disk makes the machine's disk, and a key for its login.
 new_disk() {
