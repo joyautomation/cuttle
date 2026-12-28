@@ -6,6 +6,8 @@
 #       -Iso <Ubuntu's image> -Archive <cuttle_..._linux_amd64.tar.gz> -Sums <SHA256SUMS>
 #       -TokenFile <file> -KeyFile <file> [-Mode api-key|subscription] [-RootCert <root.crt>] [-Deny <prefix>,...]
 #   .\cuttle-hyperv.ps1 -Verify     compares every setting with what it must be, and changes nothing
+#   .\cuttle-hyperv.ps1 -Start      compares them too, and starts the machine if all are right. Windows does this at its start
+#   .\cuttle-hyperv.ps1 -Update -Archive <...> -Sums <SHA256SUMS>     brings another release of Cuttle into the machine
 #   .\cuttle-hyperv.ps1 -Remove     takes away what -Install made, after it has asked
 #
 #   -Server         Cuttle's address for runners
@@ -26,11 +28,17 @@
 #   the switch CuttleNAT            a network of this PC and the machine alone, with the NAT CuttleNAT
 #   four rules of Windows Firewall  CuttleNAT-*, for that network's adapter only
 #   the virtual machine cuttle      with rules on its adapter that keep it off this PC and off your network
+#   two tasks of Windows          Cuttle-Start, when Windows starts: -Start. Cuttle-Watch, every 10 minutes: -Watch, which compares
+#                                   every setting while the machine is on, and takes the machine down if one is wrong
+#   the source Cuttle               in Windows's event log "Application", where these two say what they did
 # There is no switch to leave a part of this out: where one can't be had, there is no runner.
 [CmdletBinding()]
 param(
     [switch]$Install,
     [switch]$Verify,
+    [switch]$Start,
+    [switch]$Watch,
+    [switch]$Update,
     [switch]$Remove,
     [string]$Server,
     [string]$CuttleAddress,
@@ -65,6 +73,8 @@ $Seed = Join-Path $Dir 'seed.vhdx'
 $Copy = Join-Path $Root 'cuttle-hyperv.ps1'
 $Text = $MyInvocation.MyCommand.ScriptContents
 $SettingsFile = Join-Path $Dir 'settings.json'
+$LockFile = Join-Path $Root 'lock'
+$LockSeconds = 300 # the longest that anything here waits for another run of this script
 $OurFiles = 'cuttle.vhdx', 'seed.vhdx', 'key', 'key.pub', 'known_hosts', 'known_hosts.old', 'known_hosts.try', 'known_hosts.try.old', 'out.txt', 'err.txt', 'settings.json'
 $OpenSsh = Join-Path ([Environment]::SystemDirectory) 'OpenSSH'
 $HyperVFiles = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\Windows\Hyper-V'
@@ -196,7 +206,7 @@ function Format-Rule($r) {
     }
     return $f -join ' '
 }
-function Format-Rules($rules) { return (@($rules | ForEach-Object { Format-Rule $_ }) | Sort-Object) -join "`n" }
+function Format-Rules($rules) { return (@($rules | Where-Object { $_ } | ForEach-Object { Format-Rule $_ }) | Sort-Object) -join "`n" }
 
 # --- Who may open a file ---
 
@@ -277,6 +287,81 @@ function Read-Settings {
 function Save-Settings($s) {
     if (-not (Test-Path -LiteralPath $SettingsFile)) { New-PrivateFile $SettingsFile }
     [IO.File]::WriteAllText($SettingsFile, (ConvertTo-Json $s))
+}
+
+# --- One at a time ---
+
+# Enter-Lock SECONDS: only one run of this script at a time changes something. Windows closes the file when the program
+# ends, however it ends, and deletes it then. In our folder nobody but an administrator can hold it.
+function Enter-Lock([int]$seconds) {
+    $end = (Get-Date).AddSeconds($seconds); $told = $false
+    while ($true) {
+        try { $script:Lock = [IO.FileStream]::new($LockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose); return }
+        catch { if ((Get-Date) -ge $end) { Stop-Here "Another run of this script is at work, or $LockFile can't be opened." } }
+        if (-not $told) { $told = $true; Say "another run of this script is at work: waiting for it, $seconds seconds at most" }
+        Start-Sleep -Seconds 1
+    }
+}
+function Exit-Lock { if ($script:Lock) { $script:Lock.Dispose(); $script:Lock = $null } }
+
+# --- Windows's event log, for what runs without a window ---
+
+$EventSource = 'Cuttle'
+# 1: started. 2: not started. 3: taken down. 4: it should be off, and isn't. 5: another run was at work.
+function Write-Log([int]$id, [string]$text) {
+    Say $text
+    $type = switch ($id) { 1 { 'Information' } 5 { 'Information' } default { 'Error' } }
+    if ($text.Length -gt 8000) { $text = $text.Substring(0, 8000) + ' ...' }
+    try { Write-EventLog -LogName Application -Source $EventSource -EventId $id -EntryType $type -Message $text } catch { Say "it can't be written to Windows's event log: $($_.Exception.Message)" }
+}
+
+# --- The two tasks ---
+
+$TaskStart = 'Cuttle-Start'
+$TaskWatch = 'Cuttle-Watch'
+$PowerShellExe = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+
+function Get-TaskArguments([string]$name) { return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Copy`" $(if ($name -eq $TaskStart) { '-Start' } else { '-Watch' })" }
+
+# A round that hangs is ended before it costs a second one: Windows starts no new one beside it.
+function Get-TaskLimit([string]$name) { if ($name -eq $TaskStart) { return 30 } else { return 15 } }
+
+function New-Task([string]$name) {
+    if ($name -eq $TaskStart) { $t = New-ScheduledTaskTrigger -AtStartup }
+    else { $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(-1) -RepetitionInterval (New-TimeSpan -Minutes 10) }
+    $p = @{
+        TaskName = $name; TaskPath = '\'; Trigger = $t
+        Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument (Get-TaskArguments $name)
+        Principal = New-ScheduledTaskPrincipal -UserId $SidSystem -LogonType ServiceAccount -RunLevel Highest
+        # A laptop on its battery needs both as well.
+        Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes (Get-TaskLimit $name))
+    }
+    [void](Register-ScheduledTask @p)
+}
+
+function Format-Task([string]$name) {
+    $when = if ($name -eq $TaskStart) { 'when Windows starts' } else { 'every PT10M' }
+    return "$name, on, as $SidSystem (Highest), ${when}, PT$(Get-TaskLimit $name)M at most: $PowerShellExe $(Get-TaskArguments $name)"
+}
+
+# One of them, as Windows has it now, in the same words.
+function Read-Task([string]$name) {
+    if ("$((Get-Service Schedule).Status)" -ne 'Running') { return "Windows's Task Scheduler does not run" }
+    $k = @(Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue)
+    if ($k.Count -ne 1) { return "$name is missing" }
+    $k = $k[0]; $a = @($k.Actions); $t = @($k.Triggers); $g = $k.Settings
+    if ($a.Count -ne 1 -or $t.Count -ne 1) { return "$name has $($a.Count) actions and $($t.Count) triggers" }
+    $who = "$($k.Principal.UserId)"
+    if ($who -notlike 'S-1-*') { $who = (New-Object Security.Principal.NTAccount $who).Translate([Security.Principal.SecurityIdentifier]).Value }
+    $kind = "$($t[0].CimClass.CimClassName)"
+    $when = if ($kind -eq 'MSFT_TaskBootTrigger') { 'when Windows starts' } elseif ($kind -eq 'MSFT_TaskTimeTrigger') { "every $($t[0].Repetition.Interval)" } else { "at another time ($kind)" }
+    $on = if ("$($k.State)" -eq 'Disabled' -or -not $g.Enabled -or -not $t[0].Enabled) { 'OFF' } else { 'on' }
+    $r = "$name, $on, as $who ($($k.Principal.RunLevel)), ${when}, $($g.ExecutionTimeLimit) at most: $($a[0].Execute) $($a[0].Arguments)"
+    if ($t[0].EndBoundary -or ($t[0].Repetition -and $t[0].Repetition.Duration)) { $r += '. But not for ever' }
+    if ($kind -eq 'MSFT_TaskTimeTrigger' -and [datetime]$t[0].StartBoundary -gt (Get-Date)) { $r += ". But only from $($t[0].StartBoundary)" }
+    if ($g.DisallowStartIfOnBatteries -or $g.StopIfGoingOnBatteries) { $r += '. But not on a battery' }
+    if ($g.RunOnlyIfIdle -or $g.RunOnlyIfNetworkAvailable) { $r += '. But only when the PC is idle or has a network' }
+    return $r
 }
 
 # --- What this PC must have ---
@@ -391,6 +476,8 @@ function Get-Checks($s) {
         Get-VMGpuPartitionAdapter -VMName $VmName | ForEach-Object { 'a part of the graphics card' }
         Get-VMAssignableDevice -VMName $VmName | ForEach-Object { $_.LocationPath }
     }
+    Check $TaskStart (Format-Task $TaskStart) { Read-Task $TaskStart }
+    Check $TaskWatch (Format-Task $TaskWatch) { Read-Task $TaskWatch }
     Check 'who may open its files' '' {
         Get-FileFaults $Root 'root' ''
         Get-FileFaults $Copy 'file' ''
@@ -409,8 +496,9 @@ function Format-Disk([string]$path, $vm) {
 }
 
 # Test-All SETTINGS EXCEPT: prints each result, and returns how many are wrong. What can't be read is wrong.
+# $script:Faults has the same for the event log.
 function Test-All($s, [string[]]$except = @()) {
-    $wrong = 0
+    $wrong = 0; $script:Faults = @()
     foreach ($c in @(Get-Checks $s)) {
         if ($c.Name -in $except) { continue }
         try { $got = @(& $c.Read | ForEach-Object { "$_" }) -join "`n" }
@@ -419,8 +507,9 @@ function Test-All($s, [string[]]$except = @()) {
         $wrong++
         Write-Host "  WRONG  $($c.Name)"
         $have = @($got -split "`n" | Where-Object { $_ }); $want = @($c.Want -split "`n" | Where-Object { $_ })
-        foreach ($l in $have) { if ($l -notin $want) { Write-Host "           is there:   $l" } }
-        foreach ($l in $want) { if ($l -notin $have) { Write-Host "           is missing: $l" } }
+        $lines = @(foreach ($l in $have) { if ($l -notin $want) { "is there:   $l" } }) + @(foreach ($l in $want) { if ($l -notin $have) { "is missing: $l" } })
+        foreach ($l in $lines) { Write-Host "           $l" }
+        $script:Faults += "$($c.Name): $($lines -join '; ')"
     }
     return $wrong
 }
@@ -465,6 +554,8 @@ function Assert-Fresh {
     if (@(Get-VMSwitch | Where-Object { $_.Name -eq $NetName })) { Stop-Here "There is a virtual switch `"$NetName`" that isn't Cuttle's." }
     $nat = @(Get-NetNat)
     if ($nat) { Stop-Here "This PC has the NAT `"$($nat[0].Name)`" ($($nat[0].InternalIPInterfaceAddressPrefix)) already, and Windows can have only one. Another program made it, Docker for example." }
+    $k = @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -in $TaskStart, $TaskWatch })
+    if ($k) { Stop-Here "Windows has a task `"$($k[0].TaskName)`" that isn't Cuttle's." }
     $r = @(Get-NetFirewallRule -Name $FirewallNames -ErrorAction SilentlyContinue)
     if ($r) { Stop-Here "Windows Firewall has a rule `"$($r[0].Name)`" that isn't Cuttle's." }
 }
@@ -554,6 +645,12 @@ function Stop-Machine {
     if ("$((Get-VM -Name $VmName).State)" -ne 'Off') { Stop-VM -Name $VmName -Confirm:$false }
     $end = (Get-Date).AddMinutes(3)
     while ("$((Get-VM -Name $VmName).State)" -ne 'Off') { if ((Get-Date) -gt $end) { Stop-Here "The machine doesn't shut down." }; Start-Sleep -Seconds 1 }
+}
+
+# Every start of the installed machine goes this way.
+function Start-Machine($s, [string[]]$except = @()) {
+    if ((Test-All $s $except) -ne 0) { Stop-Here 'So the machine was not started.' }
+    Start-VM -Name $VmName
 }
 
 # --- -Install ---
@@ -706,7 +803,16 @@ function Test-FromInside {
     }
 }
 
-function Install-Cuttle($s, [string]$archivePath, [string]$archiveSum) {
+# Get-Release ARCHIVE SUMS: the checksum of the archive, if it is a release's and whole.
+function Get-Release([string]$archivePath, [string]$sumsPath) {
+    $f = Split-Path -Leaf $archivePath
+    if ($f -notmatch '^cuttle_[A-Za-z0-9._+-]+_linux_amd64\.tar\.gz\z') { Stop-Here "-Archive must be a release's cuttle_<version>_linux_amd64.tar.gz, and is $f." }
+    $sum = Find-Sum (Get-Content -LiteralPath $sumsPath -Raw) $f
+    if ((Get-Sum $archivePath) -ne $sum) { Stop-Here "$f isn't the file that the list of checksums means. Get it again." }
+    return $sum
+}
+
+function Install-Cuttle($s, [string]$archivePath, [string]$archiveSum, [string[]]$except = @()) {
     $f = Split-Path -Leaf $archivePath
     Say 'copying cuttle into the machine'
     Send-File $archivePath $archiveSum "cat > $f" "sha256sum $f" 600
@@ -718,9 +824,18 @@ function Install-Cuttle($s, [string]$archivePath, [string]$archiveSum) {
         $r = Invoke-Guest $line -seconds 3600 -Show
         if ($r.Code -ne 3) { break }
         Say 'it asks for a restart of the machine'
-        Stop-Machine; Start-VM -Name $VmName; Wait-SignIn
+        Stop-Machine; Start-Machine $s $except; Wait-SignIn
     }
     [void](Assert-Guest 'cuttle guest-setup' $r)
+}
+
+# Start-Runner VERB: start or restart. Shows what the runner says then.
+function Start-Runner([string]$verb) {
+    [void](Assert-Guest 'starting the runner' (Invoke-Guest "sudo systemctl --user -M cuttle@ $verb cuttle-runner"))
+    Start-Sleep -Seconds 20
+    $r = Invoke-Guest 'sudo journalctl -q --no-pager -o cat -n 5 _SYSTEMD_USER_UNIT=cuttle-runner.service; sudo systemctl --user -M cuttle@ is-active cuttle-runner'
+    Write-Host "`nWhat the runner says:`n$($r.Out)`n"
+    if ($r.Code -ne 0) { Stop-Here (Get-RunnerFault $r.Out) }
 }
 
 function Send-Secret([string]$file, [string]$name) {
@@ -758,7 +873,7 @@ function Invoke-Install {
     $wide = @($reach | Where-Object { [int]$_.Split('/')[1] -lt 8 -and -not (Test-Covered $_ $AlwaysDenied) })
     if ($wide) { Stop-Here "This PC sends most of the internet another way ($($wide -join ', ')), as with a VPN that is on. With it the machine's way can't be told from your network's. Turn it off, then run this again." }
     $s = [pscustomobject]@{ Version = 1; Server = $Server; CuttleAddress = $CuttleAddress; Port = $u.Port; Resolver = $Resolver; Mode = $Mode; OwnCa = [bool]$RootCert
-        Prefix = ''; HostAddress = ''; GuestAddress = ''; Denied = @(); SwitchId = ''; AdapterId = ''; VmId = ''; MadeRoot = -not (Test-Path -LiteralPath $Root) }
+        Prefix = ''; HostAddress = ''; GuestAddress = ''; Denied = @(); SwitchId = ''; AdapterId = ''; VmId = ''; MadeRoot = -not (Test-Path -LiteralPath $Root); MadeSource = $false }
     $taken = $reach + $Deny + "$CuttleAddress/32", "$Resolver/32"
     foreach ($p in $Places) {
         if (-not (@($taken | Where-Object { Test-Overlap $_ $p }))) { $s.Prefix = $p; break }
@@ -773,10 +888,7 @@ function Invoke-Install {
     [void]@(Get-Rules $s)
 
     Say "checking the files, which takes some minutes for Ubuntu's image"
-    $f = Split-Path -Leaf $archivePath
-    if ($f -notmatch '^cuttle_[A-Za-z0-9._+-]+_linux_amd64\.tar\.gz\z') { Stop-Here "-Archive must be a release's cuttle_<version>_linux_amd64.tar.gz, and is $f." }
-    $sum = Find-Sum (Get-Content -LiteralPath $sumsPath -Raw) $f
-    if ((Get-Sum $archivePath) -ne $sum) { Stop-Here "$f isn't the file that the list of checksums means. Get it again." }
+    $sum = Get-Release $archivePath $sumsPath
     # Held open until the installation is over: nobody can write to it meanwhile.
     $held = [IO.File]::Open($isoPath, 'Open', 'Read', 'Read')
     try {
@@ -786,17 +898,19 @@ function Invoke-Install {
         $script:Changed = $true
         Say "making $Dir, and the network $($s.Prefix)"
         if ($s.MadeRoot) { New-PrivateFolder $Root }
+        Enter-Lock 0
         New-PrivateFolder $Dir
         Assert-Folders $true
         Save-Settings $s
         Save-Copy
+        if (-not [Diagnostics.EventLog]::SourceExists($EventSource)) { New-EventLog -LogName Application -Source $EventSource; $s.MadeSource = $true; Save-Settings $s }
         New-Network $s
         $pub = New-Key
         New-Seed (Set-Blanks $yaml @{ GUEST = $s.GuestAddress; HOST = $s.HostAddress; RESOLVER = $s.Resolver; PUBKEY = $pub })
         Say 'making the virtual machine'
         New-Machine $s $isoPath
         Say 'its settings, read back:'
-        if ((Invoke-Fresh "exit (Test-All (Read-Settings) 'its disks', 'its DVD drives')") -ne 0) { Stop-Here 'So the machine was not started.' }
+        if ((Invoke-Fresh "exit (Test-All (Read-Settings) 'its disks', 'its DVD drives', '$TaskStart', '$TaskWatch')") -ne 0) { Stop-Here 'So the machine was not started.' }
         Start-VM -Name $VmName
         Write-Host @"
 
@@ -817,24 +931,24 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
         Remove-Item -LiteralPath $Seed -Force
     } finally { $held.Dispose() }
 
+    # From here on the machine is as it stays. The task that starts it comes only when its inside is set up.
+    New-Task $TaskWatch
     Say 'the settings, read back without the installer:'
-    if ((Invoke-Fresh 'exit (Test-All (Read-Settings))') -ne 0) { Stop-Here 'So the machine was not started again.' }
+    if ((Invoke-Fresh "exit (Test-All (Read-Settings) '$TaskStart')") -ne 0) { Stop-Here 'So the machine was not started again.' }
     Start-VM -Name $VmName
     Wait-SignIn
     try { Test-FromInside } catch { Stop-Machine; throw }
-    Install-Cuttle $s $archivePath $sum
+    Install-Cuttle $s $archivePath $sum @($TaskStart)
+    New-Task $TaskStart
+    if ((Read-Task $TaskStart) -ne (Format-Task $TaskStart)) { Stop-Here "Windows has the task $TaskStart in another way than it was made: $(Read-Task $TaskStart)" }
     Say 'handing over the token and the key'
     $script:Handed = "$tokenPath and $keyPath"
     Send-Secret $tokenPath 'runner-token'
     Send-Secret $keyPath $(if ($Mode -eq 'subscription') { 'claude-token' } else { 'anthropic-key' })
     if ($rootPath) { Send-Secret $rootPath 'root.crt' }
-    [void](Assert-Guest 'starting the runner' (Invoke-Guest 'sudo systemctl --user -M cuttle@ start cuttle-runner'))
-    Start-Sleep -Seconds 20
-    $r = Invoke-Guest 'sudo journalctl -q --no-pager -o cat -n 5 _SYSTEMD_USER_UNIT=cuttle-runner.service; sudo systemctl --user -M cuttle@ is-active cuttle-runner'
-    Write-Host "`nWhat the runner says:`n$($r.Out)`n"
-    if ($r.Code -ne 0) { Stop-Here (Get-RunnerFault $r.Out) }
+    Start-Runner 'start'
     Say "done. Now delete $tokenPath and $keyPath from this PC."
-    Say "the machine doesn't start with Windows yet: Start-VM $VmName"
+    Say 'the machine starts with Windows from now on. If a setting on this PC changes, it is taken down, and the event log "Application" says why.'
 }
 
 function Get-RunnerFault([string]$said) {
@@ -860,22 +974,141 @@ function Invoke-Verify {
     Say 'every setting is as it must be'
 }
 
+# --- -Start and -Watch ---
+
+$StaysOff = "It stays off until Windows starts again or somebody runs, as administrator: powershell -ExecutionPolicy Bypass -File $Copy -Start"
+
+# Our machine, also when the settings can't be read: whichever has our disk, and any of its name whose disks can't be read.
+function Get-OurMachines([string]$id) {
+    foreach ($v in @(Get-VM)) {
+        if ($id -and "$($v.Id)" -eq $id) { $v; continue }
+        try { $d = @(Get-VMHardDiskDrive -VM $v | ForEach-Object { $_.Path }) } catch { if ($v.Name -eq $VmName) { $v }; continue }
+        if ($Disk -in $d) { $v }
+    }
+}
+
+# Off within SECONDS: shut down if it does that, and turned off if not. A machine that was taken over needn't obey.
+function Stop-Within($v, [int]$seconds) {
+    function Get-State { return "$((Get-VM | Where-Object { "$($_.Id)" -eq "$($v.Id)" }).State)" }
+    $job = $null
+    try { $job = Stop-VM -VM $v -Force -Confirm:$false -AsJob } catch { Say "it can't be shut down: $($_.Exception.Message)" }
+    $end = (Get-Date).AddSeconds($seconds)
+    while ($job -and "$($job.State)" -ne 'Failed' -and (Get-State) -ne 'Off' -and (Get-Date) -lt $end) { Start-Sleep -Seconds 1 }
+    if ((Get-State) -eq 'Off') { return 'shut down' }
+    Stop-VM -VM $v -TurnOff -Force -Confirm:$false
+    if ((Get-State) -ne 'Off') { Stop-Here "it is still $(Get-State)" }
+    return 'turned off, since it did not shut down'
+}
+
+# Stop-Ours MACHINES REASONS: takes each down and logs it. Returns how many are still on.
+function Stop-Ours($machines, [string[]]$why) {
+    $left = 0; $reasons = "`n" + ($why -join "`n")
+    foreach ($v in $machines) {
+        try { $how = Stop-Within $v 120; Write-Log 3 "The virtual machine $VmName was $how, because something is not as it must be. $StaysOff$reasons" }
+        catch { $left++; Write-Log 4 "The virtual machine $VmName must be off and can't be stopped ($($_.Exception.Message)). This is tried again within 10 minutes. Or restart Windows.$reasons" }
+    }
+    return $left
+}
+
+function Test-On($v) { return "$($v.State)" -notin 'Off', 'Saved' }
+
+function Invoke-Start {
+    Assert-Admin
+    try {
+        $s = Read-Settings
+        Enter-Lock $LockSeconds
+        # Windows has just started: its services and its network need a while, and until then a setting can look wrong.
+        $end = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.AddMinutes(10)
+        while (($wrong = Test-All $s) -ne 0 -and (Get-Date) -lt $end) { Say "looking again, until $($end.ToString('HH:mm:ss'))"; Start-Sleep -Seconds 10 }
+        $on = @(Get-OurMachines $s.VmId | Where-Object { Test-On $_ })
+        if ($wrong) {
+            if ($on) { [void](Stop-Ours $on $script:Faults) }
+            Stop-Here "$wrong settings are not as they must be:`n$($script:Faults -join "`n")"
+        }
+        if ($on) { Say 'the machine is on already, and every setting is as it must be'; return }
+        Start-VM -Name $VmName
+        if ("$((Get-VM -Name $VmName).State)" -ne 'Running') { Stop-Here 'Hyper-V did not start it.' }
+        Write-Log 1 "The virtual machine $VmName was started. Every setting is as it must be."
+    } catch { Write-Log 2 "The virtual machine $VmName was not started. $StaysOff`n$($_.Exception.Message)"; throw }
+}
+
+# Every 10 minutes. It only ever takes the machine down. Whatever it can't read counts as wrong.
+function Invoke-Watch {
+    Assert-Admin
+    # What it can wait for is -Start, -Update or -Remove. None of them opens anything while the machine is on, so after the wait it looks all the same.
+    try { Enter-Lock 0 }
+    catch {
+        Write-Log 5 "Another run of cuttle-hyperv.ps1 is at work. This round waits for it, $LockSeconds seconds at most, and looks then in any case."
+        try { Enter-Lock $LockSeconds } catch { Say 'it is still at work' }
+    }
+    $why = @(); $id = ''; $s = $null
+    try { $s = Read-Settings; $id = "$($s.VmId)" } catch { $why = @("the settings can't be read: $($_.Exception.Message)") }
+    try { $on = @(Get-OurMachines $id | Where-Object { Test-On $_ }) }
+    catch { Write-Log 4 "It can't be told whether the virtual machine $VmName is on, so it can't be stopped: $($_.Exception.Message). This is tried again within 10 minutes. $($why -join '; ')"; throw }
+    if (-not $on) { return }
+    if (-not $why) {
+        if ((Test-All $s) -eq 0) { return }
+        # Once more: a question that Windows didn't answer this time shouldn't end the work of hours.
+        Start-Sleep -Seconds 10
+        if ((Test-All $s) -eq 0) { return }
+        $why = $script:Faults
+    }
+    if ((Stop-Ours $on $why) -ne 0) { Stop-Here 'The machine is still on.' }
+}
+
+# --- -Update ---
+
+# The tasks run the copy, so it becomes this script. In one step: there is always a whole one.
+function Update-Copy {
+    if ([IO.File]::ReadAllText($Copy) -ceq $Text) { return }
+    New-PrivateFile "$Copy.new"
+    [IO.File]::WriteAllText("$Copy.new", $Text, [Text.Encoding]::ASCII)
+    [IO.File]::Replace("$Copy.new", $Copy, [NullString]::Value)
+    $faults = @(Get-FileFaults $Copy 'file' '')
+    if ($faults) { Stop-Here "$($faults -join '; '). It isn't used." }
+}
+
+function Invoke-Update {
+    Assert-Admin
+    if (-not (Test-Path -LiteralPath $Dir)) { Stop-Here 'There is no machine of Cuttle on this PC.' }
+    $archivePath = Assert-File 'Archive' $Archive
+    $sumsPath = Assert-File 'Sums' $Sums
+    if ($env:SSH_CONNECTION) { Write-Warning "You run this over ssh. Windows's ssh hangs there when it copies a big file. Run it in a window on the PC itself." }
+    $s = Read-Settings
+    $sum = Get-Release $archivePath $sumsPath
+    Enter-Lock $LockSeconds
+    $script:Guest = $s.GuestAddress
+    if ((Test-All $s) -ne 0) { Stop-Here 'So nothing was updated.' }
+    Update-Copy
+    if (-not (Test-On (Get-VM -Name $VmName))) { Say 'starting the machine'; Start-VM -Name $VmName }
+    Wait-SignIn
+    Install-Cuttle $s $archivePath $sum
+    Say 'restarting the runner, which ends a request that it works on: Cuttle gives that to a runner again'
+    Start-Runner 'restart'
+    Say 'done'
+}
+
 # --- -Remove ---
 
 # Get-Remains SETTINGS: what is Cuttle's here, and what only has its name, in the order in which it is taken away. Hyper-V
 # lets several machines and switches have one name, and its commands take all of a name, so each is told by its number.
 function Get-Remains($s) {
-    $mine = @(); $not = @(); $inUse = $false; $changed = $false; $ours = @()
+    $mine = @(); $not = @(); $inUse = $false; $changed = $false; $ours = @(); $vms = @()
     foreach ($v in Get-VM | Where-Object { $_.Name -eq $VmName }) {
         $d = @(Get-VMHardDiskDrive -VM $v | ForEach-Object { $_.Path })
         $elsewhere = @($d | Where-Object { (Split-Path $_) -ne $Dir })
         if (($s.VmId -and "$($v.Id)" -ne $s.VmId) -or (-not $s.VmId -and ($elsewhere -or -not $d))) { $not += "the virtual machine $VmName ($($v.Id)), another one of that name" }
         else {
             $ours += "$($v.Id)"
-            $mine += @{ Kind = 'vm'; Id = "$($v.Id)"; Text = "the virtual machine $VmName ($($v.State))" }
+            $vms += @{ Kind = 'vm'; Id = "$($v.Id)"; Text = "the virtual machine $VmName ($($v.State))" }
             foreach ($e in $elsewhere) { $not += "the disk $e, which was attached to it" }
         }
     }
+    # The task that watches the machine goes only after it.
+    $tasks = @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName })
+    if ($TaskStart -in $tasks) { $mine += @{ Kind = 'task'; Id = $TaskStart; Text = "the task $TaskStart" } }
+    $mine += $vms
+    if ($TaskWatch -in $tasks) { $mine += @{ Kind = 'task'; Id = $TaskWatch; Text = "the task $TaskWatch" } }
     $switches = @()
     foreach ($w in Get-VMSwitch | Where-Object { $_.Name -eq $NetName }) {
         $others = @(Get-VMNetworkAdapter -VMName * | Where-Object { "$($_.SwitchId)" -eq "$($w.Id)" -and "$($_.VMId)" -notin $ours } | ForEach-Object { $_.VMName })
@@ -913,6 +1146,7 @@ function Remove-One($item, $s) {
             }
             if (@(Get-VM | Where-Object { "$($_.Id)" -eq $item.Id })) { Stop-Here 'it is still there' }
         }
+        'task' { Unregister-ScheduledTask -TaskName $item.Id -TaskPath '\' -Confirm:$false }
         'rule' { Remove-NetFirewallRule -Name $item.Id }
         'nat' { Remove-NetNat -Name $NetName -Confirm:$false }
         'switch' {
@@ -926,9 +1160,11 @@ function Remove-One($item, $s) {
                 foreach ($f in $left) { if (Test-Path -LiteralPath $f.FullName) { Remove-Item -LiteralPath $f.FullName -Recurse -Force } }
             }
             if (Test-Path -LiteralPath $Seed) { if ((Get-VHD -Path $Seed).Attached) { Dismount-VHD -Path $Seed } }
-            if (Test-Path -LiteralPath $Copy -PathType Leaf) { Remove-Item -LiteralPath $Copy -Force }
+            foreach ($f in $Copy, "$Copy.new") { if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force } }
+            if ($s.MadeSource -and -not $item.Keep) { Remove-EventLog -Source $EventSource -ErrorAction SilentlyContinue }
             # The settings last: if something fails, this can run again.
             foreach ($n in $OurFiles) { if ($item.Keep -and $n -eq (Split-Path -Leaf $SettingsFile)) { continue }; $f = Join-Path $Dir $n; if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force } }
+            Exit-Lock # its file is in the folder that goes now
             foreach ($d in $Dir, $Root) {
                 if ($d -eq $Root -and -not $s.MadeRoot) { continue }
                 if ((Test-Path -LiteralPath $d) -and -not @(Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force }
@@ -941,6 +1177,7 @@ function Invoke-Remove {
     Assert-Admin
     if (-not (Test-Path -LiteralPath $Dir)) { Stop-Here "$Dir isn't there, so nothing on this PC is known to be Cuttle's." }
     $s = Read-Settings
+    Enter-Lock $LockSeconds
     $r = Get-Remains $s
     Write-Host "This is deleted, and can't be brought back:"
     foreach ($m in $r.Mine) { Write-Host "  $($m.Text)" }
@@ -972,15 +1209,17 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 $script:Changed = $false
 $script:Handed = ''
 $script:Guest = ''
+$script:Lock = $null
+$script:Faults = @()
 try {
-    if (@($Install, $Verify, $Remove | Where-Object { $_ }).Count -ne 1) {
-        Write-Host 'usage: .\cuttle-hyperv.ps1 -Install ... | -Verify | -Remove     (the first lines of this script say more)'
+    if (@($Install, $Verify, $Start, $Watch, $Update, $Remove | Where-Object { $_ }).Count -ne 1) {
+        Write-Host 'usage: .\cuttle-hyperv.ps1 -Install ... | -Verify | -Start | -Update ... | -Remove     (the first lines of this script say more)'
         exit 2
     }
-    if ($Install) { Invoke-Install } elseif ($Verify) { Invoke-Verify } else { Invoke-Remove }
+    if ($Install) { Invoke-Install } elseif ($Verify) { Invoke-Verify } elseif ($Start) { Invoke-Start } elseif ($Watch) { Invoke-Watch } elseif ($Update) { Invoke-Update } else { Invoke-Remove }
     exit 0
 } catch {
     Write-Host "`ncuttle: $($_.Exception.Message)"
     if ($Install) { foreach ($l in Get-WayOut) { Say $l } }
     exit 1
-}
+} finally { Exit-Lock }
