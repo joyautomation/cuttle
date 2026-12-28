@@ -457,7 +457,7 @@ RULES
   put /etc/cuttle/egress-check.sh <<'CHECK'
 #!/bin/sh
 # The first rule of output must send the account's packets to its chain, and the first one there must be the DNS server's: an older script had
-# one for connections, which let the account use those of others. The first one of input is what the runner tries. The last rule of each chain must refuse, with no account
+# one for connections, which let the account use those of others. So no rule of that chain may know them. The first one of input is what the runner tries. The last rule of each chain must refuse, with no account
 # and no other condition in it. And the kernel must ask output and input at all.
 last='reject( with icmpx admin-prohibited)?'
 for c in output runner input; do
@@ -471,6 +471,7 @@ for c in output runner input; do
   [ -z "$hook" ] || printf '%s\n' "$all" | grep -qE "^[[:space:]]*$hook\$" || { echo "chain $c is not where the kernel asks it"; exit 1; }
   lines=$(printf '%s\n' "$all" | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ')
   printf '%s\n' "$lines" | head -n 1 | grep -qE "^[[:space:]]*$first\$" || { echo "chain $c does not begin with \"$first\""; exit 1; }
+  [ $c != runner ] || ! printf '%s\n' "$lines" | grep -qw ct || { echo "chain $c has a rule for connections"; exit 1; }
   printf '%s\n' "$lines" | tail -n 1 |
     grep -qE "^[[:space:]]*(counter packets [0-9]+ bytes [0-9]+ )?$last\$" || { echo "chain $c does not end in a plain ${last%%(*}"; exit 1; }
 done

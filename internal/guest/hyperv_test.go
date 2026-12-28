@@ -92,6 +92,18 @@ func (n *fakeNet) connect(family int, from netip.Addr, to netip.AddrPort, limit 
 	return syscall.EHOSTUNREACH
 }
 
+// The runner's try must come from the address that the script's rules refuse.
+func TestInputFromIsTheScripts(t *testing.T) {
+	script, err := os.ReadFile("../guestsetup/setup.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := fmt.Sprintf("\n    ip saddr %s ip daddr %s tcp dport %d reject with icmp type prot-unreachable\n", inputFrom, names.Addr(), names.Port())
+	if n := strings.Count(string(script), rule); n != 1 {
+		t.Errorf("the script has this rule %d times: %s", n, rule)
+	}
+}
+
 // sockets is a kernel that has none of the families, but for the answers given.
 // No test asks the real one, which would load their modules.
 func sockets(answer map[int]error) func(family, kind, proto int) error {

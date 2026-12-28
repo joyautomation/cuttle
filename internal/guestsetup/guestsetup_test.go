@@ -295,6 +295,21 @@ table inet cuttle_egress {
 	if string(got) != want {
 		t.Errorf("the rules are\n%s", got)
 	}
+	// The runner tells the rules apart by the address in the first rule of input. So each address stands for one text of them,
+	// comments aside. When the rules change, don't change a sum here: take a new address, in the script and in the runner
+	// (inputFrom in internal/guest), and add a line for it.
+	sums := map[string]string{
+		"127.0.0.2": "77927f4afec199625e7f86aa305746d90df4537b60272ac272cc2f5a7f451ccd",
+		"127.0.0.3": "c5231f6b6c8f242e93f5eb625212052b3f6adc7e3b0608e0c74ba772a41404cc",
+	}
+	rules := regexp.MustCompile(`(?m)^ *#.*\n`).ReplaceAllString(string(got), "")
+	from := regexp.MustCompile(`(?m)^    ip saddr (\S+) ip daddr 127\.0\.0\.53 tcp dport 53 reject `).FindStringSubmatch(rules)
+	if from == nil {
+		t.Fatal("input has no rule for the runner's try")
+	}
+	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(rules))); sums[from[1]] != sum {
+		t.Errorf("other rules (%s) under the address %s, which stands for %q: they need a new address", sum, from[1], sums[from[1]])
+	}
 	unit := between(t, text, "  put /etc/systemd/system/cuttle-egress.service <<UNIT", "UNIT")
 	// The script's own put, over the file that an older script left.
 	file := filepath.Join(t.TempDir(), "unit")
@@ -354,13 +369,14 @@ func TestFirewallsCheck(t *testing.T) {
 	}
 	const drop = "counter packets 0 bytes 0 drop"
 	hook := func(c string) string { return "type filter hook " + c + " priority filter; policy accept;" }
-	type chain struct{ hook, first, last string }
+	type chain struct{ hook, first, middle, last string }
+	const known, cuttles = "ct state established,related accept", "ip daddr 192.0.2.7 tcp dport 8443 accept"
 	run := func(c string, change func(*chain)) error {
 		all := map[string]*chain{
-			"output": {hook("output"), "meta skuid 1001 jump runner", good},
-			"runner": {"", "ip daddr 127.0.0.53 udp dport 53 accept", good},
+			"output": {hook("output"), "meta skuid 1001 jump runner", known, good},
+			"runner": {"", "ip daddr 127.0.0.53 udp dport 53 accept", cuttles, good},
 			"input": {"type filter hook input priority filter; policy drop;",
-				"ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", drop},
+				"ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", known, drop},
 		}
 		change(all[c])
 		dir := t.TempDir()
@@ -369,7 +385,7 @@ func TestFirewallsCheck(t *testing.T) {
 				continue // the kernel has no such chain
 			}
 			s := "table inet cuttle_egress {\n\tchain " + name + " {\n"
-			for _, l := range []string{c.hook, c.first, "ct state established,related accept", c.last} {
+			for _, l := range []string{c.hook, c.first, c.middle, c.last} {
 				if l != "" {
 					s += "\t\t" + l + "\n"
 				}
@@ -425,6 +441,12 @@ func TestFirewallsCheck(t *testing.T) {
 			if run(c, func(c *chain) { c.first = l }) == nil {
 				t.Errorf("%q as the first rule of %s passes", l, c)
 			}
+		}
+	}
+	for _, l := range []string{known, "ct state established,related ct direction original accept", "udp dport 53 ct state established accept",
+		cuttles + "\n\t\tct direction original accept"} {
+		if run("runner", func(c *chain) { c.middle = l }) == nil {
+			t.Errorf("%q in the middle of runner passes", l)
 		}
 	}
 	for _, c := range []string{"output", "input"} {
