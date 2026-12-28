@@ -1,0 +1,47 @@
+name: hyperv
+# The script that makes a virtual machine on Windows. GitHub's Windows machines can't run one, so this
+# shows what the script reckons and compares, and that its files can be read; not that Hyper-V obeys.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/hyperv.yml
+      - hyperv/**
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hyperv-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  script:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Windows PowerShell 5.1, which every Windows 11 has.
+      - shell: powershell
+        run: .\hyperv\cuttle-hyperv.test.ps1
+      # Without -Install, -Verify or -Remove it says how to run it, and does nothing.
+      - shell: powershell
+        run: |
+          .\hyperv\cuttle-hyperv.ps1
+          if ($LASTEXITCODE -ne 2) { exit 1 }
+          exit 0
+      - shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser
+          # It talks to a person (Write-Host), and asks once, before it deletes, not at each step (ShouldProcess).
+          $r = Invoke-ScriptAnalyzer -Path hyperv/cuttle-hyperv.ps1 -ExcludeRule PSAvoidUsingWriteHost, PSUseShouldProcessForStateChangingFunctions, PSUseSingularNouns
+          $r | Format-Table -AutoSize -Wrap
+          if ($r) { exit 1 }
+  autoinstall:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: command -v cloud-init || (sudo apt-get update -qq && sudo apt-get install -y -qq cloud-init)
+      - run: bash hyperv/autoinstall-test.sh

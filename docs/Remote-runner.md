@@ -243,7 +243,7 @@ key in, and how to start the runner. From then on the runner starts with the vir
 
 ## In a virtual machine on Windows
 
-**Not ready yet:** nothing here makes the virtual machine for you, and nobody has run one on a real PC. What is there is the runner's part.
+**Not ready yet:** `hyperv/cuttle-hyperv.ps1` will make the virtual machine, but the machine doesn't start with Windows yet and nobody has run one on a real PC. What is here for now is the runner's part.
 
 `--guest=hyperv` is for a virtual machine of its own on Hyper-V (Windows 11 Pro or Enterprise), with Ubuntu Server 24.04. WSL is
 none: the runner refuses it with `--guest`, and warns without. Beside [the checks of every kind](#in-a-virtual-machine-on-a-mac), the runner refuses unless

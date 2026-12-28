@@ -1,0 +1,45 @@
+#cloud-config
+# How Ubuntu Server 24.04 is installed in the virtual machine for `cuttle runner`.
+# cuttle-hyperv.ps1 fills in what stands between @ signs and gives this to the
+# installer on a small disk of its own. It holds no secret: the installed system
+# keeps a copy.
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard: {layout: us}
+  refresh-installer: {update: false}
+  source: {id: ubuntu-server-minimal, search_drivers: false}
+  kernel: {package: linux-generic}
+  network:
+    version: 2
+    ethernets:
+      nat0:
+        match: {driver: hv_netvsc}
+        dhcp4: false
+        dhcp6: false
+        accept-ra: false
+        link-local: []
+        addresses: ["@GUEST@/29"]
+        routes: [{to: default, via: "@HOST@"}]
+        nameservers: {addresses: ["@RESOLVER@"]}
+  storage: {layout: {name: direct}}
+  ssh: {install-server: true, allow-pw: false}
+  updates: security
+  late-commands:
+    - printf 'ListenAddress @GUEST@\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nAllowUsers cuttle-admin\n' > /target/etc/ssh/sshd_config.d/10-cuttle.conf
+    # Root's programs that could fetch or mount something for the runner's account. `cuttle guest-setup` refuses a guest that has one.
+    - for p in snapd packagekit fwupd modemmanager udisks2 open-vm-tools lxd-installer multipath-tools open-iscsi fuse3; do curtin in-target --target=/target -- apt-get purge -y $p || echo "purge $p failed" >> /target/var/log/cuttle-purge.log; done
+    - curtin in-target --target=/target -- apt-get autoremove --purge -y
+  user-data:
+    hostname: cuttle
+    disable_root: true
+    ssh_pwauth: false
+    users:
+      - name: cuttle-admin
+        shell: /bin/bash
+        lock_passwd: true
+        sudo: "ALL=(ALL) NOPASSWD:ALL"
+        ssh_authorized_keys: ["@PUBKEY@"]
+    # A disk that somebody attaches later must change nothing.
+    runcmd:
+      - [touch, /etc/cloud/cloud-init.disabled]
