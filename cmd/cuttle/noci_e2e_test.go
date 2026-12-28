@@ -120,12 +120,12 @@ done
 		before := gitOut(t, remoteDir, "rev-parse", "refs/heads/main")
 		id := approve("an edit, held at " + k)
 		waitFor(t, "the push of "+k, 90*time.Second, exists("held-"+k))
-		kill(srv)
-		unset("hold-" + k)
-		unset("held-" + k)
+		kill(srv) // while the hook still holds the push
 		if got := gitOut(t, remoteDir, "rev-parse", "refs/heads/main"); got != before {
 			t.Fatalf("held at %s: the remote's main moved to %s", k, got)
 		}
+		unset("hold-" + k)
+		unset("held-" + k)
 		srv = up()
 		c, _ = e.fileRequestText("only to sign in again")
 		applied(id)

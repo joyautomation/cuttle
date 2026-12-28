@@ -857,6 +857,18 @@ func TestAnAgentIsNotToldTheServersCommits(t *testing.T) {
 	}
 }
 
+// The words about a git server without CI aren't given as its CI's.
+func TestViewQuotesAServerWithoutCIAsAServer(t *testing.T) {
+	d := hostileDetail()
+	for noCI, want := range map[bool]string{false: byRemote, true: byServer} {
+		d.Remote = &store.RemoteGate{Detail: "said there", NoCI: noCI}
+		b, err := json.Marshal(viewRequest(d).Remote)
+		if err != nil || !strings.Contains(string(b), strings.ReplaceAll(want, "'", "\\u0027")) && !strings.Contains(string(b), want) {
+			t.Errorf("no CI %v: %v %s", noCI, err, b)
+		}
+	}
+}
+
 // An agent is never told that a change to a unit on another instance was applied.
 func TestViewOfAUnitOnAnotherInstance(t *testing.T) {
 	d := hostileDetail()

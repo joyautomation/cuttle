@@ -166,6 +166,8 @@ it('a row says whose it is and what it waits for', () => {
 	expect(rowNotes({ ...row('a', 'working'), waiting: 'runner' })).toEqual([]);
 	expect(rowNotes({ ...row('a', 'approved'), remote_wait: 'ci' })).toEqual(['waiting for CI']);
 	expect(rowNotes({ ...row('a', 'applying'), remote_wait: 'push' })).toEqual(['waiting to push']);
+	expect(rowNotes({ ...row('a', 'approved'), remote_wait: 'ci', remote_no_ci: true })).toEqual(['waiting for the remote']);
+	expect(rowNotes({ ...row('a', 'applying'), remote_wait: 'push', remote_no_ci: true })).toEqual(['waiting to push']);
 });
 
 it('flags what needs the person', () => {
