@@ -71,7 +71,7 @@ func mayPickup(c api.Caller, r *store.Request) error {
 		why = fmt.Sprintf("%s picked it up", r.PickedBy)
 	}
 	if why != "" {
-		return &store.WrongStateError{State: r.State, Why: why}
+		return &store.WrongStateError{State: r.Shown(), Why: why}
 	}
 	return nil
 }
@@ -102,7 +102,7 @@ func (s *Service) Drop(ctx context.Context, c api.Caller, id string) (api.Detail
 // mayDrop says why c may not drop the pick of r, or nil.
 func mayDrop(c api.Caller, r *store.Request) error {
 	if r.PickedBy == "" {
-		return &store.WrongStateError{State: r.State, Why: "no one picked it up"}
+		return &store.WrongStateError{State: r.Shown(), Why: "no one picked it up"}
 	}
 	if c.User != r.PickedBy && c.User != r.By {
 		return &api.Error{Code: api.CodeForbidden, Message: "only " + r.PickedBy + ", who picked it up, or " + r.By + ", who filed it, can drop it"}
@@ -111,12 +111,12 @@ func mayDrop(c api.Caller, r *store.Request) error {
 	// picker's runner fetched the context and died):
 	// the way out is a reject and a new request.
 	if len(r.Rounds) > 0 {
-		return &store.WrongStateError{State: r.State, Why: "a round has run: reject it and file it again"}
+		return &store.WrongStateError{State: r.Shown(), Why: "a round has run: reject it and file it again"}
 	}
 	// Rejected before any round, it has no round either. A queued request
 	// has no lease (see mayPickup).
 	if r.State != store.Queued {
-		return &store.WrongStateError{State: r.State, Why: "only a request no runner has worked yet can be dropped: finish it, or reject it"}
+		return &store.WrongStateError{State: r.Shown(), Why: "only a request no runner has worked yet can be dropped: finish it, or reject it"}
 	}
 	return nil
 }
@@ -187,11 +187,11 @@ func (s *Service) Share(ctx context.Context, c api.Caller, id string) (api.Detai
 	return s.update(ctx, c, id, func(r *store.Request) error {
 		switch {
 		case !r.Personal:
-			return &store.WrongStateError{State: r.State, Why: "it is shared already"}
+			return &store.WrongStateError{State: r.Shown(), Why: "it is shared already"}
 		case c.User != r.By:
 			return &api.Error{Code: api.CodeForbidden, Message: "only " + r.By + ", who filed it, can share it"}
 		case r.State.Terminal():
-			return &store.WrongStateError{State: r.State, Why: "it has ended"}
+			return &store.WrongStateError{State: r.Shown(), Why: "it has ended"}
 		}
 		r.Personal = false
 		return nil

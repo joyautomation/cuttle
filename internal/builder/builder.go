@@ -498,7 +498,7 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 			if recovering {
 				r, err = b.Store.Update(r.ID, func(x *store.Request) error {
 					if x.State != store.Working {
-						return &store.WrongStateError{State: x.State, Why: "not working"}
+						return &store.WrongStateError{State: x.Shown(), Why: "not working"}
 					}
 					x.Interrupted++
 					return nil
@@ -959,7 +959,7 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	}
 	if r.State != store.Gating {
 		// A person withdrew it before the gate began: nothing is left to check.
-		return &store.WrongStateError{State: r.State, Why: "not in its checks"}
+		return &store.WrongStateError{State: r.Shown(), Why: "not in its checks"}
 	}
 	l := r.Latest()
 	if l == nil || l.Commit == "" {

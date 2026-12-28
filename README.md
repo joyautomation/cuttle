@@ -350,10 +350,19 @@ git clone -q $DEMO/system.git $DEMO/system-edit
 Edit `$DEMO/system-edit/system.yaml` as the table says, then push it and start Cuttle again:
 
 ```sh manual
-cd $DEMO/system-edit && git commit -qam 'system.yaml: fit for the new release' && git push -q origin HEAD:main
+cd $DEMO/system-edit && git -c user.name=admin -c user.email=admin@localhost commit -qam 'system.yaml: fit for the new release' && git push -q origin HEAD:main
 ```
 
-This was tried without a git server. With one, a `main` that was changed by hand is treated as diverged.
+With a git server (`--remote`), that is not enough: Cuttle starts on the server's `main`, which still has the old
+`system.yaml`, and starts no units. Before starting Cuttle, push the same commit to the git server's `main` too, as
+somebody who may push there: `git push <git server url> HEAD:main`, from `$DEMO/system-edit`.
+
+If `main` is protected there, push the commit to another branch and merge it through a pull request, with a merge
+commit (not squashed or rebased). Then bring the merge back before starting Cuttle, from `$DEMO/system-edit`:
+`git pull -q --ff-only <git server url> main && git push -q origin HEAD:main`.
+
+The steps were run without a git server, and with a `file://` one: the plain push, and a merge commit made with
+`git merge` in place of a pull request.
 
 A change that would move the builder or rename its instance can't be approved: Cuttle can't do that yet. The card and
 the agent name a unit on another instance as not confirmed, never as applied. A program that waits for the state

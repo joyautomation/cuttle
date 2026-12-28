@@ -821,7 +821,7 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 		}
 		l := r.Latest()
 		if l == nil || len(l.Questions) == 0 {
-			return &store.WrongStateError{State: r.State, Why: "the latest round asked nothing"}
+			return &store.WrongStateError{State: r.Shown(), Why: "the latest round asked nothing"}
 		}
 		// A round kept by a Cuttle from before can ask the same words more
 		// than once, apart from space at the ends: each asking takes its own
@@ -891,7 +891,7 @@ func (s *Service) Comment(ctx context.Context, c api.Caller, id string, b api.Co
 		if r.RevertOf != "" {
 			// A revert runs no agent, so there is no one to comment to:
 			// reject it, or approve it.
-			return &store.WrongStateError{State: r.State, Why: "a revert takes no comments"}
+			return &store.WrongStateError{State: r.Shown(), Why: "a revert takes no comments"}
 		}
 		if err := ownerOnly(c, r, "comments on it", "comment on it"); err != nil {
 			return err
@@ -926,13 +926,13 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 				return api.Detail{}, err
 			}
 			if !plain {
-				return api.Detail{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
+				return api.Detail{}, &store.WrongStateError{State: r.Shown(), Why: notPlain(r)}
 			}
 			switch moved, looked := s.nautNow(ctx); {
 			case !looked:
-				return api.Detail{}, &store.WrongStateError{State: r.State, Why: whyNautUnseen}
+				return api.Detail{}, &store.WrongStateError{State: r.Shown(), Why: whyNautUnseen}
 			case moved:
-				return api.Detail{}, &store.WrongStateError{State: r.State, Why: whyNautMoved}
+				return api.Detail{}, &store.WrongStateError{State: r.Shown(), Why: whyNautMoved}
 			}
 		}
 	}
@@ -981,7 +981,7 @@ func (s *Service) keepsBuilder(id, commit string) error {
 		if gerr != nil {
 			return gerr
 		}
-		return &store.WrongStateError{State: r.State, Why: cantMove(err)}
+		return &store.WrongStateError{State: r.Shown(), Why: cantMove(err)}
 	}
 	return nil
 }

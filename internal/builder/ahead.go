@@ -40,7 +40,7 @@ func (s ApplySeen) of(x store.Request) error {
 	}
 	d := x.Decision
 	if d.Round != s.Round || d.Commit != s.Commit || d.Tree != s.Tree || !d.At.Equal(s.At) || troubleOf(x) != s.Why {
-		return &store.WrongStateError{State: x.State, Why: whyMoved}
+		return &store.WrongStateError{State: x.Shown(), Why: whyMoved}
 	}
 	return nil
 }
@@ -48,7 +48,7 @@ func (s ApplySeen) of(x store.Request) error {
 // waitsForPush refuses x unless it is an approved revert whose push isn't through and that
 // nobody sent onto the plant yet.
 func waitsForPush(x store.Request) error {
-	no := func(why string) error { return &store.WrongStateError{State: x.State, Why: why} }
+	no := func(why string) error { return &store.WrongStateError{State: x.Shown(), Why: why} }
 	d := x.Decision
 	switch {
 	case x.RevertOf == "":
@@ -102,21 +102,21 @@ func (b *Builder) mayGoNow(ctx context.Context, r store.Request) (g goes, err er
 		return goes{}, err
 	}
 	if why := inTheWay(all, r); why != "" {
-		return goes{}, &store.WrongStateError{State: r.State, Why: why}
+		return goes{}, &store.WrongStateError{State: r.Shown(), Why: why}
 	}
 	plain, err := b.plainUndo(ctx, r)
 	if err != nil {
 		return goes{}, err
 	}
 	if !plain {
-		return goes{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
+		return goes{}, &store.WrongStateError{State: r.Shown(), Why: notPlain(r)}
 	}
 	g, busy, err := b.goesAlong(ctx, r)
 	if err != nil {
 		return goes{}, err
 	}
 	if busy != "" {
-		return goes{}, &store.WrongStateError{State: r.State, Why: busy + " is merged and still on its way"}
+		return goes{}, &store.WrongStateError{State: r.Shown(), Why: busy + " is merged and still on its way"}
 	}
 	return g, nil
 }
@@ -166,7 +166,7 @@ func (b *Builder) ApplyNow(ctx context.Context, id, by string, seen ApplySeen) (
 		return store.Request{}, err
 	}
 	if !slices.Equal(g.along, seen.Along) || !slices.Equal(g.starts, seen.Starts) || !slices.Equal(g.named, seen.Named) {
-		return store.Request{}, &store.WrongStateError{State: r.State, Why: "what goes along isn't what the card showed"}
+		return store.Request{}, &store.WrongStateError{State: r.Shown(), Why: "what goes along isn't what the card showed"}
 	}
 	out, err := b.saveClick(r, by, seen, g)
 	if err != nil {
@@ -194,7 +194,7 @@ func (b *Builder) saveClick(r store.Request, by string, seen ApplySeen, g goes) 
 		return store.Request{}, err
 	}
 	if why := inTheWay(all, r); why != "" {
-		return store.Request{}, &store.WrongStateError{State: r.State, Why: why}
+		return store.Request{}, &store.WrongStateError{State: r.Shown(), Why: why}
 	}
 	return b.Store.UpdateApplyNow(r.ID, func(x *store.Request) error {
 		if err := seen.of(*x); err != nil {
@@ -202,7 +202,7 @@ func (b *Builder) saveClick(r store.Request, by string, seen ApplySeen, g goes) 
 		}
 		if x.State != r.State {
 			// What goes along was read before it was merged. Read again.
-			return &store.WrongStateError{State: x.State, Why: "it was merged just now"}
+			return &store.WrongStateError{State: x.Shown(), Why: "it was merged just now"}
 		}
 		d := *x.Decision
 		d.ApplyNow = &store.ApplyNow{By: by, At: b.now().UTC(), Why: seen.Why, Along: g.along}
@@ -460,7 +460,7 @@ func stillGoing(cur, was store.Request) error {
 		return err
 	}
 	if cur.GoesNow() != was.GoesNow() {
-		return &store.WrongStateError{State: cur.State, Why: "it goes onto the plant now"}
+		return &store.WrongStateError{State: cur.Shown(), Why: "it goes onto the plant now"}
 	}
 	return nil
 }
@@ -527,7 +527,7 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	now := b.now().UTC()
 	r, err = b.Store.UpdateApplyNow(r.ID, func(x *store.Request) error {
 		if x.State != store.Applying || !x.PlantNext() {
-			return &store.WrongStateError{State: x.State, Why: "it isn't on its way to the plant"}
+			return &store.WrongStateError{State: x.Shown(), Why: "it isn't on its way to the plant"}
 		}
 		d, a := *x.Decision, *x.Decision.ApplyNow
 		if a.AppliedAt == nil || x.PushOwed() {

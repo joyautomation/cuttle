@@ -52,6 +52,48 @@ func TestNothingIsAppliedUntilSystemYamlIsRead(t *testing.T) {
 			t.Errorf("%s: shown %s, %+v", which, r.Shown(), r.Apply)
 		}
 	}
+
+	// A system.yaml from before that this Cuttle refuses doesn't hold the change back, which
+	// may be what repairs it.
+	base, _ := svcSetup(t, editLift)
+	e := withOrderGate(base)
+	sys, id := liftElsewhere(t, "a"), ""
+	e.b.Instance = "a"
+	e.b.System = func(commit string) (*system.System, error) {
+		if r, err := e.st.Get(id); err == nil && r.Merge != "" && commit == r.Base {
+			return nil, system.Refused{Err: errors.New("system.yaml: roles: none")}
+		}
+		return sys, nil
+	}
+	id = e.inReview(lift("new"))
+	e.ok(e.approve(id))
+	e.one()
+	if r := e.want(id, store.Applied); r.Shown() != store.Unconfirmed {
+		t.Errorf("refused: shown %s, %+v", r.Shown(), r.Apply)
+	}
+}
+
+// A refusal of a second click names the state as the person was told it, never "applied"
+// for a unit that another instance runs.
+func TestARefusedSecondClickSaysTheShownState(t *testing.T) {
+	base, s := svcSetup(t, editLift)
+	e := withOrderGate(base)
+	sys := liftElsewhere(t, "a")
+	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
+	id := e.inReview(lift("new"))
+	e.ok(e.approve(id))
+	e.one()
+	e.want(id, store.Applied)
+	const said = "request is unconfirmed"
+	if err := e.approve(id); err == nil || !strings.Contains(err.Error(), said) {
+		t.Errorf("approve: %v", err)
+	}
+	if _, err := s.Revert(e.ctx, front, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Revert(e.ctx, front, id); err == nil || !strings.Contains(err.Error(), said) {
+		t.Errorf("revert: %v", err)
+	}
 }
 
 // What merges is looked at once more, override or not: a system.yaml that can't be read, or
