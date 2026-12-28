@@ -158,9 +158,10 @@ func (h *Host) findNetwork(ctx context.Context, r Reach) (*network, error) {
 
 // The account may ask names here, so its packets get as far as the firewall's rules for what comes in, which
 // it can't read. The first of them refuses this one address of the guest, in a way that nothing else does.
+// The address says which rules these are: every change of them in guest-setup takes another one.
 var (
 	names     = netip.MustParseAddrPort("127.0.0.53:53")
-	inputFrom = netip.MustParseAddr("127.0.0.2")
+	inputFrom = netip.MustParseAddr("127.0.0.3")
 )
 
 const errInput = syscall.ENOPROTOOPT
@@ -205,7 +206,7 @@ func (a attempt) judge(err error) error {
 	if a.from.IsValid() {
 		switch {
 		case err == nil:
-			return fmt.Errorf("the guest's firewall is off or has no rules for what comes in, so another computer can connect to programs here: %s", fix)
+			return fmt.Errorf("the guest's firewall is off, or its rules are an older script's, which let more in or out: %s", fix)
 		case errors.Is(err, errInput):
 			return nil
 		}

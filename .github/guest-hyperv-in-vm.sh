@@ -379,6 +379,8 @@ hv_order() {
   sudo nft list table inet cuttle_egress
 }
 
+# The rules as an older script left them, with the account's chain that began with connections.
+older_rules() { sed -e '/^  chain runner {$/a\    ct state established,related ct direction original accept' -e 's/ip saddr 127\.0\.0\.3 /ip saddr 127.0.0.2 /'; }
 # hv_flow: a program of the system asks a server by UDP and ends, as systemd-resolved does, and then one of the account's sends from
 # the same port to the same server. With the rule that the account's chain once began with, that arrives.
 hv_flow() {
@@ -396,18 +398,19 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("198.51.100.2", 53
 while True:
     d, a = s.recvfrom(100); print("got", d.decode()); s.sendto(b"yes", a)' >/tmp/flow.log 2>&1 &
   until_true 10 "the server" grep -q ready /tmp/flow.log
-  sudo sed '/^  chain runner {$/a\    ct state established,related ct direction original accept' $rules >/tmp/flow.nft
+  sudo cat $rules | older_rules >/tmp/flow.nft
   local state port=40000
-  for state in now older; do
+  for state in older now; do
     port=$((port + 1))
     if [ $state = now ]; then sudo nft -f $rules; else sudo nft -f /tmp/flow.nft; fi
     if [ $state = older ]; then ! sudo sh /etc/cuttle/egress-check.sh || die "the check takes the older rule"; fi
     sudo -u systemd-resolve python3 /tmp/flow.py $port "$state-system"
-    sudo -u cuttle python3 /tmp/flow.py $port "$state-account"
+    sudo -u cuttle python3 /tmp/flow.py $port "$state-account" | tee /tmp/flow.$state
   done
   sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   cat /tmp/flow.log
   for state in now-system older-system older-account; do grep -qx "got $state" /tmp/flow.log || die "the control: $state didn't arrive"; done
+  grep -qx "older-account answered: yes" /tmp/flow.older || die "the control: the account gets no answer"
   ! grep -x "got now-account" /tmp/flow.log || die "the account sends on the system's flow"
 }
 
@@ -419,7 +422,12 @@ hv_blocked() {
   families none
   step "an older script's rules, which have none for what comes in: the runner refuses"
   sudo nft 'flush chain inet cuttle_egress input; delete chain inet cuttle_egress input'
-  firewall noinput
+  firewall older
+  step "the rules of the script before this one: the same"
+  sudo cat $rules | older_rules >/tmp/older.nft
+  sudo nft -f /tmp/older.nft
+  sudo nft list chain inet cuttle_egress runner | grep -F "ct direction original accept" || die "it isn't the older one"
+  firewall older
   sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   firewall blocked
 }
@@ -449,6 +457,21 @@ hv_again() {
   [ "$pid" != 0 ] && [ "$(prop MainPID) $(manager)" = "$pid $m" ] || die "it was $pid under $m, and is $(prop MainPID) under $(manager)"
   [ "$(grep -c 'cuttle guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Cuttle's line"; }
   for f in /etc/cron.deny /etc/at.deny; do [ "$(grep -cx cuttle $f)" = 1 ] || { cat $f; die "$f"; }; done
+
+  step "Cuttle has another address: the script again, and the account reaches it there and no longer at the old one"
+  hv_peer
+  sudo ip netns exec peer timeout 300 python3 -m http.server --bind 198.51.100.2 8443 >/dev/null 2>&1 &
+  until_true 10 "the other Cuttle" sh -c '[ "$(sudo ip netns exec peer ss -Htln | grep -c ":8443 ")" = 1 ]'
+  [ "$(connects cuttle 198.51.100.2 8443) $(connects cuttle 10.0.2.2 8443)" = "113 yes" ] || die "the control"
+  sudo sh "$S" hyperv "$url" api-key 198.51.100.2 10.0.2.3 >/tmp/out || { cat /tmp/out; die "it failed"; }
+  [ "$(connects cuttle 198.51.100.2 8443) $(connects cuttle 10.0.2.2 8443)" = "yes 113" ] || die "the account's way to Cuttle"
+  firewall blocked # names and Anthropic too, and Cuttle by its name
+  sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it failed"; }
+  [ "$(connects cuttle 198.51.100.2 8443) $(connects cuttle 10.0.2.2 8443)" = "113 yes" ] || die "the account's way back"
+  firewall blocked
+  sudo cmp $rules /root/good.nft
+  sudo ip link del ci0; sudo ip netns del peer
+  [ "$(prop MainPID)" = "$pid" ] || die "the runner was ended"
 
   step "settings that sshd doesn't take: the script says so, and what keeps the account out stays"
   echo "Nonsense yes" | sudo tee /etc/ssh/sshd_config.d/99-ci.conf >/dev/null

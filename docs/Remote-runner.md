@@ -260,7 +260,7 @@ none: the runner refuses it with `--guest`, and warns without. Beside [the check
   first take and then every 10 minutes, with connects to itself, to ports 22, 135 and 445 of the Windows host, and to each `--egress-probe ADDRESS:PORT` that you give.
   At the first take Cuttle and `api.anthropic.com` must answer too, or the runner exits with code 5 and its unit starts it again.
   Later it only logs when one of them stops answering or an address outside the guest has no route, and when that is over;
-- that firewall also has the rules for what comes in, which the runner tries with the others. A guest of an older script has none: run the new one there.
+- that firewall also has the rules for what comes in, which the runner tries with the others. It refuses a guest with the rules of an older script: run the new one there.
 
 `cuttle guest-setup` prints the script that makes such a machine ready, from the inside. In a fresh Ubuntu Server 24.04, as its one login:
 

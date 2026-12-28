@@ -444,9 +444,9 @@ table inet cuttle_egress {
   }
   chain input {
     type filter hook input priority filter; policy drop;
-    # The runner sees this rule and no other. So whoever changes this chain later must change this rule too, and what the
-    # runner looks for, or it takes the rules of an older guest for the new ones.
-    ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
+    # The runner sees this rule and no other. So whoever changes these rules later, in any chain, must take another address
+    # here and in the runner, or it takes the rules of an older guest for the new ones. 127.0.0.2 was the one before.
+    ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
     iifname "lo" accept
     ct state established,related accept
     ip saddr $host tcp dport 22 accept
@@ -465,7 +465,7 @@ for c in output runner input; do
   case $c in
   output) first='meta skuid [0-9]+ jump runner' ;;
   runner) first='ip daddr 127\.0\.0\.53 udp dport 53 accept' hook= ;;
-  input) first='ip saddr 127\.0\.0\.2 ip daddr 127\.0\.0\.53 tcp dport 53 reject with icmp (type )?prot-unreachable' last=drop ;;
+  input) first='ip saddr 127\.0\.0\.3 ip daddr 127\.0\.0\.53 tcp dport 53 reject with icmp (type )?prot-unreachable' last=drop ;;
   esac
   all=$(/usr/sbin/nft list chain inet cuttle_egress $c)
   [ -z "$hook" ] || printf '%s\n' "$all" | grep -qE "^[[:space:]]*$hook\$" || { echo "chain $c is not where the kernel asks it"; exit 1; }

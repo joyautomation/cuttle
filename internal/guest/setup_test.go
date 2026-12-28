@@ -87,7 +87,7 @@ func TestFamiliesFromTheSetup(t *testing.T) {
 //	old       the last rule only knows numbers from 1000: TCP is refused, and SMC gets out
 //	last      only the last rule is so: SMC gets out, and the account may not answer it
 //	blocked   the rules are loaded, and the kernel can't load SMC
-//	noinput   the same with an older script's rules, which have none for what comes in
+//	older     the same with an older script's rules
 func TestFirewallFromTheSetup(t *testing.T) {
 	state, cuttle := os.Getenv("CUTTLE_TEST_FIREWALL"), os.Getenv("CUTTLE_TEST_CUTTLE")
 	if state == "" {
@@ -111,7 +111,7 @@ func TestFirewallFromTheSetup(t *testing.T) {
 		ok = refused(tcp) && smc == nil
 	case "last":
 		ok = refused(tcp) && errors.Is(smc, os.ErrDeadlineExceeded)
-	case "blocked", "noinput":
+	case "blocked", "older":
 		ok = refused(tcp) && errors.Is(smc, errNoFamily)
 	default:
 		t.Fatalf("no such state: %q", state)
@@ -124,7 +124,7 @@ func TestFirewallFromTheSetup(t *testing.T) {
 	err = g.checkEgress(t.Context())
 	t.Logf("the runner's check: %v", err)
 	if hole := map[string]string{"off": "can reach this guest itself (", "old": "can reach this guest itself, by SMC (",
-		"last": "to this guest itself, by SMC (", "noinput": "has no rules for what comes in, so another computer can connect to programs here: run `cuttle guest-setup`'s script again"}[state]; hole != "" {
+		"last": "to this guest itself, by SMC (", "older": "its rules are an older script's, which let more in or out: run `cuttle guest-setup`'s script again"}[state]; hole != "" {
 		if err == nil || !strings.Contains(err.Error(), hole) {
 			t.Errorf("%s: the runner's check says: %v", state, err)
 		}
