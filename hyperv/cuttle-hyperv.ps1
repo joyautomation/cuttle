@@ -77,6 +77,7 @@ $SettingsVersion = 2 # another one when they change: this script then refuses th
 $LockFile = Join-Path $Root 'lock'
 $LockSeconds = 300 # the longest that anything here waits for another run of this script
 $OurFiles = 'cuttle.vhdx', 'seed.vhdx', 'key', 'key.pub', 'known_hosts', 'known_hosts.old', 'known_hosts.try', 'known_hosts.try.old', 'out.txt', 'err.txt'
+$SshFiles = 'out.txt', 'err.txt' # what a command in the machine says
 $OpenSsh = Join-Path ([Environment]::SystemDirectory) 'OpenSSH'
 $HyperVFiles = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\Windows\Hyper-V'
 
@@ -291,7 +292,8 @@ function Assert-Folders([bool]$both) {
     if ($faults) { Stop-Here "Somebody else than an administrator may have changed Cuttle's folder: $($faults -join '; '). Nothing in it is used." }
 }
 
-# Set-PrivateFile PATH TEXT: in one step, so that whoever reads it meanwhile finds a whole one, the old or the new.
+# Set-PrivateFile PATH TEXT: another file takes its place, so a run that is cut off never leaves a half one there. The tests
+# see only the end of it, and would pass without that: keep it. Windows doesn't promise that it is one step for a reader.
 function Set-PrivateFile([string]$path, [string]$text) {
     New-PrivateFile "$path.new"
     [IO.File]::WriteAllText("$path.new", $text, [Text.Encoding]::ASCII)
@@ -300,9 +302,13 @@ function Set-PrivateFile([string]$path, [string]$text) {
     if ($faults) { Stop-Here "$($faults -join '; '). It isn't used." }
 }
 
+function Remove-EmptyFolder([string]$path) {
+    if ((Test-Path -LiteralPath $path) -and -not @(Get-ChildItem -LiteralPath $path -Force)) { Remove-Item -LiteralPath $path -Force }
+}
+
 function Test-Installed { return (Test-Path -LiteralPath $SettingsFile) -or (Test-Path -LiteralPath $Dir) }
 
-$OtherVersion = "Cuttle's machine on this PC was made by another version of this script, which keeps its settings in another way. Take it away with the script that made it (-Remove), then install it anew with this one."
+$OtherVersion = "Cuttle's machine on this PC was made by another version of this script, which keeps its settings in another way. Take it away with the script that made it (-Remove), then install it anew with this one. That script is $Copy or, from the first version, $(Join-Path $Dir 'cuttle-hyperv.ps1')."
 
 function Read-Settings {
     Assert-Folders (Test-Path -LiteralPath $Dir)
@@ -345,7 +351,8 @@ function Get-SettingsFaults([hashtable]$has) {
         if ("$($has['GuestAddress'])" -cne $at.Guest) { 'GuestAddress' }
     }
     $closed = @($has['Denied'])
-    if (@($AlwaysDenied | Where-Object { $_ -notin $closed }) -or @($closed | Where-Object { $_ -isnot [string] -or -not (Test-Prefix $_) })) { 'Denied' }
+    # Counted: a list of one empty text is no fault to Windows PowerShell.
+    if (@($AlwaysDenied | Where-Object { $_ -notin $closed }).Count -gt 0 -or @($closed | Where-Object { $_ -isnot [string] -or -not (Test-Prefix $_) }).Count -gt 0) { 'Denied' }
 }
 
 function Save-Settings($s) { Set-PrivateFile $SettingsFile (ConvertTo-Json $s) }
@@ -497,6 +504,10 @@ function Get-OtherFirewalls {
     Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct | Where-Object { $_.productState -band 0x1000 } | ForEach-Object { $_.displayName }
 }
 
+# These two are right only when -Install has done all of its work on this PC. Until then its own looks leave them out, and -Watch does.
+$WholeInstall = 'the installation'
+$NotYet = $TaskStart, $WholeInstall
+
 # Every setting, one line each: its name, what it must be, and how it is read. An empty Want: nothing may be found.
 function Get-Checks($s) {
     $alias = "vEthernet ($NetName)"
@@ -545,6 +556,7 @@ function Get-Checks($s) {
         Get-VMGpuPartitionAdapter -VMName $VmName | ForEach-Object { 'a part of the graphics card' }
         Get-VMAssignableDevice -VMName $VmName | ForEach-Object { $_.LocationPath }
     }
+    Check $WholeInstall 'finished' { if ($s.Ready) { 'finished' } else { 'was not finished: -Remove, then -Install' } }
     Check $TaskStart (Format-Task $TaskStart) { Read-Task $TaskStart }
     Check $TaskWatch (Format-Task $TaskWatch) { Read-Task $TaskWatch }
     Check "the event log of the source $EventSource" 'Application' { Get-SourceLog }
@@ -555,7 +567,8 @@ function Get-Checks($s) {
         Get-FileFaults $Dir 'folder' ''
         foreach ($f in Get-ChildItem -LiteralPath $Dir -Force) {
             $what = switch ($f.Name) { 'cuttle.vhdx' { 'disk' } 'seed.vhdx' { 'disk' } default { 'file' } }
-            Get-FileFaults $f.FullName $what $s.VmId
+            # -Install and -Update delete those of ssh after each command, so one can be gone since the list was made.
+            try { Get-FileFaults $f.FullName $what $s.VmId } catch { if ($f.Name -notin $SshFiles -or (Test-Path -LiteralPath $f.FullName)) { throw } }
         }
     }
 }
@@ -977,8 +990,13 @@ function Invoke-Install {
         if ($s.MadeRoot) { New-PrivateFolder $Root }
         # The check of the image took minutes, in which any account could make that folder.
         Assert-Folders $false
-        Enter-Lock 0
-        Assert-Fresh
+        try { Enter-Lock 0; Assert-Fresh }
+        catch {
+            # So far there is only that folder, with the lock in it.
+            Exit-Lock
+            if ($s.MadeRoot) { try { Remove-EmptyFolder $Root } catch { Say "the empty folder $Root is left" } }
+            throw
+        }
         # From here on -Remove has something to take away.
         $script:Changed = $true
         Save-Settings $s
@@ -992,7 +1010,7 @@ function Invoke-Install {
         Say 'making the virtual machine'
         New-Machine $s $isoPath
         Say 'its settings, read back:'
-        if ((Invoke-Fresh "exit (Test-All (Read-Settings) 'its disks', 'its DVD drives', '$TaskStart', '$TaskWatch')") -ne 0) { Stop-Here 'So the machine was not started.' }
+        if ((Invoke-Fresh "exit (Test-All (Read-Settings) 'its disks', 'its DVD drives', '$($NotYet -join "', '")', '$TaskWatch')") -ne 0) { Stop-Here 'So the machine was not started.' }
         Start-VM -Name $VmName
         Write-Host @"
 
@@ -1016,11 +1034,11 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
     # From here on the machine is as it stays. The task that starts it comes only when its inside is set up.
     New-Task $TaskWatch
     Say 'the settings, read back without the installer:'
-    if ((Invoke-Fresh "exit (Test-All (Read-Settings) '$TaskStart')") -ne 0) { Stop-Here 'So the machine was not started again.' }
+    if ((Invoke-Fresh "exit (Test-All (Read-Settings) '$($NotYet -join "', '")')") -ne 0) { Stop-Here 'So the machine was not started again.' }
     Start-VM -Name $VmName
     Wait-SignIn
     try { Test-FromInside } catch { Stop-Machine; throw }
-    Install-Cuttle $s $archivePath $sum @($TaskStart)
+    Install-Cuttle $s $archivePath $sum $NotYet
     New-Task $TaskStart
     if ((Read-Task $TaskStart) -ne (Format-Task $TaskStart)) { Stop-Here "Windows has the task $TaskStart in another way than it was made: $(Read-Task $TaskStart)" }
     $s.Ready = $true; Save-Settings $s
@@ -1176,8 +1194,8 @@ function Watch-Machine {
     catch { Stop-Here "It can't be told whether the virtual machine $VmName is on, so it can't be stopped: $($_.Exception.Message). $($why -join '; ')" }
     if (-not $on) { return }
     if (-not $why) {
-        # -Install makes that task last, when the machine has been on for a while.
-        $except = @(if (-not $s.Ready) { $TaskStart })
+        # -Install makes that task last, and then its mark, when the machine has been on for a while.
+        $except = @(if (-not $s.Ready) { $NotYet })
         if ((Test-All $s $except) -eq 0) { return }
         # Once more: a question that Windows didn't answer this time shouldn't end the work of hours.
         Start-Sleep -Seconds 10
@@ -1298,7 +1316,7 @@ function Remove-One($item, $s) {
             Exit-Lock # its file is in the folder that goes now
             foreach ($d in $Dir, $Root) {
                 if ($d -eq $Root -and -not $s.MadeRoot) { continue }
-                if ((Test-Path -LiteralPath $d) -and -not @(Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force }
+                Remove-EmptyFolder $d
             }
         }
     }
