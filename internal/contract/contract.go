@@ -188,6 +188,19 @@ type ApplyResult struct {
 	// AtStart: Cuttle ended in the middle of the apply, and this is what its next start did
 	// with the same commit. Nothing was tried after that.
 	AtStart bool `json:"at_start,omitempty"`
+	// Elsewhere are the units that the change reaches and another instance runs. Nothing
+	// here says what they run, so OK is of this instance's units only.
+	Elsewhere []Elsewhere `json:"elsewhere,omitempty"`
+	// NoneHere: with Elsewhere, the change reaches no unit of this instance.
+	NoneHere bool `json:"none_here,omitempty"`
+}
+
+// Elsewhere is a unit that another instance runs.
+type Elsewhere struct {
+	Unit string `json:"unit"`
+	On   string `json:"on"`
+	// Removed: the change takes the unit off that instance.
+	Removed bool `json:"removed,omitempty"`
 }
 
 // ErrCutOff is what an Applier returns when Cuttle ended before the apply was through. What the

@@ -17,6 +17,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/unitread"
 )
@@ -148,7 +149,7 @@ func hostile(v reflect.Value, field string) {
 
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
-	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "page", "picked_by", "waiting", "path", "paths", "file"}
+	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file"}
 
 // checkWords walks an answer: others' words only where they may be, and no
 // key, hidden character or name as a JSON key anywhere.
@@ -849,5 +850,19 @@ func TestAnAgentIsNotToldTheServersCommits(t *testing.T) {
 	v, err := json.Marshal(viewRequest(d))
 	if err != nil || strings.Contains(string(v), theirs) || strings.Contains(string(v), at) {
 		t.Errorf("%v %s", err, v)
+	}
+}
+
+// An agent is never told that a change to a unit on another instance was applied.
+func TestViewOfAUnitOnAnotherInstance(t *testing.T) {
+	d := hostileDetail()
+	away := []contract.Elsewhere{{Unit: "pump", On: "plc-2"}}
+	d.State, d.Apply = store.Unconfirmed, &contract.ApplyResult{OK: true, Elsewhere: away, NoneHere: true}
+	if v := viewRequest(d); v.Applied != nil || len(v.NotConfirmed) != 1 {
+		t.Errorf("none here: applied %v, not confirmed %v", v.Applied, v.NotConfirmed)
+	}
+	d.State, d.Apply = store.AppliedHere, &contract.ApplyResult{OK: true, Elsewhere: away}
+	if v := viewRequest(d); v.Applied == nil || *v.Applied || len(v.NotConfirmed) != 1 {
+		t.Errorf("some here: applied %v, not confirmed %v", v.Applied, v.NotConfirmed)
 	}
 }

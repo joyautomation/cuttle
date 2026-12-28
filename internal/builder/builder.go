@@ -18,6 +18,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -43,6 +44,10 @@ type Builder struct {
 	Gate    Gate
 	Twins   contract.Twins
 	Applier contract.Applier
+	// Instance is this instance's name, and System is system.yaml at a commit: an apply's
+	// result names the units that run elsewhere. Nil System: none is named.
+	Instance string
+	System   func(commit string) (*system.System, error)
 	// Runs is what each unit runs, of those that commit wants or that run now: its commit,
 	// or "" (reconcile.Reconciler.Runs). Nil: nobody knows.
 	Runs func(commit string) (map[string]string, error)
@@ -1701,8 +1706,43 @@ func (b *Builder) converge(ctx context.Context, r store.Request) (contract.Apply
 	if err == nil {
 		b.nameLast(&res, r.Apply)
 		b.tellPutBack(r, &res)
+		b.nameElsewhere(ctx, r, &res)
 	}
 	return res, err
+}
+
+// nameElsewhere notes in res the units of r's change that another instance runs, from
+// system.yaml as it was when r was merged.
+func (b *Builder) nameElsewhere(ctx context.Context, r store.Request, res *contract.ApplyResult) {
+	if b.System == nil {
+		return
+	}
+	res.Elsewhere, res.NoneHere = nil, false
+	next, err := b.System(r.Merge)
+	if err != nil {
+		// The apply read it too, and says so in its result.
+		b.Logf("builder: %s: reading system.yaml of the change: %v", r.ID, err)
+		return
+	}
+	prev, err := b.System(r.Base)
+	if err != nil {
+		prev = nil // one that this Cuttle refuses: the change may be what repairs it
+	}
+	all := map[string][]string{}
+	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
+	if err != nil {
+		b.Logf("builder: %s: comparing the change: %v", r.ID, err)
+	} else {
+		paths := make([]string, len(d))
+		for i, f := range d {
+			paths[i] = f.Path
+		}
+		all = ChangedByUnit(paths)
+	}
+	res.Elsewhere, res.NoneHere = system.Elsewhere(prev, next, b.Instance, func(unit string) bool {
+		own, root := reconcile.Touches(all, unit)
+		return own || root || err != nil // not known: it isn't left out
+	})
 }
 
 // nameLast has the line of a unit that is down and that this apply didn't bring up name the version

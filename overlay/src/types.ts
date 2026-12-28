@@ -3,7 +3,7 @@
 
 export type State =
 	| 'queued' | 'working' | 'questions' | 'gating' | 'review' | 'approved'
-	| 'applying' | 'applied' | 'rejected' | 'apply-failed' | 'failed';
+	| 'applying' | 'applied' | 'applied-here' | 'unconfirmed' | 'rejected' | 'apply-failed' | 'failed';
 
 export interface Where {
 	instance?: string; unit?: string; page: string; element?: string; file?: string;
@@ -114,7 +114,11 @@ export interface RevertedUnit { at?: string; values: { kind: string; what: strin
  * only. back: the unit runs on the copy again; else nothing was put back. */
 export interface Undone { back: boolean; at: string; lines: UndoneLine[] }
 export interface UndoneLine { kind: string; names?: string[]; more?: number }
+/** A unit of a change that another instance runs. removed: the change takes it off that one. */
+export interface Elsewhere { unit: string; on: string; removed?: boolean }
 export interface Apply { commit: string; ok: boolean; units: UnitApply[];
+	/** not confirmed here, so ok is of this instance's units only; none_here: the change reaches none of them */
+	elsewhere?: Elsewhere[]; none_here?: boolean;
 	/** why no unit was tried at all; units is then what an earlier result said */
 	error?: string;
 	/** Cuttle ended in the middle of the apply, and this is what its next start did */
@@ -197,7 +201,7 @@ export interface Waiting {
 	needs?: string[]; missing?: string[]; owner?: string;
 }
 export interface Summary {
-	id: string; title: string; state: State; round: number; cost_usd: number; by: string;
+	id: string; title: string; state: State; round: number; cost_usd: number; by: string; elsewhere?: Elsewhere[];
 	created_at: string; updated_at: string; unit: string; flags_count: number;
 	/** the personal access token whose agent filed it for by */
 	via?: string;
@@ -253,7 +257,7 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	ahead?: AheadRevert[];
 }
 /** applied_at and ok: absent until the units had their result */
-export interface AheadRevert { request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }
+export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }
 /** Who has a revert put on the plant once more; there until the new result is. */
 export interface Again { by: string; at: string }
 /** along: the other requests the next push takes along. went_back: those after it that ended on the plant, and that it doesn't run since a start. */

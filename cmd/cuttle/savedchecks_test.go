@@ -28,7 +28,7 @@ func TestSavedChecksSaysWhatItIsAbout(t *testing.T) {
 	change := t.TempDir()
 	os.MkdirAll(filepath.Join(change, "units", "lift"), 0o755)
 	os.WriteFile(filepath.Join(change, "units", "lift", "nautilus.yaml"), []byte("name: lift\nretain: { file: other.json }\n"), 0o644)
-	os.WriteFile(filepath.Join(change, "system.yaml"), []byte("version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}, {unit: tank, on: b}]\n"), 0o644)
+	os.WriteFile(filepath.Join(change, "system.yaml"), []byte("version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}, {unit: tank, on: b}]\nroles: [{role: builder, on: a}]\n"), 0o644)
 	h := &serve.NautHost{Naut: naut, StateDir: t.TempDir(), Sup: sup, Ctx: ctx,
 		Export: func(_ context.Context, _, dir string) error { return os.CopyFS(dir, os.DirFS(change)) }}
 	t.Cleanup(func() { h.StopAll(); sup.StopAll(); cancel() })

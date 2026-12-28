@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -70,8 +72,9 @@ func Load(path string) (*System, error) {
 }
 
 // Validate checks the schema: version 1, unique instance names, assignments
-// and roles that name declared instances, each unit assigned at most once
-// per instance, and unit names that are safe path components.
+// and roles that name declared instances, each unit assigned to at most one
+// instance, and unit names that are safe path components. At most one
+// instance is the builder, and a system of several instances names it.
 func (s *System) Validate() error {
 	if s.Version != 1 {
 		return fmt.Errorf("system.yaml: version must be 1, got %d", s.Version)
@@ -89,7 +92,7 @@ func (s *System) Validate() error {
 		}
 		inst[i.Name] = true
 	}
-	seen := map[[2]string]bool{}
+	seen := map[string]string{} // unit -> instance
 	for _, a := range s.Assign {
 		if !nameRe.MatchString(a.Unit) {
 			return fmt.Errorf("system.yaml: assign: unit name %q is not valid", a.Unit)
@@ -97,11 +100,13 @@ func (s *System) Validate() error {
 		if !inst[a.On] {
 			return fmt.Errorf("system.yaml: assign: unit %q is on unknown instance %q", a.Unit, a.On)
 		}
-		k := [2]string{a.Unit, a.On}
-		if seen[k] {
-			return fmt.Errorf("system.yaml: assign: unit %q is assigned to %q twice", a.Unit, a.On)
+		if on, ok := seen[a.Unit]; ok {
+			if on == a.On {
+				return fmt.Errorf("system.yaml: assign: unit %q is assigned to %q twice", a.Unit, a.On)
+			}
+			return fmt.Errorf("system.yaml: assign: unit %q is assigned to %q and to %q: a unit runs on one instance", a.Unit, on, a.On)
 		}
-		seen[k] = true
+		seen[a.Unit] = a.On
 	}
 	for _, r := range s.Roles {
 		if !knownRoles[r.Role] {
@@ -110,6 +115,50 @@ func (s *System) Validate() error {
 		if !inst[r.On] {
 			return fmt.Errorf("system.yaml: roles: %q is on unknown instance %q", r.Role, r.On)
 		}
+	}
+	switch on := s.builders(); {
+	case len(on) > 1:
+		return fmt.Errorf("system.yaml: roles: the builder is on %s: only one instance can be the builder", strings.Join(on, " and "))
+	case len(on) == 0 && len(s.Instances) > 1:
+		return fmt.Errorf("system.yaml: roles: there are %d instances and none is the builder: add { role: builder, on: <name> }", len(s.Instances))
+	}
+	return nil
+}
+
+// builders are the instances that have the builder role.
+func (s *System) builders() []string {
+	var out []string
+	for _, r := range s.Roles {
+		if r.Role == "builder" && !slices.Contains(out, r.On) {
+			out = append(out, r.On)
+		}
+	}
+	return out
+}
+
+// Builder is the instance that builds: the one with the role, or the only one.
+func (s *System) Builder() string {
+	if on := s.builders(); len(on) > 0 {
+		return on[0]
+	}
+	if len(s.Instances) == 1 {
+		return s.Instances[0].Name
+	}
+	return ""
+}
+
+// CanServe says why cuttle serve can't run as the instance name, nil if it can.
+func (s *System) CanServe(name string) error {
+	names := make([]string, len(s.Instances))
+	for i, x := range s.Instances {
+		names[i] = x.Name
+	}
+	all := strings.Join(names, ", ")
+	if !slices.Contains(names, name) {
+		return fmt.Errorf("system.yaml: no instance is named %q (CUTTLE_INSTANCE). It names: %s", name, all)
+	}
+	if b := s.Builder(); name != b {
+		return fmt.Errorf("system.yaml: instance %q (CUTTLE_INSTANCE) is not the builder, %q is, and cuttle serve runs only as the builder. It names: %s", name, b, all)
 	}
 	return nil
 }

@@ -28,7 +28,7 @@
 	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
-	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'apply-failed'];
+	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'apply-failed'];
 	let asks = 0;
 	let instStale = false; // not read since the page was shown again
 	let instRetry: ReturnType<typeof setTimeout> | undefined;

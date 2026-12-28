@@ -115,6 +115,8 @@ type Summary struct {
 	// RemoteWait is the wait on the remote that holds main: StopCI or
 	// StopPush; "" for none.
 	RemoteWait string `json:"remote_wait,omitempty"`
+	// Elsewhere are the units of the change that another instance runs.
+	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 }
 
 // ListResponse is GET /requests. NextCursor is empty on the last page.
@@ -511,6 +513,8 @@ type AheadRevert struct {
 	OK        bool       `json:"ok,omitempty"`
 	// Again is there while a person has it put on the plant once more.
 	Again *store.Again `json:"again,omitempty"`
+	// Elsewhere are units of the revert that another instance runs.
+	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 }
 
 // Why the remote isn't known to have a revert that the plant runs.
@@ -607,6 +611,9 @@ type ApplyView struct {
 	Commit string          `json:"commit"`
 	OK     bool            `json:"ok"`
 	Units  []UnitApplyView `json:"units"`
+	// Elsewhere are units of the change that another instance runs: not confirmed, so OK
+	// is false.
+	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 }
 
 // UnitApplyView is one unit of ApplyView.
@@ -628,7 +635,10 @@ const (
 	LifeApproved = "approved" // at, round, by: the approver
 	LifeRejected = "rejected" // at, round (the reason is a person's text: left out)
 	LifeMerged   = "merged"   // commit: main's commit that holds the change
-	LifeApplied  = "applied"  // commit, ok
+	LifeApplied  = "applied"  // commit, ok, elsewhere
+	// LifeUnconfirmed stands for LifeApplied where the change reaches only units that
+	// another instance runs: commit, elsewhere.
+	LifeUnconfirmed = "unconfirmed"
 )
 
 // LifecycleEvent is one step of a request's life, as a service sees it:
@@ -644,6 +654,8 @@ type LifecycleEvent struct {
 	OK        *bool              `json:"ok,omitempty"`
 	By        string             `json:"by,omitempty"`
 	Commit    string             `json:"commit,omitempty"`
+	// Elsewhere: of LifeApplied and LifeUnconfirmed, the units that another instance runs.
+	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 }
 
 // LifecycleResponse is a service's GET /requests/{id}/events.

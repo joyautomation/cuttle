@@ -122,7 +122,7 @@ func (s *Service) twinChanged(id string) {
 		return
 	}
 	s.hub.publish(api.StreamEvent{Name: api.EventState, Unit: r.Where.Unit,
-		State: &api.StateEvent{ID: id, State: r.State, Round: latestN(r)}})
+		State: &api.StateEvent{ID: id, State: r.Shown(), Round: latestN(r)}})
 }
 
 // costText shows a cost event's micro-dollars as dollars: "14000" is
@@ -560,7 +560,11 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 }
 
 func summary(r store.Request) api.Summary {
-	return api.Summary{ID: r.ID, Title: r.Title, State: r.State, Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
+	var away []contract.Elsewhere
+	if r.Apply != nil {
+		away = r.Apply.Elsewhere
+	}
+	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: len(r.Flags), PickedBy: r.PickedBy}
 }
 
@@ -721,7 +725,9 @@ func (s *Service) bare(r store.Request) api.Detail {
 	for i := range r.Rounds {
 		r.Rounds[i].Lease, r.Rounds[i].UploadToken = "", ""
 	}
-	d := api.Detail{Request: r, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
+	shown := r
+	shown.State = r.Shown()
+	d := api.Detail{Request: shown, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
 	if l := r.Latest(); l != nil {
 		d.Round, d.Commit, d.Tree, d.TimedOut = l.N, l.Commit, l.Tree, l.TimedOut
 	}
@@ -930,6 +936,9 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			}
 		}
 	}
+	if err := s.keepsBuilder(id, b.Commit); err != nil {
+		return api.Detail{}, err
+	}
 	at := s.Now().UTC()
 	settle, err := s.Builder.choosePutBack(ctx, id, at, b)
 	if err != nil {
@@ -954,6 +963,27 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
 	}
 	return d, err
+}
+
+// keepsBuilder refuses a commit whose system.yaml this Cuttle could not start on again: one
+// that takes its instance out, or gives the builder role to another. A file that can't be
+// read is the checks' to say.
+func (s *Service) keepsBuilder(id, commit string) error {
+	if s.Builder.System == nil || commit == "" {
+		return nil
+	}
+	sys, err := s.Builder.System(commit)
+	if err != nil {
+		return nil
+	}
+	if err := sys.CanServe(s.Builder.Instance); err != nil {
+		r, gerr := s.get(id)
+		if gerr != nil {
+			return gerr
+		}
+		return &store.WrongStateError{State: r.State, Why: "Cuttle could not start again after it: " + err.Error()}
+	}
+	return nil
 }
 
 // ApplyNow implements api.Service: a person puts an approved revert on the plant before the

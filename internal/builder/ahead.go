@@ -563,6 +563,9 @@ func (b *Builder) neverPushed(r store.Request) error {
 	_, err := b.Store.Transition(r.ID, endState(r.Apply), store.From(store.Applying, func(x *store.Request) error {
 		noTrouble(x)
 		x.Remote.Detail = "applied here, never pushed: Cuttle runs without a git server"
+		if x.Apply != nil && len(x.Apply.Elsewhere) > 0 {
+			x.Remote.Detail = "never pushed: Cuttle runs without a git server"
+		}
 		if !allRunIt(x.Apply) {
 			x.Remote.Detail = "not on every unit, and never pushed: Cuttle runs without a git server"
 		}
@@ -713,6 +716,9 @@ func (b *Builder) aheadNews(st *api.InstanceStatus) {
 		a := r.Decision.ApplyNow
 		x := api.AheadRevert{Request: r.ID, By: a.By, At: a.At, AppliedAt: a.AppliedAt, Again: r.AgainBy(),
 			OK: a.AppliedAt != nil && allRunIt(r.Apply)}
+		if r.Apply != nil {
+			x.Elsewhere = r.Apply.Elsewhere
+		}
 		st.Ahead = append(st.Ahead, x)
 		if st.UnpushedRevert != nil && st.UnpushedRevert.Request == r.ID {
 			st.UnpushedRevert = nil // the same news twice

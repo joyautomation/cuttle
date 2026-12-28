@@ -42,7 +42,7 @@ func (s *Service) Request(ctx context.Context, c api.Caller, id string) (api.Req
 		return api.RequestStatus{}, err
 	}
 	r.Normalize()
-	return api.RequestStatus{ID: r.ID, State: r.State, Refs: r.Refs, MergeCommit: r.Merge, Apply: applyView(r.Apply)}, nil
+	return api.RequestStatus{ID: r.ID, State: r.Shown(), Refs: r.Refs, MergeCommit: r.Merge, Apply: applyView(r.Apply)}, nil
 }
 
 // applyView drops the apply's error text: it may quote a unit's files.
@@ -50,7 +50,8 @@ func applyView(a *contract.ApplyResult) *api.ApplyView {
 	if a == nil {
 		return nil
 	}
-	v := &api.ApplyView{Commit: a.Commit, OK: a.OK, Units: []api.UnitApplyView{}}
+	// ok says that every unit is well on the commit, which nobody here knows of one elsewhere.
+	v := &api.ApplyView{Commit: a.Commit, OK: a.OK && len(a.Elsewhere) == 0, Units: []api.UnitApplyView{}, Elsewhere: a.Elsewhere}
 	for _, u := range a.Units {
 		v.Units = append(v.Units, api.UnitApplyView{Unit: u.Unit, Action: u.Action, OK: u.OK, Commit: u.Commit, RolledBack: u.RolledBack, Untouched: u.Untouched})
 	}
@@ -94,10 +95,14 @@ func (s *Service) Lifecycle(ctx context.Context, c api.Caller, id string) (api.L
 		ev = append(ev, api.LifecycleEvent{Kind: api.LifeMerged, Commit: r.Merge})
 	}
 	if r.Apply != nil {
-		ok := r.Apply.OK
-		ev = append(ev, api.LifecycleEvent{Kind: api.LifeApplied, Commit: r.Apply.Commit, OK: &ok})
+		ok := r.Apply.OK && len(r.Apply.Elsewhere) == 0 // as in applyView
+		e := api.LifecycleEvent{Kind: api.LifeApplied, Commit: r.Apply.Commit, OK: &ok, Elsewhere: r.Apply.Elsewhere}
+		if r.Apply.NoneHere {
+			e.Kind, e.OK = api.LifeUnconfirmed, nil
+		}
+		ev = append(ev, e)
 	}
-	return api.LifecycleResponse{ID: r.ID, State: r.State, Events: ev}, nil
+	return api.LifecycleResponse{ID: r.ID, State: r.Shown(), Events: ev}, nil
 }
 
 // InstanceV1 implements api.Intake: cuttle.instance/v1 with the caller's
@@ -126,7 +131,7 @@ func (s *Service) InstanceV1(ctx context.Context, c api.Caller) (api.InstanceV1,
 			continue
 		}
 		r.Normalize()
-		out.Requests = append(out.Requests, api.RequestV1{ID: r.ID, State: r.State, Refs: r.Refs, MergeCommit: r.Merge})
+		out.Requests = append(out.Requests, api.RequestV1{ID: r.ID, State: r.Shown(), Refs: r.Refs, MergeCommit: r.Merge})
 	}
 	return out, nil
 }

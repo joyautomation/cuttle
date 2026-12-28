@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { alsoText, atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply } from './types';
 
@@ -777,5 +777,29 @@ describe('runsNow', () => {
 		const told = { instance: 'a', runners: [], units: [], start_failed: [{ unit: 'tank', commit: 'c', request: 'r-4' }] };
 		expect(runsNow(d(), 'tank', told)).toBeUndefined();
 		expect(runsNow(d(), 'pump', told)).toBe('pump is down now.');
+	});
+});
+
+describe('units that another instance runs', () => {
+	const away = [{ unit: 'pump', on: 'plc-2' }];
+	const apply = { commit: 'c', ok: true, units: [] };
+	it('reads as before without a list', () => {
+		expect(resultHead(apply)).toEqual({ tone: 'ok', text: 'Applied to every unit.' });
+		expect(resultHead({ ...apply, ok: false }).text).toBe('Not applied to any unit.');
+	});
+	it('never says applied when none of the change is here', () => {
+		expect(resultHead({ ...apply, elsewhere: away, none_here: true })).toEqual({ tone: 'notice', text: 'Merged; pump on plc-2 not confirmed.' });
+	});
+	it('says applied here, and names the rest', () => {
+		expect(resultHead({ ...apply, elsewhere: away })).toEqual({ tone: 'notice', text: 'Applied here; pump on plc-2 not confirmed.' });
+		expect(resultHead({ ...apply, ok: false, units: [{} as never], elsewhere: away }).text).toBe('Applying failed on at least one unit. pump on plc-2 not confirmed.');
+	});
+	it('names a unit that is taken off another instance', () => {
+		expect(awayText([...away, { unit: 'fan', on: 'plc-3', removed: true }])).toBe('pump on plc-2, fan (removed from plc-3) not confirmed');
+	});
+	it('does not say the plant runs a revert that is ahead', () => {
+		const n = aheadNotice({ request: 'r', by: 'admin', at: '2026-01-01T00:00:00Z', applied_at: '2026-01-01T00:00:00Z', ok: true, elsewhere: away });
+		expect(n.after).toContain('pump on plc-2 not confirmed');
+		expect(n.before + n.after).not.toContain('The plant runs');
 	});
 });

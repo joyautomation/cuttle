@@ -185,7 +185,7 @@ func (h *hub) changed(c store.Change) {
 	if c.Old == nil || c.Old.State != c.New.State || latestN(*c.Old) != n ||
 		c.Old.PickedBy != c.New.PickedBy || remoteStep(*c.Old) != remoteStep(c.New) {
 		h.publish(api.StreamEvent{Name: api.EventState, Unit: c.New.Where.Unit,
-			State: &api.StateEvent{ID: c.New.ID, State: c.New.State, Round: n}})
+			State: &api.StateEvent{ID: c.New.ID, State: c.New.Shown(), Round: n}})
 	}
 	if c.New.State.Terminal() {
 		h.mu.Lock()

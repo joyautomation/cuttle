@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -73,6 +74,8 @@ type requestView struct {
 	Waiting     *words      `json:"waiting,omitempty"`
 	RemotePhase string      `json:"remote_phase,omitempty"`
 	Applied     *bool       `json:"applied,omitempty"`
+	// NotConfirmed are units of the change that another instance runs.
+	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
 
 	Title        *words       `json:"title,omitempty"`
 	Text         *words       `json:"text,omitempty"`
@@ -315,7 +318,13 @@ func viewRequest(d api.Detail) requestView {
 		Questions: []question{}, Assumptions: []words{}, Overrides: []words{}, Flags: []flagView{}, Gate: []gateView{}, Files: []fileView{},
 		Answers: []answerView{}, Comments: []comment{}}
 	if d.Apply != nil {
-		v.Applied = &d.Apply.OK
+		for _, x := range d.Apply.Elsewhere {
+			v.NotConfirmed = append(v.NotConfirmed, contract.Elsewhere{Unit: name(x.Unit), On: name(x.On), Removed: x.Removed})
+		}
+		if !d.Apply.NoneHere {
+			ok := d.Apply.OK && len(d.Apply.Elsewhere) == 0
+			v.Applied = &ok
+		}
 	}
 	if d.Remote != nil {
 		v.RemotePhase = string(d.Remote.Phase)
