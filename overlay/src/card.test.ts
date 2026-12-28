@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { undoLines, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
 
@@ -634,7 +634,7 @@ describe('a revert that goes onto the plant before its push', () => {
 		const d = fx('detail_remote_down');
 		expect(lines(d)).toHaveLength(4);
 		d.apply_now!.along = Array.from({ length: 9 }, (_, i) => `r-${i}`); expect(lines(d)[1]).toBe('9 other changes go along. The newest 5 are r-0, r-1, r-2, r-3, r-4. Not every unit runs them now, and all of their units get them with this revert.');
-		d.apply_now!.along = [d.revert_of!]; expect(lines(d).join(' ')).not.toMatch(/along/);
+		d.apply_now!.along = [...d.reverts!]; expect(lines(d).join(' ')).not.toMatch(/along/);
 		d.apply_now!.along = []; expect(lines(d)).toHaveLength(2);
 		d.decision!.overrode = { hash: 'h', failed: [{ unit: 'a', step: 'test', errors: 1 }] };
 		expect(lines(d)[1]).toBe('1 check failed on this revert, and the screens were not looked at.');
@@ -658,7 +658,7 @@ describe('a revert that goes onto the plant before its push', () => {
 		const d = fx('detail_remote_down'), o = d.apply_now!;
 		o.along = Array.from({ length: 9 }, (_, i) => `r-${i}`); o.starts = ['lift'];
 		expect(lines(d).slice(1, -1)).toEqual(["lift doesn't run. It starts with this revert and with everything on main."]);
-		o.starts = ['lift', 'tank']; o.named = ['r-3', d.revert_of!];
+		o.starts = ['lift', 'tank']; o.named = ['r-3', ...d.reverts!];
 		expect(lines(d).slice(1, -1)).toEqual(["lift, tank don't run. They start with this revert and with everything on main.",
 			'r-3 goes along. Not every unit runs it now, and all of its units get it with this revert.', expect.stringMatching(/which this undoes/)]);
 	});
@@ -897,11 +897,34 @@ describe('what a revert takes out', () => {
 	it('on the revert, also when the change was a revert itself', () => {
 		expect(said({ ...rev, undo: { of, later: [], clean: true } })).toEqual(['Takes out [X].']);
 		expect(said({ ...rev, undo: { of, later: [y], mixed: true, clean: true, same: [y] } })).toEqual(['Takes out [X]. This stays: [Y]. This mix has not run before.', '! A later change may need what this takes out: [Y] changed the same file since.']);
-		expect(said({ ...rev, undo: { of, later: [y], overlap: true, way: [y, z] } })[0]).toMatch(/^! \[X\] can't be taken out alone: .* \[Y\] and \[z\] changed the same file since, and may be in the way\. File a request/);
+		expect(said({ ...rev, undo: { of, later: [y], overlap: true, way: [y, z] } })[0]).toMatch(/^! \[X\] can't be taken out alone: .* \[Y\] and \[z\] changed the same file since, and may be in the way\. File a request .* keep\. Or look at the card of \[X\]: when they can go out together, it offers that\.$/);
 		const unknown = { of, later: [y], mixed: true, same_unknown: true };
 		expect(said({ ...rev, undo: unknown })).toEqual(['Takes out [X]. This stays: [Y]. This mix has not run before.', "! Whether a later change needs what this takes out couldn't be looked up."]);
 		expect(said({ ...on, undo: unknown })).toEqual(['Takes out only this change. A later change stays: [Y].']);
 		expect(said({ ...on, revert_of: 'q', undo: { of, later: [y] } })).toEqual(['Takes out only this change. A later change stays: [Y].']);
+	});
+	it('on the change: what can go out with it, and the button for that', () => {
+		const over = { ...on, undo: { of, later: [y, z], overlap: true, way: [y, z], together: [y, of] } };
+		expect(said(over)).toEqual(["! Can't be taken out alone: what [Y] changed since is in the way. Revert both together, or file a request that says what to take out and what to keep."]);
+		expect(togetherOf(over)).toEqual({ label: 'Revert both together', ids: ['y', 'x'] });
+		const all = { ...on, undo: { of, later: [y, z], mixed: true, clean: true, same: [y], together: [z, y, of] } };
+		expect(said(all)).toEqual(['Takes out only this change. Later changes stay: [Y] and [z].',
+			'! A later change may need this one: [Y] changed the same file since. Reverting them all together takes out [z] and [Y] too.']);
+		expect(togetherOf(all)).toEqual({ label: 'Revert all 3 together', ids: ['z', 'y', 'x'] });
+		expect(togetherOf({ ...on, undo: { of, later: [y], overlap: true, way: [y] } })).toBeUndefined();
+		expect(togetherOf({ ...rev, undo: all.undo })).toBeUndefined();
+		expect(togetherOf(on)).toBeUndefined();
+	});
+	it('on a revert of several', () => {
+		const w = [z, y];
+		expect(said({ ...rev, undo: { of, with: w, later: [], clean: true } })).toEqual(['Takes out [z], [Y] and [X].']);
+		expect(said({ ...rev, undo: { of, with: w, later: [], overlap: true } })[0]).toMatch(/^! \[z\], \[Y\] and \[X\] can't be taken out together: .* Or look at the card of \[X\]:/);
+		expect(said({ ...rev, undo: { of, with: w, later: [], out: true } })).toEqual(['Main no longer has [z], [Y] and [X].']);
+		expect(said({ ...rev, state: 'failed', undo: { of, with: w, later: [], clean: true } })).toEqual(['[z], [Y] and [X] can be taken out now. Revert them again on the card of [X].']);
+		const d = fx('detail_ahead'); d.reverts = ['r-3', 'r-2', 'r-1'];
+		const offer = fx('detail_remote_down'); offer.reverts = ['r-3', 'r-2', 'r-1']; offer.apply_now!.along = ['r-9', 'r-3', 'r-1'];
+		const text = applyNowOf(offer)!.lines.join(' ');
+		expect(text).toContain('r-9 goes along.'); expect(text).toContain("r-3 and r-1, which this undoes, don't run on every unit now. They don't come back.");
 	});
 	it('on a revert that failed for an overlap', () => {
 		const f = { ...rev, state: 'failed' as const };

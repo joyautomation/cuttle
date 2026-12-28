@@ -285,7 +285,7 @@ fi
 	if _, err := s.Pickup(e.ctx, admin, sid.ID, body); code(err) != api.CodeWrongState {
 		t.Errorf("pickup of a service's request: %v", err)
 	}
-	rv, err := e.st.CreateNew(store.Request{Title: "x", Text: "x", By: "bob", RevertOf: id, State: store.Queued,
+	rv, err := e.st.CreateNew(store.Request{Title: "x", Text: "x", By: "bob", RevertOf: store.Reverts(id), State: store.Queued,
 		Where: store.Where{Instance: "dev-1", Page: "/"}})
 	if err != nil {
 		t.Fatal(err)

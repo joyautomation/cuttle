@@ -67,3 +67,28 @@ test('a screen that loses its tag is said by itself at Approve', async ({ page }
 	await expect(card.getByLabel('Decide')).toContainText("Can't be approved: the build of the screens of lift-station failed. File a change that fixes it instead.");
 	await fits(page);
 });
+
+test('several changes go out together, with one click', async ({ page }) => {
+	let card = await open(page, 'r-undotogether');
+	const note = card.getByLabel(NOTE);
+	await expect(note).toHaveText("Can't be taken out alone: what Add a low level alarm and Rename the booster pump changed since is in the way. Revert them all together, or file a request that says what to take out and what to keep.");
+	await expect(card.getByRole('button', { name: 'Revert this change' })).toBeDisabled();
+	const all = card.getByRole('button', { name: 'Revert all 3 together' });
+	await fits(page);
+	if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/together.png', fullPage: true });
+	await all.click();
+	await expect.poll(() => fake.state.decisions.at(-1)?.together).toEqual(fake.details['r-undotogether'].undo.together.map((x: { id: string }) => x.id));
+	await page.waitForURL(/r-rev$/);
+
+	card = await open(page, 'r-undomay');
+	await expect(card.getByLabel(NOTE)).toContainText('A later change may need this one: Add a low level alarm changed the same file since. Reverting them all together takes out ');
+	await expect(card.getByRole('button', { name: 'Revert this change' })).toBeEnabled();
+	await expect(card.getByRole('button', { name: 'Revert all 3 together' })).toBeEnabled();
+	await fits(page);
+	if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/may.png', fullPage: true });
+
+	card = await open(page, 'r-undoseveral');
+	await expect(card.getByLabel('Decide').getByLabel(NOTE)).toContainText('Takes out Add a low level alarm, Rename the booster pump and Trip P-2 on high discharge pressure.');
+	await fits(page);
+	if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/several.png', fullPage: true });
+});

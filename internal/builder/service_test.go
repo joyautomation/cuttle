@@ -262,7 +262,7 @@ func TestServiceReviewPath(t *testing.T) {
 	if _, err := s.Reject(e.ctx, front, res.ID, api.RejectBody{Reason: "no"}); code(err) != api.CodeWrongState {
 		t.Errorf("reject approved: %v", err)
 	}
-	if _, err := s.Revert(e.ctx, front, res.ID); code(err) != api.CodeWrongState {
+	if _, err := s.Revert(e.ctx, front, res.ID, api.RevertBody{}); code(err) != api.CodeWrongState {
 		t.Errorf("revert before applied: %v", err)
 	}
 	e.step()
@@ -273,15 +273,15 @@ func TestServiceReviewPath(t *testing.T) {
 	noNull(t, d)
 
 	// Revert files one request, once.
-	rv, err := s.Revert(e.ctx, front, res.ID)
+	rv, err := s.Revert(e.ctx, front, res.ID, api.RevertBody{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := e.want(rv.ID, store.Queued)
-	if r.RevertOf != res.ID || r.Title != "Revert: add a trip" || r.Where.Instance != "dev-1" {
+	if r.RevertOf != store.Reverts(res.ID) || r.Title != "Revert: add a trip" || r.Where.Instance != "dev-1" {
 		t.Errorf("revert %+v", r)
 	}
-	if _, err := s.Revert(e.ctx, front, res.ID); code(err) != api.CodeWrongState {
+	if _, err := s.Revert(e.ctx, front, res.ID, api.RevertBody{}); code(err) != api.CodeWrongState {
 		t.Errorf("second revert: %v", err)
 	}
 	// The revert's card shows its change.
@@ -322,7 +322,7 @@ func TestServiceRevertOnce(t *testing.T) {
 	e.want(res.ID, store.Applied)
 	errs := make(chan error, 8)
 	for i := 0; i < 8; i++ {
-		go func() { _, err := s.Revert(e.ctx, front, res.ID); errs <- err }()
+		go func() { _, err := s.Revert(e.ctx, front, res.ID, api.RevertBody{}); errs <- err }()
 	}
 	ok := 0
 	for i := 0; i < 8; i++ {

@@ -275,18 +275,42 @@ func (r *Repo) Rebase(ctx context.Context, id, commit, onto string) (builder.Rep
 	return r.keepReplay(ctx, id, onto, "Rebase of request "+id+" onto "+onto[:12]+"\n", rp, err)
 }
 
-// Revert implements builder.Workspace: commit's change undone, on onto.
-// The reverted request's record file stays.
-func (r *Repo) Revert(ctx context.Context, id, commit, onto string) (builder.Replayed, error) {
+// Revert implements builder.Workspace: the commits' changes undone, on onto, as one commit.
+// The record files of the reverted requests stay.
+func (r *Repo) Revert(ctx context.Context, id string, commits []string, onto string) (builder.Replayed, error) {
 	if err := checkID(id); err != nil {
 		return builder.Replayed{}, err
 	}
-	parent, err := r.undone(ctx, commit, onto)
-	if err != nil {
-		return builder.Replayed{}, err
-	}
-	rp, err := r.revertTree(ctx, commit, onto, parent)
+	rp, err := r.revertAll(ctx, commits, onto)
 	return r.keepReplay(ctx, id, onto, "Revert (request "+id+")\n", rp, err)
+}
+
+// revertAll undoes one commit after the other, each on what the one before left, or gives the
+// first conflict and which commit it is about. What is between two is a commit that nothing
+// names: git 2.43 merges over a commit, and not over a tree.
+func (r *Repo) revertAll(ctx context.Context, commits []string, onto string) (rp builder.Replayed, err error) {
+	if len(commits) == 0 {
+		return builder.Replayed{}, errors.New("gitws: no commit to revert")
+	}
+	for i, c := range commits {
+		if i > 0 {
+			if onto, err = r.commitTree(ctx, rp.Tree, onto, "Between two reverts\n"); err != nil {
+				return builder.Replayed{}, err
+			}
+		}
+		parent, err := r.undone(ctx, c, onto)
+		if err != nil {
+			return builder.Replayed{}, err
+		}
+		if rp, err = r.revertTree(ctx, c, onto, parent); err != nil {
+			return builder.Replayed{}, err
+		}
+		if rp.Conflict != "" {
+			rp.At = i
+			return rp, nil
+		}
+	}
+	return rp, nil
 }
 
 // undone checks what a revert is made of, and gives the commit it goes back to.
@@ -301,12 +325,8 @@ func (r *Repo) undone(ctx context.Context, commit, onto string) (string, error) 
 }
 
 // RevertTree implements builder.Workspace.
-func (r *Repo) RevertTree(ctx context.Context, commit, onto string) (builder.Replayed, error) {
-	parent, err := r.undone(ctx, commit, onto)
-	if err != nil {
-		return builder.Replayed{}, err
-	}
-	rp, err := r.revertTree(ctx, commit, onto, parent)
+func (r *Repo) RevertTree(ctx context.Context, commits []string, onto string) (builder.Replayed, error) {
+	rp, err := r.revertAll(ctx, commits, onto)
 	if err != nil || rp.Conflict != "" {
 		return rp, err
 	}

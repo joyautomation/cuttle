@@ -42,11 +42,13 @@ type Builder struct {
 	inSlack func() // test hook: Take has entered its answer slack
 	// undoLimit is undoTime for a test
 	undoLimit time.Duration
-	Store     store.Store
-	WS        Workspace
-	Gate      Gate
-	Twins     contract.Twins
-	Applier   contract.Applier
+	// togetherOf is what goes out together, by main's head and what was asked for (Builder.wayOut).
+	togetherOf map[string][]string
+	Store      store.Store
+	WS         Workspace
+	Gate       Gate
+	Twins      contract.Twins
+	Applier    contract.Applier
 	// Instance is this instance's name, and System is system.yaml at a commit: an apply's
 	// result names the units that run elsewhere. Nil System: none is named.
 	Instance string
@@ -1294,15 +1296,20 @@ func (b *Builder) copyAttachments(r store.Request, dst string) error {
 // revertRound makes a revert request's only round: no agent runs.
 // Its gate still runs.
 func (b *Builder) revertRound(ctx context.Context, r store.Request, head string) error {
-	target, err := b.Store.Get(r.RevertOf)
-	if err != nil || target.Merge == "" {
+	_, commits, err := b.undoes(ctx, r)
+	if err != nil {
+		why := "the revert couldn't be made"
+		var no *cantUndo
+		if errors.As(err, &no) {
+			why, err = no.why, nil
+		}
 		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
-			x.FailedReason = "the request to revert was never merged"
+			x.FailedReason = why
 			return nil
 		}))
 		return errors.Join(err, terr)
 	}
-	rp, err := b.WS.Revert(ctx, r.ID, target.Merge, head)
+	rp, err := b.WS.Revert(ctx, r.ID, commits, head)
 	if err != nil || rp.Conflict != "" {
 		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
 			x.FailedReason = "the revert couldn't be made"
@@ -1320,8 +1327,16 @@ func (b *Builder) revertRound(ctx context.Context, r store.Request, head string)
 	end := b.Now().UTC()
 	return b.toGating(ctx, r.ID, Ingested{Commit: rp.Commit, Tree: rp.Tree, Changed: changed}, func(x *store.Round) {
 		x.EndedAt = &end
-		x.Final = &store.FinalMessage{Summary: "Revert of request " + target.ID + ".", Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}
+		x.Final = &store.FinalMessage{Summary: revertOfText(r.RevertOf), Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}
 	}, false)
+}
+
+func revertOfText(l store.RevertList) string {
+	ids := l.Words()
+	if len(ids) == 1 {
+		return "Revert of request " + ids[0] + "."
+	}
+	return "Revert of requests " + strings.Join(ids, ", ") + "."
 }
 
 // approved merges an approved request: rebased and re-gated first if main
@@ -1338,6 +1353,24 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	} else if ok {
 		// A restart came between the merge and the state write.
 		return b.toApplying(ctx, r.ID, m)
+	}
+	if ids, err := r.RevertOf.IDs(); r.RevertOf != "" && (err != nil || len(ids) > 1) {
+		// Also when main hasn't moved: no approval stands for changes that nobody can name.
+		_, _, err := b.undoes(ctx, r)
+		var no *cantUndo
+		if errors.As(err, &no) {
+			_, err = b.Store.Transition(r.ID, store.Failed, store.From(store.Approved, func(x *store.Request) error {
+				if err := stillApproved(*x, r); err != nil {
+					return err
+				}
+				noTrouble(x)
+				x.FailedReason = no.why
+				return nil
+			}))
+		}
+		if err != nil || no != nil {
+			return err
+		}
 	}
 	head, err := b.WS.Head(ctx)
 	if err != nil {

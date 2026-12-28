@@ -102,10 +102,11 @@ export interface UnitApply {
 export interface AlsoPut { unit: string; requests: { id: string; revert?: boolean }[] }
 /** A request by its title, '' when the request isn't kept any more. */
 export interface UndoRef { id: string; title: string }
-/** What reverting `of` takes out and leaves, on main as it is at the look. out: main no longer has it, and nothing else is
+/** with: the others that a revert of several takes out. together: on a change, all that one revert can take out instead, newest first and
+ * this change last. What reverting `of` takes out and leaves, on main as it is at the look. out: main no longer has it, and nothing else is
  * said but gone, the revert that took it out, and its state: only 'applied' says that the plant doesn't run `of` any more. later: what stays. mixed: what the revert gives has not run before. Neither clean nor overlap: whether it can be taken out
  * alone isn't known. way: who changed the files where it overlaps, newest first; not each has to be in the way. same: who changed the same files without an overlap; same_unknown: that couldn't be found out. */
-export interface Undo { of: UndoRef; out?: boolean; gone?: UndoRef; gone_state?: string; later: UndoRef[]; later_more?: number; mixed?: boolean; clean?: boolean; overlap?: boolean; way?: UndoRef[]; same?: UndoRef[]; same_more?: number; same_unknown?: boolean }
+export interface Undo { of: UndoRef; with?: UndoRef[]; together?: UndoRef[]; out?: boolean; gone?: UndoRef; gone_state?: string; later: UndoRef[]; later_more?: number; mixed?: boolean; clean?: boolean; overlap?: boolean; way?: UndoRef[]; same?: UndoRef[]; same_more?: number; same_unknown?: boolean }
 /** What the version that runs now didn't take over of what the unit had saved; names only. client.lost has the values. */
 export interface Lost { n: number; at: string; lines: UndoneLine[] }
 /** Without why and lines, every saved value fits. unit is empty while it isn't known which units it is about. */
@@ -141,7 +142,7 @@ export interface Detail {
 	state: State; where: Where; attachments: Attachment[]; base: string; branch: string;
 	rounds: Round[]; answers: { round: number; q: string; a: string; by?: string; via?: string }[];
 	comments: { round: number; by: string; via?: string; at: string; text: string }[];
-	flags: Flag[]; decision?: Decision; revert_of?: string; failed_reason?: string;
+	flags: Flag[]; decision?: Decision; revert_of?: string; /** what a revert takes out, newest first; revert_of is the text that is kept, never one id to compare with */ reverts?: string[]; failed_reason?: string;
 	/** the outside records a service filed the request for; [] for a person's */
 	refs: Ref[];
 	/** the service token's name, for a request a service filed; by is then "service:<name>" */

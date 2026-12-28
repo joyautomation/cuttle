@@ -204,7 +204,7 @@ func checkWords(t *testing.T, tool, s string) {
 func hostileDetail() api.Detail {
 	var d api.Detail
 	hostile(reflect.ValueOf(&d).Elem(), "")
-	d.ID, d.Commit, d.Merge, d.RevertOf = "r-20261215-0001", "c1", "c2", "r-2"
+	d.ID, d.Commit, d.Merge, d.RevertOf, d.Reverts = "r-20261215-0001", "c1", "c2", "r-2", []string{"r-2"}
 	d.Diff = api.Diff{Logic: []api.FileDiff{{Path: "units/lift/programs/EVIL‮ " + aKey + ".st", Change: api.Modified, Unified: "EVIL‮ " + aKey}}}
 	return d
 }

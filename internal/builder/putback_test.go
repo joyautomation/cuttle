@@ -35,7 +35,7 @@ func (f *fakePutBack) Fits(context.Context, string, string, string, func([]contr
 	return f.fits
 }
 
-func (f *fakePutBack) KeepPutBack(_ context.Context, unit, id string, at time.Time, _ func([]contract.LostList) (int, error), ticks []string) error {
+func (f *fakePutBack) KeepPutBack(_ context.Context, unit, id string, at time.Time, _ []func([]contract.LostList) (int, error), ticks []string) error {
 	if f.keepErr != nil {
 		return f.keepErr
 	}

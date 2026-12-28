@@ -51,11 +51,11 @@ func TestSavedChecksSaysWhatItIsAbout(t *testing.T) {
 		t.Errorf("something saved: %q %v", why, ok)
 	}
 	none := func([]contract.LostList) (int, error) { return -1, nil }
-	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), none, []string{"x"}); err != builder.ErrPutChanged {
+	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), []func([]contract.LostList) (int, error){none}, []string{"x"}); err != builder.ErrPutChanged {
 		t.Errorf("a tick that isn't offered: %v", err)
 	}
 	fails := func([]contract.LostList) (int, error) { return 0, errors.New("git") }
-	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), fails, []string{"x"}); err == nil || err == builder.ErrPutChanged {
+	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), []func([]contract.LostList) (int, error){fails}, []string{"x"}); err == nil || err == builder.ErrPutChanged {
 		t.Errorf("git's trouble: %v", err)
 	}
 	if fits := s.Fits(ctx, "r-1", "lift", change, fails); fits != nil {

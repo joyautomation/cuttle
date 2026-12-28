@@ -483,7 +483,7 @@ func TestTheCardOffersToTryAChangeAgain(t *testing.T) {
 	if d, err = s.ApplyAgain(e.ctx, front, id, api.ApplyAgainBody{Result: &d.ApplyAgain.Result}); err != nil || d.Again == nil || d.ApplyAgain != nil {
 		t.Errorf("the click: %v %+v", err, d.Again)
 	}
-	if _, err := s.Revert(e.ctx, front, id); code(err) != api.CodeWrongState {
+	if _, err := s.Revert(e.ctx, front, id, api.RevertBody{}); code(err) != api.CodeWrongState {
 		t.Errorf("a revert meanwhile: %v", err)
 	}
 	at := time.Now()
@@ -532,7 +532,7 @@ func TestAClickAndARevertAtOnce(t *testing.T) {
 	s := e.service()
 	e.b.clickMu.Lock() // the click has it
 	reverted := make(chan error, 1)
-	go func() { _, err := s.Revert(e.ctx, front, id); reverted <- err }()
+	go func() { _, err := s.Revert(e.ctx, front, id, api.RevertBody{}); reverted <- err }()
 	time.Sleep(100 * time.Millisecond) // it has read the request by now
 	_, err := e.st.Transition(id, store.Applying, func(x *store.Request) error { x.Again = &store.Again{By: "ben"}; return nil })
 	e.ok(err)

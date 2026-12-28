@@ -55,7 +55,8 @@ Until the push is through:
 - With a `--signing-key`, a revert that changes a unit of another instance, or which instance has a unit, isn't offered: that
   instance hears of it only through the git server.
 - **Don't go back to an older version of Cuttle.** That one starts the plant on the git server's commit, which still
-  has the change that you took out.
+  has the change that you took out. A revert of several changes has [more to look
+  at](../README.md#an-older-version-of-cuttle), also when it isn't on the plant yet.
 - **Don't move `main` of the system repository back.** `cuttle serve` doesn't start when `main` lacks such a revert. Put
   `main` on a commit that has it again. The error names the revert and its commit; so does `merge` in the revert's file
   under `requests` in the state folder.

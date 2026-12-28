@@ -17,6 +17,7 @@ package builder
 import (
 	"cmp"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -406,8 +407,12 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 			got.Unit, got.At = u, x.check.At
 			x.say, x.check, x.values = ok, got, values
 			if r.RevertOf != "" && got.Why == "" && ctx.Err() == nil {
-				if pick, _, ok := b.whichList(ctx, r, u); ok {
-					x.fits = b.Saved.Fits(ctx, r.ID, u, dir, pick)
+				for _, l := range b.whichLists(ctx, r, u) { // one load each: two can have the same name
+					if fits := b.Saved.Fits(ctx, r.ID, u, dir, l.pick); x.fits == nil {
+						x.fits = fits
+					} else {
+						maps.Copy(x.fits, fits)
+					}
 				}
 			}
 		})

@@ -77,7 +77,7 @@ func neverApplied(r store.Request) bool {
 // openRevert is the revert of id that hasn't ended, "" for none.
 func openRevert(all []store.Request, id string) string {
 	for _, x := range all {
-		if x.RevertOf == id && !x.State.Terminal() {
+		if x.RevertOf.Names(id) && !x.State.Terminal() {
 			return x.ID
 		}
 	}

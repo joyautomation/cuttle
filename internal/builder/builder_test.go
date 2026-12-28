@@ -685,7 +685,7 @@ func TestRevertRunsNoAgent(t *testing.T) {
 	target := e.want(id, store.Applied)
 	// From here on, an agent run fails the test.
 	e.setAdapter(&fake.Fake{Runner: failRunner{}, Script: "/nonexistent"})
-	rv, err := e.st.CreateNew(store.Request{Title: "Revert " + id, Text: "Revert " + id, By: "admin", State: store.Queued, RevertOf: id})
+	rv, err := e.st.CreateNew(store.Request{Title: "Revert " + id, Text: "Revert " + id, By: "admin", State: store.Queued, RevertOf: store.Reverts(id)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -745,7 +745,8 @@ func (s *Service) bare(r store.Request) api.Detail {
 			g.NoCI, g.URL, shown.Remote = true, "", &g
 		}
 	}
-	d := api.Detail{Request: shown, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
+	reverts, _ := r.RevertOf.IDs() // the text is in the answer as well
+	d := api.Detail{Request: shown, Reverts: reverts, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
 	if l := r.Latest(); l != nil {
 		d.Round, d.Commit, d.Tree, d.TimedOut = l.N, l.Commit, l.Tree, l.TimedOut
 	}
@@ -1114,9 +1115,9 @@ func (s *Service) Stop(ctx context.Context, c api.Caller, id string, b api.StopB
 }
 
 // Revert implements api.Service: files a request that undoes an applied
-// one. The request to revert must
+// one, or several that go out together. Each request to revert must
 // have been merged, and must not have an open revert already.
-func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.CreateResponse, error) {
+func (s *Service) Revert(ctx context.Context, c api.Caller, id string, b api.RevertBody) (api.CreateResponse, error) {
 	if err := only(c, authz.Front); err != nil {
 		return api.CreateResponse{}, err
 	}
@@ -1127,11 +1128,12 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 	if err != nil {
 		return api.CreateResponse{}, err
 	}
-	if (target.State != store.Applied && target.State != store.ApplyFailed) || target.Merge == "" {
+	if !canRevert(target) {
 		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: "only an applied request can be reverted"}
 	}
 	// The card said so if it knew. Without an answer the revert is filed, and tried in its turn.
-	if u := s.Builder.Undo(ctx, target); u != nil && (u.Out || u.Overlap) {
+	u := s.Builder.Undo(ctx, target)
+	if u != nil && (u.Out || u.Overlap && len(b.Together) == 0) {
 		why := "it can't be taken out alone: a later change overlaps with it"
 		if u.Gone != nil {
 			why = "request " + u.Gone.ID + " has taken it out already"
@@ -1140,12 +1142,40 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 		}
 		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: why}
 	}
+	ids := []string{id}
+	if len(b.Together) > 0 {
+		// Filed is only what the person saw: neither more nor less, whatever is in the way by now.
+		ids = nil
+		if u != nil {
+			for _, x := range u.Together {
+				ids = append(ids, x.ID)
+			}
+		}
+		why := ""
+		switch {
+		case u != nil && !u.Clean && !u.Overlap, u == nil:
+			why = "Cuttle can't say right now what goes out together, so nothing was filed. Try again"
+		case !slices.Equal(ids, b.Together):
+			why = "what goes out together isn't what the card showed, so nothing was filed. Look at it again"
+		}
+		if why != "" {
+			return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: why}
+		}
+	}
 	// These words are Cuttle's, so they don't repeat a key, or the start of one
 	// where the title was cut.
 	was := listTitle(target)
 	t := cleanText("Revert: "+was, maxTitle, false)
-	r := store.Request{Title: t, Text: "Revert request " + id + ": " + was, By: c.User, State: store.Queued,
-		Where: store.Where{Instance: s.InstanceName, Unit: target.Where.Unit, Page: target.Where.Page}, RevertOf: id}
+	text := "Revert request " + id + ": " + was
+	if len(ids) > 1 {
+		t = cleanText(fmt.Sprintf("Revert %d changes: %s", len(ids), was), maxTitle, false)
+		text = "Revert these requests together, newest first:"
+		for _, x := range u.Together {
+			text += "\n- " + x.ID + ": " + x.Title
+		}
+	}
+	r := store.Request{Title: t, Text: text, By: c.User, State: store.Queued,
+		Where: store.Where{Instance: s.InstanceName, Unit: target.Where.Unit, Page: target.Where.Page}, RevertOf: store.Reverts(ids...)}
 	// One open revert per request: checked under the create lock, so a
 	// double click files one.
 	s.Builder.clickMu.Lock() // not beside a click that puts the target on the plant once more
@@ -1154,11 +1184,20 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 		if err != nil {
 			return err
 		}
-		if x := byID(all)[id]; x == nil || x.State != target.State {
+		by := byID(all)
+		if x := by[id]; x == nil || x.State != target.State {
 			return &store.WrongStateError{State: target.Shown(), Why: "the request has moved on"}
 		}
 		if x := openRevert(all, id); x != "" {
 			return &store.WrongStateError{State: target.Shown(), Why: "request " + x + " is reverting it already"}
+		}
+		for _, id := range ids {
+			if x := by[id]; x == nil || !canRevert(*x) {
+				return &store.WrongStateError{State: target.Shown(), Why: "request " + id + ", which goes out with it, has moved on"}
+			}
+			if x := openRevert(all, id); x != "" {
+				return &store.WrongStateError{State: target.Shown(), Why: "request " + x + " is reverting " + id + " already, which goes out with it"}
+			}
 		}
 		return nil
 	}, nil)

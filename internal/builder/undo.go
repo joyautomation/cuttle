@@ -18,6 +18,7 @@ const (
 	undoTime  = 2 * time.Second // for one look: a card never waits longer for this
 	undoNamed = 3               // the requests that a line names; the rest is a number
 	undoPaths = 1000            // the most files that git is asked about in one call
+	undoMost  = 8               // the most changes that are offered to go out together
 )
 
 // overlaps begins the reason of a revert that failed because later changes are in its way.
@@ -39,21 +40,21 @@ func overlapText(paths []string) string {
 }
 
 // Undo is what the card of r says of reverting: r itself when that can be reverted, or the
-// change that r, a revert in review or one that failed for an overlap, takes out. nil when
+// changes that r, a revert in review or one that failed for an overlap, takes out. nil when
 // there is nothing to say, or it couldn't be read. What the time wasn't enough for is left out.
 func (b *Builder) Undo(ctx context.Context, r store.Request) *api.Undo {
-	target := r
+	targets := []store.Request{r}
 	switch {
 	case r.RevertOf != "" && (r.State == store.Review || r.State == store.Failed && strings.HasPrefix(r.FailedReason, overlaps)):
-		t, err := b.Store.Get(r.RevertOf)
+		ts, _, err := b.undoes(ctx, r)
 		if err != nil {
 			return nil
 		}
-		target = t
+		targets = ts
 	case r.State != store.Applied && r.State != store.ApplyFailed:
 		return nil
 	}
-	if target.Merge == "" {
+	if targets[0].Merge == "" {
 		return nil
 	}
 	all, err := b.Store.List()
@@ -63,9 +64,15 @@ func (b *Builder) Undo(ctx context.Context, r store.Request) *api.Undo {
 	}
 	short, end := context.WithTimeout(ctx, b.undoFor())
 	defer end()
-	u, err := b.undo(short, target, byID(all))
+	by := byID(all)
+	u, same, err := b.undo(short, targets, by)
+	if err == nil && u != nil && targets[0].ID == r.ID && (u.Overlap || len(same) > 0) {
+		var ids []string
+		ids, err = b.together(short, r, same, by)
+		u.Together = undoRefs(ids, by, len(ids))
+	}
 	if err != nil && ctx.Err() == nil {
-		b.Logf("builder: %s: whether it can be taken out alone, and what stays, isn't fully known: %v", target.ID, err)
+		b.Logf("builder: %s: whether it can be taken out alone, and what stays, isn't fully known: %v", r.ID, err)
 	}
 	return u
 }
@@ -77,24 +84,36 @@ func (b *Builder) undoFor() time.Duration {
 	return undoTime
 }
 
-// undo is Undo for target. With an error it is what was known by then, or nil.
-func (b *Builder) undo(ctx context.Context, target store.Request, by map[string]*store.Request) (*api.Undo, error) {
+// undo is Undo for targets, newest first, without what could go out together. same is all of what
+// its Same names some of. With an error it is what was known by then, or nil.
+func (b *Builder) undo(ctx context.Context, targets []store.Request, by map[string]*store.Request) (u *api.Undo, same []string, err error) {
 	head, err := b.WS.Head(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ms, err := b.WS.Merges(ctx, "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	target := targets[len(targets)-1] // the oldest
 	at := slices.Index(ms, Merge{ID: target.ID, Commit: target.Merge})
 	if at < 0 {
-		return nil, nil // main hasn't got it
+		return nil, nil, nil // main hasn't got it
 	}
 	ms = ms[:at]
-	u := &api.Undo{Of: undoRef(target.ID, by), Later: []api.UndoRef{}}
-	stay, gone := stays(ms, target.ID, by)
-	out := &api.Undo{Of: u.Of, Later: u.Later, Out: true}
+	var ids, commits []string
+	for _, x := range targets {
+		ids, commits = append(ids, x.ID), append(commits, x.Merge)
+	}
+	u = &api.Undo{Of: undoRef(target.ID, by), Later: []api.UndoRef{}}
+	if n := len(ids) - 1; n > 0 {
+		u.With = undoRefs(ids[:n], by, n)
+	}
+	stay, gone := stays(ms, ids, by)
+	if len(ids) > 1 {
+		gone = "" // it can have taken out one of them, and not the others
+	}
+	out := &api.Undo{Of: u.Of, With: u.With, Later: u.Later, Out: true}
 	if gone != "" {
 		x := undoRef(gone, by)
 		out.Gone, out.GoneState = &x, string(by[gone].Shown())
@@ -104,53 +123,175 @@ func (b *Builder) undo(ctx context.Context, target store.Request, by map[string]
 	u.Mixed = len(stay) > 0
 	var unread error
 	if !u.Mixed { // main can have been changed by hand
-		var ps []string
 		half, end := context.WithTimeout(ctx, b.undoFor()/2) // the dry run gets the rest
-		ps, unread = b.pathsBetween(half, target.Merge, head)
+		to := head
+		for _, x := range targets { // what isn't theirs is between them
+			var ps []string
+			ps, unread = b.pathsBetween(half, x.Merge, to)
+			u.Mixed = u.Mixed || slices.ContainsFunc(ps, func(p string) bool { return !strings.HasPrefix(p, ".cuttle/") })
+			if to = x.Base; unread != nil || u.Mixed {
+				break
+			}
+		}
 		end()
-		u.Mixed = slices.ContainsFunc(ps, func(p string) bool { return !strings.HasPrefix(p, ".cuttle/") })
 	}
 	// Before the names, so that they never use up its time.
-	rp, err := b.WS.RevertTree(ctx, target.Merge, head)
+	rp, err := b.WS.RevertTree(ctx, commits, head)
 	if gone != "" && (err != nil || rp.Conflict != "" || rp.Empty) {
-		return out, err // only a dry run that would change main says that the change is back
+		return out, nil, err // only a dry run that would change main says that the change is back
 	}
 	u.SameUnknown = len(stay) > 0 && rp.Conflict == ""
 	if err != nil {
-		return u, errors.Join(unread, err)
+		return u, nil, errors.Join(unread, err)
 	}
-	own, err := b.pathsBetween(ctx, target.Base, lastCommit(target))
+	var own []string
+	for _, x := range targets {
+		ps, perr := b.pathsBetween(ctx, x.Base, lastCommit(x))
+		own, err = append(own, ps...), errors.Join(err, perr)
+	}
+	slices.Sort(own)
+	own = slices.Compact(own)
 	switch {
 	case rp.Conflict != "":
 		u.Overlap = true
 	case !rp.Empty || err == nil && len(own) == 0: // a request without a change has nothing to be out
 		u.Clean = true
 	case err == nil:
-		return out, nil
+		return out, nil, nil
 	}
 	if err = errors.Join(unread, err); err != nil {
-		return u, err
+		return u, nil, err
 	}
 	if len(stay) > undoNamed { // those of the same units are named first
 		near, err := b.touching(ctx, target.Merge, unitDirs(own), stay)
 		if err != nil {
-			return u, err
+			return u, nil, err
 		}
 		u.Later = undoRefs(slices.Concat(near, slices.DeleteFunc(slices.Clone(stay), func(id string) bool { return slices.Contains(near, id) })), by, undoNamed)
 	}
 	if u.Clean {
 		if len(own) > undoPaths {
-			return u, nil
+			return u, nil, nil
 		}
-		same, err := b.touching(ctx, target.Merge, own, stay)
+		same, err = b.touching(ctx, target.Merge, own, stay)
 		u.Same, u.SameMore = undoRefs(same, by, undoNamed), max(0, len(same)-undoNamed)
 		u.SameUnknown = err != nil
-		return u, err
+		return u, same, err
 	}
 	// All of them: git doesn't say which of them it is.
-	way, err := b.touching(ctx, target.Merge, rp.Paths, stay)
+	way, err := b.touching(ctx, commits[rp.At], rp.Paths, stay)
 	u.Way = undoRefs(way, by, len(way))
-	return u, err
+	return u, nil, err
+}
+
+// together are the changes that a person can take out with x in one revert, newest first and x
+// last: x, those in also, and what is in their way. nil when there is no such revert, or it would
+// be of too many. It is everything that has to go, or nothing: never as far as the time was enough.
+func (b *Builder) together(ctx context.Context, x store.Request, also []string, by map[string]*store.Request) ([]string, error) {
+	if len(also) >= undoMost {
+		return nil, nil
+	}
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return nil, err
+	}
+	key := strings.Join(append([]string{head, x.ID, x.Merge}, also...), " ")
+	b.mu.Lock()
+	ids, ok := b.togetherOf[key] // an open card asks again and again
+	b.mu.Unlock()
+	if !ok {
+		if ids, err = b.wayOut(ctx, x, also, head, by); err != nil {
+			return nil, err
+		}
+		b.mu.Lock()
+		if b.togetherOf == nil || len(b.togetherOf) >= 64 {
+			b.togetherOf = map[string][]string{}
+		}
+		b.togetherOf[key] = ids
+		b.mu.Unlock()
+	}
+	for _, id := range ids {
+		if y := by[id]; y == nil || !canRevert(*y) {
+			return nil, nil
+		}
+		for _, r := range by {
+			if r.RevertOf.Names(id) && !r.State.Terminal() {
+				return nil, nil
+			}
+		}
+	}
+	return ids, nil
+}
+
+// wayOut is together on main as it is at head, whatever the requests' states are.
+func (b *Builder) wayOut(ctx context.Context, x store.Request, also []string, head string, by map[string]*store.Request) ([]string, error) {
+	ms, err := b.WS.Merges(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	at := slices.Index(ms, Merge{ID: x.ID, Commit: x.Merge})
+	if at < 0 {
+		return nil, nil
+	}
+	ms = ms[:at+1]
+	stay, _ := stays(ms[:at], []string{x.ID}, by)
+	try := func(in []string) (ids []string, rp Replayed, err error) {
+		var commits []string
+		for _, m := range ms {
+			if slices.Contains(in, m.ID) {
+				ids, commits = append(ids, m.ID), append(commits, m.Commit)
+			}
+		}
+		rp, err = b.WS.RevertTree(ctx, commits, head)
+		return ids, rp, err
+	}
+	in := append([]string{x.ID}, also...)
+	fixed := len(in)
+	var ids []string
+	for {
+		var rp Replayed
+		if ids, rp, err = try(in); err != nil {
+			return nil, err
+		}
+		if rp.Conflict == "" {
+			if rp.Empty {
+				return nil, nil
+			}
+			break
+		}
+		// The newest first: git doesn't say which of them it is. Those not needed go again below.
+		since := ms[slices.IndexFunc(ms, func(m Merge) bool { return m.ID == ids[rp.At] })].Commit
+		way, err := b.touching(ctx, since, rp.Paths, stay)
+		if err != nil {
+			return nil, err
+		}
+		way = slices.DeleteFunc(way, func(id string) bool { return slices.Contains(in, id) })
+		if len(way) == 0 || len(in) == undoMost {
+			return nil, nil // changed by hand, or too many
+		}
+		in = append(in, way[0])
+	}
+	for i := fixed; i < len(in); {
+		less, rp, err := try(slices.Delete(slices.Clone(in), i, i+1))
+		if err != nil {
+			return nil, err
+		}
+		if rp.Conflict != "" || rp.Empty {
+			i++
+			continue
+		}
+		in, ids = slices.Delete(in, i, i+1), less
+		i = fixed // one that was needed only for this one isn't any more
+	}
+	if len(ids) < 2 {
+		return nil, nil
+	}
+	return ids, nil
+}
+
+// canRevert says whether a person can file a revert of r, as far as r goes.
+func canRevert(r store.Request) bool {
+	return (r.State == store.Applied || r.State == store.ApplyFailed) && r.Merge != ""
 }
 
 // touching are those of ids that changed one of paths since the commit, newest first. None when
@@ -172,29 +313,37 @@ func (b *Builder) touching(ctx context.Context, since string, paths, ids []strin
 	return out, nil
 }
 
-// stays are the requests among ms, the merges after id's, newest first, whose change main still
-// has: neither one that was reverted since nor that revert. gone is the last one that reverted
-// id, by the requests alone: somebody can have put the change back by hand.
-func stays(ms []Merge, id string, by map[string]*store.Request) (ids []string, gone string) {
-	undone, later := map[string]bool{}, map[string]bool{}
+// stays are the requests among ms, the merges after the oldest of the targets, newest first, whose
+// change main still has and that are no target: neither one that was reverted since nor that
+// revert. gone is the last one that reverted a target, by the requests alone: somebody can have
+// put the change back by hand.
+func stays(ms []Merge, targets []string, by map[string]*store.Request) (ids []string, gone string) {
+	undone, known := map[string]bool{}, map[string]bool{} // known: a target, or later
+	for _, id := range targets {
+		known[id] = true
+	}
 	for _, m := range ms {
-		later[m.ID] = true
+		known[m.ID] = true
 	}
 	for _, m := range ms {
 		if undone[m.ID] {
 			continue
 		}
 		if x := by[m.ID]; x != nil && x.RevertOf != "" {
-			undone[x.RevertOf] = true
-			if x.RevertOf == id {
-				if gone == "" {
+			older := false // it took out something from before the target too, and that stays out
+			for _, id := range x.RevertOf.Words() {
+				undone[id] = true
+				if slices.Contains(targets, id) && gone == "" {
 					gone = m.ID
 				}
+				older = older || !known[id]
+			}
+			if !older {
 				continue
 			}
-			if later[x.RevertOf] {
-				continue
-			}
+		}
+		if slices.Contains(targets, m.ID) {
+			continue
 		}
 		ids = append(ids, m.ID)
 	}

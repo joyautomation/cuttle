@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/api"
@@ -15,6 +16,49 @@ import (
 // A person can approve a revert although its checks failed (store.Request.Override). That
 // rests on the revert being one: Cuttle's own undo of a change that ran, and no more.
 
+// cantUndo is why what a revert is to take out can't be told, in words for its card. Trying
+// again doesn't help.
+type cantUndo struct{ why string }
+
+func (e *cantUndo) Error() string { return e.why }
+
+// undoes are the merged requests that r, a revert, takes out, newest first, and their commits. It is
+// all that r names or an error, a cantUndo when it is about r: never a part of them.
+func (b *Builder) undoes(ctx context.Context, r store.Request) (targets []store.Request, commits []string, err error) {
+	ids, err := r.RevertOf.IDs()
+	if err != nil {
+		return nil, nil, &cantUndo{"which changes it is to take out can't be read, so nothing is taken out"}
+	}
+	for _, id := range ids {
+		x, err := b.Store.Get(id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, nil, err
+		}
+		if err != nil || x.Merge == "" {
+			if len(ids) == 1 {
+				return nil, nil, &cantUndo{"the request to revert was never merged"}
+			}
+			return nil, nil, &cantUndo{"request " + id + ", one of those to revert, was never merged"}
+		}
+		targets, commits = append(targets, x), append(commits, x.Merge)
+	}
+	if len(ids) == 1 {
+		return targets, commits, nil
+	}
+	ms, err := b.WS.Merges(ctx, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range targets {
+		at := slices.Index(ms, Merge{ID: x.ID, Commit: x.Merge})
+		if at < 0 {
+			return nil, nil, &cantUndo{"main doesn't have the changes to revert in the order that the request names them in, so nothing is taken out"}
+		}
+		ms = ms[at+1:]
+	}
+	return targets, commits, nil
+}
+
 // ontoMain is r's change on main as it is now, and what was done, for the card. A revert
 // is made again and not rebased, so its content is the undo by construction.
 func (b *Builder) ontoMain(ctx context.Context, r store.Request, head string) (Replayed, string, error) {
@@ -22,42 +66,43 @@ func (b *Builder) ontoMain(ctx context.Context, r store.Request, head string) (R
 		rp, err := b.WS.Rebase(ctx, r.ID, r.Latest().Commit, head)
 		return rp, "Rebased onto main.", err
 	}
-	target, err := b.Store.Get(r.RevertOf)
+	_, commits, err := b.undoes(ctx, r)
 	if err != nil {
 		return Replayed{}, "", err
 	}
-	rp, err := b.WS.Revert(ctx, r.ID, target.Merge, head)
+	rp, err := b.WS.Revert(ctx, r.ID, commits, head)
 	return rp, "Reverted again, on main as it is now.", err
 }
 
-// plainUndo says whether r's latest round is what undoing its target on r's base gives,
-// and the target is on main. It is made once more to see, and nothing of that is kept.
+// plainUndo says whether r's latest round is what undoing all that it names on r's base gives,
+// and all of that is on main. It is made once more to see, and nothing of that is kept.
 func (b *Builder) plainUndo(ctx context.Context, r store.Request) (bool, error) {
 	l := r.Latest()
 	if r.RevertOf == "" || l == nil {
 		return false, nil
 	}
-	target, err := b.Store.Get(r.RevertOf)
-	if errors.Is(err, store.ErrNotFound) {
+	targets, commits, err := b.undoes(ctx, r)
+	var no *cantUndo
+	if errors.As(err, &no) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	m, on, err := b.WS.Merged(ctx, target.ID)
-	if err != nil {
-		return false, err
+	for _, x := range targets {
+		if m, on, err := b.WS.Merged(ctx, x.ID); err != nil {
+			return false, err
+		} else if !on || m != x.Merge {
+			return false, nil
+		}
 	}
-	if !on || m != target.Merge {
-		return false, nil
-	}
-	rp, err := b.WS.RevertTree(ctx, m, r.Base)
+	rp, err := b.WS.RevertTree(ctx, commits, r.Base)
 	return err == nil && rp.Conflict == "" && rp.Tree == l.Tree, err
 }
 
 // notPlain is why failed checks can't be overridden on r then.
 func notPlain(r store.Request) string {
-	return "this is no longer a plain undo of " + r.RevertOf + ", so it follows the normal rules"
+	return "this is no longer a plain undo of " + strings.Join(r.RevertOf.Words(), ", ") + ", so it follows the normal rules"
 }
 
 // checkedAgain goes on a revert whose failed checks were approved and ran again.

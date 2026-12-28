@@ -36,7 +36,7 @@ func TestRecheckRevertNeverRunsAnAgent(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			e := setup(t, editLift)
 			id := applied(t, e)
-			rv, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: id, NextRound: kind})
+			rv, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: store.Reverts(id), NextRound: kind})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestRecheckRevertNeverRunsAnAgent(t *testing.T) {
 	// even with a runner waiting.
 	e := setup(t, editLift)
 	id := applied(t, e)
-	rv, _ := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: id, NextRound: store.RoundGate})
+	rv, _ := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: store.Reverts(id), NextRound: store.RoundGate})
 	all, _ := e.st.List()
 	if did, err := e.b.tryTake(e.ctx, all); did || err != nil {
 		t.Errorf("tryTake on a revert: %v %v", did, err)
@@ -68,7 +68,7 @@ func TestRecheckRevertNeverRunsAnAgent(t *testing.T) {
 func TestRecheckRevertGateFailRunsNoFix(t *testing.T) {
 	e := setup(t, editLift)
 	id := applied(t, e)
-	rv, _ := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: id})
+	rv, _ := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: store.Reverts(id)})
 	e.step()
 	e.want(rv.ID, store.Review)
 	e.ws.commitOnMain(map[string]string{"units/lift/FAIL": "broken\n"})
@@ -89,7 +89,7 @@ func TestRecheckRevertGateFailRunsNoFix(t *testing.T) {
 func TestRecheckCommentOnRevert(t *testing.T) {
 	e, s := svcSetup(t, editLift)
 	id := applied(t, e)
-	rv, err := s.Revert(e.ctx, front, id)
+	rv, err := s.Revert(e.ctx, front, id, api.RevertBody{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestRecheckCallerKinds(t *testing.T) {
 			_, err := s.Stop(ctx, c, "r-20990101-0001", api.StopBody{Phase: "ci"})
 			return err
 		},
-		"Revert":    func(c api.Caller) error { _, err := s.Revert(ctx, c, id); return err },
+		"Revert":    func(c api.Caller) error { _, err := s.Revert(ctx, c, id, api.RevertBody{}); return err },
 		"Instance":  func(c api.Caller) error { _, err := s.Instance(ctx, c); return err },
 		"Subscribe": func(c api.Caller) error { _, err := s.Subscribe(ctx, c, ""); return err },
 	}
@@ -248,7 +248,7 @@ func TestRecheckEmptyUser(t *testing.T) {
 	if _, err := s.Reject(e.ctx, nobody, res.ID, api.RejectBody{}); code(err) != api.CodeUnauthenticated {
 		t.Errorf("reject: %v", err)
 	}
-	if _, err := s.Revert(e.ctx, nobody, id); code(err) != api.CodeUnauthenticated {
+	if _, err := s.Revert(e.ctx, nobody, id, api.RevertBody{}); code(err) != api.CodeUnauthenticated {
 		t.Errorf("revert: %v", err)
 	}
 	e.want(res.ID, store.Queued)

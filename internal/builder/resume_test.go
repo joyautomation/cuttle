@@ -275,7 +275,7 @@ func TestRestartedRevertIsAgainstMainNow(t *testing.T) {
 	e.step()
 	e.want(id, store.Applied)
 	e.setAdapter(&fake.Fake{Runner: failRunner{}, Script: "/nonexistent"})
-	rv, err := e.st.CreateNew(store.Request{Title: "Revert " + id, Text: "Revert " + id, By: "admin", State: store.Queued, RevertOf: id})
+	rv, err := e.st.CreateNew(store.Request{Title: "Revert " + id, Text: "Revert " + id, By: "admin", State: store.Queued, RevertOf: store.Reverts(id)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestRevertGetsNoGateFix(t *testing.T) {
 	e.step()
 	e.want(id, store.Applied)
 	e.setAdapter(&fake.Fake{Runner: failRunner{}, Script: "/nonexistent"})
-	rv, err := e.st.CreateNew(store.Request{Title: "Revert " + id, Text: "Revert " + id, By: "admin", State: store.Queued, RevertOf: id})
+	rv, err := e.st.CreateNew(store.Request{Title: "Revert " + id, Text: "Revert " + id, By: "admin", State: store.Queued, RevertOf: store.Reverts(id)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,7 +49,7 @@ func TestCanPickupAndDrop(t *testing.T) {
 	want("shared", bob, id)
 	want("personal", admin, mk(func(r *store.Request) { r.Personal = true }))
 	want("a service's", admin, mk(func(r *store.Request) { r.By, r.Service = ServiceBy("reef"), "reef" }))
-	want("a revert", admin, mk(func(r *store.Request) { r.RevertOf = id }))
+	want("a revert", admin, mk(func(r *store.Request) { r.RevertOf = store.Reverts(id) }))
 	// Nobody's hand: an agent reads the card and may do none of it.
 	want("an agent's read", api.Caller{User: "admin", From: authz.Agent, Token: "laptop"}, id)
 

@@ -163,7 +163,7 @@ func TestARevertCopiesNoKey(t *testing.T) {
 	}
 	e.step()
 	e.want(res.ID, store.Applied)
-	rv, err := s.Revert(e.ctx, front, res.ID)
+	rv, err := s.Revert(e.ctx, front, res.ID, api.RevertBody{})
 	if err != nil {
 		t.Fatal(err)
 	}

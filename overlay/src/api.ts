@@ -46,7 +46,8 @@ export interface Client {
 	 * values in LostResponse.reverted that it starts with. */
 	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[] }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
-	revert(id: string): Promise<{ id: string }>;
+	/** together: Detail.undo.together as the card showed it, to take all of them out in one revert. */
+	revert(id: string, together?: string[]): Promise<{ id: string }>;
 	/** Puts an approved revert on the plant before the git server has it: the offer that the card showed, unchanged. */
 	applyNow(id: string, o: ApplyOffer): Promise<Detail>;
 	/** Puts a change that some unit didn't take on the plant once more. result is the number of the result that the card showed. */
@@ -111,7 +112,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		reject: (id, reason) => act(`/requests/${enc(id)}/reject`, json({ reason })),
 		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
 		applyAgain: (id, result) => act(`/requests/${enc(id)}/apply-again`, json({ result })),
-		revert: (id) => act(`/requests/${enc(id)}/revert`, {}),
+		revert: (id, together) => act(`/requests/${enc(id)}/revert`, together ? json({ together }) : {}),
 		pickup: (id, text) => act(`/requests/${enc(id)}/pickup`, json({ text })),
 		drop: (id) => act(`/requests/${enc(id)}/drop`, {}),
 		stop: (id, phase) => act(`/requests/${enc(id)}/stop`, json({ phase }), STOP_WAIT_LIMIT),

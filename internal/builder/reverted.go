@@ -5,6 +5,7 @@ package builder
 // main or the git server.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -42,7 +43,7 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 	if b.Saved == nil || r.RevertOf == "" || lastCommit(r) == "" {
 		return nil
 	}
-	if target, err := b.Store.Get(r.RevertOf); err != nil || target.Merge == "" {
+	if _, _, err := b.undoes(ctx, r); err != nil {
 		return nil
 	}
 	changed, err := b.changedSince(ctx, r.Base, lastCommit(r))
@@ -62,26 +63,24 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 		if !contract.ValidUnit(u) || !restarts(u, changed) {
 			continue
 		}
-		pick, own, ok := b.whichList(ctx, r, u)
-		if !ok {
-			continue // its own start lost nothing
-		}
-		l, found, err := b.Saved.LostAt(ctx, u, pick)
-		switch {
-		case err != nil:
-			if ctx.Err() == nil {
-				b.Logf("builder: %s: what the change it reverts made %s lose: %v", r.ID, u, err)
+		var ls []api.RevertedUnit
+		for _, x := range b.whichLists(ctx, r, u) {
+			l, found, err := b.Saved.LostAt(ctx, u, x.pick)
+			switch {
+			case err != nil:
+				if ctx.Err() == nil {
+					b.Logf("builder: %s: what the change it reverts made %s lose: %v", r.ID, u, err)
+				}
+				l = api.RevertedUnit{Why: api.RevertedTrouble}
+			case !found && has(x.own, contract.LostType, contract.LostGone):
+				l = api.RevertedUnit{Why: api.RevertedGone}
+			case !found && has(x.own, contract.LostAll, contract.LostSome, contract.LostNotCompared):
+				l = api.RevertedUnit{Some: true}
 			}
-			l = api.RevertedUnit{Why: api.RevertedTrouble}
-		case !found && has(own, contract.LostType, contract.LostGone):
-			l = api.RevertedUnit{Why: api.RevertedGone}
-		case !found && has(own, contract.LostAll, contract.LostSome, contract.LostNotCompared):
-			l = api.RevertedUnit{Some: true}
+			offerPutBack(&l, checked.units[u].fits, holds)
+			ls = append(ls, l)
 		}
-		if l.Values == nil {
-			l.Values = []api.RevertedValue{}
-		}
-		offerPutBack(&l, checked.units[u].fits, holds)
+		l := oneOfLost(ls)
 		if len(l.Values) > 0 || l.Some || l.Why != "" {
 			out[u] = l
 		}
@@ -89,23 +88,70 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 	return out
 }
 
-// whichList picks the list of unit's start that has what the change that r reverts lost. own is
-// what the change's own result says of it. ok is false when that start lost nothing.
-func (b *Builder) whichList(ctx context.Context, r store.Request, unit string) (pick func([]contract.LostList) (int, error), own *contract.Lost, ok bool) {
-	target, err := b.Store.Get(r.RevertOf)
-	if err != nil || target.Merge == "" {
-		return nil, nil, false
+// oneOfLost is what the changes that go out together lost, from what each lost, newest first. Of a
+// name that several lost it has the newest old value that the revert takes.
+func oneOfLost(ls []api.RevertedUnit) api.RevertedUnit {
+	out := api.RevertedUnit{Values: []api.RevertedValue{}}
+	if len(ls) == 0 {
+		return out
 	}
-	own, well := ranWell(target, unit)
-	if well && own == nil {
-		return nil, nil, false
-	}
-	return func(lists []contract.LostList) (int, error) {
-		if well {
-			return ownList(lists, *own)
+	out.At = ls[0].At
+	at := map[[2]string]int{}
+	settled := map[[2]string]bool{} // no older value takes its place
+	for _, l := range ls {
+		if len(l.Values) > 0 && len(out.Values) == 0 {
+			out.At = l.At
 		}
-		return b.broughtBy(ctx, lists, target.Merge) // it failed, and came with another start
-	}, own, true
+		out.More += l.More
+		out.Some = out.Some || l.Some
+		out.Why = cmp.Or(out.Why, l.Why)
+		out.PutWhy = cmp.Or(out.PutWhy, l.PutWhy)
+		for _, v := range l.Values {
+			k := [2]string{v.What, v.Name}
+			i, twice := at[k]
+			switch {
+			case !twice:
+				at[k] = len(out.Values)
+				out.Values = append(out.Values, v)
+			case !settled[k] && v.Tick != "":
+				out.Values[i] = v
+			}
+			// One that could be put back, and has neither a Tick nor a no, is still unknown.
+			settled[k] = settled[k] || v.Tick != "" || v.Fit != "" && !v.Unfit
+		}
+	}
+	if len(out.Values) > 0 && slices.Contains([]string{api.RevertedGone, api.RevertedTrouble}, out.Why) {
+		out.Why, out.Some = "", true // of one of them; the values of another are here
+	}
+	return out
+}
+
+// lostList is where to find what one change lost.
+type lostList struct {
+	pick func([]contract.LostList) (int, error)
+	own  *contract.Lost // what the change's own result says of it
+}
+
+// whichLists picks the lists of unit's starts that have what the changes that r reverts lost, the
+// newest change first. A change whose own start lost nothing has none.
+func (b *Builder) whichLists(ctx context.Context, r store.Request, unit string) (out []lostList) {
+	targets, _, err := b.undoes(ctx, r)
+	if err != nil {
+		return nil
+	}
+	for _, target := range targets {
+		own, well := ranWell(target, unit)
+		if well && own == nil {
+			continue
+		}
+		out = append(out, lostList{func(lists []contract.LostList) (int, error) {
+			if well {
+				return ownList(lists, *own)
+			}
+			return b.broughtBy(ctx, lists, target.Merge) // it failed, and came with another start
+		}, own})
+	}
+	return out
 }
 
 // broughtBy is the list of the first start that brought the commit target, -1 for none. That

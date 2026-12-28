@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, NOT_RUN_BEFORE } from './card';
+	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -187,6 +187,7 @@
 	const round = $derived(d ? latestRound(d) : undefined);
 	const gate = $derived(d ? canApprove(d) : { ok: false });
 	const undos = $derived(d ? undoLines(d) : []);
+	const together = $derived(d ? togetherOf(d) : undefined);
 	const override = $derived(d ? overrideOf(d) : undefined);
 	const overrode = $derived(d ? overrodeText(d) : undefined);
 	const ahead = $derived(d ? aheadLines(d) : undefined);
@@ -207,11 +208,11 @@
 	const qkey = $derived(`${d?.round ?? 0}\n${questions.join('\n')}`);
 	$effect(() => { void qkey; if (!untrack(() => d) || untrack(() => draft.qkey) === qkey) return; draft.qkey = qkey; draft.answers = untrack(() => questions).map(() => ''); });
 
-	async function revert() {
+	async function revert(ids?: string[]) {
 		if (!d) return;
 		const kept = draft;
 		busy = true; msg = ''; kept.noAnswer = '';
-		try { const r = await client.revert(d.id); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
+		try { const r = await client.revert(d.id, ids); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
 		catch (e) {
 			if (e instanceof NoAnswer) unanswered(kept, ' A revert that was filed is in the list.');
 			else if (e instanceof ApiError && e.body.code === 'wrong_state') {
@@ -399,7 +400,7 @@
 
 	{#if d.state === 'approved' || d.state === 'applying'}
 		{#each Object.keys(toPut).sort() as u}
-			<p class="notice" role="note" aria-label="To be put back: {clean(u)}">{clean(u)} starts with {toPut[u].length === 1 ? 'an old value' : `${toPut[u].length} old values`} of what the reverted change lost: {toPut[u].map(clean).join(', ')}.</p>
+			<p class="notice" role="note" aria-label="To be put back: {clean(u)}">{clean(u)} starts with {toPut[u].length === 1 ? 'an old value' : `${toPut[u].length} old values`} of what the reverted {(d.reverts?.length ?? 0) > 1 ? 'changes' : 'change'} lost: {toPut[u].map(clean).join(', ')}.</p>
 		{/each}
 	{/if}
 	{#if d.merge || d.apply}
@@ -439,7 +440,7 @@
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}
-			{#if canRevert(d)}{@render undo()}<button disabled={wait || !!d.undo?.overlap || !!d.undo?.out} onclick={revert}>Revert this change</button>{/if}
+			{#if canRevert(d)}{@render undo()}<button disabled={wait || !!d.undo?.overlap || !!d.undo?.out} onclick={() => revert()}>Revert this change</button>{#if together}{' '}<button disabled={wait} onclick={() => revert(together.ids)}>{together.label}</button>{/if}{/if}
 		</section>
 	{/if}
 
@@ -499,7 +500,7 @@
 				</div>
 			{/each}
 			{#each d.revert_of ? Object.keys(reverted).sort() : [] as u}
-				{@const s = revertedText(u, reverted[u])}
+				{@const s = revertedText(u, reverted[u], (d.reverts?.length ?? 0) > 1)}
 				<div class="flag amber saved" role="note" aria-label="Lost by the reverted change{u ? `: ${clean(u)}` : ''}">
 					<p><b>{s.head}</b>{#if s.at}{' '}{s.at}{/if}</p>
 					{#if s.lines.length}<ul>{#each s.lines as l}{@const k = l.key ?? ''}<li>{l.text}{#if l.tick}{@const t = l.tick}<label class="back"><input type="checkbox" aria-label={l.label} checked={draft.back[k] === t} disabled={wait || settling} onchange={(e) => tickBack(k, t, e.currentTarget.checked)} />{l.put}</label>{/if}{#if draft.unticked[k]}<p class="why" role="status">{untickedText(l)}</p>{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}

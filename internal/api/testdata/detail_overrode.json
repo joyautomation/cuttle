@@ -186,6 +186,9 @@
     }
   ],
   "revert_of": "r-20261209-0007",
+  "reverts": [
+    "r-20261209-0007"
+  ],
   "refs": [],
   "decision": {
     "kind": "approve",

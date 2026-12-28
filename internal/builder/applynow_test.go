@@ -96,7 +96,7 @@ func TestWhatIsNotOffered(t *testing.T) {
 // unit doesn't run that.
 func TestTheOfferNamesWhatGoesAlong(t *testing.T) {
 	e := aheadCase(t, "checkmain")
-	undone := e.get(e.rv).RevertOf
+	undone := string(e.get(e.rv).RevertOf)
 	e.behind(undone)
 	d, err := e.service().Get(e.ctx, front, e.rv)
 	e.ok(err)
@@ -262,7 +262,7 @@ func TestARevertThatRestsSaysSo(t *testing.T) {
 func TestADroppedClickIsSaid(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	s := e.service()
-	undone := e.get(e.rv).RevertOf
+	undone := string(e.get(e.rv).RevertOf)
 	offer := func() *api.ApplyOffer {
 		t.Helper()
 		d, err := s.Get(e.ctx, front, e.rv)

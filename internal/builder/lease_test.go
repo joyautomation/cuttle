@@ -1282,7 +1282,7 @@ func TestCutEdges(t *testing.T) {
 	e.approve(a)
 	e.steps() // no runner waits: b stays queued and a is applied
 	e.want(a, store.Applied)
-	rv, _ := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: a})
+	rv, _ := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "admin", State: store.Queued, RevertOf: store.Reverts(a)})
 	e.steps()
 	e.want(rv.ID, store.Review)
 }
