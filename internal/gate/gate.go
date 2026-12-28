@@ -553,6 +553,10 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 			diags = append(diags, store.Diagnostic{Severity: store.SevError, ID: screensFailed, Message: clip(problem, maxMessage)})
 		}
 	}
+	var lost []store.Diagnostic
+	if revert {
+		lost = lostTags(diags)
+	}
 	// Errors first, so the cap never hides one.
 	rank := map[store.DiagSeverity]int{store.SevError: 0, store.SevWarning: 1, store.SevInfo: 2}
 	sort.SliceStable(diags, func(i, j int) bool { return rank[diags[i].Severity] < rank[diags[j].Severity] })
@@ -577,6 +581,7 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 		}
 		diags = slices.Insert(diags, at, belowNotice(below))
 	}
+	diags = append(diags, lost...) // after the cut too
 	step.Diagnostics = diags
 	// Pass only if every signal agrees: exit 0, no errors, and ok and
 	// complete not false (an incomplete check proves nothing), but for excused.

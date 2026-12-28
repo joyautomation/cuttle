@@ -100,6 +100,12 @@ export interface UnitApply {
 }
 /** A unit that approving a request also puts changes on, which it didn't take. */
 export interface AlsoPut { unit: string; requests: { id: string; revert?: boolean }[] }
+/** A request by its title, '' when the request isn't kept any more. */
+export interface UndoRef { id: string; title: string }
+/** What reverting `of` takes out and leaves, on main as it is at the look. gone: a revert took it out already, and nothing else is
+ * said. later: what stays. mixed: what the revert gives has not run before. Neither clean nor overlap: whether it can be taken out
+ * alone isn't known. way: who changed the files where it overlaps, newest first. same: who changed the same files without an overlap. */
+export interface Undo { of: UndoRef; gone?: UndoRef; later: UndoRef[]; later_more?: number; mixed?: boolean; clean?: boolean; overlap?: boolean; way?: UndoRef[]; same?: UndoRef[]; same_more?: number }
 /** What the version that runs now didn't take over of what the unit had saved; names only. client.lost has the values. */
 export interface Lost { n: number; at: string; lines: UndoneLine[] }
 /** Without why and lines, every saved value fits. unit is empty while it isn't known which units it is about. */
@@ -150,6 +156,8 @@ export interface Detail {
 	saved?: SavedCheck[];
 	/** in review: the units that didn't take changes that main has, which approving this puts on them, newest first. client reads it live; empty when nothing is known. */
 	also_puts?: AlsoPut[];
+	/** on a change that can be reverted, and on a revert in review or one that failed for an overlap */
+	undo?: Undo;
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -282,7 +283,7 @@ func (w *memWS) undo(commit, onto string) (Replayed, map[string]string) {
 	before := w.commits[c.parent].files
 	files, conflict := w.replay(after, before, w.commits[onto].files)
 	if conflict != "" {
-		return Replayed{Conflict: conflict}, nil
+		return Replayed{Conflict: conflict, Paths: strings.Split(strings.TrimPrefix(conflict, "CONFLICT (content): "), ", ")}, nil
 	}
 	return Replayed{Tree: treeOf(files)}, files
 }
@@ -326,6 +327,18 @@ func (w *memWS) Merges(ctx context.Context, without string) ([]Merge, error) {
 		}
 	}
 	return out, nil
+}
+
+func (w *memWS) Touching(ctx context.Context, without string, paths []string) ([]Merge, error) {
+	ms, err := w.Merges(ctx, without)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.DeleteFunc(ms, func(m Merge) bool {
+		c := w.commits[m.Commit]
+		return !slices.ContainsFunc(diffPaths(w.commits[c.parent].files, c.files), func(p string) bool {
+			return slices.ContainsFunc(paths, func(q string) bool { return p == q || strings.HasPrefix(p, q+"/") })
+		})
+	}), err
 }
 
 // holds: c is old, or comes after it.

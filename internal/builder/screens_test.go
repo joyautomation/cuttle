@@ -87,7 +87,7 @@ func TestUnseenNoticeGoesBackToReview(t *testing.T) {
 			}
 			r := e.want(id, store.Review)
 			i := slices.IndexFunc(r.Flags, func(f store.Flag) bool { return f.Kind == store.FlagScreensUnseen })
-			if i < 0 || !strings.Contains(r.Flags[i].Detail, "what wasn't looked at in "+c.units+" that they didn't say") || r.Flags[i].Severity != store.Red {
+			if i < 0 || !strings.Contains(r.Flags[i].Detail, "what wasn't looked at, in "+c.units+" that they didn't say") || r.Flags[i].Severity != store.Red {
 				t.Fatalf("flags %+v", r.Flags)
 			}
 			if r.Decision != nil || r.Merge != "" || r.Latest().N != 2 || hasFlag(r, store.FlagRebaseMoved) || e.twins.started[id] != 2 {

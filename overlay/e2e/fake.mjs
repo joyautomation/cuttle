@@ -128,6 +128,16 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-overwords', override, { title: 'Long words' });
 	for (const g of details['r-overwords'].rounds[0].gate) { g.unit = w; for (const x of g.diagnostics) { x.message = W('message'); x.file = path('found'); } }
 	for (const f of details['r-overwords'].override.failed) f.unit = w;
+	// What a revert takes out and leaves: on the change, on its revert, and with later changes in the way.
+	const undo = fixture('detail_undo').undo, refW = (n) => ({ id: 'r-' + n, title: W(n) });
+	add('r-undo', fixture('detail_applied'), { undo: { of: undo.of, later: undo.later, later_more: 3, mixed: true, clean: true } });
+	add('r-undoway', fixture('detail_undo_overlap'));
+	add('r-undogone', fixture('detail_undo_gone'));
+	add('r-undorev', fixture('detail_undo'));
+	add('r-undofailed', fixture('detail_failed'), { title: 'Revert: Seal-in rung', revert_of: 'r-undo', failed_reason: "the revert doesn't apply to main as it is now: it overlaps with what changed later in units/lift-station/programs/main.st", undo: { ...fixture('detail_undo_overlap').undo, of: undo.of } });
+	add('r-undowords', fixture('detail_undo'), { title: 'Long words', undo: { of: refW('of'), later: [refW('later')], mixed: true, clean: true, same: [refW('same')] } });
+	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });
+	details['r-undotag'].rounds.at(-1).gate[0].diagnostics.push({ severity: 'warning', id: 'cuttle/screen-lost-tag', message: "With this revert, a screen shows a tag that the unit doesn't have: p.mimic.json: equipment a's levelPct binds Gone. Take it off the screen first, with a change of its own." });
 	add('r-overrode', fixture('detail_overrode'));
 	add('r-unpushed', fixture('detail_applied'), { title: 'Revert: Seal-in rung', revert_of: 'r-applied' });
 	add('r-overfailed', fixture('detail_apply_failed'), { decision: { ...fixture('detail_apply_failed').decision, overrode: { hash: 'h', failed: override.override.failed } } });
@@ -272,6 +282,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
 			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : state.lostAnswer)); return; }
+			if (m[2] === 'revert' && state.refuseRevert) { Object.assign(details[m[1]], state.refuseRevert); res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'wrong_state', message: "store: request is applied: it can't be taken out alone: a later change overlaps with it" } })); return; }
 			if (m[2] === 'revert') { state.decisions.push({ id: m[1], action: 'revert', origin }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
 			if (m[1] === 'r-revlost' && m[2] === 'approve') { // it knows the ticks of now only
 				const chunks = []; for await (const c of req) chunks.push(c);

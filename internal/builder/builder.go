@@ -40,11 +40,13 @@ const (
 // files back, and ingests, gates and twins them.
 type Builder struct {
 	inSlack func() // test hook: Take has entered its answer slack
-	Store   store.Store
-	WS      Workspace
-	Gate    Gate
-	Twins   contract.Twins
-	Applier contract.Applier
+	// undoLimit is undoTime for a test
+	undoLimit time.Duration
+	Store     store.Store
+	WS        Workspace
+	Gate      Gate
+	Twins     contract.Twins
+	Applier   contract.Applier
 	// Instance is this instance's name, and System is system.yaml at a commit: an apply's
 	// result names the units that run elsewhere. Nil System: none is named.
 	Instance string
@@ -1303,9 +1305,9 @@ func (b *Builder) revertRound(ctx context.Context, r store.Request, head string)
 	rp, err := b.WS.Revert(ctx, r.ID, target.Merge, head)
 	if err != nil || rp.Conflict != "" {
 		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
-			x.FailedReason = "the revert doesn't apply to main as it is now"
+			x.FailedReason = "the revert couldn't be made"
 			if rp.Conflict != "" {
-				x.FailedReason += ": " + rp.Conflict
+				x.FailedReason = overlapText(rp.Paths)
 			}
 			return nil
 		}))
