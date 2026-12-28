@@ -375,7 +375,7 @@ function Get-Checks($s) {
         Get-FileFaults $Root 'root' ''
         Get-FileFaults $Dir 'folder' ''
         foreach ($f in Get-ChildItem -LiteralPath $Dir -Force) {
-            $what = switch ($f.Name) { 'key' { 'key' } 'cuttle.vhdx' { 'disk' } default { 'file' } }
+            $what = switch ($f.Name) { 'key' { 'key' } 'cuttle.vhdx' { 'disk' } 'seed.vhdx' { 'disk' } default { 'file' } }
             Get-FileFaults $f.FullName $what $s.VmId
         }
     }
@@ -535,6 +535,18 @@ function Stop-Machine {
 
 # --- -Install ---
 
+# Windows refuses this (84) until a new adapter has given itself an address, which takes some seconds.
+function Disable-NetBios([int]$index, [int]$seconds = 60) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ($true) {
+        $c = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$index"
+        $r = (Invoke-CimMethod -InputObject $c -MethodName SetTcpipNetbios -Arguments @{ TcpipNetbiosOptions = [uint32]2 }).ReturnValue
+        if ($r -eq 0) { return }
+        if ((Get-Date) -ge $end) { Stop-Here "Windows doesn't turn off NetBIOS on its adapter on the machine's network (it answers $r)." }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 function New-Network($s) {
     [void](New-VMSwitch -SwitchName $NetName -SwitchType Internal)
     $s.SwitchId = "$((Get-VMSwitch -Name $NetName).Id)"; Save-Settings $s
@@ -550,8 +562,7 @@ function New-Network($s) {
     }
     $still = @(Get-ExtraBindings)
     if ($still) { Stop-Here "Windows keeps this bound to its adapter on the machine's network: $($still -join ', '). So there can be no runner here." }
-    $c = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($a.ifIndex)"
-    [void](Invoke-CimMethod -InputObject $c -MethodName SetTcpipNetbios -Arguments @{ TcpipNetbiosOptions = [uint32]2 })
+    Disable-NetBios $a.ifIndex
     [void](New-NetIPAddress -IPAddress $s.HostAddress -PrefixLength 29 -InterfaceIndex $a.ifIndex)
     [void](New-NetNat -Name $NetName -InternalIPInterfaceAddressPrefix $s.Prefix)
 }
@@ -560,10 +571,13 @@ function New-Key {
     $key = Join-Path $Dir 'key'
     $p = Start-Process -FilePath (Join-Path $OpenSsh 'ssh-keygen.exe') -ArgumentList "-q -t ed25519 -N `"`" -C $Admin -f `"$key`"" -NoNewWindow -Wait -PassThru
     if ($p.ExitCode -ne 0) { Stop-Here "ssh-keygen failed ($($p.ExitCode))." }
-    # It gives the key to the person who runs this. Their other programs aren't administrators.
-    $sec = New-Object Security.AccessControl.FileSecurity
-    $sec.SetSecurityDescriptorSddlForm($PrivateFile)
-    [IO.File]::SetAccessControl($key, $sec)
+    # It gives both files to the person who runs this. Their other programs aren't administrators.
+    foreach ($f in $key, "$key.pub") {
+        # One for each file: .NET writes such an object only once, and does nothing with it the second time.
+        $sec = New-Object Security.AccessControl.FileSecurity
+        $sec.SetSecurityDescriptorSddlForm($PrivateFile)
+        [IO.File]::SetAccessControl($f, $sec)
+    }
     return (Get-Content -LiteralPath "$key.pub" -Raw).Trim()
 }
 
@@ -688,7 +702,7 @@ function Invoke-Install {
     $s.Denied = @($AlwaysDenied) + @(Get-Uncovered ($reach + $Deny) $AlwaysDenied)
     [void]@(Get-Rules $s)
 
-    Say 'checking the files'
+    Say "checking the files, which takes some minutes for Ubuntu's image"
     $f = Split-Path -Leaf $archivePath
     if ($f -notmatch '^cuttle_[A-Za-z0-9._+-]+_linux_amd64\.tar\.gz\z') { Stop-Here "-Archive must be a release's cuttle_<version>_linux_amd64.tar.gz, and is $f." }
     $sum = Find-Sum (Get-Content -LiteralPath $sumsPath -Raw) $f

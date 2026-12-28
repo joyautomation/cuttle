@@ -74,6 +74,11 @@ try {
     Same 'a real key that inherits' @(Get-FileFaults "$t\f" 'key' '') @("$t\f: it takes over the rights of the folder above")
     [void](New-Item -ItemType Junction -Path "$t\link" -Value "$t\in")
     Same 'a link' @(Get-FileFaults "$t\link" 'folder' '') @("$t\link is a link")
+    # ssh-keygen gives its files to the person who runs it.
+    $keep = $Dir; $Dir = "$t\in"
+    try { Same 'the text of a new key' ((New-Key) -match '^ssh-ed25519 \S+ \S+\z') $true } finally { $Dir = $keep }
+    Same 'a new key' @(Get-FileFaults "$t\in\key" 'key' '') @()
+    Same 'its public half' @(Get-FileFaults "$t\in\key.pub" 'file' '') @()
 } finally { if (Test-Path "$t\link") { [IO.Directory]::Delete("$t\link") }; if (Test-Path $t) { [IO.Directory]::Delete($t, $true) } }
 
 # --- another firewall: by Windows's list of those that took a part over, and by those that say they are on ---
@@ -84,6 +89,17 @@ Same 'other firewalls' (& {
         function Get-CimInstance { [pscustomobject]@{ displayName = 'is on'; productState = 0x41000 }; [pscustomobject]@{ displayName = 'is off'; productState = 0x40000 } }
         Get-OtherFirewalls
     }) @('took over', 'is on')
+
+# --- NetBIOS: Windows says 84 while a new adapter has no address ---
+& {
+    function Get-CimInstance { 'its settings' }
+    function Start-Sleep { }
+    function Invoke-CimMethod { param($InputObject, $MethodName, $Arguments) $script:Asked++; [pscustomobject]@{ ReturnValue = $(if ($script:Asked -gt $script:Until) { 0 } else { 84 }) } }
+    $script:Asked = 0; $script:Until = 3; Disable-NetBios 5
+    Same 'NetBIOS, asked until Windows does it' $script:Asked 4
+    $script:Until = 1000000000
+    Refuses 'NetBIOS, which stays on' 'it answers 84' { Disable-NetBios 5 1 }
+}
 
 # --- -Verify: a PC of made-up answers ---
 function Obj([hashtable]$h) { return [pscustomobject]$h }
