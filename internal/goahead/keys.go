@@ -140,8 +140,9 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
-// readKey reads a key file. Its errors never hold what is in it.
-func readKey(path, kind string, private bool) (keyFile, ed25519.PublicKey, error) {
+// readKey reads a key file. Its errors never hold what is in it. ours: it must be this
+// user's, with no rights for others.
+func readKey(path, kind string, ours bool) (keyFile, ed25519.PublicKey, error) {
 	bad := func(why string) (keyFile, ed25519.PublicKey, error) {
 		return keyFile{}, nil, fmt.Errorf("%s %s", path, why)
 	}
@@ -180,7 +181,7 @@ func readKey(path, kind string, private bool) (keyFile, ed25519.PublicKey, error
 		}
 		return bad("is not a builder's key file")
 	}
-	if private && (int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0) {
+	if ours && (int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0) {
 		return bad("must belong to this user, with no rights for others (mode 0600)")
 	}
 	pub, err := base64.StdEncoding.Strict().DecodeString(k.Public)
@@ -203,8 +204,22 @@ func ReadPublic(path string) (PublicKey, error) {
 }
 
 // ReadPrivate reads a builder's private key file: ours, and nobody else can read it.
-func ReadPrivate(path string) (*PrivateKey, error) {
-	k, pub, err := readKey(path, kindPrivate, true)
+func ReadPrivate(path string) (*PrivateKey, error) { return readPrivate(path, true) }
+
+// CheckPrivate reads a copy of a private key file, wherever it is, and gives its public
+// part when it is whole. A USB stick often knows no owner and no mode: tooOpen is why
+// ReadPrivate would refuse this copy, nil when it wouldn't.
+func CheckPrivate(path string) (pub PublicKey, tooOpen, err error) {
+	k, err := readPrivate(path, false)
+	if err != nil {
+		return PublicKey{}, nil, err
+	}
+	_, tooOpen = readPrivate(path, true)
+	return k.Public(), tooOpen, nil
+}
+
+func readPrivate(path string, ours bool) (*PrivateKey, error) {
+	k, pub, err := readKey(path, kindPrivate, ours)
 	if err != nil {
 		return nil, fmt.Errorf("signing key: %w", err)
 	}

@@ -68,12 +68,15 @@ func builderKey(args []string, stdout, stderr io.Writer) int {
 		}
 		k, err := goahead.ReadPublic(args[1])
 		if err != nil {
-			p, perr := goahead.ReadPrivate(args[1])
+			p, tooOpen, perr := goahead.CheckPrivate(args[1])
 			if perr != nil {
 				return fail(errors.Join(err, perr))
 			}
-			k = p.Public()
+			k = p
 			fmt.Fprintln(stdout, "a private key, whole")
+			if tooOpen != nil {
+				fmt.Fprintln(stdout, "cuttle serve doesn't take it from here:", tooOpen)
+			}
 		} else {
 			fmt.Fprintln(stdout, "a public key")
 		}

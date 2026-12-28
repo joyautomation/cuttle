@@ -57,6 +57,8 @@ type signing struct {
 	keys  *goahead.Keys
 	logf  func(format string, a ...any)
 	now   func() time.Time
+	// others: another builder's key was given, so another builder can exist.
+	others bool
 
 	mu sync.Mutex // one push of a go-ahead, or look at one, at a time
 	// notTaken is why the server takes no go-ahead, as its last answer proved; "" when it
@@ -72,9 +74,13 @@ func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.P
 	if err != nil {
 		return err
 	}
-	r.sign = &signing{store: store, key: key, keys: keys, logf: logf, now: time.Now, step: func(string) {}}
+	r.sign = &signing{store: store, key: key, keys: keys, logf: logf, now: time.Now, others: len(others) > 0, step: func(string) {}}
 	return nil
 }
+
+// several reports whether a system of these instances can have a reader of the go-aheads,
+// or another builder: then main never goes up without one.
+func (s *signing) several(instances []string) bool { return len(instances) > 1 || s.others }
 
 // Signs implements builder.Remote.
 func (r *Remote) Signs() bool { return r.sign != nil }
@@ -414,10 +420,15 @@ func (s *signing) next(ctx context.Context, last known, commit string, instances
 func unsignable(err error) error {
 	var u *gitws.UnsignableError
 	if errors.As(err, &u) {
-		return stop("this version can't be signed for the instances: %s", u.Why)
+		return &unsignableError{&builder.RefusedError{Here: true, Why: "this version can't be signed for the instances: " + u.Why}}
 	}
 	return err
 }
+
+// unsignableError is the refusal of a version whose files can't be signed.
+type unsignableError struct{ *builder.RefusedError }
+
+func (e *unsignableError) Unwrap() error { return e.RefusedError }
 
 // pushAlone puts k where last is on the server, and leaves main as it is.
 func (r *Remote) pushAlone(ctx context.Context, k, last known, several bool) error {
@@ -519,7 +530,7 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	if err != nil {
 		return err
 	}
-	several := len(instances) > 1
+	several := s.several(instances)
 	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return err
@@ -530,6 +541,12 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 			return nil
 		}
 		err = r.pushBoth(ctx, &srv, last, commit, instances)
+	}
+	var bad *unsignableError
+	if !several && srv.main == commit && errors.As(err, &bad) {
+		// main is there, and no try will change that: as ready does.
+		s.logf("remote: WARNING: no go-ahead for the main that is there: %s", bad.Why)
+		return nil
 	}
 	var no *notTakenError
 	if !errors.As(err, &no) {
@@ -546,17 +563,17 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 }
 
 func severalNeedIt(no *notTakenError) error {
-	return stop("%v, and a system of several instances needs them", no)
+	return stop("%v, and a system of several instances, or one with a --builder-key, needs them", no)
 }
 
 // pushBoth follows last on the server with main at commit and its go-ahead. srv.main moves
 // with what it did.
 func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, instances []string) error {
 	s := r.sign
-	several := len(instances) > 1
+	several := s.several(instances)
 	if last.oid == "" && srv.main != commit {
 		if several {
-			return firstByHand()
+			return r.firstByHand()
 		}
 		if err := r.today(ctx, commit, "the first go-ahead follows it", s.logf); err != nil {
 			return err
@@ -574,12 +591,15 @@ func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit str
 	return r.pushGo(ctx, k, last, commit, several)
 }
 
-func firstByHand() error {
-	return stop("the git server has no go-ahead yet, and its main isn't Cuttle's: with several instances main doesn't go there alone. Push Cuttle's main there by hand once")
+func (r *Remote) firstByHand() error {
+	return r.tell(stop("the git server has no go-ahead yet, and its main isn't Cuttle's: with several instances, or a --builder-key, main doesn't go there alone. Push Cuttle's main there by hand once"),
+		"Nothing is forced by it: git --git-dir %s push %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
 }
 
-// tookOver reports, for a main on the server that has moved away from Cuttle's, that
-// another builder did it: as a refusal, nil otherwise.
+// tookOver is asked when the server's main has moved away from Cuttle's. It refuses when
+// the go-ahead there says more than that somebody changed main by hand: another builder
+// took over, or this machine was restored from a copy and the server is ahead of it. nil:
+// the go-ahead is this Cuttle's last one and names another main, or there is none to say anything.
 func (r *Remote) tookOver(ctx context.Context, head string) error {
 	s := r.sign
 	s.mu.Lock()
@@ -592,20 +612,19 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	if srv.goAhead == "" {
-		return nil
+	several := s.several(instances)
+	if srv.goAhead == "" && !several {
+		return nil // settle would put it back, which isn't for now
 	}
-	_, lerr := r.settle(ctx, srv, len(instances) > 1)
-	saved, err := s.store.GoRefs(ctx)
+	last, err := r.settle(ctx, srv, several)
 	if err != nil {
 		return err
 	}
-	if err := steppedDown(ctx, s.store, saved); err != nil {
-		return err
-	}
-	var ref *builder.RefusedError
-	if lerr != nil && !errors.As(lerr, &ref) {
-		return lerr // not known: no word yet on who moved main
+	for _, i := range last.rec.Instances {
+		if i.Commit == srv.main {
+			return r.tell(stop("the git server's main is newer than the one here, and this Cuttle signed it: it isn't a change by hand"),
+				"This machine or its system repo was restored from a copy. Stop cuttle serve and take that main over: git --git-dir %s fetch %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
+		}
 	}
 	return nil
 }
@@ -621,7 +640,7 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	several := len(instances) > 1
+	several := s.several(instances)
 	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return err
@@ -632,7 +651,7 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	}
 	if srv.main != head {
 		if last.oid == "" && several {
-			return firstByHand()
+			return r.firstByHand()
 		}
 		return nil
 	}
@@ -657,7 +676,7 @@ func (r *Remote) readyOr(ctx context.Context, head string) error {
 	}
 	if in, ierr := r.sign.store.InstancesAt(ctx, head); ierr != nil {
 		return ierr
-	} else if len(in) > 1 {
+	} else if r.sign.several(in) {
 		return severalNeedIt(no)
 	}
 	return nil // the push says it
@@ -682,7 +701,7 @@ func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
 	if err != nil {
 		return err
 	}
-	several := len(instances) > 1
+	several := s.several(instances)
 	if s.notTaken != "" {
 		if several {
 			return severalNeedIt(&notTakenError{s.notTaken})
@@ -700,7 +719,7 @@ func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
 		return err
 	}
 	if saved["go"] == "" {
-		return firstByHand()
+		return r.firstByHand()
 	}
 	return r.atomic(ctx, saved["go"])
 }
@@ -732,7 +751,7 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 		return "", err
 	}
 	err = r.ready(ctx, head)
-	if err == nil && len(instances) > 1 {
+	if err == nil && s.several(instances) {
 		if saved, serr := s.store.GoRefs(ctx); serr == nil && saved["go"] != "" {
 			err = r.atomic(ctx, saved["go"])
 		}
@@ -742,7 +761,7 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 	}
 	var no *notTakenError
 	if errors.As(err, &no) {
-		if len(instances) == 1 {
+		if !s.several(instances) {
 			return no.Error() + ". Changes go there without one, and no other instance could follow this one", nil
 		}
 		if err = severalNeedIt(no); saved["go"] == "" {
@@ -783,7 +802,7 @@ func (r *Remote) fetchGoAhead(ctx context.Context) (record, signature []byte, er
 	}
 	out, err := r.run(ctx, at, "ls-tree", "-r", "-l", "-z", "--full-tree", "refs/look")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, unlessJunk(ctx, err)
 	}
 	// Two files and no more. Any other tree gives nothing, which no key has signed.
 	var got = map[string][]byte{}
@@ -803,11 +822,21 @@ func (r *Remote) fetchGoAhead(ctx context.Context) (record, signature []byte, er
 		}
 		data, err := r.run(ctx, at, "cat-file", "blob", f[2])
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, unlessJunk(ctx, err)
 		}
 		got[name] = []byte(data)
 	}
 	return got[goahead.RecordFile], got[goahead.SignatureFile], nil
+}
+
+// unlessJunk is nil when git itself said no to reading what was fetched: it is no
+// go-ahead at all, and trying again changes nothing. A git that was ended says nothing.
+func unlessJunk(ctx context.Context, err error) error {
+	var ge *gitErr
+	if ctx.Err() == nil && errors.As(err, &ge) && ge.code > 0 {
+		return nil
+	}
+	return err
 }
 
 // runLimited is run under a limit on the size of any file that git writes.

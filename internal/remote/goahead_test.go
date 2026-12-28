@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -23,6 +24,7 @@ type goFixture struct {
 	repo       *gitws.Repo
 	log        []string
 	main       string // local main
+	alone      bool   // no --builder-key: nothing says that another builder can exist
 }
 
 const (
@@ -43,6 +45,7 @@ func newGoFixture(t *testing.T, systemYAML string) *goFixture {
 	if err := os.Chmod(g.sys, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	g.alone = systemYAML == oneInstance
 	g.open()
 	g.merge("system.yaml", systemYAML)
 	g.server("fetch", "-q", g.sys, g.main+":refs/heads/main")
@@ -61,7 +64,11 @@ func (g *goFixture) open() {
 		g.t.Fatal(err)
 	}
 	g.r.trace = old.trace
-	if err := g.r.Sign(g.repo, g.key, []goahead.PublicKey{g.other.Public()}, func(f string, a ...any) {
+	others := []goahead.PublicKey{g.other.Public()}
+	if g.alone {
+		others = nil
+	}
+	if err := g.r.Sign(g.repo, g.key, others, func(f string, a ...any) {
 		g.log = append(g.log, fmt.Sprintf(f, a...))
 	}); err != nil {
 		g.t.Fatal(err)
@@ -367,6 +374,10 @@ func TestAGivenUpOneArrivesLate(t *testing.T) {
 	if r := g.has(second); r.Number != 4 {
 		t.Errorf("number %d", r.Number) // 3 follows 1, and stays given up
 	}
+	// One of ours that is older than the last isn't taken up again.
+	third := g.goRefs()["given-up/3"]
+	g.server("fetch", "-q", g.sys, "+"+third+":"+goRef)
+	g.refused(g.r.CheckMain(ctx, second), "an older one, number 3")
 }
 
 // main is on the server and its go-ahead isn't: somebody let the change in by hand.
@@ -604,14 +615,20 @@ func TestAGoAheadThatIsNotOurs(t *testing.T) {
 		put         func(g *goFixture)
 		want, tells string
 	}{
-		"a stranger's":            {func(g *goFixture) { g.put(stranger, 9, 9) }, "no key held here signed it", "somebody else"},
-		"no signature":            {func(g *goFixture) { g.putFiles(junk) }, "signature can't be read", "somebody else"},
-		"a third file":            {func(g *goFixture) { x := maps.Clone(junk); x["more"] = nil; g.putFiles(x) }, "isn't this Cuttle's last one", "somebody else"},
-		"one far too large":       {func(g *goFixture) { g.putFiles(map[string][]byte{"go.json": make([]byte, 1<<20), "go.sig": nil}) }, "isn't this Cuttle's last one", "somebody else"},
-		"the other's, my term":    {func(g *goFixture) { g.put(g.other, 1, 9) }, "it is of plc-2, term 1", "put the last one back"},
-		"an older one of ours":    {func(g *goFixture) { g.server("update-ref", goRef, g.goRefs()["go"]+"^1") }, "an older one, number 1", "restored from a copy"},
-		"our key, not from here":  {func(g *goFixture) { g.put(g.key, 1, 9) }, "didn't make it", "copy of the key"},
-		"our key, a higher term":  {func(g *goFixture) { g.put(g.key, 2, 9) }, "didn't make it", "copy of the key"},
+		"a stranger's":           {func(g *goFixture) { g.put(stranger, 9, 9) }, "no key held here signed it", "somebody else"},
+		"no signature":           {func(g *goFixture) { g.putFiles(junk) }, "signature can't be read", "somebody else"},
+		"a third file":           {func(g *goFixture) { x := maps.Clone(junk); x["more"] = nil; g.putFiles(x) }, "isn't this Cuttle's last one", "somebody else"},
+		"one far too large":      {func(g *goFixture) { g.putFiles(map[string][]byte{"go.json": make([]byte, 1<<20), "go.sig": nil}) }, "isn't this Cuttle's last one", "somebody else"},
+		"the other's, my term":   {func(g *goFixture) { g.put(g.other, 1, 9) }, "it is of plc-2, term 1", "put the last one back"},
+		"an older one of ours":   {func(g *goFixture) { g.server("update-ref", goRef, g.goRefs()["go"]+"^1") }, "an older one, number 1", "restored from a copy"},
+		"our key, not from here": {func(g *goFixture) { g.put(g.key, 1, 9) }, "didn't make it", "copy of the key"},
+		"our key, a higher term": {func(g *goFixture) { g.put(g.key, 2, 9) }, "didn't make it", "copy of the key"},
+		"a blob": {func(g *goFixture) {
+			p := filepath.Join(g.t.TempDir(), "x")
+			g.ok(os.WriteFile(p, []byte("junk"), 0o600))
+			g.server("update-ref", goRef, g.server("hash-object", "-w", p))
+		}, "isn't this Cuttle's last one", "somebody else"},
+		"a tree":                  {func(g *goFixture) { g.server("update-ref", goRef, g.server("rev-parse", g.main+"^{tree}")) }, "isn't this Cuttle's last one", "somebody else"},
 		"a version of the system": {func(g *goFixture) { g.server("update-ref", goRef, g.main) }, "isn't this Cuttle's last one", "somebody else"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -702,12 +719,24 @@ func TestTheFirstGoAheadNeedsTheSameMain(t *testing.T) {
 			if warn, err := g.r.StartSigning(ctx, g.main); err != nil || !strings.Contains(warn, "by hand once") {
 				t.Errorf("%q %v", warn, err)
 			}
+			line := g.log[0][strings.Index(g.log[0], "git --git-dir"):]
 			if err := g.r.CheckMain(ctx, g.main); err == nil {
 				t.Error("taken")
 			}
 			if err := g.r.PushMain(ctx, g.main); err == nil || g.at(mainRef) != before || g.at(goRef) != "" {
 				t.Errorf("%v; main %s", err, g.at(mainRef))
 			}
+			// The line in the log puts it right, and never over a main that isn't Cuttle's.
+			err := typed(t, t.TempDir(), line)
+			if server == "changed by hand" {
+				if err == nil || g.at(mainRef) != before {
+					t.Errorf("%v; main %s", err, g.at(mainRef))
+				}
+				return
+			}
+			g.ok(err)
+			g.ok(g.r.PushMain(ctx, g.main))
+			g.has(g.main)
 		})
 	}
 }
@@ -749,6 +778,22 @@ func TestWhatCannotBeSigned(t *testing.T) {
 		t.Errorf("%q %v", warn, err)
 	}
 	g.logged("is a symlink")
+	// It is on local main only: it goes up without a go-ahead, and that is all of it.
+	h := newGoFixture(t, oneInstance)
+	h.main = bad(h)
+	git(t, h.sys, "update-ref", "refs/heads/main", h.main)
+	for range 2 {
+		h.log = nil
+		h.ok(h.r.PushMain(ctx, h.main))
+		h.logged("is a symlink")
+		if h.at(mainRef) != h.main || h.at(goRef) != "" {
+			t.Errorf("main %s, go-ahead %q", h.at(mainRef), h.at(goRef))
+		}
+	}
+	h = newGoFixture(t, twoInstances) // several: not without one
+	h.main = bad(h)
+	h.server("fetch", "-q", h.sys, h.main+":refs/heads/main")
+	h.refused(h.r.PushMain(ctx, h.main), "is a symlink")
 	wt := t.TempDir()
 	git(t, wt, "clone", "-q", g.sys, "w")
 	wt = filepath.Join(wt, "w")
@@ -959,6 +1004,8 @@ func TestWithoutTheKeyAStepDownHolds(t *testing.T) {
 			t.Run(name+"/"+saved, func(t *testing.T) {
 				t.Parallel()
 				g := newGoFixture(t, sys)
+				g.alone = false
+				g.open()
 				g.ok(g.r.CheckMain(ctx, g.main))
 				g.put(g.other, 2, 9)
 				says := "plc-2 is the builder now (term 2)"
@@ -1055,13 +1102,210 @@ func TestAnotherBuilderTookOverAndPushed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			g := newGoFixture(t, sys)
+			g.alone = false
+			g.open()
 			g.ok(g.r.CheckMain(ctx, g.main))
 			g.put(g.other, 2, 9)
 			g.server("fetch", "-q", g.sys, g.commit(t, g.main, "theirs", "x")+":refs/heads/main")
 			for range 2 { // found on the server, then as saved
 				g.refused(g.r.CheckMain(ctx, g.main), "plc-2 is the builder now (term 2)")
 				g.server("update-ref", "-d", goRef)
+				g.alone = sys == oneInstance // and as saved with the other key left out
+				g.open()
 			}
 		})
+	}
+}
+
+// This machine was restored from a copy: the server is ahead, with this Cuttle's own key.
+// That isn't somebody's hand, for which the card has a command that puts the older main back.
+func TestARestoredMachineIsNotAChangeByHand(t *testing.T) {
+	t.Parallel()
+	for name, sys := range map[string]string{"one": oneInstance, "two": twoInstances} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGoFixture(t, sys)
+			g.ok(g.r.CheckMain(ctx, g.main))
+			old, oldGo := g.main, g.goRefs()["go"]
+			g.change("one")
+			g.change("two")
+			git(t, g.sys, "update-ref", "refs/heads/main", old)
+			git(t, g.sys, "update-ref", "refs/cuttle/go", oldGo)
+			on := g.main
+			g.main = old
+			g.open()
+			says := func(want string) {
+				t.Helper()
+				err := g.r.CheckMain(ctx, old)
+				g.refused(err, want)
+				var ref *builder.RefusedError
+				if errors.As(err, &ref) && (ref.Diverged || !ref.Here || ref.Theirs != "") {
+					t.Errorf("%+v", ref)
+				}
+			}
+			says("didn't make it")
+			g.logged("restored from a copy")
+			// The two lines in the log, one after the other, put it right.
+			line := func(end string) string {
+				l := g.log[len(g.log)-1]
+				l, _, _ = strings.Cut(l[strings.Index(l, "git --git-dir"):], end)
+				g.log = nil
+				return l
+			}
+			g.ok(typed(t, t.TempDir(), line(" . Or")))
+			says("this Cuttle signed it")
+			g.ok(typed(t, t.TempDir(), line("\n")))
+			g.ok(g.r.CheckMain(ctx, on))
+			git(t, g.sys, "update-ref", "refs/heads/main", old)
+			if sys == twoInstances {
+				// Nobody's key, and none at all: neither says that a person moved main.
+				g.putFiles(map[string][]byte{"go.json": []byte("{}\n"), "go.sig": []byte("x\n")})
+				says("isn't this Cuttle's last one")
+				g.server("update-ref", "-d", goRef)
+				says("gone from the git server")
+			}
+			if g.at(mainRef) != on {
+				t.Error("main was moved")
+			}
+		})
+	}
+}
+
+// One instance in the system, and another builder's key: that builder may have taken over
+// before the go-ahead went missing, so this Cuttle doesn't put its own back.
+func TestABuilderKeyCountsAsSeveral(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, oneInstance)
+	g.alone = false
+	g.open()
+	g.ok(g.r.CheckMain(ctx, g.main))
+	g.change("one")
+	on := g.main
+	g.put(g.other, 2, 9)
+	g.server("update-ref", "-d", goRef)
+	g.refused(g.r.CheckMain(ctx, g.main), "gone from the git server")
+	g.refused(g.r.PushMain(ctx, g.merge("f", "two")), "gone from the git server")
+	if g.at(goRef) != "" || g.at(mainRef) != on {
+		t.Error("something was pushed")
+	}
+
+	// And main never goes up alone.
+	for _, set := range []func(g *goFixture){
+		func(g *goFixture) { g.hook("update", refuseGo) },
+		func(g *goFixture) { g.server("config", "receive.advertiseAtomic", "false") },
+	} {
+		g = newGoFixture(t, oneInstance)
+		g.alone = false
+		g.open()
+		on = g.main
+		set(g)
+		if _, err := g.r.StartSigning(ctx, g.main); err == nil {
+			t.Error("it starts")
+		}
+		g.refused(g.r.CheckMain(ctx, g.main), "--builder-key")
+		if err := g.r.PushMain(ctx, g.merge("f", "one")); err == nil || g.at(mainRef) != on {
+			t.Errorf("%v; main %s", err, g.at(mainRef))
+		}
+	}
+}
+
+// The look at the server's go-ahead was cut off: nothing is known, and that isn't junk.
+func TestALookThatIsCutOffIsNoVerdict(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"ls-tree", "cat-file"} {
+		g := newGoFixture(t, twoInstances)
+		g.ok(g.r.CheckMain(ctx, g.main))
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		hit := false
+		g.r.trace = func(argv, _ []string) {
+			if slices.Contains(argv, at) {
+				hit = true
+				cancel()
+			}
+		}
+		if _, _, err := g.r.fetchGoAhead(cctx); err == nil || !hit {
+			t.Errorf("cut off at %s (%v): no error", at, hit)
+		}
+	}
+	if unlessJunk(ctx, &gitErr{code: -1}) == nil {
+		t.Error("a git that was killed counts as an answer")
+	}
+}
+
+// The docs' lines for a stolen or lost key, as they are written: from a builder that
+// refuses every change to a push that works.
+func TestTheDocsLinesForANewKey(t *testing.T) {
+	t.Parallel()
+	doc, err := os.ReadFile("../../docs/Git-server.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, part, ok := strings.Cut(string(doc), "### A key was stolen or lost")
+	_, part, ok2 := strings.Cut(part, "```sh\ngit ")
+	lines, _, ok3 := strings.Cut(part, "```")
+	if !ok || !ok2 || !ok3 {
+		t.Fatal("the docs have no lines")
+	}
+	for name, sys := range map[string]string{"one": oneInstance, "two": twoInstances} {
+		for _, lost := range []bool{false, true} { // the system repo's go-aheads too
+			t.Run(fmt.Sprint(name, " lost ", lost), func(t *testing.T) {
+				t.Parallel()
+				g := newGoFixture(t, sys)
+				g.ok(g.r.CheckMain(ctx, g.main))
+				g.change("one")
+				g.hook("pre-receive", "exit 1") // leaves one that waits and one given up
+				for _, c := range []string{"x", "y"} {
+					if g.r.PushMain(ctx, g.merge("f", c)) == nil {
+						t.Fatal("pushed")
+					}
+				}
+				g.hook("pre-receive", "")
+				git(t, g.sys, "update-ref", "refs/heads/main", g.at(mainRef))
+				g.main = g.at(mainRef)
+				if lost {
+					for n := range g.goRefs() {
+						g.ok(g.repo.DropGoRef(ctx, n))
+					}
+				}
+				if g.key, err = goahead.NewKey("plc-1", g.key.System); err != nil {
+					t.Fatal(err)
+				}
+				g.open()
+				if err := g.r.CheckMain(ctx, g.main); err == nil {
+					t.Fatal("no refusal")
+				}
+				do := strings.NewReplacer("~/system.git", g.sys, "https://git.example.com/plant.git", "file://"+g.remote).Replace("git " + lines)
+				g.ok(typed(t, t.TempDir(), "set -e\n"+do))
+				g.open()
+				if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil {
+					t.Fatalf("%q %v", warn, err)
+				}
+				g.change("two")
+				if r := g.has(g.main); r.Key != g.key.ID() || r.Number != 2 {
+					t.Errorf("%+v", r)
+				}
+			})
+		}
+	}
+	// They don't undo a step-down.
+	g := newGoFixture(t, twoInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	g.put(g.other, 2, 9)
+	g.refused(g.r.CheckMain(ctx, g.main), "is the builder now")
+	g.ok(typed(t, t.TempDir(), strings.NewReplacer("~/system.git", g.sys, "https://git.example.com/plant.git", "file://"+g.remote).Replace("git "+lines)))
+	g.refused(g.r.CheckMain(ctx, g.main), "is the builder now")
+}
+
+// The log has the address in its commands, so an address with a login in it is refused.
+func TestNoLoginInTheAddress(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	for _, u := range []string{"https://me:s3cret@git.example.com/a/b.git", "https://s3cret@git.example.com/a/b.git", "https://git.example.com/a/b.git?token=s3cret"} {
+		cfg := f.r.cfg
+		cfg.URL = u
+		if _, err := New(cfg); err == nil || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: %v", u, err)
+		}
 	}
 }

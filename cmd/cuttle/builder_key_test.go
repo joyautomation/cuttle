@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
@@ -51,12 +52,31 @@ func TestBuilderKeyCommand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "c")); err == nil {
 		t.Error("a refused command left a key")
 	}
+	// A copy on a stick that knows no modes is checked all the same. serve takes none such.
+	stick := filepath.Join(dir, "stick.key")
 	key, _ := os.ReadFile(a)
+	os.WriteFile(stick, key, 0o600)
+	os.Chmod(stick, 0o755)
+	code, ss := run("show", stick)
+	if code != 0 || !strings.Contains(ss, "a private key, whole") || !strings.Contains(ss, "mode 0600") || field(ss, "key id:") != field(sa, "key id:") {
+		t.Errorf("%d %s", code, ss)
+	}
+	if strings.Contains(sa, "mode 0600") {
+		t.Errorf("of a key that is right: %s", sa)
+	}
+	if _, err := goahead.ReadPrivate(stick); err == nil {
+		t.Error("serve would take it")
+	}
+	damaged := bytes.Replace(key, []byte(`"private": "`), []byte(`"private": "AAAA`), 1)
+	os.WriteFile(stick, damaged, 0o755)
+	if code, out := run("show", stick); code == 0 || strings.Contains(out, "whole\n") {
+		t.Errorf("a damaged copy: %s", out)
+	}
 	secret := field(string(key), `"private": `)
 	if len(secret) < 40 {
 		t.Fatalf("no private key in %d bytes", len(key))
 	}
-	if strings.Contains(sa+pa, strings.Trim(secret, `",`)) {
+	if strings.Contains(sa+pa+ss, strings.Trim(secret, `",`)) {
 		t.Error("show printed the private key")
 	}
 }

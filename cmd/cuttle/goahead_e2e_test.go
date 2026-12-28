@@ -286,6 +286,102 @@ func TestServeWithoutTheKeyItHad(t *testing.T) {
 	}
 }
 
+// The machine was restored from an older copy, and a revert waits: its card has no command,
+// which would put the older main over the newer approved one.
+func TestARestoredMachinesCardForcesNothing(t *testing.T) {
+	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
+	e.script("naut", servingNaut(t))
+	remoteDir := filepath.Join(e.tmp, "remote.git")
+	gitOut(t, e.repo, "clone", "-q", "--bare", e.repo, remoteDir)
+	keyFile, tokenFile := filepath.Join(e.tmp, "a.key"), filepath.Join(e.tmp, "remote.token")
+	if out, err := exec.Command(e.cuttle, "builder-key", "new", "--name", "a", "--out", keyFile).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	os.WriteFile(tokenFile, []byte(e2eToken+"\n"), 0o600)
+	srv := e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", e.script("agent", agentEdits),
+		"--remote", "file://"+remoteDir, "--remote-token-file", tokenFile, "--remote-no-ci", "--signing-key", keyFile)
+	c, bad := e.fileRequestText("make the lift faster")
+	var d api.Detail
+	until := func(id, what string, ok func() bool) {
+		t.Helper()
+		waitFor(t, id+" "+what, 60*time.Second, func() bool { d = c.detail(id); return ok() })
+	}
+	review := func() bool { return d.State == store.Review }
+	post := func(path, body string) []byte {
+		t.Helper()
+		st, b := c.do("POST", "/_cuttle/api/requests/"+path, "application/json", strings.NewReader(body))
+		if st/100 != 2 {
+			t.Fatalf("%s: %d %s", path, st, b)
+		}
+		return b
+	}
+	approve := func(id string) {
+		t.Helper()
+		until(id, "in review", review)
+		post(id+"/approve", fmt.Sprintf(`{"round":%d,"commit":%q,"tree":%q}`, d.Round, d.Commit, d.Tree))
+	}
+	approve(bad)
+	until(bad, "applied", func() bool { return d.State == store.Applied })
+	var made api.CreateResponse
+	if err := json.Unmarshal(post(bad+"/revert", "{}"), &made); err != nil {
+		t.Fatal(err)
+	}
+	until(made.ID, "in review", review)
+
+	// What the server has from after the copy: a newer main, and its go-ahead by this key.
+	key, err := goahead.ReadPrivate(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(e.tmp, "wt")
+	inWT := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", wt, "-c", "user.name=x", "-c", "user.email=x@example.com"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	put := func(ref string, files map[string][]byte) string {
+		t.Helper()
+		for n, b := range files {
+			if err := os.WriteFile(filepath.Join(wt, n), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		inWT("add", "-A")
+		inWT("commit", "-q", "-m", "x")
+		inWT("push", "-q", "-f", "origin", "HEAD:"+ref)
+		return inWT("rev-parse", "HEAD")
+	}
+	os.Mkdir(wt, 0o755)
+	inWT("clone", "-q", remoteDir, ".")
+	newer := put("refs/heads/main", map[string][]byte{"newer.txt": []byte("x\n")})
+	rec, sig, err := key.Sign(goahead.Record{Term: 1, Number: 40, At: "2026-01-02T03:04:05Z", Complete: true,
+		Instances: []goahead.Instance{{Name: "a", Commit: newer, Files: strings.Repeat("0", 64)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inWT("checkout", "-q", "--orphan", "go")
+	inWT("rm", "-rfq", ".")
+	put("refs/cuttle/go", map[string][]byte{"go.json": rec, "go.sig": sig})
+
+	approve(made.ID)
+	until(made.ID, "waits", func() bool { return d.Remote != nil && d.Remote.Trouble != "" })
+	for range 3 { // and at the tries after it
+		if d.State != store.Approved || d.Remote.Trouble != store.TroubleRefused || d.GitFix != "" || d.Remote.Theirs != "" ||
+			!strings.Contains(d.Remote.Detail, "this Cuttle's own key") {
+			t.Fatalf("%s %+v, commands %q\n%s", d.State, d.Remote, d.GitFix, srv.out.String())
+		}
+		time.Sleep(time.Second)
+		d = c.detail(made.ID)
+	}
+	if got := gitOut(t, remoteDir, "rev-parse", "refs/heads/main"); got != newer {
+		t.Errorf("main on the server is %s", got)
+	}
+}
+
 // Several instances and a server that takes no go-aheads: serve says so and ends.
 func TestServeRefusesAServerWithoutGoAheads(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}]\nroles: [{role: builder, on: a}]\n")

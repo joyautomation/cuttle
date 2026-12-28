@@ -63,7 +63,9 @@ Until the push is through:
 A system can have more instances than the one that builds. They need to know which version a person approved, and the git
 server alone can't tell them: whoever can push to it could name any. So the builder signs. With `--signing-key`, every
 push of `main` takes a **go-ahead** along: a small signed record at `refs/cuttle/go` that names, for each instance, the
-commit that it may run and a hash of that commit's files. `main` and the go-ahead land together or not at all.
+commit that it may run and a hash of that commit's files. `main` and the go-ahead land together or not at all, with three
+exceptions: the first go-ahead follows `main`, with one instance `main` can go alone to a server that takes no go-aheads, and
+somebody can let `main` in by hand. In the first and the last case Cuttle adds the go-ahead.
 
 `cuttle serve` doesn't follow another instance's go-aheads yet. This is the builder's half. A system that never had a
 `--signing-key` works as before.
@@ -101,7 +103,8 @@ If the builder's disk is lost and no copy of its key exists, every other instanc
 
 1. Copy the private key to a USB stick: `cp ~/keys/plc-1.key /media/stick/`.
 2. Check the copy: `cuttle builder-key show /media/stick/plc-1.key`. It must say `a private key, whole`, and the key id must
-   be the one that `cuttle builder-key show ~/keys/plc-1.key` prints.
+   be the one that `cuttle builder-key show ~/keys/plc-1.key` prints. Many sticks know no file modes. `show` then adds that
+   `cuttle serve` doesn't take the key from there. That's no fault of the copy: after copying it back, run `chmod 600` on it.
 3. Unplug the stick and lock it away. Whoever has the key and may push to the git server decides what the plant runs.
 
 ### Set up the git server
@@ -117,7 +120,16 @@ A server that takes no go-aheads is no use for several instances: `serve` says s
 and the units run, but with several instances no change goes out.
 
 Before the first go-ahead, the server's `main` and Cuttle's must be the same commit. If they aren't, a system of one instance
-sorts that out with its next change. With several, push Cuttle's `main` there by hand once.
+sorts that out with its next change. With several, push Cuttle's `main` there by hand once. `~/system.git` stands for the
+system repo (`--repo`), and the address for the one given with `--remote`. The log has the line with yours:
+
+```sh
+git --git-dir ~/system.git push https://git.example.com/plant.git refs/heads/main:refs/heads/main
+```
+
+It forces nothing. If git refuses it, the server's `main` has commits that Cuttle's lacks: look at those first.
+
+With a `--builder-key`, Cuttle keeps the rules for several instances, however many the system has: another builder can exist.
 
 ### What can't be signed
 
@@ -145,16 +157,36 @@ git command to use. The units keep running.
 
 | What Cuttle says | What it can be | What to do |
 |---|---|---|
-| the go-ahead is gone | somebody deleted the ref, or the server was restored | First make sure that no other builder has taken over. Then put it back with the command in the log. With one instance Cuttle does it by itself |
+| the go-ahead is gone | somebody deleted the ref, or the server was restored | First make sure that no other builder has taken over. Then put it back with the command in the log. With one instance and no `--builder-key`, Cuttle does it by itself |
 | it is an older one | the server was restored from a copy | the same |
 | no key held here signed it | somebody else wrote there | Find out who can push. Then the same |
-| it has this Cuttle's own key, and this Cuttle didn't make it | this machine or its system repo was restored from a copy | Take the server's over with the command in the log |
+| it has this Cuttle's own key, and this Cuttle didn't make it | this machine or its system repo was restored from a copy | Take the server's over with the command in the log. Cuttle then says that the server's `main` is newer than the one here. Stop `serve`, take that over too with the next command in the log, and start it again |
 | the same | **somebody has a copy of the key** | See below |
+| the go-ahead saved in the system repo doesn't hold with the keys given | `serve` was given a new key | See below |
 | another instance is the builder now | it has taken over, with its own key | This Cuttle pushes nothing any more |
 
-### A key was stolen
+### A key was stolen or lost
 
 A thief needs the key **and** the right to push. Take the right away first, since that works at once:
 
-1. Withdraw the builders' push access at the git server, and give a new token only to the builder that you trust.
-2. Make new keys, and give every instance the new public ones.
+1. Withdraw the builders' push access at the git server, and give a new token only to the builder that you trust. Then look at
+   what the server's `main` has. It must be what you approved.
+2. Make a new key with `cuttle builder-key new`. If the other builder's key stays, name its public file with `--system-from`.
+   Give every instance the new public key.
+3. Stop `cuttle serve`. The last go-ahead is signed with the old key, and with the new one Cuttle would refuse every change
+   because of it. Remove it here and on the server.
+
+   **Only do this if no other builder has taken over since, and only after step 1.** Whoever may still push with the old key
+   could put a go-ahead back.
+
+```sh
+git --git-dir ~/system.git for-each-ref --format='delete %(refname)' refs/cuttle/go refs/cuttle/pending refs/cuttle/given-up |
+  git --git-dir ~/system.git update-ref --stdin
+git --git-dir ~/system.git push https://git.example.com/plant.git :refs/cuttle/go
+```
+
+4. Start `cuttle serve` with the new `--signing-key`. When the server's `main` and Cuttle's are the same commit, it signs the
+   first go-ahead at once.
+
+For a key that is lost, with no copy, do steps 2 to 4. The lines leave it in place when Cuttle has saved that another instance
+is the builder now, and it goes on refusing.
