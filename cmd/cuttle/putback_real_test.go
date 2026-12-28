@@ -59,11 +59,11 @@ func putLift(t *testing.T, agent string) (l *realLift, change string) {
 			l.down()
 		}
 	}()
-	for _, v := range []string{`{"name":"Lim","value":{"Hi":33.5,"On":true}}`, `{"name":"Old","value":8.5}`, `{"name":"Other","value":9.25}`,
+	for _, v := range []string{`{"name":"Lim","value":{"Hi":83.5,"On":true}}`, `{"name":"Old","value":8.5}`, `{"name":"Other","value":9.25}`,
 		`{"name":"P101.SpeedSP","value":71.5}`, `{"name":"Kick","value":true}`} {
 		l.write(v)
 	}
-	l.saved("61.5", "33.5", "8.5", "9.25", "71.5", `"Kept": 7`)
+	l.saved("61.5", "83.5", "8.5", "9.25", "71.5", `"Kept": 7`)
 	l.write(`{"name":"Kick","value":false}`)
 	change = l.approved()
 	if d := l.until(change, store.Applied); d.Apply.Units[0].Lost == nil {
@@ -228,7 +228,7 @@ func TestTickedValuesComeBackWithTheRevert(t *testing.T) {
 		t.Errorf("the result says %v, lost %+v", got, d.Apply.Units[0].Lost)
 	}
 	for _, c := range []struct{ want, got string }{
-		{"61.5", l.tag("tags", "Setpoint")}, {`{"Hi":33.5,"On":true}`, l.tag("tags", "Lim")}, {"8.5", l.tag("tags", "Old")},
+		{"61.5", l.tag("tags", "Setpoint")}, {`{"Hi":83.5,"On":true}`, l.tag("tags", "Lim")}, {"8.5", l.tag("tags", "Old")},
 		{"71.5", l.tag("tags", "P101", "SpeedSP")}, {"7", l.tag("locals", "Kept")}, {"9.25", l.tag("tags", "Other")},
 	} {
 		if c.got != c.want {
@@ -240,9 +240,9 @@ func TestTickedValuesComeBackWithTheRevert(t *testing.T) {
 
 	clean := func(what, s string) {
 		t.Helper()
-		for _, v := range []string{"61.5", "71.5", "33.5"} {
-			if strings.Contains(s, v) {
-				t.Errorf("%s gives %s away", what, v)
+		for _, v := range []string{"61.5", "71.5", "83.5"} {
+			if i := strings.Index(s, v); i >= 0 {
+				t.Errorf("%s gives %s away: %q", what, v, s[max(0, i-20):min(len(s), i+len(v)+20)])
 			}
 		}
 	}

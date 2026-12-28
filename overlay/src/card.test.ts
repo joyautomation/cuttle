@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { alsoText, atStartText, aheadLines, aheadNotice, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
-import type { Detail, RemoteGate, UnitApply } from './types';
+import type { Detail, InstanceEvent, RemoteGate, UnitApply } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
 
@@ -311,7 +311,7 @@ describe('savedText', () => {
 		expect(s.at).toMatch(/^Checked with what lift had saved, .+\.$/);
 		expect(s.lines.map((l) => l.text)).toEqual(['LevelSP: 71.5 now, would start at 62. Its type changes.',
 			'OldName: 8.5 now. The change removes it, or no longer saves it.', 'And 2 more. The change removes them, or no longer saves them.']);
-		expect(s.end).toBe('Write them down if they still matter: a revert does not bring them back.');
+		expect(s.end).toBe('A revert does not bring them back by itself: its card offers the old values to tick where it can. Write them down if they still matter.');
 		expect([s.mild, s.left]).toEqual([false, true]);
 		const hidden = savedText({ unit: 'lift', at, lines }, { values: [], why: 'sign-in' });
 		expect(hidden.lines[0].text).toBe('LevelSP. Its type changes.');
@@ -750,5 +750,32 @@ describe('alsoText', () => {
 		const t = alsoText({ unit: 'lift', requests: [{ id: 'r-2', revert: true }, ...Array.from({ length: 6 }, (_, i) => ({ id: 'r-c' + i }))] });
 		expect(t.items.map((i) => i.word + i.id).slice(0, 2)).toEqual(['the revert r-2', 'the change r-c0']);
 		expect([t.items.length, t.more, t.post]).toEqual([5, 2, " on lift, which didn't take them."]);
+	});
+});
+
+import { runsNow } from './card';
+describe('runsNow', () => {
+	const units = (...u: { unit: string; ok: boolean }[]) => u as unknown as UnitApply[];
+	const d = (over: Partial<Detail> = {}) => ({ id: 'r-4', apply: { commit: 'm', ok: false, units: units({ unit: 'tank', ok: false }, { unit: 'pump', ok: false }, { unit: 'sim', ok: true }) },
+		apply_runs: [{ unit: 'tank', commit: '0123456789abcdef' }, { unit: 'pump' }, { unit: 'sim', commit: 'fedcba9876543210' }], ...over }) as unknown as Detail;
+	it('names what a unit that did not take the change runs, and says down without a version', () => {
+		expect(runsNow(d(), 'tank')).toBe('tank runs 0123456789ab, without this change.');
+		expect(runsNow(d(), 'pump')).toBe('pump is down now.');
+		expect(runsNow(d({ revert_of: 'r-1' }), 'tank')).toBe('tank runs 0123456789ab, without this revert.');
+	});
+	it('says nothing of a unit that took it, or without word of what runs', () => {
+		expect(runsNow(d(), 'sim')).toBeUndefined();
+		expect(runsNow(d({ apply_runs: undefined }), 'tank')).toBeUndefined();
+		expect(runsNow(d({ apply_runs: [{ unit: 'tank', commit: 'aa', has: true }] }), 'tank')).toBeUndefined();
+	});
+	it('says it of a unit that is not healthy', () => {
+		const told = { instance: 'a', runners: [], units: [{ unit: 'tank', healthy: false }, { unit: 'pump', healthy: false }] } as unknown as InstanceEvent;
+		expect(runsNow(d(), 'tank', told)).toBe("tank runs 0123456789ab, without this change, but isn't healthy.");
+		expect(runsNow(d(), 'pump', told)).toBe('pump is down now.');
+	});
+	it("leaves the unit to the last start's own words where it has some", () => {
+		const told = { instance: 'a', runners: [], units: [], start_failed: [{ unit: 'tank', commit: 'c', request: 'r-4' }] };
+		expect(runsNow(d(), 'tank', told)).toBeUndefined();
+		expect(runsNow(d(), 'pump', told)).toBe('pump is down now.');
 	});
 });

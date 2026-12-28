@@ -987,3 +987,53 @@ func TestAStartWritesNothingOverANewerResult(t *testing.T) {
 		t.Errorf("results %d, before %d; %+v", r.Results, was.Results, r.Apply)
 	}
 }
+
+// What each unit runs of a change that didn't get onto all of them stands on the card also where
+// it can't be tried again, and only for a person. Where nobody can say what runs, nothing does.
+func TestTheCardSaysWhatRunsWithoutTheOffer(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(e *crashEnv, id string)
+		lift string // what lift runs: "good", or "" for down
+	}{
+		"failed":                  {func(*crashEnv, string) {}, "good"},
+		"a revert of it is open":  {func(e *crashEnv, id string) { e.revert(id) }, "good"},
+		"a newer change is on it": {func(e *crashEnv, _ string) { e.merged() }, "good"},
+		"the unit is down":        {func(e *crashEnv, _ string) { delete(e.h.runs, "lift") }, ""},
+	} {
+		e, good, id := failed(t)
+		c.do(e, id)
+		d, err := e.service().Get(e.ctx, front, id)
+		e.ok(err)
+		want := c.lift
+		if want == "good" {
+			want = good
+		}
+		if len(d.ApplyRuns) != 2 || d.ApplyRuns[0] != (api.AgainUnit{Unit: "lift", Commit: want}) || !d.ApplyRuns[1].Has {
+			t.Errorf("%s: %+v", name, d.ApplyRuns)
+		}
+		if offered := d.ApplyAgain != nil; offered != (name == "failed" || name == "the unit is down") {
+			t.Errorf("%s: offered %v", name, offered)
+		}
+		if a, err := e.service().Get(e.ctx, agent, id); err != nil || a.ApplyRuns != nil {
+			t.Errorf("%s, an agent: %+v, %v", name, a.ApplyRuns, err)
+		}
+	}
+	e, _, id := failed(t)
+	for name, runs := range map[string]func(string) (map[string]string, error){
+		"nobody knows": nil,
+		"it is unread": func(string) (map[string]string, error) { return nil, errors.New("no system.yaml") },
+	} {
+		e.b.Runs = runs
+		d, err := e.service().Get(e.ctx, front, id)
+		e.ok(err)
+		if d.ApplyRuns != nil {
+			t.Errorf("%s: %+v", name, d.ApplyRuns)
+		}
+	}
+	// While it is being put there again, the card shows the try before and says so.
+	e, _, id = failed(t)
+	e.ok(e.tryAgain(id))
+	if d, err := e.service().Get(e.ctx, front, id); err != nil || d.ApplyRuns != nil {
+		t.Errorf("during a try: %+v, %v", d.ApplyRuns, err)
+	}
+}
