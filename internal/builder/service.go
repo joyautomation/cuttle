@@ -603,6 +603,7 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 	if only(c, authz.Front) == nil && person(c) == nil {
 		d.Saved = s.Builder.SavedChecks(ctx, r)
 		d.AlsoPuts = s.Builder.AlsoPuts(ctx, r)
+		d.Undo = s.Builder.Undo(ctx, r)
 		o, err := s.overrideView(ctx, r)
 		if err != nil {
 			s.Logf("service: %s: whether its failed checks can be overridden is unread: %v", r.ID, err)
@@ -1128,6 +1129,16 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 	}
 	if (target.State != store.Applied && target.State != store.ApplyFailed) || target.Merge == "" {
 		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: "only an applied request can be reverted"}
+	}
+	// The card said so if it knew. Without an answer the revert is filed, and tried in its turn.
+	if u := s.Builder.Undo(ctx, target); u != nil && (u.Out || u.Overlap) {
+		why := "it can't be taken out alone: a later change overlaps with it"
+		if u.Gone != nil {
+			why = "request " + u.Gone.ID + " has taken it out already"
+		} else if u.Out {
+			why = "main no longer has this change"
+		}
+		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: why}
 	}
 	// These words are Cuttle's, so they don't repeat a key, or the start of one
 	// where the title was cut.

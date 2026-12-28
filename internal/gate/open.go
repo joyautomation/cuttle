@@ -34,7 +34,7 @@ type firstRun struct {
 }
 
 const (
-	whyRevert = "this request goes back to an older state, and that isn't held up for them. The screens of that older state were not opened either"
+	whyRevert = "this request takes a change out, and that isn't held up for them. The screens as they are without it were not opened either"
 	whyNone   = "the gate has no browser that can open them"
 	whyBroken = "the gate's browser can't be used. The log of cuttle serve says why"
 )

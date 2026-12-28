@@ -204,7 +204,7 @@ func TestNotOpened(t *testing.T) {
 		spec  builder.GateSpec
 		want  string
 	}{
-		{"a revert", nil, builder.GateSpec{Revert: true}, "The screens of that older state were not opened either"},
+		{"a revert", nil, builder.GateSpec{Revert: true}, "The screens as they are without it were not opened either"},
 		{"little memory", func(o *opener) { o.may = errors.New("too little memory") }, builder.GateSpec{}, "can't be used now: too little memory"},
 		{"a browser that doesn't work", func(o *opener) { o.says = broken }, builder.GateSpec{}, whyBroken},
 		{"a link", func(o *opener) { os.Symlink("main.st", filepath.Join(o.exp, "units/u/link")) }, builder.GateSpec{}, `"link" is neither a file nor a folder`},

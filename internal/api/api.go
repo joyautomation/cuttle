@@ -173,6 +173,9 @@ type Detail struct {
 	// them again. It is read from what the units run now, and only what is known is in it.
 	// Empty for an agent.
 	AlsoPuts []AlsoPut `json:"also_puts,omitempty"`
+	// Undo is what reverting takes out and leaves, for a person: on a change that can be
+	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
+	Undo *Undo `json:"undo,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
 	// it, one line, when that lets a revert through. Empty for an agent.
 	GitFix string `json:"git_fix,omitempty"`
@@ -225,6 +228,42 @@ type AlsoPut struct {
 type AlsoRequest struct {
 	ID     string `json:"id"`
 	Revert bool   `json:"revert,omitempty"`
+}
+
+// Undo is about main as it is at the look. What couldn't be found out in time is left out:
+// none of Clean, Overlap and Out is then set.
+type Undo struct {
+	Of UndoRef `json:"of"` // the change that is taken out
+	// Out: main no longer has the change, and nothing else is said but Gone, the revert that
+	// took it out, if a request did, and GoneState, that one's state. Only "applied" says that
+	// the plant doesn't run the change any more.
+	Out       bool     `json:"out,omitempty"`
+	Gone      *UndoRef `json:"gone,omitempty"`
+	GoneState string   `json:"gone_state,omitempty"`
+	// Later are the changes that came after it and stay, those of the same units first, and
+	// newest first in each; LaterMore is how many more there are.
+	Later     []UndoRef `json:"later"`
+	LaterMore int       `json:"later_more,omitempty"`
+	// Mixed: main has more than the change since, so what the revert gives has not run before.
+	Mixed bool `json:"mixed,omitempty"`
+	// Clean: it can be taken out alone. Overlap: it can't. Neither: nobody knows. Way are the
+	// later changes to the files where it overlaps, all of them and newest first: not each has
+	// to be in the way. None when no request made them.
+	Clean   bool      `json:"clean,omitempty"`
+	Overlap bool      `json:"overlap,omitempty"`
+	Way     []UndoRef `json:"way,omitempty"`
+	// Same are the later changes to a file that the change is about, when nothing overlaps:
+	// they may need what it brought.
+	Same     []UndoRef `json:"same,omitempty"`
+	SameMore int       `json:"same_more,omitempty"`
+	// SameUnknown: there are later changes, and whether Same has any couldn't be found out.
+	SameUnknown bool `json:"same_unknown,omitempty"`
+}
+
+// UndoRef is a request by its title, which is "" when the request isn't kept any more.
+type UndoRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // Override: Hash goes back in ApproveBody.Override. With Blocked, a sentence without its

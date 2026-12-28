@@ -7,10 +7,10 @@ import (
 	"slices"
 )
 
-// A revert whose checks ran and failed is still a revert that a person may want: the
-// plant ran before the change that it takes out, and a check can be newer or stricter. A
-// failed build is another thing, and so is a check that didn't finish. This file says
-// which is which. An ID that it doesn't know counts as a failed build.
+// A revert whose checks ran and failed is still a revert that a person may want: a check can
+// be newer or stricter than what the plant ran before the change that it takes out. With
+// later changes in it, the mix has not run before, and the card says so. A failed build is
+// another thing, and so is a check that didn't finish. This file says which is which. An ID that it doesn't know counts as a failed build.
 
 // NautPin is the Nautilus commit that the two lists below were judged for (the pin,
 // overlay/diagram/NAUTILUS_PIN). Another naut can give the same ID from another place,

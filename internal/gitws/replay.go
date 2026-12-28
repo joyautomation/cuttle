@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -106,19 +108,19 @@ func (r *Repo) changedPaths(ctx context.Context, from, to string) ([]changedPath
 }
 
 // mergeTree merges ours and theirs over base in memory, writing no work
-// tree. It returns the tree, or the conflict text.
-func (r *Repo) mergeTree(ctx context.Context, base, ours, theirs string) (string, string, error) {
+// tree. It returns the tree, or the conflict.
+func (r *Repo) mergeTree(ctx context.Context, base, ours, theirs string) (string, conflict, error) {
 	out, err := r.run(ctx, nil, nil, "merge-tree", "--write-tree", "--name-only", "--merge-base="+base, ours, theirs)
 	if err != nil && exitCode(err) != 1 {
-		return "", "", err
+		return "", conflict{}, err
 	}
 	tree, rest, _ := strings.Cut(string(out), "\n")
 	tree = strings.TrimSpace(tree)
 	if err := checkOID("merged tree", tree); err != nil {
-		return "", "", err
+		return "", conflict{}, err
 	}
 	if err == nil {
-		return tree, "", nil
+		return tree, conflict{}, nil
 	}
 	files, msgs, _ := strings.Cut(rest, "\n\n")
 	var lines []string
@@ -130,7 +132,27 @@ func (r *Repo) mergeTree(ctx context.Context, base, ours, theirs string) (string
 	if len(lines) == 0 {
 		lines = append(lines, "CONFLICT in: "+strings.Join(strings.Fields(files), ", "))
 	}
-	return "", strings.ToValidUTF8(strings.Join(lines, "\n"), "�"), nil
+	var paths []string
+	for _, l := range strings.Split(files, "\n") {
+		if strings.HasPrefix(l, `"`) { // git's quoting of a name with odd characters
+			q, err := strconv.Unquote(l)
+			if err != nil {
+				continue
+			}
+			l = q
+		}
+		if l != "" {
+			paths = append(paths, l)
+		}
+	}
+	return "", conflict{strings.ToValidUTF8(strings.Join(lines, "\n"), "�"), paths}, nil
+}
+
+// conflict is why a merge didn't apply, and the files that it is about, as far as git names
+// them. Without a text there is none.
+type conflict struct {
+	text  string
+	paths []string
 }
 
 // pathwise checks a merge path by path, as if git had no rename
@@ -140,12 +162,12 @@ func (r *Repo) mergeTree(ctx context.Context, base, ours, theirs string) (string
 // conflict. A merge that moved a change to another path, another unit
 // even, fails here and goes back as a conflict. Attributes can't sway it
 // either. .cuttle/ is left to keepCuttle.
-func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) (string, error) {
+func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) (conflict, error) {
 	var t [4]map[string]entry
 	for i, c := range []string{base, ours, theirs, merged} {
 		m, err := r.lsTree(ctx, c)
 		if err != nil {
-			return "", err
+			return conflict{}, err
 		}
 		t[i] = m
 	}
@@ -158,7 +180,7 @@ func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) 
 			}
 		}
 	}
-	var bad []string
+	bad := map[string]string{} // what is said behind the path
 	for p := range all {
 		be, bok := b[p]
 		oe, ook := o[p]
@@ -172,11 +194,11 @@ func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) 
 			if ook == tok && oe == te {
 				want, wok = oe, ook
 			} else if !ook || !tok {
-				bad = append(bad, p+" (changed on one side, deleted on the other)")
+				bad[p] = " (changed on one side, deleted on the other)"
 				continue
 			} else {
 				if !mok {
-					bad = append(bad, p)
+					bad[p] = ""
 				}
 				continue // a content merge of both
 			}
@@ -186,17 +208,18 @@ func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) 
 			want, wok = te, tok
 		}
 		if mok != wok || me != want {
-			bad = append(bad, p)
+			bad[p] = ""
 		}
 	}
 	if len(bad) == 0 {
-		return "", nil
+		return conflict{}, nil
 	}
-	sort.Strings(bad)
-	for i, p := range bad {
-		bad[i] = shown(p)
+	paths := slices.Sorted(maps.Keys(bad))
+	said := make([]string, len(paths))
+	for i, p := range paths {
+		said[i] = shown(p + bad[p])
 	}
-	return "CONFLICT (the merge moved changes between paths, or lost one): " + strings.Join(bad, ", "), nil
+	return conflict{"CONFLICT (the merge moved changes between paths, or lost one): " + strings.Join(said, ", "), paths}, nil
 }
 
 // keepCuttle gives tree the .cuttle/ of commit from: a replay never adds,
@@ -281,7 +304,16 @@ func (r *Repo) RevertTree(ctx context.Context, commit, onto string) (builder.Rep
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	return r.replayTree(ctx, commit, onto, parent)
+	rp, err := r.replayTree(ctx, commit, onto, parent)
+	if err != nil || rp.Conflict != "" {
+		return rp, err
+	}
+	have, err := r.treeOf(ctx, onto)
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	rp.Empty = rp.Tree == have
+	return rp, nil
 }
 
 // replay merges base→theirs onto onto, and commits it on req/<id>.
@@ -305,12 +337,12 @@ func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (
 
 // replayTree is the tree that replay commits, or the conflict.
 func (r *Repo) replayTree(ctx context.Context, base, onto, theirs string) (builder.Replayed, error) {
-	tree, conflict, err := r.mergeTree(ctx, base, onto, theirs)
-	if err != nil || conflict != "" {
-		return builder.Replayed{Conflict: conflict}, err
+	tree, c, err := r.mergeTree(ctx, base, onto, theirs)
+	if err != nil || c.text != "" {
+		return builder.Replayed{Conflict: c.text, Paths: c.paths}, err
 	}
-	if conflict, err = r.pathwise(ctx, base, onto, theirs, tree); err != nil || conflict != "" {
-		return builder.Replayed{Conflict: conflict}, err
+	if c, err = r.pathwise(ctx, base, onto, theirs, tree); err != nil || c.text != "" {
+		return builder.Replayed{Conflict: c.text, Paths: c.paths}, err
 	}
 	if tree, err = r.keepCuttle(ctx, tree, onto); err != nil {
 		return builder.Replayed{}, err
@@ -340,6 +372,18 @@ func (r *Repo) Merged(ctx context.Context, id string) (string, bool, error) {
 // Merges implements builder.Workspace: the commits on main that name a request and who
 // approved it.
 func (r *Repo) Merges(ctx context.Context, without string) ([]builder.Merge, error) {
+	return r.merges(ctx, without, nil)
+}
+
+// Touching implements builder.Workspace.
+func (r *Repo) Touching(ctx context.Context, without string, paths []string) ([]builder.Merge, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	return r.merges(ctx, without, append([]string{"--"}, paths...)) // literal: env says so
+}
+
+func (r *Repo) merges(ctx context.Context, without string, specs []string) ([]builder.Merge, error) {
 	revs := []string{"refs/heads/main"}
 	if without != "" {
 		if !oidPattern.MatchString(without) {
@@ -348,7 +392,7 @@ func (r *Repo) Merges(ctx context.Context, without string) ([]builder.Merge, err
 		revs = append(revs, "^"+without)
 	}
 	out, err := r.run(ctx, nil, nil, append([]string{"log", "--first-parent", "--no-show-signature",
-		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e"}, revs...)...)
+		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e"}, append(revs, specs...)...)...)
 	if err != nil {
 		return nil, err
 	}

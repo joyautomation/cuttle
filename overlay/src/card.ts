@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { RemoteGate, Follows, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
+import type { RemoteGate, Follows, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UndoRef, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -63,10 +63,12 @@ const blind = (g: GateResult): boolean => notices(g).length > 0 || (g.step === '
 const RULE_OFF = 'cuttle/rule-off';
 /** The gate's notice that a project in a folder of a unit was not checked (internal/gate/incomplete.go). */
 const PROJECT_NOT_CHECKED = 'cuttle/project-not-checked';
+/** The gate's notice that a revert takes away a tag that a screen uses (internal/gate/losttag.go). */
+const SCREEN_LOST_TAG = 'cuttle/screen-lost-tag';
 /** What the person who approves must know of what was not looked at, per unit: screens, a project in a folder of the unit, and what the unit keeps naut from saying. */
 export const screenNotices = (r: Round | undefined): { unit: string; message: string }[] =>
 	(r?.gate ?? []).flatMap((g) => [
-		...g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF || x.id === PROJECT_NOT_CHECKED).map((n) => ({ unit: g.unit, message: n.message })),
+		...g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF || x.id === PROJECT_NOT_CHECKED || x.id === SCREEN_LOST_TAG).map((n) => ({ unit: g.unit, message: n.message })),
 		// The gate always gives a reason. Should it not, the person still learns that nobody looked.
 		...(g.ok && blind(g) && !notices(g).length ? [{ unit: g.unit, message: "The unit's own screens were NOT checked, and the gate gave no reason." }] : []),
 	]);
@@ -128,6 +130,44 @@ export function mergeEvents(have: AgentEvent[], more: AgentEvent[], max = 200): 
 
 /** Can the reviewer file a revert? After a merge, whatever the apply result. */
 export const canRevert = (d: Detail): boolean => ['applied', 'applied-here', 'unconfirmed', 'apply-failed'].includes(d.state) && !!d.merge;
+
+/** A sentence with links to requests in it: words, then either plain words or a request. */
+export type UndoPart = string | { id: string; title: string };
+const refs = (rs: UndoRef[], more = 0): UndoPart[] => rs.flatMap((r, i): UndoPart[] =>
+	[...(i ? [i === rs.length - 1 && !more ? ' and ' : ', '] : []), { id: r.id, title: clip(clean(r.title), 80) || clean(r.id) }]).concat(more ? [` and ${more} more`] : []);
+export const NOT_RUN_BEFORE = 'This mix has not run before.';
+/** What reverting takes out, what stays, and what is in the way: beside the button on a change, above Approve on its revert, and on a
+ * revert that failed for an overlap. What isn't known isn't said. */
+export function undoLines(d: Detail): { amber?: boolean; parts: UndoPart[] }[] {
+	const u = d.undo;
+	if (!u) return [];
+	const its = !!d.revert_of && !canRevert(d), one = refs([u.of]); // its: this is the card of the revert
+	if (u.out) {
+		if (!u.gone) return [{ parts: its ? ['Main no longer has ', ...one, '.'] : ['Main no longer has this change.'] }];
+		if (u.gone_state === 'applied') return [{ parts: [...(its ? [...one, ' was already taken out by '] : ['Already taken out by ']), ...refs([u.gone]), '.'] }];
+		return [{ amber: true, parts: [...(its ? [...one, ' was taken out on main by '] : ['Taken out on main by ']), ...refs([u.gone]),
+			u.gone_state === 'apply-failed' ? ", but the plant didn't take that revert" : ", but that revert isn't confirmed on the whole plant yet",
+			`. The plant may still run ${its ? 'it' : 'this change'}: see the card of that revert.`] }];
+	}
+	if (u.overlap) {
+		const way = u.way ?? [];
+		return [{ amber: true, parts: [...(its ? [...one, ' can\'t be taken out alone: '] : ['Can\'t be taken out alone: ']),
+			...(way.length ? ['it overlaps with what changed later. ', ...refs(way), ' changed the same file since, and may be in the way. '] : ['main has changed since, and it overlaps. ']),
+			'File a request that says what to take out and what to keep.'] }];
+	}
+	if (d.state === 'failed') return u.clean ? [{ parts: [...one, ' can be taken out alone now. Revert it again on its card.'] }] : [];
+	const n = u.later.length + (u.later_more ?? 0), stay = refs(u.later, u.later_more);
+	if (!its) {
+		if (!n) return u.mixed ? [{ parts: ['Takes out only this change. What changed on main since stays.'] }] : [];
+		return [{ parts: [`Takes out only this change. ${n === 1 ? 'A later change stays' : 'Later changes stay'}: `, ...stay, '.'] }];
+	}
+	const same = u.same ?? [];
+	return [
+		{ parts: ['Takes out ', ...one, ...(n ? [n === 1 ? '. This stays: ' : '. These stay: ', ...stay] : u.mixed ? ['. What changed on main since stays'] : []), '.', ...(u.mixed ? [' ' + NOT_RUN_BEFORE] : [])] },
+		...(same.length ? [{ amber: true, parts: ['A later change may need what this takes out: ', ...refs(same, u.same_more), ' changed the same file since.'] }] : []),
+		...(u.same_unknown ? [{ amber: true, parts: ["Whether a later change needs what this takes out couldn't be looked up."] }] : []),
+	];
+}
 
 export const NEXT_ROUND: Record<string, string> = {
 	answers: 'Waiting to run again with your answers.', comment: 'Waiting to run again with your comment.',

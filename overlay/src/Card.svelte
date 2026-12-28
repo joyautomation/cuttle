@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
+	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, NOT_RUN_BEFORE } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -120,13 +120,13 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.git_fix = r.git_fix;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix;
 	}
 	// What a unit runs after a change that it didn't take also moves with another request's apply, or by
 	// itself, and no event of this request tells of it.
 	const failedOn = $derived(!!d?.apply && !d.apply.ok);
 	$effect(() => { void heard; if (untrack(() => failedOn)) void untrack(refresh); });
-	const watching = $derived(failedOn || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	const watching = $derived(failedOn || !!d?.undo?.overlap || !!d?.undo?.out || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
 		const t = setInterval(() => { void refresh(); if (failedOn && ended) void loadInst(); }, 20_000);
@@ -186,6 +186,7 @@
 
 	const round = $derived(d ? latestRound(d) : undefined);
 	const gate = $derived(d ? canApprove(d) : { ok: false });
+	const undos = $derived(d ? undoLines(d) : []);
 	const override = $derived(d ? overrideOf(d) : undefined);
 	const overrode = $derived(d ? overrodeText(d) : undefined);
 	const ahead = $derived(d ? aheadLines(d) : undefined);
@@ -213,7 +214,10 @@
 		try { const r = await client.revert(d.id); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
 		catch (e) {
 			if (e instanceof NoAnswer) unanswered(kept, ' A revert that was filed is in the list.');
-			else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
+			else if (e instanceof ApiError && e.body.code === 'wrong_state') {
+				msg = clean(e.message);
+				await load(); // what is in the way shows before the button is back
+			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
 		}
 		finally { busy = false; }
 	}
@@ -241,6 +245,10 @@
 	</details>
 {/snippet}
 
+{#snippet undo()}
+	{#if undos.length}<div class="undo" role="note" aria-label="What a revert takes out">{#each undos as l}<p class={l.amber ? 'flag amber' : ''}>{#each l.parts as p}{#if typeof p === 'string'}{p}{:else}<a href="#/requests/{encodeURIComponent(p.id)}">{p.title}</a>{/if}{/each}</p>{/each}</div>{/if}
+{/snippet}
+
 {#if !d}
 	{#if msg}<p class="err" role="alert">{msg}</p>{:else}<div class="spin" role="status" aria-label="Loading"></div>{/if}
 {:else}
@@ -252,6 +260,7 @@
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if naut}<p class="notice" role="status" aria-label="naut">{NAUT_MOVED[naut]}</p>{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
+	{#if d.state === 'failed'}{@render undo()}{/if}
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}
 	{#if ahead}
 		<div class={ahead.red ? 'flag red' : 'meta'} role={ahead.red ? 'status' : undefined} aria-label={ahead.red ? 'Ahead of the git server' : undefined}>{#each ahead.lines as l, i}<p>{#if ahead.red && !i}<b>{l}</b>{:else}{l}{/if}</p>{/each}</div>
@@ -430,7 +439,7 @@
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}
-			{#if canRevert(d)}<button disabled={wait} onclick={revert}>Revert this change</button>{/if}
+			{#if canRevert(d)}{@render undo()}<button disabled={wait || !!d.undo?.overlap || !!d.undo?.out} onclick={revert}>Revert this change</button>{/if}
 		</section>
 	{/if}
 
@@ -475,6 +484,7 @@
 	{/if}
 	{#if d.state === 'review'}
 		<section class="actions" aria-label="Decide">
+			{@render undo()}
 			{#each d.also_puts ?? [] as a}
 				{@const t = alsoText(a)}
 				<p class="notice" role="note" aria-label="Also on {clean(a.unit)}">{t.pre}{#each t.items as it, i}{i === 0 ? '' : i < t.items.length - 1 || t.more ? ', ' : ' and '}{it.word}<a href="#/requests/{encodeURIComponent(it.id)}">{clean(it.id)}</a>{/each}{#if t.more} and {t.more} more{/if}{t.post}</p>
@@ -506,7 +516,7 @@
 					{#if override.more}<p>And {override.more} more, in the checks above.</p>{/if}
 				</div>
 				{#if sure === override.hash}
-					<p class="flag red" role="alert"><b>{override.count}, listed above. The screens were not looked at by Cuttle.</b> Cuttle puts this revert on the plant anyway. A unit that doesn't start with it is put back as it runs now.</p>
+					<p class="flag red" role="alert"><b>{override.count}, listed above. The screens were not looked at by Cuttle.</b> Cuttle puts this revert on the plant anyway.{#if d.undo?.mixed}{' '}{NOT_RUN_BEFORE}{/if} A unit that doesn't start with it is put back as it runs now.</p>
 					<button class="reject" disabled={wait || settling} onclick={() => approveAnyway(override.hash)}>Approve anyway</button>
 					<button disabled={wait} onclick={() => (sure = '')}>Back</button>
 				{:else}

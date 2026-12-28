@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { undoLines, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
 
@@ -866,5 +866,47 @@ describe('a following instance', () => {
 	it('says each thing that is wrong', () => {
 		expect(followLines({ ...f, waiting: 'W', not_named: true, without_server: true, refused: 'R', trouble: 'T' }).bad.map((x) => x.slice(0, 14)))
 			.toEqual(['No unit is sta', 'The system doe', 'Started withou', 'The newest go-', 'Nothing newer ']);
+	});
+});
+
+describe('what a revert takes out', () => {
+	const said = (d: Detail) => undoLines(d).map((l) => (l.amber ? '! ' : '') + l.parts.map((p) => (typeof p === 'string' ? p : `[${p.title}]`)).join(''));
+	const on = fx('detail_applied'), rev = fx('detail_undo');
+	const of = { id: 'x', title: 'X' }, y = { id: 'y', title: 'Y' }, z = { id: 'z', title: '' };
+	it('on the change: only what is known, and what stays by name', () => {
+		expect(said(on)).toEqual([]);
+		expect(said({ ...on, undo: { of, later: [], clean: true } })).toEqual([]);
+		expect(said({ ...on, undo: { of, later: [], mixed: true } })).toEqual(['Takes out only this change. What changed on main since stays.']);
+		expect(said({ ...on, undo: { of, later: [y], mixed: true } })).toEqual(['Takes out only this change. A later change stays: [Y].']);
+		expect(said({ ...on, undo: { of, later: [y, z], mixed: true } })).toEqual(['Takes out only this change. Later changes stay: [Y] and [z].']);
+	});
+	it('on the change: what is in the way, or that it is gone', () => {
+		expect(said({ ...on, undo: { of, later: [y], overlap: true, way: [y] } })).toEqual(["! Can't be taken out alone: it overlaps with what changed later. [Y] changed the same file since, and may be in the way. File a request that says what to take out and what to keep."]);
+		expect(said({ ...on, undo: { of, later: [], overlap: true } })).toEqual(["! Can't be taken out alone: main has changed since, and it overlaps. File a request that says what to take out and what to keep."]);
+		expect(said({ ...on, undo: { of, later: [], out: true, gone: y, gone_state: 'applied' } })).toEqual(['Already taken out by [Y].']);
+		expect(said({ ...on, undo: { of, later: [], out: true } })).toEqual(['Main no longer has this change.']);
+	});
+	it('out on main, and maybe still on the plant', () => {
+		const out = { of, later: [], out: true, gone: y };
+		expect(said({ ...on, undo: { ...out, gone_state: 'apply-failed' } })).toEqual(["! Taken out on main by [Y], but the plant didn't take that revert. The plant may still run this change: see the card of that revert."]);
+		for (const s of ['applying', 'applied-here', 'unconfirmed', undefined])
+			expect(said({ ...on, undo: { ...out, gone_state: s } })).toEqual(["! Taken out on main by [Y], but that revert isn't confirmed on the whole plant yet. The plant may still run this change: see the card of that revert."]);
+		expect(said({ ...rev, undo: { ...out, gone_state: 'apply-failed' } })).toEqual(["! [X] was taken out on main by [Y], but the plant didn't take that revert. The plant may still run it: see the card of that revert."]);
+		expect(said({ ...rev, undo: { of, later: [], out: true } })).toEqual(['Main no longer has [X].']);
+	});
+	it('on the revert, also when the change was a revert itself', () => {
+		expect(said({ ...rev, undo: { of, later: [], clean: true } })).toEqual(['Takes out [X].']);
+		expect(said({ ...rev, undo: { of, later: [y], mixed: true, clean: true, same: [y] } })).toEqual(['Takes out [X]. This stays: [Y]. This mix has not run before.', '! A later change may need what this takes out: [Y] changed the same file since.']);
+		expect(said({ ...rev, undo: { of, later: [y], overlap: true, way: [y, z] } })[0]).toMatch(/^! \[X\] can't be taken out alone: .* \[Y\] and \[z\] changed the same file since, and may be in the way\. File a request/);
+		const unknown = { of, later: [y], mixed: true, same_unknown: true };
+		expect(said({ ...rev, undo: unknown })).toEqual(['Takes out [X]. This stays: [Y]. This mix has not run before.', "! Whether a later change needs what this takes out couldn't be looked up."]);
+		expect(said({ ...on, undo: unknown })).toEqual(['Takes out only this change. A later change stays: [Y].']);
+		expect(said({ ...on, revert_of: 'q', undo: { of, later: [y] } })).toEqual(['Takes out only this change. A later change stays: [Y].']);
+	});
+	it('on a revert that failed for an overlap', () => {
+		const f = { ...rev, state: 'failed' as const };
+		expect(said({ ...f, undo: { of, later: [y], clean: true } })).toEqual(['[X] can be taken out alone now. Revert it again on its card.']);
+		expect(said({ ...f, undo: { of, later: [y] } })).toEqual([]);
+		expect(said({ ...f, undo: { of, later: [], out: true, gone: y, gone_state: 'applied' } })).toEqual(['[X] was already taken out by [Y].']);
 	});
 });

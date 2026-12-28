@@ -44,6 +44,8 @@ type Workspace interface {
 	// Merges lists every merge of a request on main, newest first, but for those that the
 	// commit without holds ("": all of them).
 	Merges(ctx context.Context, without string) ([]Merge, error)
+	// Touching lists those of Merges that changed one of paths: files, or folders for all in them.
+	Touching(ctx context.Context, without string, paths []string) ([]Merge, error)
 	// Merge puts one commit on main whose parent is onto (refused if main
 	// isn't at onto) and whose tree is commit's tree plus the request's
 	// record file at .cuttle/requests/<id>.md.
@@ -118,7 +120,9 @@ type Refusal struct {
 type Replayed struct {
 	Commit   string
 	Tree     string
-	Conflict string // the conflict, if the replay didn't apply; then Commit is ""
+	Conflict string   // the conflict, if the replay didn't apply; then Commit is ""
+	Paths    []string // the files that the conflict is about, as far as git names them
+	Empty    bool     // from RevertTree: Tree is that of onto, so there is nothing to take out
 }
 
 // Merge is the commit on main that a request was merged by.
@@ -146,7 +150,7 @@ type GateSpec struct {
 	Units     []string // the units the change touches
 	Changed   []string // every path the change touches; empty for an empty change
 	Added     []string // the units that the change adds
-	// Revert: a person asked to go back to an older state. Its units are checked
+	// Revert: a person asked to take a change out. Its units are checked
 	// as always, but their screens aren't opened: that could take long.
 	Revert bool
 }
