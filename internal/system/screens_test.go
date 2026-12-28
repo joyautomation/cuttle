@@ -106,9 +106,9 @@ func TestCheckWarnsOfAPumpWithoutPipes(t *testing.T) {
 	}
 }
 
-// The example's screen connects what it draws.
+// The example's screen connects what it draws, and its units would pass as new ones.
 func TestExampleScreenHasNoUnpipedSymbol(t *testing.T) {
-	fs, err := Check("../example/remote-fleet")
+	fs, err := CheckChange("../example/remote-fleet", []string{"scada", "well-1", "well-2", "booster-1"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,15 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
 	"gopkg.in/yaml.v3"
 )
 
-// checkSystem is system.Check, a variable so a test can force a panic.
-var checkSystem = system.Check
-
-const testSuffix = "_test.yaml"
+// checkSystem is system.CheckChange, a variable so a test can force a panic.
+var checkSystem = system.CheckChange
 
 // suiteFiles lists the acceptance suites of a unit the way naut test finds
 // them (acceptance.DiscoverSuites): any file ending _test.yaml, at any depth,
@@ -39,7 +38,7 @@ func suiteFiles(udir string) ([]string, error) {
 			}
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), testSuffix) {
+		if strings.HasSuffix(d.Name(), builder.SuiteSuffix) {
 			out = append(out, p)
 		}
 		return nil
@@ -49,21 +48,7 @@ func suiteFiles(udir string) ([]string, error) {
 
 // isSuitePath says whether a changed repo path is, to naut test, a suite of
 // unit u.
-func isSuitePath(u, p string) bool {
-	pre := "units/" + u + "/"
-	p = path.Clean(p)
-	if !strings.HasPrefix(p, pre) || !strings.HasSuffix(p, testSuffix) {
-		return false
-	}
-	// naut skips dot directories, not dot files: only directory segments count.
-	segs := strings.Split(strings.TrimPrefix(p, pre), "/")
-	for _, seg := range segs[:len(segs)-1] {
-		if strings.HasPrefix(seg, ".") {
-			return false
-		}
-	}
-	return true
-}
+func isSuitePath(u, p string) bool { return builder.IsSuite(p) && builder.UnitOf(p) == u }
 
 // testEvent is the part of one `naut test -json` line the gate reads.
 type testEvent struct {
@@ -330,8 +315,9 @@ func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (step store.GateS
 	return step, o.out, nil
 }
 
-// systemStep runs cuttle check (internal/system) on the export.
-func systemStep(export string) (step store.GateStep, err error) {
+// systemStep runs cuttle check (internal/system) on the export of a change that adds the
+// units added.
+func systemStep(export string, added []string) (step store.GateStep, err error) {
 	step = store.GateStep{Step: store.StepCuttleCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	// A panic in the check, on a file the agent shaped, is a failing verdict
 	// the agent can read, not a crash of the builder.
@@ -342,7 +328,7 @@ func systemStep(export string) (step store.GateStep, err error) {
 			err = nil
 		}
 	}()
-	fs, err := checkSystem(export)
+	fs, err := checkSystem(export, added)
 	if err != nil {
 		return step, fmt.Errorf("gate: cuttle check: %w", err)
 	}

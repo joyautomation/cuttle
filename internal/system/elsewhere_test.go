@@ -1,6 +1,7 @@
 package system
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -92,5 +93,39 @@ func TestElsewhere(t *testing.T) {
 	// Without a readable system.yaml before the change, only what it touches is named.
 	if away, _ := Elsewhere(nil, sys(base), "a", func(string) bool { return false }); away != nil {
 		t.Errorf("no prev: %v", away)
+	}
+}
+
+func TestUnassigned(t *testing.T) {
+	sys := func(assign string) *System {
+		s, err := Parse([]byte("version: 1\ninstances: [{name: a}, {name: b}]\nroles: [{role: builder, on: a}]\nassign: [" + assign + "]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	both, one := "{unit: here, on: a}, {unit: far, on: b}", "{unit: here, on: a}"
+	for name, c := range map[string]struct {
+		prev    *System
+		next    string
+		changed []string
+		there   bool
+		want    []string
+	}{
+		"assigned, here and elsewhere":  {sys(both), both, []string{"here", "far"}, true, nil},
+		"nobody's":                      {sys(both), both, []string{"z", "b", "here"}, true, []string{"b", "z"}},
+		"nobody's, removed":             {sys(both), both, []string{"z"}, false, []string{"z"}},
+		"taken off and removed":         {sys(both), one, []string{"far"}, false, nil},
+		"taken off and changed":         {sys(both), one, []string{"far"}, true, []string{"far"}},
+		"taken off, none of it changed": {sys(both), one, nil, true, []string{"far"}},
+		"no system.yaml before":         {nil, both, []string{"z", "far"}, true, []string{"z"}},
+	} {
+		got, err := Unassigned(c.prev, sys(c.next), c.changed, func(string) (bool, error) { return c.there, nil })
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v (%v)", name, got, c.want, err)
+		}
+	}
+	if _, err := Unassigned(sys(both), sys(one), nil, func(string) (bool, error) { return false, errors.New("git") }); err == nil {
+		t.Error("a repo that can't be read passes")
 	}
 }

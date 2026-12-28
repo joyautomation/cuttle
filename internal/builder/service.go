@@ -726,6 +726,11 @@ func (s *Service) bare(r store.Request) api.Detail {
 	for i := range r.Rounds {
 		r.Rounds[i].Lease, r.Rounds[i].UploadToken = "", ""
 	}
+	if r.Apply != nil && r.Apply.Units == nil { // a plant with no unit: a list for the card all the same
+		a := *r.Apply
+		a.Units = []contract.UnitApply{}
+		r.Apply = &a
+	}
 	shown := r
 	shown.State = r.Shown()
 	// A record that ended while the server had CI keeps CI's words: they happened.
@@ -752,11 +757,14 @@ func emptyDiff() api.Diff {
 }
 
 // DiffKind names the group of api.Diff a path belongs in: units/<u>/hmi
-// is screens, units/<u>/programs logic, units/<u>/tests tests, anything
-// else in a unit config, and everything outside units/ the system.
+// is screens, units/<u>/programs logic, units/<u>/tests and every suite of
+// naut test tests, anything else in a unit config, and everything outside units/ the system.
 func DiffKind(p string) string {
 	if UnitOf(p) == "" {
 		return "system"
+	}
+	if IsSuite(p) {
+		return "tests"
 	}
 	parts := strings.SplitN(path.Clean(p), "/", 4)
 	if len(parts) < 4 {

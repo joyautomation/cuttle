@@ -802,8 +802,9 @@ describe('runsNow', () => {
 describe('units that another instance runs', () => {
 	const away = [{ unit: 'pump', on: 'plc-2' }];
 	const apply = { commit: 'c', ok: true, units: [] };
+	const some = { ...apply, units: [{ unit: 'lift', action: 'none', ok: true } as never] };
 	it('reads as before without a list', () => {
-		expect(resultHead(apply)).toEqual({ tone: 'ok', text: 'Applied to every unit.' });
+		expect(resultHead(some)).toEqual({ tone: 'ok', text: 'Applied to every unit.' });
 		expect(resultHead({ ...apply, ok: false }).text).toBe('Not applied to any unit.');
 	});
 	it('never says applied when none of the change is here', () => {
@@ -817,6 +818,8 @@ describe('units that another instance runs', () => {
 		const a = { ...apply, ok: false, elsewhere: away }, g = { phase: 'waiting', branch: 'b', announced: true, detail: 'Other instances can run this change already (pump on plc-2 not confirmed): x' };
 		expect(resultHead(a, 'unconfirmed', g)).toEqual({ tone: 'notice', text: `${g.detail}.`, whole: true });
 		expect(resultHead(a, 'unconfirmed', { ...g, main_pushed: true })).toEqual({ tone: 'notice', text: 'Merged; pump on plc-2 not confirmed.' });
+		expect(resultHead({ ...a, unassigned: ['tank'] }, 'unconfirmed', g).text).toBe(`${g.detail}. No instance runs tank.`);
+		expect(resultHead({ ...a, unassigned: ['tank'] }, 'unconfirmed', { ...g, main_pushed: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance runs tank.');
 		expect(resultHead({ ...a, elsewhere: undefined }, 'apply-failed', g).text).toBe('Not applied to any unit.');
 	});
 	it('does not say that a stop takes the go-ahead back', () => {
@@ -825,6 +828,16 @@ describe('units that another instance runs', () => {
 		d.remote!.announced = true;
 		expect(stopWhat(d, push)).toMatch(/other instances can run this version, and a stop doesn't take it back/);
 		expect(stopWhat(d, ci)).toBe(ci.what);
+	});
+	it('never says every unit when nothing runs one of them, or when there was none', () => {
+		const idle = { unassigned: ['tank', 'fan'] };
+		expect(resultHead(apply)).toEqual({ tone: 'notice', text: 'There was no unit to apply it to.' });
+		expect(resultHead({ ...apply, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
+		expect(resultHead({ ...some, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
+		expect(resultHead({ ...some, units: [...some.units, { unit: 'pump', action: 'restart', ok: true } as never], ...idle })).toEqual({ tone: 'notice', text: 'Applied to every assigned unit. No instance runs tank, fan.' });
+		expect(resultHead({ ...some, ...idle, ok: false })).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance runs tank, fan.' });
+		expect(resultHead({ ...some, ...idle, elsewhere: away }).text).toBe('Applied here; pump on plc-2 not confirmed. No instance runs tank, fan.');
+		expect(resultHead({ ...apply, ...idle, elsewhere: away, none_here: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance runs tank, fan.');
 	});
 	it('names a unit that is taken off another instance', () => {
 		expect(awayText([...away, { unit: 'fan', on: 'plc-3', removed: true }])).toBe('pump on plc-2, fan (removed from plc-3) not confirmed');

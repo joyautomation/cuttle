@@ -103,3 +103,32 @@ func Elsewhere(prev, next *System, here string, touched func(unit string) bool) 
 	}
 	return away, len(away) > 0 && !local
 }
+
+// Unassigned are the units that a change touches and no instance runs after it: of changed,
+// the units with a changed file, and of those that it takes off their instance. there says
+// whether the repo still has a unit after the change: one that is taken off its instance and
+// out of the repo is no such unit.
+func Unassigned(prev, next *System, changed []string, there func(unit string) (bool, error)) ([]string, error) {
+	units := slices.Clone(changed)
+	if prev != nil {
+		for _, a := range prev.Assign {
+			units = append(units, a.Unit)
+		}
+	}
+	slices.Sort(units)
+	var out []string
+	for _, u := range slices.Compact(units) {
+		if next.on(u) != "" {
+			continue
+		}
+		if prev != nil && prev.on(u) != "" {
+			if ok, err := there(u); err != nil {
+				return nil, err
+			} else if !ok {
+				continue
+			}
+		}
+		out = append(out, u)
+	}
+	return out, nil
+}

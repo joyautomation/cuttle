@@ -73,14 +73,14 @@ func TestProtected(t *testing.T) {
 
 func TestFlags(t *testing.T) {
 	r := store.Request{Where: store.Where{Unit: "lift"}}
-	changed := []string{"units/lift/programs/main.st", "units/overview/hmi/a.svelte", "units/lift/tests/t.st",
+	changed := []string{"units/lift/programs/main.st", "units/overview/hmi/a.svelte",
 		"units/lift/programs/interlocks.st", "system.yaml", "AGENTS.md"}
 	got := map[store.FlagKind]store.Severity{}
 	for _, f := range Flags(r, changed, Ingested{Changed: changed, Refused: []Refusal{{Path: "x", Why: "symlink"}}}, store.Round{TimedOut: true}, nil) {
 		got[f.Kind] = f.Severity
 	}
 	want := map[store.FlagKind]store.Severity{store.FlagRefusedChange: store.Red, store.FlagUnnamedUnit: store.Amber,
-		store.FlagTestsChanged: store.Amber, store.FlagInterlock: store.Amber, store.FlagProtected: store.Red,
+		store.FlagInterlock: store.Amber, store.FlagProtected: store.Red,
 		store.FlagSystem: store.Red, store.FlagTimedOut: store.Red}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v", got)

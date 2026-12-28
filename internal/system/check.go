@@ -63,6 +63,8 @@ const (
 	IDLabels      = "cuttle/runner-labels"
 	IDUnitMissing = "cuttle/unit-missing"
 	IDManifest    = "cuttle/unit-manifest"
+	// IDUnassigned is a unit that the change adds and system.yaml gives to no instance.
+	IDUnassigned  = "cuttle/unit-unassigned"
 	IDSimPath     = "cuttle/sim-absolute-path"
 	IDSimDriver   = "cuttle/sim-driver"
 	IDRemote      = "cuttle/remote-unresolved"
@@ -172,7 +174,12 @@ func clipText(s string, n int) string {
 // Check runs the system rules on the repo at dir and returns every finding
 // (none means the system is sound). An error means the check could not run
 // (dir unreadable), which is a fault, not a verdict.
-func Check(dir string) ([]Finding, error) {
+func Check(dir string) ([]Finding, error) { return CheckChange(dir, nil) }
+
+// CheckChange is Check on the repo as a change leaves it. added are the units that the
+// change adds: each must be assigned, or it would run nowhere and nothing would say so.
+// Of a unit that was there before, that can be meant.
+func CheckChange(dir string, added []string) ([]Finding, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -222,6 +229,15 @@ func Check(dir string) ([]Finding, error) {
 	for _, u := range order {
 		if !present[u] {
 			c.add(u, "units/"+u, IDUnitMissing, "system.yaml assigns unit %q but units/%s does not exist", u, u)
+		}
+	}
+	for _, u := range added {
+		if present[u] && nameRe.MatchString(u) && !assigned[u] {
+			on := make([]string, len(sys.Instances))
+			for i, x := range sys.Instances {
+				on[i] = x.Name
+			}
+			c.add(u, "system.yaml", IDUnassigned, "units/%s is new and system.yaml assigns it to no instance, so nothing would run it: add { unit: %s, on: <instance> } under assign (instances: %s)", u, u, strings.Join(on, ", "))
 		}
 	}
 	sort.Strings(names)
