@@ -68,6 +68,9 @@ type Remote interface {
 	// KeepBranch is PushBranch without force: it never replaces a commit that isn't
 	// below commit.
 	KeepBranch(ctx context.Context, id, commit string) error
+	// HasCI reports whether the git server has checks of its own to wait for. Without
+	// them CI is never called, and nothing may say that a check passed.
+	HasCI() bool
 	// CI reads the required checks for commit.
 	CI(ctx context.Context, commit string) (CIResult, error)
 	// PushMain pushes commit to the remote's main, fast-forward only.
@@ -99,7 +102,7 @@ func (t RemoteTimes) withDefaults() RemoteTimes {
 func remoteBranch(id string) string { return "cuttle/" + id }
 
 func isRemoteFlag(k store.FlagKind) bool {
-	return k == store.FlagCIFailed || k == store.FlagRemoteRefused || k == store.FlagRemoteDiverged
+	return k == store.FlagCIFailed || k == store.FlagRemoteRefused || k == store.FlagRemoteDiverged || k == store.FlagRemoteStopped
 }
 
 func clearRemoteFlags(x *store.Request) {
@@ -348,7 +351,11 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 		})
 		if err == nil {
 			b.clearPushTries(r.ID)
-			b.setDue(r.ID, b.now().Add(b.RemoteTimes.Poll))
+			due := b.now()
+			if b.Remote.HasCI() {
+				due = due.Add(b.RemoteTimes.Poll)
+			}
+			b.setDue(r.ID, due)
 		}
 		return err
 	case store.RemoteWaiting:
@@ -374,11 +381,17 @@ const revertAsks = 15 * time.Second
 func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) error {
 	rg := r.Remote
 	now := b.now().UTC()
-	var res CIResult
-	err := b.ask(ctx, func(ctx context.Context) (err error) {
-		res, err = b.Remote.CI(ctx, rg.Staged)
-		return err
-	})
+	// Without CI there is nothing to wait for but the remote's main: res passes, and no
+	// word about it reaches anybody.
+	hasCI := b.Remote.HasCI()
+	res := CIResult{State: CIPass}
+	var err error
+	if hasCI {
+		err = b.ask(ctx, func(ctx context.Context) (err error) {
+			res, err = b.Remote.CI(ctx, rg.Staged)
+			return err
+		})
+	}
 	if errors.Is(err, errPutOff) {
 		return err
 	}
@@ -408,7 +421,11 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 			}
 			b.Logf("builder: %s: checking the remote's main: %v", r.ID, cerr)
 			err = cerr
-			res = CIResult{State: CIPending, Seen: true, URL: res.URL, Detail: "CI passed; the remote's main can't be read: " + shortText(cerr.Error())}
+			said := "the remote's main can't be read: " + shortText(cerr.Error())
+			if hasCI {
+				said = "CI passed; " + said
+			}
+			res = CIResult{State: CIPending, Seen: true, URL: res.URL, Detail: said}
 		}
 	}
 	since := *rg.PushedAt
@@ -469,6 +486,9 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		return b.ciFailed(ctx, r, store.TroubleCIRed, shortText(res.Detail), res.URL)
 	case !res.Seen && err == nil && elapsed > b.RemoteTimes.Start:
 		return b.ciFailed(ctx, r, store.TroubleCINone, fmt.Sprintf("no required check appeared within %s: is the workflow on this branch?", b.RemoteTimes.Start), "")
+	case elapsed > b.RemoteTimes.Timeout && !hasCI:
+		why := fmt.Sprintf("the git server's main couldn't be read for %s", b.RemoteTimes.Timeout)
+		return b.backToReview(ctx, r, store.FlagRemoteStopped, why, why, "")
 	case elapsed > b.RemoteTimes.Timeout:
 		return b.ciFailed(ctx, r, store.TroubleCIRunning, fmt.Sprintf("CI didn't finish within %s", b.RemoteTimes.Timeout), res.URL)
 	}
@@ -584,7 +604,11 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 			if !stoppable(*x) {
 				return moved
 			}
-			return sendBack(id, store.FlagCIFailed, "stopped by "+oneLine(by)+" while CI ran", "stopped by "+oneLine(by), "")(x)
+			kind, said := store.FlagCIFailed, "stopped by "+oneLine(by)+" while CI ran"
+			if !b.Remote.HasCI() {
+				kind, said = store.FlagRemoteStopped, "stopped by "+oneLine(by)+" before it was merged"
+			}
+			return sendBack(id, kind, said, "stopped by "+oneLine(by), "")(x)
 		}))
 	} else {
 		out, err = b.Store.Transition(id, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
@@ -719,7 +743,11 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 // the plant meanwhile, and only the remote, or a person, can end the wait.
 func (b *Builder) waitForRemote(ctx context.Context, r store.Request, err error) error {
 	theirs := ""
-	trouble, detail := store.TroubleDown, "the git server or its CI gives no answer, so this waits and asks again: "+shortText(err.Error())
+	who := "the git server or its CI"
+	if !b.Remote.HasCI() {
+		who = "the git server"
+	}
+	trouble, detail := store.TroubleDown, who+" gives no answer, so this waits and asks again: "+shortText(err.Error())
 	var ref *RefusedError
 	switch {
 	case errors.As(err, &ref) && ref.Diverged:

@@ -194,6 +194,8 @@ export interface RemoteGate {
 	trouble?: 'down' | 'diverged' | 'refused' | 'ci-red' | 'ci-none' | 'ci-running' | string;
 	/** the commit that Cuttle put on branch there; absent when none got through */
 	at_branch?: string;
+	/** the git server has no CI */
+	no_ci?: boolean;
 }
 /** text is Cuttle's, one line, for the person reading. */
 export interface Waiting {
@@ -210,6 +212,7 @@ export interface Summary {
 	picked_by?: string;
 	/** the wait on the remote that holds main */
 	remote_wait?: 'ci' | 'push' | string;
+	remote_no_ci?: boolean;
 }
 export interface ListResponse { requests: Summary[]; next_cursor?: string }
 

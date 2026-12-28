@@ -397,6 +397,29 @@ func TestATimeLimitHoldsAgainstASilentRemote(t *testing.T) {
 
 // The token is a bearer for the CI API: no default API for a host that
 // isn't github.com.
+// Without CI a plain git server needs no repository name and no API, and CI is
+// never read.
+func TestNewWithoutCI(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.NoCI, c.Checks, c.APIBase, c.Repo = true, nil, "", "" })
+	if f.r.HasCI() {
+		t.Error("has CI")
+	}
+	if _, err := f.r.CI(context.Background(), strings.Repeat("a", 40)); err == nil {
+		t.Error("CI was read")
+	}
+	for name, mod := range map[string]func(*Config){
+		"a check": func(c *Config) { c.Checks = []string{"gate"} },
+		"an API":  func(c *Config) { c.APIBase = "https://ci.example.com" },
+		"a repo":  func(c *Config) { c.Repo = "a/b" },
+	} {
+		c := f.r.cfg
+		mod(&c)
+		if _, err := New(c); err == nil {
+			t.Errorf("%s with no CI: accepted", name)
+		}
+	}
+}
+
 func TestNewNeedsTheCIAPIOffGitHub(t *testing.T) {
 	dir := t.TempDir()
 	tok := filepath.Join(dir, "t")

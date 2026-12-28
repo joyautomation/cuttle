@@ -536,6 +536,7 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 		x := summary(all[i])
 		x.Title = listTitle(all[i])
 		x.RemoteWait = s.Builder.remoteWait(all[i])
+		x.RemoteNoCI = x.RemoteWait != "" && !s.Builder.Remote.HasCI()
 		if c.From == authz.Agent {
 			x.Title = AgentTitle(all[i])
 		}
@@ -727,6 +728,10 @@ func (s *Service) bare(r store.Request) api.Detail {
 	}
 	shown := r
 	shown.State = r.Shown()
+	if b := s.Builder; r.Remote != nil && b.Remote != nil && !b.Remote.HasCI() {
+		g := *r.Remote
+		g.NoCI, shown.Remote = true, &g
+	}
 	d := api.Detail{Request: shown, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
 	if l := r.Latest(); l != nil {
 		d.Round, d.Commit, d.Tree, d.TimedOut = l.N, l.Commit, l.Tree, l.TimedOut

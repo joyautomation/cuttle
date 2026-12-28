@@ -275,6 +275,10 @@ func TestRemoteFlagsFailClosed(t *testing.T) {
 		"token without url": {"--remote-token-file", tok},
 		"secret in the url": {"--remote", "https://u:" + e2eToken + "@github.com/a/b", "--remote-token-file", tok, "--remote-ci-check", "g"},
 		"ssh":               {"--remote", "ssh://git@github.com/a/b", "--remote-token-file", tok, "--remote-ci-check", "g"},
+		"no CI and a check": {"--remote", "https://github.com/a/b", "--remote-token-file", tok, "--remote-no-ci", "--remote-ci-check", "g"},
+		"no CI and its API": {"--remote", "file:///srv/a.git", "--remote-token-file", tok, "--remote-no-ci", "--remote-ci-api", "https://ci.example.com"},
+		"no CI and a time":  {"--remote", "file:///srv/a.git", "--remote-token-file", tok, "--remote-no-ci", "--remote-ci-timeout", "5m"},
+		"no CI, no url":     {"--remote-no-ci"},
 	} {
 		fs := newFlagSetForTest()
 		rf := addRemoteFlags(fs)
@@ -283,6 +287,21 @@ func TestRemoteFlagsFailClosed(t *testing.T) {
 		}
 		if r, _, err := rf.build(fs, tmp, tmp); err == nil || r != nil {
 			t.Errorf("%s: started (%v)", name, err)
+		}
+	}
+	// No check is refused in words that name the way out, and with it serve builds.
+	for _, more := range [][]string{nil, {"--remote-no-ci"}} {
+		fs := newFlagSetForTest()
+		rf := addRemoteFlags(fs)
+		if err := fs.Parse(append([]string{"--remote", "file:///srv/a.git", "--remote-token-file", tok}, more...)); err != nil {
+			t.Fatal(err)
+		}
+		r, _, err := rf.build(fs, tmp, tmp)
+		if more == nil && (err == nil || !strings.Contains(err.Error(), "--remote-no-ci")) {
+			t.Errorf("no check: %v", err)
+		}
+		if more != nil && (err != nil || r.HasCI()) {
+			t.Errorf("no CI: %v", err)
 		}
 	}
 	fs := newFlagSetForTest()

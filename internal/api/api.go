@@ -115,6 +115,8 @@ type Summary struct {
 	// RemoteWait is the wait on the remote that holds main: StopCI or
 	// StopPush; "" for none.
 	RemoteWait string `json:"remote_wait,omitempty"`
+	// RemoteNoCI: the git server that is waited for has no CI.
+	RemoteNoCI bool `json:"remote_no_ci,omitempty"`
 	// Elsewhere are the units of the change that another instance runs.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 }

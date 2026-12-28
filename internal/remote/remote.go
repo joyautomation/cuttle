@@ -31,15 +31,18 @@ import (
 
 // Config is one remote.
 type Config struct {
-	URL        string   // https://host/owner/repo(.git) or file:///path/to/bare.git
-	TokenFile  string   // ours, mode 0600
-	APIBase    string   // the CI API: https://api.github.com (plain http only on loopback)
-	Repo       string   // owner/repo on the API; default: from the URL
-	Checks     []string // the required check names: at least one
-	GitDir     string   // the system repo (bare), the push's source
-	Scratch    string   // a dir of serve's own, for the git HOME and the askpass script
-	Exe        string   // the cuttle binary, for askpass; default os.Executable
-	Git        string   // git binary; default from PATH
+	URL       string   // https://host/owner/repo(.git) or file:///path/to/bare.git
+	TokenFile string   // ours, mode 0600
+	APIBase   string   // the CI API: https://api.github.com (plain http only on loopback)
+	Repo      string   // owner/repo on the API; default: from the URL
+	Checks    []string // the required check names: at least one
+	GitDir    string   // the system repo (bare), the push's source
+	Scratch   string   // a dir of serve's own, for the git HOME and the askpass script
+	// NoCI is a git server without CI: nothing there is waited for. It goes with no
+	// Checks, APIBase or Repo.
+	NoCI       bool
+	Exe        string // the cuttle binary, for askpass; default os.Executable
+	Git        string // git binary; default from PATH
 	GitTimeout time.Duration
 }
 
@@ -62,7 +65,7 @@ var (
 )
 
 // New checks the configuration and the token file, and sets up the git
-// scratch. It refuses anything fail-open: no required check, a URL with a
+// scratch. It refuses anything fail-open: no required check unless NoCI says so, a URL with a
 // secret in it, a transport other than https or file, a token file others
 // can read.
 func New(cfg Config) (*Remote, error) {
@@ -85,8 +88,11 @@ func New(cfg Config) (*Remote, error) {
 	default:
 		return nil, fmt.Errorf("remote: --remote scheme %q is not allowed (https or file only)", u.Scheme)
 	}
-	if len(cfg.Checks) == 0 {
-		return nil, errors.New("remote: CI/CD mode needs at least one --remote-ci-check: a CI that is not named can never pass")
+	if cfg.NoCI && (len(cfg.Checks) > 0 || cfg.APIBase != "" || cfg.Repo != "") {
+		return nil, errors.New("remote: --remote-no-ci says that the git server has no CI: give it, or the --remote-ci-* settings, not both")
+	}
+	if !cfg.NoCI && len(cfg.Checks) == 0 {
+		return nil, errors.New("remote: CI/CD mode needs at least one --remote-ci-check: a CI that is not named can never pass. For a git server without CI, give --remote-no-ci")
 	}
 	for _, c := range cfg.Checks {
 		if strings.TrimSpace(c) == "" || len(c) > 200 {
@@ -110,23 +116,10 @@ func New(cfg Config) (*Remote, error) {
 	if r.cfg.GitTimeout == 0 {
 		r.cfg.GitTimeout = 2 * time.Minute
 	}
-	if r.cfg.Repo == "" {
-		parts := strings.Split(strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/"), "/")
-		if u.Scheme != "https" || len(parts) != 2 {
-			return nil, errors.New("remote: name the CI's repository with --remote-ci-repo owner/repo")
+	if !cfg.NoCI {
+		if err := r.setCI(u); err != nil {
+			return nil, err
 		}
-		r.cfg.Repo = parts[0] + "/" + parts[1]
-	}
-	if !repoRe.MatchString(r.cfg.Repo) || strings.HasPrefix(r.cfg.Repo, ".") || strings.Contains(r.cfg.Repo, "/.") {
-		return nil, fmt.Errorf("remote: repository %q is not owner/repo", r.cfg.Repo)
-	}
-	// The token is a bearer for the CI API: it goes to GitHub's only when
-	// the remote is GitHub's. Any other remote names its API.
-	if cfg.APIBase == "" && !strings.EqualFold(u.Hostname(), "github.com") {
-		return nil, errors.New("remote: --remote-ci-api is required unless the remote's host is github.com (the token is never sent to another host)")
-	}
-	if r.ci, err = newCI(cfg.APIBase, r.cfg.Repo, cfg.Checks, cfg.TokenFile); err != nil {
-		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Join(cfg.Scratch, "home"), 0o700); err != nil {
 		return nil, err
@@ -143,6 +136,30 @@ func New(cfg Config) (*Remote, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// setCI takes the CI settings from the configuration, u being the remote's URL.
+func (r *Remote) setCI(u *url.URL) error {
+	if r.cfg.Repo == "" {
+		parts := strings.Split(strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/"), "/")
+		if u.Scheme != "https" || len(parts) != 2 {
+			return errors.New("remote: name the CI's repository with --remote-ci-repo owner/repo")
+		}
+		r.cfg.Repo = parts[0] + "/" + parts[1]
+	}
+	if !repoRe.MatchString(r.cfg.Repo) || strings.HasPrefix(r.cfg.Repo, ".") || strings.Contains(r.cfg.Repo, "/.") {
+		return fmt.Errorf("remote: repository %q is not owner/repo", r.cfg.Repo)
+	}
+	// The token is a bearer for the CI API: it goes to GitHub's only when
+	// the remote is GitHub's. Any other remote names its API.
+	if r.cfg.APIBase == "" && !strings.EqualFold(u.Hostname(), "github.com") {
+		return errors.New("remote: --remote-ci-api is required unless the remote's host is github.com (the token is never sent to another host)")
+	}
+	var err error
+	if r.ci, err = newCI(r.cfg.APIBase, r.cfg.Repo, r.cfg.Checks, r.cfg.TokenFile); err != nil {
+		return err
+	}
+	return nil
 }
 
 var repoRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$`)
@@ -411,8 +428,14 @@ func (r *Remote) push(ctx context.Context, refspec string) error {
 	return nil
 }
 
+// HasCI implements builder.Remote.
+func (r *Remote) HasCI() bool { return !r.cfg.NoCI }
+
 // CI implements builder.Remote.
 func (r *Remote) CI(ctx context.Context, commit string) (builder.CIResult, error) {
+	if r.ci == nil {
+		return builder.CIResult{}, errors.New("remote: this git server has no CI")
+	}
 	if !oidRe.MatchString(commit) {
 		return builder.CIResult{}, errors.New("remote: bad commit")
 	}

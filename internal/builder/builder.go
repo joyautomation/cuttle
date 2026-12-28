@@ -1130,7 +1130,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 			switch f.Kind {
 			case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget,
 				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange,
-				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged:
+				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged, store.FlagRemoteStopped:
 				continue
 			}
 			ps := append([]string{}, f.Paths...)
@@ -1481,7 +1481,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		}
 	}
 	if !r.GoesNow() && r.Remote != nil && (r.Remote.Phase == store.RemoteStaged || r.Remote.Phase == store.RemoteWaiting) {
-		return fmt.Errorf("builder: %s: out for CI, and remote mode is off", r.ID)
+		return fmt.Errorf("builder: %s: on its way through the git server, and remote mode is off", r.ID)
 	}
 	if merged, err := b.merge(ctx, r, spec); err != nil || !merged {
 		return err

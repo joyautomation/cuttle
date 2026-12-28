@@ -201,6 +201,7 @@ const (
 	byCuttle = "cuttle"
 	byRunner = "the runner"
 	byRemote = "the remote's CI"
+	byServer = "the git server" // one without CI
 )
 
 // Caps on one flag's paths and one check's findings.
@@ -420,7 +421,11 @@ func viewRequest(d api.Detail) requestView {
 	}
 	v.Files = keep(rm, fs)
 	if d.Remote != nil {
-		v.Remote = rm.fit(rm.quote(byRemote, d.Remote.Detail, 500))
+		by := byRemote
+		if d.Remote.NoCI {
+			by = byServer
+		}
+		v.Remote = rm.fit(rm.quote(by, d.Remote.Detail, 500))
 	}
 	var answers []answerView
 	for _, a := range slices.Backward(d.Answers) {
