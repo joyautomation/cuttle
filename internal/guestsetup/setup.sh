@@ -39,6 +39,7 @@
 #                                     from outside only the PC comes in, by ssh
 #   /etc/systemd/system/cuttle-egress.service, user@<number>.service.d   without it systemd starts nothing of the account
 #   nftables.service                  masked: it would empty that firewall
+#   /etc/ssh/sshd_config.d/20-cuttle-guest.conf   ssh lets everybody in as before, but not the account
 # To take it away, delete the guest.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -180,11 +181,7 @@ check_hyperv() {
       [ ! -e "$d/$p" ] || refuse "$d/$p is here, which gives an account further numbers. Take it out."
     done
   done
-  # The way out of this guest is the PC that it runs on, and the only one that the firewall lets in.
-  host=$(ip -4 route show default | ways_out)
-  is_ipv4 "$host" || refuse "This guest must have one way out, by IPv4, which is the PC that it runs on. Its default routes go to: ${host:-nothing}."
-  got=$(ss -Htn state established 'sport = :22' | other_logins)
-  [ -z "$got" ] || refuse "Somebody is signed in here by ssh from$got. The guest's firewall lets in ssh only from the PC that the guest runs on, $host, so that would be cut off. Run this from there, or in the machine's own window."
+  check_way_in
   [ ! -e /usr/bin/cloud-init ] || [ -e /etc/cloud/cloud-init.disabled ] ||
     refuse "cloud-init is on: a disk that somebody attaches later could change this guest. Turn it off: sudo touch /etc/cloud/cloud-init.disabled"
   # Where there is such a list of who may, the list of who may not isn't read.
@@ -195,6 +192,14 @@ check_hyperv() {
   got=$(awk -v name="$name" -v ip="$cuttle_ip" '/# cuttle guest-setup$/ { next } { sub(/#.*/, "") }
     { for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name) && $1 != ip) print $1 }' /etc/hosts | head -n 1)
   [ -z "$got" ] || refuse "/etc/hosts has $got for $name, not $cuttle_ip."
+}
+
+# The way out of this guest is the PC that it runs on, and the only one that the firewall lets in.
+check_way_in() {
+  host=$(ip -4 route show default | ways_out)
+  is_ipv4 "$host" || refuse "This guest must have one way out, by IPv4, which is the PC that it runs on. Its default routes go to: ${host:-nothing}."
+  got=$(ss -Htn state established 'sport = :22' | other_logins)
+  [ -z "$got" ] || refuse "Somebody is signed in here by ssh from$got, and the guest's firewall would cut that off: it lets in ssh only from the guest's default gateway, $host. That must be the PC that the guest runs on, as cuttle-hyperv.ps1 makes it. Run this by ssh from $host, or in the machine's own window."
 }
 
 # ways_out reads the default routes and prints each gateway once.
@@ -311,14 +316,16 @@ add_packages() {
 
 # The kernel loads these when any account asks for such a socket. vsock is the way
 # to the Windows host, and the others stand on it. What pppox and those on it send
-# is no IP, so the firewall never sees it, and only this stops it. The packets of
+# is no IP, so the firewall never sees it, and only this stops it. Nor is what those
+# from appletalk on send: they need a device that a guest doesn't have, and are out
+# so that the account can't call their code in the kernel. The packets of
 # smc, rxrpc and rds are the kernel's own, so the firewall can't tell whose they
 # are. It refuses those that open a connection, and lets in none from outside: there
 # this is a second line. A module that is loaded already stays, so then the guest
 # must start anew, before there is an account that could use it.
 block_modules() {
   conf=/etc/modprobe.d/cuttle-no-vsock.conf
-  modules="vsock hv_sock vsock_loopback vsock_diag vhost_vsock vmw_vsock_vmci_transport vmw_vmci vmw_vsock_virtio_transport vmw_vsock_virtio_transport_common smc smc_diag rxrpc pppox pppoe pptp l2tp_ppp rds rds_tcp rds_rdma"
+  modules="vsock hv_sock vsock_loopback vsock_diag vhost_vsock vmw_vsock_vmci_transport vmw_vmci vmw_vsock_virtio_transport vmw_vsock_virtio_transport_common smc smc_diag rxrpc pppox pppoe pptp l2tp_ppp rds rds_tcp rds_rdma appletalk atm can can_raw can_bcm can_isotp can_j1939 can_gw bluetooth nfc qrtr"
   for m in $modules; do echo "install $m /bin/false"; done | put $conf
   # The first modules come from the initramfs, which has a copy of that file.
   sum=$(sha256sum <$conf)
@@ -437,6 +444,8 @@ table inet cuttle_egress {
   }
   chain input {
     type filter hook input priority filter; policy drop;
+    # The runner sees this rule and no other. So whoever changes this chain later must change this rule too, and what the
+    # runner looks for, or it takes the rules of an older guest for the new ones.
     ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
     iifname "lo" accept
     ct state established,related accept
@@ -501,6 +510,22 @@ UNIT
   else
     systemctl start cuttle-egress.service || firewall_failed
   fi
+  refuse_ssh
+}
+
+# The account owns its home, so it could put a key there and be let in by ssh. What a program of the account then sends
+# through sshd leaves by sshd's connection, which is root's, and the rules let it out. This names the account alone, and
+# not who may come in: nobody else is shut out. The file is there also without sshd, for one that is installed later.
+refuse_ssh() {
+  mkdir -p /etc/ssh/sshd_config.d
+  echo "DenyUsers cuttle" | put /etc/ssh/sshd_config.d/20-cuttle-guest.conf
+  [ -x /usr/sbin/sshd ] || return 0
+  mkdir -p /run/sshd # sshd wants it for the check too, and it is there only once sshd has run
+  /usr/sbin/sshd -t || stop "sshd doesn't take its settings (/etc/ssh), for the reason above. Put them right BEFORE a restart of this guest, or nobody comes in by ssh, and run this script again"
+  /usr/sbin/sshd -T -C "user=cuttle,host=$host,addr=$host,laddr=$host,lport=22" | grep -qx "denyusers cuttle" ||
+    stop "sshd doesn't read /etc/ssh/sshd_config.d/20-cuttle-guest.conf, which keeps the account cuttle out. /etc/ssh/sshd_config must have Ubuntu's line: Include /etc/ssh/sshd_config.d/*.conf"
+  # One that doesn't run reads the file when it starts.
+  if systemctl --quiet is-active ssh.service; then systemctl reload ssh.service; fi
 }
 
 firewall_failed() {

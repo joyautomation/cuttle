@@ -282,6 +282,8 @@ table inet cuttle_egress {
   }
   chain input {
     type filter hook input priority filter; policy drop;
+    # The runner sees this rule and no other. So whoever changes this chain later must change this rule too, and what the
+    # runner looks for, or it takes the rules of an older guest for the new ones.
     ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
     iifname "lo" accept
     ct state established,related accept
@@ -456,9 +458,84 @@ func TestThePCsAddress(t *testing.T) {
 			t.Errorf("%q: %q, %v; want %q", c[1], out, err, c[2])
 		}
 	}
-	// The rules take the address, so it must be one before anything changes.
-	if !strings.Contains(text, "\n  host=$(ip -4 route show default | ways_out)\n  is_ipv4 \"$host\" || refuse ") {
-		t.Error("the PC's address isn't checked")
+	// The whole check, with stand-ins for ip and ss: the rules take the address, so it must be one before anything changes.
+	if !strings.Contains(between(t, text, "check_hyperv() {", "}"), "\n  check_way_in\n") {
+		t.Error("nobody looks at who is signed in")
+	}
+	all := line + "\n" + logins + "is_ipv4() (\n" + between(t, text, "is_ipv4() (", ")") + ")\n" +
+		"check_way_in() {\n" + between(t, text, "check_way_in() {", "}") + "}\n" + `
+refuse() { echo "$*"; exit 1; }
+ip() { [ "$*" = "-4 route show default" ] && printf "$routes"; }
+ss() { [ "$*" = "-Htn state established sport = :22" ] && printf "$logins"; }
+routes=$1 logins=$2
+check_way_in
+echo "ok $host"`
+	const one = "default via 192.0.2.1 dev eth0\n"
+	for _, c := range []struct {
+		routes, logins string
+		want           []string
+	}{
+		{one, "", []string{"ok 192.0.2.1\n"}},
+		{one, "0 0 192.0.2.2:22 192.0.2.1:50000\n", []string{"ok 192.0.2.1\n"}},
+		{one, "0 0 192.0.2.2:22 192.0.2.10:50000\n", []string{"by ssh from 192.0.2.10,", "default gateway, 192.0.2.1.", "Run this by ssh from 192.0.2.1,"}},
+		{one, "0 0 [fe80::2%%eth0]:22 [fe80::1%%eth0]:5\n", []string{"by ssh from fe80::1%eth0,"}},
+		{"", "", []string{"must have one way out", "go to: nothing."}},
+		{one + "default via 192.0.2.9 dev eth1\n", "", []string{"must have one way out", "go to: 192.0.2.1 192.0.2.9."}},
+	} {
+		out, err := exec.Command("/bin/sh", "-euc", all, "sh", c.routes, c.logins).CombinedOutput()
+		if (err == nil) != strings.HasPrefix(c.want[0], "ok") {
+			t.Errorf("%q, %q: %v", c.routes, c.logins, err)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(string(out), w) {
+				t.Errorf("%q, %q: no %q in %q", c.routes, c.logins, w, out)
+			}
+		}
+	}
+}
+
+// ssh refuses the account and nobody else, with stand-ins for sshd and systemctl.
+func TestNoSSHForTheAccount(t *testing.T) {
+	text, _ := script(t, "cuttle")
+	if strings.Count(text, "\n  refuse_ssh\n") != 1 || !strings.Contains(text, "\n    systemctl start cuttle-egress.service || firewall_failed\n  fi\n  refuse_ssh\n}\n") {
+		t.Error("it isn't written with the firewall, before a program of the account can run")
+	}
+	f := "put() {\n" + between(t, text, "put() {", "}") + "}\nrefuse_ssh() {\n" + between(t, text, "refuse_ssh() {", "}") + "}\n"
+	const reads = "denyusers news\ndenyusers cuttle\n"
+	for _, c := range []struct {
+		name, sshd, settings string // sshd's exit code, or "" without sshd; and what it reads
+		runs                 bool
+		calls, fails         string
+	}{
+		{"no sshd", "", "", false, "", ""},
+		{"it runs", "0", reads, true, "-t -T reload", ""},
+		{"it doesn't run", "0", reads, false, "-t -T", ""},
+		{"settings that it doesn't take", "1", reads, true, "-t", "sshd doesn't take its settings"},
+		{"it doesn't read the file", "0", "denyusers news\n", true, "-t -T", "sshd doesn't read "},
+		{"it reads another account", "0", "denyusers cuttle2\nallowusers cuttle\n", true, "-t -T", "sshd doesn't read "},
+	} {
+		dir := t.TempDir()
+		if c.sshd != "" {
+			fake := "#!/bin/sh\necho \"$1\" >>" + dir + "/calls\n[ \"$1\" != -T ] || printf '" + c.settings + "'\nexit " + c.sshd + "\n"
+			if err := os.WriteFile(filepath.Join(dir, "sshd"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sh := strings.NewReplacer("/usr/sbin/sshd", dir+"/sshd", "/run/sshd", dir+"/run", "/etc/ssh", dir+"/etc/ssh").Replace(f)
+		sh = "host=192.0.2.1\nstop() { echo \"$*\"; exit 1; }\nsystemctl() {\n  case $* in\n" +
+			"  '--quiet is-active ssh.service') " + fmt.Sprint(c.runs) + " ;;\n  'reload ssh.service') echo reload >>" + dir + "/calls ;;\n  *) exit 9 ;;\n  esac\n}\n" +
+			sh + "refuse_ssh\n"
+		out, err := exec.Command("/bin/sh", "-euc", sh).CombinedOutput()
+		if (err == nil) != (c.fails == "") || !strings.Contains(string(out), c.fails) {
+			t.Errorf("%s: %v %s", c.name, err, out)
+		}
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		if got := strings.Join(strings.Fields(string(calls)), " "); got != c.calls {
+			t.Errorf("%s: it did %q, want %q", c.name, got, c.calls)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "etc/ssh/sshd_config.d/20-cuttle-guest.conf")); err != nil || string(got) != "DenyUsers cuttle\n" {
+			t.Errorf("%s: the file is %q, %v", c.name, got, err)
+		}
 	}
 }
 
@@ -469,7 +546,8 @@ func TestBlockedModules(t *testing.T) {
 	if m == nil || !strings.Contains(text, "\n  for m in $modules; do echo \"install $m /bin/false\"; done | put $conf\n") {
 		t.Fatal("no list of modules")
 	}
-	for _, want := range strings.Fields("vsock hv_sock vsock_loopback vsock_diag smc smc_diag rxrpc rds rds_tcp rds_rdma pppox pppoe pptp l2tp_ppp") {
+	for _, want := range strings.Fields("vsock hv_sock vsock_loopback vsock_diag smc smc_diag rxrpc rds rds_tcp rds_rdma pppox pppoe pptp l2tp_ppp " +
+		"appletalk atm can can_raw can_bcm can_isotp can_j1939 can_gw bluetooth nfc qrtr") {
 		if !slices.Contains(strings.Fields(m[1]), want) {
 			t.Errorf("%s isn't blocked", want)
 		}

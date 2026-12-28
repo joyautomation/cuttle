@@ -22,7 +22,8 @@ until_true() { # SECONDS WHAT COMMAND...
 untouched() {
   local p
   for p in /etc/cuttle /opt/cuttle /etc/apt/apt.conf.d/52cuttle-guest $unit /var/lib/systemd/linger/cuttle /run/cuttle-guest-setup.lock /usr/bin/bwrap \
-    /etc/modprobe.d/cuttle-no-vsock.conf /etc/apt/preferences.d/cuttle-guest /etc/systemd/resolved.conf.d /etc/systemd/system/cuttle-egress.service /etc/cron.deny; do
+    /etc/modprobe.d/cuttle-no-vsock.conf /etc/apt/preferences.d/cuttle-guest /etc/systemd/resolved.conf.d /etc/systemd/system/cuttle-egress.service /etc/cron.deny \
+    /etc/ssh/sshd_config.d/20-cuttle-guest.conf; do
     [ ! -e "$p" ] || die "it refused, and $p is there"
   done
 }

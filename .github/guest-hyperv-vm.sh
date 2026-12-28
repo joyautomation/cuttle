@@ -91,6 +91,13 @@ answers() {
   [ -z "$bad" ] || die "$1:$bad"
 }
 
+# signs_in: does ssh let the account in from here, which is the PC for the guest? It has no shell, so it asks for none and stays: 124 is the end of our time.
+signs_in() {
+  local code=0
+  timeout 10 ssh "${opts[@]}" -o BatchMode=yes -N -p 2222 cuttle@127.0.0.1 || code=$?
+  case $code in 124) echo yes ;; 255) echo no ;; *) echo "exit code $code" ;; esac
+}
+
 step "the machine"
 new_disk
 cat >user-data <<U
@@ -116,6 +123,14 @@ in_vm hv_purge
 in_vm hv_restart_first
 again
 in_vm hv_setup
+step "ssh from the PC with a key in the account's own home: refused, let in without our line, refused"
+in_vm hv_ssh key
+[ "$(signs_in)" = no ] || die "ssh lets the account in"
+in_vm hv_ssh open
+[ "$(signs_in)" = yes ] || die "the control: the key doesn't work without our line either"
+in_vm hv_ssh shut
+[ "$(signs_in)" = no ] || die "ssh lets the account in"
+in_vm hv_ssh end
 in_vm hv_families
 in_vm hv_rules
 in_vm hv_serve

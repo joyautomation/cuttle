@@ -5,11 +5,13 @@ block=/etc/modprobe.d/cuttle-no-vsock.conf
 extra=(snapd packagekit fwupd modemmanager udisks2 open-vm-tools lxd-installer multipath-tools open-iscsi fuse3)
 
 manager() { systemctl show -p MainPID --value "user@$(id -u cuttle)"; }
-kinds="40 43 33 21 24" # families by number: vsock, smc, rxrpc, rds, pppox
+# Families by number: vsock, smc, rxrpc, rds, pppox; appletalk, atmpvc, atmsvc, can, bluetooth, nfc, qipcrtr.
+kinds="40 43 33 21 24 5 8 20 29 31 39 42"
+ssh_file=/etc/ssh/sshd_config.d/20-cuttle-guest.conf
 rare=/etc/modprobe.d/blacklist-rare-network.conf # Ubuntu's own, which stops rds
 # opens FAMILY: can this login have a socket of the family?
-opens() { python3 -c 'import socket, sys; f = int(sys.argv[1]); socket.socket(f, *{33: (socket.SOCK_DGRAM, 2), 21: (socket.SOCK_SEQPACKET, 0)}.get(f, (socket.SOCK_STREAM, 0)))' "$1" 2>/tmp/err; }
-loaded() { grep -E '^(vsock|hv_sock|[a-z_]*vsock[a-z_]*|vmw_vmci|smc|smc_diag|rxrpc|pppox|pppoe|pptp|l2tp_ppp|rds|rds_[a-z]*) ' /proc/modules | cut -d' ' -f1 | xargs || true; }
+opens() { python3 -c 'import socket, sys; f = int(sys.argv[1]); d = (socket.SOCK_DGRAM, 0); q = (socket.SOCK_SEQPACKET, 0); socket.socket(f, *{33: (socket.SOCK_DGRAM, 2), 21: q, 5: d, 8: d, 20: d, 29: (socket.SOCK_RAW, 1), 39: q, 42: d}.get(f, (socket.SOCK_STREAM, 0)))' "$1" 2>/tmp/err; }
+loaded() { grep -E '^(vsock|hv_sock|[a-z_]*vsock[a-z_]*|vmw_vmci|smc|smc_diag|rxrpc|pppox|pppoe|pptp|l2tp_ppp|rds|rds_[a-z]*|appletalk|atm|can|can_[a-z0-9]*|bluetooth|nfc|qrtr) ' /proc/modules | cut -d' ' -f1 | xargs || true; }
 # connects USER ADDRESS PORT: prints "yes", or the error's number.
 connects() {
   sudo -u "$1" python3 -c '
@@ -69,6 +71,17 @@ hv_refusals() {
 hv_purge() {
   step "without them, one refusal after the other"
   sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=600 purge "${extra[@]}" >/dev/null
+  step "somebody signed in from another machine than the PC, and a second way out"
+  hv_peer
+  sudo ip netns exec peer python3 -c 'import socket, time; s = socket.create_connection(("198.51.100.1", 22), 5); time.sleep(10)' &
+  until_true 8 "the connection" sh -c "ss -Htn state established 'sport = :22' | grep -F 198.51.100.2"
+  no "by ssh from 198.51.100.2, and" "${hv[@]}"
+  no "Run this by ssh from 10.0.2.2," "${hv[@]}"
+  wait
+  until_true 10 "its end" sh -c "! ss -Htn state established 'sport = :22' | grep -F 198.51.100.2"
+  sudo ip route add default via 198.51.100.2 metric 9999
+  no "Its default routes go to: 10.0.2.2 198.51.100.2." "${hv[@]}"
+  sudo ip link del ci0; sudo ip netns del peer
   no "cloud-init is on" "${hv[@]}"
   sudo touch /etc/cloud/cloud-init.disabled
   sudo touch /usr/bin/newuidmap; no "/usr/bin/newuidmap is here" "${hv[@]}"; sudo rm /usr/bin/newuidmap
@@ -84,9 +97,11 @@ hv_purge() {
   sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=600 install "linux-modules-extra-$(uname -r)" at >/dev/null
   step "the modules, and Ubuntu's packages that have them"
   local m
-  for m in vsock smc rxrpc rds rds_tcp pppox pppoe pptp l2tp_ppp; do dpkg -S "$(modinfo -n $m)"; done
+  for m in vsock smc rxrpc rds rds_tcp pppox pppoe pptp l2tp_ppp appletalk atm can can_raw can_bcm can_isotp can_j1939 can_gw bluetooth nfc qrtr; do dpkg -S "$(modinfo -n $m)"; done
   # One that is built in could not be blocked.
-  ! grep -E '/(vsock|hv_sock|smc|rxrpc|rds|rds_tcp|pppox|pppoe)\.ko' "/lib/modules/$(uname -r)/modules.builtin" || die "built in"
+  ! grep -E '/(vsock|hv_sock|smc|rxrpc|rds|rds_tcp|pppox|pppoe|appletalk|atm|can|can-[a-z0-9]*|bluetooth|nfc|qrtr)\.ko' "/lib/modules/$(uname -r)/modules.builtin" || die "built in"
+  # This one is, so the account keeps it.
+  grep -x CONFIG_MCTP=y "/boot/config-$(uname -r)" || die "MCTP is a module now: block it"
 }
 
 hv_restart_first() {
@@ -125,7 +140,7 @@ hv_setup() {
   ! grep -F limactl /tmp/out || die "a line for a Mac"
   cat $rules
   id cuttle
-  for f in $rules /etc/cuttle/egress-check.sh /etc/systemd/system/cuttle-egress.service $block /etc/apt/preferences.d/cuttle-guest /etc/hosts; do owned "root:root 644" $f; done
+  for f in $rules /etc/cuttle/egress-check.sh /etc/systemd/system/cuttle-egress.service $block $ssh_file /etc/apt/preferences.d/cuttle-guest /etc/hosts; do owned "root:root 644" $f; done
   [ "$(systemctl is-active cuttle-egress) $(systemctl is-enabled cuttle-egress)" = "active enabled" ] || die "the firewall's unit"
   [ "$(systemctl is-enabled nftables 2>/dev/null)" = masked ] || die "nftables.service isn't masked"
   [ "$(systemctl show -p Requires --value "user@$(id -u cuttle)" | tr ' ' '\n' | grep -cx cuttle-egress.service)" = 1 ] || die "the account starts without the firewall"
@@ -153,6 +168,19 @@ hv_setup() {
   [ "$(connects cuttle 10.0.2.2 8443)" = yes ] || die "the account can't reach Cuttle"
   [ "$(connects nobody 10.0.2.2 8443)" = 113 ] || die "nobody isn't refused: $(connects nobody 10.0.2.2 8443)"
   sudo install -m 0755 /tmp/ci/guest.test /opt/guest.test
+}
+
+# hv_ssh WHAT: for the try from the PC whether ssh lets the account in, with a key in its own home.
+hv_ssh() {
+  case $1 in
+  key) sudo -H -u cuttle sh -c 'umask 077; mkdir ~/.ssh; cat >~/.ssh/authorized_keys' <~/.ssh/authorized_keys ;;
+  open) sudo mv $ssh_file /root/ssh_file; sudo systemctl reload ssh ;;
+  shut) sudo mv /root/ssh_file $ssh_file; sudo systemctl reload ssh ;;
+  end)
+    sudo journalctl -q -b -o cat -t sshd | grep -F "User cuttle from 10.0.2.2 not allowed because listed in DenyUsers" || die "sshd refused it for another reason"
+    sudo rm -r ~cuttle/.ssh
+    ;;
+  esac
 }
 
 # As the rules were once, in two parts. "Established" stood before the account's jump:
@@ -218,7 +246,7 @@ hv_rules() {
 # Programs that listen, of the account (18081, by MPTCP 18083, by SMC 18084, by RxRPC 18087) and of
 # this login (18082). Each reads what came and then sends "from <account>": closing a connection with
 # something unread in it would throw the answer away. The log says what each one read. Two more of the account
-# have room for one in their queue (18085, by MPTCP 18086), and send at once.
+# have room for one in their queue (18085, by MPTCP 18086, by IPv6 18088), and send at once.
 # SMC, RxRPC and RDS are loaded since hv_families, so the kernel's block does nothing here: these are the rules alone.
 hv_serve() {
   cat >/tmp/serve.py <<'P'
@@ -235,12 +263,13 @@ for a in sys.argv[1:]:
         if ctypes.CDLL(None, use_errno=True).bind(s.fileno(), at, len(at)): raise OSError(ctypes.get_errno(), "rxrpc")
         rx = s
         continue
-    family, proto = {"mptcp": (socket.AF_INET, 262), "smc": (43, 0)}.get(kind, (socket.AF_INET, 0))
+    family, proto = {"mptcp": (socket.AF_INET, 262), "smc": (43, 0), "tcp6": (socket.AF_INET6, 0)}.get(kind, (socket.AF_INET, 0))
     s = socket.socket(family, socket.SOCK_DGRAM if kind == "udp" else socket.SOCK_STREAM, proto)
     if family == 43:  # Python has no addresses for it, and they are those of IPv4
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM, fileno=s.detach())
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("0.0.0.0", int(port)))
+    if family == socket.AF_INET6: s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    s.bind(("::" if family == socket.AF_INET6 else "0.0.0.0", int(port)))
     if kind != "udp": s.listen(int(room))
     ls.append(s)
     if room == "1": small.append(s)
@@ -258,9 +287,9 @@ while True:
 P
   step "listeners of the account and of this login"
   opens 43 || die "no SMC: $(cat /tmp/err)"
-  sudo systemd-run --user -M cuttle@ --quiet --collect --unit=ci-serve python3 /tmp/serve.py tcp:18081 udp:18081 mptcp:18083 smc:18084 tcp:18085:1 mptcp:18086:1 rxrpc:18087
+  sudo systemd-run --user -M cuttle@ --quiet --collect --unit=ci-serve python3 /tmp/serve.py tcp:18081 udp:18081 mptcp:18083 smc:18084 tcp:18085:1 mptcp:18086:1 tcp6:18088:1 rxrpc:18087
   sudo systemd-run --uid=joe --quiet --collect --unit=ci-serve-joe python3 /tmp/serve.py tcp:18082 udp:18082
-  until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[12356] ")" = 7 ]'
+  until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[123568] ")" = 8 ]'
   hv_peer
   ss -tuln
 }
@@ -273,17 +302,21 @@ hv_peer() {
   sudo ip link add ci0 type veth peer name ci1 netns peer
   sudo ip addr add 198.51.100.1/30 dev ci0; sudo ip link set ci0 up
   sudo ip -n peer addr add 198.51.100.2/30 dev ci1; sudo ip -n peer link set ci1 up
+  # Their own addresses by IPv6 are of use only when nobody else has said that he has them.
+  until_true 10 "addresses by IPv6" sh -c '[ "$( (ip -6 -o addr show dev ci0 scope link; sudo ip -n peer -6 -o addr show dev ci1 scope link) | grep -vc tentative)" = 2 ]'
 }
-# asks PORT [PROTOCOL]: what that machine gets from this guest's port: "nothing", "connected", or the first bytes.
+# asks PORT [PROTOCOL [ADDRESS]]: what that machine gets from this guest's port: "nothing", "connected", or the first bytes.
 # Six clients, who stay: the queue of the account's listener is then full, and the kernel answers for it.
 asks() {
   sudo ip netns exec peer python3 - "$@" <<'P'
 import select, socket, sys, time
+port, proto, host = (sys.argv[1:] + ["0", "198.51.100.1"][len(sys.argv) - 2:])[:3]
+family, _, _, _, at = socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)[0]
 cs = []
 for _ in range(6):
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM, int(sys.argv[2]) if len(sys.argv) > 2 else 0)
+    s = socket.socket(family, socket.SOCK_STREAM, int(proto))
     s.setblocking(False)
-    try: s.connect(("198.51.100.1", int(sys.argv[1])))
+    try: s.connect(at)
     except BlockingIOError: pass
     cs.append(s); time.sleep(0.15)
 end, got = time.time() + 6, "nothing"
@@ -304,8 +337,9 @@ P
 # with a full queue answer it; with them nothing does. Only data counts for the listeners: "connected" is no answer of theirs.
 hv_others() {
   step "another machine than the PC, with the rules: $1"
-  local p got want bad=
-  for p in 22 16385 18085 "18086 262"; do
+  local p got want bad= six
+  six=$(ip -6 -o addr show dev ci0 scope link | sed -E 's/.*inet6 ([^/]*).*/\1/')
+  for p in 22 16385 18085 "18086 262" "18088 0 $six%ci1"; do
     got=$(asks $p); echo "$1: port $p: $got"
     case $1:$p in
     noinput:22) want=SSH-2.0-Open ;;
@@ -377,6 +411,12 @@ hv_again() {
   [ "$pid" != 0 ] && [ "$(prop MainPID) $(manager)" = "$pid $m" ] || die "it was $pid under $m, and is $(prop MainPID) under $(manager)"
   [ "$(grep -c 'cuttle guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Cuttle's line"; }
   for f in /etc/cron.deny /etc/at.deny; do [ "$(grep -cx cuttle $f)" = 1 ] || { cat $f; die "$f"; }; done
+
+  step "settings that sshd doesn't take: the script says so, and what keeps the account out stays"
+  echo "Nonsense yes" | sudo tee /etc/ssh/sshd_config.d/99-ci.conf >/dev/null
+  hv_stops "sshd doesn't take its settings"
+  sudo rm /etc/ssh/sshd_config.d/99-ci.conf
+  owned "root:root 644" $ssh_file
 
   step "another DNS server in the network's settings"
   local link; link=$(ip -o -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p')
@@ -504,4 +544,10 @@ P
   echo "modules that this loaded:"; cut -d' ' -f1 /proc/modules | sort | comm -13 /tmp/before - | xargs
   local f
   for f in $kinds; do ! grep "^$f " /tmp/families || die "family $f is there"; done
+  # Those that we know the account to have: unix, inet, inet6, netlink, alg, kcm, mctp. Another one, as from a newer kernel, needs a look:
+  # does the firewall see what it sends? If not, it belongs into the setup's list of modules.
+  local got; got=$(sed -n "/'yes'/s/ .*//p" /tmp/families | xargs)
+  echo "the account gets: $got"
+  [[ " $got " == *" 2 "* ]] || die "not even inet: the list can't be right"
+  for f in $got; do case $f in 1 | 2 | 10 | 16 | 38 | 41 | 45) ;; *) die "the account gets family $f, which nobody has looked at" ;; esac; done
 }
