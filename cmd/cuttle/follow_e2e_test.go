@@ -129,7 +129,7 @@ func TestAnInstanceFollowsTheBuilder(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			req, _ := http.NewRequestWithContext(ctx, "GET", u.URL+"test/program", nil)
+			req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(u.URL, "/")+"/test/program", nil)
 			if resp, err := http.DefaultClient.Do(req); err == nil {
 				defer resp.Body.Close()
 				if b, err := io.ReadAll(resp.Body); err == nil && strings.HasPrefix(string(b), "PROGRAM main") {
