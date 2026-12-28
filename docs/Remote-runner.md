@@ -243,7 +243,60 @@ key in, and how to start the runner. From then on the runner starts with the vir
 
 ## In a virtual machine on Windows
 
-**Not ready yet:** `hyperv/cuttle-hyperv.ps1` will make the virtual machine, but the machine doesn't start with Windows yet and nobody has run one on a real PC. What is here for now is the runner's part.
+**Not ready yet:** `hyperv/cuttle-hyperv.ps1` makes the virtual machine, starts it when Windows is restarted and watches it, but nobody has run it on a real PC, nor with a real key. Don't rely on it before these lines are gone.
+Nobody has tried it with **fast startup, sleep or hibernation** either. With fast startup, which is usual, "Shut down" in Windows's menu isn't a full one: when the PC is turned on again, the runner's machine may stay off, or run on without the look at every setting that `-Start` takes first. "Restart" is a full one.
+
+### Make the machine
+
+You need Windows 11 with Hyper-V on an Intel or AMD PC. So far `-Install`, `-Verify` and `-Remove` were tried, on Pro and in a PC that was a virtual machine itself; `-Start`, `-Watch` and `-Update` on none. Home has no Hyper-V, and a PC with an Arm processor can't be used. It takes 6 GB of
+memory for as long as the machine is on, and 40 GB of disk, later up to 64. The script refuses a PC where it can't close every way that it knows of: with Windows Firewall
+off or taken over by another product, with a VPN on that takes most of the internet, or with a NAT there already, as Docker can make one. Nothing in it leaves a part out.
+
+1. On Cuttle's machine make a token, as for every runner. Put it in a file, and the Anthropic key in another, each alone and as plain text.
+2. Get `ubuntu-24.04.5-live-server-amd64.iso` from <https://releases.ubuntu.com/24.04/>, and from Cuttle's release the `linux_amd64` archive and `SHA256SUMS`. The script downloads nothing.
+3. Put `cuttle-hyperv.ps1` and `autoinstall.yaml` in one folder, and read the script. Then open Windows PowerShell as administrator, **in a window on the PC itself, not over ssh**, where Windows's own ssh hangs with big files:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\cuttle-hyperv.ps1 -Install -Server https://cuttle.example.com:8443 -CuttleAddress 192.0.2.7 -Resolver 192.0.2.1 `
+  -Iso ubuntu-24.04.5-live-server-amd64.iso -Archive cuttle_<version>_linux_amd64.tar.gz -Sums SHA256SUMS -TokenFile token.txt -KeyFile key.txt
+```
+
+4. When the machine's window asks `Continue with autoinstall?`, type `yes` there. The rest needs nobody.
+5. Delete the two files with the token and the key.
+
+- **`-Resolver`** is the one DNS server that the machine asks. A public one keeps it off your network. With the PC's own, that server is one machine of your network that it can talk to.
+- **`-Deny 203.0.113.0/24`** closes a network to the machine. Private ones are closed anyway, and so is all that the PC has a route to at that time. **A plant that uses public addresses behind its
+  router needs this**, since from the PC they look like the internet.
+- **A company's proxy** is no way out for it: it needs ports 80 and 443 directly.
+- **It has Cuttle's address built in,** and the DNS server's. When one changes, take the machine away and make it again: `-Remove`, then `-Install`.
+
+### While it is there
+
+Run these as administrator. Windows keeps a copy of the script where only administrators can change it:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\ProgramData\Cuttle\cuttle-hyperv.ps1 -Verify
+```
+
+- **`-Verify`** compares every setting on the PC with what it must be, and changes nothing.
+- **`-Start`** does the same, and starts the machine if all are right. The task `Cuttle-Start` does it when Windows is restarted. **Always start the machine this way, never in Hyper-V Manager:** that looks at nothing, and only the next round of the watch would find what is wrong.
+- **The task `Cuttle-Watch` looks every 10 minutes while the machine is on.** If a setting is wrong or can't be read, it turns the machine off at once, without a shutdown: a machine that was taken over needn't obey one. A request that
+  is worked on then goes to a runner again. The usual reasons are a program that you installed, which put itself on the machine's network, and a VPN with public addresses. While `-Update` or another run of the script is
+  at work, a round can come up to 5 minutes later.
+- **If the event log names something `bound to that adapter`,** a program put itself on the machine's network, and no mode of the script takes it off. Do it yourself, then run `-Start`:
+  `Disable-NetAdapterBinding -Name 'vEthernet (CuttleNAT)' -AllBindings -ComponentID <the name in the log>`
+- **A machine that was taken down stays off** until Windows is restarted or you run `-Start`, and both look at everything first. Why it went is in the event log: Event Viewer, Windows Logs, Application, source `Cuttle`.
+  One that you stopped yourself with `Stop-VM cuttle` stays off in the same way. If you asked it to shut down and it doesn't, restart Windows: until then Windows can't turn it off either.
+- **`-Update -Archive <new archive> -Sums <its SHA256SUMS>`** brings another release of Cuttle into the machine, which it starts if it is off, and restarts the runner, which ends a request that it works on. Use the script of that release for it: it takes the
+  old one's place. Ubuntu's own updates come by themselves, with a restart at 04:00 when one needs it.
+- **Never export, checkpoint or copy the machine.** Its disk holds the token and the key, and an export of a machine that is on holds its memory too. If a copy got away, revoke the token and make a new key.
+- **Never delete `C:\ProgramData\Cuttle` by hand.** The two tasks would stay, and then any account on the PC could make that folder again, with a script in it that Windows runs with all rights. Use `-Remove`.
+- **Only administrators may write to the folders in the system's `PSModulePath`.** That is so unless a program changed it. Windows runs the two tasks with all rights, and they load PowerShell's modules from there.
+- **`-Remove`** takes away all that `-Install` made, after it has shown the list and asked. The disk is deleted, not overwritten: so [revoke the token](#stop-a-runner), and delete the key at Anthropic.
+- **If you think that something got out of the sandbox,** do that at once, and put no new token or key into the old machine.
+
+### What the runner checks
+
 
 `--guest=hyperv` is for a virtual machine of its own on Hyper-V (Windows 11 Pro or Enterprise), with Ubuntu Server 24.04. WSL is
 none: the runner refuses it with `--guest`, and warns without. Beside [the checks of every kind](#in-a-virtual-machine-on-a-mac), the runner refuses unless
