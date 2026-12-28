@@ -178,6 +178,37 @@ tests:
         advance: 5s
         expect: { Well1_Pump1_SpeedSP: 30.0 }
 
+  - name: a pipe flows while its pump runs and its site is online
+    suspend: [sim]
+    given: { Well1__Online: true, Well2__Online: true, Booster1__Online: true, Well1_Pump1.Run: false, Well2_Pump1.Run: false, Booster1_Pump1.Run: false, Booster1_Pump2.Run: false }
+    steps:
+      - given: { Well1_Pump1.Run: true, Well2_Pump1.Run: true, Booster1_Pump1.Run: true, Booster1_Pump2.Run: true }
+        scans: 1
+        expect: { Well1_Flowing: true, Well2_Flowing: true, Booster1_P1Flowing: true, Booster1_P2Flowing: true }
+      - given: { Well1_Pump1.Run: false, Well2_Pump1.Run: false, Booster1_Pump1.Run: false, Booster1_Pump2.Run: false }
+        scans: 1
+        expect: { Well1_Flowing: false, Well2_Flowing: false, Booster1_P1Flowing: false, Booster1_P2Flowing: false }
+      # A dark site's last Run = true moves nothing.
+      - given: { Well1__Online: false, Well2__Online: false, Booster1__Online: false, Well1_Pump1.Run: true, Well2_Pump1.Run: true, Booster1_Pump1.Run: true, Booster1_Pump2.Run: true }
+        scans: 1
+        expect: { Well1_Flowing: false, Well2_Flowing: false, Booster1_P1Flowing: false, Booster1_P2Flowing: false }
+      # One pump at a time: each tag follows its own.
+      - given: { Well1__Online: true, Well2__Online: true, Booster1__Online: true, Well1_Pump1.Run: false, Well2_Pump1.Run: false, Booster1_Pump1.Run: false, Booster1_Pump2.Run: false }
+        scans: 1
+        expect: { Well1_Flowing: false, Well2_Flowing: false, Booster1_P1Flowing: false, Booster1_P2Flowing: false }
+      - given: { Well1_Pump1.Run: true }
+        scans: 1
+        expect: { Well1_Flowing: true, Well2_Flowing: false, Booster1_P1Flowing: false, Booster1_P2Flowing: false }
+      - given: { Well1_Pump1.Run: false, Well2_Pump1.Run: true }
+        scans: 1
+        expect: { Well1_Flowing: false, Well2_Flowing: true, Booster1_P1Flowing: false, Booster1_P2Flowing: false }
+      - given: { Well2_Pump1.Run: false, Booster1_Pump1.Run: true }
+        scans: 1
+        expect: { Well1_Flowing: false, Well2_Flowing: false, Booster1_P1Flowing: true, Booster1_P2Flowing: false }
+      - given: { Booster1_Pump1.Run: false, Booster1_Pump2.Run: true }
+        scans: 1
+        expect: { Well1_Flowing: false, Well2_Flowing: false, Booster1_P1Flowing: false, Booster1_P2Flowing: true }
+
   - name: a dark site suppresses its own pump-fault alarm instead of leaving it active
     suspend: [sim]
     given: {

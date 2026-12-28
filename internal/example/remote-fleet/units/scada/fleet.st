@@ -15,6 +15,10 @@ VAR_EXTERNAL
     Booster1_Pump1    : Pump;
     Booster1_Pump2    : Pump;
     AnyPumpRunning    : BOOL;
+    Well1_Flowing     : BOOL;
+    Well2_Flowing     : BOOL;
+    Booster1_P1Flowing: BOOL;
+    Booster1_P2Flowing: BOOL;
 
     Booster1_FM1_FlowLps : LREAL;
     SystemDemandLps   : LREAL;
@@ -43,6 +47,13 @@ END_IF;
 AnyPumpRunning := (Well1__Online AND Well1_Pump1.Run)
     OR (Well2__Online AND Well2_Pump1.Run)
     OR (Booster1__Online AND (Booster1_Pump1.Run OR Booster1_Pump2.Run));
+
+(* What the screen's pipes show flowing: its pump runs and its site is there
+   to say so. A dark site's last Run = TRUE must not keep a line moving. *)
+Well1_Flowing := Well1__Online AND Well1_Pump1.Run;
+Well2_Flowing := Well2__Online AND Well2_Pump1.Run;
+Booster1_P1Flowing := Booster1__Online AND Booster1_Pump1.Run;
+Booster1_P2Flowing := Booster1__Online AND Booster1_Pump2.Run;
 
 (* The system's own flow demand: Booster 1's discharge flow meter,
    guarded on the node's __Online (the meter is a node-level metric here:

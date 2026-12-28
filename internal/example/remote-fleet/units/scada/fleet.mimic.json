@@ -15,8 +15,8 @@
 		{
 			"id": "WELL1_PUMP1",
 			"component": "Pump",
-			"x": 70,
-			"y": 200,
+			"x": 240,
+			"y": 104.25,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well1_Pump1.Run", "speedPct": "Well1_Pump1.SpeedHz" }
@@ -34,8 +34,8 @@
 		{
 			"id": "WELL2_PUMP1",
 			"component": "Pump",
-			"x": 70,
-			"y": 485,
+			"x": 240,
+			"y": 384.25,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well2_Pump1.Run", "speedPct": "Well2_Pump1.SpeedHz" }
@@ -47,6 +47,7 @@
 			"y": 220,
 			"width": 170,
 			"ports": [
+				{ "name": "top", "part": "vessel", "x": 0.5, "y": 0 },
 				{ "name": "left", "part": "vessel", "x": 0, "y": 0.5 },
 				{ "name": "right", "part": "vessel", "x": 1, "y": 0.875 }
 			],
@@ -92,28 +93,36 @@
 	],
 	"pipes": [
 		{
-			"id": "well1-dist",
+			"id": "well1-pump",
 			"points": [],
 			"routing": "orthogonal",
 			"from": { "equip": "WELL1_TANK", "port": "right" },
-			"to": { "equip": "DISTTANK", "port": "left" },
-			"bind": { "flowing": "Well1__Online" }
+			"to": { "equip": "WELL1_PUMP1", "port": "in" },
+			"bind": { "flowing": "Well1_Flowing" }
+		},
+		{
+			"id": "well1-dist",
+			"points": [[283.5, 92], [472.6, 92]],
+			"routing": "orthogonal",
+			"from": { "equip": "WELL1_PUMP1", "port": "out" },
+			"to": { "equip": "DISTTANK", "port": "top" },
+			"bind": { "flowing": "Well1_Flowing" }
+		},
+		{
+			"id": "well2-pump",
+			"points": [],
+			"routing": "orthogonal",
+			"from": { "equip": "WELL2_TANK", "port": "right" },
+			"to": { "equip": "WELL2_PUMP1", "port": "in" },
+			"bind": { "flowing": "Well2_Flowing" }
 		},
 		{
 			"id": "well2-dist",
 			"points": [],
 			"routing": "orthogonal",
-			"from": { "equip": "WELL2_TANK", "port": "right" },
+			"from": { "equip": "WELL2_PUMP1", "port": "out" },
 			"to": { "equip": "DISTTANK", "port": "left" },
-			"bind": { "flowing": "Well2__Online" }
-		},
-		{
-			"id": "dist-booster1pump1",
-			"points": [],
-			"routing": "orthogonal",
-			"from": { "equip": "DISTTANK", "port": "right" },
-			"to": { "equip": "BOOSTER1_PUMP1", "port": "in" },
-			"bind": { "flowing": "Booster1__Online" }
+			"bind": { "flowing": "Well2_Flowing" }
 		},
 		{
 			"id": "dist-booster1pump2",
@@ -121,28 +130,36 @@
 			"routing": "orthogonal",
 			"from": { "equip": "DISTTANK", "port": "right" },
 			"to": { "equip": "BOOSTER1_PUMP2", "port": "in" },
-			"bind": { "flowing": "Booster1__Online" }
-		},
-		{
-			"id": "booster1pump1-out",
-			"points": [[930, 60]],
-			"routing": "orthogonal",
-			"from": { "equip": "BOOSTER1_PUMP1", "port": "out" },
-			"bind": { "flowing": "Booster1__Online" }
+			"bind": { "flowing": "Booster1_P2Flowing" }
 		},
 		{
 			"id": "booster1pump2-out",
 			"points": [[725, 280], [800, 280], [800, 60], [930, 60]],
 			"routing": "orthogonal",
 			"from": { "equip": "BOOSTER1_PUMP2", "port": "out" },
-			"bind": { "flowing": "Booster1__Online" }
+			"bind": { "flowing": "Booster1_P2Flowing" }
+		},
+		{
+			"id": "dist-booster1pump1",
+			"points": [],
+			"routing": "orthogonal",
+			"from": { "equip": "DISTTANK", "port": "right" },
+			"to": { "equip": "BOOSTER1_PUMP1", "port": "in" },
+			"bind": { "flowing": "Booster1_P1Flowing" }
+		},
+		{
+			"id": "booster1pump1-out",
+			"points": [[930, 60]],
+			"routing": "orthogonal",
+			"from": { "equip": "BOOSTER1_PUMP1", "port": "out" },
+			"bind": { "flowing": "Booster1_P1Flowing" }
 		}
 	],
 	"labels": [
-		{ "text": "SITES ONLINE ", "x": 400, "y": 40, "bind": "SitesOnline", "decimals": 0 },
-		{ "text": "SYSTEM DEMAND ", "x": 400, "y": 65, "bind": "SystemDemandLps", "unit": "L/s", "decimals": 1 },
-		{ "text": "WELL-1", "x": 210, "y": 50, "state": [{ "when": "Well1__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
-		{ "text": "WELL-2", "x": 210, "y": 330, "state": [{ "when": "Well2__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
+		{ "text": "SITES ONLINE ", "x": 400, "y": 30, "bind": "SitesOnline", "decimals": 0 },
+		{ "text": "SYSTEM DEMAND ", "x": 400, "y": 55, "bind": "SystemDemandLps", "unit": "L/s", "decimals": 1 },
+		{ "text": "WELL-1", "x": 165, "y": 205, "state": [{ "when": "Well1__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
+		{ "text": "WELL-2", "x": 165, "y": 490, "state": [{ "when": "Well2__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
 		{ "text": "BOOSTER-1", "x": 610, "y": 20, "state": [{ "when": "Booster1__Online", "text": "Online", "kind": "good" }, { "text": "Offline", "kind": "critical" }] },
 		{ "text": "TO SYSTEM", "x": 860, "y": 35 }
 	]

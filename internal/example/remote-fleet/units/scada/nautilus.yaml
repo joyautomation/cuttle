@@ -44,6 +44,10 @@ tag-files:
 tags:
   - { name: SitesOnline, role: state, init: 0, desc: "Edge nodes currently online, of 3" }
   - { name: AnyPumpRunning, role: state, init: false, desc: "Any fleet pump running (either well or either booster pump)" }
+  - { name: Well1_Flowing, role: state, init: false, desc: "Flow through the Well 1 pump, for the screen" }
+  - { name: Well2_Flowing, role: state, init: false, desc: "Flow through the Well 2 pump, for the screen" }
+  - { name: Booster1_P1Flowing, role: state, init: false, desc: "Flow through booster pump 1, for the screen" }
+  - { name: Booster1_P2Flowing, role: state, init: false, desc: "Flow through booster pump 2, for the screen" }
   - { name: SystemDemandLps, role: state, init: 0.0, unit: "L/s", desc: "System flow demand (Booster 1's flow meter), while online" }
 
   - { name: TankLevelPct, role: state, init: 0.0, unit: "%", desc: "Distribution tank level (from Booster 1), while online" }
