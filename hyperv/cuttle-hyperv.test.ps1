@@ -76,7 +76,44 @@ try {
     New-PrivateFile "$t\p"; [IO.File]::WriteAllText("$t\p", 'x')
     Same 'a real private file' @(Get-FileFaults "$t\p" 'file' '') @()
     $keep = $SettingsFile; $SettingsFile = "$t\settings.json"
-    try { foreach ($n in 1, 2) { Save-Settings ([pscustomobject]@{ A = $n }) }; Same 'the settings' "$(@(Get-FileFaults $SettingsFile 'file' '')) $(([IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json).A)" ' 2' } finally { $SettingsFile = $keep }
+    try { foreach ($n in 1, 2) { Save-Settings ([pscustomobject]@{ A = $n }) }; Same 'the settings' "$(@(Get-FileFaults $SettingsFile 'file' '')) $(([IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json).A) $(Test-Path "$SettingsFile.new")" ' 2 False' } finally { $SettingsFile = $keep }
+    Refuses 'a folder that is there already' 'is there already' { New-PrivateFolder "$t\in" }
+    # The settings of an installation, written and read.
+    & {
+        $Root = "$t\root"; $Dir = "$Root\Hyper-V"; $SettingsFile = "$Root\settings.json"; [void]($Root, $Dir)
+        Refuses 'settings without a folder' 'Cannot find path' { Read-Settings }
+        New-PrivateFolder $Root; New-PrivateFolder $Dir
+        Refuses 'no settings' 'is missing, so what belongs to Cuttle here is unknown' { Read-Settings }
+        # As the first version had them.
+        New-PrivateFile "$Dir\settings.json"; [IO.File]::WriteAllText("$Dir\settings.json", '{"Version":1,"VmId":"x"}')
+        Refuses 'an earlier version' 'made by another version of this script' { Read-Settings }
+        Refuses 'an earlier version, installed over' 'made by another version of this script' { Assert-Fresh }
+        [IO.File]::Delete("$Dir\settings.json")
+        $good = [pscustomobject]@{ Version = $SettingsVersion; Server = 'https://c.test:8443'; CuttleAddress = '10.0.0.7'; Port = 8443; Resolver = '1.1.1.1'; Mode = 'api-key'; OwnCa = $false; Prefix = '172.31.254.0/29'; HostAddress = '172.31.254.1'
+            GuestAddress = '172.31.254.2'; Denied = @($AlwaysDenied) + '203.0.113.9/32'; SwitchId = ''; AdapterId = ''; VmId = ''; MadeRoot = $true; MadeSource = $false; Ready = $false }
+        Save-Settings $good; Same 'settings of an installation that was cut off' (Read-Settings).Prefix '172.31.254.0/29'
+        Refuses 'installed over' 'from an earlier -Install' { Assert-Fresh }
+        foreach ($n in 'SwitchId', 'AdapterId', 'VmId') { $good.$n = $id }
+        Save-Settings $good; $back = Read-Settings; Same 'settings, read back' "$($back.VmId) $($back.Port) $($back.Ready) $($back.Denied.Count)" "$id 8443 False $($AlwaysDenied.Count + 1)"
+        foreach ($c in @(
+                @('Server', 'http://c.test'), @('Server', 'https://c.test:8443 x'), @('Server', 5), @('Port', 443), @('Port', '8443'), @('CuttleAddress', '10.0.0.7 -x'), @('CuttleAddress', ''), @('Resolver', 'dns'), @('Mode', 'api-key; id'), @('Mode', ''),
+                @('OwnCa', 'yes'), @('MadeRoot', 1), @('MadeSource', $null), @('Ready', 'false'), @('Prefix', '10.0.0.0/29'), @('HostAddress', '172.31.254.3'), @('HostAddress', @()), @('GuestAddress', '-oProxyCommand=x'), @('GuestAddress', '172.31.254.1'),
+                @('Denied', @($AlwaysDenied[1..6])), @('Denied', @(@($AlwaysDenied) + '0.0.0.0/0')), @('Denied', @(@($AlwaysDenied) + '1.2.3.400/32')), @('Denied', @(@($AlwaysDenied) + 'x')), @('Denied', $null),
+                @('VmId', 'x'), @('VmId', "$id`n"), @('SwitchId', '*'), @('AdapterId', 7)
+            )) {
+            $bad = $good.PSObject.Copy(); $bad.($c[0]) = $c[1]; Save-Settings $bad
+            Refuses "a value that is wrong: $($c[0]) $($c[1])" "isn't as -Install writes it: $($c[0])" { Read-Settings }
+        }
+        foreach ($n in @($good.PSObject.Properties | ForEach-Object { $_.Name })) {
+            $bad = $good.PSObject.Copy(); $bad.PSObject.Properties.Remove($n); Save-Settings $bad
+            Refuses "a value that is missing: $n" $(if ($n -eq 'Version') { "can't be read as settings of Cuttle" } else { "isn't as -Install writes it: $n" }) { Read-Settings }
+        }
+        $bad = $good.PSObject.Copy(); $bad.Version = 1; Save-Settings $bad
+        Refuses 'another version' 'made by another version of this script' { Read-Settings }
+        foreach ($x in '', '[]', '"x"', 'null') { Set-PrivateFile $SettingsFile $x; Refuses "settings that are $x" "can't be read as settings of Cuttle" { Read-Settings } }
+        [IO.File]::Delete($SettingsFile); [IO.File]::WriteAllText($SettingsFile, (ConvertTo-Json $good))
+        Refuses 'settings that take over the rights of the folder' "It isn't used" { Read-Settings }
+    }
     [void](New-Item -ItemType Junction -Path "$t\link" -Value "$t\in")
     Same 'a link' @(Get-FileFaults "$t\link" 'folder' '') @("$t\link is a link")
     # ssh-keygen gives its files to the person who runs it.
@@ -198,7 +235,7 @@ Same 'other firewalls' (& {
 # --- -Verify: a PC of made-up answers ---
 function Obj([hashtable]$h) { return [pscustomobject]$h }
 $S = Obj @{ Server = 'https://c.test:8443'; CuttleAddress = '10.0.0.7'; Port = 8443; Resolver = '1.1.1.1'; Mode = 'api-key'; OwnCa = $false; Prefix = '172.31.254.0/29'
-    HostAddress = '172.31.254.1'; GuestAddress = '172.31.254.2'; Denied = @($AlwaysDenied) + '203.0.113.0/24'; SwitchId = 'sw'; AdapterId = '37dced81-5401-46d8-881e-c7606df37e87'; VmId = $id; MadeRoot = $true; MadeSource = $true }
+    HostAddress = '172.31.254.1'; GuestAddress = '172.31.254.2'; Denied = @($AlwaysDenied) + '203.0.113.0/24'; SwitchId = 'sw'; AdapterId = '37dced81-5401-46d8-881e-c7606df37e87'; VmId = $id; MadeRoot = $true; MadeSource = $true; Ready = $true }
 $alias = 'vEthernet (CuttleNAT)'
 # One of the two tasks, as Windows gives it.
 function Task($name) {
@@ -206,7 +243,7 @@ function Task($name) {
     return Obj @{ TaskName = $name; State = 'Ready'; Actions = @(Obj @{ Execute = $PowerShellExe; Arguments = (Get-TaskArguments $name) }); Principal = Obj @{ UserId = 'SYSTEM'; RunLevel = 'Highest' }
         Triggers = @(Obj @{ CimClass = Obj @{ CimClassName = $(if ($boot) { 'MSFT_TaskBootTrigger' } else { 'MSFT_TaskTimeTrigger' }) }; Enabled = $true; EndBoundary = $null; StartBoundary = '2020-01-01T00:00:00'
                 Repetition = Obj @{ Interval = $(if ($boot) { $null } else { 'PT10M' }); Duration = $null } })
-        Settings = Obj @{ Enabled = $true; ExecutionTimeLimit = $(if ($boot) { 'PT30M' } else { 'PT15M' }); DisallowStartIfOnBatteries = $false; StopIfGoingOnBatteries = $false; RunOnlyIfIdle = $false; RunOnlyIfNetworkAvailable = $false } }
+        Settings = Obj @{ Enabled = $true; ExecutionTimeLimit = $(if ($boot) { 'PT30M' } else { 'PT15M' }); DisallowStartIfOnBatteries = $false; StopIfGoingOnBatteries = $false; RunOnlyIfIdle = $false; RunOnlyIfNetworkAvailable = $false; StartWhenAvailable = $true; MultipleInstances = 'IgnoreNew' } }
 }
 function New-Pc {
     return @{
@@ -225,7 +262,7 @@ function New-Pc {
         Services = @($ServicesOff | ForEach-Object { Obj @{ Id = "Microsoft:X\$_"; Enabled = $false } }) + @($ServicesOn | ForEach-Object { Obj @{ Id = "Microsoft:X\$_"; Enabled = $true } })
         Adapters = @(Obj @{ VMName = 'cuttle'; VMId = $id; SwitchName = 'CuttleNAT'; SwitchId = 'sw'; MacAddressSpoofing = 'Off'; DhcpGuard = 'On'; RouterGuard = 'On'; PortMirroringMode = 'None' }); OtherAdapters = @()
         OtherVms = @(); OtherSwitches = @(); OtherDisks = @(); Fails = ''
-        Acl = @(Get-Rules $S); PlainAcl = @(); Disks = @($Disk); Dvd = @(); Com = @('', ''); Gpu = @(); Dda = @(); Files = @(); CopyFaults = @()
+        Acl = @(Get-Rules $S); PlainAcl = @(); Disks = @($Disk); Dvd = @(); Com = @('', ''); Gpu = @(); Dda = @(); Files = @(); CopyFaults = @(); RootFaults = @(); SettingsFaults = @(); Log = 'Application'
     }
 }
 # These stand in for Windows's own: a function goes before a cmdlet of the same name.
@@ -260,7 +297,8 @@ function Get-VMDvdDrive { param($VMName) $Pc.Dvd }
 function Get-VMComPort { param($VMName) $Pc.Com | ForEach-Object { Obj @{ Path = $_ } } }
 function Get-VMGpuPartitionAdapter { param($VMName) $Pc.Gpu }
 function Get-VMAssignableDevice { param($VMName) $Pc.Dda }
-function Get-FileFaults { param($path) if ($path -eq $Dir) { $Pc.Files } elseif ($path -eq $Copy) { $Pc.CopyFaults } }
+function Get-FileFaults { param($path) if ($path -eq $Dir) { $Pc.Files } elseif ($path -eq $Copy) { $Pc.CopyFaults } elseif ($path -eq $Root) { $Pc.RootFaults } elseif ($path -eq $SettingsFile) { $Pc.SettingsFaults } }
+function Get-SourceLog { $Pc.Log }
 function Get-ChildItem { }
 $script:Said = @()
 function Write-Host { param($Object) $script:Said += "$Object" }
@@ -296,8 +334,10 @@ foreach ($c in @(
         @("networks of this PC that those rules don't close", { $Pc.Routes += '198.51.100.0/24' }), @("networks of this PC that those rules don't close", { $Pc.OtherAddresses += '198.51.100.9' }),
         @('its disks', { $Pc.Disks += 'C:\other.vhdx' }), @('its disks', { $Pc.Disks = @('C:\x.avhdx') }), @('its DVD drives', { $Pc.Dvd = @(Obj @{ Path = '' }) }), @('its serial ports', { $Pc.Com = @('\\.\pipe\x', '') }),
         @('devices of this PC in it', { $Pc.Gpu = @(1) }), @('devices of this PC in it', { $Pc.Dda = @(Obj @{ LocationPath = 'PCI' }) }), @('who may open its files', { $Pc.Files = @('x') }), @('who may open its files', { $Pc.CopyFaults = @('x') }),
+        @('who may open its files', { $Pc.RootFaults = @('x') }), @('who may open its files', { $Pc.SettingsFaults = @('x') }), @("the event log of the source $EventSource", { $Pc.Log = $null }), @("the event log of the source $EventSource", { $Pc.Log = 'System' }),
+        @($TaskWatch, { $Pc.Tasks[1].Settings.StartWhenAvailable = $false }), @($TaskWatch, { $Pc.Tasks[1].Settings.MultipleInstances = 'Parallel' }),
         @($TaskWatch, { $Pc.Tasks = @($Pc.Tasks[0]) }), @($TaskWatch, { $Pc.Tasks[1].State = 'Disabled' }), @($TaskWatch, { $Pc.Tasks[1].Settings.Enabled = $false }), @($TaskWatch, { $Pc.Tasks[1].Triggers[0].Enabled = $false }),
-        @($TaskWatch, { $Pc.Tasks[1].Triggers[0].Repetition.Interval = 'P1D' }), @($TaskWatch, { $Pc.Tasks[1].Triggers[0].Repetition.Duration = 'P1D' }), @($TaskWatch, { $Pc.Tasks[1].Triggers[0].StartBoundary = '2999-01-01T00:00:00' }),
+        @($TaskWatch, { $Pc.Tasks[1].Triggers[0].Repetition.Interval = 'P1D' }), @($TaskWatch, { $Pc.Tasks[1].Triggers[0].Repetition.Duration = 'P1D' }), @($TaskWatch, { $Pc.Tasks[1].Triggers[0].StartBoundary = '2999-01-01T00:00:00' }), @($TaskWatch, { $Pc.Tasks[1].Triggers[0].StartBoundary = '2025-01-01T00:00:00' }),
         @($TaskWatch, { $Pc.Tasks[1].Triggers[0].EndBoundary = '2999-01-01T00:00:00' }), @($TaskWatch, { $Pc.Tasks[1].Triggers += $Pc.Tasks[0].Triggers }), @($TaskWatch, { $Pc.Tasks[1].Actions[0].Arguments = $Pc.Tasks[0].Actions[0].Arguments }),
         @($TaskWatch, { $Pc.Tasks[1].Actions[0].Execute = 'powershell.exe' }), @($TaskWatch, { $Pc.Tasks[1].Actions += $Pc.Tasks[1].Actions[0] }), @($TaskWatch, { $Pc.Tasks[1].Principal.UserId = 'S-1-5-19' }), @($TaskWatch, { $Pc.Tasks[1].Principal.RunLevel = 'Limited' }),
         @($TaskWatch, { $Pc.Tasks[1].Settings.StopIfGoingOnBatteries = $true }), @($TaskWatch, { $Pc.Tasks[1].Settings.DisallowStartIfOnBatteries = $true }), @($TaskWatch, { $Pc.Tasks[1].Settings.RunOnlyIfIdle = $true }), @($TaskWatch, { $Pc.Tasks[1].Settings.ExecutionTimeLimit = 'PT1S' }),
@@ -311,6 +351,15 @@ foreach ($c in @(
 Same 'settings that no test breaks' @($names | Where-Object { -not $seen[$_] }) @()
 $Pc = New-Pc; $Pc.Scheduler = 'Stopped'
 Same 'no Task Scheduler' (Wrong) @(2, $TaskStart, $TaskWatch)
+$Pc = New-Pc
+$keep = $S; $S = Obj @{ VmId = $id }
+Same 'what must be cannot be told' (Wrong)[0] 1
+$S = $keep
+# When the watch last ran: words for a person, and never a fault.
+& {
+    function Get-ScheduledTaskInfo { param($TaskName, $TaskPath) if (-not $script:Last) { throw 'no such task' }; Obj @{ LastRunTime = $script:Last } }
+    foreach ($c in @((Get-Date), '*last ran at*[0-9]'), @((Get-Date).AddMinutes(-21), '*more than 20 minutes ago*'), @([datetime]'1999-11-30', '*has not run yet'), @($null, "*can't be told: no such task")) { $script:Last = $c[0]; Same "the last look: $($c[0])" ((Get-LastLook) -like $c[1]) $true }
+}
 $Pc = New-Pc; $Pc.HostAdapter = @()
 if ((Wrong)[0] -lt 2) { Same 'no adapter' 'it passes' 'it is refused' }
 Same 'a rule in another order' (Format-Rules @($S | ForEach-Object { $r = @(Get-Rules $_); [array]::Reverse($r); $r })) (Format-Rules (Get-Rules $S))
@@ -324,7 +373,8 @@ Same 'the disk itself while an export runs' (Format-Disk 'C:\x.vhdx' (Obj @{ Ope
 Same 'an export' (Format-Disk 'C:\x.avhdx' (Obj @{ OperationalStatus = 'Ok'; SecondaryOperationalStatus = 'ExportingVirtualMachine' })) 'C:\x.avhdx (an export of the machine is running: it copies the keys)'
 
 # --- -Remove: what is Cuttle's, and what only looks like it ---
-$script:Listed = @('cuttle.vhdx', 'key', 'settings.json')
+$script:Listed = @('cuttle.vhdx', 'key')
+function Test-Path { param($LiteralPath, $PathType) $LiteralPath -eq $Dir }
 function Get-ChildItem { $script:Listed | ForEach-Object { Obj @{ Name = $_; FullName = "$Dir\$_"; PSIsContainer = $false } } }
 function Kinds($r) { return (@($r.Mine | ForEach-Object { $_.Kind }) -join ' ') + ' / ' + $r.Not.Count + $(if (@($r.Mine | Where-Object { $_.Kind -eq 'files' -and $_.Keep })) { ', the settings stay' }) }
 $all = 'task vm task nat switch rule rule rule rule files / 0'
@@ -346,9 +396,10 @@ foreach ($c in @(
         @('a second machine of that name', { $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }); $Pc.OtherDisks = @('D:\theirs.vhdx') }, 'vm nat switch rule rule rule rule files / 1'),
         @('the same, on our switch', { $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }); $Pc.OtherAdapters = @(Obj @{ VMName = 'cuttle'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw' }) }, 'vm files / 2, the settings stay'),
         @('a second switch of that name, in use', { $Pc.OtherSwitches = @(Obj @{ Name = 'CuttleNAT'; SwitchType = 'Internal'; Id = 'sw2' }); $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw2' }) }, 'vm nat switch rule rule rule rule files / 1'),
+        @("a file in the old settings' place", { $script:Listed += 'settings.json' }, 'vm nat switch rule rule rule rule files / 1'),
         @("somebody's file", { $script:Listed += 'notes.txt' }, 'vm nat switch rule rule rule rule files / 1')
     )) {
-    $Pc = New-Pc; $script:T = $S.PSObject.Copy(); $script:Listed = @('cuttle.vhdx', 'key', 'settings.json')
+    $Pc = New-Pc; $script:T = $S.PSObject.Copy(); $script:Listed = @('cuttle.vhdx', 'key')
     & $c[1]
     # The first task goes before the machine, and the one that watches it after.
     $want = $c[2]; if ($want -like 'NONE *') { $want = $want.Substring(5) } elseif ($want -ne $all) { $want = if ($want -like 'vm *') { $want -replace '^vm', 'task vm task' } else { "task task $want" } }
@@ -369,31 +420,38 @@ foreach ($c in @(
     function Remove-NetNat { param($Name, $Confirm) Did "remove nat $Name" }
     function Remove-NetFirewallRule { param($Name) Did "remove rule $Name" }
     function Unregister-ScheduledTask { param($TaskName, $TaskPath, $Confirm) Did "remove task $TaskPath$TaskName" }
-    function Enter-Lock { }
-    $Yes = $true; [void]$Yes
+    function Enter-Lock { $script:Did += 'lock'; & $script:Meanwhile }
+    function Read-Host { $script:Did += 'ask'; $script:Answer }
+    $Yes = $false; $script:Answer = 'yes'; $script:Meanwhile = { }; [void]$Yes
     $rules = @($FirewallNames | ForEach-Object { "remove rule $_" })
-    $stop = "stop machine $id"; $noStart = "remove task \$TaskStart"; $vmGoes = $noStart, $stop, "remove machine $id", "remove task \$TaskWatch"
+    $stop = "stop machine $id"; $noStart = "remove task \$TaskStart"; $vmGoes = 'ask', 'lock', $noStart, $stop, "remove machine $id", "remove task \$TaskWatch"
     $whole = $vmGoes + 'remove nat CuttleNAT' + 'remove switch sw' + $rules
     foreach ($c in @(
             @('all of it', '', { }, $whole, ''),
             @('beside others of the same names', '', { $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }); $Pc.OtherSwitches = @(Obj @{ Name = 'CuttleNAT'; SwitchType = 'External'; Id = 'sw2' }) }, $whole, ''),
-            @('a machine that does not stop', $stop, { }, @($noStart, $stop), 'Run -Remove again'),
+            @('a machine that does not stop', $stop, { }, @('ask', 'lock', $noStart, $stop), 'Run -Remove again'),
             @('a switch that does not go', 'remove switch sw', { }, @($vmGoes + 'remove nat CuttleNAT' + 'remove switch sw'), 'Run -Remove again'),
             @('a switch in use', '', { $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw' }) }, $vmGoes, 'another machine uses it'),
-            @('a switch that somebody changed', '', { $Pc.SwitchType = 'External' }, $vmGoes, 'somebody has changed it')
+            @('a switch that somebody changed', '', { $Pc.SwitchType = 'External' }, $vmGoes, 'somebody has changed it'),
+            @('another answer', '', { $script:Answer = 'y' }, @('ask'), 'Nothing was deleted'),
+            @('the watch took it down meanwhile', '', { $script:Meanwhile = { $Pc.Vm.State = 'Off' } }, @($whole | Where-Object { $_ -ne $stop }), ''),
+            @('it is another list by now', '', { $script:Meanwhile = { $Pc.Nat = @() } }, @('ask', 'lock'), 'has changed since that list')
         )) {
+        $script:Answer = 'yes'; $script:Meanwhile = { }
         $Pc = New-Pc; $Pc.Vm.State = 'Running'; $Pc.Fails = $c[1]; $script:Did = @(); & $c[2]
         if ($c[4]) { Refuses "removing: $($c[0])" $c[4] { Invoke-Remove } } else { Invoke-Remove }
         Same "removed: $($c[0])" $script:Did $c[3]
     }
 }
 
-# Its files: the copy, which isn't in the machine's folder, goes too, and before the settings.
+# Its files: the settings go last, and the folder of the lock when that is open no more.
 & {
     function Remove-EventLog { param($Source, $ErrorAction) $script:Did += "events of $Source" }
-    function Test-Path { param($LiteralPath, $PathType) $LiteralPath -in $Copy, $SettingsFile, $Disk, (Join-Path $Dir 'key') }
+    function Exit-Lock { $script:Did += 'unlock' }
+    function Get-ChildItem { }
+    function Test-Path { param($LiteralPath, $PathType) $LiteralPath -in $Copy, $SettingsFile, $Disk, (Join-Path $Dir 'key'), $Dir, $Root }
     function Remove-Item { param($LiteralPath, [switch]$Recurse, [switch]$Force) $script:Did += Split-Path -Leaf $LiteralPath }
-    foreach ($c in @($false, @('cuttle-hyperv.ps1', 'events of Cuttle', 'cuttle.vhdx', 'key', 'settings.json')), @($true, @('cuttle-hyperv.ps1', 'cuttle.vhdx', 'key'))) {
+    foreach ($c in @($false, @('cuttle.vhdx', 'key', 'cuttle-hyperv.ps1', 'events of Cuttle', 'settings.json', 'unlock', 'Hyper-V', 'Cuttle')), @($true, @('cuttle.vhdx', 'key', 'cuttle-hyperv.ps1', 'unlock', 'Hyper-V', 'Cuttle'))) {
         $script:Did = @(); Remove-One @{ Kind = 'files'; Keep = $c[0] } $S
         Same "the files, with the settings kept: $($c[0])" $script:Did $c[1]
     }
@@ -413,7 +471,12 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     }
     function New-Task { param($name) Did $name; $Pc.Tasks += Task $name }
     function New-Key { Did 'New-Key'; 'ssh-ed25519 A b' }
-    foreach ($f in 'Assert-Admin', 'Assert-Secret', 'Assert-Pc', 'Assert-Fresh', 'Assert-Folders', 'Save-Settings', 'Start-Process', 'Start-Sleep', 'Remove-Item') { . ([scriptblock]::Create("function $f { }")) }
+    # What is written is what is read later; and the mark that both tasks are there comes after both.
+    function Save-Settings($s) { Assert-Settings (ConvertTo-Json $s | ConvertFrom-Json); if ($s.Ready) { Did "ready after $($Pc.Tasks.Count)" } }
+    function Get-SourceLog { }
+    function Get-Reach { '10.10.10.0/24', '203.0.113.128/25', '198.51.100.9/32' }
+    foreach ($f in 'Assert-Admin', 'Assert-Secret', 'Assert-Pc', 'Assert-Fresh', 'Start-Process', 'Start-Sleep', 'Remove-Item') { . ([scriptblock]::Create("function $f { }")) }
+    function Assert-Folders { if ($script:Fails -eq 'Assert-Folders') { throw 'this belongs to the test' } }
     function Assert-File { param($name, $path) $path }
     function Get-Sum { 'sum' }
     function Find-Sum { 'sum' }
@@ -428,15 +491,16 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     $Iso = [IO.Path]::GetTempFileName(); $env:SSH_CONNECTION = ''
     # Both folders are new here.
     $made = 'New-PrivateFolder', 'Enter-Lock', 'New-PrivateFolder', 'Save-Copy', 'New-EventLog', 'New-Network', 'New-Key', 'New-Seed', 'New-Machine', 'fresh: Test-All'
-    $whole = $made + 'Start-VM', 'Wait-FirstSignIn', 'Stop-Machine', 'fresh: Remove-Installer', $TaskWatch, 'fresh: Test-All', 'Start-VM', 'Wait-SignIn', 'Test-FromInside', 'Install-Cuttle', $TaskStart, 'secret runner-token', 'secret anthropic-key'
+    $whole = $made + 'Start-VM', 'Wait-FirstSignIn', 'Stop-Machine', 'fresh: Remove-Installer', $TaskWatch, 'fresh: Test-All', 'Start-VM', 'Wait-SignIn', 'Test-FromInside', 'Install-Cuttle', $TaskStart, 'ready after 2', 'secret runner-token', 'secret anthropic-key'
     $anew = '*Take away what is there, then begin anew*'; $on = '*still on, with the token and the key in it. Now delete C:\token and C:\key*'
     try {
         foreach ($c in @(
                 @('to its end', '', 0, $whole, '', @()),
-                @('no folder', 'New-PrivateFolder', 0, @('New-PrivateFolder'), 'belongs to the test', @($anew)),
+                @('no folder', 'New-PrivateFolder', 0, @('New-PrivateFolder'), 'belongs to the test', @('nothing on this PC was changed.')),
+                @('somebody else made the folder', 'Assert-Folders', 0, @('New-PrivateFolder'), 'belongs to the test', @('nothing on this PC was changed.')),
                 @('no copy, so no machine', 'Save-Copy', 0, $made[0..3], 'belongs to the test', @($anew)),
-                @('it reaches this PC from inside', 'Test-FromInside', 0, @($whole[0..($whole.Count - 5)] + 'Stop-Machine'), 'belongs to the test', @($anew)),
-                @('stopped before the secrets', 'Install-Cuttle', 0, $whole[0..($whole.Count - 4)], 'belongs to the test', @($anew)),
+                @('it reaches this PC from inside', 'Test-FromInside', 0, @($whole[0..($whole.Count - 6)] + 'Stop-Machine'), 'belongs to the test', @($anew)),
+                @('stopped before the secrets', 'Install-Cuttle', 0, $whole[0..($whole.Count - 5)], 'belongs to the test', @($anew)),
                 @('stopped at the first secret', 'secret runner-token', 0, $whole[0..($whole.Count - 2)], 'belongs to the test', @($on, $anew)),
                 @('a runner that does not run', '', 3, $whole, 'does not run', @($on, $anew))
             )) {
@@ -457,46 +521,69 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     function Assert-Admin { }
     $script:Now = [datetime]'2030-01-01T12:00:00'
     function Get-Date { $script:Now }
-    function Start-Sleep { param($Seconds) $script:Now = $script:Now.AddSeconds($Seconds); $script:Slept += $Seconds; if ($script:Heals) { $Pc.Acl = @(Get-Rules $S) } }
+    function Start-Sleep { param($Seconds) $script:Now = $script:Now.AddSeconds($Seconds); $script:Slept += $Seconds; if ($script:Slept -ge $script:HealsAfter) { $Pc.Acl = @(Get-Rules $S) } }
     function Get-CimInstance { param($ClassName, $Filter) if ($Filter) { Obj @{ TcpipNetbiosOptions = $Pc.Netbios } } else { Obj @{ LastBootUpTime = $script:Boot } } }
     function Read-Settings { if ($script:NoSettings) { throw 'no settings' }; $script:S }
     function Enter-Lock { param($seconds) if ($script:Taken) { $script:Did += "wait $seconds"; $script:Now = $script:Now.AddSeconds($seconds); throw 'at work' }; $script:Did += 'lock' }
     function Write-EventLog { param($LogName, $Source, $EventId, $EntryType, $Message) $script:Did += "event $EventId"; $script:Events += $Message }
-    function Start-VM { param($Name) $script:Did += "start $Name"; $Pc.Vm.State = 'Running' }
+    function Start-VM { param($Name) $script:Did += "start $Name"; $Pc.Vm.State = $script:Becomes; if ($script:StartFails) { throw 'no memory' } }
     # Obeys: it shuts down when it is asked to. Goes: it can be turned off.
     function Stop-VM { param($VM, [switch]$TurnOff, [switch]$Force, $Confirm, [switch]$AsJob)
         $script:Did += "$(if ($TurnOff) { 'turn off' } else { 'shut down' }) $(if ($VM -eq $Pc.Vm) { 'ours' } else { 'ANOTHER' })"
-        if ($TurnOff) { if (-not $script:Goes) { throw 'it does not go' }; $VM.State = 'Off' } else { if (-not $AsJob) { throw 'without a limit' }; if ($script:Obeys) { $VM.State = 'Off' }; Obj @{ State = 'Running' } } }
+        if ($TurnOff) { if (-not $script:Goes) { throw 'it does not go' }; $VM.State = 'Off' } else { if (-not $AsJob) { throw 'without a limit' }; if ($script:RefusesToShut) { throw 'its service is off' }; if ($script:Obeys) { $VM.State = 'Off' }; Obj @{ State = $(if ($script:JobFails) { 'Failed' } else { 'Running' }) } } }
     $open = { $Pc.Acl = @() }
+    $kept = $S
     $off = 'lock', 'shut down ours', 'event 3'
     foreach ($c in @(
             # What; is it on; what is changed; what is done; how it ends; seconds slept
             @('watch', 'all is right', 'Running', { }, @('lock'), '', 0),
             @('watch', 'it is off, and a rule is gone', 'Off', $open, @('lock'), '', 0),
             @('watch', 'a rule is gone', 'Running', $open, $off, '', 10),
-            @('watch', 'wrong for a moment', 'Running', { & $open; $script:Heals = $true }, @('lock'), '', 10),
+            @('watch', 'wrong for a moment', 'Running', { & $open; $script:HealsAfter = 10 }, @('lock'), '', 10),
             @('watch', 'its own task is gone', 'Running', { $Pc.Tasks = @($Pc.Tasks[0]) }, $off, '', 10),
             @('watch', 'a setting that cannot be read', 'Running', { $Pc.HostAdapter = @() }, $off, '', 10),
             @('watch', 'the settings cannot be read', 'Running', { $script:NoSettings = $true }, $off, '', 0),
             @('watch', 'nor can the disks', 'Running', { $script:NoSettings = $true; $script:NoDisks = $true }, $off, '', 0),
             @('watch', 'beside another of its name', 'Running', { & $open; $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }) }, $off, '', 10),
             @('watch', 'it does not shut down', 'Running', { & $open; $script:Obeys = $false }, @('lock', 'shut down ours', 'turn off ours', 'event 3'), '', 130),
+            @('watch', 'it cannot be asked to shut down', 'Running', { & $open; $script:RefusesToShut = $true }, @('lock', 'shut down ours', 'turn off ours', 'event 3'), '', 10),
+            @('watch', 'its shutdown fails', 'Running', { & $open; $script:Obeys = $false; $script:JobFails = $true }, @('lock', 'shut down ours', 'turn off ours', 'event 3'), '', 10),
+            @('watch', 'it is paused', 'Paused', $open, $off, '', 10),
+            @('watch', 'it is starting', 'Starting', $open, $off, '', 10),
+            @('watch', 'it is saved', 'Saved', $open, @('lock'), '', 0),
+            @('watch', 'somebody else may have changed the folder', 'Running', { $Pc.RootFaults = @('x') }, @('shut down ours', 'event 3'), '', 0),
+            @('watch', 'what must be cannot be told', 'Running', { $script:S = Obj @{ VmId = $id; Ready = $true } }, $off, '', 10),
+            @('watch', 'an installation is at work', 'Running', { $script:S.Ready = $false; $Pc.Tasks = @($Pc.Tasks[1]); $script:Taken = $true }, @('wait 0', 'event 5', "wait $LockSeconds"), '', 0),
+            @('watch', 'an installation is at work, and a rule is gone', 'Running', { & $open; $script:S.Ready = $false; $Pc.Tasks = @($Pc.Tasks[1]) }, $off, '', 10),
+            @('watch', 'an installation is at work, and its own task is gone', 'Running', { $script:S.Ready = $false; $Pc.Tasks = @() }, $off, '', 10),
+            @('watch', 'the task that starts it is gone', 'Running', { $Pc.Tasks = @($Pc.Tasks[1]) }, $off, '', 10),
             @('watch', 'it cannot be stopped', 'Running', { & $open; $script:Obeys = $false; $script:Goes = $false }, @('lock', 'shut down ours', 'turn off ours', 'event 4'), 'still on', 130),
             @('watch', 'Hyper-V does not answer', 'Running', { $script:NoVms = $true }, @('lock', 'event 4'), 'no answer', 0),
             @('watch', 'the lock is taken, and a rule is gone', 'Running', { & $open; $script:Taken = $true }, @('wait 0', 'event 5', "wait $LockSeconds", 'shut down ours', 'event 3'), '', 10),
             @('start', 'all is right', 'Off', { }, @('lock', 'start cuttle', 'event 1'), '', 0),
             @('start', 'it is on', 'Running', { }, @('lock'), '', 0),
             @('start', 'a rule is gone', 'Off', $open, @('lock', 'event 2'), 'the rules on its adapter', 0),
-            @('start', 'a rule is gone and it is on', 'Running', $open, @($off + 'event 2'), 'the rules on its adapter', 0),
+            @('start', 'a rule is gone and it is on', 'Running', $open, @($off + 'event 2'), 'the rules on its adapter', 10),
+            @('start', 'the same just after Windows has started', 'Running', { & $open; $script:Boot = $script:Now }, @($off + 'event 2'), 'the rules on its adapter', 10),
+            @('start', 'it is on, and wrong for a moment', 'Running', { & $open; $script:HealsAfter = 10 }, @('lock'), '', 10),
+            @('start', 'it is on and cannot be stopped', 'Running', { & $open; $script:Obeys = $script:Goes = $false }, @('lock', 'shut down ours', 'turn off ours', 'event 4', 'event 2'), 'the rules on its adapter', 130),
+            @('start', 'it is paused at once', 'Off', { $script:Becomes = 'Paused' }, @('lock', 'start cuttle', 'shut down ours', 'event 3', 'event 2'), 'It is Paused', 0),
+            @('start', 'Hyper-V refuses', 'Off', { $script:Becomes = 'Off'; $script:StartFails = $true }, @('lock', 'start cuttle', 'event 2'), 'no memory', 0),
+            @('start', 'Hyper-V does not answer', 'Off', { $script:NoVms = $true }, @('lock', 'event 2'), 'no answer', 0),
+            @('start', 'somebody else may have changed the folder', 'Off', { $Pc.RootFaults = @('x') }, @('event 2'), 'Nothing in it is used', 0),
+            @('start', 'the installation is not complete', 'Off', { $script:S.Ready = $false; $Pc.Tasks = @($Pc.Tasks[1]) }, @('lock', 'event 2'), "$TaskStart is missing", 0),
             @('start', 'nobody would watch it', 'Off', { $Pc.Tasks = @($Pc.Tasks[0]) }, @('lock', 'event 2'), "$TaskWatch is missing", 0),
             @('start', 'the task that watches it is off', 'Off', { $Pc.Tasks[1].State = 'Disabled' }, @('lock', 'event 2'), "$TaskWatch, OFF", 0),
             @('start', 'the lock is taken', 'Off', { $script:Taken = $true }, @("wait $LockSeconds", 'event 2'), 'at work', 0),
-            @('start', 'the settings cannot be read', 'Off', { $script:NoSettings = $true }, @('event 2'), 'no settings', 0),
-            @('start', 'Windows has just started, and is ready soon', 'Off', { & $open; $script:Boot = $script:Now; $script:Heals = $true }, @('lock', 'start cuttle', 'event 1'), '', 10),
+            @('start', 'the settings cannot be read', 'Off', { $script:NoSettings = $true }, @('lock', 'event 2'), 'no settings', 0),
+            @('start', 'the settings cannot be read and it is on', 'Running', { $script:NoSettings = $true }, @('lock', 'event 2'), 'no settings', 0),
+            @('start', 'Windows has just started, and is ready soon', 'Off', { & $open; $script:Boot = $script:Now; $script:HealsAfter = 10 }, @('lock', 'start cuttle', 'event 1'), '', 10),
             @('start', 'Windows has just started, and a rule is gone', 'Off', { & $open; $script:Boot = $script:Now.AddMinutes(-9) }, @('lock', 'event 2'), 'the rules on its adapter', 60)
         )) {
+        $script:S = $kept.PSObject.Copy()
         $Pc = New-Pc; $Pc.Vm.State = $c[2]; $script:Did = @(); $script:Events = @(); $script:Slept = 0; $script:Boot = $script:Now.AddDays(-1)
-        $script:Obeys = $script:Goes = $true; $script:Heals = $script:NoSettings = $script:Taken = $script:NoDisks = $script:NoVms = $false
+        $script:Becomes = 'Running'; $script:StartFails = $false; $script:HealsAfter = [int]::MaxValue
+        $script:Obeys = $script:Goes = $true; $script:RefusesToShut = $script:JobFails = $script:NoSettings = $script:Taken = $script:NoDisks = $script:NoVms = $false
         function Get-VM { param($Name) if ($script:NoVms) { throw 'no answer' }; @($Pc.Vm) + $Pc.OtherVms | Where-Object { $_ } }
         function Get-VMHardDiskDrive { param($VMName, $VM) if ($script:NoDisks) { throw 'no disks' }; $(if (-not $VM -or $VM -eq $Pc.Vm) { $Pc.Disks } else { 'D:\theirs.vhdx' }) | ForEach-Object { Obj @{ Path = $_ } } }
         & $c[3]
@@ -504,11 +591,17 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
         if ($c[5]) { Refuses "$($c[0]): $($c[1])" $c[5] $do } else { & $do }
         Same "$($c[0]), done: $($c[1])" $script:Did $c[4]
         Same "$($c[0]), slept: $($c[1])" $script:Slept $c[6]
-        foreach ($e in $script:Events) { if ($e -like '*was*stopped*' -or $e -like '*was shut*' -or $e -like '*was turned*' -or $e -like '*not started*') { Same "$($c[0]), the log says the way back: $($c[1])" ($e -like "*stays off until Windows starts again or somebody runs*$Copy -Start*") $true } }
-        if ("$($script:Did)" -like '*event 3*' -and -not $script:NoSettings -and $Pc.Acl.Count -eq 0) { Same "$($c[0]), the log says why: $($c[1])" ("$($script:Events)" -replace '(?s).*(the rules on its adapter: .{13}).*', '$1') 'the rules on its adapter: is missing: I' }
+        # What the log says last is how the machine is.
+        if ($script:Did -contains 'event 2') {
+            $is = if ($script:NoVms) { "*Whether it is on can't be told.*" } elseif ($Pc.Vm.State -eq 'Off') { '*was not started. It stays off*' } else { "*it is on. $TaskWatch looks at it*" }
+            Same "$($c[0]), the log says how it is: $($c[1])" ($script:Events[-1] -like $is) $true
+        }
+        foreach ($e in $script:Events) { if ($e -like '*was shut*' -or $e -like '*was turned*' -or $e -like '*It stays off*') { Same "$($c[0]), the log says the way back: $($c[1])" ($e -like "*stays off until Windows is restarted or somebody runs*$Copy -Start*") $true } }
+        if ("$($script:Did)" -like '*event 3*' -and -not $script:NoSettings -and -not $Pc.RootFaults -and $Pc.Acl.Count -eq 0) { Same "$($c[0]), the log says why: $($c[1])" ("$($script:Events)" -replace '(?s).*(the rules on its adapter: .{13}).*', '$1') 'the rules on its adapter: is missing: I' }
     }
 
     # -Update
+    $script:S = $kept
     $keep = $Archive, $Sums
     $Archive = 'C:\cuttle_2_linux_amd64.tar.gz'; $Sums = 'C:\sums'; [void]($Archive, $Sums, $keep)
     function Test-Path { $true }
@@ -535,7 +628,7 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
             @('the setup wants a restart', { $script:Restarts = 1 }, @('lock', 'copy', 'sign in', 'send', 'setup', 'stop', 'start cuttle', 'sign in', 'setup', 'restart the runner'), ''),
             @('a rule is gone at that restart', { $script:Restarts = 1; $script:Breaks = $true }, @('lock', 'copy', 'sign in', 'send', 'setup', 'stop'), 'was not started')
         )) {
-        $Pc = New-Pc; $Pc.Vm.State = 'Running'; $script:Did = @(); $script:Sum = 'a' * 64; $script:CutOff = $script:Breaks = $script:NoSettings = $script:Taken = $script:NoDisks = $script:NoVms = $false; $script:Restarts = 0
+        $Pc = New-Pc; $Pc.Vm.State = 'Running'; $script:Did = @(); $script:Sum = 'a' * 64; $script:CutOff = $script:Breaks = $script:NoSettings = $script:Taken = $script:NoDisks = $script:NoVms = $false; $script:Restarts = 0; $script:Becomes = 'Running'; $script:StartFails = $false
         & $c[1]
         if ($c[3]) { Refuses "update: $($c[0])" $c[3] { Invoke-Update } } else { Invoke-Update }
         Same "updated: $($c[0])" $script:Did $c[2]

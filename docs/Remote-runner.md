@@ -243,11 +243,12 @@ key in, and how to start the runner. From then on the runner starts with the vir
 
 ## In a virtual machine on Windows
 
-**Not ready yet:** `hyperv/cuttle-hyperv.ps1` makes the virtual machine, starts it with Windows and watches it, but nobody has run it on a real PC, nor with a real key. Don't rely on it before this line is gone.
+**Not ready yet:** `hyperv/cuttle-hyperv.ps1` makes the virtual machine, starts it when Windows is restarted and watches it, but nobody has run it on a real PC, nor with a real key. Don't rely on it before these lines are gone.
+Nobody has tried it with **fast startup, sleep or hibernation** either. With fast startup, which is usual, "Shut down" in Windows's menu isn't a full one: when the PC is turned on again, the runner's machine may stay off, or run on without the look at every setting that `-Start` takes first. "Restart" is a full one.
 
 ### Make the machine
 
-You need Windows 11 with Hyper-V on an Intel or AMD PC. Pro is the edition that it was tried on; Home has no Hyper-V, and a PC with an Arm processor can't be used. It takes 6 GB of
+You need Windows 11 with Hyper-V on an Intel or AMD PC. So far `-Install`, `-Verify` and `-Remove` were tried, on Pro and in a PC that was a virtual machine itself; `-Start`, `-Watch` and `-Update` on none. Home has no Hyper-V, and a PC with an Arm processor can't be used. It takes 6 GB of
 memory for as long as the machine is on, and 40 GB of disk, later up to 64. The script refuses a PC where it can't close every way that it knows of: with Windows Firewall
 off or taken over by another product, with a VPN on that takes most of the internet, or with a NAT there already, as Docker can make one. Nothing in it leaves a part out.
 
@@ -278,15 +279,19 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\Cuttle\cuttle-hyperv.ps1
 ```
 
 - **`-Verify`** compares every setting on the PC with what it must be, and changes nothing.
-- **`-Start`** does the same, and starts the machine if all are right. The task `Cuttle-Start` does it when Windows starts.
+- **`-Start`** does the same, and starts the machine if all are right. The task `Cuttle-Start` does it when Windows is restarted. **Always start the machine this way, never in Hyper-V Manager:** that looks at nothing, and only the next round of the watch would find what is wrong.
 - **The task `Cuttle-Watch` looks every 10 minutes while the machine is on.** If a setting is wrong or can't be read, it shuts the machine down, or turns it off when that takes more than 2 minutes. A request that
   is worked on then goes to a runner again. The usual reasons are a program that you installed, which put itself on the machine's network, and a VPN with public addresses. While `-Update` or another run of the script is
   at work, a round can come up to 5 minutes later.
-- **A machine that was taken down stays off** until Windows starts again or you run `-Start`, and both look at everything first. Why it went is in the event log: Event Viewer, Windows Logs, Application, source `Cuttle`.
+- **If the event log names something `bound to that adapter`,** a program put itself on the machine's network, and no mode of the script takes it off. Do it yourself, then run `-Start`:
+  `Disable-NetAdapterBinding -Name 'vEthernet (CuttleNAT)' -AllBindings -ComponentID <the name in the log>`
+- **A machine that was taken down stays off** until Windows is restarted or you run `-Start`, and both look at everything first. Why it went is in the event log: Event Viewer, Windows Logs, Application, source `Cuttle`.
   One that you stopped yourself with `Stop-VM cuttle` stays off in the same way.
-- **`-Update -Archive <new archive> -Sums <its SHA256SUMS>`** brings another release of Cuttle into the machine and restarts the runner, which ends a request that it works on. Use the script of that release for it: it takes the
+- **`-Update -Archive <new archive> -Sums <its SHA256SUMS>`** brings another release of Cuttle into the machine, which it starts if it is off, and restarts the runner, which ends a request that it works on. Use the script of that release for it: it takes the
   old one's place. Ubuntu's own updates come by themselves, with a restart at 04:00 when one needs it.
 - **Never export, checkpoint or copy the machine.** Its disk holds the token and the key, and an export of a machine that is on holds its memory too. If a copy got away, revoke the token and make a new key.
+- **Never delete `C:\ProgramData\Cuttle` by hand.** The two tasks would stay, and then any account on the PC could make that folder again, with a script in it that Windows runs with all rights. Use `-Remove`.
+- **Only administrators may write to the folders in the system's `PSModulePath`.** That is so unless a program changed it. Windows runs the two tasks with all rights, and they load PowerShell's modules from there.
 - **`-Remove`** takes away all that `-Install` made, after it has shown the list and asked. The disk is deleted, not overwritten: so [revoke the token](#stop-a-runner), and delete the key at Anthropic.
 - **If you think that something got out of the sandbox,** do that at once, and put no new token or key into the old machine.
 
