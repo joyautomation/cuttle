@@ -1,0 +1,662 @@
+package follow
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+const (
+	// StartWait is how long a start waits for the git server, for everything from the first
+	// question to the check of the files. Then the units start on what is saved.
+	StartWait = 15 * time.Second
+	// longest is the most time between two tries of what was refused or has failed.
+	longest = 5 * time.Minute
+)
+
+// Server is the git server: remote.Reader.
+type Server interface {
+	Tip(ctx context.Context) (string, error)
+	Look(ctx context.Context) (commit string, record, signature []byte, err error)
+	Fetch(ctx context.Context) error
+}
+
+// Repo is the instance's own copy of the system repo: gitws.Repo.
+type Repo interface {
+	SweepFetch(ctx context.Context) error
+	Fetched(ctx context.Context) (string, error)
+	KeepFetched(ctx context.Context, commit string) error
+	ReadGoAhead(ctx context.Context, commit string) (record, signature []byte, err error)
+	Parents(ctx context.Context, commit string) ([]string, error)
+	HasCommit(ctx context.Context, commit string) bool
+	Homes(ctx context.Context, commit string) (map[string]map[string]bool, error)
+	Export(ctx context.Context, commit, dst string) error
+}
+
+// Plant is what the follower drives.
+type Plant interface {
+	Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error)
+	// EndLeftovers ends the controllers that a killed serve left running.
+	EndLeftovers(ctx context.Context)
+}
+
+// Follower keeps the units of one instance on what the builder has signed for it. Set all
+// fields before Start.
+type Follower struct {
+	Dir    *Dir
+	Server Server
+	Repo   Repo
+	Plant  Plant
+	Poll   time.Duration // between two questions to the server
+	Logf   func(format string, a ...any)
+
+	id      identity
+	hold    hold // why no unit may start
+	applied bool // the units had an apply of what st obeys, since this start
+	began   bool // the first apply has come: nothing of an earlier serve runs
+
+	fmu sync.Mutex // an export asks st for a hash at any time; only this package's loop changes it
+	st  state
+
+	tipDone string // the server's go-ahead that is the one obeyed
+	tipBad  string // the one that was refused, or failed
+	tries   int
+	due     time.Time
+	said    string // the trouble that was logged last
+
+	mu   sync.Mutex
+	news api.Follows
+}
+
+// hold is why no unit may start.
+type hold int
+
+const (
+	free     hold = iota
+	joinHold      // the keys or the state can't be used: only a join helps
+	copyHold      // the state is from a copy: a person's confirm helps
+	hearHold      // the server wasn't heard (startsWithoutServer): it helps, and so does a confirm
+)
+
+// startsWithoutServer is the one place that says whether the units start on the saved
+// go-ahead when the git server doesn't answer at a start. A box that was put back from a
+// disk image can't tell that it was (marker.go), so it then runs an older approved version.
+var startsWithoutServer = func() bool { return true }
+
+// refusedError is a go-ahead, or a version, that must not be obeyed. Trying it again
+// changes nothing by itself.
+type refusedError struct{ why string }
+
+func (e *refusedError) Error() string { return e.why }
+
+// errBehind is no refusal: the next try can get what the server named.
+var errBehind = errors.New("the git server names one go-ahead and gives another: a copy of it may be behind")
+
+func refuse(format string, a ...any) error { return &refusedError{fmt.Sprintf(format, a...)} }
+
+// Name is the instance's, once Open has run.
+func (f *Follower) Name() string { return f.id.instance }
+
+// Open reads who this instance is. An error means that it never joined, or that its keys
+// can't be read: serve can't run then.
+func (f *Follower) Open() error {
+	id, err := f.Dir.identity()
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("this instance hasn't joined yet: make a file on the builder with cuttle instance add, carry it here, and run cuttle instance join")
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w. Run cuttle instance join again", f.Dir.file(identityFile), err)
+	}
+	f.id = id
+	return nil
+}
+
+// News is what the instance's page says of it.
+func (f *Follower) News() api.Follows {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.news
+}
+
+func (f *Follower) tell(change func(n *api.Follows)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(&f.news)
+}
+
+// Start brings the units up: on the newest go-ahead if the server gives it in time, else on
+// the saved one. It returns once they had their turn, or when none may start.
+func (f *Follower) Start(ctx context.Context) {
+	f.Dir.each(trialPrefix, func(name string) { os.RemoveAll(f.Dir.file(name)) })
+	if err := f.Repo.SweepFetch(ctx); err != nil {
+		f.Logf("cuttle serve: what an earlier fetch left can't all be removed: %v", err)
+	}
+	st, err := f.Dir.load(f.id)
+	if err != nil {
+		why := err.Error()
+		if errors.Is(err, os.ErrNotExist) {
+			why = "it is gone"
+		}
+		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop cuttle serve, make a new file on the builder with cuttle instance add, run cuttle instance join here, and start it again.")
+		return
+	}
+	f.setState(st)
+	if st.Marker.blind() || f.Dir.look(f.Dir.file(st.Marker.Name)).blind() {
+		f.Logf("cuttle serve: WARNING: this file system doesn't show whether the state folder was put back from a copy. Before you put one back, read \"Put an instance back from a copy\" in docs/Git-server.md")
+	}
+	word := f.Dir.isConfirmed(st)
+	why := f.Dir.restored(st)
+	if why != "" && !word {
+		f.holds(copyHold, "The state folder is from a copy: "+why+". If no other copy of "+f.id.instance+" runs, confirm it on this machine: cuttle instance confirm --state "+quote(f.Dir))
+		return
+	}
+	if word && !f.confirmed() {
+		return
+	}
+	if why == "" {
+		f.Dir.sweepMarkers(f.st.Marker.Name) // one that a save which was cut off left
+	}
+	f.begin(ctx, word)
+}
+
+func quote(d *Dir) string { return strings.TrimSuffix(d.path, "/follow") }
+
+func (f *Follower) holds(h hold, text string) {
+	if f.hold != h {
+		f.Logf("cuttle serve: NO UNIT IS STARTED. %s", text)
+	}
+	f.hold = h
+	f.tell(func(n *api.Follows) { n.Waiting = text })
+}
+
+// confirmed takes up a person's word: the state gets a marker of its own.
+func (f *Follower) confirmed() bool {
+	s := f.st.clone()
+	if err := f.Dir.save(&s); err != nil {
+		f.trouble(fmt.Errorf("the confirmation can't be saved: %w", err))
+		return false
+	}
+	f.setState(s)
+	f.Dir.dropConfirm()
+	f.Logf("cuttle serve: confirmed by a person: no other copy of %s runs", f.id.instance)
+	return true
+}
+
+// begin is the start once the state may be used. word: a person has just said that it may.
+func (f *Follower) begin(ctx context.Context, word bool) {
+	f.hold = free
+	c, cancel := context.WithTimeout(ctx, StartWait)
+	heard := f.ask(c)
+	cancel()
+	if ctx.Err() != nil {
+		return
+	}
+	if !heard {
+		// What was cut off by the wait isn't a failure: Run goes on with it at once.
+		f.due = time.Time{}
+		if !word && !startsWithoutServer() {
+			f.holds(hearHold, "The git server doesn't answer, and this instance waits for it. To start the units on the saved version without it: cuttle instance confirm --state "+quote(f.Dir))
+			return
+		}
+		if f.st.obeys() {
+			f.Logf("cuttle serve: starting on the saved go-ahead number %d of %s: the git server has given nothing newer", f.st.rec.Number, f.st.rec.At)
+			f.tell(func(n *api.Follows) { n.WithoutServer = true })
+		}
+	}
+	f.apply(ctx)
+}
+
+// Run goes on after Start until ctx ends.
+func (f *Follower) Run(ctx context.Context) {
+	t := time.NewTicker(f.Poll)
+	defer t.Stop()
+	for {
+		f.turn(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (f *Follower) turn(ctx context.Context) {
+	switch f.hold {
+	case joinHold:
+		return
+	case copyHold:
+		if f.Dir.isConfirmed(f.st) && f.confirmed() {
+			f.begin(ctx, true)
+		}
+		return
+	case hearHold:
+		if f.ask(ctx) || f.Dir.isConfirmed(f.st) && f.confirmed() {
+			f.hold = free
+		} else {
+			return
+		}
+	default:
+		f.ask(ctx)
+	}
+	f.apply(ctx)
+}
+
+// trouble says once, until something else goes wrong or all is well, what goes wrong.
+func (f *Follower) trouble(err error) {
+	f.tell(func(n *api.Follows) { n.Trouble = err.Error() })
+	if f.said != err.Error() {
+		f.said = err.Error()
+		f.Logf("cuttle serve: following: %v", err)
+	}
+}
+
+// ask asks the server for its go-ahead, and takes a new one. heard: the server gave one, and
+// whatever this instance obeys now is no older than it, or it was refused.
+func (f *Follower) ask(ctx context.Context) (heard bool) {
+	tip, err := f.Server.Tip(ctx)
+	if err == nil && tip == "" {
+		err = errors.New("the git server has no go-ahead")
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			f.trouble(err)
+		}
+		return false
+	}
+	if tip == f.tipDone {
+		f.heard("")
+		return true
+	}
+	if tip == f.tipBad && time.Now().Before(f.due) {
+		f.tell(func(n *api.Follows) { // the server is heard, whatever it has
+			if n.Refused != "" {
+				n.HeardAt = now()
+			}
+		})
+		return f.News().Refused != ""
+	}
+	if tip != f.tipBad {
+		f.tries = 0
+	}
+	err = f.take(ctx, tip)
+	var no *refusedError
+	var bad *goahead.Refused
+	switch {
+	case err == nil:
+		f.tipDone, f.tipBad = tip, ""
+		f.heard("")
+		return true
+	case errors.As(err, &no), errors.As(err, &bad):
+		f.again(tip)
+		if f.News().Refused != err.Error() {
+			f.Logf("cuttle serve: WARNING: the git server's go-ahead is not obeyed, and the units run on: %v", err)
+		}
+		f.heard(err.Error())
+		return true
+	case ctx.Err() == nil:
+		f.again(tip)
+		f.trouble(err)
+	}
+	return false
+}
+
+// again sets when the go-ahead at tip is tried next.
+func (f *Follower) again(tip string) {
+	f.tipBad = tip
+	f.due = time.Now().Add(min(f.Poll<<min(f.tries, 10), longest))
+	f.tries++
+}
+
+func now() *time.Time { t := time.Now().UTC().Truncate(time.Second); return &t }
+
+func (f *Follower) heard(refused string) {
+	if f.applied {
+		f.said = ""
+	}
+	f.tell(func(n *api.Follows) {
+		n.HeardAt, n.Refused, n.Trouble = now(), refused, ""
+		if refused == "" {
+			n.WithoutServer = false
+		}
+	})
+}
+
+// take looks at the server's go-ahead, and obeys it if it is a newer one that holds in every
+// way. tip is the commit that the server named: only what a fetch gave of just that one counts,
+// since a server can name a new go-ahead and still give the old one. nil: it is obeyed, or was before.
+func (f *Follower) take(ctx context.Context, tip string) error {
+	at, rec, sig, err := f.Server.Look(ctx)
+	if err != nil {
+		return err
+	}
+	if at != tip {
+		return errBehind
+	}
+	if rec == nil || sig == nil {
+		return refuse("what the git server has there isn't in the form of a go-ahead")
+	}
+	r, err := f.id.keys.Open(rec, sig)
+	if err != nil {
+		return err
+	}
+	hash := goahead.Hash(rec)
+	if f.st.obeys() && f.st.Floor == nil && hash == f.st.Seen.Hash {
+		return nil
+	}
+	base := f.st.base()
+	next, err := base.Next(r, hash)
+	if err != nil {
+		return err
+	}
+	if err := f.Repo.SweepFetch(ctx); err != nil {
+		return err
+	}
+	if err := f.Server.Fetch(ctx); err != nil {
+		return err
+	}
+	if at, err = f.Repo.Fetched(ctx); err != nil {
+		return err
+	}
+	if at != tip {
+		return errBehind
+	}
+	// Only the two files are signed, not the commit that holds them: so they are compared, and
+	// what the commit's parents are is believed of no one.
+	if rec2, sig2, err := f.Repo.ReadGoAhead(ctx, tip); err != nil {
+		return err
+	} else if !bytes.Equal(rec, rec2) || !bytes.Equal(sig, sig2) {
+		return errors.New("the git server's go-ahead changed while it was fetched")
+	}
+	if hash != base.Hash {
+		if err := f.follows(ctx, tip, r, base); err != nil {
+			return err
+		}
+	}
+	files, err := f.check(ctx, r)
+	if err != nil {
+		return err
+	}
+	return f.obey(ctx, tip, rec, sig, r, next, files)
+}
+
+// follows refuses r, at commit tip, unless the hashes in it and in the go-ahead records before
+// it lead back to base. The numbers alone say nothing: one that was given up is left out, and
+// two builders that sign with one key both count on.
+func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, base goahead.State) error {
+	for r.Prev != base.Hash {
+		broken := refuse("the go-ahead number %d doesn't follow number %d, the newest one here: the ones before it lead elsewhere", r.Number, base.Number)
+		if r.Prev == "" {
+			return broken
+		}
+		parents, err := f.Repo.Parents(ctx, tip)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, p := range parents {
+			rec, sig, err := f.Repo.ReadGoAhead(ctx, p)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil || goahead.Hash(rec) != r.Prev {
+				continue // the version, or not the one that is meant
+			}
+			b, err := f.id.keys.Open(rec, sig)
+			if err != nil {
+				return err
+			}
+			if b.Number >= r.Number || b.Term > r.Term || b.Number <= base.Number {
+				return broken
+			}
+			tip, r, found = p, b, true
+			break
+		}
+		if !found {
+			return broken
+		}
+	}
+	return nil
+}
+
+// check exports each version that r has for this instance and refuses r unless it may run
+// here. It gives the hashes of what it looked at.
+func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]string, error) {
+	me := f.id.instance
+	files := map[string]string{}
+	mine, named := r.For(me)
+	for _, i := range r.Instances {
+		// One that doesn't name this instance stops its units. So all that it names must agree.
+		if named && i.Name != me {
+			continue
+		}
+		if was, ok := files[i.Commit]; ok && was != i.Files {
+			return nil, refuse("it has two different hashes for the files of %s", i.Commit)
+		}
+		files[i.Commit] = i.Files
+	}
+	for c, h := range files {
+		if err := f.version(ctx, c, h, func(dir string, sys *system.System) error {
+			has := slices.ContainsFunc(sys.Instances, func(i system.Instance) bool { return i.Name == me })
+			switch {
+			case has && !named:
+				return refuse("it doesn't name %s, and system.yaml of the version %s does", me, c)
+			case !named:
+				return nil
+			case !has:
+				return refuse("it names %s, and system.yaml of the version %s doesn't", me, c)
+			case sys.Builder() == me:
+				return refuse("the version %s makes %s the builder, and this instance follows another one", c, me)
+			}
+			// The builder has checked it, and a person may have approved a revert whose checks
+			// failed. These rules are what keeps a unit off this machine's own files.
+			found, err := system.Check(dir)
+			if err != nil {
+				return err
+			}
+			for _, x := range found {
+				if !x.Warning {
+					return refuse("cuttle check refuses the version %s: %s", c, x)
+				}
+			}
+			return f.moves(ctx, c, sys)
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if named && !f.Repo.HasCommit(ctx, mine.Commit) {
+		return nil, refuse("the version %s didn't come with it", mine.Commit)
+	}
+	return files, nil
+}
+
+// version exports the commit c, refuses it unless its files have the hash h, and hands it to look.
+func (f *Follower) version(ctx context.Context, c, h string, look func(dir string, sys *system.System) error) error {
+	if !f.Repo.HasCommit(ctx, c) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return refuse("the version %s didn't come with it", c)
+	}
+	dir, err := os.MkdirTemp(f.Dir.path, trialPrefix)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := f.Repo.Export(ctx, c, dir); err != nil {
+		return err
+	}
+	if err := sameFiles(dir, c, h); err != nil {
+		return err
+	}
+	sys, err := system.Load(dir + "/system.yaml")
+	var no system.Refused
+	if errors.As(err, &no) {
+		return refuse("the version %s can't be used here: %v", c, err)
+	}
+	if err != nil {
+		return err
+	}
+	return look(dir, sys)
+}
+
+func sameFiles(dir, commit, want string) error {
+	got, err := goahead.SumDir(dir)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return refuse("the files of the version %s aren't the ones that were signed", commit)
+	}
+	return nil
+}
+
+// moves refuses the version c when it puts a unit here that another instance ever had: that
+// one may be cut off, and then it runs the unit still. All of the history counts, also for a
+// unit that is here already: the version obeyed now has passed the same look.
+func (f *Follower) moves(ctx context.Context, c string, sys *system.System) error {
+	me := f.id.instance
+	homes, err := f.Repo.Homes(ctx, c)
+	if err != nil {
+		return err
+	}
+	for _, m := range system.Moves(nil, sys, homes) {
+		if m.To == me {
+			return refuse("it moves the unit %s here, which was on %s: that one may run it still, so Cuttle can't move a unit yet. Give the unit another name on %s", m.Unit, strings.Join(m.From, " and "), me)
+		}
+	}
+	return nil
+}
+
+// obey saves that r is the go-ahead obeyed. From then on nothing older is, whatever happens
+// to this process before a unit has it.
+func (f *Follower) obey(ctx context.Context, tip string, rec, sig []byte, r goahead.Record, next goahead.State, files map[string]string) error {
+	if err := f.Repo.KeepFetched(ctx, tip); err != nil {
+		return err
+	}
+	s := f.st.clone()
+	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
+	need := map[string]string{}
+	for n, u := range s.Units {
+		u.Refused = "" // it is tried again
+		s.Units[n] = u
+		if h, ok := s.Files[u.Good]; ok {
+			need[u.Good] = h
+		}
+	}
+	c, h, _ := target(r, f.id.instance)
+	if was, ok := need[c]; ok && was != h {
+		return refuse("it has another hash for the files of %s than the go-ahead before it", c)
+	}
+	need[c] = h
+	s.Files = need
+	if err := f.Dir.save(&s); err != nil {
+		return fmt.Errorf("the go-ahead number %d can't be saved, so it isn't obeyed: %w", r.Number, err)
+	}
+	f.setState(s)
+	f.applied = false
+	f.Logf("cuttle serve: obeying the go-ahead number %d of %s, by %s: version %s", r.Number, r.At, r.Builder, c)
+	return nil
+}
+
+func (f *Follower) setState(s state) {
+	f.fmu.Lock()
+	f.st = s
+	f.fmu.Unlock()
+	f.tell(func(n *api.Follows) {
+		n.Waiting = ""
+		if s.obeys() {
+			n.Number, n.Made, n.Builder = s.rec.Number, s.rec.At, s.rec.Builder
+			var named bool
+			n.Commit, _, named = target(s.rec, f.id.instance)
+			n.NotNamed = !named
+		}
+	})
+}
+
+// Export is the one way that a version's files reach a unit here: they must be the ones that
+// were signed, each time. It is serve.ExportFunc.
+func (f *Follower) Export(ctx context.Context, commit, dst string) error {
+	f.fmu.Lock()
+	h, ok := f.st.Files[commit]
+	f.fmu.Unlock()
+	if !ok {
+		return fmt.Errorf("no go-ahead here has the version %s", commit)
+	}
+	if err := f.Repo.Export(ctx, commit, dst); err != nil {
+		return err
+	}
+	return sameFiles(dst, commit, h)
+}
+
+// apply brings the units to what is obeyed, once for each go-ahead and once at a start.
+func (f *Follower) apply(ctx context.Context) {
+	if f.applied || !f.st.obeys() || f.hold != free || ctx.Err() != nil {
+		return
+	}
+	c, h, _ := target(f.st.rec, f.id.instance)
+	req := contract.ApplyRequest{Commit: c}
+	if !f.began {
+		// Nothing runs under this serve yet. A version that can't be read must not end the
+		// controllers that an earlier one left: they are better than none.
+		if err := f.version(ctx, c, h, func(string, *system.System) error { return nil }); err != nil {
+			f.trouble(fmt.Errorf("the saved version %s can't be read, so no unit is started: %w", c, err))
+			return
+		}
+		f.Plant.EndLeftovers(ctx)
+		req.Back, req.Stay = map[string]string{}, map[string]string{}
+		for n, u := range f.st.Units {
+			switch {
+			case u.Good == "" || u.Good == c:
+			case u.Refused == c:
+				req.Stay[n] = u.Good
+			default:
+				req.Back[n] = u.Good
+			}
+		}
+	}
+	res, err := f.Plant.Apply(ctx, req)
+	if errors.Is(err, contract.ErrCutOff) || ctx.Err() != nil {
+		return // the next start does it again
+	}
+	if err != nil {
+		f.trouble(fmt.Errorf("applying %s: %w", c, err))
+		return
+	}
+	f.began, f.applied = true, true
+	s := f.st.clone()
+	for _, u := range res.Units {
+		x := s.Units[u.Unit]
+		switch {
+		case u.OK && u.Action == contract.ActionStop:
+			delete(s.Units, u.Unit)
+			continue
+		case u.Action == contract.ActionStop:
+			continue
+		case u.OK:
+			x = unit{Good: c}
+		case x.Good != c:
+			x.Refused = c
+		}
+		if !u.OK {
+			f.Logf("cuttle serve: %s didn't take the version %s: %s", u.Unit, c, u.Error)
+		}
+		s.Units[u.Unit] = x
+	}
+	// Not saved, it is still what the units run, and the next save has it. A start before
+	// that tries the version once more on each unit, with the way back that was saved before.
+	if err := f.Dir.save(&s); err != nil {
+		f.trouble(fmt.Errorf("what the units did with the version %s can't be saved: %w", c, err))
+	}
+	f.setState(s)
+}

@@ -100,7 +100,7 @@ func TestWithoutCIAStopIsNotSaidToBeCI(t *testing.T) {
 // A stop's flag says nothing about the change, so a rebase doesn't take it for one.
 func TestAStopFlagIsNotAMovedVerdict(t *testing.T) {
 	x := store.Request{Flags: []store.Flag{{Kind: store.FlagRemoteStopped, Severity: store.Red}}}
-	if fl := rebaseFlags(x, nil, nil, nil, nil, nil, store.Round{}, nil); flagged(fl, store.FlagRebaseMoved) {
+	if fl := rebaseFlags(x, nil, nil, nil, nil, nil, "", store.Round{}, nil); flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("%+v", fl)
 	}
 }
@@ -297,7 +297,7 @@ func TestTheUncheckedFlagStays(t *testing.T) {
 		t.Errorf("%+v", r.Flags)
 	}
 	x := store.Request{Flags: []store.Flag{{Kind: store.FlagUnchecked, Severity: store.Amber}}}
-	fl := rebaseFlags(x, nil, nil, nil, nil, nil, store.Round{}, nil)
+	fl := rebaseFlags(x, nil, nil, nil, nil, nil, "", store.Round{}, nil)
 	if !flagged(fl, store.FlagUnchecked) || flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("a rebase: %+v", fl)
 	}

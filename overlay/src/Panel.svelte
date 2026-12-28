@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { onMount } from 'svelte';
 	import { FRONT, isUnauth, loginUrl, type Client } from './api';
-	import { needsYou, rowNotes, startFeed, stateLabel } from './panel';
+	import { refused, needsYou, rowNotes, startFeed, stateLabel } from './panel';
 	import type { Summary } from './types';
 
 	let { client, onclose }: { client: Client; onclose: () => void } = $props();
@@ -10,10 +10,11 @@
 	let more = $state(false);
 	let down = $state(false);
 	let signedOut = $state(false);
+	let no = $state(''); // why this instance has no list
 
 	onMount(() => startFeed({
 		base: client.base,
-		list: () => client.list().then((r) => ((signedOut = false), r), (e) => { if (isUnauth(e)) signedOut = true; throw e; }),
+		list: () => client.list().then((r) => ((signedOut = false), (no = ''), r), (e) => { if (isUnauth(e)) signedOut = true; else if (refused(e)) no = (e as Error).message; throw e; }),
 		onRows: (r, m) => { rows = r; if (m !== undefined) more = m; },
 		onDown: (d) => (down = d),
 	}));
@@ -33,7 +34,7 @@
 				<span class="meta">{[stateLabel(r.state), ...rowNotes(r)].join(' · ')} · round {r.round} · {money(r.cost_usd)}{r.flags_count ? ` · ${r.flags_count} flags` : ''}{r.via ? ' · via agent' : ''}</span>
 			</li>
 		{:else}
-			<li class="none">No requests yet</li>
+			<li class="none">{no || 'No requests yet'}</li>
 		{/each}
 	</ul>
 	{#if more}<p class="none">Showing the latest {rows.length}</p>{/if}

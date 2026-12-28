@@ -1,0 +1,154 @@
+package builder
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+func parsed(t *testing.T, assign string) *system.System {
+	t.Helper()
+	names := "{name: a}, {name: b}, {name: c}"
+	for _, n := range []string{"b", "c"} { // on: b2 is a version in which b has the name b2
+		if strings.Contains(assign, "on: "+n+"2") {
+			names = strings.Replace(names, "{name: "+n+"}", "{name: "+n+"2}", 1)
+		}
+	}
+	s, err := system.Parse([]byte("version: 1\ninstances: [" + names + "]\nassign: [" + assign + "]\nroles: [{role: builder, on: a}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// topologyEnv has a request in review whose round, a whole one, changed system.yaml from
+// before to after. homes are where main ever had the units.
+func topologyEnv(t *testing.T, before, after string, signs bool, homes map[string]map[string]bool) (*env, *Service, string) {
+	t.Helper()
+	e, s := svcSetup(t, "echo '# changed' >> system.yaml\necho '@cost 0.10'\n")
+	fr := newFakeRemote()
+	fr.signs, fr.noCI, e.b.Remote = signs, true, fr
+	was, is, from := parsed(t, before), parsed(t, after), e.ws.main
+	e.b.Instance = "a"
+	e.b.System = func(c string) (*system.System, error) {
+		if c == from {
+			return was, nil
+		}
+		return is, nil
+	}
+	e.ws.homes = homes
+	id := e.create("change who runs what", "")
+	e.step()
+	e.want(id, store.Review)
+	return e, s, id
+}
+
+// A change that puts a unit on an instance, while another one ever had it, can't be
+// approved, and the card says what a person can do.
+func TestAUnitDoesNotMoveBetweenInstances(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after string
+		homes         map[string]map[string]bool
+		signs         bool
+		no            bool
+	}{
+		"moved":                     {"{unit: lift, on: b}", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"b": true, "c": true}}, true, true},
+		"taken out before, now new": {"", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"b": true, "c": true}}, true, true},
+		"back where it was":         {"", "{unit: lift, on: b}", map[string]map[string]bool{"lift": {"b": true}}, true, false},
+		"new":                       {"", "{unit: lift, on: b}", map[string]map[string]bool{"lift": {"b": true}}, true, false},
+		"moved long ago, stays":     {"{unit: lift, on: c}", "{unit: lift, on: c}, {unit: fan, on: b}", map[string]map[string]bool{"lift": {"b": true, "c": true}, "fan": {"b": true}}, true, false},
+		// b2 can be the same machine: Cuttle can't know that.
+		"renamed with its unit":  {"{unit: lift, on: b}", "{unit: lift, on: b2}", map[string]map[string]bool{"lift": {"b": true, "b2": true}}, true, true},
+		"renamed without units":  {"{unit: lift, on: b}", "{unit: lift, on: b}, {unit: fan, on: c2}", map[string]map[string]bool{"lift": {"b": true}, "fan": {"c2": true}}, true, false},
+		"by mistake, a new name": {"{unit: lift, on: b}", "{unit: lift-2, on: c}", map[string]map[string]bool{"lift": {"b": true}, "lift-2": {"c": true}}, true, false},
+		"nobody can follow":      {"{unit: lift, on: b}", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"b": true, "c": true}}, false, false},
+	} {
+		e, s, id := topologyEnv(t, c.before, c.after, c.signs, c.homes)
+		card := e.get(id).Flags
+		d, err := s.Get(e.ctx, front, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Approve(e.ctx, front, id, approveBody(d))
+		if c.no != (code(err) == api.CodeWrongState && strings.Contains(fmt.Sprint(err), "give it a new name on ")) || !c.no && err != nil {
+			t.Errorf("%s: approve: %v", name, err)
+		}
+		if said := strings.Contains(fmt.Sprint(card), "This can't be merged: lift goes to ") && strings.Contains(fmt.Sprint(card), ", and it was on b, "); said != c.no {
+			t.Errorf("%s: the card: %+v", name, card)
+		}
+	}
+}
+
+// An approval from before the rule, or one that main changed under, doesn't merge it.
+func TestAMoveNeverMerges(t *testing.T) {
+	e, _, id := topologyEnv(t, "{unit: lift, on: b}", "{unit: lift, on: c}", true, nil)
+	if err := e.approve(id); err != nil {
+		t.Fatal(err)
+	}
+	e.ws.homes = map[string]map[string]bool{"lift": {"b": true, "c": true}}
+	e.steps()
+	if r := e.want(id, store.Review); r.Merge != "" || r.Decision != nil || !strings.Contains(fmt.Sprint(r.Flags), "not merged: lift goes to c") {
+		t.Errorf("merge %q, flags %+v", r.Merge, r.Flags)
+	}
+}
+
+// Before the approval the card names each unit that stops, and where, in red.
+func TestTheCardSaysWhichUnitsStop(t *testing.T) {
+	e, _, id := topologyEnv(t, "{unit: fan, on: a}, {unit: lift, on: b}, {unit: pump, on: c}", "{unit: pump, on: c}", true, nil)
+	for _, f := range e.get(id).Flags {
+		if f.Kind == store.FlagSystem {
+			if f.Severity != store.Red || !strings.Contains(f.Detail, "THESE UNITS STOP: fan on a, lift on b") || strings.Contains(f.Detail, "pump") {
+				t.Errorf("%+v", f)
+			}
+			return
+		}
+	}
+	t.Errorf("no flag: %+v", e.get(id).Flags)
+}
+
+// A rebase after which other units stop is one that nobody approved.
+func TestARebaseThatStopsOthersIsLookedAtAgain(t *testing.T) {
+	x := store.Request{Rounds: []store.Round{{N: 1}, {N: 2}}, Decision: &store.Decision{Round: 1}}
+	paths := []string{"system.yaml"}
+	x.Flags = withTopology(Flags(x, paths, Ingested{}, store.Round{}, nil), "THESE UNITS STOP: a on b")
+	for topo, moved := range map[string]bool{"THESE UNITS STOP: a on b": false, "THESE UNITS STOP: c on b": true, "": true} {
+		if got := flagged(rebaseFlags(x, paths, nil, nil, nil, nil, topo, store.Round{}, paths), store.FlagRebaseMoved); got != moved {
+			t.Errorf("%q: moved %v", topo, got)
+		}
+	}
+}
+
+// With other instances that follow, a revert goes onto the plant ahead of the push only when
+// it is about this instance's units alone.
+func TestARevertAheadStaysOnThisInstance(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after string
+		signs         bool
+		why           string
+	}{
+		"its own unit":               {"{unit: lift, on: a}", "{unit: lift, on: a}", true, ""},
+		"another's unit":             {"{unit: lift, on: b}", "{unit: lift, on: b}", true, "it changes lift, which b runs"},
+		"another's, nobody can hear": {"{unit: lift, on: b}", "{unit: lift, on: b}", false, ""},
+		"who runs what":              {"{unit: lift, on: a}", "{unit: lift, on: a}, {unit: fan, on: b}", true, "which instance runs which unit"},
+	} {
+		e := aheadCase(t, "checkmain")
+		e.fr.signs = c.signs
+		was, is := parsed(t, c.before), parsed(t, c.after)
+		base := e.get(e.rv).Base
+		e.b.Instance = "a"
+		e.b.System = func(commit string) (*system.System, error) {
+			if commit == base {
+				return was, nil
+			}
+			return is, nil
+		}
+		err := e.click(e.rv)
+		if c.why == "" && err != nil || c.why != "" && (err == nil || !strings.Contains(err.Error(), c.why)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

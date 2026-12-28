@@ -39,6 +39,8 @@ type Front struct {
 	Service api.Service
 	// Token is CUTTLE_TOKEN: what /_cuttle/login accepts.
 	Token string
+	// Name is the instance's: its session cookie is named after it.
+	Name string
 	// User names the one phase 1 user, for Caller.User.
 	User string
 	// Origins returns a fresh snapshot of the listeners' origins on every call.
@@ -212,13 +214,13 @@ func (f *Front) valid(id string) bool {
 	return ok
 }
 
-// hasSession accepts any valid cuttle_session cookie: a page on another
+// hasSession accepts any valid cookie of the session's name: a page on another
 // port can shadow ours with a cookie of the same name on a longer path, and
 // the browser sends both.
 func (f *Front) hasSession(r *http.Request) bool {
 	f.init()
 	for _, c := range r.Cookies() {
-		if c.Name == session.CookieName && c.Value != "" && f.valid(c.Value) {
+		if c.Name == session.Cookie(f.Name) && c.Value != "" && f.valid(c.Value) {
 			return true
 		}
 	}
@@ -543,7 +545,7 @@ func (f *Front) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.releaseLogin(peer, part)
-	http.SetCookie(w, &http.Cookie{Name: session.CookieName, Value: f.newSession(), Path: "/",
+	http.SetCookie(w, &http.Cookie{Name: session.Cookie(f.Name), Value: f.newSession(), Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || f.Secure, MaxAge: int(sessionTTL / time.Second)})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
@@ -563,12 +565,12 @@ func (f *Front) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	for _, c := range r.Cookies() {
-		if c.Name == session.CookieName {
+		if c.Name == session.Cookie(f.Name) {
 			delete(f.sessions, c.Value)
 		}
 	}
 	f.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: session.CookieName, Value: "", Path: "/", HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: session.Cookie(f.Name), Value: "", Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || f.Secure, MaxAge: -1})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)

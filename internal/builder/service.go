@@ -948,7 +948,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			}
 		}
 	}
-	if err := s.keepsBuilder(id, b.Commit); err != nil {
+	if err := s.keepsBuilder(ctx, id, b.Commit); err != nil {
 		return api.Detail{}, err
 	}
 	at := s.Now().UTC()
@@ -978,9 +978,10 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 }
 
 // keepsBuilder refuses a commit whose system.yaml this Cuttle could not start on again: one
-// that takes its instance out, or gives the builder role to another. A file that can't be
+// that takes its instance out, or gives the builder role to another. It refuses one that
+// moves a unit between instances too. A file that can't be
 // read is the checks' to say.
-func (s *Service) keepsBuilder(id, commit string) error {
+func (s *Service) keepsBuilder(ctx context.Context, id, commit string) error {
 	if s.Builder.System == nil || commit == "" {
 		return nil
 	}
@@ -988,12 +989,20 @@ func (s *Service) keepsBuilder(id, commit string) error {
 	if err != nil {
 		return nil
 	}
+	r, gerr := s.get(id)
+	if gerr != nil {
+		return gerr
+	}
 	if err := sys.CanServe(s.Builder.Instance); err != nil {
-		r, gerr := s.get(id)
-		if gerr != nil {
-			return gerr
-		}
 		return &store.WrongStateError{State: r.Shown(), Why: cantMove(err)}
+	}
+	if l := r.Latest(); l == nil || l.Commit != commit {
+		return nil // a stale round, which the approval itself says
+	}
+	if why, err := s.Builder.movesUnit(ctx, r.Base, commit); err != nil {
+		return err
+	} else if why != "" {
+		return &store.WrongStateError{State: r.Shown(), Why: why}
 	}
 	return nil
 }

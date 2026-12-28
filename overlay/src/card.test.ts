@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
-import type { Detail, InstanceEvent, RemoteGate, UnitApply } from './types';
+import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
 
@@ -813,6 +813,19 @@ describe('units that another instance runs', () => {
 		expect(resultHead({ ...apply, elsewhere: away })).toEqual({ tone: 'notice', text: 'Applied here; pump on plc-2 not confirmed.' });
 		expect(resultHead({ ...apply, ok: false, units: [{} as never], elsewhere: away }).text).toBe('Applying failed on at least one unit. pump on plc-2 not confirmed.');
 	});
+	it('says first who can run a change whose push ended after its go-ahead', () => {
+		const a = { ...apply, ok: false, elsewhere: away }, g = { phase: 'waiting', branch: 'b', announced: true, detail: 'Other instances can run this change already (pump on plc-2 not confirmed): x' };
+		expect(resultHead(a, 'unconfirmed', g)).toEqual({ tone: 'notice', text: `${g.detail}.`, whole: true });
+		expect(resultHead(a, 'unconfirmed', { ...g, main_pushed: true })).toEqual({ tone: 'notice', text: 'Merged; pump on plc-2 not confirmed.' });
+		expect(resultHead({ ...a, elsewhere: undefined }, 'apply-failed', g).text).toBe('Not applied to any unit.');
+	});
+	it('does not say that a stop takes the go-ahead back', () => {
+		const d = fx('detail_remote'), push = STOPS.find((s) => s.phase === 'push')!, ci = STOPS.find((s) => s.phase === 'ci')!;
+		expect(stopWhat(d, push)).toBe(push.what);
+		d.remote!.announced = true;
+		expect(stopWhat(d, push)).toMatch(/other instances can run this version, and a stop doesn't take it back/);
+		expect(stopWhat(d, ci)).toBe(ci.what);
+	});
 	it('names a unit that is taken off another instance', () => {
 		expect(awayText([...away, { unit: 'fan', on: 'plc-3', removed: true }])).toBe('pump on plc-2, fan (removed from plc-3) not confirmed');
 	});
@@ -820,5 +833,25 @@ describe('units that another instance runs', () => {
 		const n = aheadNotice({ request: 'r', by: 'admin', at: '2026-01-01T00:00:00Z', applied_at: '2026-01-01T00:00:00Z', ok: true, elsewhere: away });
 		expect(n.after).toContain('pump on plc-2 not confirmed');
 		expect(n.before + n.after).not.toContain('The plant runs');
+	});
+});
+
+describe('a following instance', () => {
+	const f = { builder: 'plc-1', number: 7, made: '2026-12-09T18:10:00Z', commit: '5d0f3c2a9e1b7c4d', heard_at: '2026-12-09T18:12:30Z' };
+	it('says what it runs, and nothing else when all is well', () => {
+		const l = followLines(f);
+		expect(l.bad).toEqual([]);
+		expect(l.now).toMatch(/number 7.*plc-1.*5d0f3c2a9e1b\. The git server was last heard/);
+		expect(followLines({}).now).toMatch(/no go-ahead yet.*hasn't been heard/);
+	});
+	it('names a unit that did not take it', () => {
+		const u = { unit: 'well', commit: '0c9e8d7f6a5b4c3d', healthy: true, last_apply: { ok: false } } as unknown as UnitStatus;
+		expect(followLines(f, [u]).bad).toEqual(["well didn't take the version that is obeyed. It runs 0c9e8d7f6a5b. It isn't tried again before a newer go-ahead."]);
+		expect(followLines(f, [{ ...u, healthy: false }]).bad[0]).toContain('It is down.');
+		expect(followLines(f, [{ ...u, last_apply: { ok: true } } as unknown as UnitStatus]).bad).toEqual([]);
+	});
+	it('says each thing that is wrong', () => {
+		expect(followLines({ ...f, waiting: 'W', not_named: true, without_server: true, refused: 'R', trouble: 'T' }).bad.map((x) => x.slice(0, 14)))
+			.toEqual(['No unit is sta', 'The system doe', 'Started withou', 'The newest go-', 'Nothing newer ']);
 	});
 });

@@ -15,7 +15,8 @@ import (
 // the command line don't, and one place calls the builder's.
 var namesApplyNow = map[string]bool{
 	"internal/authz/authz.go": true, "internal/api/api.go": true, "internal/front/front.go": true,
-	"overlay/src/Card.svelte": true, "overlay/src/card.ts": true, "overlay/src/api.ts": true, "overlay/src/types.ts": true,
+	"internal/follow/service.go": true, // which refuses it
+	"overlay/src/Card.svelte":    true, "overlay/src/card.ts": true, "overlay/src/api.ts": true, "overlay/src/types.ts": true,
 }
 var callsApplyNow = map[string]bool{"internal/builder/service.go": true, "internal/front/front.go": true}
 

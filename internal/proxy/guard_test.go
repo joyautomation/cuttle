@@ -546,7 +546,9 @@ func TestOriginForNaut(t *testing.T) {
 
 func TestSessionNeverReachesNaut(t *testing.T) {
 	p := newPort(t, false, authz.Unit)
-	for _, c := range []string{good, "a=1; " + good, session.CookieName + " =good; a=1", session.CookieName + "\t=good", session.CookieName} {
+	for _, c := range []string{good, "a=1; " + good, session.CookieName + " =good; a=1", session.CookieName + "\t=good", session.CookieName,
+		// The browser sends another instance's on the same machine along: ports don't part cookies.
+		session.Cookie("plc-2") + "=theirs", "a=1; " + session.Cookie("plc-2") + " =theirs"} {
 		p.do("PUT", "/api/program", hdr{"Origin": p.own, "Cookie": c + "; " + good})
 		if len(p.got()) == 0 {
 			t.Errorf("%q: the control didn't reach naut", c)

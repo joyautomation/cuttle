@@ -493,6 +493,27 @@ type InstanceStatus struct {
 	// NautMoved is there once the naut differs from the one Cuttle started with:
 	// NautRepointed or NautChanged. Until a restart, failed checks can't be approved.
 	NautMoved string `json:"naut_moved,omitempty"`
+	// Follows is there on an instance that runs what another one, the builder, has signed.
+	// Requests are made and approved on the builder then, and not here.
+	Follows *Follows `json:"follows,omitempty"`
+}
+
+// Follows is what a following instance obeys, and whether it hears of anything newer.
+type Follows struct {
+	Builder string `json:"builder,omitempty"` // who signed what is obeyed
+	Number  uint64 `json:"number,omitempty"`  // of the go-ahead obeyed; 0: none yet
+	Made    string `json:"made,omitempty"`    // when it was made
+	Commit  string `json:"commit,omitempty"`  // the version that it names for this instance
+	// NotNamed: the go-ahead doesn't name this instance any more, so its units are stopped.
+	NotNamed bool `json:"not_named,omitempty"`
+	// HeardAt is when the git server last answered with a go-ahead, since Cuttle started.
+	HeardAt *time.Time `json:"heard_at,omitempty"`
+	// WithoutServer: the units were started on the saved version, and the server hasn't been
+	// heard since.
+	WithoutServer bool   `json:"without_server,omitempty"`
+	Waiting       string `json:"waiting,omitempty"` // why no unit is started, and what to do
+	Refused       string `json:"refused,omitempty"` // why the server's newest go-ahead is not obeyed
+	Trouble       string `json:"trouble,omitempty"` // why it can't be had now
 }
 
 // The values of InstanceStatus.NautMoved.
@@ -640,8 +661,8 @@ const (
 	LifeRejected = "rejected" // at, round (the reason is a person's text: left out)
 	LifeMerged   = "merged"   // commit: main's commit that holds the change
 	LifeApplied  = "applied"  // commit, ok, elsewhere
-	// LifeUnconfirmed stands for LifeApplied where the change reaches only units that
-	// another instance runs: commit, elsewhere.
+	// LifeUnconfirmed stands for LifeApplied where no unit of this instance was tried, and
+	// units that another instance runs can have the change: commit, elsewhere.
 	LifeUnconfirmed = "unconfirmed"
 )
 

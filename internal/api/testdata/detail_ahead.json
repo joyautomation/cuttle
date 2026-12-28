@@ -72,6 +72,7 @@
     "onto": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
     "staged": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
     "detail": "on the plant, push pending: dial tcp: i/o timeout",
+    "announced": true,
     "trouble": "down"
   },
   "merge": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",

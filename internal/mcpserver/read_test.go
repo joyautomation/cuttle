@@ -885,4 +885,9 @@ func TestViewOfAUnitOnAnotherInstance(t *testing.T) {
 	if v := viewRequest(d); v.Applied == nil || *v.Applied {
 		t.Errorf("a failed try, none here: applied %v", v.Applied)
 	}
+	// Its push ended after the other instance was told of it: that isn't a failed try.
+	d.State = store.Unconfirmed
+	if v := viewRequest(d); v.Applied != nil || len(v.NotConfirmed) != 1 {
+		t.Errorf("not pushed, and out: applied %v, not confirmed %v", v.Applied, v.NotConfirmed)
+	}
 }

@@ -90,6 +90,11 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 		if why, err = b.wouldStrand(ctx, r.Latest().Commit); err != nil {
 			return false, err
 		}
+		if why == "" {
+			if why, err = b.movesUnit(ctx, r.Base, r.Latest().Commit); err != nil {
+				return false, err
+			}
+		}
 	}
 	if why == "" {
 		return false, nil

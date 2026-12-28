@@ -16,6 +16,10 @@ func TestShown(t *testing.T) {
 		"some elsewhere":      {`{"state":"applied","apply":{"ok":true,"elsewhere":[{"unit":"u","on":"b"}]}}`, AppliedHere},
 		"all elsewhere":       {`{"state":"applied","apply":{"ok":true,"none_here":true,"elsewhere":[{"unit":"u","on":"b"}]}}`, Unconfirmed},
 		"failed stays failed": {`{"state":"apply-failed","apply":{"ok":false,"elsewhere":[{"unit":"u","on":"b"}]}}`, ApplyFailed},
+		"told, not pushed":    {`{"state":"apply-failed","remote":{"announced":true},"apply":{"ok":false,"units":[],"elsewhere":[{"unit":"u","on":"b"}]}}`, Unconfirmed},
+		"told, tried here":    {`{"state":"apply-failed","remote":{"announced":true},"apply":{"ok":false,"units":[{"unit":"v"}],"elsewhere":[{"unit":"u","on":"b"}]}}`, ApplyFailed},
+		"told, a failed try":  {`{"state":"apply-failed","remote":{"announced":true},"apply":{"ok":false,"units":[],"error":"x","elsewhere":[{"unit":"u","on":"b"}]}}`, ApplyFailed},
+		"told, none there":    {`{"state":"apply-failed","remote":{"announced":true},"apply":{"ok":false,"units":[]}}`, ApplyFailed},
 		"on its way":          {`{"state":"applying","apply":{"ok":true,"elsewhere":[{"unit":"u","on":"b"}]}}`, Applying},
 	} {
 		var r Request

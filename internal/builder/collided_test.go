@@ -40,11 +40,11 @@ func TestCollided(t *testing.T) {
 	// A clash past the list still reads as moved after a rebase.
 	x := store.Request{Flags: []store.Flag{*f}}
 	round := store.Round{Kind: store.RoundRebase}
-	if fl := rebaseFlags(x, nil, nil, nil, nil, many, round, nil); flagged(fl, store.FlagRebaseMoved) {
+	if fl := rebaseFlags(x, nil, nil, nil, nil, many, "", round, nil); flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("the same clashes read as moved: %+v", fl)
 	}
 	more := append(many, CaseCollision{Names: []string{"Z", "z"}})
-	if fl := rebaseFlags(x, nil, nil, nil, nil, more, round, nil); !flagged(fl, store.FlagRebaseMoved) {
+	if fl := rebaseFlags(x, nil, nil, nil, nil, more, "", round, nil); !flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("one more clash, not moved: %+v", fl)
 	}
 }

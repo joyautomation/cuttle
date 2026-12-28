@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
+	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -340,7 +340,7 @@
 	{#if remoteLine}
 		<section class="actions" aria-label="Remote">
 			<p class="notice">{remoteLine}{#if d.remote?.url && safeHref(d.remote.url)}{' '}<a href={safeHref(d.remote.url)} target="_blank" rel="noopener">Open the check</a>{/if}</p>
-			{#if stop}<button disabled={wait} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stopLabel(d!, stop)}</button><small>{stop.what}</small>{/if}
+			{#if stop}<button disabled={wait} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stopLabel(d!, stop)}</button><small>{stopWhat(d!, stop)}</small>{/if}
 		</section>
 	{/if}
 	{#if fix}
@@ -398,7 +398,7 @@
 			<h3>Result</h3>
 			{#if d.merge}<p>Merged into main as <code>{clean(d.merge).slice(0, 12)}</code>.</p>{/if}
 			{#if d.apply}
-				{@const head = resultHead(d.apply)}
+				{@const head = resultHead(d.apply, d.state, d.remote)}
 				<p class={head.tone}>{head.text}</p>
 				{#if d.apply.error}<p class="bad">The last try didn't get to any unit: {clean(d.apply.error)}{#if d.apply.units.length}. What each unit runs is from the try before:{/if}</p>{/if}
 				{#if d.apply.at_start}<p class="notice">{atStartText(d.apply)}</p>{/if}
@@ -425,7 +425,7 @@
 					{#if u.no_copy}<p class="notice">{NO_COPY}</p>{/if}
 					{#if u.put_back?.length}<ul class="notice" aria-label="Old values of {clean(u.unit)}">{#each putBackLines(u) as l}<li>{l}</li>{/each}</ul>{/if}
 				{/each}
-				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail}<p>{clean(d.remote.detail)}</p>{/if}
+				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail && !head.whole}<p>{clean(d.remote.detail)}</p>{/if}
 				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}{again ? 'Try again, above, puts it on the plant once more. ' : ''}A revert files a new request.</p>{/if}
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}

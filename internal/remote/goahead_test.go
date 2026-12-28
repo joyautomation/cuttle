@@ -869,10 +869,10 @@ func TestTheLookHasALimitOnSize(t *testing.T) {
 	t.Parallel()
 	g := newGoFixture(t, oneInstance)
 	g.putFiles(map[string][]byte{"go.json": make([]byte, goahead.MaxRecord+1), "go.sig": []byte("x")})
-	if rec, _, err := g.r.fetchGoAhead(ctx); err != nil || rec != nil {
-		t.Errorf("a record that is too large was read: %d bytes, %v", len(rec), err)
+	if at, rec, _, err := g.r.fetchGoAhead(ctx); err != nil || rec != nil || at != g.at(goRef) {
+		t.Errorf("a record that is too large was read: %d bytes at %s, %v", len(rec), at, err)
 	}
-	_, err := g.r.runLimited(ctx, "hash-object", "--stdin-paths")
+	_, err := g.r.runLimited(ctx, lookBlocks, "hash-object", "--stdin-paths")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -891,7 +891,7 @@ func TestTheLookHasALimitOnSize(t *testing.T) {
 	os.WriteFile(big, b, 0o600)
 	data, _ := os.ReadFile(big)
 	g.putFiles(map[string][]byte{"go.json": data, "go.sig": nil})
-	if _, _, err := g.r.fetchGoAhead(ctx); err == nil {
+	if _, _, _, err := g.r.fetchGoAhead(ctx); err == nil {
 		t.Error("a file over the limit was fetched")
 	}
 }
@@ -1224,7 +1224,7 @@ func TestALookThatIsCutOffIsNoVerdict(t *testing.T) {
 				cancel()
 			}
 		}
-		if _, _, err := g.r.fetchGoAhead(cctx); err == nil || !hit {
+		if _, _, _, err := g.r.fetchGoAhead(cctx); err == nil || !hit {
 			t.Errorf("cut off at %s (%v): no error", at, hit)
 		}
 	}
@@ -1251,6 +1251,7 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 		for _, lost := range []bool{false, true} { // the system repo's go-aheads too
 			t.Run(fmt.Sprint(name, " lost ", lost), func(t *testing.T) {
 				t.Parallel()
+				var err error
 				g := newGoFixture(t, sys)
 				g.ok(g.r.CheckMain(ctx, g.main))
 				g.change("one")
@@ -1308,4 +1309,57 @@ func TestNoLoginInTheAddress(t *testing.T) {
 			t.Errorf("%s: %v", u, err)
 		}
 	}
+}
+
+// A change that takes the last other instance out of the system is news for it: main never
+// goes there without the go-ahead that says so, with the key or, later, without it.
+func TestAnInstanceThatIsTakenOutHearsOfIt(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	g.server("update-ref", "refs/heads/main", g.main)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	was := g.main
+	out := g.merge("system.yaml", oneInstance)
+	g.hook("pre-receive", `while read o n r; do case $r in refs/cuttle/*) echo no such refs here >&2; exit 1;; esac; done`)
+	if err := g.r.PushMain(ctx, out); err == nil {
+		t.Error("main went there alone")
+	}
+	if got := g.server("rev-parse", "refs/heads/main"); strings.TrimSpace(got) != was {
+		t.Errorf("the server's main is %s", got)
+	}
+	r, err := New(g.r.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.WithoutKey(g.repo, func(string, ...any) {})
+	if err := r.CanSign(ctx, out, true); err == nil {
+		t.Error("without the key it may go there alone")
+	}
+	g.hook("pre-receive", "")
+	g.ok(g.r.PushMain(ctx, out))
+	g.has(out)
+	if told, err := g.r.Announced(ctx, was); err != nil || !told {
+		t.Errorf("the version before: %v, %v", told, err)
+	}
+	if told, err := g.r.Announced(ctx, g.merge("f", "later")); err != nil || told {
+		t.Errorf("one that nobody pushed: %v, %v", told, err)
+	}
+}
+
+// The same where no --builder-key says that there can be several: the last go-ahead does.
+func TestTheLastGoAheadSaysThatThereWereSeveral(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	g.alone = true
+	g.open()
+	g.ok(g.r.CheckMain(ctx, g.main))
+	was := g.main
+	out := g.merge("system.yaml", oneInstance)
+	g.server("config", "receive.advertiseAtomic", "false") // it can take no go-ahead any more
+	if err := g.r.PushMain(ctx, out); err == nil || g.at(mainRef) != was {
+		t.Errorf("%v; the server's main is %s, it was %s", err, g.at(mainRef), was)
+	}
+	g.server("config", "--unset", "receive.advertiseAtomic")
+	g.ok(g.r.PushMain(ctx, out))
+	g.has(out)
 }

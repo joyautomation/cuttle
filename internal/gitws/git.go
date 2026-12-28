@@ -146,6 +146,27 @@ func Init(ctx context.Context, dir string) error {
 // becomes the repo's Logf. Only one process may have the repo open: Open
 // removes what a power cut left empty.
 func Open(ctx context.Context, dir, scratch string, logf func(format string, a ...any)) (*Repo, error) {
+	r, err := OpenToRead(ctx, dir, scratch)
+	if err != nil {
+		return nil, err
+	}
+	r.Logf = logf
+	if err := r.dropEmpty(ctx); err != nil {
+		return nil, err
+	}
+	// What the refs name may be from a Cuttle that didn't sync, seconds ago. An
+	// error is no reason not to start: it can be an old one, of any program's
+	// file on that disk. Then the first change syncs every object.
+	if err := r.syncAll(ctx, ""); err != nil {
+		r.logf("%v; what an older Cuttle wrote there in the last minute may not survive a power cut until a change goes through. "+
+			"The first one syncs every object, which can take long", err)
+	}
+	return r, nil
+}
+
+// OpenToRead is Open for a look at a repo that another process may have open: it changes
+// nothing there, and the caller must not either.
+func OpenToRead(ctx context.Context, dir, scratch string) (*Repo, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		return nil, err
@@ -166,7 +187,7 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 	}
 	r := &Repo{git: git, dir: dir, scratch: scratch,
 		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxFiles: DefaultMaxFiles,
-		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, Logf: logf, sync: syncPath,
+		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, sync: syncPath,
 		durable: map[string]bool{}, synced: map[string]time.Time{}}
 	if err := r.prepScratch(); err != nil {
 		return nil, err
@@ -214,16 +235,6 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 		return nil, err
 	}
 	r.emptyTree = empty
-	if err := r.dropEmpty(ctx); err != nil {
-		return nil, err
-	}
-	// What the refs name may be from a Cuttle that didn't sync, seconds ago. An
-	// error is no reason not to start: it can be an old one, of any program's
-	// file on that disk. Then the first change syncs every object.
-	if err := r.syncAll(ctx, ""); err != nil {
-		r.logf("%v; what an older Cuttle wrote there in the last minute may not survive a power cut until a change goes through. "+
-			"The first one syncs every object, which can take long", err)
-	}
 	return r, nil
 }
 

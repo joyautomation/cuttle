@@ -14,11 +14,11 @@ func TestSignedIn(t *testing.T) {
 		header, value string
 		want          bool
 	}{
-		"the session":        {"Cookie", session.CookieName + "=" + id, true},
-		"shadowed":           {"Cookie", session.CookieName + "=x; " + session.CookieName + "=" + id, true},
+		"the session":        {"Cookie", session.Cookie("") + "=" + id, true},
+		"shadowed":           {"Cookie", session.Cookie("") + "=x; " + session.Cookie("") + "=" + id, true},
 		"no cookie":          {"X-Other", "x", false},
-		"another value":      {"Cookie", session.CookieName + "=" + id[1:] + "0", false},
-		"empty":              {"Cookie", session.CookieName + "=", false},
+		"another value":      {"Cookie", session.Cookie("") + "=" + id[1:] + "0", false},
+		"empty":              {"Cookie", session.Cookie("") + "=", false},
 		"the id as a bearer": {"Authorization", "Bearer " + id, false},
 		"another cookie":     {"Cookie", "other=" + id, false},
 	} {

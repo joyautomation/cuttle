@@ -190,6 +190,8 @@ export interface Detail {
 export interface RemoteGate {
 	phase: 'staged' | 'waiting' | 'failed' | string; branch: string; onto?: string; staged?: string;
 	url?: string; detail?: string; pushed_at?: string; checked_at?: string; main_pushed?: boolean;
+	/** the git server took the go-ahead and not main: other instances can run the change */
+	announced?: boolean;
 	/** why a revert waits for the remote; detail has the words */
 	trouble?: 'down' | 'diverged' | 'refused' | 'ci-red' | 'ci-none' | 'ci-running' | string;
 	/** the commit that Cuttle put on branch there; absent when none got through */
@@ -260,6 +262,13 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	naut_moved?: 'repointed' | 'changed';
 	/** the reverts that a person put on the plant, or sends there now, before their push is through; one on main first */
 	ahead?: AheadRevert[];
+	/** there on an instance that runs what the builder has signed for it, and has no requests of its own */
+	follows?: Follows;
+}
+/** number: 0 or absent before the first go-ahead. waiting: why no unit is started. refused: why the newest go-ahead isn't obeyed. */
+export interface Follows {
+	builder?: string; number?: number; made?: string; commit?: string; not_named?: boolean; heard_at?: string; without_server?: boolean;
+	waiting?: string; refused?: string; trouble?: string;
 }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }

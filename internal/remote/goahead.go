@@ -37,6 +37,9 @@ const (
 
 	lookTime   = 30 * time.Second
 	lookBlocks = 20 << 10 // of 512 bytes: 10 MB, the largest file that a look may write
+
+	fetchTime   = 10 * time.Minute
+	fetchBlocks = 4 << 20 // 2 GB, the largest file that a fetch of a whole version may write
 )
 
 // GoStore is the system repo as the go-aheads need it: gitws.Repo.
@@ -80,7 +83,25 @@ func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.P
 
 // several reports whether a system of these instances can have a reader of the go-aheads,
 // or another builder: then main never goes up without one.
-func (s *signing) several(instances []string) bool { return len(instances) > 1 || s.others }
+func (s *signing) several(ctx context.Context, instances []string) bool {
+	return len(instances) > 1 || s.others || severalBefore(ctx, s.store)
+}
+
+// severalBefore reports whether the last go-ahead that landed names several instances: one
+// that a change takes out of the system hears of it only from the next go-ahead. What can't
+// be read counts as several.
+func severalBefore(ctx context.Context, store GoStore) bool {
+	saved, err := store.GoRefs(ctx)
+	if err != nil {
+		return true
+	}
+	if saved["go"] == "" {
+		return false
+	}
+	data, _, err := store.ReadGoAhead(ctx, saved["go"])
+	var x goahead.Record
+	return err != nil || json.Unmarshal(data, &x) != nil || len(x.Instances) != 1
+}
 
 // Signs implements builder.Remote.
 func (r *Remote) Signs() bool { return r.sign != nil }
@@ -140,8 +161,8 @@ func (u *unsigned) mayPush(ctx context.Context, commit string) (signedBefore boo
 	if err != nil {
 		return true, err
 	}
-	if len(instances) > 1 {
-		return true, stop("Start it with the key again (--signing-key): this Cuttle signed before, and with several instances main goes to the git server only with a go-ahead")
+	if len(instances) > 1 || severalBefore(ctx, u.store) {
+		return true, stop("Start it with the key again (--signing-key): this Cuttle signed before, and with several instances, or one that is taken out, main goes to the git server only with a go-ahead")
 	}
 	return true, nil
 }
@@ -286,7 +307,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 			return k, s.landed(ctx, k)
 		}
 	}
-	rec, sig, err := r.fetchGoAhead(ctx)
+	_, rec, sig, err := r.fetchGoAhead(ctx)
 	if err != nil {
 		return known{}, err
 	}
@@ -470,7 +491,7 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 			return err
 		}
 		if main != "" && srv.main != main {
-			return fmt.Errorf("remote: the go-ahead arrived without main: %s", oneLine(ge.text))
+			return &builder.AnnouncedError{Why: oneLine(ge.text)}
 		}
 		return nil
 	case last.oid:
@@ -530,7 +551,7 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return err
@@ -570,7 +591,7 @@ func severalNeedIt(no *notTakenError) error {
 // with what it did.
 func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, instances []string) error {
 	s := r.sign
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	if last.oid == "" && srv.main != commit {
 		if several {
 			return r.firstByHand()
@@ -612,7 +633,7 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	if srv.goAhead == "" && !several {
 		return nil // settle would put it back, which isn't for now
 	}
@@ -640,7 +661,7 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return err
@@ -667,6 +688,40 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	return r.pushAlone(ctx, k, last, several)
 }
 
+// Announced implements builder.Remote.
+func (r *Remote) Announced(ctx context.Context, commit string) (bool, error) {
+	s := r.sign
+	if s == nil {
+		return true, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	srv, err := r.serverRefs(ctx)
+	if err != nil || srv.goAhead == "" {
+		return false, err
+	}
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil || saved["go"] != srv.goAhead {
+		return false, err
+	}
+	k, err := s.mine(ctx, srv.goAhead)
+	if err != nil {
+		return false, err
+	}
+	for _, i := range k.rec.Instances {
+		if i.Commit == commit {
+			continue
+		}
+		if _, err := r.run(ctx, "merge-base", "--is-ancestor", commit, i.Commit); err != nil {
+			if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // readyOr is ready, with a server that takes no go-ahead being no error for one instance.
 func (r *Remote) readyOr(ctx context.Context, head string) error {
 	err := r.ready(ctx, head)
@@ -676,7 +731,7 @@ func (r *Remote) readyOr(ctx context.Context, head string) error {
 	}
 	if in, ierr := r.sign.store.InstancesAt(ctx, head); ierr != nil {
 		return ierr
-	} else if r.sign.several(in) {
+	} else if r.sign.several(ctx, in) {
 		return severalNeedIt(no)
 	}
 	return nil // the push says it
@@ -701,7 +756,7 @@ func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	if s.notTaken != "" {
 		if several {
 			return severalNeedIt(&notTakenError{s.notTaken})
@@ -751,7 +806,7 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 		return "", err
 	}
 	err = r.ready(ctx, head)
-	if err == nil && s.several(instances) {
+	if err == nil && s.several(ctx, instances) {
 		if saved, serr := s.store.GoRefs(ctx); serr == nil && saved["go"] != "" {
 			err = r.atomic(ctx, saved["go"])
 		}
@@ -761,7 +816,7 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 	}
 	var no *notTakenError
 	if errors.As(err, &no) {
-		if !s.several(instances) {
+		if !s.several(ctx, instances) {
 			return no.Error() + ". Changes go there without one, and no other instance could follow this one", nil
 		}
 		if err = severalNeedIt(no); saved["go"] == "" {
@@ -776,57 +831,62 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 }
 
 // fetchGoAhead reads the server's go-ahead, and nothing below it, through a repo of its
-// own: what a stranger put there never enters the system repo.
-func (r *Remote) fetchGoAhead(ctx context.Context) (record, signature []byte, err error) {
+// own: what a stranger put there never enters the system repo. commit is what the server gave,
+// also when it is no go-ahead.
+func (r *Remote) fetchGoAhead(ctx context.Context) (commit string, record, signature []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, lookTime)
 	defer cancel()
 	dir, err := os.MkdirTemp(r.cfg.Scratch, "look-")
 	if err != nil {
-		return nil, nil, err
+		return "", nil, nil, err
 	}
 	defer os.RemoveAll(dir)
 	at := "--git-dir=" + dir
 	format := "sha1"
 	if out, err := r.run(ctx, "rev-parse", "--show-object-format"); err != nil {
-		return nil, nil, err
+		return "", nil, nil, err
 	} else if strings.TrimSpace(out) == "sha256" {
 		format = "sha256"
 	}
 	if _, err := r.run(ctx, at, "init", "--quiet", "--bare", "--object-format="+format); err != nil {
-		return nil, nil, err
+		return "", nil, nil, err
 	}
 	// The shell's limit on a file's size holds for all that git starts, and the pack is one file.
-	if _, err := r.runLimited(ctx, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
+	if _, err := r.runLimited(ctx, lookBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
 		"fetch", "--quiet", "--depth=1", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+goRef+":refs/look"); err != nil {
-		return nil, nil, refusal(err.(*gitErr))
+		return "", nil, nil, refusal(err.(*gitErr))
 	}
+	if commit, err = r.run(ctx, at, "rev-parse", "--verify", "refs/look"); err != nil {
+		return "", nil, nil, err
+	}
+	commit = strings.TrimSpace(commit)
 	out, err := r.run(ctx, at, "ls-tree", "-r", "-l", "-z", "--full-tree", "refs/look")
 	if err != nil {
-		return nil, nil, unlessJunk(ctx, err)
+		return commit, nil, nil, unlessJunk(ctx, err)
 	}
 	// Two files and no more. Any other tree gives nothing, which no key has signed.
 	var got = map[string][]byte{}
 	ents := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	if len(ents) != 2 {
-		return nil, nil, nil
+		return commit, nil, nil, nil
 	}
 	for _, e := range ents {
 		meta, name, _ := strings.Cut(e, "\t")
 		f := strings.Fields(meta) // mode, type, id, size
 		most := map[string]int{goahead.RecordFile: goahead.MaxRecord, goahead.SignatureFile: goahead.MaxSignature}[name]
 		if len(f) != 4 || f[0] != "100644" || !oidRe.MatchString(f[2]) {
-			return nil, nil, nil
+			return commit, nil, nil, nil
 		}
 		if n, err := strconv.Atoi(f[3]); err != nil || n > most {
-			return nil, nil, nil
+			return commit, nil, nil, nil
 		}
 		data, err := r.run(ctx, at, "cat-file", "blob", f[2])
 		if err != nil {
-			return nil, nil, unlessJunk(ctx, err)
+			return commit, nil, nil, unlessJunk(ctx, err)
 		}
 		got[name] = []byte(data)
 	}
-	return got[goahead.RecordFile], got[goahead.SignatureFile], nil
+	return commit, got[goahead.RecordFile], got[goahead.SignatureFile], nil
 }
 
 // unlessJunk is nil when git itself said no to reading what was fetched: it is no
@@ -839,15 +899,15 @@ func unlessJunk(ctx context.Context, err error) error {
 	return err
 }
 
-// runLimited is run under a limit on the size of any file that git writes.
-func (r *Remote) runLimited(ctx context.Context, a ...string) (string, error) {
+// runLimited is run under a limit, in blocks of 512 bytes, on the size of any file that git writes.
+func (r *Remote) runLimited(ctx context.Context, blocks int, a ...string) (string, error) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		return "", &gitErr{text: err.Error(), code: -1}
 	}
 	limited := *r
 	limited.git = sh
-	limited.before = []string{"-c", "ulimit -f " + strconv.Itoa(lookBlocks) + " && exec \"$0\" \"$@\"", r.git}
+	limited.before = []string{"-c", "ulimit -f " + strconv.Itoa(blocks) + " && exec \"$0\" \"$@\"", r.git}
 	return limited.run(ctx, a...)
 }
 
