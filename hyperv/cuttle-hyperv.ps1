@@ -59,8 +59,10 @@ $Root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Cuttl
 $Dir = Join-Path $Root 'Hyper-V'
 $Disk = Join-Path $Dir 'cuttle.vhdx'
 $Seed = Join-Path $Dir 'seed.vhdx'
+$Copy = Join-Path $Dir 'cuttle-hyperv.ps1' # this script, for a PowerShell of its own
+$Text = $MyInvocation.MyCommand.ScriptContents
 $SettingsFile = Join-Path $Dir 'settings.json'
-$OurFiles = 'cuttle.vhdx', 'seed.vhdx', 'key', 'key.pub', 'known_hosts', 'known_hosts.old', 'known_hosts.try', 'known_hosts.try.old', 'out.txt', 'err.txt', 'settings.json'
+$OurFiles = 'cuttle.vhdx', 'seed.vhdx', 'key', 'key.pub', 'known_hosts', 'known_hosts.old', 'known_hosts.try', 'known_hosts.try.old', 'out.txt', 'err.txt', 'settings.json', 'cuttle-hyperv.ps1'
 $OpenSsh = Join-Path ([Environment]::SystemDirectory) 'OpenSSH'
 $HyperVFiles = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\Windows\Hyper-V'
 
@@ -535,12 +537,22 @@ function Stop-Machine {
 
 # --- -Install ---
 
-# Ubuntu's installer puts its disc out at the end. When that is just done, Windows still looks for the disc and fails.
-function Remove-Dvd([int]$seconds = 60) {
-    $end = (Get-Date).AddSeconds($seconds)
-    while ($d = @(Get-VMDvdDrive -VMName $VmName)) {
-        try { $d | Remove-VMDvdDrive } catch { if ((Get-Date) -ge $end) { throw }; Start-Sleep -Seconds 1 }
-    }
+# Invoke-Fresh COMMANDS (no double quotes): runs them in a PowerShell of their own, with this script's functions, and returns the exit code.
+# Hyper-V's commands remember a machine as this process has seen it. They don't notice that Ubuntu's installer put its
+# disc out, then can't take the drive away, and what they read back could be old too.
+# The copy is this script as it was read when it began: a file outside our folder could be another one by now.
+function Invoke-Fresh([string]$commands) {
+    if (-not (Test-Path -LiteralPath $Copy)) { [IO.File]::WriteAllText($Copy, $Text, [Text.Encoding]::ASCII) }
+    $c = "`$ErrorActionPreference = 'Stop'; try { . '$Copy'; $commands } catch { Write-Host `$_.Exception.Message; exit 100 }"
+    if ($c.Contains('"')) { throw 'Windows would take the quotes out of this' }
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $c | ForEach-Object { Write-Host $_ }
+    return $LASTEXITCODE
+}
+
+# Remove-Installer: takes the installer's two disks out of the machine.
+function Remove-Installer {
+    Get-VMDvdDrive -VMName $VmName | Remove-VMDvdDrive
+    Get-VMHardDiskDrive -VMName $VmName | Where-Object { $_.Path -eq $Seed } | Remove-VMHardDiskDrive
 }
 
 # Windows refuses this (84) until a new adapter has given itself an address, which takes some seconds.
@@ -733,7 +745,7 @@ function Invoke-Install {
         Say 'making the virtual machine'
         New-Machine $s $isoPath
         Say 'its settings, read back:'
-        if (Test-All $s 'its disks', 'its DVD drives') { Stop-Here 'So the machine was not started.' }
+        if ((Invoke-Fresh "exit (Test-All (Read-Settings) 'its disks', 'its DVD drives')") -ne 0) { Stop-Here 'So the machine was not started.' }
         Start-VM -Name $VmName
         Write-Host @"
 
@@ -750,13 +762,12 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
         Say 'Ubuntu is installed'
         [void](Invoke-Guest 'cloud-init status --wait' -seconds 600)
         Stop-Machine
-        Remove-Dvd
-        Get-VMHardDiskDrive -VMName $VmName | Where-Object { $_.Path -eq $Seed } | Remove-VMHardDiskDrive
+        if ((Invoke-Fresh 'Remove-Installer; exit 0') -ne 0) { Stop-Here "The installer's disks can't be taken out of the machine." }
         Remove-Item -LiteralPath $Seed -Force
     } finally { $held.Dispose() }
 
     Say 'the settings, read back without the installer:'
-    if (Test-All $s) { Stop-Here 'So the machine was not started again.' }
+    if ((Invoke-Fresh 'exit (Test-All (Read-Settings))') -ne 0) { Stop-Here 'So the machine was not started again.' }
     Start-VM -Name $VmName
     Wait-SignIn
     try { Test-FromInside } catch { Stop-Machine; throw }

@@ -79,6 +79,16 @@ try {
     try { Same 'the text of a new key' ((New-Key) -match '^ssh-ed25519 \S+ \S+\z') $true } finally { $Dir = $keep }
     Same 'a new key' @(Get-FileFaults "$t\in\key" 'key' '') @()
     Same 'its public half' @(Get-FileFaults "$t\in\key.pub" 'file' '') @()
+    # A PowerShell of its own, with the script as this one has it.
+    $keep = $Copy; $Copy = "$t\cuttle-hyperv.ps1"
+    try {
+        Same 'the end of a fresh one' (Invoke-Fresh 'exit 7') 7
+        Same 'it has the functions' (Invoke-Fresh "if (Test-Address '192.0.2.7') { exit 5 }") 5
+        Same 'its fault' (Invoke-Fresh "Stop-Here 'this line belongs to the test'; exit 0") 100
+        Same 'a command that fails in it' (Invoke-Fresh "Get-Item 'C:\no such file'; exit 0") 100
+        Same 'the copy' ([IO.File]::ReadAllText($Copy) -ceq [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'cuttle-hyperv.ps1'))) $true
+        Same "the copy's list" @(Get-FileFaults $Copy 'file' '') @()
+    } finally { $Copy = $keep }
 } finally { if (Test-Path "$t\link") { [IO.Directory]::Delete("$t\link") }; if (Test-Path $t) { [IO.Directory]::Delete($t, $true) } }
 
 # --- another firewall: by Windows's list of those that took a part over, and by those that say they are on ---
@@ -99,17 +109,6 @@ Same 'other firewalls' (& {
     Same 'NetBIOS, asked until Windows does it' $script:Asked 4
     $script:Until = 1000000000
     Refuses 'NetBIOS, which stays on' 'it answers 84' { Disable-NetBios 5 1 }
-}
-
-# --- the installer's disc: Windows may fail once, when Ubuntu has just put it out ---
-& {
-    function Start-Sleep { }
-    function Get-VMDvdDrive { param($VMName) $script:Drives }
-    function Remove-VMDvdDrive { process { $script:Asked++; if ($script:Asked -le $script:Until) { throw 'it cannot be found' }; $script:Drives = @() } }
-    $script:Drives = @('a drive'); $script:Asked = 0; $script:Until = 1; Remove-Dvd
-    Same 'the drive, taken away at the second try' "$($script:Asked) $($script:Drives.Count)" '2 0'
-    $script:Drives = @('a drive'); $script:Until = 1000000000
-    Refuses 'a drive that stays' 'it cannot be found' { Remove-Dvd 1 }
 }
 
 # --- -Verify: a PC of made-up answers ---
