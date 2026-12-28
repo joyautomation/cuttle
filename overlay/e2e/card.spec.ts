@@ -596,3 +596,18 @@ test('what approving would lose stands above Approve, and never holds it up', as
 	await expect(page.getByLabel('Saved values', { exact: true })).toContainText("Cuttle hasn't checked yet what this does to the saved values.");
 	await expect(approve).toBeEnabled();
 });
+
+// Cuttle's own pages are dark to the window's edges: no browser margin, no white page behind.
+test('the front\'s own pages have no white edge around them', async ({ page }) => {
+	for (const scheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme: scheme });
+		for (const path of ['/_cuttle/', '/_cuttle/login', '/_cuttle/#/requests/r-20261209-0007']) {
+			await page.goto(fake.front + path);
+			const main = page.locator('body > main');
+			await expect(main).toBeVisible();
+			const box = await main.evaluate((m) => { const r = m.getBoundingClientRect(); return [r.left, r.top + scrollY, innerWidth - document.documentElement.clientWidth, document.documentElement.clientWidth - r.right]; });
+			expect([box[0], box[1], box[3]], path).toEqual([0, 0, 0]);
+			expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), path).toBe('rgb(22, 22, 20)');
+		}
+	}
+});

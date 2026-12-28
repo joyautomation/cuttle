@@ -346,6 +346,29 @@ test.describe('large programs on a desktop', () => {
 	}
 });
 
+// A two-network program on a small desktop: no overview map lies over it, and the viewer's fit
+// shows all of it.
+test('desktop 720p: a two-network diagram has no map over it, and fit shows every block', async ({ page }) => {
+	const path = 'units/lift/programs/two.fbd';
+	const two = JSON.parse(readFileSync(new URL('../src/testdata/networks.json', import.meta.url), 'utf8'));
+	fake.bump(3, (d: any) => { d.diff.logic = [file(path)]; d.diff.config = []; });
+	fake.state.diagrams[path] = { path, lang: 'fbd', ...two };
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await open(page);
+	const card = page.locator('article.card');
+	await shown(card);
+	const fr = page.frameLocator(`iframe[title="Diagram of ${path}"]`);
+	await expect(fr.locator('.svelte-flow__node').first()).toBeVisible({ timeout: 15000 });
+	const cut = () => fr.locator('.svelte-flow').evaluate((f) => {
+		const p = f.getBoundingClientRect();
+		return [...f.querySelectorAll('.svelte-flow__node')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < p.left || r.top < p.top || r.right > p.right || r.bottom > p.bottom; }).map((n) => (n as HTMLElement).dataset.id);
+	});
+	await expect(fr.locator('.svelte-flow__minimap')).toBeHidden();
+	await fr.locator('.svelte-flow__controls-fitview').click();
+	await expect.poll(cut).toEqual([]);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
 // The rule behind the card: nobody reaches Approve without a visible sign of every changed file, and of what a
 // diagram does not show. A diagram file's code change is open, with its plain line, until its diagram is drawn
 // and covers the whole change.
