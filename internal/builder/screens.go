@@ -14,7 +14,7 @@ const (
 	ScreensOpened     = "cuttle/screens-opened"
 	RuleOff           = "cuttle/rule-off"
 	ProjectNotChecked = "cuttle/project-not-checked" // a project in a folder of the unit, which naut left out
-	ScreenLostTag     = "cuttle/screen-lost-tag"     // on a revert: a screen shows a tag that the unit doesn't have with it
+	ScreenLostTag     = "cuttle/screen-lost-tag"     // on a revert: a screen uses a tag that the unit doesn't have with it
 )
 
 // unseenNotices are the units of which now, the gate of a rebased round, has a

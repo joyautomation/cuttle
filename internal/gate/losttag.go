@@ -8,12 +8,13 @@ import (
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
-// unboundID and unbound are how naut check says that a drawn screen shows a tag which the unit
-// doesn't declare: one warning among others of that ID, "<file>: <where> binds <tag>, which ...".
-const (
-	unboundID = "mimics/warning"
-	unbound   = ", which this manifest doesn't declare"
-)
+// unbound is how naut check says that a drawn screen has a tag which the unit doesn't declare, by
+// the ID: "<file>: <where> binds <tag>, which ...", one among others of that ID. It warns of a tag
+// that is only shown; one that a button, a toggle or a setpoint writes is an error.
+var unbound = map[string]string{
+	"mimics/warning": ", which this manifest doesn't declare",
+	"mimics/error":   ", which the project doesn't declare",
+}
 
 // lostTagsNamed is how many places the notice names.
 const lostTagsNamed = 5
@@ -24,10 +25,11 @@ const lostTagsNamed = 5
 func lostTags(diags []store.Diagnostic) []store.Diagnostic {
 	var at []string
 	for _, d := range diags {
-		if d.ID != unboundID {
+		said := unbound[d.ID]
+		if said == "" {
 			continue
 		}
-		if where, _, ok := strings.Cut(d.Message, unbound); ok {
+		if where, _, ok := strings.Cut(d.Message, said); ok {
 			at = append(at, where)
 		}
 	}
@@ -38,6 +40,6 @@ func lostTags(diags []store.Diagnostic) []store.Diagnostic {
 	if n := len(at) - lostTagsNamed; n > 0 {
 		at, more = at[:lostTagsNamed], fmt.Sprintf("; and %d more", n)
 	}
-	return notices(builder.ScreenLostTag, []string{clip("With this revert, a screen shows a tag that the unit doesn't have: "+strings.Join(at, "; ")+more+
+	return notices(builder.ScreenLostTag, []string{clip("With this revert, a screen uses a tag that the unit doesn't have: "+strings.Join(at, "; ")+more+
 		". Take it off the screen first, with a change of its own.", maxMessage)})
 }

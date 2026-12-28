@@ -126,7 +126,7 @@
 	// itself, and no event of this request tells of it.
 	const failedOn = $derived(!!d?.apply && !d.apply.ok);
 	$effect(() => { void heard; if (untrack(() => failedOn)) void untrack(refresh); });
-	const watching = $derived(failedOn || !!d?.undo?.overlap || !!d?.undo?.gone || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	const watching = $derived(failedOn || !!d?.undo?.overlap || !!d?.undo?.out || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
 		const t = setInterval(() => { void refresh(); if (failedOn && ended) void loadInst(); }, 20_000);
@@ -439,7 +439,7 @@
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}
-			{#if canRevert(d)}{@render undo()}<button disabled={wait || !!d.undo?.overlap || !!d.undo?.gone} onclick={revert}>Revert this change</button>{/if}
+			{#if canRevert(d)}{@render undo()}<button disabled={wait || !!d.undo?.overlap || !!d.undo?.out} onclick={revert}>Revert this change</button>{/if}
 		</section>
 	{/if}
 

@@ -78,7 +78,7 @@ func TestWhatStays(t *testing.T) {
 		return out
 	}
 	by := map[string]*store.Request{}
-	for id, of := range map[string]string{"x": "", "y": "", "z": "", "rx": "x", "ry": "y", "rry": "ry", "rold": "old"} {
+	for id, of := range map[string]string{"x": "", "y": "", "z": "", "ry": "y", "rry": "ry", "rold": "old", "rx": "x", "rx2": "x", "rrx": "rx"} {
 		by[id] = &store.Request{ID: id, RevertOf: of}
 	}
 	for _, c := range []struct {
@@ -89,7 +89,9 @@ func TestWhatStays(t *testing.T) {
 		{m("z", "ry", "y"), "z", ""},
 		{m("rry", "ry", "y"), "y", ""},
 		{m("rold", "y"), "rold y", ""},
-		{m("z", "rx", "y"), "", "rx"},
+		{m("z", "rx", "y"), "z y", "rx"},
+		{m("rx2", "z", "rx"), "z", "rx2"},
+		{m("rrx", "rx", "y"), "y", ""},
 		{m("unkept", "y"), "unkept y", ""},
 		{nil, "", ""},
 	} {
@@ -135,7 +137,7 @@ func TestAnOverlapIsSaidBeforeTheClick(t *testing.T) {
 	e.one()
 	e.ok(e.approve(res.ID))
 	e.one()
-	if u = e.undo(x); u.Gone == nil || u.Gone.ID != res.ID || u.Overlap || len(u.Later) != 0 {
+	if u = e.undo(x); !u.Out || u.Gone == nil || u.Gone.ID != res.ID || u.GoneState != "applied" || u.Overlap || u.Clean || len(u.Later) != 0 {
 		t.Errorf("taken out: %+v", u)
 	}
 }
@@ -195,7 +197,7 @@ func TestADryRunWithoutAnAnswer(t *testing.T) {
 	if d := time.Since(at); d > 5*time.Second {
 		t.Errorf("the card took %v", d)
 	}
-	if u == nil || u.Clean || u.Overlap || len(u.Way) != 0 || len(u.Same) != 0 || ids(u.Later) != y {
+	if u == nil || u.Clean || u.Overlap || len(u.Way) != 0 || len(u.Same) != 0 || !u.SameUnknown || !u.Mixed || ids(u.Later) != y {
 		t.Errorf("%+v", u)
 	}
 	if _, err := s.Revert(e.ctx, front, x); err != nil {
@@ -233,5 +235,176 @@ func TestOverlapText(t *testing.T) {
 	got := overlapText([]string{"a", "b\x1b", "c", "d"})
 	if !strings.HasSuffix(got, "in a, b, c and more files") || slices.Contains([]byte(got), 0x1b) {
 		t.Errorf("%q", got)
+	}
+}
+
+const liftMain = "units/lift/programs/main.st"
+
+// refused: the click on x says why, and files nothing.
+func (e *orderEnv) refused(x, why string) {
+	e.t.Helper()
+	n := e.count()
+	if _, err := e.service().Revert(e.ctx, front, x); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), why) {
+		e.t.Errorf("the click: %v, want %q", err, why)
+	}
+	if e.count() != n {
+		e.t.Error("it was filed all the same")
+	}
+}
+
+// Main says whether the change is out, not the requests: taken out by hand it is out, and put
+// back by hand after its revert it can be taken out again.
+func TestAChangeTakenOutOrPutBackByHand(t *testing.T) {
+	e := orderSetup(t)
+	head, _ := e.ws.Head(e.ctx)
+	was := e.ws.file(head, liftMain)
+	x := e.onPlant(lift("1"))
+	other := e.onPlant(tank("a"))
+	e.ws.commitOnMain(map[string]string{liftMain: was})
+	if u := e.undo(x); !u.Out || u.Gone != nil || u.GoneState != "" || u.Clean || len(u.Later) != 0 {
+		t.Errorf("out by hand: %+v", u)
+	}
+	e.refused(x, "main no longer has this change")
+
+	e.ws.commitOnMain(lift("1"))
+	rv := e.revert(x)
+	e.one()
+	e.ok(e.approve(rv))
+	e.one()
+	e.want(rv, store.Applied)
+	if u := e.undo(x); !u.Out || u.Gone == nil || u.Gone.ID != rv {
+		t.Errorf("out by its revert: %+v", u)
+	}
+	e.refused(x, "request "+rv+" has taken it out already")
+	e.ws.commitOnMain(lift("1"))
+	if u := e.undo(x); u.Out || u.Gone != nil || !u.Clean || ids(u.Later) != other {
+		t.Errorf("back by hand: %+v", u)
+	}
+	if _, err := e.service().Revert(e.ctx, front, x); err != nil {
+		t.Errorf("the click: %v", err)
+	}
+}
+
+// Out on main isn't off the plant: the card has the state of the revert that took it out.
+// That revert is named too when the change overlaps by now, or the dry run doesn't answer.
+func TestTheStateOfTheRevertThatTookItOut(t *testing.T) {
+	e := orderSetup(t)
+	x := e.onPlant(lift("1"))
+	rv := e.revert(x)
+	e.one()
+	e.ok(e.approve(rv))
+	e.one()
+	for _, s := range []store.State{store.Applied, store.Applying, store.ApplyFailed} {
+		e.b.Store = inState{e.st, rv, s}
+		if u := e.undo(x); !u.Out || u.Gone == nil || u.Gone.ID != rv || u.GoneState != string(s) {
+			t.Errorf("%s: %+v", s, u)
+		}
+	}
+	e.b.Store = e.st
+	e.onPlant(lift("2"))
+	if u := e.undo(x); !u.Out || u.Gone == nil || u.Overlap {
+		t.Errorf("another change to the file since: %+v", u)
+	}
+	e.b.WS, e.b.undoLimit = slowUndo{e.b.WS}, 50*time.Millisecond
+	if u := e.undo(x); !u.Out || u.Gone == nil {
+		t.Errorf("no answer: %+v", u)
+	}
+}
+
+// inState lists the request id in the state.
+type inState struct {
+	store.Store
+	id    string
+	state store.State
+}
+
+func (s inState) List() ([]store.Request, error) {
+	all, err := s.Store.List()
+	for i := range all {
+		if all[i].ID == s.id {
+			all[i].State = s.state
+		}
+	}
+	return all, err
+}
+
+// Later changes to the same file that don't overlap: the revert's card names them, since they
+// may need what it takes out.
+func TestWhoMayNeedWhatIsTakenOut(t *testing.T) {
+	e := orderSetup(t)
+	x := e.onPlant(lift("1"))
+	y := e.onPlant(lift("2"))
+	e.onPlant(tank("a"))
+	z := e.onPlant(lift("1"))
+	rv := e.revert(x)
+	e.one()
+	e.want(rv, store.Review)
+	if u := e.undo(rv); !u.Clean || ids(u.Same) != z+" "+y || u.SameMore != 0 || u.SameUnknown {
+		t.Errorf("%+v, want %s and %s", u, z, y)
+	}
+	e.b.WS = noTouching{e.b.WS}
+	if u := e.undo(rv); !u.Clean || len(u.Same) != 0 || !u.SameUnknown {
+		t.Errorf("unread: %+v", u)
+	}
+}
+
+type noTouching struct{ Workspace }
+
+func (noTouching) Touching(context.Context, string, []string) ([]Merge, error) {
+	return nil, errors.New("no")
+}
+
+// Main was changed by hand only, and the dry run doesn't answer: the mix hasn't run all the same.
+func TestAMixIsSaidWithoutADryRun(t *testing.T) {
+	e := orderSetup(t)
+	x := e.onPlant(lift("1"))
+	rv := e.revert(x)
+	e.one()
+	e.want(rv, store.Review)
+	e.b.WS, e.b.undoLimit = slowUndo{e.b.WS}, 50*time.Millisecond
+	if u := e.undo(rv); u.Mixed || u.SameUnknown {
+		t.Errorf("nothing since: %+v", u)
+	}
+	e.ws.commitOnMain(map[string]string{"units/tank/by-hand.st": "h"})
+	// The time is over when the dry run is: what is asked after it gets no answer.
+	e.b.WS = deadAfter{e.b.WS}
+	if u := e.undo(rv); !u.Mixed || u.Clean || u.Overlap || u.SameUnknown {
+		t.Errorf("by hand: %+v", u)
+	}
+}
+
+// deadAfter fails, as git does, when the time was over before the question.
+type deadAfter struct{ Workspace }
+
+func (w deadAfter) Diff(ctx context.Context, from, to string) ([]api.FileDiff, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return w.Workspace.Diff(ctx, from, to)
+}
+
+// slowDiff doesn't say what differs before its caller gives up.
+type slowDiff struct{ Workspace }
+
+func (slowDiff) Diff(ctx context.Context, _, _ string) ([]api.FileDiff, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (w slowDiff) RevertTree(ctx context.Context, commit, onto string) (Replayed, error) {
+	if err := ctx.Err(); err != nil {
+		return Replayed{}, err
+	}
+	return w.Workspace.RevertTree(ctx, commit, onto)
+}
+
+// A long list of what was changed by hand leaves the dry run its time.
+func TestADryRunHasTimeOfItsOwn(t *testing.T) {
+	e := orderSetup(t)
+	x := e.onPlant(lift("1"))
+	e.ws.commitOnMain(lift("2"))
+	e.b.WS, e.b.undoLimit = slowDiff{e.b.WS}, 100*time.Millisecond
+	if u := e.undo(x); !u.Overlap || u.Clean {
+		t.Errorf("%+v", u)
 	}
 }

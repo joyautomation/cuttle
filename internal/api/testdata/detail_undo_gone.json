@@ -283,10 +283,12 @@
       "id": "r-20261209-0007",
       "title": "Trip P-2 on high discharge pressure"
     },
+    "out": true,
     "gone": {
       "id": "r-20261224-0002",
       "title": "Revert: Trip P-2 on high discharge pressure"
     },
+    "gone_state": "apply-failed",
     "later": []
   }
 }

@@ -304,7 +304,16 @@ func (r *Repo) RevertTree(ctx context.Context, commit, onto string) (builder.Rep
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	return r.replayTree(ctx, commit, onto, parent)
+	rp, err := r.replayTree(ctx, commit, onto, parent)
+	if err != nil || rp.Conflict != "" {
+		return rp, err
+	}
+	have, err := r.treeOf(ctx, onto)
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	rp.Empty = rp.Tree == have
+	return rp, nil
 }
 
 // replay merges base→theirs onto onto, and commits it on req/<id>.

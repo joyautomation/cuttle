@@ -122,6 +122,7 @@ type Replayed struct {
 	Tree     string
 	Conflict string   // the conflict, if the replay didn't apply; then Commit is ""
 	Paths    []string // the files that the conflict is about, as far as git names them
+	Empty    bool     // from RevertTree: Tree is that of onto, so there is nothing to take out
 }
 
 // Merge is the commit on main that a request was merged by.

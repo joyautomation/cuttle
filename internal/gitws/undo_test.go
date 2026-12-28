@@ -7,6 +7,8 @@ import (
 	"github.com/joyautomation/cuttle/internal/builder"
 )
 
+const id4 = "r-20261210-0004"
+
 // landed puts files on main as the request id, and gives the merge.
 func landed(t *testing.T, r *Repo, id string, files map[string]string) string {
 	t.Helper()
@@ -42,8 +44,13 @@ func TestWhoIsInTheWay(t *testing.T) {
 	if err != nil || rp.Conflict == "" || !slices.Equal(rp.Paths, []string{odd}) {
 		t.Fatalf("%+v %v", rp, err)
 	}
-	if rp, err = r.RevertTree(ctx, m3, m3); err != nil || rp.Conflict != "" || rp.Paths != nil || rp.Tree == "" {
+	if rp, err = r.RevertTree(ctx, m3, m3); err != nil || rp.Conflict != "" || rp.Paths != nil || rp.Tree == "" || rp.Empty {
 		t.Errorf("a clean one: %+v %v", rp, err)
+	}
+	// Taken out by another commit: nothing is left to do, though the record files stay.
+	m4 := landed(t, r, id4, map[string]string{"units/ab/b.st": "b1\n"})
+	if rp, err = r.RevertTree(ctx, m3, m4); err != nil || rp.Conflict != "" || !rp.Empty {
+		t.Errorf("out already: %+v %v", rp, err)
 	}
 	for _, c := range []struct {
 		without string
@@ -52,7 +59,7 @@ func TestWhoIsInTheWay(t *testing.T) {
 	}{
 		{m1, []string{odd}, []string{m2}},
 		{m1, []string{"units/a"}, []string{m2}},
-		{m1, []string{"units/ab", odd}, []string{m3, m2}},
+		{m1, []string{"units/ab", odd}, []string{m4, m3, m2}},
 		{m1, []string{"units/a/a.st", "units/none"}, nil},
 		{m1, []string{"units/a/*"}, nil},
 		{m1, nil, nil},

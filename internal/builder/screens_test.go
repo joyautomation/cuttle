@@ -33,6 +33,7 @@ var (
 	oneNot    = store.Diagnostic{Severity: store.SevWarning, ID: ScreensNotChecked, Message: `These screens were NOT checked: "/[id]".`}
 	twoNot    = store.Diagnostic{Severity: store.SevWarning, ID: ScreensNotChecked, Message: `These screens were NOT checked: "/[id]"; "/b/[id]".`}
 	off       = store.Diagnostic{Severity: store.SevWarning, ID: RuleOff, Message: "The unit switches a rule off."}
+	lostTag   = store.Diagnostic{Severity: store.SevWarning, ID: ScreenLostTag, Message: "With this revert, a screen uses a tag that the unit doesn't have: p."}
 	second    = store.Diagnostic{Severity: store.SevWarning, ID: ProjectNotChecked, Message: `These projects in folders of the unit were NOT checked: "sub".`}
 )
 
@@ -56,6 +57,8 @@ func TestUnseenNoticeGoesBackToReview(t *testing.T) {
 		{"two units", []store.GateStep{screensStep("lift", seesAll), screensStep("overview", seesAll)}, []store.GateStep{screensStep("lift", noMemory), screensStep("overview", noMemory, off)}, "lift, overview"},
 		{"no word before", []store.GateStep{check("lift")}, []store.GateStep{check("lift", noMemory)}, "lift"},
 		{"a project below that wasn't there", []store.GateStep{check("lift")}, []store.GateStep{check("lift", second)}, "lift"},
+		{"a screen without its tag", []store.GateStep{check("lift")}, []store.GateStep{check("lift", lostTag)}, "lift"},
+		{"the same screen without its tag", []store.GateStep{check("lift", lostTag)}, []store.GateStep{check("lift", lostTag)}, ""},
 		{"the same project below", []store.GateStep{check("lift", second)}, []store.GateStep{check("lift", second)}, ""},
 		{"another reason on the check", []store.GateStep{check("lift", oneNot)}, []store.GateStep{check("lift", noMemory)}, "lift"},
 

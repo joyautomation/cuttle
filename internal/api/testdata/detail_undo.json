@@ -252,6 +252,7 @@
         "title": "Faster scan"
       }
     ],
-    "same_more": 1
+    "same_more": 1,
+    "same_unknown": true
   }
 }

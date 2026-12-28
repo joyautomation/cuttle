@@ -231,19 +231,24 @@ type AlsoRequest struct {
 }
 
 // Undo is about main as it is at the look. What couldn't be found out in time is left out:
-// neither Clean nor Overlap is then set.
+// none of Clean, Overlap and Out is then set.
 type Undo struct {
 	Of UndoRef `json:"of"` // the change that is taken out
-	// Gone is the revert on main that has taken it out already. Nothing else is said then.
-	Gone *UndoRef `json:"gone,omitempty"`
+	// Out: main no longer has the change, and nothing else is said but Gone, the revert that
+	// took it out, if a request did, and GoneState, that one's state. Only "applied" says that
+	// the plant doesn't run the change any more.
+	Out       bool     `json:"out,omitempty"`
+	Gone      *UndoRef `json:"gone,omitempty"`
+	GoneState string   `json:"gone_state,omitempty"`
 	// Later are the changes that came after it and stay, those of the same units first, and
 	// newest first in each; LaterMore is how many more there are.
 	Later     []UndoRef `json:"later"`
 	LaterMore int       `json:"later_more,omitempty"`
 	// Mixed: main has more than the change since, so what the revert gives has not run before.
 	Mixed bool `json:"mixed,omitempty"`
-	// Clean: it can be taken out alone. Overlap: it can't. Neither: nobody knows. Way are the later changes to the files where it
-	// overlaps, all of them and newest first; none when no request made them.
+	// Clean: it can be taken out alone. Overlap: it can't. Neither: nobody knows. Way are the
+	// later changes to the files where it overlaps, all of them and newest first: not each has
+	// to be in the way. None when no request made them.
 	Clean   bool      `json:"clean,omitempty"`
 	Overlap bool      `json:"overlap,omitempty"`
 	Way     []UndoRef `json:"way,omitempty"`
@@ -251,6 +256,8 @@ type Undo struct {
 	// they may need what it brought.
 	Same     []UndoRef `json:"same,omitempty"`
 	SameMore int       `json:"same_more,omitempty"`
+	// SameUnknown: there are later changes, and whether Same has any couldn't be found out.
+	SameUnknown bool `json:"same_unknown,omitempty"`
 }
 
 // UndoRef is a request by its title, which is "" when the request isn't kept any more.

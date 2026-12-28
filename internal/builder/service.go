@@ -1131,8 +1131,14 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: "only an applied request can be reverted"}
 	}
 	// The card said so if it knew. Without an answer the revert is filed, and tried in its turn.
-	if u := s.Builder.Undo(ctx, target); u != nil && u.Overlap {
-		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: "it can't be taken out alone: a later change overlaps with it"}
+	if u := s.Builder.Undo(ctx, target); u != nil && (u.Out || u.Overlap) {
+		why := "it can't be taken out alone: a later change overlaps with it"
+		if u.Gone != nil {
+			why = "request " + u.Gone.ID + " has taken it out already"
+		} else if u.Out {
+			why = "main no longer has this change"
+		}
+		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: why}
 	}
 	// These words are Cuttle's, so they don't repeat a key, or the start of one
 	// where the title was cut.

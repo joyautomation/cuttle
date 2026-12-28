@@ -25,7 +25,7 @@ test('a change says what stays, and the click asks again', async ({ page }) => {
 	fake.state.refuseRevert = { undo: over.undo };
 	await button.click();
 	await expect(card.getByRole('alert')).toContainText("it can't be taken out alone");
-	await expect(note).toContainText("Can't be taken out alone: Add a low level alarm and Rename the booster pump changed the same file since, and it overlaps. Revert those first, newest first, or file a request");
+	await expect(note).toContainText("Can't be taken out alone: it overlaps with what changed later. Add a low level alarm and Rename the booster pump changed the same file since, and may be in the way. File a request");
 	await expect(button).toBeDisabled();
 });
 
@@ -37,7 +37,8 @@ test('an overlap is said before the click, and on a revert that failed for it', 
 	card = await open(page, 'r-undofailed');
 	await expect(card.getByLabel(NOTE)).toContainText("Trip P-2 on high discharge pressure can't be taken out alone");
 	card = await open(page, 'r-undogone');
-	await expect(card.getByLabel(NOTE)).toHaveText('Already taken out by Revert: Trip P-2 on high discharge pressure.');
+	await expect(card.getByLabel(NOTE)).toHaveText("Taken out on main by Revert: Trip P-2 on high discharge pressure, but the plant didn't take that revert. The plant may still run this change: see the card of that revert.");
+	await fits(page);
 	await expect(card.getByRole('button', { name: 'Revert this change' })).toBeDisabled();
 });
 
@@ -45,6 +46,7 @@ test('a revert says above Approve what it takes out, what stays, and that the mi
 	const card = await open(page, 'r-undorev'), box = card.getByLabel('Decide'), note = box.getByLabel(NOTE);
 	await expect(note).toContainText('Takes out Trip P-2 on high discharge pressure. These stay: Add a low level alarm, ');
 	await expect(note).toContainText('and 3 more. This mix has not run before.');
+	await expect(note).toContainText("Whether a later change needs what this takes out couldn't be looked up.");
 	await expect(note).toContainText('A later change may need what this takes out: Add a low level alarm, Rename the booster pump, Faster scan and 1 more changed the same file since.');
 	const first = box.getByRole('button', { name: 'Approve although checks failed' });
 	expect((await note.boundingBox())!.y).toBeLessThan((await first.boundingBox())!.y);
@@ -58,7 +60,7 @@ test('a revert says above Approve what it takes out, what stays, and that the mi
 
 test('a screen that loses its tag is said by itself at Approve', async ({ page }) => {
 	const card = await open(page, 'r-undotag'), line = card.getByLabel('Decide').getByLabel('About the screens').filter({ hasText: 'binds Gone' });
-	await expect(line).toContainText("With this revert, a screen shows a tag that the unit doesn't have");
+	await expect(line).toContainText("With this revert, a screen uses a tag that the unit doesn't have");
 	const approve = card.getByRole('button', { name: 'Approve', exact: true });
 	expect((await line.boundingBox())!.y).toBeLessThan((await approve.boundingBox())!.y);
 	await expect(approve).toBeDisabled();

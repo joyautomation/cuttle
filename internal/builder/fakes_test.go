@@ -285,7 +285,7 @@ func (w *memWS) undo(commit, onto string) (Replayed, map[string]string) {
 	if conflict != "" {
 		return Replayed{Conflict: conflict, Paths: strings.Split(strings.TrimPrefix(conflict, "CONFLICT (content): "), ", ")}, nil
 	}
-	return Replayed{Tree: treeOf(files)}, files
+	return Replayed{Tree: treeOf(files), Empty: treeOf(files) == treeOf(w.commits[onto].files)}, files
 }
 
 func trailer(c *memCommit, key string) string {

@@ -139,7 +139,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });
 	{ // the gate then refuses the build of the screens, and nobody can approve that
 		const d = details['r-undotag'], gate = d.rounds.at(-1).gate, unit = gate[0].unit;
-		gate[0].diagnostics.push({ severity: 'warning', id: 'cuttle/screen-lost-tag', message: "With this revert, a screen shows a tag that the unit doesn't have: p.mimic.json: equipment a's levelPct binds Gone. Take it off the screen first, with a change of its own." });
+		gate[0].diagnostics.push({ severity: 'warning', id: 'cuttle/screen-lost-tag', message: "With this revert, a screen uses a tag that the unit doesn't have: p.mimic.json: equipment a's levelPct binds Gone. Take it off the screen first, with a change of its own." });
 		const said = { unit, step: 'hmi-build', ok: false, req_ids: [], diagnostics: [{ severity: 'error', id: 'naut/hmi-build', message: "error: p.mimic.json: equipment a's levelPct binds Gone, which the project doesn't declare" }] };
 		d.rounds.at(-1).gate = [...gate.filter((g) => g.step !== 'hmi-build' && g.step !== 'screens'), said];
 		d.override = { blocked: `the build of the screens of ${unit} failed. File a change that fixes it instead` };
