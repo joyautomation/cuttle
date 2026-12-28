@@ -130,6 +130,9 @@ type RemoteGate struct {
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 	// MainPushed is true once the remote's main holds the merge.
 	MainPushed bool `json:"main_pushed,omitempty"`
+	// Announced: the git server took the go-ahead for the merge, and not main. So the other
+	// instances can run it, whatever comes of its push.
+	Announced bool `json:"announced,omitempty"`
 	// Trouble is why an approved or merged revert waits for the remote, as its last try
 	// found it, "" when that got an answer. Detail has the words.
 	Trouble Trouble `json:"trouble,omitempty"`

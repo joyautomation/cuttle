@@ -869,8 +869,8 @@ func TestTheLookHasALimitOnSize(t *testing.T) {
 	t.Parallel()
 	g := newGoFixture(t, oneInstance)
 	g.putFiles(map[string][]byte{"go.json": make([]byte, goahead.MaxRecord+1), "go.sig": []byte("x")})
-	if rec, _, err := g.r.fetchGoAhead(ctx); err != nil || rec != nil {
-		t.Errorf("a record that is too large was read: %d bytes, %v", len(rec), err)
+	if at, rec, _, err := g.r.fetchGoAhead(ctx); err != nil || rec != nil || at != g.at(goRef) {
+		t.Errorf("a record that is too large was read: %d bytes at %s, %v", len(rec), at, err)
 	}
 	_, err := g.r.runLimited(ctx, lookBlocks, "hash-object", "--stdin-paths")
 	if err != nil {
@@ -891,7 +891,7 @@ func TestTheLookHasALimitOnSize(t *testing.T) {
 	os.WriteFile(big, b, 0o600)
 	data, _ := os.ReadFile(big)
 	g.putFiles(map[string][]byte{"go.json": data, "go.sig": nil})
-	if _, _, err := g.r.fetchGoAhead(ctx); err == nil {
+	if _, _, _, err := g.r.fetchGoAhead(ctx); err == nil {
 		t.Error("a file over the limit was fetched")
 	}
 }
@@ -1224,7 +1224,7 @@ func TestALookThatIsCutOffIsNoVerdict(t *testing.T) {
 				cancel()
 			}
 		}
-		if _, _, err := g.r.fetchGoAhead(cctx); err == nil || !hit {
+		if _, _, _, err := g.r.fetchGoAhead(cctx); err == nil || !hit {
 			t.Errorf("cut off at %s (%v): no error", at, hit)
 		}
 	}
@@ -1251,6 +1251,7 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 		for _, lost := range []bool{false, true} { // the system repo's go-aheads too
 			t.Run(fmt.Sprint(name, " lost ", lost), func(t *testing.T) {
 				t.Parallel()
+				var err error
 				g := newGoFixture(t, sys)
 				g.ok(g.r.CheckMain(ctx, g.main))
 				g.change("one")

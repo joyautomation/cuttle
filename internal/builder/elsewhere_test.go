@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -190,6 +191,138 @@ func TestAFailedTryIsNotSaidToBeUnconfirmed(t *testing.T) {
 		last := lc.Events[len(lc.Events)-1]
 		if last.Kind != want || !ok && (last.OK == nil || *last.OK) || ok && last.OK != nil {
 			t.Errorf("ok=%v: %+v", ok, last)
+		}
+	}
+}
+
+// A push of main whose go-ahead landed, and that ends there, by a person's stop or a refusal:
+// the units of other instances can run the change, so nothing says that it isn't out. What
+// Cuttle does with it later is what it does with any merge that no unit here had.
+func TestAnEndAfterTheGoAheadLandedSaysWhoCanRunIt(t *testing.T) {
+	parse := func(assign string) *system.System {
+		t.Helper()
+		s, err := system.Parse([]byte("version: 1\ninstances: [{name: a}, {name: b}]\nassign: [" + assign + "]\nroles: [{role: builder, on: a}]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	const there, both = "Other instances can run this change already (", "{unit: lift, on: a}, {unit: pump, on: b}"
+	for name, c := range map[string]struct {
+		prev, next string
+		shown      store.State
+		say, later []string
+		not        string
+	}{
+		"only elsewhere": {"{unit: lift, on: b}", "{unit: lift, on: b}", store.Unconfirmed,
+			[]string{there + "lift on b not confirmed)", "its main doesn't have the change", "The next approval takes it there"}, nil, "units here"},
+		"here too": {"{unit: lift, on: a}", both, store.Unconfirmed,
+			[]string{there + "pump on b not confirmed)", "its main doesn't have the change", "The units here don't have it"}, []string{"the units here get it with"}, "goes live"},
+		"only here": {both, both, store.ApplyFailed,
+			[]string{"merged here. The git server has its go-ahead, and its main doesn't have the change", "no unit of another instance", "stays on main"}, []string{"it goes live with"}, "Other instances can"},
+	} {
+		for _, stop := range []bool{true, false} {
+			t.Run(fmt.Sprint(name, ", stopped ", stop), func(t *testing.T) {
+				e, fr, ck := remoteEnv(t)
+				s, err := NewService(e.st, e.b, "dev-1", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.Logf = func(string, ...any) {}
+				prev, next, id, broken := parse(c.prev), parse(c.next), "", false
+				e.b.Instance = "a"
+				e.b.System = func(commit string) (*system.System, error) {
+					if broken {
+						return nil, errors.New("export: no space left")
+					}
+					if r, err := e.st.Get(id); err == nil && commit == r.Base {
+						return prev, nil
+					}
+					return next, nil
+				}
+				fr.ci = []CIResult{{State: CIPass, Seen: true}}
+				set := func(err error) { fr.mu.Lock(); fr.pushMain = err; fr.mu.Unlock() }
+				set(&AnnouncedError{Why: "deny updating a hidden ref"})
+				id = toWaiting(t, e)
+				ck.add(11 * time.Second)
+				e.step()
+				if r := e.want(id, store.Applying); !r.Remote.Announced || r.Remote.MainPushed {
+					t.Fatalf("remote %+v", r.Remote)
+				}
+				set(errors.New("dial tcp: i/o timeout")) // which doesn't take the go-ahead back
+				ck.add(time.Hour)
+				e.step()
+				if stop {
+					broken = true
+					if _, err := s.Stop(e.ctx, front, id, api.StopBody{Phase: "push"}); err == nil {
+						t.Error("it ended, and nobody knows which units can run it")
+					}
+					e.want(id, store.Applying)
+					broken = false
+					d, err := s.Stop(e.ctx, front, id, api.StopBody{Phase: "push"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if d.State != c.shown {
+						t.Errorf("the answer says %s", d.State)
+					}
+				} else {
+					set(&RefusedError{Why: "HTTP 403"})
+					ck.add(time.Hour)
+					e.step()
+				}
+				r := e.want(id, store.ApplyFailed)
+				end := map[bool]string{true: "stopped by admin (last error: dial tcp: i/o timeout)", false: "refused: HTTP 403"}[stop]
+				for _, w := range append(c.say, end) {
+					if !strings.Contains(r.Remote.Detail, w) {
+						t.Errorf("no %q in %q", w, r.Remote.Detail)
+					}
+				}
+				if c.shown == store.Unconfirmed && !strings.HasPrefix(r.Remote.Detail, there) {
+					t.Errorf("it doesn't begin with who can run it: %q", r.Remote.Detail)
+				}
+				if strings.Contains(r.Remote.Detail, c.not) {
+					t.Errorf("it says %q: %q", c.not, r.Remote.Detail)
+				}
+				if r.Shown() != c.shown || !neverApplied(r) || onPlant(r) || len(e.ap.calls) != 0 {
+					t.Errorf("shown %s, never applied %v, on the plant %v, applied %d", r.Shown(), neverApplied(r), onPlant(r), len(e.ap.calls))
+				}
+				if v, err := s.Get(e.ctx, front, id); err != nil || v.State != c.shown {
+					t.Errorf("the card: %s %v", v.State, err)
+				}
+
+				// A program that filed it is told the same.
+				if _, err := e.st.Update(id, func(x *store.Request) error { x.Service = reef.Service; return nil }); err != nil {
+					t.Fatal(err)
+				}
+				st, err := s.Request(e.ctx, reef, id)
+				lc, lerr := s.Lifecycle(e.ctx, reef, id)
+				if err != nil || lerr != nil {
+					t.Fatal(err, lerr)
+				}
+				kind := map[store.State]string{store.Unconfirmed: api.LifeUnconfirmed, store.ApplyFailed: api.LifeApplied}[c.shown]
+				if last := lc.Events[len(lc.Events)-1]; st.State != c.shown || st.Apply.OK || lc.State != c.shown || last.Kind != kind || (last.OK == nil) != (c.shown == store.Unconfirmed) {
+					t.Errorf("a program is told %s %+v, %s %+v", st.State, st.Apply, lc.State, last)
+				}
+
+				// The next approval takes it to the server's main.
+				set(nil)
+				two := toWaiting(t, e)
+				ck.add(11 * time.Second)
+				e.step()
+				if e.want(two, store.Applied); !e.get(id).Remote.MainPushed {
+					t.Fatal("the next push didn't carry it")
+				}
+				r = e.get(id)
+				if r.Shown() != c.shown {
+					t.Errorf("later it is shown as %s", r.Shown())
+				}
+				for _, w := range append(c.later, "pushed to the remote with "+two) {
+					if !strings.Contains(r.Remote.Detail, w) {
+						t.Errorf("later: no %q in %q", w, r.Remote.Detail)
+					}
+				}
+			})
 		}
 	}
 }

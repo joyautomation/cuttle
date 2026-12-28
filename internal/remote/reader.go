@@ -29,9 +29,10 @@ func (d *Reader) Tip(ctx context.Context) (string, error) {
 	return s.goAhead, err
 }
 
-// Look reads the go-ahead alone, in a repo of its own that is thrown away. Both are nil for
-// something that isn't in the form of a go-ahead.
-func (d *Reader) Look(ctx context.Context) (record, signature []byte, err error) {
+// Look reads the go-ahead alone, in a repo of its own that is thrown away. commit is
+// what the server gave, which needn't be what Tip said. The other two are nil for something
+// that isn't in the form of a go-ahead.
+func (d *Reader) Look(ctx context.Context) (commit string, record, signature []byte, err error) {
 	return d.r.fetchGoAhead(ctx)
 }
 

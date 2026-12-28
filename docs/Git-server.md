@@ -195,7 +195,9 @@ git --git-dir ~/system.git push https://git.example.com/plant.git :refs/cuttle/g
    first go-ahead at once.
 
 5. For every other instance make a new file (`cuttle instance add`), carry it there and join with `--new-keys`, after you
-   have compared the key ids. Until then the instance runs on with what it has.
+   have compared the key ids. An instance runs on with what it has until you stop its `cuttle serve` for the join. **Join with
+   new keys only while that machine can reach the git server:** the new keys can't vouch for the version saved there, so
+   after the join none of its units runs until it has heard a go-ahead that they signed.
 
 For a key that is lost, with no copy, do steps 2 to 5. The lines leave it in place when Cuttle has saved that another instance
 is the builder now, and it goes on refusing.
@@ -248,8 +250,12 @@ them without a gap, and the files are exactly the signed ones, at every start of
 - **The server is gone:** the units run on. After a restart it waits 15 seconds for the server and then starts them on the
   saved version. The page says so.
 - **`main` on the git server doesn't count:** the signature is the approval. If the server takes the go-ahead and refuses `main`,
-  the instances run the change, while the builder's card says that its push is pending and the builder's own units wait. It
-  goes through by itself once the server lets `main` in.
+  the instances run the change, while the builder's card says that its push is pending and the builder's own units wait.
+  Cuttle keeps trying, and it goes through by itself once the server lets `main` in, unless a person stops the push. A stop
+  doesn't take the change back from the other instances: the card then says which units there can run it, and shows the
+  change as not confirmed. It gets to the server's `main` with the next approval, or a revert takes it back.
+- **The server names a newer go-ahead and gives the old one**, as a mirror that is behind can: the units run on, the page says
+  so, and the instance asks again, at most 5 minutes apart, until it gets the one that was named.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
   go-ahead comes.
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units
@@ -264,7 +270,8 @@ them without a gap, and the files are exactly the signed ones, at every start of
 - **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. An
   old file works too, but go-aheads from after it was made could then be played back to the instance, so after a day `join`
   wants `--old-file`.
-- **The builder has other keys:** join with `--new-keys`.
+- **The builder has other keys:** join with `--new-keys`, and only while the machine can reach the git server. Until the
+  instance has heard a go-ahead that the new keys signed, none of its units runs.
 - With the same keys, `join` never goes below the go-ahead that the instance has obeyed.
 
 ### Put an instance back from a copy
@@ -279,7 +286,8 @@ cuttle instance confirm --state ~/state
 | Put back how | Does it see it? |
 |---|---|
 | The state folder, copied with `cp`, `tar` or `rsync` | yes |
-| The machine's system installed anew, with the old state | yes |
+| A backup made of hard links (`cp -al`, `rsync --link-dest`), moved back into place | **no** |
+| The machine's system installed anew, with the old state | yes. A new container image with an `/etc/machine-id` of its own counts as that too: leave the file out of the image, or mount it |
 | **The whole disk from an image, a snapshot of the machine or of the file system** | **no** |
 | **A clone that runs beside the first machine** | **no**, unless it got a machine id of its own |
 

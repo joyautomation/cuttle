@@ -28,7 +28,7 @@ const (
 // Server is the git server: remote.Reader.
 type Server interface {
 	Tip(ctx context.Context) (string, error)
-	Look(ctx context.Context) (record, signature []byte, err error)
+	Look(ctx context.Context) (commit string, record, signature []byte, err error)
 	Fetch(ctx context.Context) error
 }
 
@@ -99,6 +99,9 @@ var startsWithoutServer = func() bool { return true }
 type refusedError struct{ why string }
 
 func (e *refusedError) Error() string { return e.why }
+
+// errBehind is no refusal: the next try can get what the server named.
+var errBehind = errors.New("the git server names one go-ahead and gives another: a copy of it may be behind")
 
 func refuse(format string, a ...any) error { return &refusedError{fmt.Sprintf(format, a...)} }
 
@@ -286,7 +289,7 @@ func (f *Follower) ask(ctx context.Context) (heard bool) {
 	if tip != f.tipBad {
 		f.tries = 0
 	}
-	err = f.take(ctx)
+	err = f.take(ctx, tip)
 	var no *refusedError
 	var bad *goahead.Refused
 	switch {
@@ -330,11 +333,15 @@ func (f *Follower) heard(refused string) {
 }
 
 // take looks at the server's go-ahead, and obeys it if it is a newer one that holds in every
-// way. nil: it is obeyed, or was before.
-func (f *Follower) take(ctx context.Context) error {
-	rec, sig, err := f.Server.Look(ctx)
+// way. tip is the commit that the server named: only what a fetch gave of just that one counts,
+// since a server can name a new go-ahead and still give the old one. nil: it is obeyed, or was before.
+func (f *Follower) take(ctx context.Context, tip string) error {
+	at, rec, sig, err := f.Server.Look(ctx)
 	if err != nil {
 		return err
+	}
+	if at != tip {
+		return errBehind
 	}
 	if rec == nil || sig == nil {
 		return refuse("what the git server has there isn't in the form of a go-ahead")
@@ -358,9 +365,11 @@ func (f *Follower) take(ctx context.Context) error {
 	if err := f.Server.Fetch(ctx); err != nil {
 		return err
 	}
-	tip, err := f.Repo.Fetched(ctx)
-	if err != nil {
+	if at, err = f.Repo.Fetched(ctx); err != nil {
 		return err
+	}
+	if at != tip {
+		return errBehind
 	}
 	// Only the two files are signed, not the commit that holds them: so they are compared, and
 	// what the commit's parents are is believed of no one.

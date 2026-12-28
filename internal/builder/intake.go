@@ -97,7 +97,7 @@ func (s *Service) Lifecycle(ctx context.Context, c api.Caller, id string) (api.L
 	if r.Apply != nil {
 		ok := r.Apply.OK && len(r.Apply.Elsewhere) == 0 // as in applyView
 		e := api.LifecycleEvent{Kind: api.LifeApplied, Commit: r.Apply.Commit, OK: &ok, Elsewhere: r.Apply.Elsewhere}
-		if r.Apply.NoneHere && r.Apply.OK { // a failed try stays one
+		if r.Apply.NoneHere && r.Apply.OK || r.Shown() == store.Unconfirmed { // a failed try stays one
 			e.Kind, e.OK = api.LifeUnconfirmed, nil
 		}
 		ev = append(ev, e)

@@ -41,12 +41,16 @@ type box struct {
 
 	state string
 	plant *plant
-	down  bool   // the git server doesn't answer
-	cut   int    // so many fetches break off
-	kill  string // the step at which the process dies, "" for never
-	log   []string
-	argv  [][]string
-	look  func(string) marker // a file system of the test's own
+	down  bool // the git server doesn't answer
+	cut   int  // so many fetches break off
+	// behind is the go-ahead that the server gives, whatever it names; nil when it gives what it names.
+	behind *given
+	looks  int    // so many times it was asked for one
+	named  string // what the server names, whatever it has; "" for what it has
+	kill   string // the step at which the process dies, "" for never
+	log    []string
+	argv   [][]string
+	look   func(string) marker // a file system of the test's own
 }
 
 func newBox(t *testing.T) *box {
@@ -312,6 +316,11 @@ func (b *box) saved() state {
 
 var errDown = errors.New("the git server doesn't answer")
 
+type given struct {
+	commit   string
+	rec, sig []byte
+}
+
 type steps struct {
 	b *box
 	r *remote.Reader
@@ -322,13 +331,20 @@ func (s *steps) Tip(ctx context.Context) (string, error) {
 	if s.b.down {
 		return "", errDown
 	}
+	if s.b.named != "" {
+		return s.b.named, nil
+	}
 	return s.r.Tip(ctx)
 }
 
-func (s *steps) Look(ctx context.Context) ([]byte, []byte, error) {
-	r, g, err := s.r.Look(ctx)
+func (s *steps) Look(ctx context.Context) (string, []byte, []byte, error) {
+	s.b.looks++
+	if o := s.b.behind; o != nil {
+		return o.commit, o.rec, o.sig, nil
+	}
+	c, r, g, err := s.r.Look(ctx)
 	s.b.at("looked")
-	return r, g, err
+	return c, r, g, err
 }
 
 func (s *steps) Fetch(ctx context.Context) error {

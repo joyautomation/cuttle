@@ -661,8 +661,8 @@ const (
 	LifeRejected = "rejected" // at, round (the reason is a person's text: left out)
 	LifeMerged   = "merged"   // commit: main's commit that holds the change
 	LifeApplied  = "applied"  // commit, ok, elsewhere
-	// LifeUnconfirmed stands for LifeApplied where the change reaches only units that
-	// another instance runs: commit, elsewhere.
+	// LifeUnconfirmed stands for LifeApplied where no unit of this instance was tried, and
+	// units that another instance runs can have the change: commit, elsewhere.
 	LifeUnconfirmed = "unconfirmed"
 )
 

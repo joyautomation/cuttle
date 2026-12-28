@@ -332,7 +332,7 @@ func viewRequest(d api.Detail) requestView {
 		Answers: []answerView{}, Comments: []comment{}}
 	if d.Apply != nil {
 		v.NotConfirmed = notConfirmed(d.Apply.Elsewhere)
-		if !d.Apply.NoneHere || !d.Apply.OK {
+		if d.State != store.Unconfirmed && (!d.Apply.NoneHere || !d.Apply.OK) {
 			ok := d.Apply.OK && len(d.Apply.Elsewhere) == 0
 			v.Applied = &ok
 		}

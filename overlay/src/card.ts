@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { Follows, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
+import type { RemoteGate, Follows, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -582,8 +582,12 @@ export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ?
 export const awayText = (e: Elsewhere[]): string =>
 	`${e.map((x) => (x.removed ? `${clean(x.unit)} (removed from ${clean(x.on)})` : `${clean(x.unit)} on ${clean(x.on)}`)).join(', ')} not confirmed`;
 
-/** The first line of the result. "Applied" is said only of what runs here. */
-export function resultHead(a: Apply): { tone: 'ok' | 'bad' | 'notice'; text: string } {
+/** The first line of the result. "Applied" is said only of what runs here. With shown "unconfirmed" and nothing tried here, the
+ * push ended after other instances were told of the change: until main is there too, the server's words are the first line. */
+export function resultHead(a: Apply, shown?: string, g?: RemoteGate): { tone: 'ok' | 'bad' | 'notice'; text: string; whole?: boolean } {
+	if (shown === 'unconfirmed' && !a.ok && a.elsewhere?.length) {
+		return g?.detail && !g.main_pushed ? { tone: 'notice', text: sentence(g.detail), whole: true } : { tone: 'notice', text: `Merged; ${awayText(a.elsewhere)}.` };
+	}
 	const failed = a.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.';
 	if (!a.elsewhere?.length) return a.ok ? { tone: 'ok', text: 'Applied to every unit.' } : { tone: 'bad', text: failed };
 	const away = awayText(a.elsewhere);
@@ -637,6 +641,10 @@ export const STOPS = [
 	{ can: 'stop-ci', phase: 'ci', label: 'Stop waiting for CI', what: 'It goes back to review. Nothing has changed on main.' },
 	{ can: 'stop-push', phase: 'push', label: 'Stop the push', what: 'The request ends without being applied. The change stays on Cuttle\'s main and goes out with the next approval, unless you revert it.' },
 ] as const;
+
+/** What Stop does. A go-ahead that the git server has already isn't taken back by it. */
+export const stopWhat = (d: Detail, s: (typeof STOPS)[number]): string => s.phase === 'push' && d.remote?.announced
+	? 'The git server has the go-ahead already, so other instances can run this version, and a stop doesn\'t take it back. Cuttle stops pushing. The change goes to the server\'s main with the next approval, unless you revert it.' : s.what;
 
 /** Stop's button, where the git server has no CI to wait for. */
 export const stopLabel = (d: Detail, s: (typeof STOPS)[number]): string => d.remote?.no_ci && s.phase === 'ci' ? 'Stop waiting for the git server' : s.label;

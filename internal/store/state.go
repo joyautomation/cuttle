@@ -25,10 +25,11 @@ const (
 )
 
 // States lists every state, in lifecycle order.
-// Values that Shown gives for an Applied request. No request is stored with them.
+// Values that Shown gives for a request that is stored as Applied, or as ApplyFailed. No
+// request is stored with them.
 const (
 	AppliedHere State = "applied-here" // applied here; some unit elsewhere isn't confirmed
-	Unconfirmed State = "unconfirmed"  // merged; it reaches only units elsewhere
+	Unconfirmed State = "unconfirmed"  // merged; no unit here has it, and units elsewhere can run it
 )
 
 var States = []State{Queued, Working, Questions, Gating, Review, Approved, Applying, Applied, Rejected, ApplyFailed, Failed}

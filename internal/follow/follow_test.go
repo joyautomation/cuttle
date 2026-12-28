@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,73 @@ func TestAFetchThatBreaksOffIsTriedAgain(t *testing.T) {
 	if n := f.News(); n.Trouble != "" {
 		t.Errorf("news: %+v", n)
 	}
+}
+
+// A server can name a new go-ahead and give the old one for a while, as a copy of it that is
+// behind does. The new one is asked for until it comes, ever more seldom, and the page says so.
+func TestAServerThatIsBehindIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	f := b.start()
+	b.behind = &given{commit: b.lastC, rec: f.st.Record, sig: f.st.Signature}
+	c2 := b.version(map[string]string{"units/tank/x.st": "2"})
+	b.sign(nil)
+	f.Poll, b.looks = 10*time.Second, 0
+	var gaps []time.Duration
+	for i := range 9 {
+		f.due = time.Time{}
+		at := time.Now()
+		f.turn(ctx)
+		gaps = append(gaps, f.due.Sub(at).Round(10*time.Second))
+		f.turn(ctx) // it isn't due yet
+		if b.looks != i+1 {
+			t.Fatalf("asked %d times after %d tries", b.looks, i+1)
+		}
+		if n := f.News(); !strings.Contains(n.Trouble, "names one go-ahead and gives another") || n.Refused != "" || n.Number != 1 {
+			t.Fatalf("the page: %+v", n)
+		}
+	}
+	s := time.Second
+	if want := []time.Duration{10 * s, 20 * s, 40 * s, 80 * s, 160 * s, longest, longest, longest, longest}; !slices.Equal(gaps, want) {
+		t.Errorf("the waits are %v, want %v", gaps, want)
+	}
+	b.runs("tank=" + c1)
+
+	b.behind = nil // it has caught up, and names what it named before
+	b.turn(f)
+	b.runs("tank=" + c2)
+	if n := f.News(); n.Trouble != "" || n.Number != 2 {
+		t.Errorf("the page: %+v", n)
+	}
+}
+
+// The same for the fetch of the whole version, which can come from another copy than the look.
+func TestAFetchThatIsBehindIsNotObeyed(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	c2 := b.version(map[string]string{"units/tank/x.st": "2"})
+	b.sign(nil)
+	tip := b.lastC
+	// The same two signed files in another commit: only the commit tells them apart.
+	rec, sig, err := b.repo.ReadGoAhead(ctx, tip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.behind = &given{commit: tip, rec: rec, sig: sig}
+	b.named = tip
+	if b.put(rec, sig, b.main) == tip {
+		t.Fatal("it is the same commit: this isn't the case that it is for")
+	}
+	b.turn(f)
+	if n := f.News(); !strings.Contains(n.Trouble, "gives another") || n.Number != 1 {
+		t.Fatalf("the page: %+v", n)
+	}
+	b.behind, b.named = nil, ""
+	b.serve(tip)
+	b.turn(f)
+	b.runs("tank=" + c2)
 }
 
 // What the builder signed runs, wherever the server's main is: the signature is the approval,

@@ -370,7 +370,8 @@ The steps were run without a git server, and with a `file://` one: the plain pus
 A change that would move the builder or rename its instance can't be approved: Cuttle can't do that yet. Everybody signs
 in once more after the upgrade, since each instance now has a session of its own. The card and
 the agent name a unit on another instance as not confirmed, never as applied. A program that waits for the state
-`applied` must also take `applied-here` and `unconfirmed`.
+`applied` must also take `applied-here` and `unconfirmed`. `unconfirmed` says that no unit here was given the change, and
+that units on other instances can run it.
 
 ## What does not work yet
 

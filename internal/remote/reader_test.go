@@ -55,9 +55,9 @@ func TestReader(t *testing.T) {
 	if tip, err := d.Tip(ctx); tip != want || err != nil {
 		t.Fatalf("tip %q %v, want %s", tip, err, want)
 	}
-	rec, sig, err := d.Look(ctx)
-	if err != nil || !strings.Contains(string(rec), g.main) || len(sig) == 0 {
-		t.Fatalf("look: %s %v", rec, err)
+	at, rec, sig, err := d.Look(ctx)
+	if err != nil || at != want || !strings.Contains(string(rec), g.main) || len(sig) == 0 {
+		t.Fatalf("look: %s %s %v", at, rec, err)
 	}
 	repo, err := gitws.Open(ctx, dir, t.TempDir(), nil)
 	if err != nil {

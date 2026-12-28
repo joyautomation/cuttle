@@ -307,7 +307,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 			return k, s.landed(ctx, k)
 		}
 	}
-	rec, sig, err := r.fetchGoAhead(ctx)
+	_, rec, sig, err := r.fetchGoAhead(ctx)
 	if err != nil {
 		return known{}, err
 	}
@@ -491,7 +491,7 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 			return err
 		}
 		if main != "" && srv.main != main {
-			return fmt.Errorf("remote: the git server took the go-ahead and not main, so the other instances can run this version already: %s", oneLine(ge.text))
+			return &builder.AnnouncedError{Why: oneLine(ge.text)}
 		}
 		return nil
 	case last.oid:
@@ -831,57 +831,62 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 }
 
 // fetchGoAhead reads the server's go-ahead, and nothing below it, through a repo of its
-// own: what a stranger put there never enters the system repo.
-func (r *Remote) fetchGoAhead(ctx context.Context) (record, signature []byte, err error) {
+// own: what a stranger put there never enters the system repo. commit is what the server gave,
+// also when it is no go-ahead.
+func (r *Remote) fetchGoAhead(ctx context.Context) (commit string, record, signature []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, lookTime)
 	defer cancel()
 	dir, err := os.MkdirTemp(r.cfg.Scratch, "look-")
 	if err != nil {
-		return nil, nil, err
+		return "", nil, nil, err
 	}
 	defer os.RemoveAll(dir)
 	at := "--git-dir=" + dir
 	format := "sha1"
 	if out, err := r.run(ctx, "rev-parse", "--show-object-format"); err != nil {
-		return nil, nil, err
+		return "", nil, nil, err
 	} else if strings.TrimSpace(out) == "sha256" {
 		format = "sha256"
 	}
 	if _, err := r.run(ctx, at, "init", "--quiet", "--bare", "--object-format="+format); err != nil {
-		return nil, nil, err
+		return "", nil, nil, err
 	}
 	// The shell's limit on a file's size holds for all that git starts, and the pack is one file.
 	if _, err := r.runLimited(ctx, lookBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
 		"fetch", "--quiet", "--depth=1", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+goRef+":refs/look"); err != nil {
-		return nil, nil, refusal(err.(*gitErr))
+		return "", nil, nil, refusal(err.(*gitErr))
 	}
+	if commit, err = r.run(ctx, at, "rev-parse", "--verify", "refs/look"); err != nil {
+		return "", nil, nil, err
+	}
+	commit = strings.TrimSpace(commit)
 	out, err := r.run(ctx, at, "ls-tree", "-r", "-l", "-z", "--full-tree", "refs/look")
 	if err != nil {
-		return nil, nil, unlessJunk(ctx, err)
+		return commit, nil, nil, unlessJunk(ctx, err)
 	}
 	// Two files and no more. Any other tree gives nothing, which no key has signed.
 	var got = map[string][]byte{}
 	ents := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	if len(ents) != 2 {
-		return nil, nil, nil
+		return commit, nil, nil, nil
 	}
 	for _, e := range ents {
 		meta, name, _ := strings.Cut(e, "\t")
 		f := strings.Fields(meta) // mode, type, id, size
 		most := map[string]int{goahead.RecordFile: goahead.MaxRecord, goahead.SignatureFile: goahead.MaxSignature}[name]
 		if len(f) != 4 || f[0] != "100644" || !oidRe.MatchString(f[2]) {
-			return nil, nil, nil
+			return commit, nil, nil, nil
 		}
 		if n, err := strconv.Atoi(f[3]); err != nil || n > most {
-			return nil, nil, nil
+			return commit, nil, nil, nil
 		}
 		data, err := r.run(ctx, at, "cat-file", "blob", f[2])
 		if err != nil {
-			return nil, nil, unlessJunk(ctx, err)
+			return commit, nil, nil, unlessJunk(ctx, err)
 		}
 		got[name] = []byte(data)
 	}
-	return got[goahead.RecordFile], got[goahead.SignatureFile], nil
+	return commit, got[goahead.RecordFile], got[goahead.SignatureFile], nil
 }
 
 // unlessJunk is nil when git itself said no to reading what was fetched: it is no

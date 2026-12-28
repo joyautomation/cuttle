@@ -56,6 +56,15 @@ func (e *RefusedError) Error() string {
 	return "remote refused: " + e.Why
 }
 
+// AnnouncedError is a push of main that failed after the server took its go-ahead: the other
+// instances can run the commit, and the server's main doesn't have it. Trying again helps
+// once the server takes main.
+type AnnouncedError struct{ Why string }
+
+func (e *AnnouncedError) Error() string { return announcedText + e.Why }
+
+const announcedText = "remote: the git server took the go-ahead and not main, so the other instances can run this version already: "
+
 // Remote is the customer's git remote and its CI. Every error text it
 // returns has the credential scrubbed. Implemented by internal/remote.
 type Remote interface {
@@ -702,7 +711,7 @@ func sendBack(id string, kind store.FlagKind, flagText, detail, url string) func
 // wait the person saw: "ci" or "push". A request that has moved on (green and landed,
 // pushed, applied) is wrong_state and nothing changes. A CI wait goes back to review, as a failed CI does: its
 // decision is cleared, so it must be approved again. A merged request whose
-// push of main is pending ends as apply-failed, with the last reason; main
+// push of main is pending ends as endUnpushed says, with the last reason; main
 // keeps the commit, as for a refused push. It runs under the same lock as
 // Land and the push of main, so the stop and the move never interleave.
 func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (store.Request, error) {
@@ -750,20 +759,20 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 			return nil
 		}))
 	} else {
-		out, err = b.Store.Transition(id, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
+		out, err = b.endUnpushed(ctx, cur, func(x *store.Request) (string, error) {
 			if !stoppable(*x) {
-				return moved
+				return "", moved
 			}
-			why := strings.TrimPrefix(x.Remote.Detail, "merged, push pending: ")
-			x.Remote.Detail = "merged here, not pushed: stopped by " + oneLine(by)
-			if why != "" && why != x.Remote.Detail {
-				x.Remote.Detail += " (last error: " + shortText(why) + ")"
+			how := "stopped by " + oneLine(by)
+			why := strings.TrimPrefix(strings.TrimPrefix(x.Remote.Detail, "merged, push pending: "), announcedText)
+			if why != "" {
+				how += " (last error: " + shortText(why) + ")"
 			}
-			x.Remote.Trouble = ""
-			x.Remote.Detail += ". The change stays on main and goes out with the next approval unless it is reverted"
-			x.SetResult(contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}})
-			return nil
-		}))
+			if !x.Remote.Announced {
+				how += staysOnMain
+			}
+			return how, nil
+		})
 	}
 	b.landMu.Unlock()
 	if err != nil {
@@ -779,6 +788,46 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 		os.RemoveAll(filepath.Join(b.State, "agent", id))
 	}
 	return out, nil
+}
+
+const staysOnMain = ". The change stays on main and goes out with the next approval unless it is reverted"
+
+// endUnpushed ends r, which is merged here and whose push of main didn't get through. how says
+// what ended it. It is saved as apply-failed with no unit, as nothing here had it; when the
+// server has its go-ahead, the units that other instances can run it on are named too, and
+// it is shown as unconfirmed (Shown).
+func (b *Builder) endUnpushed(ctx context.Context, r store.Request, how func(x *store.Request) (string, error)) (store.Request, error) {
+	name := func(*contract.ApplyResult) {}
+	if r.Remote.Announced {
+		var err error
+		if name, err = b.elsewhere(ctx, r); err != nil {
+			return store.Request{}, err // it still waits, so this can be tried again
+		}
+	}
+	return b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
+		said, err := how(x)
+		if err != nil {
+			return err
+		}
+		res := contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
+		name(&res)
+		switch {
+		case !x.Remote.Announced:
+			said = "merged here, not pushed: " + said
+		case len(res.Elsewhere) == 0:
+			said = "merged here. The git server has its go-ahead, and its main doesn't have the change, which reaches no unit of another instance: " + strings.TrimRight(said, ".") + staysOnMain
+		default:
+			here := ""
+			if !res.NoneHere {
+				here = " The units here don't have it."
+			}
+			said = "Other instances can run this change already (" + contract.AwayText(res.Elsewhere) + "): the git server took its go-ahead, and its main doesn't have the change." + here +
+				" The next approval takes it there, once the git server lets main in; a revert takes it back from the other instances. The push was " + said
+		}
+		x.Remote.Trouble, x.Remote.Detail = "", said
+		x.SetResult(res)
+		return nil
+	}))
 }
 
 // markCarried tells the requests that ended with their commit on local main only (apply-failed,
@@ -801,7 +850,11 @@ func (b *Builder) markCarried(ctx context.Context, by string) {
 			}
 			y.Remote.MainPushed = true
 			y.Remote.Detail = "pushed to the remote with " + by + " (its push carried this commit)"
-			if y.State == store.ApplyFailed {
+			switch {
+			case y.Shown() == store.Unconfirmed && y.Apply.NoneHere:
+			case y.Shown() == store.Unconfirmed:
+				y.Remote.Detail += "; the units here get it with " + by + "'s apply"
+			case y.State == store.ApplyFailed:
 				y.Remote.Detail += "; it goes live with " + by + "'s apply"
 			}
 			return nil
@@ -963,11 +1016,12 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		}
 		var ref *RefusedError
 		if errors.As(err, &ref) && r.RevertOf == "" {
-			_, terr := b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
-				x.Remote.Trouble, x.Remote.Detail = "", "merged here, not pushed: "+shortText(ref.Why)
-				x.SetResult(contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}})
-				return nil
-			}))
+			_, terr := b.endUnpushed(ctx, r, func(x *store.Request) (string, error) {
+				if x.Remote.Announced {
+					return "refused: " + shortText(ref.Why), nil
+				}
+				return shortText(ref.Why), nil
+			})
 			return true, terr
 		}
 		// Not a refusal: a network blip, a 5xx. The commit is on local
@@ -975,6 +1029,8 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		// count toward MaxErrors, nothing applied, the card says why. A revert waits after
 		// a refusal too: a person can put that right, or send it onto the plant.
 		b.Logf("builder: %s: pushing main: %v", r.ID, err)
+		var told *AnnouncedError
+		announced := errors.As(err, &told)
 		trouble, reason, theirs := store.TroubleDown, err.Error(), ""
 		if ref != nil {
 			trouble, reason, theirs = b.pushTrouble(ctx, r, ref)
@@ -1005,6 +1061,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 				return errNoChange
 			}
 			x.Remote.Detail = reason + checks
+			x.Remote.Announced = x.Remote.Announced || announced // a later failure takes nothing back
 			if ref != nil && ref.Here {
 				x.Remote.AtBranch = "" // one from before: GitFix gives no command
 			}
@@ -1039,7 +1096,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 			d.ApplyNow = nil
 			x.Decision = &d
 		}
-		x.Remote.MainPushed = true
+		x.Remote.MainPushed, x.Remote.Announced = true, false
 		x.Remote.Trouble, x.Remote.Detail = "", ""
 		return nil
 	})
