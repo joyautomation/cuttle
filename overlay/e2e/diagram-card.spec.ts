@@ -306,6 +306,7 @@ test.describe('large programs at 390 px', () => {
 			let seen = await inView();
 			for (let i = 0; i < 40 && !seen; i++) { await swipe(0, -300); await page.waitForTimeout(200); seen = await inView(); }
 			expect(seen, 'the last part never came into view by dragging').toBe(true);
+			if (k === 'fbd') await expect(fr.locator('.svelte-flow__minimap')).toBeHidden(); // no map on a phone
 			await page.screenshot({ path: `${process.env.SHOTS ?? '/tmp'}/card-diagram-large-${k}.png` });
 			// the viewer's own zoom buttons are shown and work (the flow view has its own control set)
 			if (k === 'fbd') {
@@ -403,6 +404,55 @@ test('a reader who touches the diagram before it settles keeps the picture where
 	const { fr } = await twoNetworks(page, 1280, 720);
 	await page.waitForTimeout(2000); // long past the settling
 	expect(await fr.locator('body').evaluate(() => [(window as any).wheeled, (window as any).fitPresses ?? 0])).toEqual([true, 0]);
+});
+
+// A diagram that loads below the fold: the viewer cannot frame it until it is scrolled to.
+const belowTheFold = async (page: import('@playwright/test').Page, second: 'big' | 'two') => {
+	const two = JSON.parse(readFileSync(new URL('../src/testdata/networks.json', import.meta.url), 'utf8'));
+	const big = JSON.parse(readFileSync(new URL('../src/testdata/large.json', import.meta.url), 'utf8')).fbd;
+	const paths = ['units/lift/programs/first.fbd', 'units/lift/programs/second.fbd'];
+	fake.bump(3, (d: any) => { d.diff.logic = paths.map((p) => file(p)); d.diff.config = []; });
+	fake.state.diagrams[paths[0]] = { path: paths[0], lang: 'fbd', ...two };
+	fake.state.diagrams[paths[1]] = { path: paths[1], lang: 'fbd', ...(second === 'two' ? two : { base: { model: big.base }, head: { model: big.head } }) };
+	await page.addInitScript(() => {
+		if (!location.pathname.endsWith('/diagram/host.html')) return;
+		addEventListener('click', (e) => { if ((e.target as Element).closest?.('.svelte-flow__controls-fitview')) (window as any).fitPresses = ((window as any).fitPresses ?? 0) + 1; }, true);
+	});
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await open(page);
+	const card = page.locator('article.card');
+	await shown(card);
+	const frame = card.locator(`iframe[title="Diagram of ${paths[1]}"]`);
+	await expect(frame).toHaveCount(1);
+	expect((await frame.boundingBox())!.y, 'the second diagram starts below the fold').toBeGreaterThan(720);
+	await page.waitForTimeout(8000); // longer than the watch of a framed picture lasts
+	await frame.scrollIntoViewIfNeeded();
+	const fr = page.frameLocator(`iframe[title="Diagram of ${paths[1]}"]`);
+	await expect(fr.locator('.svelte-flow__node').first()).toBeVisible({ timeout: 15000 });
+	await page.waitForTimeout(2000);
+	const read = () => fr.locator('.svelte-flow').evaluate((f) => {
+		const p = f.getBoundingClientRect();
+		return {
+			zoom: parseFloat(/scale\(([\d.]+)\)/.exec((f.querySelector('.svelte-flow__viewport') as HTMLElement).style.transform)![1]),
+			outside: [...f.querySelectorAll('.svelte-flow__node')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < p.left || r.top < p.top || r.right > p.right || r.bottom > p.bottom; }).length,
+			presses: (window as any).fitPresses ?? 0,
+		};
+	});
+	return { fr, read };
+};
+
+test('a big program below the fold opens at the readable zoom, and has the overview map', async ({ page }) => {
+	const { fr, read } = await belowTheFold(page, 'big');
+	const got = await read();
+	expect([got.zoom, got.presses]).toEqual([0.9, 0]);
+	expect(got.outside).toBeGreaterThan(0);
+	await expect(fr.locator('.svelte-flow__minimap')).toBeVisible();
+});
+
+test('a two-network program below the fold has every block in view when scrolled to, and no map', async ({ page }) => {
+	const { fr, read } = await belowTheFold(page, 'two');
+	expect((await read()).outside).toBe(0);
+	await expect(fr.locator('.svelte-flow__minimap')).toBeHidden();
 });
 
 // The rule behind the card: nobody reaches Approve without a visible sign of every changed file, and of what a

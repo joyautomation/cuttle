@@ -40,32 +40,47 @@
 			}
 		}, 100);
 	});
-	// The FBD view opens either at a readable zoom on the top-left (a big program; left alone) or,
-	// when everything fits, on a fit that it can work out before every block has its size, which
-	// cuts the bottom off. In that second case only, the viewer's own fit button is pressed
-	// once the picture has settled, unless the person has touched the viewer by then: the picture
-	// never moves under somebody's hand.
-	// This whole block goes away once the viewer frames only after every node is measured.
-	var fitting = false, touched = false;
+	// The FBD view opens either at a readable zoom on the top-left (a big program) or, when everything
+	// fits, on a fit that it can work out before every block has its size, which cuts the bottom off.
+	// Once the picture has settled:
+	//  - a big program is marked (host.html then shows the overview map in a wide view);
+	//  - a fitted one gets the viewer's own fit button pressed, unless the person has touched the
+	//    viewer by then: the picture never moves under somebody's hand.
+	// The press goes away once the viewer frames only after every node is measured.
+	// The clock is requestAnimationFrame: off screen it sleeps exactly when the viewer does, and a
+	// picture the viewer hasn't framed yet (no transform, or the starting one) is never judged.
+	var watching = false, touched = false;
 	['pointerdown', 'wheel', 'keydown'].forEach(function (type) {
 		window.addEventListener(type, function () { touched = true; }, { capture: true, passive: true });
 	});
 	window.addEventListener('message', function (ev) {
-		if (ev.source !== card || card === window || fitting) return;
-		fitting = true;
-		var last = '', same = 0, tries = 0;
-		var t = setInterval(function () {
+		if (ev.source !== card || card === window || watching) return;
+		watching = true;
+		var opened = 0, last = '', still = 0, framed = 0, before = 0;
+		requestAnimationFrame(function tick(ts) {
+			var step = before ? Math.min(ts - before, 50) : 0; // a sleep counts as one short frame
+			before = ts;
 			var view = document.querySelector('.svelte-flow__viewport');
 			var now = view && document.querySelector('.svelte-flow__node') ? view.style.transform : '';
-			same = now && now === last ? same + 1 : 0;
-			last = now;
-			if (touched || ++tries > 60) return clearInterval(t);
-			if (same < 3) return;
-			clearInterval(t);
 			var zoom = /scale\(([\d.]+)\)/.exec(now);
+			if (!zoom || now === 'translate(0px, 0px) scale(1)') return requestAnimationFrame(tick);
+			if (!opened) opened = parseFloat(zoom[1]); // the viewer's own choice
+			still = now === last ? still + step : 0;
+			last = now;
+			framed += step;
+			if (still < 300) { if (framed < 6000) requestAnimationFrame(tick); return; }
+			if (opened <= 0.901) { // 0.9: the viewer's readable floor
+				var pane = document.querySelector('.svelte-flow').getBoundingClientRect();
+				var outside = [].some.call(document.querySelectorAll('.svelte-flow__node'), function (n) {
+					var r = n.getBoundingClientRect();
+					return r.right > pane.right || r.bottom > pane.bottom || r.left < pane.left || r.top < pane.top;
+				});
+				if (outside) document.documentElement.classList.add('cuttle-big');
+				return;
+			}
 			var fit = document.querySelector('.svelte-flow__controls-fitview');
-			if (zoom && parseFloat(zoom[1]) > 0.901 && fit) fit.click(); // 0.9: the viewer's readable floor
-		}, 100);
+			if (!touched && fit) fit.click();
+		});
 	});
 	// Show logic asks for the live, read-only look ({type:'cuttleReadOnly'}, from the card only):
 	// the viewer's own marks that belong to editing or to a diff (the "added/removed/changed"
