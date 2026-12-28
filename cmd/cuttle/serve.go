@@ -58,6 +58,7 @@ func runServe(args []string) int {
 	runnerOriginFlag := fs.String("runner-origin", "", "the https://host[:port] runners on other machines use: a proxy there ends TLS and passes on to --runner-addr")
 	unitSignIn := fs.String("unit-sign-in", "changes", "what needs a Cuttle sign-in on a unit's port: changes (the program and the configuration) or all (reading too)")
 	rf := addRemoteFlags(fs)
+	ff := addFollowFlags(fs)
 	// The agent runs on a runner now: its flags moved to cuttle
 	// runner, and a stale script fails loudly.
 	for _, f := range movedFlags {
@@ -70,6 +71,13 @@ func runServe(args []string) int {
 	// dropped in silence: `--remote-no-ci false --remote-ci-check x`.
 	if fs.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "cuttle serve: unexpected argument %q (a flag that is true or false takes its value as --flag=false)\n", fs.Arg(0))
+		return 2
+	}
+	if *ff.url != "" {
+		return ff.run(fs, followOpts{state: *state, addr: *addr, origin: *frontOriginFlag, naut: *naut, unitSignIn: *unitSignIn, lo: *lo, hi: *hi})
+	}
+	if err := ff.alone(fs); err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
 	}
 	if *roundTimeout < time.Minute || *roundTimeout > 4*time.Hour {
@@ -89,19 +97,12 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
 	}
-	host, _, err := net.SplitHostPort(*addr)
+	at, err := checkFront(*addr, *frontOriginFlag, *unitSignIn)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cuttle serve: --addr:", err)
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
 	}
-	if ip := net.ParseIP(host); ip == nil {
-		fmt.Fprintln(os.Stderr, "cuttle serve: --addr must name an IP (loopback or the tailnet address)")
-		return 2
-	}
-	if !localAddr(net.ParseIP(host)) {
-		fmt.Fprintln(os.Stderr, "cuttle serve: --addr must be a loopback or a local interface address, not 0.0.0.0 or ::")
-		return 2
-	}
+	host, origin, signInAll := at.host, at.origin, at.signInAll
 	// The runners' own listener: when asked for, and always when the front is not on loopback.
 	runnerAddr, err := runnerListenAddr(*addr, *runnerAddrFlag)
 	if err != nil {
@@ -112,23 +113,6 @@ func runServe(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
-	}
-	origin := *frontOriginFlag
-	if origin == "" {
-		origin = "http://" + *addr
-	}
-	if u, err := url.Parse(origin); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
-		fmt.Fprintln(os.Stderr, "cuttle serve: --front-origin must be scheme://host[:port]")
-		return 2
-	}
-	origin = strings.TrimSuffix(origin, "/")
-	signInAll, warn, err := unitSignInMode(*unitSignIn, host, origin)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
-		return 2
-	}
-	if warn != "" {
-		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", warn)
 	}
 	// No agent runs in serve: runners take the rounds. --fake-agent
 	// runs one in-process, a development setup with an explicit opt-in.
@@ -152,27 +136,12 @@ func runServe(args []string) int {
 	if times != (builder.Times{}) {
 		fmt.Fprintf(os.Stderr, "cuttle serve: WARNING TEST ONLY: lease times from CUTTLE_TEST_LEASE_TIMES: %+v\n", times)
 	}
-	if err := os.MkdirAll(*state, 0o700); err != nil || os.Chmod(*state, 0o700) != nil {
-		fmt.Fprintln(os.Stderr, "cuttle serve: state directory:", err)
-		return 1
-	}
-	// The sandbox accepts only symlink-free paths, so work with the real one.
-	stateReal, err := filepath.Abs(*state)
-	if err == nil {
-		stateReal, err = filepath.EvalSymlinks(stateReal)
-	}
+	stateReal, stateLock, err := openState(*state)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cuttle serve: state directory:", err)
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 1
 	}
 	*state = stateReal
-	// Before anything else touches the state: a second serve here would clear
-	// the first one's scratch and stop its units.
-	stateLock, err := serve.LockState(*state)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "cuttle serve: %s: %v\n", *state, err)
-		return 1
-	}
 	defer stateLock.Close()
 	// CI/CD mode: fail closed on any half-set flag.
 	rem, remTimes, err := rf.build(fs, *repo, *state)
@@ -378,7 +347,7 @@ func runServe(args []string) int {
 		onFront = front.RunnerElsewhere()
 	}
 	f := &front.Front{
-		Service: svc, Token: token, User: "admin",
+		Service: svc, Token: token, Name: name, User: "admin",
 		Origins: inst.Origins, Instance: func(ctx context.Context) api.InstanceStatus {
 			st := inst.Status(ctx)
 			st.Stub = fake // the fake agent is a stand-in
@@ -472,6 +441,64 @@ func runServe(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// frontAt is where the front listens and how browsers reach it.
+type frontAt struct {
+	host, origin string
+	signInAll    bool // --unit-sign-in all
+}
+
+// checkFront checks --addr, --front-origin and --unit-sign-in.
+func checkFront(addr, origin, signIn string) (frontAt, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return frontAt{}, fmt.Errorf("--addr: %w", err)
+	}
+	if ip := net.ParseIP(host); ip == nil {
+		return frontAt{}, errors.New("--addr must name an IP (loopback or the tailnet address)")
+	} else if !localAddr(ip) {
+		return frontAt{}, errors.New("--addr must be a loopback or a local interface address, not 0.0.0.0 or ::")
+	}
+	if origin == "" {
+		origin = "http://" + addr
+	}
+	if u, err := url.Parse(origin); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		return frontAt{}, errors.New("--front-origin must be scheme://host[:port]")
+	}
+	origin = strings.TrimSuffix(origin, "/")
+	all, warn, err := unitSignInMode(signIn, host, origin)
+	if err != nil {
+		return frontAt{}, err
+	}
+	if warn != "" {
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", warn)
+	}
+	return frontAt{host, origin, all}, nil
+}
+
+// openState makes the state folder if there is none, and takes it for this process's life:
+// before anything else touches it, since a second serve here would clear the first one's
+// scratch and stop its units. The path it gives has no link in it: the sandbox accepts only that.
+func openState(state string) (string, *os.File, error) {
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return "", nil, fmt.Errorf("state directory: %w", err)
+	}
+	if err := os.Chmod(state, 0o700); err != nil {
+		return "", nil, fmt.Errorf("state directory: %w", err)
+	}
+	p, err := filepath.Abs(state)
+	if err == nil {
+		p, err = filepath.EvalSymlinks(p)
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("state directory: %w", err)
+	}
+	lock, err := serve.LockState(p)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", p, err)
+	}
+	return p, lock, nil
 }
 
 // localAddr reports whether ip is a loopback or an address of a local

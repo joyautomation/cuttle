@@ -260,6 +260,13 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	naut_moved?: 'repointed' | 'changed';
 	/** the reverts that a person put on the plant, or sends there now, before their push is through; one on main first */
 	ahead?: AheadRevert[];
+	/** there on an instance that runs what the builder has signed for it, and has no requests of its own */
+	follows?: Follows;
+}
+/** number: 0 or absent before the first go-ahead. waiting: why no unit is started. refused: why the newest go-ahead isn't obeyed. */
+export interface Follows {
+	builder?: string; number?: number; made?: string; commit?: string; not_named?: boolean; heard_at?: string; without_server?: boolean;
+	waiting?: string; refused?: string; trouble?: string;
 }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }

@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
+import type { Follows, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -304,6 +304,19 @@ export const aheadNotice = (a: AheadRevert): { before: string; after: string } =
 	: a.ok && a.elsewhere?.length ? { before: 'The revert ', after: `, which the git server isn't known to have, is not on the whole plant: ${awayText(a.elsewhere)}. Cuttle changes nothing else until it is pushed.` }
 	: a.ok ? { before: 'The plant runs the revert ', after: `, which the git server isn't known to have. ${clean(a.by)} put it there on ${when(a.applied_at)}. Cuttle changes nothing else until it is pushed.` }
 	: { before: 'The revert ', after: ` did not go onto every unit of the plant (${when(a.applied_at)}). Cuttle changes nothing else until the git server has it.` };
+
+/** What a following instance runs, and then what is wrong, a line each. */
+export function followLines(f: Follows): { now: string; bad: string[] } {
+	const heard = f.heard_at ? `The git server was last heard on ${when(f.heard_at)}.` : 'The git server hasn\'t been heard since Cuttle started.';
+	const now = f.number ? `Runs what ${clean(f.builder)} signed: go-ahead number ${f.number} of ${when(f.made ?? '')}, version ${clean(f.commit).slice(0, 12)}. ${heard}` : `Has no go-ahead yet. ${heard}`;
+	const bad: string[] = [];
+	if (f.waiting) bad.push(`No unit is started. ${clean(f.waiting)}`);
+	if (f.not_named) bad.push('The system doesn\'t name this instance any more, so its units are stopped.');
+	if (f.without_server) bad.push('Started without the git server, on the saved version. A newer one may be approved.');
+	if (f.refused) bad.push(`The newest go-ahead is not obeyed, and the units run on. ${clean(f.refused)}`);
+	if (f.trouble) bad.push(`Nothing newer can be fetched or applied now. ${clean(f.trouble)}`);
+	return { now, bad };
+}
 
 const SERVER: Record<string, string> = {
 	behind: 'The git server doesn\'t have it: its main is behind.',

@@ -139,7 +139,7 @@ func newProxy(c Config) http.Handler {
 // reads none; a later one must not see a write the guard took for a read.
 var methodOverrides = []string{"X-Http-Method-Override", "X-Http-Method", "X-Method-Override"}
 
-// stripCredentials removes Cuttle's session cookie (keeping other cookies),
+// stripCredentials removes every Cuttle's session cookie (keeping other cookies),
 // Authorization and every X-Cuttle-* header.
 func stripCredentials(h http.Header) {
 	h.Del("Authorization")
@@ -156,9 +156,9 @@ func stripCredentials(h http.Header) {
 	for _, v := range vals {
 		for _, part := range strings.Split(v, ";") {
 			p := strings.TrimSpace(part)
-			// The name as net/http reads it: "cuttle_session =x" is ours too.
+			// The name as net/http reads it: "cuttle_session_a =x" is ours too.
 			name, _, _ := strings.Cut(p, "=")
-			if p == "" || strings.TrimSpace(name) == session.CookieName {
+			if p == "" || strings.HasPrefix(strings.TrimSpace(name), session.CookieName) {
 				continue
 			}
 			keep = append(keep, p)

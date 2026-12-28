@@ -175,7 +175,7 @@ func do(t *testing.T, s *httptest.Server, f *Front, method, path, origin string,
 	return resp
 }
 
-func sessionCookie() string { return session.CookieName }
+func sessionCookie() string { return session.Cookie("") }
 
 func errCode(t *testing.T, r *http.Response) string {
 	var b api.ErrorBody
@@ -190,7 +190,7 @@ func TestLoginSetsSessionCookieOnlyForRightToken(t *testing.T) {
 		t.Fatalf("status %d cookies %v", r.StatusCode, r.Cookies())
 	}
 	r = do(t, s, f, "POST", "/_cuttle/login", frontO, strings.NewReader(`{"token":"tok-0123456789abcdef"}`), nil, false)
-	if r.StatusCode != 204 || len(r.Cookies()) != 1 || !r.Cookies()[0].HttpOnly || r.Cookies()[0].SameSite != http.SameSiteStrictMode || r.Cookies()[0].Name != session.CookieName {
+	if r.StatusCode != 204 || len(r.Cookies()) != 1 || !r.Cookies()[0].HttpOnly || r.Cookies()[0].SameSite != http.SameSiteStrictMode || r.Cookies()[0].Name != session.Cookie("") {
 		t.Fatalf("status %d cookies %v", r.StatusCode, r.Cookies())
 	}
 	// A unit page can't log in.
@@ -417,7 +417,7 @@ func TestStreamSendsEventsAndHeartbeat(t *testing.T) {
 	svc.events <- api.StreamEvent{Seq: "7", Name: api.EventState, State: &api.StateEvent{ID: "r1", State: "working", Round: 1}}
 	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
 	req.Header.Set("Origin", frontO)
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: f.newSession()})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -550,7 +550,7 @@ func TestLoginLimiterLogoutAndSecureCookie(t *testing.T) {
 	req, _ := http.NewRequest("POST", s.URL+"/_cuttle/logout", nil)
 	req.Header.Set("Origin", frontO)
 	req.Header.Set(ReqHeader, "1")
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: id})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: id})
 	resp, _ := http.DefaultClient.Do(req)
 	resp.Body.Close()
 	if resp.StatusCode != 204 {
@@ -558,7 +558,7 @@ func TestLoginLimiterLogoutAndSecureCookie(t *testing.T) {
 	}
 	req, _ = http.NewRequest("GET", s.URL+"/_cuttle/api/requests", nil)
 	req.Header.Set(ReqHeader, "1")
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: id})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: id})
 	resp, _ = http.DefaultClient.Do(req)
 	resp.Body.Close()
 	if resp.StatusCode != 401 {
@@ -581,7 +581,7 @@ func TestStreamFiltersForUnitAndCapsLastEventID(t *testing.T) {
 	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
 	req.Header.Set("Origin", unitO)
 	req.Header.Set("Last-Event-ID", "e-0")
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: f.newSession()})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -606,7 +606,7 @@ func TestStreamFiltersForUnitAndCapsLastEventID(t *testing.T) {
 	req, _ = http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
 	req.Header.Set("Origin", frontO)
 	req.Header.Set("Last-Event-ID", strings.Repeat("x", 500))
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: f.newSession()})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
 	r2, _ := http.DefaultClient.Do(req)
 	r2.Body.Close()
 	if r2.StatusCode != 400 {
@@ -680,8 +680,8 @@ func TestShadowedCookieStillAuthenticates(t *testing.T) {
 	s, _, f := setup(t)
 	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/requests", nil)
 	req.Header.Set(ReqHeader, "1")
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: "x"})
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: f.newSession()})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: "x"})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
 	resp, _ := http.DefaultClient.Do(req)
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -697,7 +697,7 @@ func TestStreamCap(t *testing.T) {
 	f.mu.Unlock()
 	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
 	req.Header.Set("Origin", frontO)
-	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: f.newSession()})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
 	resp, _ := http.DefaultClient.Do(req)
 	resp.Body.Close()
 	if resp.StatusCode != 503 {

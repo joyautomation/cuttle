@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply } from './types';
 
@@ -820,5 +820,19 @@ describe('units that another instance runs', () => {
 		const n = aheadNotice({ request: 'r', by: 'admin', at: '2026-01-01T00:00:00Z', applied_at: '2026-01-01T00:00:00Z', ok: true, elsewhere: away });
 		expect(n.after).toContain('pump on plc-2 not confirmed');
 		expect(n.before + n.after).not.toContain('The plant runs');
+	});
+});
+
+describe('a following instance', () => {
+	const f = { builder: 'plc-1', number: 7, made: '2026-12-09T18:10:00Z', commit: '5d0f3c2a9e1b7c4d', heard_at: '2026-12-09T18:12:30Z' };
+	it('says what it runs, and nothing else when all is well', () => {
+		const l = followLines(f);
+		expect(l.bad).toEqual([]);
+		expect(l.now).toMatch(/plc-1.*number 7.*5d0f3c2a9e1b\. The git server was last heard/);
+		expect(followLines({}).now).toMatch(/no go-ahead yet.*hasn't been heard/);
+	});
+	it('says each thing that is wrong', () => {
+		expect(followLines({ ...f, waiting: 'W', not_named: true, without_server: true, refused: 'R', trouble: 'T' }).bad.map((x) => x.slice(0, 14)))
+			.toEqual(['No unit is sta', 'The system doe', 'Started withou', 'The newest go-', 'Nothing newer ']);
 	});
 });
