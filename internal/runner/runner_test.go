@@ -623,6 +623,33 @@ func TestVersionMismatchStopsTaking(t *testing.T) {
 	}
 }
 
+// Ready is asked before each take, and while it says no nothing is taken.
+func TestNotReadyTakesNothing(t *testing.T) {
+	h := newHarness(t, writes(nil))
+	h.srv.take = func(i int, b runnerapi.TakeBody) (int, any) { return http.StatusNoContent, nil }
+	asked, why := 0, errors.New("a folder of the host is mounted")
+	h.runner.Ready = func(context.Context) error {
+		if asked++; asked < 3 {
+			return nil
+		}
+		return why
+	}
+	err := h.run(t, func() bool { return false })
+	var nr *ErrNotReady
+	if !errors.As(err, &nr) || !errors.Is(err, why) || !strings.Contains(err.Error(), why.Error()) {
+		t.Fatalf("got %v", err)
+	}
+	if asked != 3 || len(h.srv.takes) != 2 {
+		t.Errorf("asked %d times, %d takes", asked, len(h.srv.takes))
+	}
+	// A check that was cut short by the runner's own end is no refusal.
+	h.runner.Ready = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	n := 0
+	if err := h.run(t, func() bool { n++; return n > 5 }); err != nil {
+		t.Errorf("stopped while it checked: %v", err)
+	}
+}
+
 func TestTokenInUseWaits(t *testing.T) {
 	h := newHarness(t, writes(nil))
 	h.srv.take = func(i int, b runnerapi.TakeBody) (int, any) {

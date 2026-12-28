@@ -16,15 +16,19 @@ type Budget struct {
 }
 
 // Runner is what a runner says about itself, in every take. Every string
-// but Auth follows ValidLabel.
+// but Auth follows ValidLabel or ValidVersion.
 type Runner struct {
-	Version      string  `json:"version"` // the cuttle binary's
-	Agent        string  `json:"agent"`
-	AgentVersion string  `json:"agent_version"`
-	Auth         Auth    `json:"auth"` // must be the token's
-	Model        string  `json:"model"`
-	NautVersion  string  `json:"naut_version"` // must be Cuttle's, or 409 version_mismatch
-	Budget       *Budget `json:"budget,omitempty"`
+	Version      string `json:"version"` // the cuttle binary's
+	Agent        string `json:"agent"`
+	AgentVersion string `json:"agent_version"`
+	Auth         Auth   `json:"auth"` // must be the token's
+	Model        string `json:"model"`
+	NautVersion  string `json:"naut_version"` // must be Cuttle's, or 409 version_mismatch
+	// Kernel is the release of the guest's kernel, sent only by a runner in
+	// a declared guest: an old kernel is the usual way out of a sandbox. A
+	// Cuttle from before this field refuses a take that has it.
+	Kernel string  `json:"kernel,omitempty"`
+	Budget *Budget `json:"budget,omitempty"`
 }
 
 // TakeBody is POST take's body.
