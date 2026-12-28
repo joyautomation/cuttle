@@ -21,6 +21,11 @@ const (
 	AttachmentsMount = "/cuttle/attachments"
 )
 
+// AgentCommands are the shell commands that the brief names, as the agent types
+// them at the root of the tree. The claude adapter must allow each of them, and
+// may allow no other program: TestBriefNamesTheAllowedCommands holds the two together.
+var AgentCommands = []string{"naut check units/<unit>", "naut test units/<unit>"}
+
 // Brief is the fixed template Everything in it is for the agent;
 // none of it goes into a commit.
 func Brief(r store.Request, round store.Round, conflict, prevDiff string) string {
@@ -118,6 +123,18 @@ Follow AGENTS.md at the root of the tree. In short:
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
 - End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed.
+
+## Check your work
+
+You may run these two in the shell, and naut is installed. Run them for each unit that you changed:
+`)
+	for _, c := range AgentCommands {
+		fmt.Fprintf(&b, "- `%s`\n", c)
+	}
+	b.WriteString(`
+Run each as a command of its own, from the root of the tree, with nothing before or after it: no other command, pipe, redirect or variable.
+Most other shell commands are refused. A refusal is about that one command: it doesn't mean that the shell or naut is missing, and these two still work after it. To read, search and edit files, use your file tools.
+Say that you couldn't run them only after you tried them in exactly this way, and then say what the answer was.
 `)
 	return b.String()
 }

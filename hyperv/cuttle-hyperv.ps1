@@ -1080,7 +1080,7 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
     New-Task $TaskStart
     if ((Read-Task $TaskStart) -ne (Format-Task $TaskStart)) { Stop-Here "Windows has the task $TaskStart in another way than it was made: $(Read-Task $TaskStart)" }
     $s.Ready = $true; Save-Settings $s
-    Say 'handing over the token and the key'
+    Say "handing over the runner's token and the $(Get-SecretName $Mode)"
     $script:Handed = "$tokenPath and $keyPath"
     Send-Secret $tokenPath 'runner-token'
     Send-Secret $keyPath $(if ($Mode -eq 'subscription') { 'claude-token' } else { 'anthropic-key' })
@@ -1095,9 +1095,12 @@ function Get-RunnerFault([string]$said) {
     return 'The runner does not run. The lines above say why.'
 }
 
+# What the runner signs in to Anthropic with, by -Mode.
+function Get-SecretName([string]$mode) { if ($mode -eq 'subscription') { 'Claude token' } else { 'Anthropic API key' } }
+
 # What to do after an installation that failed.
 function Get-WayOut {
-    if ($script:Handed) { "the machine is still on, with the token and the key in it. Now delete $script:Handed from this PC." }
+    if ($script:Handed) { "the machine is still on, with the runner's token and the $(Get-SecretName $Mode) in it. Now delete $script:Handed from this PC." }
     if ($script:Changed) { 'the installation is not complete. Take away what is there, then begin anew: .\cuttle-hyperv.ps1 -Remove' }
     else { 'nothing on this PC was changed.' }
 }
@@ -1387,12 +1390,14 @@ function Invoke-Remove {
         if ($failed) { Say "not deleted, because of the above: $($m.Text)"; continue }
         try { Remove-One $m $s; Say "deleted: $($m.Text)" } catch { $failed = $true; Say "NOT deleted: $($m.Text): $($_.Exception.Message)" }
     }
-    Write-Host @'
+    if ($s.Mode -eq 'subscription') { $second = "At Anthropic, revoke the Claude token that the machine had, which 'claude setup-token' printed. Make a new one for the next." }
+    else { $second = 'At Anthropic, delete the API key that the machine had, and make a new one for the next.' }
+    Write-Host @"
 
-Now, since the disk was deleted and not overwritten:
+The disk was deleted, not overwritten: what was on it, these two too, can stay on this PC's drive. Only this ends their use:
   1. In Cuttle, revoke this runner's token:  cuttle runner-token revoke
-  2. At Anthropic, delete the API key that the machine had, and make a new one for the next.
-'@
+  2. $second
+"@
     if ($failed) { Stop-Here 'Something is left. Run -Remove again.' }
     if ($r.InUse) { Stop-Here "The virtual switch $NetName is left, because another machine uses it. Take that machine off it, then run -Remove again." }
     if ($r.Changed) { Stop-Here "The virtual switch $NetName is left, because somebody has changed it since -Install. Make it Internal again or delete it, both in Hyper-V Manager, then run -Remove again." }

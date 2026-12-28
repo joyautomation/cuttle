@@ -498,6 +498,14 @@ foreach ($c in @(
         if ($c[4]) { Refuses "removing: $($c[0])" $c[4] { Invoke-Remove } } else { Invoke-Remove }
         Same "removed: $($c[0])" $script:Did $c[3]
     }
+    # Its last words name what this machine had, and not the other kind.
+    $S = $S.PSObject.Copy()
+    foreach ($c in @('api-key', 'delete the API key', 'Claude token'), @('subscription', 'revoke the Claude token', 'API key')) {
+        $script:Answer = 'yes'; $script:Meanwhile = { }; $Pc = New-Pc; $Pc.Fails = ''; $script:Did = @(); $script:Said = @(); $S.Mode = $c[0]
+        Invoke-Remove
+        $last = "$($script:Said[-1])"
+        Same "the last words, $($c[0])" @(($last -clike "*$($c[1])*"), ($last -clike "*$($c[2])*"), ($last -like "*can stay on this PC's drive*"), ($last -like '*runner-token revoke*')) @($true, $false, $true, $true)
+    }
 }
 
 # Its files: the settings go last, and the folder of the lock when that is open no more.
@@ -555,7 +563,7 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     # Both folders are new here.
     $made = 'New-PrivateFolder', 'Enter-Lock', 'New-PrivateFolder', 'Save-Copy', 'New-EventLog', 'New-Network', 'New-Key', 'New-Seed', 'New-Machine', 'fresh: Test-All'
     $whole = $made + 'Start-VM', 'Wait-FirstSignIn', 'Stop-Machine', 'fresh: Remove-Installer', $TaskWatch, 'fresh: Test-All', 'Start-VM', 'Wait-SignIn', 'Test-FromInside', 'Install-Cuttle', $TaskStart, 'ready after 2', 'secret runner-token', 'secret anthropic-key'
-    $anew = '*Take away what is there, then begin anew*'; $on = '*still on, with the token and the key in it. Now delete C:\token and C:\key*'
+    $anew = '*Take away what is there, then begin anew*'; $on = '*still on, with the runner''s token and the Anthropic API key in it. Now delete C:\token and C:\key*'
     try {
         foreach ($c in @(
                 @('to its end', '', 0, $whole, '', @()),
@@ -579,6 +587,7 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
             $way = @(Get-WayOut)
             if ($c[4]) { Same "the way out: $($c[0])" (@(0..($way.Count - 1) | ForEach-Object { $way[$_] -like @($c[5])[$_] }) + $way.Count) (@($c[5] | ForEach-Object { $true }) + @($c[5]).Count) }
         }
+        $Mode = 'subscription'; $script:Handed = 'x'; Same 'the way out, with a subscription' ("$(Get-WayOut)" -like "*the runner's token and the Claude token in it*") $true; $Mode = 'api-key'
         $script:Changed = $false; $script:Handed = ''; Same 'the way out: nothing begun' (Get-WayOut) 'nothing on this PC was changed.'
     } finally { [IO.File]::Delete($Iso) }
 }

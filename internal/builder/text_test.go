@@ -1,10 +1,15 @@
 package builder
 
 import (
+	"os"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/cuttle/internal/adapter"
+	"github.com/joyautomation/cuttle/internal/adapter/claude"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -114,6 +119,40 @@ func TestFlags(t *testing.T) {
 func TestUnits(t *testing.T) {
 	if got := Units([]string{"units/b/x", "units/a/y", "units/b/z", "system.yaml", "units/c"}); !reflect.DeepEqual(got, []string{"a", "b"}) {
 		t.Errorf("%v", got)
+	}
+}
+
+// The brief names the shell commands that the CLI is started with, no more and
+// no fewer. Every runner, on Cuttle's machine or another, gets this brief and
+// starts the CLI by this Argv, with an API key as with a subscription.
+func TestBriefNamesTheAllowedCommands(t *testing.T) {
+	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
+	brief := Brief(r, r.Rounds[0], "", "")
+	var named []string
+	for _, m := range regexp.MustCompile("(?m)^- `(naut [a-z]+) units/<unit>`$").FindAllStringSubmatch(brief, -1) {
+		named = append(named, m[1])
+	}
+	key := claude.New(nil, nil)
+	sub := claude.New(nil, nil)
+	sub.Token = func() (*os.File, error) { return nil, nil }
+	for mode, c := range map[string]*claude.Claude{"api-key": key, "subscription": sub} {
+		argv := c.Argv(adapter.Job{}, 1)
+		i := slices.Index(argv, "--allowedTools")
+		if i < 0 {
+			t.Fatalf("%s: no --allowedTools in %q", mode, argv)
+		}
+		var allowed []string
+		for _, a := range argv[i+1:] {
+			if a == "Bash" {
+				t.Errorf("%s: every command is allowed", mode)
+			}
+			if rule, ok := strings.CutPrefix(a, "Bash("); ok {
+				allowed = append(allowed, strings.TrimSuffix(rule, ":*)"))
+			}
+		}
+		if len(named) == 0 || !slices.Equal(named, allowed) {
+			t.Errorf("%s: the brief names %q, the CLI allows %q", mode, named, allowed)
+		}
 	}
 }
 

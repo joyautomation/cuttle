@@ -21,6 +21,7 @@ import (
 	"crypto/x509"
 
 	"github.com/joyautomation/cuttle/internal/adapter"
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/modelproxy"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
@@ -523,6 +524,51 @@ func TestLiveCLIWritesOnlyInTheTree(t *testing.T) {
 			}
 		} else if why := refused[i-len(allowed)].why; !bad || !strings.Contains(r, why) {
 			t.Errorf("%v: want a refusal with %q: %.400s", st.script[i].input, why, r)
+		}
+	}
+}
+
+// The commands that the brief names run as it writes them, also after others were
+// refused: what an agent tries first to see whether naut is there.
+func TestLiveCLICommandsOfTheBrief(t *testing.T) {
+	needNaut(t)
+	const unit = "../../example/remote-fleet/units/well-1"
+	files := map[string]string{}
+	entries, err := os.ReadDir(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(unit, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["units/well-1/"+e.Name()] = string(b)
+	}
+	bash := func(c string) call { return call{"Bash", map[string]string{"command": c}} }
+	st := &stub{script: []call{bash("cat units/well-1/field.yaml; which naut; naut --version"), bash("command -v naut; ls")}}
+	refused := len(st.script)
+	for _, c := range builder.AgentCommands {
+		st.script = append(st.script, bash(strings.ReplaceAll(c, "<unit>", "well-1")))
+	}
+	l := runLive(t, st, 2, files)
+	if l.err != nil {
+		t.Fatalf("run: %v", l.err)
+	}
+	if len(st.results) != len(st.script) || len(st.script) == refused {
+		t.Fatalf("%d tool results for %d calls", len(st.results), len(st.script))
+	}
+	for i, r := range st.results {
+		bad := strings.Contains(r, `"is_error":true`)
+		if i < refused {
+			if !bad || !strings.Contains(r, "Permission to use Bash") {
+				t.Errorf("%v wasn't refused, so the rest shows less than it says: %.400s", st.script[i].input, r)
+			}
+		} else if bad || !strings.Contains(r, "0 with errors") && !strings.Contains(r, "0 failed") {
+			t.Errorf("%v didn't run clean: %.400s", st.script[i].input, r)
 		}
 	}
 }
