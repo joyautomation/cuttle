@@ -283,6 +283,34 @@ cuttle instance confirm --state ~/state
 It sees this on ext4, xfs and btrfs. On any other file system it warns at every start that it can't tell. Tried in a virtual
 machine: a copied folder on ext4, and that ext4, xfs and btrfs don't raise a false alarm after a remount.
 
-What it can't see is on you. **After a disk image or a snapshot, start the machine with its network to the outputs unplugged
-and `cuttle serve` off, and make sure that the old one is gone.** Once it reaches the git server, it runs the newest version. If
-it can't reach it, it starts the units on the older version that the copy had.
+### Put a machine back from a disk image or a snapshot
+
+Cuttle can't see that this happened. It starts the units by itself, also when it can't reach the git server, and then on the
+older version that the image had. So keep the outputs apart until you know what runs:
+
+1. Switch the old machine off, or unplug it from the outputs, and make sure that it stays so. Two machines with one name would
+   both drive them.
+2. Unplug the new machine from the outputs, or switch their power off. Do it before the first start: `cuttle serve` may start
+   with the machine.
+3. Put the image back and start the machine, with its network to the git server.
+4. Open its front page and sign in with the instance's token. Wait until the page says that the git server was heard after this
+   start. If it says **Started without the git server**, the version can be too old: get the network right first.
+5. On the builder, print the newest go-ahead, and compare its `number` with the one on the page:
+
+```sh
+git --git-dir ~/system.git show refs/cuttle/go:go.json
+```
+
+6. Look at the units' pages. What they had saved, such as setpoints and counters, is from the day of the image too. Put right
+   what is old.
+7. Connect the outputs.
+
+If the git server is gone for longer, compare the version on the page with what the builder has approved last. Connect the
+outputs only if that older version may run the plant.
+
+### What was tried
+
+Two built Cuttles were run end to end with a `file://` git server. On GitHub, over https with git 2.43, these were tried in a
+private repository: the push of `main` together with the go-ahead, the same push while somebody else moved one of the two (neither
+of them landed), and an instance's look at the go-ahead and fetch of all of it. Not tried there: a `main` with branch
+protection, and a token that can only read.
