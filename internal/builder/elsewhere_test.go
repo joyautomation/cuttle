@@ -328,6 +328,9 @@ func TestAnEndAfterTheGoAheadLandedSaysWhoCanRunIt(t *testing.T) {
 						t.Errorf("later: no %q in %q", w, r.Remote.Detail)
 					}
 				}
+				if strings.Contains(r.Remote.Detail, c.not) {
+					t.Errorf("later it says %q: %q", c.not, r.Remote.Detail)
+				}
 			})
 		}
 	}
