@@ -382,14 +382,23 @@ hv_order() {
 # The rules as an older script left them, with the account's chain that began with connections.
 older_rules() { sed -e '/^  chain runner {$/a\    ct state established,related ct direction original accept' -e 's/ip saddr 127\.0\.0\.3 /ip saddr 127.0.0.2 /'; }
 # hv_flow: a program of the system asks a server by UDP and ends, as systemd-resolved does, and then one of the account's sends from
-# the same port to the same server. With the rule that the account's chain once began with, that arrives.
+# the same port to the same server. With the rule that the account's chain once began with, that arrives. The same by a ping,
+# whose id is in the port's place. This image lets no account have a socket for that; others do, so it is let here for the trial.
 hv_flow() {
-  step "a flow by UDP that a system account opened"
+  step "a flow by UDP, and one by ping, that a system account opened"
   cat >/tmp/flow.py <<'P'
 import socket, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
 s.bind(("0.0.0.0", int(sys.argv[1])))
 try: s.sendto(sys.argv[2].encode(), ("198.51.100.2", 53)); print(sys.argv[2], "answered:", s.recv(100).decode())
+except OSError as e: print(sys.argv[2], "not answered:", e)
+P
+  cat >/tmp/ping.py <<'P'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP); s.settimeout(3)
+s.bind(("0.0.0.0", int(sys.argv[1])))
+# An echo request. The kernel fills in the sum and the id.
+try: s.sendto(bytes([8, 0, 0, 0, 0, 0, 0, 1]) + sys.argv[2].encode(), ("198.51.100.2", 0)); print(sys.argv[2], "answered:", s.recv(100)[8:].decode())
 except OSError as e: print(sys.argv[2], "not answered:", e)
 P
   sudo ip netns exec peer timeout 60 python3 -uc '
@@ -399,19 +408,25 @@ while True:
     d, a = s.recvfrom(100); print("got", d.decode()); s.sendto(b"yes", a)' >/tmp/flow.log 2>&1 &
   until_true 10 "the server" grep -q ready /tmp/flow.log
   sudo cat $rules | older_rules >/tmp/flow.nft
-  local state port=40000
+  local state port=40000 pings; pings=$(sysctl -n net.ipv4.ping_group_range); echo "groups that may ping: $pings"
+  sudo sysctl -qw net.ipv4.ping_group_range="0 2147483647"
   for state in older now; do
     port=$((port + 1))
     if [ $state = now ]; then sudo nft -f $rules; else sudo nft -f /tmp/flow.nft; fi
     if [ $state = older ]; then ! sudo sh /etc/cuttle/egress-check.sh || die "the check takes the older rule"; fi
     sudo -u systemd-resolve python3 /tmp/flow.py $port "$state-system"
     sudo -u cuttle python3 /tmp/flow.py $port "$state-account" | tee /tmp/flow.$state
+    sudo -u systemd-resolve python3 /tmp/ping.py $port "$state-system" | tee /tmp/ping.$state
+    sudo -u cuttle python3 /tmp/ping.py $port "$state-account" | tee -a /tmp/ping.$state
   done
+  sudo sysctl -qw net.ipv4.ping_group_range="$pings"
   sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   cat /tmp/flow.log
   for state in now-system older-system older-account; do grep -qx "got $state" /tmp/flow.log || die "the control: $state didn't arrive"; done
   grep -qx "older-account answered: yes" /tmp/flow.older || die "the control: the account gets no answer"
   ! grep -x "got now-account" /tmp/flow.log || die "the account sends on the system's flow"
+  for state in now-system older-system older-account; do grep -qx "$state answered: $state" /tmp/ping.${state%-*} || die "the control: no answer to the ping of $state"; done
+  grep -x "now-account not answered: .*Operation not permitted" /tmp/ping.now || die "the account pings on the system's flow"
 }
 
 hv_blocked() {
@@ -458,7 +473,7 @@ hv_again() {
   [ "$(grep -c 'cuttle guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Cuttle's line"; }
   for f in /etc/cron.deny /etc/at.deny; do [ "$(grep -cx cuttle $f)" = 1 ] || { cat $f; die "$f"; }; done
 
-  step "Cuttle has another address: the script again, and the account reaches it there and no longer at the old one"
+  step "Cuttle has another address: the script again, and the account reaches it there, and opens no new connection to the old one"
   hv_peer
   sudo ip netns exec peer timeout 300 python3 -m http.server --bind 198.51.100.2 8443 >/dev/null 2>&1 &
   until_true 10 "the other Cuttle" sh -c '[ "$(sudo ip netns exec peer ss -Htln | grep -c ":8443 ")" = 1 ]'
