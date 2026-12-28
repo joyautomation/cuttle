@@ -254,6 +254,17 @@ export function againLines(d: Detail): string[] | undefined {
 		...(d.waiting ? [sentence(d.waiting.text)] : []), 'The result below is from the try before.'];
 }
 
+/** What a unit that didn't take the change runs now, under its line of the result: nothing where Cuttle doesn't
+ * say. told: what Cuttle's status and its last start say of the units. */
+export function runsNow(d: Detail, unit: string, told?: InstanceEvent): string | undefined {
+	const u = d.apply_runs?.find((x) => x.unit === unit);
+	if (!u || u.has || !d.apply?.units.some((a) => a.unit === unit && !a.ok)) return undefined;
+	if (told?.start_failed?.some((s) => s.unit === unit && s.request === d.id)) return undefined;
+	const what = d.revert_of ? 'revert' : 'change';
+	const unwell = told?.units.find((x) => x.unit === unit)?.healthy === false;
+	return u.commit ? `${clean(unit)} runs ${clean(u.commit).slice(0, 12)}, without this ${what}${unwell ? ', but isn\'t healthy' : ''}.` : `${clean(unit)} is down now.`;
+}
+
 /** What a person reads before they try again. key names the result and what the units ran: another one asks again. */
 export function againOf(d: Detail): { key: string; result: number; head: string; lines: string[] } | undefined {
 	const o = d.apply_again, what = d.revert_of ? 'revert' : 'change';
@@ -433,7 +444,7 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string], nam
 		lines,
 		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.'
 			: has('lost-no-store-unsure') ? undefined
-			: 'Write them down if they still matter: a revert does not bring them back.',
+			: 'A revert does not bring them back by itself: its card offers the old values to tick where it can. Write them down if they still matter.',
 		mild: false, left: true,
 	};
 }
