@@ -184,7 +184,7 @@ hv_ssh() {
 }
 
 # As the rules were once, in two parts. "Established" stood before the account's jump:
-before_order() { sed '/^  chain input {$/,$!{/ct direction original/d;/^    ct state established,related accept$/d;s/^    meta skuid [0-9]* jump runner$/    ct state established,related accept\n&/}'; }
+before_order() { sed '/^  chain input {$/,$!{/^    ct state established,related accept$/d;s/^    meta skuid [0-9]* jump runner$/    ct state established,related accept\n&/}'; }
 # And there was no chain for what comes in.
 no_input() { sed '/^  chain input {$/,/^  }$/d'; }
 # And the last one let out every packet that has no account's number.
@@ -377,6 +377,38 @@ hv_order() {
     sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   fi
   sudo nft list table inet cuttle_egress
+}
+
+# hv_flow: a program of the system asks a server by UDP and ends, as systemd-resolved does, and then one of the account's sends from
+# the same port to the same server. With the rule that the account's chain once began with, that arrives.
+hv_flow() {
+  step "a flow by UDP that a system account opened"
+  cat >/tmp/flow.py <<'P'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+s.bind(("0.0.0.0", int(sys.argv[1])))
+try: s.sendto(sys.argv[2].encode(), ("198.51.100.2", 53)); print(sys.argv[2], "answered:", s.recv(100).decode())
+except OSError as e: print(sys.argv[2], "not answered:", e)
+P
+  sudo ip netns exec peer timeout 60 python3 -uc '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("198.51.100.2", 53)); print("ready")
+while True:
+    d, a = s.recvfrom(100); print("got", d.decode()); s.sendto(b"yes", a)' >/tmp/flow.log 2>&1 &
+  until_true 10 "the server" grep -q ready /tmp/flow.log
+  sudo sed '/^  chain runner {$/a\    ct state established,related ct direction original accept' $rules >/tmp/flow.nft
+  local state port=40000
+  for state in now older; do
+    port=$((port + 1))
+    if [ $state = now ]; then sudo nft -f $rules; else sudo nft -f /tmp/flow.nft; fi
+    if [ $state = older ]; then ! sudo sh /etc/cuttle/egress-check.sh || die "the check takes the older rule"; fi
+    sudo -u systemd-resolve python3 /tmp/flow.py $port "$state-system"
+    sudo -u cuttle python3 /tmp/flow.py $port "$state-account"
+  done
+  sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+  cat /tmp/flow.log
+  for state in now-system older-system older-account; do grep -qx "got $state" /tmp/flow.log || die "the control: $state didn't arrive"; done
+  ! grep -x "got now-account" /tmp/flow.log || die "the account sends on the system's flow"
 }
 
 hv_blocked() {

@@ -417,7 +417,8 @@ install_firewall() {
 
   put "$rules" <<RULES
 # What the runner's account may reach. Accounts by number: $uid cuttle, $admin_uid this guest's login.
-# Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
+# Its own chain comes first, and knows only addresses. "Established" there would let the account answer one that came in,
+# or send on a flow by UDP that a system account opened, from the port that this one just left.
 # The last rule of output has no number, so it refuses what no other rule knows.
 # Some answers have no number either: the kernel's own, for a listener whose queue is full. So nothing comes in from outside
 # but ssh from the PC that this guest runs on, $host. The first rule of input is for the runner, which can't read
@@ -435,7 +436,6 @@ table inet cuttle_egress {
     counter reject with icmpx admin-prohibited
   }
   chain runner {
-    ct state established,related ct direction original accept
     ip daddr 127.0.0.53 udp dport 53 accept
     ip daddr 127.0.0.53 tcp dport 53 accept
     ip daddr { 160.79.104.0/23, 153.61.224.0/22 } tcp dport 443 accept
@@ -456,15 +456,15 @@ table inet cuttle_egress {
 RULES
   put /etc/cuttle/egress-check.sh <<'CHECK'
 #!/bin/sh
-# The first rule of output must send the account's packets to its chain, and the first one there must know only connections that
-# the account opened. The first one of input is what the runner tries. The last rule of each chain must refuse, with no account
+# The first rule of output must send the account's packets to its chain, and the first one there must be the DNS server's: an older script had
+# one for connections, which let the account use those of others. The first one of input is what the runner tries. The last rule of each chain must refuse, with no account
 # and no other condition in it. And the kernel must ask output and input at all.
 last='reject( with icmpx admin-prohibited)?'
 for c in output runner input; do
   hook="type filter hook $c priority (filter|0); policy (accept|drop);"
   case $c in
   output) first='meta skuid [0-9]+ jump runner' ;;
-  runner) first='ct state established,related ct direction original accept' hook= ;;
+  runner) first='ip daddr 127\.0\.0\.53 udp dport 53 accept' hook= ;;
   input) first='ip saddr 127\.0\.0\.2 ip daddr 127\.0\.0\.53 tcp dport 53 reject with icmp (type )?prot-unreachable' last=drop ;;
   esac
   all=$(/usr/sbin/nft list chain inet cuttle_egress $c)

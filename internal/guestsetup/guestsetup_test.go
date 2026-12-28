@@ -255,7 +255,8 @@ func TestFirewallsRules(t *testing.T) {
 		t.Fatalf("%v: %s", err, got)
 	}
 	const want = `# What the runner's account may reach. Accounts by number: 1001 cuttle, 1000 this guest's login.
-# Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
+# Its own chain comes first, and knows only addresses. "Established" there would let the account answer one that came in,
+# or send on a flow by UDP that a system account opened, from the port that this one just left.
 # The last rule of output has no number, so it refuses what no other rule knows.
 # Some answers have no number either: the kernel's own, for a listener whose queue is full. So nothing comes in from outside
 # but ssh from the PC that this guest runs on, 192.0.2.1. The first rule of input is for the runner, which can't read
@@ -273,7 +274,6 @@ table inet cuttle_egress {
     counter reject with icmpx admin-prohibited
   }
   chain runner {
-    ct state established,related ct direction original accept
     ip daddr 127.0.0.53 udp dport 53 accept
     ip daddr 127.0.0.53 tcp dport 53 accept
     ip daddr { 160.79.104.0/23, 153.61.224.0/22 } tcp dport 443 accept
@@ -358,7 +358,7 @@ func TestFirewallsCheck(t *testing.T) {
 	run := func(c string, change func(*chain)) error {
 		all := map[string]*chain{
 			"output": {hook("output"), "meta skuid 1001 jump runner", good},
-			"runner": {"", "ct state established,related ct direction original accept", good},
+			"runner": {"", "ip daddr 127.0.0.53 udp dport 53 accept", good},
 			"input": {"type filter hook input priority filter; policy drop;",
 				"ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", drop},
 		}
@@ -416,7 +416,8 @@ func TestFirewallsCheck(t *testing.T) {
 	}
 	for c, bad := range map[string][]string{
 		"output": {"ct state established,related accept", "accept", "meta skuid 1001 accept", "meta skuid 1001 jump runner2", "meta skuid != 1001 jump runner"},
-		"runner": {"ct state established,related accept", "ct direction original accept", "accept", "ct state established,related ct direction reply accept"},
+		"runner": {"ct state established,related accept", "ct state established,related ct direction original accept", "ct direction original accept", "accept",
+			"udp dport 53 accept", "ip daddr 127.0.0.53 accept"},
 		"input": {"accept", "iifname \"lo\" accept", "ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 accept",
 			"ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp port-unreachable"},
 	} {
