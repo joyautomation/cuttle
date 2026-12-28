@@ -456,3 +456,4 @@ the agent name a unit on another instance as not confirmed, never as applied. A 
 - [Cuttle on Ubuntu 24.04](docs/Ubuntu-setup.md)
 - [A runner on another machine](docs/Remote-runner.md)
 - [A revert before the git server has it](docs/Git-server.md)
+- [Signed go-aheads, for several instances](docs/Git-server.md#signed-go-aheads-for-several-instances)

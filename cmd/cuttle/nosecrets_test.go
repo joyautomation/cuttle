@@ -23,6 +23,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/gate"
+	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/runner"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
 	"github.com/joyautomation/cuttle/internal/sandbox"
@@ -255,6 +256,20 @@ func TestNoSecretReadableWhereNautRuns(t *testing.T) {
 	tokFile := filepath.Join(keep, "claude-token")
 	os.WriteFile(tokFile, []byte(setupTok+"\n"), 0o600)
 	cs = append(cs, canary{tokFile, setupTok})
+	signing, err := goahead.NewKey("a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signFile := filepath.Join(keep, "signing.key")
+	if err := signing.Write(signFile); err != nil {
+		t.Fatal(err)
+	}
+	signData, err := os.ReadFile(signFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, signSecret, _ := strings.Cut(string(signData), `"private": "`)
+	cs = append(cs, canary{signFile, signSecret[:43]})
 	keyFile := filepath.Join(keep, "anthropic-key")
 	plant(t, &cs, keyFile, "apikey")
 	rtFile := filepath.Join(keep, "runner-token")

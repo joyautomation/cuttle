@@ -31,6 +31,10 @@ type fakeRemote struct {
 	keepLimited bool   // the last KeepBranch had a time limit
 	onKeep      func() // runs inside KeepBranch, outside the lock
 	onCheckMain func() // runs inside CheckMain/HeldHead, outside the lock
+
+	signs       bool
+	canSign     error
+	askedServer []bool // each CanSign
 }
 
 func newFakeRemote() *fakeRemote { return &fakeRemote{branches: map[string]string{}} }
@@ -95,6 +99,13 @@ func (f *fakeRemote) KeepBranch(ctx context.Context, id, c string) error {
 	return nil
 }
 func (f *fakeRemote) HasCI() bool { return !f.noCI }
+func (f *fakeRemote) Signs() bool { return f.signs }
+func (f *fakeRemote) CanSign(ctx context.Context, c string, ask bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.askedServer = append(f.askedServer, ask)
+	return f.canSign
+}
 
 func (f *fakeRemote) CI(ctx context.Context, c string) (CIResult, error) {
 	if f.onCI != nil {
@@ -560,5 +571,41 @@ func TestRemoteOffLeavesTheFlowAlone(t *testing.T) {
 	r := e.want(id, store.Applied)
 	if r.Remote != nil || e.ws.stages != 0 {
 		t.Errorf("remote %+v stages %d", r.Remote, e.ws.stages)
+	}
+}
+
+// With a key, what can't get a go-ahead goes back to review before it is on main: at the
+// staging, and again right before it lands.
+func TestWhatCannotBeSignedNeverLands(t *testing.T) {
+	no := &RefusedError{Here: true, Why: "units/x is a symlink"}
+	for _, when := range []string{"staged", "landing"} {
+		e, fr, ck := remoteEnv(t)
+		fr.ci = []CIResult{{State: CIPass, Seen: true}}
+		var id string
+		if when == "staged" {
+			fr.canSign = no
+			id = e.create("trip", "lift")
+			e.step()
+			if err := e.approve(id); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			id = toWaiting(t, e)
+			fr.canSign = no
+			ck.add(11 * time.Second)
+		}
+		e.step()
+		r := e.want(id, store.Review)
+		if h, _ := e.ws.Head(e.ctx); h != r.Base || fr.count("pushmain") != 0 || when == "staged" && fr.count("pushbranch") != 0 {
+			t.Errorf("%s: main moved, or something was pushed: %v", when, fr.log)
+		}
+		if !hasFlag(r, store.FlagRemoteRefused) || r.Remote.Detail != no.Why {
+			t.Errorf("%s: %+v %+v", when, r.Flags, r.Remote)
+		}
+		for _, f := range r.Flags {
+			if strings.Contains(f.Detail, "the remote refused") {
+				t.Errorf("%s: it blames the server: %s", when, f.Detail)
+			}
+		}
 	}
 }

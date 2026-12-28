@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -55,6 +56,10 @@ type Remote struct {
 	ci     *ciClient
 	git    string
 	ask    string // the askpass script
+
+	sign     *signing  // nil: no go-aheads (Sign)
+	unsigned *unsigned // WithoutKey
+	before   []string  // runLimited: what comes before git's own arguments
 
 	trace func(argv, env []string) // tests: every git call
 }
@@ -261,7 +266,7 @@ func (e *gitErr) Error() string { return e.text }
 func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.GitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.git, r.args(a...)...)
+	cmd := exec.CommandContext(ctx, r.git, append(slices.Clone(r.before), r.args(a...)...)...)
 	cmd.Env = r.env()
 	if r.trace != nil {
 		r.trace(append([]string{r.git}, cmd.Args[1:]...), cmd.Env)
@@ -313,8 +318,31 @@ func oneLine(s string) string {
 
 // CheckMain implements builder.Remote.
 func (r *Remote) CheckMain(ctx context.Context, head string) error {
+	// First whether this Cuttle is still the builder: when it isn't, a main that has moved
+	// is the new builder's, and nobody must be told how to put Cuttle's own back.
+	if r.sign == nil {
+		if _, err := r.unsigned.mayPush(ctx, head); err != nil {
+			return err
+		}
+	} else if saved, err := r.sign.store.GoRefs(ctx); err != nil {
+		return err
+	} else if err := steppedDown(ctx, r.sign.store, saved); err != nil {
+		return err
+	}
 	_, err := r.HeldHead(ctx, head)
-	return err
+	if r.sign == nil {
+		return err
+	}
+	var ref *builder.RefusedError
+	if errors.As(err, &ref) && ref.Diverged {
+		if terr := r.tookOver(ctx, head); terr != nil {
+			return terr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return r.readyOr(ctx, head)
 }
 
 // HeldHead implements builder.Remote: the newest commit on Cuttle's main
@@ -400,10 +428,20 @@ func (r *Remote) KeepBranch(ctx context.Context, id, commit string) error {
 	return r.push(ctx, commit+":refs/heads/cuttle/"+id)
 }
 
-// PushMain implements builder.Remote: fast-forward only, never forced.
+// PushMain implements builder.Remote: fast-forward only, never forced. With a key, a
+// go-ahead goes along (pushSigned). Without one, what a start with a key left behind can
+// refuse it (mayPush).
 func (r *Remote) PushMain(ctx context.Context, commit string) error {
 	if !oidRe.MatchString(commit) {
 		return errors.New("remote: bad commit")
+	}
+	if r.sign != nil {
+		return r.pushSigned(ctx, commit)
+	}
+	if before, err := r.unsigned.mayPush(ctx, commit); err != nil {
+		return err
+	} else if before {
+		return r.today(ctx, commit, "there is no --signing-key", r.unsigned.logf)
 	}
 	return r.push(ctx, commit+":refs/heads/main")
 }

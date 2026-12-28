@@ -3,6 +3,7 @@ package main
 // CI/CD mode's flags and the askpass helper.
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -11,7 +12,11 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/gatebrowser"
+	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/remote"
+	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
 func init() {
@@ -34,6 +39,8 @@ type remoteFlags struct {
 	url, tokenFile, api, repo *string
 	noCI                      *bool
 	checks                    *stringList
+	signingKey                *string
+	builderKeys               *stringList
 	poll, start, timeout      *time.Duration
 }
 
@@ -43,12 +50,14 @@ func (l *stringList) String() string     { return strings.Join(*l, ",") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func addRemoteFlags(fs *flag.FlagSet) *remoteFlags {
-	f := &remoteFlags{checks: &stringList{}}
+	f := &remoteFlags{checks: &stringList{}, builderKeys: &stringList{}}
 	f.url = fs.String("remote", "", "CI/CD mode: the git remote an approved change is pushed to, https://... or file:///...")
 	f.tokenFile = fs.String("remote-token-file", "", "the remote's token (ours, mode 0600); never on a command line")
 	f.api = fs.String("remote-ci-api", "", "the CI API base (default https://api.github.com, only when the remote is on github.com; required otherwise; plain http only on loopback)")
 	f.repo = fs.String("remote-ci-repo", "", "owner/repo on the CI API (default: from the https URL)")
 	fs.Var(f.checks, "remote-ci-check", "a CI check that must pass (repeat for each); at least one is required without --remote-no-ci")
+	f.signingKey = fs.String("signing-key", "", "this builder's private key (cuttle builder-key new): every push of main then takes a signed go-ahead for the instances along. Needs --remote")
+	fs.Var(f.builderKeys, "builder-key", "another builder's public key, its .pub file (repeat for each). Needs --signing-key")
 	f.noCI = fs.Bool("remote-no-ci", false, "the git server has no CI: wait for none. Cuttle's own checks stay. Not with --remote-ci-*")
 	f.poll = fs.Duration("remote-ci-poll", 10*time.Second, "how often CI is read")
 	f.start = fs.Duration("remote-ci-start", 3*time.Minute, "a required check must appear within this")
@@ -62,7 +71,7 @@ func (f *remoteFlags) build(fs *flag.FlagSet, repo, state string) (builder.Remot
 	if *f.url == "" {
 		var stray []string
 		fs.Visit(func(x *flag.Flag) {
-			if strings.HasPrefix(x.Name, "remote-") {
+			if strings.HasPrefix(x.Name, "remote-") || x.Name == "signing-key" || x.Name == "builder-key" {
 				stray = append(stray, "--"+x.Name)
 			}
 		})
@@ -98,4 +107,71 @@ func (f *remoteFlags) build(fs *flag.FlagSet, repo, state string) (builder.Remot
 		return nil, times, err
 	}
 	return r, builder.RemoteTimes{Poll: *f.poll, Start: *f.start, Timeout: *f.timeout}, nil
+}
+
+// signingKeys are the keys that serve was given. The zero value: none.
+type signingKeys struct {
+	key    *goahead.PrivateKey
+	others []goahead.PublicKey
+}
+
+// keys reads the key files, for the instance name. state and repo are serve's own folders:
+// a key in one of them, or where a sandbox can read, is refused.
+func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
+	var k signingKeys
+	if *f.signingKey == "" {
+		if len(*f.builderKeys) > 0 {
+			return k, fmt.Errorf("--builder-key needs --signing-key, this builder's own key")
+		}
+		return k, nil
+	}
+	away := append([]string{repo, state}, sandbox.HostPaths()...)
+	if root, err := gatebrowser.DefaultRoot(); err == nil {
+		away = append(away, root)
+	}
+	for _, p := range append([]string{*f.signingKey}, *f.builderKeys...) {
+		if err := remote.KeyPlace(p, away); err != nil {
+			return k, err
+		}
+	}
+	key, err := goahead.ReadPrivate(*f.signingKey)
+	if err != nil {
+		return k, err
+	}
+	if key.Builder != name {
+		return k, fmt.Errorf("--signing-key is the key of %s, and this instance is %s (CUTTLE_INSTANCE)", key.Builder, name)
+	}
+	k.key = key
+	for _, p := range *f.builderKeys {
+		o, err := goahead.ReadPublic(p)
+		if err != nil {
+			return k, err
+		}
+		k.others = append(k.others, o)
+	}
+	_, err = goahead.NewKeys(append([]goahead.PublicKey{key.Public()}, k.others...)...)
+	return k, err
+}
+
+// startSigning has rem sign with the keys, and looks once at what the git server has. warn
+// is for the log. An error ends serve.
+func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, repo *gitws.Repo, logf func(string, ...any)) (warn string, err error) {
+	r, ok := rem.(*remote.Remote)
+	if !ok {
+		return "", nil // no remote
+	}
+	head, err := repo.Head(ctx)
+	if err != nil {
+		return "", err
+	}
+	if k.key == nil {
+		r.WithoutKey(repo, logf)
+		return r.StartWithoutKey(ctx, head)
+	}
+	if err := r.Sign(repo, k.key, k.others, logf); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, builder.StartProbe)
+	defer cancel()
+	return r.StartSigning(ctx, head)
 }

@@ -390,7 +390,15 @@ func (b *Builder) stillAlone(ctx context.Context, r store.Request) (bool, error)
 			return false, b.dropApplyNow(r, id+" would have gone along, and that wasn't in the warning")
 		}
 	}
-	return true, nil
+	if b.Remote == nil {
+		return true, nil
+	}
+	var ref *RefusedError
+	err = b.Remote.CanSign(ctx, r.Latest().Commit, false)
+	if errors.As(err, &ref) {
+		return false, b.dropApplyNow(r, ref.Why)
+	}
+	return err == nil, err
 }
 
 func busyMeanwhile(id string) string { return id + " was merged meanwhile and held it up" }
@@ -596,9 +604,13 @@ func (b *Builder) pushAhead(ctx context.Context, r store.Request) error {
 	qctx, cancel := context.WithTimeout(ctx, revertAsks)
 	held, err := b.Remote.MainHolds(qctx, r.Merge)
 	cancel()
-	if err == nil && !held {
+	// With a key, main alone isn't all of it: somebody may have let it in by hand.
+	if err == nil && (!held || b.Remote.Signs()) {
 		// Only r is ahead, and it holds main: its merge is main's head.
 		err = b.Remote.PushMain(ctx, r.Merge)
+	} else if err == nil {
+		// Without the key that Cuttle had, it can be that main alone isn't enough.
+		err = b.Remote.CanSign(ctx, r.Merge, true)
 	}
 	return err
 }

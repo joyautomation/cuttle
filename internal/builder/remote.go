@@ -45,15 +45,22 @@ type RefusedError struct {
 	Why      string
 	Diverged bool
 	Theirs   string // the commit that the remote's main is at, in full, when Diverged
+	Here     bool   // Cuttle itself refuses to push it, whatever the server would say
 }
 
-func (e *RefusedError) Error() string { return "remote refused: " + e.Why }
+func (e *RefusedError) Error() string {
+	if e.Here {
+		return e.Why
+	}
+	return "remote refused: " + e.Why
+}
 
 // Remote is the customer's git remote and its CI. Every error text it
 // returns has the credential scrubbed. Implemented by internal/remote.
 type Remote interface {
 	// CheckMain refuses (RefusedError, Diverged) unless the remote's main
-	// is main's ancestor or equal to it.
+	// is main's ancestor or equal to it. When Cuttle signs, it refuses too while the push
+	// of main that comes later couldn't go through.
 	CheckMain(ctx context.Context, head string) error
 	// HeldHead is the newest commit on main (at or below head) the remote's
 	// main holds: head itself, or the remote's main when head is ahead of
@@ -73,7 +80,16 @@ type Remote interface {
 	HasCI() bool
 	// CI reads the required checks for commit.
 	CI(ctx context.Context, commit string) (CIResult, error)
-	// PushMain pushes commit to the remote's main, fast-forward only.
+	// Signs reports whether each push of main takes a signed go-ahead for the instances
+	// along. Main alone on the server isn't enough then.
+	Signs() bool
+	// CanSign refuses a commit that couldn't get a go-ahead: it is asked before the commit
+	// lands on main. Without a key it refuses only what a start with one left behind forbids.
+	// Without ask the server isn't asked, and only what is known here counts: a revert that
+	// goes ahead of a server that is down.
+	CanSign(ctx context.Context, commit string, ask bool) error
+	// PushMain pushes commit to the remote's main, fast-forward only, with its go-ahead
+	// when Cuttle signs. nil: the server has all of it.
 	PushMain(ctx context.Context, commit string) error
 	// DeleteBranch removes cuttle/<id>.
 	DeleteBranch(ctx context.Context, id string) error
@@ -322,6 +338,9 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 		if err != nil {
 			return err
 		}
+		if err := b.canSign(ctx, staged); err != nil {
+			return b.remoteStop(ctx, r, err)
+		}
 		// Put back for a revert while the server had CI, and staged again without: it
 		// waited for a check too.
 		unsaid := !b.Remote.HasCI() && rg != nil && !rg.WithoutCI && strings.HasPrefix(rg.Detail, putBackNote)
@@ -388,6 +407,10 @@ func (b *Builder) checkMain(ctx context.Context, r store.Request, head string) e
 
 const revertAsks = 15 * time.Second
 
+func (b *Builder) canSign(ctx context.Context, commit string) error {
+	return b.ask(ctx, func(ctx context.Context) error { return b.Remote.CanSign(ctx, commit, true) })
+}
+
 func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) error {
 	rg := r.Remote
 	now := b.now().UTC()
@@ -421,7 +444,11 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		// refused after Land. A refusal ends it; a git-side blip right at
 		// green is not a verdict either: keep waiting, like a CI read
 		// error, under the same overall timeout.
-		if cerr := b.checkMain(ctx, r, rg.Onto); cerr != nil {
+		cerr := b.checkMain(ctx, r, rg.Onto)
+		if cerr == nil {
+			cerr = b.canSign(ctx, rg.Staged) // staged by a Cuttle without a key, perhaps
+		}
+		if cerr != nil {
 			if errors.Is(cerr, errPutOff) {
 				return cerr
 			}
@@ -843,7 +870,11 @@ func (b *Builder) remoteStop(ctx context.Context, r store.Request, err error) er
 		kind = store.FlagRemoteDiverged
 	}
 	why := shortText(ref.Why)
-	return b.backToReview(ctx, r, kind, "the remote refused: "+why, why, "")
+	said := "the remote refused: " + why
+	if ref.Here {
+		said = why
+	}
+	return b.backToReview(ctx, r, kind, said, why, "")
 }
 
 // waitForRemote keeps the revert r approved where it is on its way, and sets its next
@@ -863,6 +894,9 @@ func (b *Builder) waitForRemote(ctx context.Context, r store.Request, err error)
 		trouble, detail = store.TroubleDiverged, "somebody else changed main at the git server, so this waits and asks again: "+shortText(ref.Why)
 	case ref != nil:
 		trouble, detail = store.TroubleRefused, "the git server refuses it, so this waits and asks again: "+shortText(ref.Why)
+		if ref.Here {
+			detail = "it can't go to the git server, so this waits and tries again: " + shortText(ref.Why)
+		}
 	}
 	if err := b.keepWaiting(r, trouble, detail, func(g *store.RemoteGate) { g.Theirs = theirs }); err != nil || theirs == "" {
 		return err
@@ -956,7 +990,8 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		}
 		reason = where + ", push pending: " + shortText(reason)
 		up, checks, url := false, "", ""
-		if ref != nil {
+		// When Cuttle itself holds main back, nobody is to let it in by hand: no branch.
+		if ref != nil && !ref.Here {
 			if up, checks, url = b.offerBranch(ctx, r); !up && r.Remote.AtBranch == "" {
 				checks = noBranch(r.ID)
 			}
@@ -966,6 +1001,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 				return errNoChange
 			}
 			x.Remote.Detail = reason + checks
+			if ref != nil && ref.Here {
+				x.Remote.AtBranch = "" // one from before: GitFix gives no command
+			}
 			if x.RevertOf != "" {
 				x.Remote.Trouble, x.Remote.Theirs = trouble, theirs
 			}
