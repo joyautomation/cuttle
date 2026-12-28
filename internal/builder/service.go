@@ -613,6 +613,12 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		} else if d.ApplyAgain != nil {
 			d.Can = append(d.Can, api.CanApplyAgain)
 		}
+		// During another try nothing is said: the card shows the one before, as it says.
+		if d.Again == nil {
+			if d.ApplyRuns, err = s.Builder.ApplyRuns(ctx, r); err != nil {
+				s.Logf("service: %s: what its units run is unread: %v", r.ID, err)
+			}
+		}
 		if d.GitFix, err = s.Builder.gitFix(ctx, r); err != nil {
 			s.Logf("service: %s: how to let it through at the git server is unread: %v", r.ID, err)
 		}
@@ -811,14 +817,18 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 		if l == nil || len(l.Questions) == 0 {
 			return &store.WrongStateError{State: r.State, Why: "the latest round asked nothing"}
 		}
-		asked := map[string]string{}
+		// A round kept by a Cuttle from before can ask the same words more
+		// than once, apart from space at the ends: each asking takes its own
+		// answer, in order, and only all of them say which is which.
+		asked := map[string][]string{}
 		for _, q := range l.Questions {
-			asked[strings.TrimSpace(q)] = q
+			asked[strings.TrimSpace(q)] = append(asked[strings.TrimSpace(q)], q)
 		}
 		var got []store.Answer
-		seen := map[string]bool{}
+		given, filled := map[string]int{}, map[string]int{}
 		for _, qa := range b.Answers {
-			q, ok := asked[strings.TrimSpace(qa.Q)]
+			k := strings.TrimSpace(qa.Q)
+			same, ok := asked[k]
 			if !ok {
 				return verr("an answer is to a question the agent didn't ask")
 			}
@@ -826,16 +836,23 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 			if err != nil {
 				return err
 			}
-			if a == "" || seen[q] {
+			n := given[k]
+			given[k]++
+			if a == "" || len(same) == 1 && filled[k] > 0 {
 				continue
 			}
-			seen[q] = true
-			got = append(got, store.Answer{Round: l.N, Q: q, A: a, By: c.User, Via: c.Token})
+			filled[k]++
+			got = append(got, store.Answer{Round: l.N, Q: same[min(n, len(same)-1)], A: a, By: c.User, Via: c.Token})
+		}
+		for k, same := range asked {
+			if len(same) > 1 && given[k] > 0 && (given[k] != len(same) || filled[k] != len(same)) {
+				return verr(fmt.Sprintf("%d questions of the round are in the same words: answer every one of them, in their order", len(same)))
+			}
 		}
 		if len(got) == 0 {
 			return verr("no answers")
 		}
-		if c.From == authz.Agent && len(got) < len(asked) {
+		if c.From == authz.Agent && len(got) < len(l.Questions) {
 			return verr("answer every question of the round, in one call")
 		}
 		if err := startsRound(c, r); err != nil {

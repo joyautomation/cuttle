@@ -79,6 +79,7 @@ type requestView struct {
 	PickupText   *words       `json:"pickup_text,omitempty"`
 	FailedReason *words       `json:"failed_reason,omitempty"`
 	Questions    []question   `json:"questions"`
+	Background   *words       `json:"questions_background,omitempty"`
 	Summary      *words       `json:"summary,omitempty"`
 	Assumptions  []words      `json:"assumptions"`
 	Overrides    []words      `json:"overrides"`
@@ -151,6 +152,44 @@ type comment struct {
 	Text  *words    `json:"text,omitempty"`
 }
 
+// roomFor is what the questions take when none is cut.
+func roomFor(texts []string) int {
+	n, aside := 0, &room{}
+	for i, s := range texts {
+		n += jsonLen(question{Number: i + 1, Text: aside.quote(byAgent, s, maxQuestion)}) + 41
+	}
+	return n
+}
+
+// askedIn is every question by its number, which answering needs: where they
+// don't all fit, their texts are cut, each to its share of the room left.
+func askedIn(m *room, texts []string) []question {
+	out := make([]question, len(texts))
+	for i := range texts {
+		out[i] = question{Number: i + 1}
+		m.left -= jsonLen(out[i]) + 1
+	}
+	need := 0
+	for i, s := range texts {
+		if out[i].Text = m.quote(byAgent, s, maxQuestion); out[i].Text != nil {
+			need += jsonLen(out[i].Text) + 40
+		}
+	}
+	short := need > m.left
+	for i := range out {
+		if !short {
+			out[i].Text = m.fit(out[i].Text)
+			continue
+		}
+		share := &room{left: m.left / (len(out) - i)}
+		had := share.left
+		out[i].Text = share.fit(out[i].Text)
+		m.left -= had - share.left
+		m.cut = m.cut || share.cut
+	}
+	return out
+}
+
 // Who wrote a text no person did.
 const (
 	byAgent  = "the round's agent"
@@ -168,9 +207,9 @@ const (
 	maxScreens = 2100
 )
 
-// maxQuestion shows a question whole: the builder keeps at most 2000 bytes of
-// one, and an answer should be to all of it.
-const maxQuestion = 2000
+// maxQuestion shows a question whole: the builder keeps at most 16 KiB of one
+// (2000 bytes when there are several), and an answer should be to all of it.
+const maxQuestion = 16<<10 + 200
 
 func (a requestArgs) subject() string { return a.ID }
 func (a diffArgs) subject() string    { return a.ID }
@@ -282,6 +321,13 @@ func viewRequest(d api.Detail) requestView {
 		v.RemotePhase = string(d.Remote.Phase)
 	}
 	rm := roomIn(v)
+	l := d.Latest()
+	// The questions have their room kept, up to half: a long request text mustn't take it.
+	held := 0
+	if l != nil {
+		held = min(roomFor(l.Questions), rm.left/2)
+		rm.left -= held
+	}
 	v.Title = rm.fit(rm.quote(d.By, builder.AgentTitle(d.Request), 200))
 	v.Text = rm.fit(rm.quote(d.By, d.Text, 6000))
 	v.PickupText = rm.fit(rm.quote(d.PickedBy, d.PickupText, 3000))
@@ -305,13 +351,10 @@ func viewRequest(d api.Detail) requestView {
 		}
 		return keep(rm, out)
 	}
-	l := d.Latest()
+	rm.left += held
 	if l != nil {
-		var qs []question
-		for i, q := range l.Questions {
-			qs = append(qs, question{Number: i + 1, Text: rm.quote(byAgent, q, maxQuestion)})
-		}
-		v.Questions = keep(rm, qs)
+		v.Questions = askedIn(rm, l.Questions)
+		v.Background = rm.fit(rm.quote(byAgent, l.QuestionsBackground, 3000))
 	}
 	var flags []flagView
 	for _, f := range d.Flags {

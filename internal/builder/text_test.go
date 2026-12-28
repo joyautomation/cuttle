@@ -9,15 +9,15 @@ import (
 )
 
 func TestSplitQuestions(t *testing.T) {
-	got := SplitQuestions("# Questions\n\n1. Latch it?\n2) Which tag:\n   the header?\n- Hand mode too?\n\n## More\n")
+	got, _ := SplitQuestions("# Questions\n\n1. Latch it?\n2) Which tag:\n   the header?\n- Hand mode too?\n\n## More\n")
 	want := []string{"Latch it?", "Which tag:\nthe header?", "Hand mode too?"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q", got)
 	}
-	if got := SplitQuestions("Should the trip latch?\nIt matters for restart."); len(got) != 1 {
+	if got, _ := SplitQuestions("Should the trip latch?\nIt matters for restart."); len(got) != 1 {
 		t.Errorf("no list: %q", got)
 	}
-	if got := SplitQuestions("# only a heading\n"); got == nil || len(got) != 0 {
+	if got, _ := SplitQuestions("\n \n"); got == nil || len(got) != 0 {
 		t.Errorf("empty: %#v", got)
 	}
 }
