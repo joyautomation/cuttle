@@ -75,7 +75,6 @@ test('several changes go out together, with one click', async ({ page }) => {
 	await expect(card.getByRole('button', { name: 'Revert this change' })).toBeDisabled();
 	const all = card.getByRole('button', { name: 'Revert all 3 together' });
 	await fits(page);
-	if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/together.png', fullPage: true });
 	await all.click();
 	await expect.poll(() => fake.state.decisions.at(-1)?.together).toEqual(fake.details['r-undotogether'].undo.together.map((x: { id: string }) => x.id));
 	await page.waitForURL(/r-rev$/);
@@ -85,10 +84,8 @@ test('several changes go out together, with one click', async ({ page }) => {
 	await expect(card.getByRole('button', { name: 'Revert this change' })).toBeEnabled();
 	await expect(card.getByRole('button', { name: 'Revert all 3 together' })).toBeEnabled();
 	await fits(page);
-	if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/may.png', fullPage: true });
 
 	card = await open(page, 'r-undoseveral');
 	await expect(card.getByLabel('Decide').getByLabel(NOTE)).toContainText('Takes out Add a low level alarm, Rename the booster pump and Trip P-2 on high discharge pressure.');
 	await fits(page);
-	if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/several.png', fullPage: true });
 });

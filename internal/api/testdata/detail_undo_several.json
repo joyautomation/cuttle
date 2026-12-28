@@ -39,7 +39,7 @@
       "timed_out": false,
       "questions": [],
       "final": {
-        "summary": "Revert of request r-20261209-0007.",
+        "summary": "Revert of requests r-20261212-0003, r-20261211-0001, r-20261209-0007.",
         "assumptions": [],
         "overrides": [],
         "units_changed": [

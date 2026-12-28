@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -733,5 +734,52 @@ func TestAPutBackDoesNotMakeTheCopyNewer(t *testing.T) {
 	}
 	if on.copy == nil || !on.copy.Equal(old) {
 		t.Errorf("it says %v, want %v", on.copy, old)
+	}
+}
+
+// Ticks from the lists of two starts go into one choice, but no two for one place.
+func TestTicksFromTwoListsAreKeptTogether(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	list := func(n int, from, to, values string) func([]contract.LostList) (int, error) {
+		t.Helper()
+		if err := writeSynced(s.h.lostPath("u", n), []byte(`{"commit":"`+to+`","from":"`+from+`","open":true,"lost":{"n":9,"at":"2026-12-20T14:02:00Z","lines":[]},"values":[`+values+`]}`)); err != nil {
+			t.Fatal(err)
+		}
+		return func(all []contract.LostList) (int, error) {
+			return slices.IndexFunc(all, func(l contract.LostList) bool { return l.To == to }), nil
+		}
+	}
+	older := list(8, "c1", "c3", `{"kind":"lost-type","what":"tag","name":"SP","was":71.5},{"kind":"lost-gone","what":"tag","name":"Old","was":8.5}`)
+	newer := list(9, "c3", "c4", `{"kind":"lost-type","what":"tag","name":"SP","was":66}`)
+	s.keeps(`{"tags":{"SP":1}}`)
+	ticks := map[string]string{}
+	for _, pick := range []func([]contract.LostList) (int, error){newer, older} {
+		l, _, err := s.h.LostAt(s.h.Ctx, "u", pick)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range l.Values {
+			ticks[v.Name+" "+string(v.Was)] = v.Tick
+		}
+	}
+	keep := func(names ...string) error {
+		var ts []string
+		for _, n := range names {
+			if ticks[n] == "" {
+				t.Fatalf("%s has no tick: %v", n, ticks)
+			}
+			ts = append(ts, ticks[n])
+		}
+		return s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){newer, older}, ts)
+	}
+	if err := keep("SP 66", "SP 71.5"); !errors.Is(err, ErrPutChanged) || len(s.h.PutBacks()) != 0 {
+		t.Errorf("two for one place: %v %+v", err, s.h.PutBacks())
+	}
+	if err := keep("SP 66", "Old 8.5"); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := s.h.readPut("u", "r-1"); !ok || len(f.Values) != 2 || string(f.Values[0].Was) != "66" || string(f.Values[1].Was) != "8.5" {
+		t.Errorf("%+v", f)
 	}
 }

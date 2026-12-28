@@ -3,12 +3,14 @@ package gitws
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 )
@@ -51,45 +53,123 @@ func TestSeveralAreUndoneAsOneCommit(t *testing.T) {
 	}
 }
 
+// undoer is a builder on r with a store of its own.
+type undoer struct {
+	t   *testing.T
+	r   *Repo
+	b   *builder.Builder
+	st  *store.File
+	dir string
+}
+
+func newUndoer(t *testing.T, r *Repo) *undoer {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return &undoer{t, r, &builder.Builder{Store: st, WS: r, Logf: t.Logf, Now: time.Now}, st, dir}
+}
+
+// applied has the request id on main and on the plant.
+func (p *undoer) applied(id string, files map[string]string) {
+	p.t.Helper()
+	base, _ := p.r.Head(ctx)
+	m := landed(p.t, p.r, id, files)
+	x := store.Request{ID: id, Title: id, State: store.Applied, Base: base, Merge: m, Rounds: []store.Round{{N: 1, Commit: m}}}
+	x.Normalize()
+	data, _ := json.Marshal(x)
+	if err := os.WriteFile(filepath.Join(p.dir, id+".json"), data, 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *undoer) undo(id string) *api.Undo {
+	p.t.Helper()
+	x, err := p.st.Get(id)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return p.b.Undo(ctx, x)
+}
+
+func together(u *api.Undo) string {
+	var ids []string
+	for _, x := range u.Together {
+		ids = append(ids, x.ID)
+	}
+	return strings.Join(ids, " ")
+}
+
 // What has to go is found with real git: neither a later change to another place of the file, nor
 // one that only the first guess needed.
 func TestOnlyWhatIsInTheWayGoesOutToo(t *testing.T) {
 	const f, g = "units/a/a.st", "units/a/b.st"
 	lines := func(l ...string) string { return strings.Join(l, "\n\n\n\n\n\n") + "\n" }
 	r, _ := newRepo(t, map[string]string{f: lines("one", "two", "three"), g: lines("one", "two")})
-	dir := t.TempDir()
-	st, err := store.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	b := &builder.Builder{Store: st, WS: r, Logf: t.Logf, Now: time.Now}
-	applied := func(id string, files map[string]string) {
-		t.Helper()
-		base, _ := r.Head(ctx)
-		m := landed(t, r, id, files)
-		x := store.Request{ID: id, Title: id, State: store.Applied, Base: base, Merge: m, Rounds: []store.Round{{N: 1, Commit: m}}}
-		x.Normalize()
-		data, _ := json.Marshal(x)
-		if err := os.WriteFile(filepath.Join(dir, id+".json"), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	p := newUndoer(t, r)
+	applied := p.applied
 	const y, z, w = id2, id3, id4
 	applied(id1, map[string]string{f: lines("ONE", "two", "three")})
 	applied(y, map[string]string{f: lines("one more", "two", "three")})
 	applied(z, map[string]string{f: lines("one more", "two", "THREE"), g: lines("ONE", "two")}) // the newest in f, not in the way
 	applied(w, map[string]string{g: lines("one again", "two")})                                 // in the way of z only
-	x, err := st.Get(id1)
-	if err != nil {
+	u := p.undo(id1)
+	if !u.Overlap || together(u) != y+" "+id1 || len(u.Way) != 2 {
+		t.Errorf("%+v", u)
+	}
+}
+
+// Eight in a row on a plant of 2,000 files are found within the time that a card has for it.
+func TestALongChainIsFoundInTime(t *testing.T) {
+	const f = "units/a/a.st"
+	files := map[string]string{f: "v\n"}
+	for i := range 2000 {
+		files[fmt.Sprintf("units/u%d/programs/p%d.st", i%40, i)] = fmt.Sprint(i, "\n")
+	}
+	r, _ := newRepo(t, files)
+	p := newUndoer(t, r)
+	want := ""
+	for i := range 8 {
+		id := fmt.Sprintf("r-20261210-%04d", i+1)
+		p.applied(id, map[string]string{f: fmt.Sprintf("v%d\n", i)})
+		want = strings.TrimSpace(id + " " + want)
+	}
+	got := ""
+	for n := 1; got == "" && n < 5; n++ { // on a slow machine a look goes on where the last one ended
+		at := time.Now()
+		got = together(p.undo(id1))
+		t.Logf("look %d: %v", n, time.Since(at))
+	}
+	if got != want {
+		t.Errorf("%q", got)
+	}
+	// The same steps give the same commits: looking at a card doesn't fill the repo.
+	list := strings.Fields(want)
+	var ms []string
+	for _, id := range list {
+		x, err := p.st.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms = append(ms, x.Merge)
+	}
+	head, _ := r.Head(ctx)
+	count := func() string {
+		s, err := r.line(ctx, "count-objects")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if _, err := r.RevertTree(ctx, ms, head); err != nil {
 		t.Fatal(err)
 	}
-	u := b.Undo(ctx, x)
-	var got []string
-	for _, x := range u.Together {
-		got = append(got, x.ID)
-	}
-	if !u.Overlap || strings.Join(got, " ") != y+" "+id1 || len(u.Way) != 2 {
-		t.Errorf("%q of %+v", got, u)
+	before := count()
+	r.undoSteps = nil
+	if _, err := r.RevertTree(ctx, ms, head); err != nil || count() != before {
+		t.Errorf("%s, then %s: %v", before, count(), err)
 	}
 }

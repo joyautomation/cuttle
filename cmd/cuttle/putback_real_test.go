@@ -46,6 +46,10 @@ const (
 		"sed -i 's/On : BOOL/On : DINT/; s/SpeedSP : REAL := 50.0/SpeedSP : DINT := 50/' main.st\n" +
 		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/On: false/On: 0/; /name: Old,/d' nautilus.yaml\n" +
 		"echo '@cost 0.01'\n"
+	// Its first change loses Old, its second one the setpoint.
+	agentLosesOneAtATime = "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"if grep -q 'name: Old,' nautilus.yaml; then sed -i '/name: Old,/d' nautilus.yaml\n" +
+		"else sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/' nautilus.yaml; fi\necho '@cost 0.01'\n"
 	agentLosesInItsProgram = "#!/bin/sh\ncd units/lift || exit 1\n" + retypeKept + "echo '@cost 0.01'\n"
 	agentLosesSetpoint     = "#!/bin/sh\ncd units/lift || exit 1\n" +
 		"sed -i 's/^Out := .*/Out := Trip;/' main.st\nsed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/' nautilus.yaml\necho '@cost 0.01'\n"
@@ -261,6 +265,44 @@ func TestTickedValuesComeBackWithTheRevert(t *testing.T) {
 			return nil
 		})
 	}
+}
+
+// Two changes go out in one revert, and what each of them lost can come back with it.
+func TestTickedValuesOfTwoChangesRevertedTogether(t *testing.T) {
+	t.Parallel()
+	l, first := putLift(t, agentLosesOneAtATime)
+	defer func() { l.down() }()
+	second := l.approved()
+	if d := l.until(second, store.Applied); d.Apply.Units[0].Lost == nil {
+		t.Fatalf("the second change lost nothing: %+v", d.Apply)
+	}
+	l.login()
+	u := l.c.detail(first).Undo
+	if u == nil || len(u.Together) != 2 || u.Together[0].ID != second || u.Together[1].ID != first {
+		t.Fatalf("the card offers %+v", u)
+	}
+	st, b := l.c.do("POST", "/_cuttle/api/requests/"+first+"/revert", "application/json", strings.NewReader(fmt.Sprintf(`{"together":[%q,%q]}`, second, first)))
+	var made api.CreateResponse
+	if st != http.StatusCreated || json.Unmarshal(b, &made) != nil {
+		t.Fatalf("revert: %d %s", st, b)
+	}
+	id := made.ID
+	l.until(id, store.Review)
+	waitFor(t, "the check of the saved values", 60*time.Second, func() bool {
+		u := l.lost(id)
+		return len(u.Values) == 2 && u.PutWhy == "" && u.Values[0].Tick != "" && u.Values[1].Tick != ""
+	})
+	if st, b := l.ticks(id, l.lost(id), "Setpoint", "Old"); st != http.StatusOK {
+		t.Fatalf("approve: %d %s", st, b)
+	}
+	d := l.until(id, store.Applied)
+	if got := putKinds(d.Apply.Units[0]); !reflect.DeepEqual(got, map[string]string{contract.PutDone: "Old Setpoint"}) {
+		t.Errorf("the result says %v", got)
+	}
+	if sp, old := l.tag("tags", "Setpoint"), l.tag("tags", "Old"); sp != "61.5" || old != "8.5" {
+		t.Errorf("Setpoint is %s and Old %s, want 61.5 and 8.5", sp, old)
+	}
+	l.noChoiceLeft()
 }
 
 // A revert of programs alone restarts the unit too, so what was ticked goes in. Cuttle is killed

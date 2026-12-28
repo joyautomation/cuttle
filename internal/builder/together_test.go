@@ -317,9 +317,9 @@ func TestARevertOfSeveralAheadOfItsPush(t *testing.T) {
 	e, fr, _, x := remoteOrder(t)
 	was := e.ws.commits[e.ws.commits[e.get(x).Merge].parent].files[liftMain]
 	e.b.Remote = nil
-	y := e.onPlant(lift("second"))
+	y, z := e.onPlant(lift("second")), e.onPlant(lift("third"))
 	e.b.Remote = fr
-	r, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "ana", State: store.Queued, RevertOf: store.Reverts(y, x), Where: store.Where{Unit: "lift"}})
+	r, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "ana", State: store.Queued, RevertOf: store.Reverts(z, y, x), Where: store.Where{Unit: "lift"}})
 	e.ok(err)
 	e.one()
 	e.ok(e.approve(e.want(r.ID, store.Review).ID))
