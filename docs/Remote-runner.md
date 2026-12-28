@@ -243,12 +243,12 @@ key in, and how to start the runner. From then on the runner starts with the vir
 
 ## In a virtual machine on Windows
 
-**Not ready yet:** `hyperv/cuttle-hyperv.ps1` makes the virtual machine, starts it when Windows is restarted and watches it, but nobody has run it on a real PC, nor with a real key. Don't rely on it before these lines are gone.
+**Not ready yet:** `hyperv/cuttle-hyperv.ps1` makes the virtual machine, starts it when Windows is restarted and watches it, but so far it ran only on a PC that was a virtual machine itself. Nobody has run it on a real PC, with a real key, or with a real agent. Don't rely on it before these lines are gone.
 Nobody has tried it with **fast startup, sleep or hibernation** either. With fast startup, which is usual, "Shut down" in Windows's menu isn't a full one: when the PC is turned on again, the runner's machine may stay off, or run on without the look at every setting that `-Start` takes first. "Restart" is a full one.
 
 ### Make the machine
 
-You need Windows 11 with Hyper-V on an Intel or AMD PC. So far `-Install`, `-Verify` and `-Remove` were tried, on Pro and in a PC that was a virtual machine itself; `-Start`, `-Watch` and `-Update` on none. Home has no Hyper-V, and a PC with an Arm processor can't be used. It takes 6 GB of
+You need Windows 11 with Hyper-V on an Intel or AMD PC. So far `-Install`, `-Verify`, `-Start`, `-Watch`, `-Update` and `-Remove` were tried, on Windows 11 Pro in a PC that was a virtual machine itself. One case of `-Install` wasn't: that it turns the machine off when that one reaches the PC from inside. Home has no Hyper-V, and a PC with an Arm processor can't be used. It takes 6 GB of
 memory for as long as the machine is on, and 40 GB of disk, later up to 64. The script refuses a PC where it can't close every way that it knows of: with Windows Firewall
 off or taken over by another product, with a VPN on that takes most of the internet, or with a NAT there already, as Docker can make one. Nothing in it leaves a part out.
 
@@ -293,6 +293,7 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\Cuttle\cuttle-hyperv.ps1
 - **Never delete `C:\ProgramData\Cuttle` by hand.** The two tasks would stay, and then any account on the PC could make that folder again, with a script in it that Windows runs with all rights. Use `-Remove`.
 - **Only administrators may write to the folders in the system's `PSModulePath`.** That is so unless a program changed it. Windows runs the two tasks with all rights, and they load PowerShell's modules from there.
 - **`-Remove`** takes away all that `-Install` made, after it has shown the list and asked. The disk is deleted, not overwritten: so [revoke the token](#stop-a-runner), and delete the key at Anthropic.
+  After it the PC may answer slowly for some minutes. We saw that with any big delete on our test PC, and don't know the cause.
 - **If you think that something got out of the sandbox,** do that at once, and put no new token or key into the old machine.
 
 ### What the runner checks
