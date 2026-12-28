@@ -240,6 +240,56 @@ func UnitOf(p string) string {
 	return ""
 }
 
+// SuiteSuffix ends the name of an acceptance suite.
+const SuiteSuffix = "_test.yaml"
+
+// IsSuite says whether naut test takes the file at a repo path as a suite of its unit
+// (acceptance.DiscoverSuites): the name ends in SuiteSuffix, at any depth of the unit, but
+// not below a directory whose name starts with a dot. A dot file is one.
+func IsSuite(p string) bool {
+	p = path.Clean(p)
+	u := UnitOf(p)
+	if u == "" || !strings.HasSuffix(p, SuiteSuffix) {
+		return false
+	}
+	dirs := strings.Split(strings.TrimPrefix(p, "units/"+u+"/"), "/")
+	return !slices.ContainsFunc(dirs[:len(dirs)-1], func(d string) bool { return strings.HasPrefix(d, ".") })
+}
+
+// inTests: the path is in the tests folder of a unit.
+func inTests(p string) bool {
+	parts := strings.Split(path.Clean(p), "/")
+	return len(parts) > 2 && parts[0] == "units" && parts[2] == "tests"
+}
+
+// TestsChanged is the flag for tests that main has and the change alters, renames or
+// removes (a diff has a rename as a removal and an addition), nil for none. A suite that
+// the change adds is none of them. In a unit's tests folder an added file counts too.
+func TestsChanged(diffs []api.FileDiff) *store.Flag {
+	var ps []string
+	for _, d := range diffs {
+		if inTests(d.Path) || IsSuite(d.Path) && d.Change != api.Added {
+			ps = append(ps, d.Path)
+		}
+	}
+	if len(ps) == 0 {
+		return nil
+	}
+	return &store.Flag{Kind: store.FlagTestsChanged, Severity: store.Amber, Detail: "tests changed", Paths: ps}
+}
+
+// AddedUnits are the units that the change adds: those whose manifest is new. A folder
+// without one is no unit, and cuttle check refuses it.
+func AddedUnits(diffs []api.FileDiff) []string {
+	var out []string
+	for _, d := range diffs {
+		if u := UnitOf(d.Path); u != "" && d.Change == api.Added && path.Clean(d.Path) == "units/"+u+"/nautilus.yaml" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 // ChangedByUnit sorts changed paths of the system repo by unit, as contract.ApplyRequest
 // has them: a unit's relative to its directory, all others under "". The records of
 // requests are left out: there is nothing to apply in them.
@@ -415,15 +465,11 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 	if len(ing.Unexpected) > 0 {
 		add(store.FlagSkipped, store.Amber, "ingest skipped built binaries the agent left", ing.Unexpected)
 	}
-	var unnamed, tests, interlock, prot, system []string
+	var unnamed, interlock, prot, system []string
 	for _, p := range changed {
 		u := UnitOf(p)
 		if u != "" && r.Where.Unit != "" && u != r.Where.Unit {
 			unnamed = append(unnamed, p)
-		}
-		parts := strings.Split(p, "/")
-		if u != "" && len(parts) > 2 && parts[2] == "tests" {
-			tests = append(tests, p)
 		}
 		low := strings.ToLower(p)
 		if strings.Contains(low, "interlock") || strings.Contains(low, "alarm") {
@@ -438,9 +484,6 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 	}
 	if len(unnamed) > 0 {
 		add(store.FlagUnnamedUnit, store.Amber, "a unit changed that the request didn't name", unnamed)
-	}
-	if len(tests) > 0 {
-		add(store.FlagTestsChanged, store.Amber, "tests changed", tests)
 	}
 	if len(interlock) > 0 {
 		add(store.FlagInterlock, store.Amber, "an interlock or alarm file changed", interlock)

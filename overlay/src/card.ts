@@ -582,17 +582,24 @@ export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ?
 export const awayText = (e: Elsewhere[]): string =>
 	`${e.map((x) => (x.removed ? `${clean(x.unit)} (removed from ${clean(x.on)})` : `${clean(x.unit)} on ${clean(x.on)}`)).join(', ')} not confirmed`;
 
-/** The first line of the result. "Applied" is said only of what runs here. With shown "unconfirmed" and nothing tried here, the
- * push ended after other instances were told of the change: until main is there too, the server's words are the first line. */
+/** The first line of the result. "Applied" is said only of what runs here, and "every unit" only if the change has none that nothing runs.
+ * With shown "unconfirmed" and nothing tried here, the push ended after other instances were told of the change: until main is there too,
+ * the server's words are the first line. */
 export function resultHead(a: Apply, shown?: string, g?: RemoteGate): { tone: 'ok' | 'bad' | 'notice'; text: string; whole?: boolean } {
+	const idle = a.unassigned?.length ? `No instance runs ${a.unassigned.map(clean).join(', ')}.` : '';
+	const and = (t: string) => (idle ? `${t} ${idle}` : t);
 	if (shown === 'unconfirmed' && !a.ok && a.elsewhere?.length) {
-		return g?.detail && !g.main_pushed ? { tone: 'notice', text: sentence(g.detail), whole: true } : { tone: 'notice', text: `Merged; ${awayText(a.elsewhere)}.` };
+		return g?.detail && !g.main_pushed ? { tone: 'notice', text: and(sentence(g.detail)), whole: true } : { tone: 'notice', text: and(`Merged; ${awayText(a.elsewhere)}.`) };
 	}
 	const failed = a.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.';
-	if (!a.elsewhere?.length) return a.ok ? { tone: 'ok', text: 'Applied to every unit.' } : { tone: 'bad', text: failed };
-	const away = awayText(a.elsewhere);
-	if (!a.ok) return { tone: 'bad', text: `${failed} ${away}.` };
-	return { tone: 'notice', text: a.none_here ? `Merged; ${away}.` : `Applied here; ${away}.` };
+	if (a.elsewhere?.length) {
+		const away = awayText(a.elsewhere);
+		if (!a.ok) return { tone: 'bad', text: and(`${failed} ${away}.`) };
+		return { tone: 'notice', text: and(a.none_here ? `Merged; ${away}.` : `Applied here; ${away}.`) };
+	}
+	if (!a.ok) return { tone: 'bad', text: and(failed) };
+	if (!a.units.length) return { tone: 'notice', text: idle || 'There was no unit to apply it to.' };
+	return idle ? { tone: 'notice', text: and('Applied to every assigned unit.') } : { tone: 'ok', text: 'Applied to every unit.' };
 }
 
 /** Whose result it is when Cuttle ended in the middle of the apply. */

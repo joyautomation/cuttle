@@ -908,6 +908,9 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 			return err
 		}
 		x.Flags = withTopology(Flags(*x, changed, ing, *l, keys), topo)
+		if f := TestsChanged(diffs); f != nil {
+			x.Flags = append(x.Flags, *f)
+		}
 		if needs != nil {
 			x.Flags = append(x.Flags, *needs)
 		}
@@ -1116,6 +1119,9 @@ func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.Ga
 // saw: a path they didn't see, or a flag that changed.
 func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys []KeyChange, needs *store.Flag, clashes []CaseCollision, topology string, round store.Round, seen []string) []store.Flag {
 	fresh := withTopology(Flags(x, changed, Ingested{}, round, keys), topology)
+	if f := TestsChanged(diffs); f != nil {
+		fresh = append(fresh, *f)
+	}
 	if needs != nil {
 		fresh = append(fresh, *needs)
 	}
@@ -1600,10 +1606,11 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 		}
 	}()
 	l := r.Latest()
-	changed, err := b.changedSince(ctx, r.Base, l.Commit)
+	diffs, err := b.diffSince(ctx, r.Base, l.Commit)
 	if err != nil {
 		return gateRun{}, err
 	}
+	changed := pathsOf(diffs)
 	units := Units(changed)
 	b.stopTwin(r.ID)
 	dir := filepath.Join(b.State, "export", r.ID, strconv.Itoa(l.N))
@@ -1617,7 +1624,7 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 		return gateRun{}, err
 	}
 	g := gateRun{twin: contract.TwinSpec{RequestID: r.ID, Commit: l.Commit, ExportDir: dir, Units: units}}
-	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed,
+	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed, Added: AddedUnits(diffs),
 		Revert: r.RevertOf != ""}) // only /revert sets that, and a rebase of the request keeps it
 	if err != nil {
 		// The gate couldn't run: a fault, not a verdict. It is a step
@@ -1736,7 +1743,7 @@ func (b *Builder) converge(ctx context.Context, r store.Request) (contract.Apply
 }
 
 // elsewhere reads system.yaml as it was before and after r's merge, and gives what notes in
-// a result the units of the change that another instance runs.
+// a result the units of the change that another instance runs, and those that none runs.
 func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contract.ApplyResult), error) {
 	if b.System == nil {
 		return func(*contract.ApplyResult) {}, nil
@@ -1761,7 +1768,14 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 		paths[i] = f.Path
 	}
 	away, none := system.Elsewhere(prev, next, b.Instance, touches(paths))
-	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere = away, none }, nil
+	stays := map[string]bool{}
+	for _, f := range d {
+		if u := UnitOf(f.Path); u != "" {
+			stays[u] = stays[u] || f.Change != api.Deleted
+		}
+	}
+	idle := system.Unassigned(prev, next, stays)
+	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere, res.Unassigned = away, none, idle }, nil
 }
 
 // touches says of a unit whether a change of these paths alters what it runs.

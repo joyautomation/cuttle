@@ -224,7 +224,7 @@
     "tree": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
   },
   "merge": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
-  "apply": { "elsewhere": [{ "unit": "booster", "on": "plc-2" }, { "unit": "fan", "on": "plc-3", "removed": true }], "none_here": true,
+  "apply": { "elsewhere": [{ "unit": "booster", "on": "plc-2" }, { "unit": "fan", "on": "plc-3", "removed": true }], "none_here": true, "unassigned": ["spare"],
     "commit": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
     "ok": false,
     "units": [

@@ -94,3 +94,31 @@ func TestElsewhere(t *testing.T) {
 		t.Errorf("no prev: %v", away)
 	}
 }
+
+func TestUnassigned(t *testing.T) {
+	sys := func(assign string) *System {
+		s, err := Parse([]byte("version: 1\ninstances: [{name: a}, {name: b}]\nroles: [{role: builder, on: a}]\nassign: [" + assign + "]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	both := "{unit: here, on: a}, {unit: far, on: b}"
+	for name, c := range map[string]struct {
+		prev  *System
+		next  string
+		stays map[string]bool
+		want  []string
+	}{
+		"assigned, here and elsewhere": {sys(both), both, map[string]bool{"here": true, "far": true}, nil},
+		"nobody's":                     {sys(both), both, map[string]bool{"z": true, "b": true, "here": true}, []string{"b", "z"}},
+		"nobody's, removed":            {sys(both), both, map[string]bool{"z": false}, []string{"z"}},
+		"taken off and removed":        {sys(both), "{unit: here, on: a}", map[string]bool{"far": false}, nil},
+		"taken off and changed":        {sys(both), "{unit: here, on: a}", map[string]bool{"far": true}, []string{"far"}},
+		"no system.yaml before":        {nil, both, map[string]bool{"z": false, "far": true}, []string{"z"}},
+	} {
+		if got := Unassigned(c.prev, sys(c.next), c.stays); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}

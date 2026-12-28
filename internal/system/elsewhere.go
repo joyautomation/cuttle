@@ -103,3 +103,17 @@ func Elsewhere(prev, next *System, here string, touched func(unit string) bool) 
 	}
 	return away, len(away) > 0 && !local
 }
+
+// Unassigned are the units a change touches that no instance runs after it. stays has every
+// unit with a changed file, and whether one of those files is still there: a unit that the
+// change takes off its instance together with its files is no such unit.
+func Unassigned(prev, next *System, stays map[string]bool) []string {
+	var out []string
+	for u, left := range stays {
+		if next.on(u) == "" && (left || prev == nil || prev.on(u) == "") {
+			out = append(out, u)
+		}
+	}
+	slices.Sort(out)
+	return out
+}

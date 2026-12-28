@@ -431,3 +431,27 @@ func TestUnownedInputQuietWhenADriverMayOwn(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAddedUnitIsAssigned(t *testing.T) {
+	files := goodRepo()
+	files["system.yaml"] = "version: 1\ninstances: [{name: a}, {name: b}]\nroles: [{role: builder, on: a}]\nassign: [{unit: prod, on: a},{unit: cons, on: b}]\n"
+	files["units/spare/nautilus.yaml"] = "name: spare\n"
+	dir := repo(t, files)
+	for _, c := range []struct {
+		added []string
+		want  int
+	}{
+		{nil, 0},                      // it was there before
+		{[]string{"cons", "prod"}, 0}, // on any instance
+		{[]string{"spare", "cons"}, 1},
+		{[]string{"gone"}, 0},
+	} {
+		fs, err := CheckChange(dir, c.added)
+		if err != nil || Errors(fs) != c.want || len(fs) != c.want {
+			t.Errorf("%v: %v %v", c.added, fs, err)
+		}
+		if c.want == 1 && (fs[0].ID != IDUnassigned || fs[0].File != "system.yaml" || !strings.Contains(fs[0].Message, "add { unit: spare, on: <instance> } under assign (instances: a, b)")) {
+			t.Errorf("%v", fs)
+		}
+	}
+}

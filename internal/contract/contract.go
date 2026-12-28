@@ -194,6 +194,8 @@ type ApplyResult struct {
 	Elsewhere []Elsewhere `json:"elsewhere,omitempty"`
 	// NoneHere: with Elsewhere, the change reaches no unit of this instance.
 	NoneHere bool `json:"none_here,omitempty"`
+	// Unassigned are the units that the change touches and no instance runs.
+	Unassigned []string `json:"unassigned,omitempty"`
 }
 
 // Elsewhere is a unit that another instance runs.

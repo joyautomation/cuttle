@@ -569,12 +569,13 @@ func TestRebaseFlags(t *testing.T) {
 	round := store.Round{Kind: store.RoundRebase}
 	seen := []string{"units/lift/tests/t.st"}
 	// The same change: no rebase-moved, and the refusal carries over.
-	fl := rebaseFlags(x, seen, nil, nil, nil, nil, "", round, seen)
+	same := []api.FileDiff{{Path: "units/lift/tests/t.st"}}
+	fl := rebaseFlags(x, seen, same, nil, nil, nil, "", round, seen)
 	if flagged(fl, store.FlagRebaseMoved) || !flagged(fl, store.FlagRefusedChange) || !flagged(fl, store.FlagTestsChanged) {
 		t.Errorf("same: %+v", fl)
 	}
 	// A manifest key now changed: the flags differ.
-	fl = rebaseFlags(x, seen, nil, []KeyChange{{Path: "units/lift/nautilus.yaml", Why: "changed: tls"}}, nil, nil, "", round, seen)
+	fl = rebaseFlags(x, seen, same, []KeyChange{{Path: "units/lift/nautilus.yaml", Why: "changed: tls"}}, nil, nil, "", round, seen)
 	if !flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("keys: %+v", fl)
 	}

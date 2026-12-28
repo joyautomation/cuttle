@@ -286,7 +286,7 @@ func TestSystemYamlChangeChecksEveryAssignedUnit(t *testing.T) {
 
 func TestCheckPanicIsAFailingFinding(t *testing.T) {
 	old := checkSystem
-	checkSystem = func(string) ([]system.Finding, error) { panic("boom") }
+	checkSystem = func(string, []string) ([]system.Finding, error) { panic("boom") }
 	defer func() { checkSystem = old }()
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(nil)})
 	st := runChanged(t, g, exp, []string{"units/u/x"}, "u")
@@ -312,7 +312,7 @@ func TestPanicInRunIsAFailingVerdict(t *testing.T) {
 // A warning from cuttle check shows as a warning and does not fail the step.
 func TestCheckWarningDoesNotFail(t *testing.T) {
 	old := checkSystem
-	checkSystem = func(string) ([]system.Finding, error) {
+	checkSystem = func(string, []string) ([]system.Finding, error) {
 		return []system.Finding{{Warning: true, Unit: "u", File: "units/u/nautilus.yaml", ID: system.IDUnownedInput, Message: "x"}}, nil
 	}
 	defer func() { checkSystem = old }()

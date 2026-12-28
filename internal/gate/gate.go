@@ -290,7 +290,11 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 	// non-empty change. A unit the change removed is covered only when
 	// system.yaml no longer assigns it.
 	if len(spec.Changed) > 0 || len(spec.Units) > 0 {
-		cs, err := systemStep(spec.Dir)
+		added := spec.Added
+		if spec.Revert { // it can bring back a unit that nobody ran before either
+			added = nil
+		}
+		cs, err := systemStep(spec.Dir, added)
 		if err != nil {
 			return nil, err
 		}

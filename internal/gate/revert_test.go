@@ -273,22 +273,46 @@ func TestSystemStepFinished(t *testing.T) {
 		{[]string{system.IDRemoteMany}, true, true},
 		{[]string{system.IDRemoteOther}, true, true},
 		{[]string{system.IDImport}, true, false},
+		{[]string{system.IDUnassigned}, true, false},
 		{[]string{system.IDRemote, system.IDUnitMissing}, true, false},
 		{nil, false, false},
 	} {
-		checkSystem = func(string) (fs []system.Finding, err error) {
+		checkSystem = func(string, []string) (fs []system.Finding, err error) {
 			for _, id := range c.ids {
 				fs = append(fs, system.Finding{ID: id, Message: "m"})
 			}
 			return fs, nil
 		}
-		s, err := systemStep(t.TempDir())
+		s, err := systemStep(t.TempDir(), nil)
 		if err != nil || s.Finished != c.finished || s.OnlyRules() != c.override {
 			t.Errorf("%v: %+v, %v", c.ids, s, err)
 		}
 	}
-	checkSystem = func(string) ([]system.Finding, error) { panic("boom") }
-	if s, _ := systemStep(t.TempDir()); s.Finished || s.OK {
+	checkSystem = func(string, []string) ([]system.Finding, error) { panic("boom") }
+	if s, _ := systemStep(t.TempDir(), nil); s.Finished || s.OK {
 		t.Errorf("a panic: %+v", s)
+	}
+}
+
+// A unit that the change adds and nobody is to run fails; one that was there before, and
+// one that a revert brings back or leaves without its instance, pass.
+func TestAnAddedUnitMustBeAssigned(t *testing.T) {
+	g, exp := setup(t, map[string]map[string]string{"a": unitFiles(nil), "b": unitFiles(nil)})
+	os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: 1\ninstances: [{name: x}]\nassign: [{unit: a, on: x}]\n"), 0o644)
+	for _, c := range []struct {
+		what   string
+		added  []string
+		revert bool
+		ok     bool
+	}{
+		{"added", []string{"b"}, false, false},
+		{"there before", nil, false, true},
+		{"assigned", []string{"a"}, false, true},
+		{"a revert", []string{"b"}, true, true},
+	} {
+		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"b"}, Changed: []string{"units/b/nautilus.yaml"}, Added: c.added, Revert: c.revert})
+		if err != nil || allOK(st) != c.ok || hasID(st, system.IDUnassigned) == c.ok {
+			t.Errorf("%s: %v %+v", c.what, err, st)
+		}
 	}
 }
