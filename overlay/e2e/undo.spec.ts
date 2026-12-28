@@ -38,6 +38,7 @@ test('an overlap is said before the click, and on a revert that failed for it', 
 	await expect(card.getByLabel(NOTE)).toContainText("Trip P-2 on high discharge pressure can't be taken out alone");
 	card = await open(page, 'r-undogone');
 	await expect(card.getByLabel(NOTE)).toHaveText('Already taken out by Revert: Trip P-2 on high discharge pressure.');
+	await expect(card.getByRole('button', { name: 'Revert this change' })).toBeDisabled();
 });
 
 test('a revert says above Approve what it takes out, what stays, and that the mix has not run', async ({ page }) => {
@@ -58,6 +59,9 @@ test('a revert says above Approve what it takes out, what stays, and that the mi
 test('a screen that loses its tag is said by itself at Approve', async ({ page }) => {
 	const card = await open(page, 'r-undotag'), line = card.getByLabel('Decide').getByLabel('About the screens').filter({ hasText: 'binds Gone' });
 	await expect(line).toContainText("With this revert, a screen shows a tag that the unit doesn't have");
-	expect((await line.boundingBox())!.y).toBeLessThan((await card.getByRole('button', { name: 'Approve', exact: true }).boundingBox())!.y);
+	const approve = card.getByRole('button', { name: 'Approve', exact: true });
+	expect((await line.boundingBox())!.y).toBeLessThan((await approve.boundingBox())!.y);
+	await expect(approve).toBeDisabled();
+	await expect(card.getByLabel('Decide')).toContainText("Can't be approved: the build of the screens of lift-station failed. File a change that fixes it instead.");
 	await fits(page);
 });

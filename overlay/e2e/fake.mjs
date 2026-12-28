@@ -137,7 +137,13 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-undofailed', fixture('detail_failed'), { title: 'Revert: Seal-in rung', revert_of: 'r-undo', failed_reason: "the revert doesn't apply to main as it is now: it overlaps with what changed later in units/lift-station/programs/main.st", undo: { ...fixture('detail_undo_overlap').undo, of: undo.of } });
 	add('r-undowords', fixture('detail_undo'), { title: 'Long words', undo: { of: refW('of'), later: [refW('later')], mixed: true, clean: true, same: [refW('same')] } });
 	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });
-	details['r-undotag'].rounds.at(-1).gate[0].diagnostics.push({ severity: 'warning', id: 'cuttle/screen-lost-tag', message: "With this revert, a screen shows a tag that the unit doesn't have: p.mimic.json: equipment a's levelPct binds Gone. Take it off the screen first, with a change of its own." });
+	{ // the gate then refuses the build of the screens, and nobody can approve that
+		const d = details['r-undotag'], gate = d.rounds.at(-1).gate, unit = gate[0].unit;
+		gate[0].diagnostics.push({ severity: 'warning', id: 'cuttle/screen-lost-tag', message: "With this revert, a screen shows a tag that the unit doesn't have: p.mimic.json: equipment a's levelPct binds Gone. Take it off the screen first, with a change of its own." });
+		const said = { unit, step: 'hmi-build', ok: false, req_ids: [], diagnostics: [{ severity: 'error', id: 'naut/hmi-build', message: "error: p.mimic.json: equipment a's levelPct binds Gone, which the project doesn't declare" }] };
+		d.rounds.at(-1).gate = [...gate.filter((g) => g.step !== 'hmi-build' && g.step !== 'screens'), said];
+		d.override = { blocked: `the build of the screens of ${unit} failed. File a change that fixes it instead` };
+	}
 	add('r-overrode', fixture('detail_overrode'));
 	add('r-unpushed', fixture('detail_applied'), { title: 'Revert: Seal-in rung', revert_of: 'r-applied' });
 	add('r-overfailed', fixture('detail_apply_failed'), { decision: { ...fixture('detail_apply_failed').decision, overrode: { hash: 'h', failed: override.override.failed } } });

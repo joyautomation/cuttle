@@ -98,6 +98,13 @@ func (b *Builder) undo(ctx context.Context, target store.Request, by map[string]
 	u.LaterMore = max(0, len(stay)-undoNamed)
 	u.Later = undoRefs(stay, by, undoNamed)
 	u.Mixed = len(stay) > 0
+	// First, so that the names never use up its time.
+	rp, err := b.WS.RevertTree(ctx, target.Merge, head)
+	if err != nil {
+		return u, err
+	}
+	u.Overlap = rp.Conflict != ""
+	u.Clean = !u.Overlap
 	own, err := b.pathsBetween(ctx, target.Base, lastCommit(target))
 	if err != nil {
 		return u, err
@@ -116,12 +123,7 @@ func (b *Builder) undo(ctx context.Context, target store.Request, by map[string]
 		}
 		u.Mixed = slices.ContainsFunc(ps, func(p string) bool { return !strings.HasPrefix(p, ".cuttle/") })
 	}
-	rp, err := b.WS.RevertTree(ctx, target.Merge, head)
-	if err != nil {
-		return u, err
-	}
-	u.Overlap = rp.Conflict != ""
-	if u.Clean = !u.Overlap; u.Clean {
+	if u.Clean {
 		same, err := b.touching(ctx, target.Merge, own, stay)
 		u.Same, u.SameMore = undoRefs(same, by, undoNamed), max(0, len(same)-undoNamed)
 		return u, err

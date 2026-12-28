@@ -256,11 +256,10 @@ To undo a change, press **Revert this change** on its card. It takes out only th
 names them. That files a request of its own, which is checked and approved like any other. With later changes in it, that
 mix has not run on the plant before, and the card says so. When a later change overlaps with it, the change can't be taken
 out alone: the card names what has to be reverted first, newest first.
-If only rules or tests fail on the revert, its card offers **Approve although checks failed**: a check can be newer than what
-the plant ran before the change. A failed build, and a check that didn't
-finish, can't be approved. The offer needs the `naut` of step 2, built from that commit in a clean clone: with a newer
-one, or one built with `-tags` or without its commit in it (`-buildvcs=false`), all checks work as before, but failed ones
-can't be approved.
+If only rules or tests fail on the revert, its card offers **Approve although checks failed**: a check can be newer
+than what the plant ran before the change. A failed build, and a check that didn't finish, can't be approved. The offer
+needs the `naut` of step 2, built from that commit in a clean clone: with a newer one, or one built with `-tags` or
+without its commit in it (`-buildvcs=false`), all checks work as before, but failed ones can't be approved.
 When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
 commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
 on its way there and no revert of it is open. If Cuttle ends before that try has a result, each start of Cuttle makes it again
