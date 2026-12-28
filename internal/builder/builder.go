@@ -1130,7 +1130,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 			switch f.Kind {
 			case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget,
 				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange,
-				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged, store.FlagRemoteStopped:
+				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged, store.FlagRemoteStopped, store.FlagUnchecked:
 				continue
 			}
 			ps := append([]string{}, f.Paths...)
@@ -1169,7 +1169,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 	}
 	for _, f := range x.Flags {
 		switch f.Kind {
-		case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget:
+		case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget, store.FlagUnchecked:
 			fresh = append(fresh, f)
 		}
 	}

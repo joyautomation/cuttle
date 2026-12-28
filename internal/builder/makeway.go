@@ -63,7 +63,10 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 	}
 	// What its check had said would go with the record that is replaced below.
 	said, err := b.goesOnWithoutCI(*r)
-	if err != nil {
+	var moved *store.WrongStateError
+	if errors.As(err, &moved) {
+		return true // a person was first: the loop reads both again
+	} else if err != nil {
 		b.Logf("builder: %s: not put back for the revert %s: %v", r.ID, rv.ID, err)
 		return false
 	}

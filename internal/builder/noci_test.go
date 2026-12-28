@@ -146,6 +146,10 @@ func TestARestartWithoutCISaysSoOnce(t *testing.T) {
 			if r := e.want(id, store.Approved); !r.Remote.WithoutCI || r.Remote.URL != "" {
 				t.Errorf("%+v", r.Remote)
 			}
+			want := strings.TrimRight("g"+goesOn[1:]+tc.want, ".")
+			if got := unchecked(e.get(id)); got != want {
+				t.Errorf("flag %q, want %q", got, want)
+			}
 		})
 	}
 }
@@ -190,7 +194,7 @@ func TestWithoutCIARevertWaitsForTheServerOnly(t *testing.T) {
 	e.fr.mainErr = errors.New("no network")
 	e.one()
 	r := e.want(rv, store.Approved)
-	if r.Remote == nil || !strings.HasPrefix(r.Remote.Detail, "the git server gives no answer, ") {
+	if r.Remote == nil || !r.Remote.WithoutCI || !strings.HasPrefix(r.Remote.Detail, "the git server gives no answer, ") {
 		t.Errorf("%+v", r.Remote)
 	}
 }
@@ -269,5 +273,116 @@ func TestWithoutCITheCardDropsOldCIWords(t *testing.T) {
 	d, err = s.Get(e.ctx, front, id)
 	if err != nil || d.Remote.NoCI || d.Remote.URL == "" || d.Remote.Detail == "" {
 		t.Errorf("%v %+v", err, d.Remote)
+	}
+}
+
+func unchecked(r store.Request) string {
+	for _, f := range r.Flags {
+		if f.Kind == store.FlagUnchecked {
+			return f.Detail
+		}
+	}
+	return ""
+}
+
+// The flag is what stays: the activity is gone with the next restart.
+func TestTheUncheckedFlagStays(t *testing.T) {
+	e, fr, ck := remoteEnv(t)
+	fr.ci = []CIResult{{State: CIPending, Seen: true}}
+	id := toWaiting(t, e)
+	noServerCI(t, fr)
+	ck.add(11 * time.Second)
+	e.step()
+	if r := e.want(id, store.Applied); unchecked(r) == "" {
+		t.Errorf("%+v", r.Flags)
+	}
+	x := store.Request{Flags: []store.Flag{{Kind: store.FlagUnchecked, Severity: store.Amber}}}
+	fl := rebaseFlags(x, nil, nil, nil, nil, nil, store.Round{}, nil)
+	if !flagged(fl, store.FlagUnchecked) || flagged(fl, store.FlagRebaseMoved) {
+		t.Errorf("a rebase: %+v", fl)
+	}
+}
+
+// CI back on takes the line away, and the next restart without it says it anew.
+func TestCIBackOnAndOffAgain(t *testing.T) {
+	e, fr, ck := remoteEnv(t)
+	fr.ci = []CIResult{{State: CIPending, Seen: true}}
+	id := toWaiting(t, e)
+	step := func() {
+		ck.add(11 * time.Second)
+		e.step()
+	}
+	fr.noCI, fr.mainErr = true, errors.New("no network")
+	step()
+	fr.noCI, fr.mainErr = false, nil
+	step()
+	if r := e.want(id, store.Approved); r.Remote.WithoutCI || unchecked(r) != "" {
+		t.Errorf("%+v %+v", r.Remote, r.Flags)
+	}
+	noServerCI(t, fr)
+	step()
+	if got := notes(e); len(got) != 2 || unchecked(e.get(id)) == "" {
+		t.Errorf("%q", got)
+	}
+}
+
+// A revert goes past one that waited for CI, before or after the restart: the wait that
+// it had is still said, once.
+func TestWithoutCIOnePutBackIsSaidToGoUnchecked(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		t.Run(fmt.Sprint("put back before the restart: ", before), func(t *testing.T) {
+			e := waySetup(t)
+			rv := e.reviewed()
+			e.out(store.RemoteWaiting)
+			e.approveBy(rv, "bea")
+			if before {
+				e.one()
+			}
+			noServerCI(t, e.fr)
+			e.sink.events = nil
+			for i := 0; e.get(e.h).State != store.Applied; i++ {
+				if i > 20 {
+					t.Fatalf("%+v", e.get(e.h))
+				}
+				e.ck.add(time.Hour)
+				e.one()
+			}
+			// The flag's words are h's line. The revert, staged with CI or not, has its own.
+			flag, n := unchecked(e.get(e.h)), 0
+			for _, got := range notes(e.env) {
+				if flag != "" && got == "G"+flag[1:]+"." {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("said %d times: %q %q", n, flag, notes(e.env))
+			}
+		})
+	}
+}
+
+// What ends without CI is marked so, and the card doesn't give its words to CI.
+func TestWithoutCIWhatEndedIsMarkedSo(t *testing.T) {
+	for name, end := range map[string]func(e *env, fr *fakeRemote, ck *clock, id string){
+		"stopped": func(e *env, fr *fakeRemote, ck *clock, id string) {
+			if _, err := e.b.Stop(e.ctx, id, "admin", api.StopBody{Phase: api.StopCI}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"main unread": func(e *env, fr *fakeRemote, ck *clock, id string) {
+			fr.mainErr = errors.New("no network")
+			ck.add(time.Hour)
+			e.step()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, fr, ck := remoteEnv(t)
+			noServerCI(t, fr)
+			id := toWaiting(t, e)
+			end(e, fr, ck, id)
+			if r := e.want(id, store.Review); !r.Remote.WithoutCI {
+				t.Errorf("%+v", r.Remote)
+			}
+		})
 	}
 }

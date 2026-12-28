@@ -21,6 +21,8 @@ remote too, and over `https://` the user name sent with the token is always `x-a
 A request that was waiting for CI when you restarted `serve` with `--remote-no-ci` goes on without that check. So does
 a revert whose check had FAILED, and a request whose check failed while `serve` was down. Your approval and Cuttle's
 own checks stand. The request's activity says once that it goes on without the check, and what was last heard of it.
+The card and the MCP tools keep the same line as the flag `no-server-check`. A request that was approved but not yet
+on its way to the git server gets no such line: it never waited for a check there.
 
 ## A revert before the server has it
 

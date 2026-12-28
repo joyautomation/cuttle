@@ -322,14 +322,24 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 		if err != nil {
 			return err
 		}
-		_, err = b.Store.Update(r.ID, func(x *store.Request) error {
+		// Put back for a revert while the server had CI, and staged again without: it
+		// waited for a check too.
+		unsaid := !b.Remote.HasCI() && rg != nil && !rg.WithoutCI && strings.HasPrefix(rg.Detail, putBackNote)
+		const known = "its wait for CI had been ended for a revert"
+		out, err := b.Store.Update(r.ID, func(x *store.Request) error {
 			if err := stillGoing(*x, r); err != nil {
 				return err
 			}
 			clearRemoteFlags(x)
 			x.Remote = &store.RemoteGate{Phase: store.RemoteStaged, Branch: remoteBranch(r.ID), Onto: head, Staged: staged, WithoutCI: !b.Remote.HasCI()}
+			if unsaid {
+				flagUnchecked(x, known)
+			}
 			return nil
 		})
+		if err == nil && unsaid {
+			b.sayUnchecked(out, known)
+		}
 		return err
 	}
 	switch rg.Phase {
@@ -502,7 +512,9 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		x.Remote.CheckedAt, x.Remote.PushedAt, x.Remote.Trouble = &now, &since, ""
 		x.Remote.Detail, x.Remote.URL = shortText(res.Detail), safeURL(res.URL)
 		if hasCI {
-			x.Remote.WithoutCI = false // a later restart without CI says so again
+			// CI reads it after all. A later restart without CI says so again.
+			x.Remote.WithoutCI = false
+			dropFlag(x, store.FlagUnchecked)
 		}
 		return nil
 	})
@@ -559,10 +571,30 @@ func lastKnown(g *store.RemoteGate) string {
 	return "no answer from the check had been read"
 }
 
-// goesOnWithoutCI says once, on the request's activity, that one which was staged while
+// flagUnchecked keeps on the request that it goes on without the git server's check: the
+// activity is gone with the next restart, and the flags are not.
+func flagUnchecked(x *store.Request, known string) {
+	dropFlag(x, store.FlagUnchecked)
+	x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagUnchecked, Severity: store.Amber, Detail: uncheckedText(known)})
+}
+
+func dropFlag(x *store.Request, kind store.FlagKind) {
+	x.Flags = slices.DeleteFunc(slices.Clone(x.Flags), func(f store.Flag) bool { return f.Kind == kind })
+}
+
+func uncheckedText(known string) string {
+	return "goes on without the git server's check: serve now runs with --remote-no-ci. Last known: " + strings.TrimRight(known, ".")
+}
+
+func (b *Builder) sayUnchecked(r store.Request, known string) {
+	t := uncheckedText(known)
+	b.say(r, strings.ToUpper(t[:1])+t[1:])
+}
+
+// goesOnWithoutCI says once, on the request's activity and in a flag, that one which was staged while
 // the git server had CI goes on without that check: serve was restarted with
 // --remote-no-ci. A check that had failed is named, so that it isn't dropped in silence.
-// The record is marked first, so it is never said twice.
+// The record and the flag are saved first, so it is never said twice.
 func (b *Builder) goesOnWithoutCI(r store.Request) (store.Request, error) {
 	g := r.Remote
 	if b.Remote == nil || b.Remote.HasCI() || g == nil || g.WithoutCI || !onItsWay(g) || r.GoesNow() {
@@ -578,16 +610,13 @@ func (b *Builder) goesOnWithoutCI(r store.Request) (store.Request, error) {
 		}
 		dropCIWords(x.Remote)
 		x.Remote.WithoutCI = true
-		if x.Remote.PushedAt != nil {
-			now := b.now().UTC() // the time that main may stay unread counts from here
-			x.Remote.PushedAt = &now
-		}
+		flagUnchecked(x, known)
 		return nil
 	})
 	if err != nil {
 		return r, err
 	}
-	b.say(out, "Goes on without the git server's check: serve now runs with --remote-no-ci. Last known: "+strings.TrimRight(known, "."))
+	b.sayUnchecked(out, known)
 	return out, nil
 }
 
@@ -853,7 +882,7 @@ func (b *Builder) keepWaiting(r store.Request, trouble store.Trouble, detail str
 			return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
 		}
 		if x.Remote == nil {
-			x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID)}
+			x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID), WithoutCI: !b.Remote.HasCI()}
 		}
 		x.Remote.Trouble, x.Remote.Detail = trouble, detail
 		also(x.Remote)
