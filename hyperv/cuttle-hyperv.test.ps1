@@ -247,3 +247,4 @@ foreach ($c in @(
 Remove-Item Function:\Write-Host
 if ($script:Failed) { Write-Host "$script:Failed failed"; exit 1 }
 Write-Host 'all passed'
+exit 0
