@@ -341,8 +341,19 @@ worked before can be refused. **When it is, `cuttle serve` exits and starts no u
 A second machine that runs its own units with its own `cuttle serve` today **stops running them after the upgrade**:
 only the builder is served, and nothing runs the other instances' units yet.
 
-To edit `system.yaml`: stop Cuttle, commit the change on `main` of the system repository, and start it again. This was
-tried without a git server. With one, a `main` that was changed by hand is treated as diverged.
+To edit `system.yaml`, stop Cuttle and change it through a clone of the system repository (with the `DEMO` of step 2):
+
+```sh manual
+git clone -q $DEMO/system.git $DEMO/system-edit
+```
+
+Edit `$DEMO/system-edit/system.yaml` as the table says, then push it and start Cuttle again:
+
+```sh manual
+cd $DEMO/system-edit && git commit -qam 'system.yaml: fit for the new release' && git push -q origin HEAD:main
+```
+
+This was tried without a git server. With one, a `main` that was changed by hand is treated as diverged.
 
 A change that would move the builder or rename its instance can't be approved: Cuttle can't do that yet. The card and
 the agent name a unit on another instance as not confirmed, never as applied. A program that waits for the state

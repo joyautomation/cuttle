@@ -133,6 +133,7 @@ type Builder struct {
 	l           leases                 // the protocol's in-memory side (lease.go)
 	maps        mapCache               // runner-labels.yaml at the last commit read (labels.go)
 	nextLapse   time.Time              // the sweep's next due time (under mu)
+	canStart    string                 // the last commit that wouldStrand let through
 	unpushed    *api.UnpushedRevert    // what the start found, until a push carries it (start.go)
 	startFailed map[string]startFailed // by unit, those that couldn't run the start's commit
 	startApply  *startApply            // the start's result, while a request can take it for its own

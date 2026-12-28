@@ -81,13 +81,28 @@ func TestASystemThatServeCouldNotStartOnNeverMerges(t *testing.T) {
 	}
 }
 
+// The commit that merges is read until it passed, and not once for each poll of its CI.
+func TestTheLookBeforeAMergeIsNotRepeated(t *testing.T) {
+	base, _ := svcSetup(t, editLift)
+	e := withOrderGate(base)
+	sys, reads := liftElsewhere(t, "a"), 0
+	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { reads++; return sys, nil }
+	for range 3 {
+		if why, err := e.b.wouldStrand(e.ctx, "abc"); why != "" || err != nil {
+			t.Fatal(why, err)
+		}
+	}
+	if reads != 1 {
+		t.Errorf("read %d times", reads)
+	}
+}
+
 // A revert that goes ahead of the push says nothing is on the plant that another instance
 // runs: not in its activity, in why the push waits, or after a start.
 func TestARevertAheadNamesTheUnitsElsewhere(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	sys := liftElsewhere(t, "a")
-	system := func(string) (*system.System, error) { return sys, nil }
-	e.b.Instance, e.b.System = "a", system
+	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
 	e.ok(e.click(e.rv))
 	e.fr.down(errDown)
 	e.one()

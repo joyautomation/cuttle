@@ -408,10 +408,14 @@ func TestListRequests(t *testing.T) {
 	}
 	e.f.list = api.ListResponse{Requests: []api.Summary{row(2, "two"), row(1, "one")}, NextCursor: "r-1"}
 	e.f.list.Requests[0].Via = "laptop"
+	e.f.list.Requests[1].State, e.f.list.Requests[1].Elsewhere = store.Unconfirmed, []contract.Elsewhere{{Unit: "pump", On: "plc-2"}}
 	var v listView
 	e.into(cs, "list_requests", nil, &v)
 	if len(v.Requests) != 2 || v.Requests[0].Title.Text != "two" || v.Requests[0].Waiting != "runner" || v.Requests[0].Flags != 2 || v.Requests[0].Via != "laptop" || v.Requests[1].Via != "" || v.NextCursor != "r-1" || e.f.query.Limit != defaultRequests {
 		t.Errorf("%+v, asked %+v", v, e.f.query)
+	}
+	if len(v.Requests[0].NotConfirmed) != 0 || len(v.Requests[1].NotConfirmed) != 1 || v.Requests[1].NotConfirmed[0] != (contract.Elsewhere{Unit: "pump", On: "plc-2"}) {
+		t.Errorf("not confirmed: %+v", v.Requests)
 	}
 	e.into(cs, "list_requests", map[string]any{"limit": 50, "cursor": "r-9"}, &v)
 	if e.f.query != (api.ListQuery{Cursor: "r-9", Limit: 50}) {
@@ -864,5 +868,9 @@ func TestViewOfAUnitOnAnotherInstance(t *testing.T) {
 	d.State, d.Apply = store.AppliedHere, &contract.ApplyResult{OK: true, Elsewhere: away}
 	if v := viewRequest(d); v.Applied == nil || *v.Applied || len(v.NotConfirmed) != 1 {
 		t.Errorf("some here: applied %v, not confirmed %v", v.Applied, v.NotConfirmed)
+	}
+	d.State, d.Apply = store.ApplyFailed, &contract.ApplyResult{Elsewhere: away, NoneHere: true}
+	if v := viewRequest(d); v.Applied == nil || *v.Applied {
+		t.Errorf("a failed try, none here: applied %v", v.Applied)
 	}
 }

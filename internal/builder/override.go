@@ -117,10 +117,21 @@ func (b *Builder) wouldStrand(ctx context.Context, commit string) (string, error
 	if b.System == nil {
 		return "", nil
 	}
+	// A commit that passed stays one that passes, and with a git server this is asked at
+	// every poll of its CI: an export each time, and one that failed would drop the approval.
+	b.mu.Lock()
+	passed := b.canStart == commit
+	b.mu.Unlock()
+	if passed {
+		return "", nil
+	}
 	sys, err := b.System(commit)
 	if err == nil {
 		err = sys.CanServe(b.Instance)
 		if err == nil {
+			b.mu.Lock()
+			b.canStart = commit
+			b.mu.Unlock()
 			return "", nil
 		}
 		return cantMove(err), nil
