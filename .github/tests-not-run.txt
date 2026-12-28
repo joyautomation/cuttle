@@ -10,6 +10,7 @@ TestGuestFromTheSetup: run by the guest workflow
 TestFirewallFromTheSetup: run by the guest workflow
 TestFamiliesFromTheSetup: run by the guest workflow
 TestLiveCLI: run by the walls job
+TestLiveCLICommandsOfTheBrief: run by the walls job
 TestLiveCLIModels: run by the walls job
 TestLiveCLINoNonStreamFallback: run by the walls job
 TestLiveCLIOverBudget: run by the walls job
