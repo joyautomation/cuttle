@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/joyautomation/cuttle/internal/guest"
 )
 
@@ -157,7 +159,8 @@ func TestRunnerInAGuestThatPasses(t *testing.T) {
 
 // On Hyper-V the runner tries the addresses that it was told, before it takes work.
 func TestRunnerTriesItsAddresses(t *testing.T) {
-	for what, open := range map[string]string{"all is well": "", "the plant is open": "192.0.2.9:502"} {
+	const noBlock = "a kernel with AF_RXRPC"
+	for what, open := range map[string]string{"all is well": "", "the plant is open": "192.0.2.9:502", noBlock: "AF_RXRPC"} {
 		t.Run(what, func(t *testing.T) {
 			var mu sync.Mutex
 			var tried []string
@@ -186,7 +189,12 @@ func TestRunnerTriesItsAddresses(t *testing.T) {
 				h.StateFS = func(string) (guest.FS, error) { return guest.FS{Magic: 0xef53, MountID: 22, Size: 1 << 30}, nil }
 				h.Container = func(context.Context) (string, error) { return "none", nil }
 				h.Getenv = func(string) string { return "" }
-				h.Vsock = func() error { return syscall.EAFNOSUPPORT }
+				h.Socket = func(family, _, _ int) error {
+					if what == noBlock && family == unix.AF_RXRPC {
+						return nil
+					}
+					return syscall.EAFNOSUPPORT
+				}
 				h.Resolve = func(_ context.Context, host string) (netip.Addr, error) {
 					if host == "127.0.0.1" {
 						return netip.MustParseAddr(host), nil
@@ -207,7 +215,7 @@ func TestRunnerTriesItsAddresses(t *testing.T) {
 				}
 			}, "6.8.0-163-generic", "microsoft", "--guest=hyperv", "--egress-probe=192.0.2.9:502", "--egress-probe=192.0.2.9:102")
 			for _, a := range []string{"192.0.2.9:502", "192.0.2.9:102"} {
-				if !slices.Contains(tried, a) {
+				if what != noBlock && !slices.Contains(tried, a) {
 					t.Errorf("%s wasn't tried: %v", a, tried)
 				}
 			}

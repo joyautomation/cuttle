@@ -87,8 +87,8 @@ type Host struct {
 	// For a kind with checks of its own.
 	Container func(context.Context) (string, error) // systemd-detect-virt --container
 	Getenv    func(string) string
-	User      func() (string, error) // the account's name
-	Vsock     func() error           // tries for an AF_VSOCK socket
+	User      func() (string, error)              // the account's name
+	Socket    func(family, kind, proto int) error // tries for such a socket, and does nothing with it
 	Resolve   func(ctx context.Context, host string) (netip.Addr, error)
 	Listen    func() (at netip.AddrPort, done func(), err error)             // on 127.0.0.1
 	Connect   func(family int, to netip.AddrPort, limit time.Duration) error // a stream
@@ -130,7 +130,7 @@ func ThisHost() *Host {
 			return askAccount(ctx, viaManager, programs{"sudo", "id", "getent"}, gid, accountTimeout)
 		},
 		Dial: dialSocket, StateFS: stateFS, Now: time.Now, kinds: Kinds,
-		Getenv: os.Getenv, User: userName, Vsock: openVsock, Resolve: resolve, Listen: listen, Connect: connect,
+		Getenv: os.Getenv, User: userName, Socket: openSocket, Resolve: resolve, Listen: listen, Connect: connect,
 	}
 }
 

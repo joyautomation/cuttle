@@ -251,6 +251,8 @@ none: the runner refuses it with `--guest`, and warns without. Beside [the check
 - it started by UEFI with Secure Boot on;
 - the integration services Key-Value Pair Exchange, VSS and Guest Service Interface are off, and their programs don't run;
 - no program in it can open a Hyper-V socket (`AF_VSOCK`) to the Windows host;
+- no program in it can open a socket of the families `AF_SMC` and `AF_RXRPC`, whose answers the guest's own firewall can't stop. The setup's script blocks
+  both; if the runner finds one, run the script again and then restart the guest;
 - its own process has no filter of system calls (`RestrictAddressFamilies=`, `SystemCallFilter=` and the like in its unit), which could answer
   in the kernel's place and hide what other programs of the account can reach;
 - its account has one user number only: no line in `/etc/subuid` and `/etc/subgid`, and no `newuidmap`;

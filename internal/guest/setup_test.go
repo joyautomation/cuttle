@@ -25,7 +25,7 @@ func TestGuestFromTheSetup(t *testing.T) {
 		vm = "microsoft"
 		// What a guest for Hyper-V has beyond the others. (CI's machine only has the
 		// name: no UEFI and none of Hyper-V's devices.)
-		for what, f := range map[string]func() error{"no filter": h.checkNoFilter, "programs": h.checkDaemons, "sockets to the host": h.checkVsock, "one number": h.checkOneUID} {
+		for what, f := range map[string]func() error{"no filter": h.checkNoFilter, "programs": h.checkDaemons, "sockets to the host": h.checkVsock, "sockets of the kernel's own": h.checkFamilies, "one number": h.checkOneUID} {
 			if err := f(); err != nil {
 				t.Errorf("%s: %v", what, err)
 			}
@@ -56,6 +56,25 @@ func TestGuestFromTheSetup(t *testing.T) {
 	}
 	if i := slices.IndexFunc(ms, func(m mount) bool { return hostShare(m.fstype) }); i >= 0 {
 		t.Errorf("a folder of the host is mounted: %+v", ms[i])
+	}
+}
+
+// The runner's look for sockets that the guest's firewall can't stop, with the
+// real kernel. CUTTLE_TEST_FAMILIES is the family that the runner must name, or
+// "none" when it must pass.
+func TestFamiliesFromTheSetup(t *testing.T) {
+	want := os.Getenv("CUTTLE_TEST_FAMILIES")
+	if want == "" {
+		t.Skip("only in a guest that guest-setup made for Hyper-V")
+	}
+	err := ThisHost().checkFamilies()
+	t.Logf("%s: %v", want, err)
+	if want == "none" {
+		if err != nil {
+			t.Error(err)
+		}
+	} else if err == nil || !strings.Contains(err.Error(), "can open sockets of the family "+want+",") {
+		t.Errorf("want a refusal for %s, got: %v", want, err)
 	}
 }
 

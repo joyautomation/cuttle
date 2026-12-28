@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // What a virtual machine on Hyper-V needs beyond the checks for every kind.
@@ -49,7 +51,7 @@ func hypervChecks(ctx context.Context, g *Guest) error {
 	h := g.host
 	for _, f := range []func() error{
 		func() error { return hypervMarks(ctx, h) },
-		h.checkNoFilter, h.checkSecureBoot, h.checkVMBus, h.checkVsock, h.checkOneUID,
+		h.checkNoFilter, h.checkSecureBoot, h.checkVMBus, h.checkVsock, h.checkFamilies, h.checkOneUID,
 	} {
 		if err := f(); err != nil {
 			return err
@@ -159,7 +161,7 @@ func (h *Host) checkDaemons() error {
 // proves little, so the module must be absent too, and not a part of the kernel.
 func (h *Host) checkVsock() error {
 	const block = "the setup of this guest blocks them: run `cuttle guest-setup`'s script again and restart the guest"
-	switch err := h.Vsock(); {
+	switch err := h.Socket(unix.AF_VSOCK, unix.SOCK_STREAM, 0); {
 	case err == nil:
 		return errors.New("a program here can open sockets to the Windows host (AF_VSOCK): " + block)
 	case !errors.Is(err, syscall.EAFNOSUPPORT):
@@ -194,6 +196,30 @@ func (h *Host) checkVsock() error {
 	for _, l := range strings.Split(builtin, "\n") {
 		if name := path.Base(l); name == "hv_sock.ko" || strings.Contains(name, "vsock") {
 			return fmt.Errorf("this kernel has %s built in, for sockets to the Windows host, so nothing can take them away: use Ubuntu's own kernel (linux-generic)", name)
+		}
+	}
+	return nil
+}
+
+// checkFamilies: sockets whose packets are the kernel's own, so the guest's
+// firewall can't tell whose they are and lets their answers out to whoever
+// connects. Only the block of their modules stops those, and that the firewall
+// refuses a connect says nothing about the block. A family that is built in
+// gives a socket too, so the try is enough.
+func (h *Host) checkFamilies() error {
+	const fix = "run `cuttle guest-setup`'s script again, then restart the guest"
+	for _, f := range []struct {
+		name                string
+		family, kind, proto int
+	}{
+		{"AF_SMC", unix.AF_SMC, unix.SOCK_STREAM, 0},
+		{"AF_RXRPC", unix.AF_RXRPC, unix.SOCK_DGRAM, unix.AF_INET}, // it has no other kind
+	} {
+		switch err := h.Socket(f.family, f.kind, f.proto); {
+		case err == nil:
+			return fmt.Errorf("a program here can open sockets of the family %s, whose answers the guest's firewall doesn't stop: %s", f.name, fix)
+		case !errors.Is(err, syscall.EAFNOSUPPORT):
+			return fmt.Errorf("can't tell whether a program here can open sockets of the family %s, whose answers the guest's firewall doesn't stop: %w: %s", f.name, err, fix)
 		}
 	}
 	return nil
