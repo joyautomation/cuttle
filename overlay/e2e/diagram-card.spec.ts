@@ -306,6 +306,7 @@ test.describe('large programs at 390 px', () => {
 			let seen = await inView();
 			for (let i = 0; i < 40 && !seen; i++) { await swipe(0, -300); await page.waitForTimeout(200); seen = await inView(); }
 			expect(seen, 'the last part never came into view by dragging').toBe(true);
+			if (k === 'fbd') await expect(fr.locator('.svelte-flow__minimap')).toBeHidden(); // no map on a phone
 			await page.screenshot({ path: `${process.env.SHOTS ?? '/tmp'}/card-diagram-large-${k}.png` });
 			// the viewer's own zoom buttons are shown and work (the flow view has its own control set)
 			if (k === 'fbd') {
@@ -344,6 +345,114 @@ test.describe('large programs on a desktop', () => {
 			await card.locator('.dg').first().screenshot({ path: `${process.env.SHOTS ?? '/tmp'}/card-large-${k}-desktop.png` });
 		});
 	}
+});
+
+// A two-network program on a small desktop: no overview map lies over it, and the viewer's fit
+// shows all of it.
+const twoNetworks = async (page: import('@playwright/test').Page, width: number, height: number) => {
+	const path = 'units/lift/programs/two.fbd';
+	const two = JSON.parse(readFileSync(new URL('../src/testdata/networks.json', import.meta.url), 'utf8'));
+	fake.bump(3, (d: any) => { d.diff.logic = [file(path)]; d.diff.config = []; });
+	fake.state.diagrams[path] = { path, lang: 'fbd', ...two };
+	await page.setViewportSize({ width, height });
+	await open(page);
+	const card = page.locator('article.card');
+	await shown(card);
+	const fr = page.frameLocator(`iframe[title="Diagram of ${path}"]`);
+	await expect(fr.locator('.svelte-flow__node').first()).toBeVisible({ timeout: 15000 });
+	return { card, fr };
+};
+
+test('desktop 720p: a two-network diagram has no map over it, and fit shows every block', async ({ page }) => {
+	const { fr } = await twoNetworks(page, 1280, 720);
+	const cut = () => fr.locator('.svelte-flow').evaluate((f) => {
+		const p = f.getBoundingClientRect();
+		return [...f.querySelectorAll('.svelte-flow__node')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < p.left || r.top < p.top || r.right > p.right || r.bottom > p.bottom; }).map((n) => (n as HTMLElement).dataset.id);
+	});
+	await expect(fr.locator('.svelte-flow__minimap')).toBeHidden();
+	await expect.poll(cut).toEqual([]); // as it opens
+	await fr.locator('.svelte-flow__controls-fitview').click();
+	await expect.poll(cut).toEqual([]);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test.describe('a large touch screen', () => {
+	test.use({ hasTouch: true, isMobile: true });
+	test('the diagram opened full screen keeps the overview map', async ({ page }) => {
+		const { card, fr } = await twoNetworks(page, 1920, 1080);
+		await expect(fr.locator('.svelte-flow__minimap')).toBeHidden(); // in the card's frame
+		await card.getByRole('button', { name: 'Tap to open the diagram full screen' }).tap();
+		await expect(card.locator('.wrap.full')).toBeVisible();
+		await expect(fr.locator('.svelte-flow__minimap')).toBeVisible({ timeout: 15000 });
+	});
+});
+
+// The fit button is pressed for the reader only while the picture is still theirs to be given.
+test('a reader who touches the diagram before it settles keeps the picture where it is', async ({ page }) => {
+	// In the viewer's frame: a wheel the moment the first block is there; count presses of fit.
+	await page.addInitScript(() => {
+		if (!location.pathname.endsWith('/diagram/host.html')) return;
+		addEventListener('click', (e) => { if ((e.target as Element).closest?.('.svelte-flow__controls-fitview')) (window as any).fitPresses = ((window as any).fitPresses ?? 0) + 1; }, true);
+		const seen = new MutationObserver(() => {
+			if (!document.querySelector('.svelte-flow__node')) return;
+			seen.disconnect();
+			dispatchEvent(new WheelEvent('wheel'));
+			(window as any).wheeled = true;
+		});
+		seen.observe(document, { childList: true, subtree: true });
+	});
+	const { fr } = await twoNetworks(page, 1280, 720);
+	await page.waitForTimeout(2000); // long past the settling
+	expect(await fr.locator('body').evaluate(() => [(window as any).wheeled, (window as any).fitPresses ?? 0])).toEqual([true, 0]);
+});
+
+// A diagram that loads below the fold: the viewer cannot frame it until it is scrolled to.
+const belowTheFold = async (page: import('@playwright/test').Page, second: 'big' | 'two') => {
+	const two = JSON.parse(readFileSync(new URL('../src/testdata/networks.json', import.meta.url), 'utf8'));
+	const big = JSON.parse(readFileSync(new URL('../src/testdata/large.json', import.meta.url), 'utf8')).fbd;
+	const paths = ['units/lift/programs/first.fbd', 'units/lift/programs/second.fbd'];
+	fake.bump(3, (d: any) => { d.diff.logic = paths.map((p) => file(p)); d.diff.config = []; });
+	fake.state.diagrams[paths[0]] = { path: paths[0], lang: 'fbd', ...two };
+	fake.state.diagrams[paths[1]] = { path: paths[1], lang: 'fbd', ...(second === 'two' ? two : { base: { model: big.base }, head: { model: big.head } }) };
+	await page.addInitScript(() => {
+		if (!location.pathname.endsWith('/diagram/host.html')) return;
+		addEventListener('click', (e) => { if ((e.target as Element).closest?.('.svelte-flow__controls-fitview')) (window as any).fitPresses = ((window as any).fitPresses ?? 0) + 1; }, true);
+	});
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await open(page);
+	const card = page.locator('article.card');
+	await shown(card);
+	const frame = card.locator(`iframe[title="Diagram of ${paths[1]}"]`);
+	await expect(frame).toHaveCount(1);
+	expect((await frame.boundingBox())!.y, 'the second diagram starts below the fold').toBeGreaterThan(720);
+	await page.waitForTimeout(8000); // longer than the watch of a framed picture lasts
+	await frame.scrollIntoViewIfNeeded();
+	const fr = page.frameLocator(`iframe[title="Diagram of ${paths[1]}"]`);
+	await expect(fr.locator('.svelte-flow__node').first()).toBeVisible({ timeout: 15000 });
+	await page.waitForTimeout(2000);
+	const read = () => fr.locator('.svelte-flow').evaluate((f) => {
+		const p = f.getBoundingClientRect();
+		return {
+			zoom: parseFloat(/scale\(([\d.]+)\)/.exec((f.querySelector('.svelte-flow__viewport') as HTMLElement).style.transform)![1]),
+			outside: [...f.querySelectorAll('.svelte-flow__node')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < p.left || r.top < p.top || r.right > p.right || r.bottom > p.bottom; }).length,
+			presses: (window as any).fitPresses ?? 0,
+		};
+	});
+	return { fr, read };
+};
+
+test('a big program below the fold opens at the readable zoom, and has the overview map', async ({ page }) => {
+	const { fr, read } = await belowTheFold(page, 'big');
+	const got = await read();
+	expect([got.zoom, got.presses]).toEqual([0.9, 0]);
+	expect(got.outside).toBeGreaterThan(0);
+	await expect(fr.locator('.svelte-flow__minimap')).toBeVisible();
+});
+
+test('a two-network program below the fold has every block in view when scrolled to, and no map', async ({ page }) => {
+	const { fr, read } = await belowTheFold(page, 'two');
+	expect((await read()).outside).toBe(0);
+	await expect(fr.locator('.svelte-flow__minimap')).toBeHidden();
 });
 
 // The rule behind the card: nobody reaches Approve without a visible sign of every changed file, and of what a
