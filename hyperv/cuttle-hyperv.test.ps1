@@ -77,6 +77,8 @@ try {
 } finally { if (Test-Path "$t\link") { [IO.Directory]::Delete("$t\link") }; if (Test-Path $t) { [IO.Directory]::Delete($t, $true) } }
 
 # --- another firewall: by Windows's list of those that took a part over, and by those that say they are on ---
+# Windows Server, which CI has, keeps no such list.
+if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Same 'other firewalls, as this machine has them' @(Get-OtherFirewalls) @() }
 Same 'other firewalls' (& {
         function New-Object { param($ComObject) [pscustomobject]@{ DisplayName = 'boot only'; RuleCategories = @(0) }; [pscustomobject]@{ DisplayName = 'took over'; RuleCategories = @(0, 2) } }
         function Get-CimInstance { [pscustomobject]@{ displayName = 'is on'; productState = 0x41000 }; [pscustomobject]@{ displayName = 'is off'; productState = 0x40000 } }

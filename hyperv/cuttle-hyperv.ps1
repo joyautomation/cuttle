@@ -317,7 +317,8 @@ function Get-FirewallFaults([string]$alias) {
 }
 
 function Get-OtherFirewalls {
-    foreach ($p in New-Object -ComObject HNetCfg.FwProducts) { if (@($p.RuleCategories) -contains 2) { $p.DisplayName } } # 2: the firewall's rules
+    $list = New-Object -ComObject HNetCfg.FwProducts
+    if ($list.Count) { foreach ($p in $list) { if (@($p.RuleCategories) -contains 2) { $p.DisplayName } } } # 2: the firewall's rules
     # Those that say they are on, by a bit of their state.
     Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct | Where-Object { $_.productState -band 0x1000 } | ForEach-Object { $_.displayName }
 }
