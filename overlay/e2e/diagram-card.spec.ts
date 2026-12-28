@@ -455,6 +455,26 @@ test('a two-network program below the fold has every block in view when scrolled
 	await expect(fr.locator('.svelte-flow__minimap')).toBeHidden();
 });
 
+test('the watch for a framed picture ends on a diagram that is never framed', async ({ page }) => {
+	// In the viewer's frame: count the animation frames that host.js asks for.
+	await page.addInitScript(() => {
+		if (!location.pathname.endsWith('/diagram/host.html')) return;
+		const raf = requestAnimationFrame.bind(window);
+		window.requestAnimationFrame = (cb) => { if (new Error().stack!.includes('/host.js')) (window as any).asked = ((window as any).asked ?? 0) + 1; return raf(cb); };
+	});
+	await open(page);
+	const card = page.locator('article.card');
+	await shown(card);
+	const body = page.frameLocator('iframe[title="Diagram of units/lift/programs/seal.ld"]').locator('body');
+	await expect(body).toContainText('Latch', { timeout: 15000 });
+	const asked = () => body.evaluate(() => (window as any).asked ?? 0);
+	await expect.poll(asked).toBeGreaterThan(0);
+	await page.waitForTimeout(8000); // longer than the wait, with the frame on screen
+	const then = await asked();
+	await page.waitForTimeout(500);
+	expect(await asked()).toBe(then);
+});
+
 // The rule behind the card: nobody reaches Approve without a visible sign of every changed file, and of what a
 // diagram does not show. A diagram file's code change is open, with its plain line, until its diagram is drawn
 // and covers the whole change.

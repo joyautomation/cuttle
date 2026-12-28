@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -189,19 +190,34 @@ func waitFor(t *testing.T, what string, within time.Duration, cond func() bool) 
 	}
 }
 
+// The ports that freePort hands out, below the range the kernel picks from for
+// a listener on :0 (32768 and up). A port taken from there and given back could
+// be another listener's by the time serve, which starts its units first, gets
+// to listen on it. They end below 18000: the tests of other packages, which run
+// beside these, give ports from there on to units.
+const portLo, portSpan = 10000, 8000
+
+var portNext atomic.Uint32 // the offset from portLo to try next
+
+func init() { portNext.Store(rand.Uint32N(portSpan)) }
+
+// freePort gives a port that nothing listens on now, and never the same one
+// twice in a test run.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range portSpan {
+		port := portLo + int(portNext.Add(1)%portSpan)
+		if l, err := net.Listen("tcp", ":"+itoa(port)); err == nil {
+			l.Close()
+			return port
+		}
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port")
+	return 0
 }
 
 // unitPorts returns the first of the 21 ports that a test gives serve's units.
-// They are below the ports that the kernel picks for a listener on :0, which
-// is where freePort's come from: a unit must never get the front's port.
+// They are above freePort's: a unit must never get the front's port.
 func unitPorts() int { return 20000 + rand.IntN(10000) }
 
 // e2e is a built cuttle, a fake naut, a seeded repo and a state dir, all
@@ -274,17 +290,15 @@ func (e *e2e) serve(env []string, args ...string) *proc {
 	srv := start(t, "serve", env, e.cuttle, append([]string{"serve", "--repo", e.repo, "--state", e.state, "--addr", addr,
 		"--naut", e.naut, "--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo + 20), "--round-timeout", "2m"}, args...)...)
 	// A unit that isn't well at the start holds it for the reconciler's 30 s.
+	// serve's own line, which it prints once it listens: an answer on the port
+	// could be another process's, with serve still on its way to fail.
 	waitFor(t, "serve to listen", 75*time.Second, func() bool {
 		select {
 		case <-srv.done:
 			t.Fatalf("serve exited: %v", srv.cmd.ProcessState)
 		default:
 		}
-		c, err := net.Dial("tcp", addr)
-		if err == nil {
-			c.Close()
-		}
-		return err == nil
+		return strings.Contains(srv.out.String(), "cuttle serve: instance ")
 	})
 	return srv
 }
