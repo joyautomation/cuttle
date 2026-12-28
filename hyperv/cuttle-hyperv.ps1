@@ -308,7 +308,7 @@ function Exit-Lock { if ($script:Lock) { $script:Lock.Dispose(); $script:Lock = 
 
 $EventSource = 'Cuttle'
 # 1: started. 2: not started. 3: taken down. 4: it should be off, and isn't. 5: another run was at work.
-function Write-Log([int]$id, [string]$text) {
+function Write-Happening([int]$id, [string]$text) {
     Say $text
     $type = switch ($id) { 1 { 'Information' } 5 { 'Information' } default { 'Error' } }
     if ($text.Length -gt 8000) { $text = $text.Substring(0, 8000) + ' ...' }
@@ -1004,8 +1004,8 @@ function Stop-Within($v, [int]$seconds) {
 function Stop-Ours($machines, [string[]]$why) {
     $left = 0; $reasons = "`n" + ($why -join "`n")
     foreach ($v in $machines) {
-        try { $how = Stop-Within $v 120; Write-Log 3 "The virtual machine $VmName was $how, because something is not as it must be. $StaysOff$reasons" }
-        catch { $left++; Write-Log 4 "The virtual machine $VmName must be off and can't be stopped ($($_.Exception.Message)). This is tried again within 10 minutes. Or restart Windows.$reasons" }
+        try { $how = Stop-Within $v 120; Write-Happening 3 "The virtual machine $VmName was $how, because something is not as it must be. $StaysOff$reasons" }
+        catch { $left++; Write-Happening 4 "The virtual machine $VmName must be off and can't be stopped ($($_.Exception.Message)). This is tried again within 10 minutes. Or restart Windows.$reasons" }
     }
     return $left
 }
@@ -1028,8 +1028,8 @@ function Invoke-Start {
         if ($on) { Say 'the machine is on already, and every setting is as it must be'; return }
         Start-VM -Name $VmName
         if ("$((Get-VM -Name $VmName).State)" -ne 'Running') { Stop-Here 'Hyper-V did not start it.' }
-        Write-Log 1 "The virtual machine $VmName was started. Every setting is as it must be."
-    } catch { Write-Log 2 "The virtual machine $VmName was not started. $StaysOff`n$($_.Exception.Message)"; throw }
+        Write-Happening 1 "The virtual machine $VmName was started. Every setting is as it must be."
+    } catch { Write-Happening 2 "The virtual machine $VmName was not started. $StaysOff`n$($_.Exception.Message)"; throw }
 }
 
 # Every 10 minutes. It only ever takes the machine down. Whatever it can't read counts as wrong.
@@ -1038,13 +1038,13 @@ function Invoke-Watch {
     # What it can wait for is -Start, -Update or -Remove. None of them opens anything while the machine is on, so after the wait it looks all the same.
     try { Enter-Lock 0 }
     catch {
-        Write-Log 5 "Another run of cuttle-hyperv.ps1 is at work. This round waits for it, $LockSeconds seconds at most, and looks then in any case."
+        Write-Happening 5 "Another run of cuttle-hyperv.ps1 is at work. This round waits for it, $LockSeconds seconds at most, and looks then in any case."
         try { Enter-Lock $LockSeconds } catch { Say 'it is still at work' }
     }
     $why = @(); $id = ''; $s = $null
     try { $s = Read-Settings; $id = "$($s.VmId)" } catch { $why = @("the settings can't be read: $($_.Exception.Message)") }
     try { $on = @(Get-OurMachines $id | Where-Object { Test-On $_ }) }
-    catch { Write-Log 4 "It can't be told whether the virtual machine $VmName is on, so it can't be stopped: $($_.Exception.Message). This is tried again within 10 minutes. $($why -join '; ')"; throw }
+    catch { Write-Happening 4 "It can't be told whether the virtual machine $VmName is on, so it can't be stopped: $($_.Exception.Message). This is tried again within 10 minutes. $($why -join '; ')"; throw }
     if (-not $on) { return }
     if (-not $why) {
         if ((Test-All $s) -eq 0) { return }
