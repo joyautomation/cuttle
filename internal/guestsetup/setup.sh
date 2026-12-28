@@ -333,6 +333,9 @@ Domains=~.
 LLMNR=no
 MulticastDNS=no
 CONF
+  # systemd refuses the sixth start of a service within 10 seconds, and this guest would be left without names. This
+  # clears its count.
+  systemctl reset-failed systemd-resolved.service
   systemctl restart systemd-resolved.service
   # Read back: the network's own settings can name another server too.
   n=0

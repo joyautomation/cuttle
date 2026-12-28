@@ -323,8 +323,8 @@ hv_down() {
   ! sudo systemctl start "$u" || die "$u starts by hand"
   ! pgrep -u cuttle || die "something of the account runs"
   # A sign-in of the account, by PAM as ssh does it: logind makes a session, and asks for the account's unit again.
-  sudo systemd-run --quiet --wait --collect -p User=cuttle -p PAMName=login /bin/true || echo "the sign-in: $?"
-  sudo journalctl -q -b -o cat _COMM=systemd-logind | grep "New session .* of user cuttle" || die "logind saw no sign-in"
+  sudo systemd-run --quiet --wait --collect --pipe -p User=cuttle -p PAMName=login /bin/sh -c 'echo "session $XDG_SESSION_ID"' |
+    grep -E '^session [a-z0-9]+$' || die "logind gave the sign-in no session"
   [ "$(systemctl is-active "$u")" = inactive ] || die "$u is $(systemctl is-active "$u") after a sign-in"
   ! pgrep -u cuttle || die "something of the account runs after a sign-in"
   hv_quiet

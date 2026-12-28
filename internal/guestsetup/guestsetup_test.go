@@ -300,6 +300,9 @@ table inet cuttle_egress {
 	if !strings.Contains(unit, "\nBefore=network-pre.target\nBefore=user@1234.service\n") || strings.Contains(unit, "$") {
 		t.Errorf("the firewall's unit doesn't name the account's:\n%s", unit)
 	}
+	if n := strings.Count(text, "restart systemd-resolved"); n != 1 || !strings.Contains(text, "\n  systemctl reset-failed systemd-resolved.service\n  systemctl restart systemd-resolved.service\n") {
+		t.Errorf("%d restarts of the guest's DNS service, or one that systemd may refuse", n)
+	}
 	// This, and not the line above, is what keeps the account down without its rules.
 	if d := between(t, text, "  put \"/etc/systemd/system/user@$uid.service.d/cuttle-egress.conf\" <<'UNIT'", "UNIT"); d != "[Unit]\nRequires=cuttle-egress.service\nAfter=cuttle-egress.service\n" {
 		t.Errorf("the account's unit has %q", d)
