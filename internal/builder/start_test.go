@@ -123,6 +123,7 @@ type asked struct {
 	has      func(string) bool
 	holdsErr error
 	asked    *int
+	untold   bool // main went there without its go-ahead
 }
 
 func (a asked) HeldHead(ctx context.Context, head string) (string, error) {
@@ -131,11 +132,24 @@ func (a asked) HeldHead(ctx context.Context, head string) (string, error) {
 	}
 	return a.held, a.err
 }
+func (a asked) Announced(context.Context, string) (bool, error) { return !a.untold, nil }
 func (a asked) MainHolds(ctx context.Context, c string) (bool, error) {
 	if a.asked != nil {
 		*a.asked++
 	}
 	return a.has != nil && a.has(c), a.holdsErr
+}
+
+// Main that somebody put on the server by hand, without its go-ahead, is no push that went
+// through: the other instances haven't heard of it, so nothing is noted as pushed.
+func TestAMainWithoutItsGoAheadIsNoPush(t *testing.T) {
+	for _, untold := range []bool{false, true} {
+		h := &history{t: t, n: 3, reqs: []store.Request{done(1, &yes), undoes(done(2, &no), "r-1"), done(3, nil)},
+			remote: asked{held: "m3", has: func(string) bool { return true }, untold: untold}}
+		if p := h.must(); p.Commit != "m3" || slices.Contains(p.arrived, "r-2") == untold {
+			t.Errorf("untold %v: starts on %s, noted as pushed: %v", untold, p.Commit, p.arrived)
+		}
+	}
 }
 
 // A revert that ended while Cuttle ran without a remote is on the plant, and no push
@@ -385,6 +399,7 @@ func (d *askedAt) HeldHead(ctx context.Context, head string) (string, error) {
 	d.at = append(d.at, x)
 	return head, nil
 }
+func (d *askedAt) Announced(context.Context, string) (bool, error) { return true, nil }
 func (d *askedAt) MainHolds(ctx context.Context, _ string) (bool, error) {
 	x, _ := ctx.Deadline()
 	d.at = append(d.at, x)

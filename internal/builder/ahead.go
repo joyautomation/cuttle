@@ -111,6 +111,11 @@ func (b *Builder) mayGoNow(ctx context.Context, r store.Request) (g goes, err er
 	if !plain {
 		return goes{}, &store.WrongStateError{State: r.Shown(), Why: notPlain(r)}
 	}
+	if why, err := b.staysHere(ctx, r); err != nil {
+		return goes{}, err
+	} else if why != "" {
+		return goes{}, &store.WrongStateError{State: r.Shown(), Why: why}
+	}
 	g, busy, err := b.goesAlong(ctx, r)
 	if err != nil {
 		return goes{}, err

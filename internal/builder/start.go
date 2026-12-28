@@ -208,6 +208,12 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 		p.Commit, why = s.lastOr(rv.Merge), api.UnpushedDown
 	}
 	if has {
+		// main alone can be there, put by hand: then the other instances haven't heard of it, and
+		// its push stays owed.
+		if told, err := s.Remote.Announced(ctx, rv.Merge); err != nil || !told {
+			s.Logf("cuttle serve: the remote has the revert %s, and no go-ahead for it that Cuttle knows of (%v): starting on %s; local main is %s", rv.ID, err, p.Commit, s.Head)
+			return nil
+		}
 		// What lies below it is there too: a record that says otherwise would take a later
 		// start, one that can't ask, back to before that.
 		for _, r := range all {

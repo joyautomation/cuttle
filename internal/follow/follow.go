@@ -530,25 +530,22 @@ func (f *Follower) moves(ctx context.Context, c string, sys *system.System) erro
 			return fmt.Errorf("the version obeyed now can't be read: %v", err)
 		}
 	}
-	all, err := f.Repo.Homes(ctx, c, "")
+	homes, err := f.Repo.Homes(ctx, c, "")
 	if err != nil {
 		return err
 	}
-	since := all
 	if was != "" {
-		if since, err = f.Repo.Homes(ctx, c, was); err != nil {
+		since, err := f.Repo.Homes(ctx, c, was)
+		if err != nil {
 			return err
 		}
-	}
-	for _, u := range sys.UnitsOn(me) {
-		homes := all[u]
-		if had[u] {
-			homes = since[u]
+		for u := range had {
+			homes[u] = since[u]
 		}
-		for h := range homes {
-			if h != me {
-				return refuse("it moves the unit %s here, which was on %s: that one may run it still, so Cuttle can't move a unit yet. Give the unit another name on %s", u, h, me)
-			}
+	}
+	for _, m := range system.Moves(nil, sys, homes) {
+		if m.To == me {
+			return refuse("it moves the unit %s here, which was on %s: that one may run it still, so Cuttle can't move a unit yet. Give the unit another name on %s", m.Unit, strings.Join(m.From, " and "), me)
 		}
 	}
 	return nil

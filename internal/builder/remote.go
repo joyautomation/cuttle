@@ -84,6 +84,9 @@ type Remote interface {
 	// Signs reports whether each push of main takes a signed go-ahead for the instances
 	// along. Main alone on the server isn't enough then.
 	Signs() bool
+	// Announced reports whether the server's go-ahead has every instance run commit, or a
+	// version that comes after it. Always, when Cuttle doesn't sign.
+	Announced(ctx context.Context, commit string) (bool, error)
 	// CanSign refuses a commit that couldn't get a go-ahead: it is asked before the commit
 	// lands on main. Without a key it refuses only what a start with one left behind forbids.
 	// Without ask the server isn't asked, and only what is known here counts: a revert that

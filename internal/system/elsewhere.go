@@ -2,6 +2,7 @@ package system
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/joyautomation/cuttle/internal/contract"
 )
@@ -16,6 +17,51 @@ func (s *System) on(unit string) string {
 		}
 	}
 	return ""
+}
+
+// Moves are the units that next puts on another instance than one that had them before,
+// sorted. homes are the instances that any version so far had a unit on: an instance that is
+// cut off runs a unit until it hears that it shouldn't, so one that is new on an instance must
+// never have been on another. prev is the version before next, whose units stay as they are;
+// it may be nil.
+func Moves(prev, next *System, homes map[string]map[string]bool) []Move {
+	var out []Move
+	for _, a := range next.Assign {
+		if prev.on(a.Unit) == a.On {
+			continue
+		}
+		var from []string
+		for h := range homes[a.Unit] {
+			if h != a.On {
+				from = append(from, h)
+			}
+		}
+		if len(from) > 0 {
+			slices.Sort(from)
+			out = append(out, Move{a.Unit, from, a.On})
+		}
+	}
+	slices.SortFunc(out, func(a, b Move) int { return strings.Compare(a.Unit, b.Unit) })
+	return out
+}
+
+// Move is a unit that goes to To, and was on From at some time.
+type Move struct {
+	Unit string
+	From []string
+	To   string
+}
+
+// Stops are the units that an instance had in prev and not in next, "pump on plc-2", sorted.
+func Stops(prev, next *System) []string {
+	var out []string
+	for _, a := range prev.Assign {
+		if next.on(a.Unit) != a.On {
+			out = append(out, a.Unit+" on "+a.On)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Elsewhere says which units a change reaches that another instance than here runs.

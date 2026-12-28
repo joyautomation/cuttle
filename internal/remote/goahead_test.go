@@ -1309,3 +1309,38 @@ func TestNoLoginInTheAddress(t *testing.T) {
 		}
 	}
 }
+
+// A change that takes the last other instance out of the system is news for it: main never
+// goes there without the go-ahead that says so, with the key or, later, without it.
+func TestAnInstanceThatIsTakenOutHearsOfIt(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	g.server("update-ref", "refs/heads/main", g.main)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	was := g.main
+	out := g.merge("system.yaml", oneInstance)
+	g.hook("pre-receive", `while read o n r; do case $r in refs/cuttle/*) echo no such refs here >&2; exit 1;; esac; done`)
+	if err := g.r.PushMain(ctx, out); err == nil {
+		t.Error("main went there alone")
+	}
+	if got := g.server("rev-parse", "refs/heads/main"); strings.TrimSpace(got) != was {
+		t.Errorf("the server's main is %s", got)
+	}
+	r, err := New(g.r.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.WithoutKey(g.repo, func(string, ...any) {})
+	if err := r.CanSign(ctx, out, true); err == nil {
+		t.Error("without the key it may go there alone")
+	}
+	g.hook("pre-receive", "")
+	g.ok(g.r.PushMain(ctx, out))
+	g.has(out)
+	if told, err := g.r.Announced(ctx, was); err != nil || !told {
+		t.Errorf("the version before: %v, %v", told, err)
+	}
+	if told, err := g.r.Announced(ctx, g.merge("f", "later")); err != nil || told {
+		t.Errorf("one that nobody pushed: %v, %v", told, err)
+	}
+}

@@ -341,7 +341,8 @@ worked before can be refused. **When it is, `cuttle serve` exits and starts no u
 | your instance `is not the builder` | Run Cuttle as the builder, or give this instance the builder role. |
 
 A second machine that runs its own units with its own `cuttle serve` today **stops running them after the upgrade**:
-only the builder is served, and nothing runs the other instances' units yet.
+without more, only the builder is served. To have it follow the builder, see
+[An instance that follows the builder](docs/Git-server.md#an-instance-that-follows-the-builder).
 
 To edit `system.yaml`, stop Cuttle and change it through a clone of the system repository (with the `DEMO` of step 2):
 
@@ -366,7 +367,8 @@ commit (not squashed or rebased). Then bring the merge back before starting Cutt
 The steps were run without a git server, and with a `file://` one: the plain push, and a merge commit made with
 `git merge` in place of a pull request.
 
-A change that would move the builder or rename its instance can't be approved: Cuttle can't do that yet. The card and
+A change that would move the builder or rename its instance can't be approved: Cuttle can't do that yet. Everybody signs
+in once more after the upgrade, since each instance now has a session of its own. The card and
 the agent name a unit on another instance as not confirmed, never as applied. A program that waits for the state
 `applied` must also take `applied-here` and `unconfirmed`.
 
@@ -457,3 +459,4 @@ the agent name a unit on another instance as not confirmed, never as applied. A 
 - [A runner on another machine](docs/Remote-runner.md)
 - [A revert before the git server has it](docs/Git-server.md)
 - [Signed go-aheads, for several instances](docs/Git-server.md#signed-go-aheads-for-several-instances)
+- [An instance that follows the builder](docs/Git-server.md#an-instance-that-follows-the-builder)

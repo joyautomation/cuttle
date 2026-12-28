@@ -83,7 +83,25 @@ func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.P
 
 // several reports whether a system of these instances can have a reader of the go-aheads,
 // or another builder: then main never goes up without one.
-func (s *signing) several(instances []string) bool { return len(instances) > 1 || s.others }
+func (s *signing) several(ctx context.Context, instances []string) bool {
+	return len(instances) > 1 || s.others || severalBefore(ctx, s.store)
+}
+
+// severalBefore reports whether the last go-ahead that landed names several instances: one
+// that a change takes out of the system hears of it only from the next go-ahead. What can't
+// be read counts as several.
+func severalBefore(ctx context.Context, store GoStore) bool {
+	saved, err := store.GoRefs(ctx)
+	if err != nil {
+		return true
+	}
+	if saved["go"] == "" {
+		return false
+	}
+	data, _, err := store.ReadGoAhead(ctx, saved["go"])
+	var x goahead.Record
+	return err != nil || json.Unmarshal(data, &x) != nil || len(x.Instances) != 1
+}
 
 // Signs implements builder.Remote.
 func (r *Remote) Signs() bool { return r.sign != nil }
@@ -143,8 +161,8 @@ func (u *unsigned) mayPush(ctx context.Context, commit string) (signedBefore boo
 	if err != nil {
 		return true, err
 	}
-	if len(instances) > 1 {
-		return true, stop("Start it with the key again (--signing-key): this Cuttle signed before, and with several instances main goes to the git server only with a go-ahead")
+	if len(instances) > 1 || severalBefore(ctx, u.store) {
+		return true, stop("Start it with the key again (--signing-key): this Cuttle signed before, and with several instances, or one that is taken out, main goes to the git server only with a go-ahead")
 	}
 	return true, nil
 }
@@ -533,7 +551,7 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return err
@@ -573,7 +591,7 @@ func severalNeedIt(no *notTakenError) error {
 // with what it did.
 func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, instances []string) error {
 	s := r.sign
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	if last.oid == "" && srv.main != commit {
 		if several {
 			return r.firstByHand()
@@ -615,7 +633,7 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	if srv.goAhead == "" && !several {
 		return nil // settle would put it back, which isn't for now
 	}
@@ -643,7 +661,7 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return err
@@ -670,6 +688,40 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	return r.pushAlone(ctx, k, last, several)
 }
 
+// Announced implements builder.Remote.
+func (r *Remote) Announced(ctx context.Context, commit string) (bool, error) {
+	s := r.sign
+	if s == nil {
+		return true, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	srv, err := r.serverRefs(ctx)
+	if err != nil || srv.goAhead == "" {
+		return false, err
+	}
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil || saved["go"] != srv.goAhead {
+		return false, err
+	}
+	k, err := s.mine(ctx, srv.goAhead)
+	if err != nil {
+		return false, err
+	}
+	for _, i := range k.rec.Instances {
+		if i.Commit == commit {
+			continue
+		}
+		if _, err := r.run(ctx, "merge-base", "--is-ancestor", commit, i.Commit); err != nil {
+			if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // readyOr is ready, with a server that takes no go-ahead being no error for one instance.
 func (r *Remote) readyOr(ctx context.Context, head string) error {
 	err := r.ready(ctx, head)
@@ -679,7 +731,7 @@ func (r *Remote) readyOr(ctx context.Context, head string) error {
 	}
 	if in, ierr := r.sign.store.InstancesAt(ctx, head); ierr != nil {
 		return ierr
-	} else if r.sign.several(in) {
+	} else if r.sign.several(ctx, in) {
 		return severalNeedIt(no)
 	}
 	return nil // the push says it
@@ -704,7 +756,7 @@ func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
 	if err != nil {
 		return err
 	}
-	several := s.several(instances)
+	several := s.several(ctx, instances)
 	if s.notTaken != "" {
 		if several {
 			return severalNeedIt(&notTakenError{s.notTaken})
@@ -754,7 +806,7 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 		return "", err
 	}
 	err = r.ready(ctx, head)
-	if err == nil && s.several(instances) {
+	if err == nil && s.several(ctx, instances) {
 		if saved, serr := s.store.GoRefs(ctx); serr == nil && saved["go"] != "" {
 			err = r.atomic(ctx, saved["go"])
 		}
@@ -764,7 +816,7 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 	}
 	var no *notTakenError
 	if errors.As(err, &no) {
-		if !s.several(instances) {
+		if !s.several(ctx, instances) {
 			return no.Error() + ". Changes go there without one, and no other instance could follow this one", nil
 		}
 		if err = severalNeedIt(no); saved["go"] == "" {

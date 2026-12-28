@@ -34,6 +34,11 @@ type memWS struct {
 	keys       []KeyChange // what ManifestKeys answers
 	// clashes is what CaseCollisions answers, by the commit changed to.
 	clashes func(to string) []CaseCollision
+	homes   map[string]map[string]bool // what Homes answers
+}
+
+func (w *memWS) Homes(context.Context, string, string) (map[string]map[string]bool, error) {
+	return w.homes, nil
 }
 
 type memCommit struct {

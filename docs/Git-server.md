@@ -52,6 +52,8 @@ Until the push is through:
 
 - The plant runs a commit that the git server doesn't have. The front page says so in red.
 - Cuttle changes nothing else on the plant. It tries the push again by itself.
+- With a `--signing-key`, a revert that changes a unit of another instance, or which instance has a unit, isn't offered: that
+  instance hears of it only through the git server.
 - **Don't go back to an older version of Cuttle.** That one starts the plant on the git server's commit, which still
   has the change that you took out.
 - **Don't move `main` of the system repository back.** `cuttle serve` doesn't start when `main` lacks such a revert. Put
@@ -67,8 +69,8 @@ commit that it may run and a hash of that commit's files. `main` and the go-ahea
 exceptions: the first go-ahead follows `main`, with one instance `main` can go alone to a server that takes no go-aheads, and
 somebody can let `main` in by hand. In the first and the last case Cuttle adds the go-ahead.
 
-`cuttle serve` doesn't follow another instance's go-aheads yet. This is the builder's half. A system that never had a
-`--signing-key` works as before.
+The other instances obey it: see [An instance that follows the builder](#an-instance-that-follows-the-builder). A system that
+never had a `--signing-key` works as before.
 
 ### Make the keys
 
@@ -93,6 +95,10 @@ Then start the builder with its private key and the other one's public key:
 ```sh
 cuttle serve ... --signing-key ~/keys/plc-1.key --builder-key ~/keys/plc-2.key.pub
 ```
+
+**A unit's process runs as the same user as serve, so it is trusted like serve; today only cuttle check's rules on the
+manifest keep a unit from naming paths on the machine.** On the builder that also covers the
+file behind `--signing-key`: a unit's process there could read it.
 
 Keep the key files out of the system repo, the state folder, `/usr` and the other folders that a sandbox can read. `serve`
 refuses a key there. Keys never come from the repo or from `system.yaml`, since a request can change those.
@@ -172,7 +178,7 @@ A thief needs the key **and** the right to push. Take the right away first, sinc
 1. Withdraw the builders' push access at the git server, and give a new token only to the builder that you trust. Then look at
    what the server's `main` has. It must be what you approved.
 2. Make a new key with `cuttle builder-key new`. If the other builder's key stays, name its public file with `--system-from`.
-   Give every instance the new public key.
+   Every instance has to join again with it (step 5).
 3. Stop `cuttle serve`. The last go-ahead is signed with the old key, and with the new one Cuttle would refuse every change
    because of it. Remove it here and on the server.
 
@@ -188,5 +194,95 @@ git --git-dir ~/system.git push https://git.example.com/plant.git :refs/cuttle/g
 4. Start `cuttle serve` with the new `--signing-key`. When the server's `main` and Cuttle's are the same commit, it signs the
    first go-ahead at once.
 
-For a key that is lost, with no copy, do steps 2 to 4. The lines leave it in place when Cuttle has saved that another instance
+5. For every other instance make a new file (`cuttle instance add`), carry it there and join with `--new-keys`, after you
+   have compared the key ids. Until then the instance runs on with what it has.
+
+For a key that is lost, with no copy, do steps 2 to 5. The lines leave it in place when Cuttle has saved that another instance
 is the builder now, and it goes on refusing.
+
+## An instance that follows the builder
+
+A second machine runs its own units with `cuttle serve --follow <the git server>`. It asks the server for a new go-ahead every
+10 seconds, checks it with keys that you carried there, and brings its units to the version that it names. It never pushes,
+and it needs no way to the builder. Requests are made and approved on the builder.
+
+### Set one up
+
+1. On the builder, get the instance and its units into `system.yaml` with a normal request, and have it merged.
+2. On the builder, make the file for it:
+
+```sh
+cuttle instance add plc-2 --repo ~/system.git --signing-key ~/keys/plc-1.key --out plc-2.join
+```
+
+   Name every other builder's public file with `--builder-key`.
+3. Carry the file to the new machine yourself, on a stick or with `scp`. Nothing in it is secret, but whoever can change it
+   on the way chooses whom the instance obeys. **One file is for one machine**: two that join with it would both run its
+   units, and Cuttle can't see that yet.
+4. On the new machine:
+
+```sh
+cuttle instance join plc-2.join --state ~/state
+```
+
+   Compare the key ids that it prints with those that `add` printed. It also prints the instance's own sign-in token, once.
+5. Give the machine a token for the git server that can **only read**, in a file with mode 0600. Cuttle can't check that it
+   is one. Then start it, with the sign-in token in `CUTTLE_TOKEN`:
+
+```sh
+cuttle serve --follow https://git.example.com/plant.git --follow-token-file ~/git.token --state ~/state
+```
+
+The flags for a builder (`--repo`, `--remote...`, `--signing-key`, runners) are refused with `--follow`. The front page shows
+the version, the number of the go-ahead, when the server was last heard, and why something isn't obeyed.
+
+**A unit's process runs as the same user as serve, so it is trusted like serve; today only cuttle check's rules on the
+manifest keep a unit from naming paths on the machine.**
+
+### What it obeys, and what not
+
+It runs a version only if a carried key signed it for this instance, the go-ahead is newer than every one before and follows
+them without a gap, and the files are exactly the signed ones, at every start of a unit. It also refuses a version that
+`cuttle check` refuses, even a signed one. **Whatever is refused, or can't be reached, leaves the units running as they are.**
+
+- **The server is gone:** the units run on. After a restart it waits 15 seconds for the server and then starts them on the
+  saved version. The page says so.
+- **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
+  go-ahead comes.
+- **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units
+  stop, and where.
+- **A unit can't move to another instance yet**, and an instance that has units can't be renamed. The old one could be cut off
+  and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. Give the unit a
+  new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
+  mistake. What the old one had saved doesn't come along.
+
+### Join again
+
+- **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. An
+  old file works too, but go-aheads from after it was made could then be played back to the instance, so after a day `join`
+  wants `--old-file`.
+- **The builder has other keys:** join with `--new-keys`.
+- With the same keys, `join` never goes below the go-ahead that the instance has obeyed.
+
+### Put an instance back from a copy
+
+A copy of the state folder knows only the go-aheads up to that day. When `serve` sees that its state is from a copy, it starts
+no unit until you say that no other copy of the instance runs:
+
+```sh
+cuttle instance confirm --state ~/state
+```
+
+| Put back how | Does it see it? |
+|---|---|
+| The state folder, copied with `cp`, `tar` or `rsync` | yes |
+| The machine's system installed anew, with the old state | yes |
+| **The whole disk from an image, a snapshot of the machine or of the file system** | **no** |
+| **A clone that runs beside the first machine** | **no**, unless it got a machine id of its own |
+
+It sees this on ext4, xfs and btrfs. On any other file system it warns at every start that it can't tell. Tried in a virtual
+machine: a copied folder on ext4, and that ext4, xfs and btrfs don't raise a false alarm after a remount.
+
+What it can't see is on you. **After a disk image or a snapshot, start the machine with its network to the outputs unplugged
+and `cuttle serve` off, and make sure that the old one is gone.** Once it reaches the git server, it runs the newest version. If
+it can't reach it, it starts the units on the older version that the copy had.

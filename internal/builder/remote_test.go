@@ -32,6 +32,7 @@ type fakeRemote struct {
 	onKeep      func() // runs inside KeepBranch, outside the lock
 	onCheckMain func() // runs inside CheckMain/HeldHead, outside the lock
 
+	unannounced bool // main is there without its go-ahead
 	signs       bool
 	canSign     error
 	askedServer []bool // each CanSign
@@ -100,6 +101,9 @@ func (f *fakeRemote) KeepBranch(ctx context.Context, id, c string) error {
 }
 func (f *fakeRemote) HasCI() bool { return !f.noCI }
 func (f *fakeRemote) Signs() bool { return f.signs }
+func (f *fakeRemote) Announced(context.Context, string) (bool, error) {
+	return !f.unannounced, nil
+}
 func (f *fakeRemote) CanSign(ctx context.Context, c string, ask bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

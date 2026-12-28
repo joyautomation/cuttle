@@ -903,7 +903,11 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 		if err != nil {
 			return err
 		}
-		x.Flags = Flags(*x, changed, ing, *l, keys)
+		topo, err := b.topology(ctx, x.Base, ing.Commit, changed)
+		if err != nil {
+			return err
+		}
+		x.Flags = withTopology(Flags(*x, changed, ing, *l, keys), topo)
 		if needs != nil {
 			x.Flags = append(x.Flags, *needs)
 		}
@@ -1110,8 +1114,8 @@ func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.Ga
 // change, the ones that came from the run (refused, skipped, timed out,
 // over budget), and rebase-moved if the change is not what the reviewer
 // saw: a path they didn't see, or a flag that changed.
-func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys []KeyChange, needs *store.Flag, clashes []CaseCollision, round store.Round, seen []string) []store.Flag {
-	fresh := Flags(x, changed, Ingested{}, round, keys)
+func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys []KeyChange, needs *store.Flag, clashes []CaseCollision, topology string, round store.Round, seen []string) []store.Flag {
+	fresh := withTopology(Flags(x, changed, Ingested{}, round, keys), topology)
 	if needs != nil {
 		fresh = append(fresh, *needs)
 	}
@@ -1138,6 +1142,9 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 			part := string(f.Kind) + ":" + strings.Join(ps, ",")
 			if len(ps) == 1 && ps[0] == system.LabelsFile {
 				part += ":" + f.Detail // other old or new needs than the reviewer saw
+			}
+			if f.Kind == store.FlagSystem {
+				part += ":" + f.Detail // which units stop
 			}
 			if f.Kind == store.FlagCaseCollision {
 				part += ":" + f.Detail // what it deletes, and how many names aren't in Paths
@@ -1382,6 +1389,10 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		if err != nil {
 			return err
 		}
+		topo, err := b.topology(ctx, head, rp.Commit, changed)
+		if err != nil {
+			return err
+		}
 		seen, err := b.changedSince(ctx, r.Base, r.Latest().Commit)
 		if err != nil {
 			return err
@@ -1393,7 +1404,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree,
 				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
-			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, round, seen)
+			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, topo, round, seen)
 		}
 		r.Rounds, r.Flags = slices.Clone(r.Rounds), slices.Clone(r.Flags)
 		rebase(&r)
@@ -1749,12 +1760,17 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 	for i, f := range d {
 		paths[i] = f.Path
 	}
+	away, none := system.Elsewhere(prev, next, b.Instance, touches(paths))
+	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere = away, none }, nil
+}
+
+// touches says of a unit whether a change of these paths alters what it runs.
+func touches(paths []string) func(unit string) bool {
 	all := ChangedByUnit(paths)
-	away, none := system.Elsewhere(prev, next, b.Instance, func(unit string) bool {
+	return func(unit string) bool {
 		own, root := reconcile.Touches(all, unit)
 		return own || root
-	})
-	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere = away, none }, nil
+	}
 }
 
 // nameLast has the line of a unit that is down and that this apply didn't bring up name the version

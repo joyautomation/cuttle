@@ -51,6 +51,7 @@ func TestFakeNautProcess(t *testing.T) {
 	mux.HandleFunc("/api/program", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"scans":%d,"programs":[]}`, scans)
 	})
+	mux.HandleFunc("/test/program", func(w http.ResponseWriter, r *http.Request) { w.Write(b) })
 	t.Fatal(http.ListenAndServe(os.Getenv("NAUTILUS_ADDR"), mux))
 }
 
