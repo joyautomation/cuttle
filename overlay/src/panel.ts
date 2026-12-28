@@ -34,7 +34,7 @@ export function rowNotes(r: Summary): string[] {
 	const out: string[] = [];
 	if (r.picked_by) out.push(`picked up by ${clean(r.picked_by)}`);
 	if (r.state === 'queued' && r.waiting) out.push(WAITS[r.waiting] ?? 'waiting for a runner');
-	if (r.remote_wait) out.push(REMOTE[r.remote_wait] ?? 'waiting for the remote');
+	if (r.remote_wait) out.push(r.remote_no_ci && r.remote_wait === 'ci' ? 'waiting for the remote' : REMOTE[r.remote_wait] ?? 'waiting for the remote');
 	if (r.elsewhere?.length) out.push(awayText(r.elsewhere));
 	return out;
 }

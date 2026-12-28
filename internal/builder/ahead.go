@@ -622,6 +622,9 @@ func (b *Builder) offerBranch(ctx context.Context, r store.Request) (up bool, ch
 		b.Logf("builder: %s: pushing its branch: %v", r.ID, err)
 		return false, "", ""
 	}
+	if !b.Remote.HasCI() {
+		return true, ". This git server has no checks of its own", ""
+	}
 	var res CIResult
 	if err := b.ask(ctx, func(ctx context.Context) (err error) { res, err = b.Remote.CI(ctx, r.Merge); return err }); err != nil {
 		b.Logf("builder: %s: reading CI: %v", r.ID, err)

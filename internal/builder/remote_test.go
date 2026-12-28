@@ -13,6 +13,7 @@ import (
 
 // fakeRemote is a scripted remote and CI.
 type fakeRemote struct {
+	noCI        bool
 	mu          sync.Mutex
 	log         []string // every call, in order
 	mainErr     error    // CheckMain
@@ -93,6 +94,8 @@ func (f *fakeRemote) KeepBranch(ctx context.Context, id, c string) error {
 	f.branches[id] = c
 	return nil
 }
+func (f *fakeRemote) HasCI() bool { return !f.noCI }
+
 func (f *fakeRemote) CI(ctx context.Context, c string) (CIResult, error) {
 	if f.onCI != nil {
 		f.onCI()

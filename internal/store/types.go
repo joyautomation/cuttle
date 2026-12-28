@@ -138,6 +138,11 @@ type RemoteGate struct {
 	// AtBranch is the commit that Cuttle's last push of Branch put there, "" when none got
 	// through. The commands on the card (GitFix) need it: without it no clone has the commit.
 	AtBranch string `json:"at_branch,omitempty"`
+	// WithoutCI: the staged commit waits for no check of the git server's, and nothing
+	// has to say so any more. Unset on one that was staged while the server had CI.
+	WithoutCI bool `json:"without_ci,omitempty"`
+	// NoCI is set in a view only, never saved: the git server has no checks of its own.
+	NoCI bool `json:"no_ci,omitempty"`
 }
 
 // Trouble is what keeps a revert from getting through the remote. It is Cuttle's own
@@ -417,6 +422,8 @@ const (
 	FlagCIFailed       FlagKind = "ci-failed"       // the remote's CI failed, or never answered
 	FlagRemoteRefused  FlagKind = "remote-refused"  // the remote refused the push or the credential
 	FlagRemoteDiverged FlagKind = "remote-diverged" // the remote's main holds commits Cuttle's doesn't
+	FlagRemoteStopped  FlagKind = "remote-stopped"  // no CI there: a person ended the wait, or its main couldn't be read for too long
+	FlagUnchecked      FlagKind = "no-server-check" // staged while the git server had CI, and went on without it
 	FlagRunnerFailed   FlagKind = "runner-failed"   // the latest round ended without a tree; the card shows the last gated commit
 )
 

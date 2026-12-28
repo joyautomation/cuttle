@@ -286,7 +286,9 @@ so; one rewritten in place with the same size and time isn't noticed. The front 
 `cuttle serve` say when `--naut` leads elsewhere or the checked file is no longer as it was, and failed checks can't be
 approved until the restart.
 
-`cuttle serve --remote <url>` pushes every approved change to a git server of yours before it goes onto the plant. A revert
+`cuttle serve --remote <url>` pushes every approved change to a git server of yours before it goes onto the plant. It
+waits for the checks you name with `--remote-ci-check`; for a git server without CI, give `--remote-no-ci`
+([what that gives up](docs/Git-server.md#a-git-server-without-ci)). A revert
 can go the other way round, with **Apply now, push later** on its card. Read
 [docs/Git-server.md](docs/Git-server.md) first: until the push is through, there are two things not to do.
 

@@ -32,6 +32,7 @@ func init() {
 // like a configured one.
 type remoteFlags struct {
 	url, tokenFile, api, repo *string
+	noCI                      *bool
 	checks                    *stringList
 	poll, start, timeout      *time.Duration
 }
@@ -47,7 +48,8 @@ func addRemoteFlags(fs *flag.FlagSet) *remoteFlags {
 	f.tokenFile = fs.String("remote-token-file", "", "the remote's token (ours, mode 0600); never on a command line")
 	f.api = fs.String("remote-ci-api", "", "the CI API base (default https://api.github.com, only when the remote is on github.com; required otherwise; plain http only on loopback)")
 	f.repo = fs.String("remote-ci-repo", "", "owner/repo on the CI API (default: from the https URL)")
-	fs.Var(f.checks, "remote-ci-check", "a CI check that must pass (repeat for each); at least one is required")
+	fs.Var(f.checks, "remote-ci-check", "a CI check that must pass (repeat for each); at least one is required without --remote-no-ci")
+	f.noCI = fs.Bool("remote-no-ci", false, "the git server has no CI: wait for none. Cuttle's own checks stay. Not with --remote-ci-*")
 	f.poll = fs.Duration("remote-ci-poll", 10*time.Second, "how often CI is read")
 	f.start = fs.Duration("remote-ci-start", 3*time.Minute, "a required check must appear within this")
 	f.timeout = fs.Duration("remote-ci-timeout", 30*time.Minute, "CI must finish within this")
@@ -69,6 +71,17 @@ func (f *remoteFlags) build(fs *flag.FlagSet, repo, state string) (builder.Remot
 		}
 		return nil, times, nil
 	}
+	if *f.noCI {
+		var both []string
+		fs.Visit(func(x *flag.Flag) {
+			if strings.HasPrefix(x.Name, "remote-ci-") {
+				both = append(both, "--"+x.Name)
+			}
+		})
+		if len(both) > 0 {
+			return nil, times, fmt.Errorf("--remote-no-ci says that the git server has no CI: give it or %s, not both", strings.Join(both, ", "))
+		}
+	}
 	if *f.poll < 200*time.Millisecond || *f.poll > time.Minute {
 		return nil, times, fmt.Errorf("--remote-ci-poll must be 200ms to 1m")
 	}
@@ -79,7 +92,7 @@ func (f *remoteFlags) build(fs *flag.FlagSet, repo, state string) (builder.Remot
 	if err != nil {
 		return nil, times, err
 	}
-	r, err := remote.New(remote.Config{URL: *f.url, TokenFile: *f.tokenFile, APIBase: *f.api, Repo: *f.repo,
+	r, err := remote.New(remote.Config{NoCI: *f.noCI, URL: *f.url, TokenFile: *f.tokenFile, APIBase: *f.api, Repo: *f.repo,
 		Checks: *f.checks, GitDir: gitDir, Scratch: filepath.Join(state, "remote")})
 	if err != nil {
 		return nil, times, err

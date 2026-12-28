@@ -418,10 +418,11 @@ type turnView struct {
 	gating  string         // the request whose gate runs now
 	stopped string         // the revert that this request's gate run was stopped for
 	left    bool           // what an earlier gate run left holds this request back
+	noCI    bool           // the git server has no CI to speak of
 }
 
 func (b *Builder) turnView(all []store.Request, id string) turnView {
-	v := turnView{first: b.revertFirst(b.live(all))}
+	v := turnView{first: b.revertFirst(b.live(all)), noCI: b.Remote != nil && !b.Remote.HasCI()}
 	now := b.now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -482,12 +483,19 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 		again := ""
 		if wasPutBack(r) {
 			again = "; its CI starts again after it"
+			if v.noCI {
+				again = "; it is checked and pushed again after it"
+			}
 		}
 		return say(api.WaitRevert, "waiting for the revert "+f.ID+", which goes first"+again+push)
 	}
 	switch {
 	case front != "":
-		return say(api.WaitRevert, "ending the wait for CI of "+front+"; this goes first")
+		waited := "for CI of"
+		if v.noCI {
+			waited = "at the git server of"
+		}
+		return say(api.WaitRevert, "ending the wait "+waited+" "+front+"; this goes first")
 	case v.left:
 		return say(api.WaitChecks, "something of an earlier check hasn't ended yet, so no other checks start. The log of cuttle serve says which. If it doesn't end, restart cuttle serve")
 	case v.gating != "" && r.RevertOf != "" && gatingRevert:

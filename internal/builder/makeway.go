@@ -35,6 +35,9 @@ func (b *Builder) goesPast(all []store.Request) (revert, front *store.Request) {
 // happened. What it waits for now is the turn line's (waitingTurn).
 const putBackNote = "its wait for CI was ended for the revert "
 
+// putBackNoCI is putBackNote where the git server has no CI.
+const putBackNoCI = "its wait for the git server was ended for the revert "
+
 // dropTime is how long the revert waits for the remote to delete the other's branch.
 const dropTime = 10 * time.Second
 
@@ -58,7 +61,21 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 		b.clearDue(r.ID)
 		return false
 	}
-	_, err := b.Store.Update(r.ID, func(x *store.Request) error {
+	// What its check had said would go with the record that is replaced below.
+	said, err := b.goesOnWithoutCI(*r)
+	var moved *store.WrongStateError
+	if errors.As(err, &moved) {
+		return true // a person was first: the loop reads both again
+	} else if err != nil {
+		b.Logf("builder: %s: not put back for the revert %s: %v", r.ID, rv.ID, err)
+		return false
+	}
+	r = &said
+	note := putBackNote
+	if !b.Remote.HasCI() {
+		note = putBackNoCI
+	}
+	_, err = b.Store.Update(r.ID, func(x *store.Request) error {
 		if err := stillApproved(*x, *r); err != nil {
 			return err
 		}
@@ -66,7 +83,7 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 			return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
 		}
 		x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID),
-			Detail: putBackNote + rv.ID + ", which " + whoSent(*rv)}
+			Detail: note + rv.ID + ", which " + whoSent(*rv), WithoutCI: !b.Remote.HasCI()}
 		return nil
 	})
 	var wrong *store.WrongStateError
@@ -78,10 +95,14 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 		return false
 	}
 	b.clearDue(r.ID)
-	b.Logf("builder: %s: its wait for CI was ended: the revert %s, which %s, goes first", r.ID, rv.ID, whoSent(*rv))
+	waited, again := "CI", " CI starts again after it."
+	if !b.Remote.HasCI() {
+		waited, again = "the git server", ""
+	}
+	b.Logf("builder: %s: its wait for %s was ended: the revert %s, which %s, goes first", r.ID, waited, rv.ID, whoSent(*rv))
 	if b.Sink != nil {
 		b.Sink.Event(r.ID, latestN(*r), Event{At: b.now(), Kind: runnerapi.EventNote,
-			Text: "The wait for CI was ended: the revert " + rv.ID + ", which " + whoSent(*rv) + ", goes first. CI starts again after it."})
+			Text: "The wait for " + waited + " was ended: the revert " + rv.ID + ", which " + whoSent(*rv) + ", goes first." + again})
 	}
 	dctx, cancel := context.WithTimeout(ctx, dropTime)
 	defer cancel()
@@ -96,5 +117,5 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 
 // wasPutBack says that r's card tells that it was put back for a revert.
 func wasPutBack(r store.Request) bool {
-	return r.Remote != nil && r.Remote.Phase == store.RemoteFailed && strings.HasPrefix(r.Remote.Detail, putBackNote)
+	return r.Remote != nil && r.Remote.Phase == store.RemoteFailed && (strings.HasPrefix(r.Remote.Detail, putBackNote) || strings.HasPrefix(r.Remote.Detail, putBackNoCI))
 }

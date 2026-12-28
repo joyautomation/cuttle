@@ -1,4 +1,30 @@
-# A revert before the git server has it
+# The git server
+
+`cuttle serve --remote <url> --remote-token-file <file>` pushes every approved change to a git server of yours, before
+it goes onto the plant. The URL is `https://...` or `file:///...`; the token file has mode 0600. Then say what the
+server checks: name each check of its CI with `--remote-ci-check`, or give `--remote-no-ci`. With neither, `serve`
+doesn't start.
+
+## A git server without CI
+
+`--remote-no-ci` is for a plain git server: one that runs nothing on a pushed commit, such as a bare repository on
+another disk. Cuttle pushes the branch `cuttle/<id>`, puts the change on `main` and pushes `main`, with no wait in
+between. It goes with no `--remote-ci-*` setting.
+
+Cuttle's own checks are unchanged, and you still approve each change. What you give up is the second opinion: nothing
+outside this machine checks a commit before it goes onto the plant. If your git server has CI, name its checks.
+
+A server that refuses the push of the branch sends the request back to review, and one that refuses the push of `main`
+leaves it not applied, as with CI. A revert waits instead, and is tried again. A token file is needed for a `file://`
+remote too, and over `https://` the user name sent with the token is always `x-access-token`.
+
+A request that was waiting for CI when you restarted `serve` with `--remote-no-ci` goes on without that check. So does
+a revert whose check had FAILED, and a request whose check failed while `serve` was down. Your approval and Cuttle's
+own checks stand. The request's activity says once that it goes on without the check, and what was last heard of it.
+The card and the MCP tools keep the same line as the flag `no-server-check`. A request that was approved but not yet
+on its way to the git server gets no such line: it never waited for a check there.
+
+## A revert before the server has it
 
 With `cuttle serve --remote`, an approved change is pushed to your git server first and goes onto the plant after it. A
 revert doesn't have to wait for that: while its push isn't through, its card on the front page offers **Apply now, push

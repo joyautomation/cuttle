@@ -173,6 +173,9 @@ export function remoteText(d: Detail): string | undefined {
 	if (d.decision?.apply_now && !g.main_pushed) return undefined; // aheadLines
 	const detail = clean(g.detail ?? '').trim();
 	if (d.state === 'approved') {
+		if (g.no_ci && (g.phase === 'staged' || g.phase === 'waiting') && !g.trouble) {
+			return 'Approved. On its way through the remote, which has no checks of its own.' + (detail ? ' ' + sentence(detail) : '');
+		}
 		if (g.phase === 'staged' && !g.trouble) return 'Approved. On its way to the remote, for CI.';
 		if (g.phase === 'waiting' && !g.trouble) return 'Approved, waiting for CI.' + (detail ? ' ' + sentence(detail) : '');
 		return detail ? `Approved; ${sentence(detail)}` : undefined; // behind the request that holds main
@@ -194,6 +197,7 @@ function whyWaits(d: Detail, why: string | undefined): string {
 	if (why === 'ci-none') return 'The git server\'s own checks never started.';
 	if (why === 'ci-running') return 'The git server\'s own checks take longer than they may, and still run.';
 	if (d.state === 'applying') return 'Cuttle is still pushing it to the git server.';
+	if (d.remote?.no_ci) return d.remote.phase === 'waiting' ? 'The git server has no checks of its own. Cuttle hasn\'t pushed main there yet.' : 'Cuttle has no answer from the git server about it yet.';
 	return d.remote?.phase === 'waiting' ? 'The git server\'s own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.' : 'Cuttle has no answer from the git server about it yet.';
 }
 
@@ -619,6 +623,9 @@ export const STOPS = [
 	{ can: 'stop-ci', phase: 'ci', label: 'Stop waiting for CI', what: 'It goes back to review. Nothing has changed on main.' },
 	{ can: 'stop-push', phase: 'push', label: 'Stop the push', what: 'The request ends without being applied. The change stays on Cuttle\'s main and goes out with the next approval, unless you revert it.' },
 ] as const;
+
+/** Stop's button, where the git server has no CI to wait for. */
+export const stopLabel = (d: Detail, s: (typeof STOPS)[number]): string => d.remote?.no_ci && s.phase === 'ci' ? 'Stop waiting for the git server' : s.label;
 
 /** The withdrawal the card offers, with the round it is about: the one in its checks, or the one that was approved. */
 export function withdrawal(d: Detail): { phase: 'checks' | 'merge'; round: number; what: string } | undefined {

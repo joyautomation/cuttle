@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, startLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply } from './types';
 
@@ -527,6 +527,15 @@ describe('remoteText', () => {
 		expect(remoteText(at('approved', { phase: 'staged' }))).toBe('Approved. On its way to the remote, for CI.');
 		expect(remoteText(at('approved', { phase: 'failed', detail: 'waits for r-1 to reach the remote' }))).toBe('Approved; waits for r-1 to reach the remote.');
 	});
+	it('speaks of no CI where the git server has none', () => {
+		for (const phase of ['staged', 'waiting']) {
+			expect(remoteText(at('approved', { phase, no_ci: true }))).toBe('Approved. On its way through the remote, which has no checks of its own.');
+		}
+		const d = at('approved', { no_ci: true });
+		expect(stopLabel(d, STOPS[0])).toBe('Stop waiting for the git server');
+		expect(stopLabel(d, STOPS[1])).toBe('Stop the push');
+		expect(stopLabel(at('approved', {}), STOPS[0])).toBe('Stop waiting for CI');
+	});
 	it('says that the push of main is pending, and why', () => {
 		expect(remoteText(at('applying', { detail: 'merged, push pending: dial tcp: i/o timeout' }))).toBe('Merged, push pending: dial tcp: i/o timeout.');
 		expect(remoteText(at('applying', { detail: 'plant-ci: passed' }))).toBe('Merged. Pushing main to the remote.'); // left from CI
@@ -615,6 +624,10 @@ describe('a revert that goes onto the plant before its push', () => {
 		o.why = 'ci-running'; expect(lines(d)[0]).toBe("The git server's own checks take longer than they may, and still run.");
 		o.why = undefined; expect(lines(d)[0]).toBe("The git server's own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.");
 		d.remote!.phase = 'staged'; expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
+		d.remote!.no_ci = true;
+		expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
+		d.remote!.phase = 'waiting';
+		expect(lines(d)[0]).toBe('The git server has no checks of its own. Cuttle hasn\'t pushed main there yet.');
 		d.state = 'applying'; expect(lines(d)[0]).toBe('Cuttle is still pushing it to the git server.');
 	});
 	it('tells the change that is undone from what goes along, and counts failed checks', () => {
