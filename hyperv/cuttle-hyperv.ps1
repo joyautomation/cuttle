@@ -21,7 +21,8 @@
 #                   (10/8, 172.16/12, 192.168/16 ...) and those this PC has a route to are closed anyway
 #
 # What -Install makes, all of it on this PC:
-#   C:\ProgramData\Cuttle\Hyper-V   the machine's disk, the key for its login, and settings.json. Administrators only
+#   C:\ProgramData\Cuttle\Hyper-V   the machine's disk, the key for its login, settings.json, and a copy of this script.
+#                                   Administrators only
 #   the switch CuttleNAT            a network of this PC and the machine alone, with the NAT CuttleNAT
 #   four rules of Windows Firewall  CuttleNAT-*, for that network's adapter only
 #   the virtual machine cuttle      with rules on its adapter that keep it off this PC and off your network
