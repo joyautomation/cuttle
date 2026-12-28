@@ -83,6 +83,22 @@ func (n *fakeNet) connect(family int, to netip.AddrPort, limit time.Duration) er
 	return syscall.EHOSTUNREACH
 }
 
+// sockets is a kernel that has none of the families, but for the answers given.
+// No test asks the real one, which would load their modules.
+func sockets(answer map[int]error) func(family, kind, proto int) error {
+	return func(family, kind, proto int) error {
+		switch [3]int{family, kind, proto} {
+		case [3]int{unix.AF_VSOCK, unix.SOCK_STREAM, 0}, [3]int{unix.AF_SMC, unix.SOCK_STREAM, 0}, [3]int{unix.AF_RXRPC, unix.SOCK_DGRAM, unix.AF_INET}:
+		default:
+			return errors.New("a socket that nobody asked for")
+		}
+		if err, ok := answer[family]; ok {
+			return err
+		}
+		return syscall.EAFNOSUPPORT
+	}
+}
+
 // goodHyperV is a host on which every check of the kind hyperv passes.
 func goodHyperV(t *testing.T, files map[string]string) (*Host, *fakeNet) {
 	t.Helper()
@@ -109,7 +125,7 @@ func goodHyperV(t *testing.T, files map[string]string) (*Host, *fakeNet) {
 	h.Container = func(context.Context) (string, error) { return "none", nil }
 	h.Getenv = func(string) string { return "" }
 	h.User = func() (string, error) { return "cuttle", nil }
-	h.Vsock = func() error { return syscall.EAFNOSUPPORT }
+	h.Socket = sockets(nil)
 	h.StateFS = func(string) (FS, error) { return FS{Magic: magicExt, MountID: 31, Size: 64 << 30}, nil }
 	h.Resolve = func(_ context.Context, host string) (netip.Addr, error) {
 		switch host {
@@ -326,16 +342,56 @@ func TestHyperVSocketsToTheHost(t *testing.T) {
 		"no memory":       {syscall.ENOBUFS, "can't tell"},
 	} {
 		h, _ := goodHyperV(t, nil)
-		h.Vsock = func() error { return c.err }
+		h.Socket = sockets(map[int]error{unix.AF_VSOCK: c.err})
 		refused(t, what, checkHyperV(t, h), c.says)
 	}
 	// The try is what loads the module, so the list is read after it.
 	h, _ := goodHyperV(t, nil)
-	h.Vsock = func() error {
+	h.Socket = func(int, int, int) error {
 		os.WriteFile(filepath.Join(h.Root, aModules), []byte("vsock 1 0 - Live 0x0\n"), 0o644)
 		return syscall.EAFNOSUPPORT
 	}
 	refused(t, "loaded by the try", checkHyperV(t, h), "module vsock")
+}
+
+// Also with a firewall that refuses every connect, as it does here.
+func TestHyperVFamiliesOfTheKernelsOwn(t *testing.T) {
+	const fix = "run `cuttle guest-setup`'s script again, then restart the guest"
+	for family, name := range map[int]string{unix.AF_SMC: "AF_SMC", unix.AF_RXRPC: "AF_RXRPC"} {
+		for _, c := range []struct {
+			err  error
+			says string
+		}{
+			{nil, "can open sockets of the family " + name},
+			{syscall.EPERM, "can't tell"},
+			{syscall.EACCES, "can't tell"},
+			{syscall.ENOBUFS, "can't tell"},
+			{syscall.ESOCKTNOSUPPORT, "can't tell"},
+			{syscall.EPROTONOSUPPORT, "can't tell"},
+		} {
+			h, n := goodHyperV(t, nil)
+			h.Socket = sockets(map[int]error{family: c.err})
+			err := checkHyperV(t, h)
+			refused(t, fmt.Sprintf("%s: %v", name, c.err), err, "--guest=hyperv", c.says, name, fix)
+			if err != nil && strings.Contains(err.Error(), "\n") {
+				t.Errorf("more than one line: %q", err)
+			}
+			if len(n.tried) != 0 {
+				t.Errorf("%s: %v: it tried the network first", name, c.err)
+			}
+		}
+	}
+	// And again before each take, not only when the firewall is tried.
+	h, _ := goodHyperV(t, nil)
+	g, err := declareHyperV(t, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check(t.Context(), "/state"); err != nil {
+		t.Fatal(err)
+	}
+	h.Socket = sockets(map[int]error{unix.AF_RXRPC: nil})
+	refused(t, "later", g.Check(t.Context(), "/state"), "AF_RXRPC")
 }
 
 func TestGuestsFirewall(t *testing.T) {
@@ -540,7 +596,7 @@ func TestResolve(t *testing.T) {
 // The host's own ways to find out are set, all of them.
 func TestThisHostHasTheWaysForHyperV(t *testing.T) {
 	h := ThisHost()
-	if h.Container == nil || h.Getenv == nil || h.Vsock == nil || h.Resolve == nil || h.Listen == nil || h.Connect == nil {
+	if h.Container == nil || h.Getenv == nil || h.Socket == nil || h.Resolve == nil || h.Listen == nil || h.Connect == nil {
 		t.Errorf("%+v", h)
 	}
 	if n, err := h.User(); err != nil || n == "" || strings.ContainsAny(n, ":\n") {

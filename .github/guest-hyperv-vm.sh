@@ -42,7 +42,7 @@ P
 # And so does the account's by SMC, under either order. That is a known limit of the rules: the kernel makes
 # the socket below, so its packets have no account's number, neither when the connection is made nor for what is
 # left to send when the program closes it. Plain TCP on this side is enough, since SMC falls back to it.
-# Only modprobe's block stops that one, and hv_blocked has it.
+# Only modprobe's block stops that one: hv_blocked has it, and hv_families that the runner refuses without it.
 answers() {
   local p
   for p in tcp:18082 udp:18082; do [ "$(from ${p/:/ })" = "from joe" ] || die "$1: the login's listener doesn't answer by $p"; done
@@ -80,6 +80,7 @@ in_vm hv_purge
 in_vm hv_restart_first
 again
 in_vm hv_setup
+in_vm hv_families
 in_vm hv_rules
 in_vm hv_serve
 in_vm hv_order before

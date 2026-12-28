@@ -28,6 +28,14 @@ firewall() {
   [ "${REST:-}" != 1 ] || grep -F -- "--- PASS: TestGuestFromTheSetup" /tmp/out || { cat /tmp/out; die "the rest didn't run"; }
   grep -F "$1: TCP:" /tmp/out
 }
+# families WANT: the runner's look for sockets that the firewall can't stop, as the
+# runner's account. WANT is the family that it must name, or none.
+families() {
+  sudo systemd-run --user -M cuttle@ --quiet --pipe --wait --collect -p NoNewPrivileges=yes --setenv=CUTTLE_TEST_FAMILIES="$1" \
+    /opt/guest.test -test.count=1 -test.v -test.run '^TestFamiliesFromTheSetup$' >/tmp/out 2>&1 || { cat /tmp/out; die "the runner's look at the families isn't: $1"; }
+  grep -F -- "--- PASS: TestFamiliesFromTheSetup" /tmp/out || { cat /tmp/out; die "it didn't run"; }
+  grep -F "$1: " /tmp/out
+}
 
 hv_refusals() {
   step "what this is: $(uname -r), $(systemd-detect-virt --vm), $(id)"
@@ -142,6 +150,23 @@ before_order() { sed -e '/ct direction original/d' -e '/^    ct state establishe
 # And the last one let out every packet that has no account's number.
 old_shape() { sed -e '/meta skuid 0-999 accept/d' -e '/61184-65519/{n;s/counter reject/meta skuid >= 1000 counter reject/}'; }
 
+# The kernel's block, whole, without one family and without the file. The rules stay on throughout.
+hv_families() {
+  step "the kernel's block is there: the runner's look at the families passes"
+  families none
+  [ -z "$(loaded)" ] || die "loaded: $(loaded)"
+  step "without its line for rxrpc, and then without the file: the runner refuses"
+  sudo cp -p $block /root/block
+  sudo sed -i '/^install rxrpc /d' $block
+  ! cmp -s <(sudo cat /root/block) $block || die "nothing to change"
+  families AF_RXRPC
+  sudo rm $block
+  families AF_SMC
+  step "the file is back, but the modules stay until a restart: it still refuses"
+  sudo mv /root/block $block
+  families AF_SMC
+}
+
 # The rules alone, with the kernel able to load SMC; off is the control.
 hv_rules() {
   step "the firewall without the kernel's block, on, off, on"
@@ -229,6 +254,7 @@ hv_blocked() {
   no_sockets
   until_true 60 "the account's manager" sh -c "systemctl is-active user@$(id -u cuttle)"
   REST=1 firewall blocked
+  families none
 }
 
 hv_again() {

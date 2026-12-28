@@ -298,9 +298,9 @@ func stream(family int, limit time.Duration) (int, error) {
 	return fd, nil
 }
 
-// openVsock tries for a socket of the family, and connects to nothing.
-func openVsock() error {
-	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+// openSocket tries for a socket, and connects to nothing.
+func openSocket(family, kind, proto int) error {
+	fd, err := unix.Socket(family, kind|unix.SOCK_CLOEXEC, proto)
 	if err != nil {
 		return err
 	}
