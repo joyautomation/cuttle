@@ -12,7 +12,13 @@ import (
 
 func parsed(t *testing.T, assign string) *system.System {
 	t.Helper()
-	s, err := system.Parse([]byte("version: 1\ninstances: [{name: a}, {name: b}, {name: c}]\nassign: [" + assign + "]\nroles: [{role: builder, on: a}]\n"))
+	names := "{name: a}, {name: b}, {name: c}"
+	for _, n := range []string{"b", "c"} { // on: b2 is a version in which b has the name b2
+		if strings.Contains(assign, "on: "+n+"2") {
+			names = strings.Replace(names, "{name: "+n+"}", "{name: "+n+"2}", 1)
+		}
+	}
+	s, err := system.Parse([]byte("version: 1\ninstances: [" + names + "]\nassign: [" + assign + "]\nroles: [{role: builder, on: a}]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +61,11 @@ func TestAUnitDoesNotMoveBetweenInstances(t *testing.T) {
 		"back where it was":         {"", "{unit: lift, on: b}", map[string]map[string]bool{"lift": {"b": true}}, true, false},
 		"new":                       {"", "{unit: lift, on: b}", map[string]map[string]bool{"lift": {"b": true}}, true, false},
 		"moved long ago, stays":     {"{unit: lift, on: c}", "{unit: lift, on: c}, {unit: fan, on: b}", map[string]map[string]bool{"lift": {"b": true, "c": true}, "fan": {"b": true}}, true, false},
-		"nobody can follow":         {"{unit: lift, on: b}", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"b": true, "c": true}}, false, false},
+		// b2 can be the same machine: Cuttle can't know that.
+		"renamed with its unit":  {"{unit: lift, on: b}", "{unit: lift, on: b2}", map[string]map[string]bool{"lift": {"b": true, "b2": true}}, true, true},
+		"renamed without units":  {"{unit: lift, on: b}", "{unit: lift, on: b}, {unit: fan, on: c2}", map[string]map[string]bool{"lift": {"b": true}, "fan": {"c2": true}}, true, false},
+		"by mistake, a new name": {"{unit: lift, on: b}", "{unit: lift-2, on: c}", map[string]map[string]bool{"lift": {"b": true}, "lift-2": {"c": true}}, true, false},
+		"nobody can follow":      {"{unit: lift, on: b}", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"b": true, "c": true}}, false, false},
 	} {
 		e, s, id := topologyEnv(t, c.before, c.after, c.signs, c.homes)
 		card := e.get(id).Flags
@@ -64,10 +74,10 @@ func TestAUnitDoesNotMoveBetweenInstances(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = s.Approve(e.ctx, front, id, approveBody(d))
-		if c.no != (code(err) == api.CodeWrongState && strings.Contains(fmt.Sprint(err), "give it a new name on c")) || !c.no && err != nil {
+		if c.no != (code(err) == api.CodeWrongState && strings.Contains(fmt.Sprint(err), "give it a new name on ")) || !c.no && err != nil {
 			t.Errorf("%s: approve: %v", name, err)
 		}
-		if said := strings.Contains(fmt.Sprint(card), "This can't be merged: lift goes to c, and it was on b"); said != c.no {
+		if said := strings.Contains(fmt.Sprint(card), "This can't be merged: lift goes to ") && strings.Contains(fmt.Sprint(card), ", and it was on b, "); said != c.no {
 			t.Errorf("%s: the card: %+v", name, card)
 		}
 	}
