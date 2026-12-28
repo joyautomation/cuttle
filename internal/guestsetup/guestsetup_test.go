@@ -296,18 +296,20 @@ table inet cuttle_egress {
 		t.Errorf("the rules are\n%s", got)
 	}
 	// The runner tells the rules apart by the address in the first rule of input. So each address stands for one text of them,
-	// comments aside. When the rules change, don't change a sum here: take a new address, in the script and in the runner
+	// comments and empty lines aside. When the rules change, don't change a sum here: take a new address, in the script and in the runner
 	// (inputFrom in internal/guest), and add a line for it.
 	sums := map[string]string{
 		"127.0.0.2": "77927f4afec199625e7f86aa305746d90df4537b60272ac272cc2f5a7f451ccd",
 		"127.0.0.3": "c5231f6b6c8f242e93f5eb625212052b3f6adc7e3b0608e0c74ba772a41404cc",
 	}
-	rules := regexp.MustCompile(`(?m)^ *#.*\n`).ReplaceAllString(string(got), "")
+	rules := regexp.MustCompile(`(?m)^[ \t]*(#.*)?\n`).ReplaceAllString(string(got), "")
 	from := regexp.MustCompile(`(?m)^    ip saddr (\S+) ip daddr 127\.0\.0\.53 tcp dport 53 reject `).FindStringSubmatch(rules)
 	if from == nil {
 		t.Fatal("input has no rule for the runner's try")
 	}
-	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(rules))); sums[from[1]] != sum {
+	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(rules))); sums[from[1]] == "" {
+		t.Errorf("no sum for the address %s: if these are its first rules, add %s", from[1], sum)
+	} else if sums[from[1]] != sum {
 		t.Errorf("other rules (%s) under the address %s, which stands for %q: they need a new address", sum, from[1], sums[from[1]])
 	}
 	unit := between(t, text, "  put /etc/systemd/system/cuttle-egress.service <<UNIT", "UNIT")
@@ -444,6 +446,7 @@ func TestFirewallsCheck(t *testing.T) {
 		}
 	}
 	for _, l := range []string{known, "ct state established,related ct direction original accept", "udp dport 53 ct state established accept",
+		"@nh,128,32 0xc6336402 ct state established accept",
 		cuttles + "\n\t\tct direction original accept"} {
 		if run("runner", func(c *chain) { c.middle = l }) == nil {
 			t.Errorf("%q in the middle of runner passes", l)

@@ -471,7 +471,7 @@ for c in output runner input; do
   [ -z "$hook" ] || printf '%s\n' "$all" | grep -qE "^[[:space:]]*$hook\$" || { echo "chain $c is not where the kernel asks it"; exit 1; }
   lines=$(printf '%s\n' "$all" | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ')
   printf '%s\n' "$lines" | head -n 1 | grep -qE "^[[:space:]]*$first\$" || { echo "chain $c does not begin with \"$first\""; exit 1; }
-  [ $c != runner ] || ! printf '%s\n' "$lines" | grep -qw ct || { echo "chain $c has a rule for connections"; exit 1; }
+  [ $c != runner ] || ! printf '%s\n' "$all" | grep -qw ct || { echo "chain $c has a rule for connections"; exit 1; }
   printf '%s\n' "$lines" | tail -n 1 |
     grep -qE "^[[:space:]]*(counter packets [0-9]+ bytes [0-9]+ )?$last\$" || { echo "chain $c does not end in a plain ${last%%(*}"; exit 1; }
 done
