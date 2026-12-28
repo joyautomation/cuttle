@@ -801,7 +801,7 @@ function Invoke-Verify {
 
 # Get-Remains SETTINGS: what is Cuttle's here, and what only has its name. Each is known by its name and its place.
 function Get-Remains($s) {
-    $mine = @(); $not = @()
+    $mine = @(); $not = @(); $inUse = $false
     foreach ($v in Get-VM | Where-Object { $_.Name -eq $VmName }) {
         $d = @(Get-VMHardDiskDrive -VMName $VmName | ForEach-Object { $_.Path })
         $elsewhere = @($d | Where-Object { (Split-Path $_) -ne $Dir })
@@ -821,13 +821,14 @@ function Get-Remains($s) {
     foreach ($w in Get-VMSwitch | Where-Object { $_.Name -eq $NetName }) {
         $others = @(Get-VMNetworkAdapter -VMName * | Where-Object { $_.SwitchName -eq $NetName -and $_.VMName -ne $VmName } | ForEach-Object { $_.VMName })
         if (($s.SwitchId -and "$($w.Id)" -ne $s.SwitchId) -or "$($w.SwitchType)" -ne 'Internal') { $not += "the virtual switch $NetName ($($w.Id))" }
-        elseif ($others) { $not += "the virtual switch $NetName, which $($others -join ', ') uses" }
+        elseif ($others) { $inUse = $true; $not += "the virtual switch $NetName, which $($others -join ', ') uses" }
         else { $mine += @{ Kind = 'switch'; Text = "the virtual switch $NetName, with this PC's address $($s.HostAddress)" } }
     }
     $strange = @(Get-ChildItem -LiteralPath $Dir -Force | Where-Object { $_.Name -notin $OurFiles -or $_.PSIsContainer })
     foreach ($f in $strange) { $not += $f.FullName }
-    $mine += @{ Kind = 'files'; Text = "$Dir, with the machine's disk, its keys and tokens" }
-    return @{ Mine = $mine; Not = $not }
+    # A switch that stays only as long as another machine uses it is Cuttle's: the settings, by which the next run knows it, stay too.
+    $mine += @{ Kind = 'files'; Keep = $inUse; Text = "$Dir, with the machine's disk, its keys and tokens" }
+    return @{ Mine = $mine; Not = $not; InUse = $inUse }
 }
 
 function Remove-One($item, $s) {
@@ -851,7 +852,7 @@ function Remove-One($item, $s) {
             }
             if (Test-Path -LiteralPath $Seed) { if ((Get-VHD -Path $Seed).Attached) { Dismount-VHD -Path $Seed } }
             # The settings last: if something fails, this can run again.
-            foreach ($n in $OurFiles) { $f = Join-Path $Dir $n; if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force } }
+            foreach ($n in $OurFiles) { if ($item.Keep -and $n -eq (Split-Path -Leaf $SettingsFile)) { continue }; $f = Join-Path $Dir $n; if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force } }
             foreach ($d in $Dir, $Root) {
                 if ($d -eq $Root -and -not $s.MadeRoot) { continue }
                 if ((Test-Path -LiteralPath $d) -and -not @(Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force }
@@ -882,6 +883,7 @@ Now, since the disk was deleted and not overwritten:
   2. At Anthropic, delete the API key that the machine had, and make a new one for the next.
 '@
     if ($failed) { Stop-Here 'Something is left. Run -Remove again.' }
+    if ($r.InUse) { Stop-Here "The virtual switch $NetName is left, because another machine uses it. Take that machine off it, then run -Remove again." }
 }
 
 # --- main ---

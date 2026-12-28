@@ -224,7 +224,7 @@ Same 'an export' (Format-Disk 'C:\x.avhdx' (Obj @{ OperationalStatus = 'Ok'; Sec
 # --- -Remove: what is Cuttle's, and what only looks like it ---
 $script:Listed = @('cuttle.vhdx', 'key', 'settings.json')
 function Get-ChildItem { $script:Listed | ForEach-Object { Obj @{ Name = $_; FullName = "$Dir\$_"; PSIsContainer = $false } } }
-function Kinds($r) { return (@($r.Mine | ForEach-Object { $_.Kind }) -join ' ') + ' / ' + $r.Not.Count }
+function Kinds($r) { return (@($r.Mine | ForEach-Object { $_.Kind }) -join ' ') + ' / ' + $r.Not.Count + $(if (@($r.Mine | Where-Object { $_.Kind -eq 'files' -and $_.Keep })) { ', the settings stay' }) }
 $all = 'vm rule rule rule rule nat switch files / 0'
 foreach ($c in @(
         @('all of it', { }, $all),
@@ -236,7 +236,7 @@ foreach ($c in @(
         @('a NAT for another network', { $Pc.Nat[0].InternalIPInterfaceAddressPrefix = '10.9.0.0/24' }, 'vm rule rule rule rule switch files / 1'),
         @('another switch of that name', { $script:T.SwitchId = 'other' }, 'vm rule rule rule rule nat files / 1'),
         @('a switch that is a way out', { $Pc.SwitchType = 'External' }, 'vm rule rule rule rule nat files / 1'),
-        @('a switch that another machine uses', { $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; SwitchName = 'CuttleNAT' }) }, 'vm rule rule rule rule nat files / 1'),
+        @('a switch that another machine uses', { $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; SwitchName = 'CuttleNAT' }) }, 'vm rule rule rule rule nat files / 1, the settings stay'),
         @("somebody's file", { $script:Listed += 'notes.txt' }, 'vm rule rule rule rule nat switch files / 1')
     )) {
     $Pc = New-Pc; $script:T = $S.PSObject.Copy(); $script:Listed = @('cuttle.vhdx', 'key', 'settings.json')
