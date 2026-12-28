@@ -364,6 +364,7 @@ test('desktop 720p: a two-network diagram has no map over it, and fit shows ever
 		return [...f.querySelectorAll('.svelte-flow__node')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < p.left || r.top < p.top || r.right > p.right || r.bottom > p.bottom; }).map((n) => (n as HTMLElement).dataset.id);
 	});
 	await expect(fr.locator('.svelte-flow__minimap')).toBeHidden();
+	await expect.poll(cut).toEqual([]); // as it opens
 	await fr.locator('.svelte-flow__controls-fitview').click();
 	await expect.poll(cut).toEqual([]);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

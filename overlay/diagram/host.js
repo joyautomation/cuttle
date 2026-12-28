@@ -40,6 +40,28 @@
 			}
 		}, 100);
 	});
+	// The FBD view opens either at a readable zoom on the top-left (a big program; left alone) or,
+	// when everything fits, on a fit that it can work out before every block has its size, which
+	// cuts the bottom off. In that second case only, the viewer's own fit button is pressed
+	// once the picture has settled.
+	var fitting = false;
+	window.addEventListener('message', function (ev) {
+		if (ev.source !== card || card === window || fitting) return;
+		fitting = true;
+		var last = '', same = 0, tries = 0;
+		var t = setInterval(function () {
+			var view = document.querySelector('.svelte-flow__viewport');
+			var now = view && document.querySelector('.svelte-flow__node') ? view.style.transform : '';
+			same = now && now === last ? same + 1 : 0;
+			last = now;
+			if (++tries > 60) return clearInterval(t);
+			if (same < 3) return;
+			clearInterval(t);
+			var zoom = /scale\(([\d.]+)\)/.exec(now);
+			var fit = document.querySelector('.svelte-flow__controls-fitview');
+			if (zoom && parseFloat(zoom[1]) > 0.901 && fit) fit.click(); // 0.9: the viewer's readable floor
+		}, 100);
+	});
 	// Show logic asks for the live, read-only look ({type:'cuttleReadOnly'}, from the card only):
 	// the viewer's own marks that belong to editing or to a diff (the "added/removed/changed"
 	// legend that SFC shows in its diff mode, the "read-only · Logix export" pill) are hidden by
