@@ -352,7 +352,7 @@ func exitCode(err error) int {
 }
 
 // run runs one git command. extra adds to the environment (only
-// GIT_INDEX_FILE is ever added).
+// GIT_INDEX_FILE and the dates are ever added).
 func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
 	argv := r.argv(args...)
 	cmd := exec.CommandContext(ctx, r.git, argv...)

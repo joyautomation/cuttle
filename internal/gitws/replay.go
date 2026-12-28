@@ -271,7 +271,8 @@ func (r *Repo) Rebase(ctx context.Context, id, commit, onto string) (builder.Rep
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	return r.replay(ctx, id, base, onto, commit, "Rebase of request "+id+" onto "+onto[:12]+"\n")
+	rp, err := r.replayTree(ctx, base, onto, commit)
+	return r.keepReplay(ctx, id, onto, "Rebase of request "+id+" onto "+onto[:12]+"\n", rp, err)
 }
 
 // Revert implements builder.Workspace: commit's change undone, on onto.
@@ -284,7 +285,8 @@ func (r *Repo) Revert(ctx context.Context, id, commit, onto string) (builder.Rep
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	return r.replay(ctx, id, commit, onto, parent, "Revert (request "+id+")\n")
+	rp, err := r.revertTree(ctx, commit, onto, parent)
+	return r.keepReplay(ctx, id, onto, "Revert (request "+id+")\n", rp, err)
 }
 
 // undone checks what a revert is made of, and gives the commit it goes back to.
@@ -304,7 +306,7 @@ func (r *Repo) RevertTree(ctx context.Context, commit, onto string) (builder.Rep
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	rp, err := r.replayTree(ctx, commit, onto, parent)
+	rp, err := r.revertTree(ctx, commit, onto, parent)
 	if err != nil || rp.Conflict != "" {
 		return rp, err
 	}
@@ -316,9 +318,8 @@ func (r *Repo) RevertTree(ctx context.Context, commit, onto string) (builder.Rep
 	return rp, nil
 }
 
-// replay merges base→theirs onto onto, and commits it on req/<id>.
-func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (builder.Replayed, error) {
-	rp, err := r.replayTree(ctx, base, onto, theirs)
+// keepReplay commits what replayTree or revertTree gave for onto, on req/<id>.
+func (r *Repo) keepReplay(ctx context.Context, id, onto, msg string, rp builder.Replayed, err error) (builder.Replayed, error) {
 	if err != nil || rp.Conflict != "" {
 		return rp, err
 	}
@@ -335,7 +336,7 @@ func (r *Repo) replay(ctx context.Context, id, base, onto, theirs, msg string) (
 	return rp, nil
 }
 
-// replayTree is the tree that replay commits, or the conflict.
+// replayTree merges base→theirs onto onto: the tree, or the conflict.
 func (r *Repo) replayTree(ctx context.Context, base, onto, theirs string) (builder.Replayed, error) {
 	tree, c, err := r.mergeTree(ctx, base, onto, theirs)
 	if err != nil || c.text != "" {
