@@ -60,10 +60,12 @@ $Root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Cuttl
 $Dir = Join-Path $Root 'Hyper-V'
 $Disk = Join-Path $Dir 'cuttle.vhdx'
 $Seed = Join-Path $Dir 'seed.vhdx'
-$Copy = Join-Path $Dir 'cuttle-hyperv.ps1' # this script, for a PowerShell of its own
+# This script, for a PowerShell of its own. Not in $Dir: Hyper-V gives its own programs full control of that folder, and
+# whoever has that can put another file in this one's place, whatever its own access list says.
+$Copy = Join-Path $Root 'cuttle-hyperv.ps1'
 $Text = $MyInvocation.MyCommand.ScriptContents
 $SettingsFile = Join-Path $Dir 'settings.json'
-$OurFiles = 'cuttle.vhdx', 'seed.vhdx', 'key', 'key.pub', 'known_hosts', 'known_hosts.old', 'known_hosts.try', 'known_hosts.try.old', 'out.txt', 'err.txt', 'settings.json', 'cuttle-hyperv.ps1'
+$OurFiles = 'cuttle.vhdx', 'seed.vhdx', 'key', 'key.pub', 'known_hosts', 'known_hosts.old', 'known_hosts.try', 'known_hosts.try.old', 'out.txt', 'err.txt', 'settings.json'
 $OpenSsh = Join-Path ([Environment]::SystemDirectory) 'OpenSSH'
 $HyperVFiles = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Microsoft\Windows\Hyper-V'
 
@@ -220,7 +222,7 @@ function Get-AclFaults([string]$sddl, [hashtable]$allowed, [bool]$own) {
 # Get-Allowed WHAT VMID: the accounts for a folder or file of ours. Hyper-V adds entries of its own when the machine is made.
 function Get-Allowed([string]$what, [string]$vmId) {
     $a = @{ $SidSystem = -1; $SidAdmins = -1 }
-    # Not a file: Hyper-V's worker of a machine could change this script's copy then, which an administrator runs.
+    # Not a file: Hyper-V's worker of a machine could change the settings then, by which an administrator's -Remove goes.
     if ($what -in 'folder', 'disk') { $a[$SidHyperV] = -1 }
     if ($what -eq 'folder') {
         $a['S-1-3-0'] = -1 # who makes a file there: only one of these can
@@ -391,6 +393,7 @@ function Get-Checks($s) {
     }
     Check 'who may open its files' '' {
         Get-FileFaults $Root 'root' ''
+        Get-FileFaults $Copy 'file' ''
         Get-FileFaults $Dir 'folder' ''
         foreach ($f in Get-ChildItem -LiteralPath $Dir -Force) {
             $what = switch ($f.Name) { 'cuttle.vhdx' { 'disk' } 'seed.vhdx' { 'disk' } default { 'file' } }
@@ -457,6 +460,7 @@ function Assert-Pc {
 function Assert-Fresh {
     if (Test-Path -LiteralPath $Root) { Assert-Folders (Test-Path -LiteralPath $Dir) }
     if (Test-Path -LiteralPath $Dir) { Stop-Here "$Dir is there already, from an earlier -Install. To begin anew, take that away first: .\cuttle-hyperv.ps1 -Remove" }
+    if (Test-Path -LiteralPath $Copy) { Stop-Here "$Copy is there already, and isn't from an installation that is known here. Take it away first." }
     if (@(Get-VM | Where-Object { $_.Name -eq $VmName })) { Stop-Here "There is a virtual machine `"$VmName`" that isn't Cuttle's." }
     if (@(Get-VMSwitch | Where-Object { $_.Name -eq $NetName })) { Stop-Here "There is a virtual switch `"$NetName`" that isn't Cuttle's." }
     $nat = @(Get-NetNat)
@@ -838,6 +842,13 @@ function Get-RunnerFault([string]$said) {
     return 'The runner does not run. The lines above say why.'
 }
 
+# What to do after an installation that failed.
+function Get-WayOut {
+    if ($script:Handed) { "the machine is still on, with the token and the key in it. Now delete $script:Handed from this PC." }
+    if ($script:Changed) { 'the installation is not complete. Take away what is there, then begin anew: .\cuttle-hyperv.ps1 -Remove' }
+    else { 'nothing on this PC was changed.' }
+}
+
 # --- -Verify ---
 
 function Invoke-Verify {
@@ -854,7 +865,7 @@ function Invoke-Verify {
 # Get-Remains SETTINGS: what is Cuttle's here, and what only has its name, in the order in which it is taken away. Hyper-V
 # lets several machines and switches have one name, and its commands take all of a name, so each is told by its number.
 function Get-Remains($s) {
-    $mine = @(); $not = @(); $inUse = $false; $ours = @()
+    $mine = @(); $not = @(); $inUse = $false; $changed = $false; $ours = @()
     foreach ($v in Get-VM | Where-Object { $_.Name -eq $VmName }) {
         $d = @(Get-VMHardDiskDrive -VM $v | ForEach-Object { $_.Path })
         $elsewhere = @($d | Where-Object { (Split-Path $_) -ne $Dir })
@@ -868,12 +879,14 @@ function Get-Remains($s) {
     $switches = @()
     foreach ($w in Get-VMSwitch | Where-Object { $_.Name -eq $NetName }) {
         $others = @(Get-VMNetworkAdapter -VMName * | Where-Object { "$($_.SwitchId)" -eq "$($w.Id)" -and "$($_.VMId)" -notin $ours } | ForEach-Object { $_.VMName })
-        if (($s.SwitchId -and "$($w.Id)" -ne $s.SwitchId) -or "$($w.SwitchType)" -ne 'Internal') { $not += "the virtual switch $NetName ($($w.Id))" }
+        if ($s.SwitchId -and "$($w.Id)" -eq $s.SwitchId -and "$($w.SwitchType)" -ne 'Internal') { $changed = $true; $not += "the virtual switch $NetName, which somebody has made $($w.SwitchType), with its NAT and its firewall rules" }
+        elseif (($s.SwitchId -and "$($w.Id)" -ne $s.SwitchId) -or "$($w.SwitchType)" -ne 'Internal') { $not += "the virtual switch $NetName ($($w.Id))" }
         elseif ($others) { $inUse = $true; $not += "the virtual switch $NetName, which $($others -join ', ') uses, with its NAT and its firewall rules" }
         else { $switches += @{ Kind = 'switch'; Id = "$($w.Id)"; Text = "the virtual switch $NetName, with this PC's address $($s.HostAddress)" } }
     }
     # A switch that stays keeps this PC's address on it, so what closes this PC there stays too. And the rules go after it.
-    if (-not $inUse) {
+    $stays = $inUse -or $changed
+    if (-not $stays) {
         foreach ($n in Get-NetNat | Where-Object { $_.Name -eq $NetName }) {
             if ($n.InternalIPInterfaceAddressPrefix -eq $s.Prefix) { $mine += @{ Kind = 'nat'; Text = "the NAT $NetName ($($s.Prefix))" } } else { $not += "the NAT $NetName, which is for $($n.InternalIPInterfaceAddressPrefix)" }
         }
@@ -886,9 +899,9 @@ function Get-Remains($s) {
     }
     $strange = @(Get-ChildItem -LiteralPath $Dir -Force | Where-Object { $_.Name -notin $OurFiles -or $_.PSIsContainer })
     foreach ($f in $strange) { $not += $f.FullName }
-    # A switch that stays only as long as another machine uses it is Cuttle's: the settings, by which the next run knows it, stay too.
-    $mine += @{ Kind = 'files'; Keep = $inUse; Text = "$Dir, with the machine's disk, its keys and tokens" }
-    return @{ Mine = $mine; Not = $not; InUse = $inUse }
+    # Such a switch is Cuttle's all the same: the settings, by which the next run knows it, stay too.
+    $mine += @{ Kind = 'files'; Keep = $stays; Text = "$Dir, with the machine's disk, its keys and tokens, and $Copy" }
+    return @{ Mine = $mine; Not = $not; InUse = $inUse; Changed = $changed }
 }
 
 function Remove-One($item, $s) {
@@ -913,6 +926,7 @@ function Remove-One($item, $s) {
                 foreach ($f in $left) { if (Test-Path -LiteralPath $f.FullName) { Remove-Item -LiteralPath $f.FullName -Recurse -Force } }
             }
             if (Test-Path -LiteralPath $Seed) { if ((Get-VHD -Path $Seed).Attached) { Dismount-VHD -Path $Seed } }
+            if (Test-Path -LiteralPath $Copy -PathType Leaf) { Remove-Item -LiteralPath $Copy -Force }
             # The settings last: if something fails, this can run again.
             foreach ($n in $OurFiles) { if ($item.Keep -and $n -eq (Split-Path -Leaf $SettingsFile)) { continue }; $f = Join-Path $Dir $n; if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force } }
             foreach ($d in $Dir, $Root) {
@@ -947,6 +961,7 @@ Now, since the disk was deleted and not overwritten:
 '@
     if ($failed) { Stop-Here 'Something is left. Run -Remove again.' }
     if ($r.InUse) { Stop-Here "The virtual switch $NetName is left, because another machine uses it. Take that machine off it, then run -Remove again." }
+    if ($r.Changed) { Stop-Here "The virtual switch $NetName is left, because somebody has changed it since -Install. Make it Internal again or delete it, both in Hyper-V Manager, then run -Remove again." }
 }
 
 # --- main ---
@@ -966,10 +981,6 @@ try {
     exit 0
 } catch {
     Write-Host "`ncuttle: $($_.Exception.Message)"
-    if ($Install) {
-        if ($script:Handed) { Write-Host "cuttle: the machine is still on, with the token and the key in it. Now delete $script:Handed from this PC." }
-        if ($script:Changed) { Write-Host "cuttle: the installation is not complete. Take away what is there, then begin anew: .\cuttle-hyperv.ps1 -Remove" }
-        else { Write-Host 'cuttle: nothing on this PC was changed.' }
-    }
+    if ($Install) { foreach ($l in Get-WayOut) { Say $l } }
     exit 1
 }
