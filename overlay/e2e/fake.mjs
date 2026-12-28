@@ -29,7 +29,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	const q = clone(review); Object.assign(q, { id: 'r-q', title: 'Has questions', state: 'questions', commit: '', tree: '', flags: [] });
 	q.rounds = [{ ...q.rounds[0], questions: ['Latch the trip? ' + HOSTILE, 'Which tag?'] }];
 	q.round = 1;
-	const details = { [review.id]: review, 'r-nochange': nochange, 'r-hostile': hostile, 'r-stale': stale, 'r-q': q,
+	const qreal = clone(q); qreal.id = 'r-qreal';
+	const details = { [review.id]: review, 'r-nochange': nochange, 'r-hostile': hostile, 'r-stale': stale, 'r-q': q, 'r-qreal': qreal,
 		'r-applied': fixture('detail_applied'), 'r-applyfail': fixture('detail_apply_failed'), 'r-queued': fixture('detail_queued') };
 	state.details = details;
 	details['r-applied'].id = 'r-applied'; details['r-applyfail'].id = 'r-applyfail'; details['r-queued'].id = 'r-queued';
@@ -146,7 +147,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-unchecked', review, { saved: [{ unit: '', why: 'checking' }] });
 	add('r-now', fixture('detail_remote_down'));
 	add('r-nowblocked', fixture('detail_apply_blocked'));
-	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false }, can: ['apply-again'], results: 1, apply_again: { result: 1, units: [{ unit: 'lift-station', commit: '5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d' }] } });
+	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false }, can: ['apply-again'], results: 1, apply_again: { result: 1, units: [{ unit: 'lift-station', commit: '5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d' }] }, apply_runs: [{ unit: 'lift-station', commit: '5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d' }] });
 	add('r-gating', fixture('detail_gating'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
 	add('r-withdrawn', fixture('detail_withdrawn'));
@@ -158,7 +159,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	state.onPlant = (id) => { const x = fixture('detail_ahead'); Object.assign(details[id], { state: x.state, decision: x.decision, merge: x.merge, apply: x.apply, remote: x.remote }); state.tell(id); };
 	const ACTS = {
 		'apply-now': (d, b) => Object.assign(d, { can: undefined, apply_now: undefined, decision: { ...d.decision, apply_now: { by: 'admin', at: '2026-12-15T16:10:00Z', why: b.why, along: b.along } } }),
-		'apply-again': (d) => Object.assign(d, { state: 'applying', can: undefined, apply_again: undefined, again: { by: 'admin', at: '2026-12-15T16:20:00Z' } }),
+		'apply-again': (d) => Object.assign(d, { state: 'applying', can: undefined, apply_again: undefined, apply_runs: undefined, again: { by: 'admin', at: '2026-12-15T16:20:00Z' } }),
 		stop: (d, b) => withdrawn[b.phase]
 			? Object.assign(d, { state: 'rejected', can: undefined, waiting: undefined, decision: { kind: 'reject', by: 'admin', at: '', round: 1, reason: b.reason, withdrawn: withdrawn[b.phase] } })
 			: b.phase === 'ci'
@@ -266,7 +267,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (res.destroyed) return;
 			res.writeHead(200, { 'content-type': 'application/json' }).end(body); return;
 		}
-		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|apply-now|apply-again|comment|reject|revert|events|lost|stop|pickup|drop))?$/.exec(path);
+		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|revert|events|lost|stop|pickup|drop))?$/.exec(path);
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }

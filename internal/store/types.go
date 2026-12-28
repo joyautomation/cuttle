@@ -303,12 +303,17 @@ type Round struct {
 	// was refused, or the runner reported that the agent failed.
 	// The loop then sends the request to review on the last gated commit,
 	// flagged runner-failed, or fails it.
-	RunnerFailed string        `json:"runner_failed,omitempty"`
-	Questions    []string      `json:"questions"` // from QUESTIONS.md, one entry per question
-	Final        *FinalMessage `json:"final,omitempty"`
-	Commit       string        `json:"commit"` // the ingested commit on req/<id>
-	Tree         string        `json:"tree"`   // its tree hash: approving merges only this tree
-	Gate         []GateStep    `json:"gate"`
+	RunnerFailed string   `json:"runner_failed,omitempty"`
+	Questions    []string `json:"questions"` // from QUESTIONS.md, one entry per question
+	// QuestionsContained is set on a round whose questions the record quotes
+	// and indents. A round without it is written as it always was.
+	QuestionsContained bool `json:"questions_contained,omitempty"`
+	// QuestionsBackground is what QUESTIONS.md says around its questions.
+	QuestionsBackground string        `json:"questions_background,omitempty"`
+	Final               *FinalMessage `json:"final,omitempty"`
+	Commit              string        `json:"commit"` // the ingested commit on req/<id>
+	Tree                string        `json:"tree"`   // its tree hash: approving merges only this tree
+	Gate                []GateStep    `json:"gate"`
 }
 
 // FinalMessage is the agent's last message in the fixed shape

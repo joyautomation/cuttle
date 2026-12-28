@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 // @ts-expect-error plain module
 import { start } from './fake.mjs';
 
@@ -120,6 +121,27 @@ test('a stale approve: one POST, a notice about the new round, and Approve guard
 	expect(fake.state.decisions.filter((x: { id: string }) => x.id === 'r-stale')).toHaveLength(1);
 });
 
+test('a real questions file at phone width: three titles, three boxes, the rest shown without one', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const split = JSON.parse(readFileSync(new URL('../../internal/builder/testdata/questions-headings.json', import.meta.url), 'utf8'));
+	const round = fake.state.details['r-qreal'].rounds[0];
+	Object.assign(round, { questions: split.questions, questions_background: split.background });
+	await page.goto(fake.front + '/_cuttle/#/requests/r-qreal');
+	const asked = page.locator('section[aria-label="Questions"]');
+	await expect(asked.locator('textarea')).toHaveCount(3);
+	for (const title of ['Q1. Should the low-tank alarm', 'Q2. What level', 'Q3. (Minor) How']) await expect(asked.locator('label b', { hasText: title })).toBeVisible();
+	await expect(asked).toContainText('What I found');
+	await expect(asked).toContainText('Stopping here until Q1 and Q2 are answered.');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	// "Use all proposals" answers all three
+	await asked.locator('textarea').nth(1).fill('60 percent');
+	await page.getByRole('button', { name: 'Use all proposals' }).click();
+	await expect.poll(() => fake.state.decisions.filter((x: { id: string }) => x.id === 'r-qreal').length).toBe(1);
+	const sent = JSON.parse(fake.state.decisions.find((x: { id: string }) => x.id === 'r-qreal').body);
+	expect(sent.answers.map((a: { q: string }) => a.q)).toEqual(split.questions);
+	expect(sent.answers.map((a: { a: string }) => a.a)).toEqual(['Use your proposal.', '60 percent', 'Use your proposal.']);
+});
+
 test('typed answers survive a reload with the same questions', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-q');
 	const boxes = page.locator('section[aria-label="Questions"] textarea');
@@ -189,6 +211,28 @@ test('an apply failure shows the per-unit outcome and offers a revert that files
 	await page.getByRole('button', { name: 'Revert this change' }).click();
 	await expect(page).toHaveURL(/#\/requests\/r-rev$/);
 	expect(fake.state.decisions.some((x: { id: string; action: string }) => x.id === 'r-applyfail' && x.action === 'revert')).toBe(true);
+});
+
+test('an open card of a failed change follows what the units run, though nothing happens to the request', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	const res = page.locator('section[aria-label="Result"]');
+	await expect(res).toContainText('booster is down now.');
+	const d = fake.details['r-applyfail'];
+	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { ...u, commit: '1234567890abcdef', has: false } : u));
+	fake.state.saved(undefined); // another request's apply: only the instance says something
+	await expect(res).toContainText('booster runs 1234567890ab, without this change.');
+});
+
+test('and reads it again by itself, when nothing is heard at all', async ({ page }) => {
+	const d = fake.details['r-applyfail'];
+	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { unit: u.unit } : u));
+	await page.clock.install();
+	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	const res = page.locator('section[aria-label="Result"]');
+	await expect(res).toContainText('booster is down now.');
+	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { ...u, commit: '1234567890abcdef', has: false } : u));
+	await page.clock.runFor(21_000);
+	await expect(res).toContainText('booster runs 1234567890ab, without this change.');
 });
 
 test('what an agent did is marked, with its person and its token', async ({ page }) => {
@@ -533,7 +577,7 @@ test('what approving would lose stands above Approve, and never holds it up', as
 	await expect(lift).toContainText('Approving this loses 3 saved values of lift-station.');
 	await expect(lift).toContainText('LevelSP: 71.5 now, would start at 62. Its type changes.');
 	await expect(lift).toContainText('OldName: 8.5 now. The change removes it, or no longer saves it.');
-	await expect(lift).toContainText('a revert does not bring them back');
+	await expect(lift).toContainText('A revert does not bring them back by itself');
 	await expect(lift.getByText('Substitutes, shelved')).toBeHidden();
 	await lift.getByText("What isn't checked").click();
 	await expect(lift.getByText('Substitutes, shelved')).toBeVisible();

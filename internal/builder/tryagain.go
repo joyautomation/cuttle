@@ -108,6 +108,16 @@ func (b *Builder) unitsNow(ctx context.Context, r store.Request) (units []api.Ag
 	return units, lacks, nil
 }
 
+// ApplyRuns is what each unit runs, for a merge that some unit didn't take: also where it can't
+// be tried again. nil: it got onto every unit, or nobody can say what runs.
+func (b *Builder) ApplyRuns(ctx context.Context, r store.Request) ([]api.AgainUnit, error) {
+	if r.Apply == nil || r.Apply.OK || r.Merge == "" || b.Runs == nil {
+		return nil, nil
+	}
+	units, _, err := b.unitsNow(ctx, r)
+	return units, err
+}
+
 // mayTryAgain is the offer for r, or a WrongStateError that says why there is none.
 func (b *Builder) mayTryAgain(ctx context.Context, r store.Request) (*api.AgainOffer, error) {
 	no := func(why string) error { return &store.WrongStateError{State: r.State, Why: why} }
