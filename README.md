@@ -256,7 +256,7 @@ To undo a change, press **Revert this change** on its card. It takes out only th
 names them. That files a request of its own, which is checked and approved like any other. With later changes in it, that
 mix has not run on the plant before, and the card says so. When a later change overlaps with it, the change can't be taken
 out alone: the card names the later changes to the same file, and not each of them has to be in the way. When main no
-longer has the change, the card says that, and names the revert that took it out.
+longer has the change, the card says so, and which revert took it out, if one did.
 If only rules or tests fail on the revert, its card offers **Approve although checks failed**: a check can be newer
 than what the plant ran before the change. A failed build, and a check that didn't finish, can't be approved. The offer
 needs the `naut` of step 2, built from that commit in a clean clone: with a newer one, or one built with `-tags` or
