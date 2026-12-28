@@ -305,7 +305,7 @@ hv_peer() {
   # Their own addresses by IPv6 are of use only when nobody else has said that he has them.
   until_true 10 "addresses by IPv6" sh -c '[ "$( (ip -6 -o addr show dev ci0 scope link; sudo ip -n peer -6 -o addr show dev ci1 scope link) | grep -vc tentative)" = 2 ]'
 }
-# asks PORT [PROTOCOL [ADDRESS]]: what that machine gets from this guest's port: "nothing", "connected", or the first bytes.
+# asks PORT [PROTOCOL [ADDRESS [...]]]: what that machine gets from this guest's port: "nothing", "connected", or the first bytes.
 # Six clients, who stay: the queue of the account's listener is then full, and the kernel answers for it.
 asks() {
   sudo ip netns exec peer python3 - "$@" <<'P'
@@ -335,20 +335,26 @@ P
 }
 # hv_others STATE: what a machine that isn't the PC gets. Without the rules for what comes in ssh, RDS' own port and the listeners
 # with a full queue answer it; with them nothing does. Only data counts for the listeners: "connected" is no answer of theirs.
+# By IPv6 the rules without input refuse the guest's answer to who has its address, since that has no account either, so
+# nobody gets as far as the listener. But a machine that knows the guest's hardware address needs no such answer: "known".
 hv_others() {
   step "another machine than the PC, with the rules: $1"
   local p got want bad= six
   six=$(ip -6 -o addr show dev ci0 scope link | sed -E 's/.*inet6 ([^/]*).*/\1/')
-  for p in 22 16385 18085 "18086 262" "18088 0 $six%ci1"; do
+  for p in 22 16385 18085 "18086 262" "18088 0 $six%ci1" "18088 0 $six%ci1 known"; do
+    # The try before this one has told the guest the other machine's hardware address, where the rules let it in.
+    [[ $p != *known ]] || sudo ip -n peer neigh replace "$six" lladdr "$(cat /sys/class/net/ci0/address)" dev ci1 nud permanent
     got=$(asks $p); echo "$1: port $p: $got"
     case $1:$p in
     noinput:22) want=SSH-2.0-Open ;;
     noinput:16385) want=connected ;;
+    noinput:*%ci1) want=nothing ;;
     noinput:*) want="from cuttle" ;;
     *) want=nothing ;;
     esac
     [ "$got" = "$want" ] || bad+=" port $p gave \"$got\", not \"$want\";"
   done
+  sudo ip -n peer neigh del "$six" dev ci1
   [ -z "$bad" ] || die "$1:$bad"
   if [ "$1" = now ]; then ! sudo ip netns exec peer ping -c 1 -W 3 198.51.100.1 || die "it answers a ping"; fi
   hv_served
