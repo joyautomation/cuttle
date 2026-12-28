@@ -42,6 +42,8 @@ func TestCheckWarnsOfAPumpWithoutPipes(t *testing.T) {
 			`{"points":[],"from":{"equip":"A"},"to":{"equip":"B"}}`), nil},
 		{"an L across it", doc(pump, `{"points":[[145,0],[0,400]],"routing":"orthogonal"}`), nil},
 		{"a diagonal through it", doc(pump, `{"points":[[0,0],[290,290]]}`), nil},
+		{"an end of unknown size is not assumed large", doc(pump+`,{"id":"A","component":"Valve","x":0,"y":100},{"id":"B","component":"Tank","x":700,"y":80,"width":100}`,
+			`{"points":[],"from":{"equip":"A"},"to":{"equip":"B"}}`), nil},
 		{"between a tank and a point", doc(pump+`,{"id":"A","component":"Tank","x":-200,"y":80,"width":100}`,
 			`{"points":[[500,145]],"from":{"equip":"A"}}`), nil},
 		// Known, and accepted: the leg down from A is outside the gap to B.
@@ -112,6 +114,36 @@ func TestExampleScreenHasNoUnpipedSymbol(t *testing.T) {
 	}
 	for _, f := range fs {
 		t.Errorf("%s", f)
+	}
+}
+
+// The same through Check, from a file, and a screen just under the limits.
+func TestCheckStaysSmallOnAHugeScreenFile(t *testing.T) {
+	values := strings.Repeat("1,", 1998) + "1"
+	points := strings.Repeat("[1,1],", 19999) + "[1,1]"
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"system.yaml":           "version: 1\ninstances:\n  - { name: a }\nassign:\n  - { unit: u, on: a }\n",
+		"units/u/nautilus.yaml": "name: u\n",
+		"units/u/a.mimic.json":  `{"units":[{"each":[` + values + `],"pipes":[{"points":[` + points + `]}]}]}`,
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	fs, err := Check(dir)
+	runtime.ReadMemStats(&after)
+	if err != nil || len(fs) != 0 {
+		t.Fatal(fs, err)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 64<<20 {
+		t.Errorf("allocated %d bytes", n)
 	}
 }
 

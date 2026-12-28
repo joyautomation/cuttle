@@ -124,20 +124,10 @@ func (c *checker) screens(u string) {
 		if !ok || len(all.Pipes) == 0 {
 			continue
 		}
-		boxes := map[string]box{} // where a pipe's named end lies
-		for _, s := range all.Equipment {
-			w, h := s.size()
-			if w <= 0 {
-				w = 220 // no built-in symbol is drawn wider than a tank,
-			}
-			if h <= 0 {
-				h = w * 260 / 220 // or taller for its width
-			}
-			boxes[s.ID] = box{s.X, s.Y, s.X + w, s.Y + h}
-		}
+		rows := all.rows()
 		n := 0
 		for _, s := range all.Equipment {
-			if (s.Component != "Pump" && s.Component != "Valve") || s.Ports != nil && len(*s.Ports) == 0 || all.meets(s, boxes) {
+			if (s.Component != "Pump" && s.Component != "Valve") || s.Ports != nil && len(*s.Ports) == 0 || all.meets(s, rows) {
 				continue
 			}
 			if w, _ := s.size(); w <= 0 && own[s.Component] {
@@ -248,27 +238,73 @@ func (a box) touches(b box) bool {
 	return a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0
 }
 
+// place is what a pipe passes: a stored point, or the symbol an end names,
+// whose size is only partly known. outer is the most it can cover and inner
+// the least.
+type place struct{ outer, inner box }
+
+func point(x, y float64) place {
+	b := box{x, y, x, y}
+	return place{b, b}
+}
+
+// rows is each pipe's places, in the order of its ends and points.
+func (p screenPart) rows() [][]place {
+	named := map[string]place{}
+	for _, s := range p.Equipment {
+		w, h := s.size()
+		in := box{s.X, s.Y, s.X + max(w, 0), s.Y + max(h, 0)}
+		if w <= 0 {
+			w = 220 // no built-in symbol is drawn wider than a tank,
+		}
+		if h <= 0 {
+			h = w * 260 / 220 // or taller for its width
+		}
+		named[s.ID] = place{box{s.X, s.Y, s.X + w, s.Y + h}, in}
+	}
+	rows := make([][]place, len(p.Pipes))
+	for i, pipe := range p.Pipes {
+		if pipe.From != nil {
+			if at, ok := named[pipe.From.Equip]; ok {
+				rows[i] = append(rows[i], at)
+			}
+		}
+		for _, q := range pipe.Points {
+			if len(q) == 2 {
+				rows[i] = append(rows[i], point(q[0], q[1]))
+			}
+		}
+		if pipe.To != nil {
+			if at, ok := named[pipe.To.Equip]; ok {
+				rows[i] = append(rows[i], at)
+			}
+		}
+	}
+	return rows
+}
+
 // between is where a pipe from one place to the next is taken to run: on each
-// axis the gap between the two, or both where they overlap.
-func between(a, b box) box {
-	axis := func(a0, a1, b0, b1 float64) (float64, float64) {
+// axis the gap between the two, or both where they may overlap. Either guess
+// of a size errs towards the larger result.
+func between(a, b place) box {
+	axis := func(a0, a1, least0, b0, b1, least1 float64) (float64, float64) {
 		switch {
 		case a1 < b0:
-			return a1, b0
+			return least0, b0
 		case b1 < a0:
-			return b1, a0
+			return least1, a0
 		}
 		return min(a0, b0), max(a1, b1)
 	}
 	var r box
-	r.x0, r.x1 = axis(a.x0, a.x1, b.x0, b.x1)
-	r.y0, r.y1 = axis(a.y0, a.y1, b.y0, b.y1)
+	r.x0, r.x1 = axis(a.outer.x0, a.outer.x1, a.inner.x1, b.outer.x0, b.outer.x1, b.inner.x1)
+	r.y0, r.y1 = axis(a.outer.y0, a.outer.y1, a.inner.y1, b.outer.y0, b.outer.y1, b.inner.y1)
 	return r
 }
 
 // meets says whether some pipe ends on the symbol by name, has a stored point
 // or a straight run of them at its box, or passes it between two places.
-func (p screenPart) meets(s screenSymbol, boxes map[string]box) bool {
+func (p screenPart) meets(s screenSymbol, rows [][]place) bool {
 	w, h := s.size()
 	if w <= 0 {
 		w = 120 // naut draws a pump 120 wide by default and a valve 90: the larger serves both
@@ -278,44 +314,28 @@ func (p screenPart) meets(s screenSymbol, boxes map[string]box) bool {
 	}
 	own := box{s.X, s.Y, s.X + w, s.Y + h}
 	near := box{own.x0 - pipeReach, own.y0 - pipeReach, own.x1 + pipeReach, own.y1 + pipeReach}
-	for _, pipe := range p.Pipes {
-		var row []box
-		if pipe.From != nil {
-			if pipe.From.Equip == s.ID {
-				return true
-			}
-			if b, ok := boxes[pipe.From.Equip]; ok {
-				row = append(row, b)
-			}
+	for i, pipe := range p.Pipes {
+		if pipe.From != nil && pipe.From.Equip == s.ID || pipe.To != nil && pipe.To.Equip == s.ID {
+			return true
 		}
-		for i, q := range pipe.Points {
+		for j, q := range pipe.Points {
 			if len(q) != 2 {
 				continue
 			}
-			at := box{q[0], q[1], q[0], q[1]}
-			if at.touches(near) {
+			if point(q[0], q[1]).outer.touches(near) {
 				return true
 			}
-			row = append(row, at)
-			if i == 0 {
+			if j == 0 {
 				continue
 			}
 			// A straight run counts as near the box as its points do.
-			if a := pipe.Points[i-1]; len(a) == 2 && (a[0] == q[0] || a[1] == q[1]) &&
+			if a := pipe.Points[j-1]; len(a) == 2 && (a[0] == q[0] || a[1] == q[1]) &&
 				(box{min(a[0], q[0]), min(a[1], q[1]), max(a[0], q[0]), max(a[1], q[1])}).touches(near) {
 				return true
 			}
 		}
-		if pipe.To != nil {
-			if pipe.To.Equip == s.ID {
-				return true
-			}
-			if b, ok := boxes[pipe.To.Equip]; ok {
-				row = append(row, b)
-			}
-		}
-		for i := 1; i < len(row); i++ {
-			if between(row[i-1], row[i]).touches(own) {
+		for j := 1; j < len(rows[i]); j++ {
+			if between(rows[i][j-1], rows[i][j]).touches(own) {
 				return true
 			}
 		}
