@@ -112,9 +112,9 @@ func (e *ErrVersionMismatch) Error() string {
 	return fmt.Sprintf("Cuttle runs naut %q and this runner has %q: install that version and restart", e.Want, e.Have)
 }
 
-// ErrStopTaking is a runner that can't start its agent: it released the
-// round as not started and stops, so one misconfigured runner can't fail
-// the queue.
+// ErrStopTaking is a runner that a person has to look at. Either it can't start
+// its agent: it released the round as not started and stops, so one
+// misconfigured runner can't fail the queue. Or Cuttle refuses its token.
 type ErrStopTaking struct{ Why string }
 
 func (e *ErrStopTaking) Error() string { return "the runner stopped taking: " + e.Why }
@@ -237,8 +237,11 @@ func (r *Runner) Run(ctx context.Context) error {
 			r.logf("runner: another runner holds this token's lease; waiting")
 		case IsNet(err) || IsCode(err, runnerapi.CodeInternal):
 			r.logf("runner: take: %v; retrying", err)
+		case IsCode(err, runnerapi.CodeUnauthenticated):
+			// Cuttle's own word: a proxy's 401 has another code.
+			return &ErrStopTaking{Why: fmt.Sprintf("Cuttle doesn't take this runner's token, which was revoked or is another Cuttle's (%v)", err)}
 		default:
-			// unauthenticated, forbidden, validation: retrying can't help.
+			// forbidden, validation, a proxy's refusal: retrying can't help.
 			return fmt.Errorf("runner: take: %w", err)
 		}
 		if !sleep(ctx, back) {

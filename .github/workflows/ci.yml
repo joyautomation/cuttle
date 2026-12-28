@@ -296,12 +296,13 @@ jobs:
   # A customer's Ubuntu 24.04: its limit on user namespaces stays ON here (the
   # go job turns it off). Without the setup Cuttle says what to do; after it
   # the gate runs a unit and the escape tests pass.
-  ubuntu-limit:
-    name: ${{ matrix.runner == 'ubuntu-24.04' && 'ubuntu-limit' || 'ubuntu-limit-arm64' }}
+  ubuntu-limit-part:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        # setup: before and after the setup. nnp: the escape tests with no_new_privs.
+        part: [setup, nnp]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -326,7 +327,28 @@ jobs:
       - run: |
           go run ./cmd/cuttle gate-browser install
           echo "CUTTLE_TEST_SHELL=$(echo ~/.local/share/cuttle/browser/*)" >> "$GITHUB_ENV"
-      - run: bash .github/ubuntu-limit.sh "$RUNNER_TEMP/cuttle" "$RUNNER_TEMP/naut"
+      - if: matrix.part == 'setup'
+        run: bash .github/ubuntu-limit.sh "$RUNNER_TEMP/cuttle" "$RUNNER_TEMP/naut"
+      - if: matrix.part == 'nnp'
+        run: bash .github/ubuntu-limit-nnp.sh "$RUNNER_TEMP/cuttle"
+  # The two checks that main requires, by these names. Both are red unless every
+  # part succeeded, on both kinds of machine.
+  ubuntu-limit:
+    name: ${{ matrix.name }}
+    needs: ubuntu-limit-part
+    if: always()
+    strategy:
+      matrix:
+        name: [ubuntu-limit, ubuntu-limit-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          test -n "$RESULTS"
+          for r in $RESULTS; do test "$r" = success; done
   # README.md is the first page a newcomer reads. This job runs its commands, in
   # order, on an Ubuntu 24.04 with the limit on user namespaces ON and without Go
   # or Node (the image has them: they are taken away, and nothing here installs

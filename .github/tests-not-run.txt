@@ -6,6 +6,7 @@
 TestDiagramFrameInBrowser: run by the overlay job
 TestRefreshWithAWorkerInBrowser: run by the overlay job
 TestGateRunsAUnitWithTheLimitOn: run by the ubuntu-limit job
+TestGuestFromTheSetup: run by the guest workflow
 TestLiveCLI: run by the walls job
 TestLiveCLIModels: run by the walls job
 TestLiveCLINoNonStreamFallback: run by the walls job

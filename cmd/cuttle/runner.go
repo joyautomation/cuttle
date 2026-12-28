@@ -40,7 +40,7 @@ func init() { register("runner", "take rounds from a Cuttle and run the agent", 
 // Exit codes a supervisor can tell apart.
 const (
 	exitVersion   = 3 // Cuttle runs another naut: install it, then restart
-	exitStopTaken = 4 // the agent can't start here: fix it, then restart
+	exitStopTaken = 4 // the agent can't start here, or Cuttle refuses the token: fix it, then restart
 	exitGuest     = 5 // a check of the guest failed, before a take: it may be started again
 )
 
