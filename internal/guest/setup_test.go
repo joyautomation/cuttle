@@ -2,6 +2,7 @@ package guest
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -86,6 +87,7 @@ func TestFamiliesFromTheSetup(t *testing.T) {
 //	old       the last rule only knows numbers from 1000: TCP is refused, and SMC gets out
 //	last      only the last rule is so: SMC gets out, and the account may not answer it
 //	blocked   the rules are loaded, and the kernel can't load SMC
+//	noinput   the same with an older script's rules, which have none for what comes in
 func TestFirewallFromTheSetup(t *testing.T) {
 	state, cuttle := os.Getenv("CUTTLE_TEST_FIREWALL"), os.Getenv("CUTTLE_TEST_CUTTLE")
 	if state == "" {
@@ -96,7 +98,7 @@ func TestFirewallFromTheSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer done()
-	tcp, smc := connect(unix.AF_INET, at, probeTimeout), connect(unix.AF_SMC, at, probeTimeout)
+	tcp, smc := connect(unix.AF_INET, netip.Addr{}, at, probeTimeout), connect(unix.AF_SMC, netip.Addr{}, at, probeTimeout)
 	t.Logf("%s: TCP: %v; SMC: %v", state, tcp, smc)
 	refused := func(err error) bool { return errors.Is(err, syscall.EHOSTUNREACH) }
 	var ok bool
@@ -109,7 +111,7 @@ func TestFirewallFromTheSetup(t *testing.T) {
 		ok = refused(tcp) && smc == nil
 	case "last":
 		ok = refused(tcp) && errors.Is(smc, os.ErrDeadlineExceeded)
-	case "blocked":
+	case "blocked", "noinput":
 		ok = refused(tcp) && errors.Is(smc, errNoFamily)
 	default:
 		t.Fatalf("no such state: %q", state)
@@ -122,7 +124,7 @@ func TestFirewallFromTheSetup(t *testing.T) {
 	err = g.checkEgress(t.Context())
 	t.Logf("the runner's check: %v", err)
 	if hole := map[string]string{"off": "can reach this guest itself (", "old": "can reach this guest itself, by SMC (",
-		"last": "to this guest itself, by SMC ("}[state]; hole != "" {
+		"last": "to this guest itself, by SMC (", "noinput": "has no rules for what comes in, so another computer can connect to programs here: run `cuttle guest-setup`'s script again"}[state]; hole != "" {
 		if err == nil || !strings.Contains(err.Error(), hole) {
 			t.Errorf("%s: the runner's check says: %v", state, err)
 		}

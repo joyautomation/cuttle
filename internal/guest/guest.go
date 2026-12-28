@@ -90,8 +90,8 @@ type Host struct {
 	User      func() (string, error)              // the account's name
 	Socket    func(family, kind, proto int) error // tries for such a socket, and does nothing with it
 	Resolve   func(ctx context.Context, host string) (netip.Addr, error)
-	Listen    func() (at netip.AddrPort, done func(), err error)             // on 127.0.0.1
-	Connect   func(family int, to netip.AddrPort, limit time.Duration) error // a stream
+	Listen    func() (at netip.AddrPort, done func(), err error)                              // on 127.0.0.1
+	Connect   func(family int, from netip.Addr, to netip.AddrPort, limit time.Duration) error // a stream
 
 	kinds []Kind
 }

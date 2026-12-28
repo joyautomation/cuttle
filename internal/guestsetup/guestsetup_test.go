@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -244,18 +245,21 @@ func between(t *testing.T, text, from, end string) string {
 // The rules as they were tried in a real guest on Hyper-V. Every character counts:
 // with "meta skuid >= 1000" in the last rule of output, a program of the account
 // gets out by a socket whose packets are the kernel's own, and with "established"
-// before the account's jump it answers whoever connects to it.
+// before the account's jump it answers whoever connects to it. Without the chain
+// input it still does so where the kernel answers for it.
 func TestFirewallsRules(t *testing.T) {
 	text, _ := script(t, "cuttle")
 	body := between(t, text, `  put "$rules" <<RULES`, "RULES")
-	got, err := exec.Command("/bin/sh", "-c", "uid=1001 admin_uid=1000 cuttle_ip=192.0.2.7 port=8443\ncat <<RULES\n"+body+"RULES\n").CombinedOutput()
+	got, err := exec.Command("/bin/sh", "-c", "uid=1001 admin_uid=1000 cuttle_ip=192.0.2.7 port=8443 host=192.0.2.1\ncat <<RULES\n"+body+"RULES\n").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, got)
 	}
 	const want = `# What the runner's account may reach. Accounts by number: 1001 cuttle, 1000 this guest's login.
 # Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
-# Sockets that the kernel makes (smc, rxrpc) have no number and can answer: modprobe's block is what stops those.
 # The last rule of output has no number, so it refuses what no other rule knows.
+# Some answers have no number either: the kernel's own, for a listener whose queue is full. So nothing comes in from outside
+# but ssh from the PC that this guest runs on, 192.0.2.1. The first rule of input is for the runner, which can't read
+# these rules: only that rule gives its try this answer.
 table inet cuttle_egress
 delete table inet cuttle_egress
 table inet cuttle_egress {
@@ -275,6 +279,16 @@ table inet cuttle_egress {
     ip daddr { 160.79.104.0/23, 153.61.224.0/22 } tcp dport 443 accept
     ip daddr 192.0.2.7 tcp dport 8443 accept
     counter reject with icmpx admin-prohibited
+  }
+  chain input {
+    type filter hook input priority filter; policy drop;
+    # The runner sees this rule and no other. So whoever changes this chain later must change this rule too, and what the
+    # runner looks for, or it takes the rules of an older guest for the new ones.
+    ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
+    iifname "lo" accept
+    ct state established,related accept
+    ip saddr 192.0.2.1 tcp dport 22 accept
+    counter drop
   }
 }
 `
@@ -338,16 +352,29 @@ func TestFirewallsCheck(t *testing.T) {
 	if strings.Count(check, nft) != 1 {
 		t.Fatal("it asks nft in another way")
 	}
-	first := map[string]string{"output": "meta skuid 1001 jump runner", "runner": "ct state established,related ct direction original accept"}
-	begin := func(output, runner string) { first["output"], first["runner"] = output, runner }
-	run := func(output, runner string) error {
+	const drop = "counter packets 0 bytes 0 drop"
+	hook := func(c string) string { return "type filter hook " + c + " priority filter; policy accept;" }
+	type chain struct{ hook, first, last string }
+	run := func(c string, change func(*chain)) error {
+		all := map[string]*chain{
+			"output": {hook("output"), "meta skuid 1001 jump runner", good},
+			"runner": {"", "ct state established,related ct direction original accept", good},
+			"input": {"type filter hook input priority filter; policy drop;",
+				"ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", drop},
+		}
+		change(all[c])
 		dir := t.TempDir()
-		for c, last := range map[string]string{"output": output, "runner": runner} {
-			s := "table inet cuttle_egress {\n\tchain " + c + " {\n\t\ttype filter hook output priority filter; policy accept;\n\t\t" + first[c] + "\n\t\tct state established,related accept\n"
-			if last != "" {
-				s += "\t\t" + last + "\n"
+		for name, c := range all {
+			if *c == (chain{}) {
+				continue // the kernel has no such chain
 			}
-			if err := os.WriteFile(filepath.Join(dir, c), []byte(s+"\t}\n}\n"), 0o644); err != nil {
+			s := "table inet cuttle_egress {\n\tchain " + name + " {\n"
+			for _, l := range []string{c.hook, c.first, "ct state established,related accept", c.last} {
+				if l != "" {
+					s += "\t\t" + l + "\n"
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(s+"\t}\n}\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -355,33 +382,175 @@ func TestFirewallsCheck(t *testing.T) {
 		cmd.Dir = dir
 		return cmd.Run()
 	}
-	for _, ok := range []string{good, "reject with icmpx admin-prohibited", "counter packets 17 bytes 1020 reject"} {
-		if err := run(ok, good); err != nil {
+	if err := run("output", func(*chain) {}); err != nil {
+		t.Fatalf("the control: %v", err)
+	}
+	for _, c := range []string{"output", "runner", "input"} {
+		if run(c, func(c *chain) { *c = chain{} }) == nil {
+			t.Errorf("without the chain %s it passes", c)
+		}
+	}
+	for _, ok := range []string{"reject with icmpx admin-prohibited", "counter packets 17 bytes 1020 reject"} {
+		if err := run("output", func(c *chain) { c.last = ok }); err != nil {
 			t.Errorf("%q as the last rule: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "meta skuid >= 1000 " + good, "meta skuid 1001 reject", "accept", "counter packets 0 bytes 0 accept", "ip daddr 192.0.2.7 reject",
-		"counter packets 0 bytes 0 drop", good + "\n\t\taccept"} {
-		if run(bad, good) == nil {
-			t.Errorf("%q as the last rule of output passes", bad)
-		}
-		if run(good, bad) == nil {
-			t.Errorf("%q as the last rule of runner passes", bad)
+	for _, ok := range []string{"drop", "counter packets 17 bytes 1020 drop"} {
+		if err := run("input", func(c *chain) { c.last = ok }); err != nil {
+			t.Errorf("%q as the last rule of input: %v", ok, err)
 		}
 	}
-	jump, own := first["output"], first["runner"]
-	for _, bad := range []string{"ct state established,related accept", "accept", "meta skuid 1001 accept", "meta skuid 1001 jump runner2", "meta skuid != 1001 jump runner"} {
-		if begin(bad, own); run(good, good) == nil {
-			t.Errorf("%q as the first rule of output passes", bad)
+	const accept = "counter packets 0 bytes 0 accept"
+	for c, bad := range map[string][]string{
+		"output": {"", "meta skuid >= 1000 " + good, "meta skuid 1001 reject", "accept", accept, "ip daddr 192.0.2.7 reject", drop, good + "\n\t\taccept"},
+		"input":  {"", "ct state new drop", "ct state new " + drop, "ip saddr 192.0.2.9 drop", "accept", accept, good, drop + "\n\t\taccept"},
+	} {
+		for _, l := range bad {
+			if run(c, func(c *chain) { c.last = l }) == nil {
+				t.Errorf("%q as the last rule of %s passes", l, c)
+			}
+			if c == "output" && run("runner", func(c *chain) { c.last = l }) == nil {
+				t.Errorf("%q as the last rule of runner passes", l)
+			}
 		}
 	}
-	for _, bad := range []string{"ct state established,related accept", "ct direction original accept", "accept", "ct state established,related ct direction reply accept"} {
-		if begin(jump, bad); run(good, good) == nil {
-			t.Errorf("%q as the first rule of runner passes", bad)
+	for c, bad := range map[string][]string{
+		"output": {"ct state established,related accept", "accept", "meta skuid 1001 accept", "meta skuid 1001 jump runner2", "meta skuid != 1001 jump runner"},
+		"runner": {"ct state established,related accept", "ct direction original accept", "accept", "ct state established,related ct direction reply accept"},
+		"input": {"accept", "iifname \"lo\" accept", "ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 accept",
+			"ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp port-unreachable"},
+	} {
+		for _, l := range bad {
+			if run(c, func(c *chain) { c.first = l }) == nil {
+				t.Errorf("%q as the first rule of %s passes", l, c)
+			}
 		}
 	}
-	if begin(jump, own); run(good, good) != nil {
-		t.Error("the control fails")
+	for _, c := range []string{"output", "input"} {
+		for _, l := range []string{"", hook("forward"), hook("prerouting"), "type filter hook " + c + " priority filter; policy accept; comment"} {
+			if run(c, func(c *chain) { c.hook = l }) == nil {
+				t.Errorf("%s with %q passes", c, l)
+			}
+		}
+	}
+}
+
+// The PC's address, and who else is signed in. These functions of the script only read.
+func TestThePCsAddress(t *testing.T) {
+	text, _ := script(t, "cuttle")
+	line := regexp.MustCompile(`(?m)^ways_out\(\) .*$`).FindString(text)
+	logins := "other_logins() {\n" + between(t, text, "other_logins() {", "}") + "}\n"
+	for _, c := range [][3]string{
+		{line + "\nways_out", "default via 192.0.2.1 dev eth0 proto static \n", "192.0.2.1"},
+		{line + "\nways_out", "default via 192.0.2.1 dev eth0 proto dhcp src 192.0.2.4 metric 100 \ndefault via 192.0.2.1 dev eth1 metric 200\n", "192.0.2.1"},
+		{line + "\nways_out", "default via 192.0.2.1 dev eth0\ndefault via 192.0.2.9 dev eth1\n", "192.0.2.1 192.0.2.9"},
+		{line + "\nways_out", "default dev ppp0 scope link\n", ""},
+		{line + "\nways_out", "", ""},
+		{logins + "other_logins", "", ""},
+		{logins + "other_logins", "0      0      192.0.2.2:22    192.0.2.1:50000 \n", ""},
+		{logins + "other_logins", "0 0 [::ffff:192.0.2.2]:22 [::ffff:192.0.2.1]:50000\n0 0 127.0.0.1:22 127.0.0.1:4\n0 0 [::1]:22 [::1]:5\n", ""},
+		{logins + "other_logins", "0 0 192.0.2.2:22 192.0.2.10:50000\n0 0 192.0.2.2:22 192.0.2.10:50001\n0 0 [2001:db8::2]:22 [2001:db8::1]:5\n", " 192.0.2.10 2001:db8::1"},
+		{logins + "other_logins", "0 0 [fe80::2%eth0]:22 [fe80::1%eth0]:5\n", " fe80::1%eth0"},
+	} {
+		cmd := exec.Command("/bin/sh", "-euc", "host=192.0.2.1\n"+c[0])
+		cmd.Stdin = strings.NewReader(c[1])
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSuffix(string(out), "\n") != c[2] {
+			t.Errorf("%q: %q, %v; want %q", c[1], out, err, c[2])
+		}
+	}
+	// The whole check, with stand-ins for ip and ss: the rules take the address, so it must be one before anything changes.
+	if !strings.Contains(between(t, text, "check_hyperv() {", "}"), "\n  check_way_in\n") {
+		t.Error("nobody looks at who is signed in")
+	}
+	all := line + "\n" + logins + "is_ipv4() (\n" + between(t, text, "is_ipv4() (", ")") + ")\n" +
+		"check_way_in() {\n" + between(t, text, "check_way_in() {", "}") + "}\n" + `
+refuse() { echo "$*"; exit 1; }
+ip() { [ "$*" = "-4 route show default" ] && printf "$routes"; }
+ss() { [ "$*" = "-Htn state established sport = :22" ] && printf "$logins"; }
+routes=$1 logins=$2
+check_way_in
+echo "ok $host"`
+	const one = "default via 192.0.2.1 dev eth0\n"
+	for _, c := range []struct {
+		routes, logins string
+		want           []string
+	}{
+		{one, "", []string{"ok 192.0.2.1\n"}},
+		{one, "0 0 192.0.2.2:22 192.0.2.1:50000\n", []string{"ok 192.0.2.1\n"}},
+		{one, "0 0 192.0.2.2:22 192.0.2.10:50000\n", []string{"by ssh from 192.0.2.10,", "default gateway, 192.0.2.1.", "Run this by ssh from 192.0.2.1,"}},
+		{one, "0 0 [fe80::2%%eth0]:22 [fe80::1%%eth0]:5\n", []string{"by ssh from fe80::1%eth0,"}},
+		{"", "", []string{"must have one way out", "go to: nothing."}},
+		{one + "default via 192.0.2.9 dev eth1\n", "", []string{"must have one way out", "go to: 192.0.2.1 192.0.2.9."}},
+	} {
+		out, err := exec.Command("/bin/sh", "-euc", all, "sh", c.routes, c.logins).CombinedOutput()
+		if (err == nil) != strings.HasPrefix(c.want[0], "ok") {
+			t.Errorf("%q, %q: %v", c.routes, c.logins, err)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(string(out), w) {
+				t.Errorf("%q, %q: no %q in %q", c.routes, c.logins, w, out)
+			}
+		}
+	}
+}
+
+// ssh refuses the account and nobody else, with stand-ins for sshd and systemctl.
+func TestNoSSHForTheAccount(t *testing.T) {
+	text, _ := script(t, "cuttle")
+	if strings.Count(text, "\n  refuse_ssh\n") != 1 || !strings.Contains(text, "\n    systemctl start cuttle-egress.service || firewall_failed\n  fi\n  refuse_ssh\n}\n") {
+		t.Error("it isn't written with the firewall, before a program of the account can run")
+	}
+	f := "put() {\n" + between(t, text, "put() {", "}") + "}\nrefuse_ssh() {\n" + between(t, text, "refuse_ssh() {", "}") + "}\n"
+	const reads = "denyusers news\ndenyusers cuttle\n"
+	for _, c := range []struct {
+		name, sshd, settings string // sshd's exit code, or "" without sshd; and what it reads
+		runs                 bool
+		calls, fails         string
+	}{
+		{"no sshd", "", "", false, "", ""},
+		{"it runs", "0", reads, true, "-t -T reload", ""},
+		{"it doesn't run", "0", reads, false, "-t -T", ""},
+		{"settings that it doesn't take", "1", reads, true, "-t", "sshd doesn't take its settings"},
+		{"it doesn't read the file", "0", "denyusers news\n", true, "-t -T", "sshd doesn't read "},
+		{"it reads another account", "0", "denyusers cuttle2\nallowusers cuttle\n", true, "-t -T", "sshd doesn't read "},
+	} {
+		dir := t.TempDir()
+		if c.sshd != "" {
+			fake := "#!/bin/sh\necho \"$1\" >>" + dir + "/calls\n[ \"$1\" != -T ] || printf '" + c.settings + "'\nexit " + c.sshd + "\n"
+			if err := os.WriteFile(filepath.Join(dir, "sshd"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sh := strings.NewReplacer("/usr/sbin/sshd", dir+"/sshd", "/run/sshd", dir+"/run", "/etc/ssh", dir+"/etc/ssh").Replace(f)
+		sh = "host=192.0.2.1\nstop() { echo \"$*\"; exit 1; }\nsystemctl() {\n  case $* in\n" +
+			"  '--quiet is-active ssh.service') " + fmt.Sprint(c.runs) + " ;;\n  'reload ssh.service') echo reload >>" + dir + "/calls ;;\n  *) exit 9 ;;\n  esac\n}\n" +
+			sh + "refuse_ssh\n"
+		out, err := exec.Command("/bin/sh", "-euc", sh).CombinedOutput()
+		if (err == nil) != (c.fails == "") || !strings.Contains(string(out), c.fails) {
+			t.Errorf("%s: %v %s", c.name, err, out)
+		}
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		if got := strings.Join(strings.Fields(string(calls)), " "); got != c.calls {
+			t.Errorf("%s: it did %q, want %q", c.name, got, c.calls)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "etc/ssh/sshd_config.d/20-cuttle-guest.conf")); err != nil || string(got) != "DenyUsers cuttle\n" {
+			t.Errorf("%s: the file is %q, %v", c.name, got, err)
+		}
+	}
+}
+
+// The modules that the kernel would load for the account, by the families that the runner tries.
+func TestBlockedModules(t *testing.T) {
+	text, _ := script(t, "cuttle")
+	m := regexp.MustCompile(`(?m)^  modules="([a-z0-9_ ]+)"$`).FindStringSubmatch(text)
+	if m == nil || !strings.Contains(text, "\n  for m in $modules; do echo \"install $m /bin/false\"; done | put $conf\n") {
+		t.Fatal("no list of modules")
+	}
+	for _, want := range strings.Fields("vsock hv_sock vsock_loopback vsock_diag smc smc_diag rxrpc rds rds_tcp rds_rdma pppox pppoe pptp l2tp_ppp " +
+		"appletalk atm can can_raw can_bcm can_isotp can_j1939 can_gw bluetooth nfc qrtr") {
+		if !slices.Contains(strings.Fields(m[1]), want) {
+			t.Errorf("%s isn't blocked", want)
+		}
 	}
 }
 

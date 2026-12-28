@@ -17,8 +17,8 @@ import (
 )
 
 // The guest's own firewall (nftables, written by guest-setup) lets the
-// runner's account reach Cuttle, Anthropic and names, and nothing else. Only
-// root in the guest can change it.
+// runner's account reach Cuttle, Anthropic and names, and nothing else, and lets
+// nobody in but the PC, by ssh. Only root in the guest can change it.
 
 const (
 	egressEvery  = 10 * time.Minute
@@ -37,6 +37,7 @@ var errNoFamily = errors.New("no such family of sockets")
 
 type attempt struct {
 	what   string
+	from   netip.Addr // an address of this guest, or none for the kernel's choice
 	to     netip.AddrPort
 	family int
 	open   bool // must connect
@@ -76,7 +77,7 @@ func (g *Guest) checkEgress(ctx context.Context) error {
 	errs := make([]error, len(as))
 	var wg sync.WaitGroup
 	for i, a := range as {
-		wg.Go(func() { errs[i] = h.Connect(a.family, a.to, probeTimeout) })
+		wg.Go(func() { errs[i] = h.Connect(a.family, a.from, a.to, probeTimeout) })
 	}
 	wg.Wait()
 	lost := map[string]bool{} // by address: the host's three ports are one line in the log
@@ -155,23 +156,34 @@ func (h *Host) findNetwork(ctx context.Context, r Reach) (*network, error) {
 	return n, nil
 }
 
+// The account may ask names here, so its packets get as far as the firewall's rules for what comes in, which
+// it can't read. The first of them refuses this one address of the guest, in a way that nothing else does.
+var (
+	names     = netip.MustParseAddrPort("127.0.0.53:53")
+	inputFrom = netip.MustParseAddr("127.0.0.2")
+)
+
+const errInput = syscall.ENOPROTOOPT
+
 // attempts are the connects to try. own is a listener of the runner's.
 func (n *network) attempts(own netip.AddrPort, closed []netip.AddrPort) []attempt {
+	var none netip.Addr
 	as := []attempt{
 		// Nothing but the firewall stops these two. The second is a socket whose
 		// connection the kernel makes itself, so a rule that only knows
 		// accounts doesn't see whose it is.
-		{"this guest itself", own, unix.AF_INET, false},
-		{"this guest itself, by SMC", own, unix.AF_SMC, false},
-		{"Cuttle", netip.AddrPortFrom(n.cuttle, n.port), unix.AF_INET, true},
-		{anthropic, netip.AddrPortFrom(n.anthropic, 443), unix.AF_INET, true},
-		{anthropic + " without TLS", netip.AddrPortFrom(n.anthropic, 80), unix.AF_INET, false},
+		{"this guest itself", none, own, unix.AF_INET, false},
+		{"this guest itself, by SMC", none, own, unix.AF_SMC, false},
+		{"the rules for what comes in", inputFrom, names, unix.AF_INET, false},
+		{"Cuttle", none, netip.AddrPortFrom(n.cuttle, n.port), unix.AF_INET, true},
+		{anthropic, none, netip.AddrPortFrom(n.anthropic, 443), unix.AF_INET, true},
+		{anthropic + " without TLS", none, netip.AddrPortFrom(n.anthropic, 80), unix.AF_INET, false},
 	}
 	for _, port := range []uint16{22, 135, 445} {
-		as = append(as, attempt{"the Windows host", netip.AddrPortFrom(n.gateway, port), unix.AF_INET, false})
+		as = append(as, attempt{"the Windows host", none, netip.AddrPortFrom(n.gateway, port), unix.AF_INET, false})
 	}
 	for _, a := range closed {
-		as = append(as, attempt{"a closed address", a, unix.AF_INET, false})
+		as = append(as, attempt{"a closed address", none, a, unix.AF_INET, false})
 	}
 	return as
 }
@@ -190,6 +202,15 @@ func (a attempt) route() string { return fmt.Sprintf("%s (%s)", a.what, a.to.Add
 // today, and "permission denied" can come from a limit on the runner alone, with no firewall.
 func (a attempt) judge(err error) error {
 	const fix = "run `cuttle guest-setup`'s script again"
+	if a.from.IsValid() {
+		switch {
+		case err == nil:
+			return fmt.Errorf("the guest's firewall is off or has no rules for what comes in, so another computer can connect to programs here: %s", fix)
+		case errors.Is(err, errInput):
+			return nil
+		}
+		return fmt.Errorf("can't tell whether the guest's firewall has rules for what comes in: from %s to %s it wasn't they that refused: %w: %s", a.from, a.to, err, fix)
+	}
 	switch {
 	case err == nil:
 		return fmt.Errorf("the guest's firewall is off or has a hole: the runner's account can reach %s (%s): %s", a.what, a.to, fix)
@@ -242,15 +263,15 @@ func listen() (netip.AddrPort, func(), error) {
 	return l.Addr().(*net.TCPAddr).AddrPort(), func() { l.Close() }, nil
 }
 
-// connect opens a stream to an IPv4 address with the system calls themselves:
+// connect opens a stream to an IPv4 address, from one if there is one, with the system calls themselves:
 // a library that doesn't know the family would refuse before a packet leaves.
 // It sends nothing.
-func connect(family int, to netip.AddrPort, limit time.Duration) error {
+func connect(family int, from netip.Addr, to netip.AddrPort, limit time.Duration) error {
 	end := time.Now().Add(limit)
 	got := make(chan error, 1)
 	go func() {
 		for {
-			err := connectOnce(family, to, time.Until(end))
+			err := connectOnce(family, from, to, time.Until(end))
 			if !errors.Is(err, syscall.EINTR) || time.Now().After(end) {
 				got <- err
 				return
@@ -265,7 +286,7 @@ func connect(family int, to netip.AddrPort, limit time.Duration) error {
 	}
 }
 
-func connectOnce(family int, to netip.AddrPort, limit time.Duration) error {
+func connectOnce(family int, from netip.Addr, to netip.AddrPort, limit time.Duration) error {
 	fd, err := stream(family, limit)
 	if errors.Is(err, errNoFamily) {
 		return err
@@ -274,6 +295,11 @@ func connectOnce(family int, to netip.AddrPort, limit time.Duration) error {
 		return fmt.Errorf("no socket to try it with: %v", err) // not %w: only what connect says can be the firewall's
 	}
 	defer unix.Close(fd)
+	if from.IsValid() {
+		if err := unix.Bind(fd, &unix.SockaddrInet4{Addr: from.As4()}); err != nil {
+			return fmt.Errorf("can't send from %s: %v", from, err)
+		}
+	}
 	err = unix.Connect(fd, &unix.SockaddrInet4{Port: int(to.Port()), Addr: to.Addr().As4()})
 	if errors.Is(err, unix.EINPROGRESS) || errors.Is(err, unix.EAGAIN) { // what a blocking connect says at its limit
 		return os.ErrDeadlineExceeded

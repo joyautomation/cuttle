@@ -204,10 +204,13 @@ func TestRunnerTriesItsAddresses(t *testing.T) {
 				h.Listen = func() (netip.AddrPort, func(), error) {
 					return netip.MustParseAddrPort("127.0.0.1:1"), func() {}, nil
 				}
-				h.Connect = func(_ int, to netip.AddrPort, _ time.Duration) error {
+				h.Connect = func(_ int, from netip.Addr, to netip.AddrPort, _ time.Duration) error {
 					mu.Lock()
 					defer mu.Unlock()
 					tried = append(tried, to.String())
+					if from.IsValid() { // the rules for what comes in
+						return syscall.ENOPROTOOPT
+					}
 					if s := to.String(); s == open || to.Port() == 443 || to.Addr().IsLoopback() && to.Port() != 1 {
 						return nil
 					}

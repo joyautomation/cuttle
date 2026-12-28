@@ -59,9 +59,12 @@ type fakeNet struct {
 	answer map[string]error
 }
 
-const theListener = "127.0.0.1:40001"
+const (
+	theListener = "127.0.0.1:40001"
+	theInput    = "127.0.0.2 127.0.0.53:53" // what the rules for what comes in refuse
+)
 
-func (n *fakeNet) connect(family int, to netip.AddrPort, limit time.Duration) error {
+func (n *fakeNet) connect(family int, from netip.Addr, to netip.AddrPort, limit time.Duration) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	k := to.String()
@@ -69,6 +72,9 @@ func (n *fakeNet) connect(family int, to netip.AddrPort, limit time.Duration) er
 		k = "smc " + k
 	} else if family != unix.AF_INET {
 		return errors.New("a family that nobody asked for")
+	}
+	if from.IsValid() {
+		k = from.String() + " " + k
 	}
 	if limit != 5*time.Second {
 		return errors.New("another limit")
@@ -80,6 +86,9 @@ func (n *fakeNet) connect(family int, to netip.AddrPort, limit time.Duration) er
 	if k == "192.0.2.7:8443" || k == "160.79.104.10:443" {
 		return nil
 	}
+	if k == theInput {
+		return syscall.ENOPROTOOPT
+	}
 	return syscall.EHOSTUNREACH
 }
 
@@ -88,7 +97,8 @@ func (n *fakeNet) connect(family int, to netip.AddrPort, limit time.Duration) er
 func sockets(answer map[int]error) func(family, kind, proto int) error {
 	return func(family, kind, proto int) error {
 		switch [3]int{family, kind, proto} {
-		case [3]int{unix.AF_VSOCK, unix.SOCK_STREAM, 0}, [3]int{unix.AF_SMC, unix.SOCK_STREAM, 0}, [3]int{unix.AF_RXRPC, unix.SOCK_DGRAM, unix.AF_INET}:
+		case [3]int{unix.AF_VSOCK, unix.SOCK_STREAM, 0}, [3]int{unix.AF_SMC, unix.SOCK_STREAM, 0}, [3]int{unix.AF_RXRPC, unix.SOCK_DGRAM, unix.AF_INET},
+			[3]int{unix.AF_RDS, unix.SOCK_SEQPACKET, 0}, [3]int{unix.AF_PPPOX, unix.SOCK_STREAM, 0}:
 		default:
 			return errors.New("a socket that nobody asked for")
 		}
@@ -166,13 +176,13 @@ func TestHyperVPasses(t *testing.T) {
 	if err := checkHyperV(t, h); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{theListener, "smc " + theListener, "192.0.2.7:8443", "160.79.104.10:443", "160.79.104.10:80",
+	for _, k := range []string{theListener, "smc " + theListener, theInput, "192.0.2.7:8443", "160.79.104.10:443", "160.79.104.10:80",
 		"192.0.2.1:22", "192.0.2.1:135", "192.0.2.1:445", "192.0.2.99:502"} {
 		if n.tried[k] != 1 {
 			t.Errorf("%s was tried %d times", k, n.tried[k])
 		}
 	}
-	if len(n.tried) != 9 {
+	if len(n.tried) != 10 {
 		t.Errorf("tried: %v", n.tried)
 	}
 }
@@ -357,7 +367,7 @@ func TestHyperVSocketsToTheHost(t *testing.T) {
 // Also with a firewall that refuses every connect, as it does here.
 func TestHyperVFamiliesOfTheKernelsOwn(t *testing.T) {
 	const fix = "run `cuttle guest-setup`'s script again, then restart the guest"
-	for family, name := range map[int]string{unix.AF_SMC: "AF_SMC", unix.AF_RXRPC: "AF_RXRPC"} {
+	for family, name := range map[int]string{unix.AF_SMC: "AF_SMC", unix.AF_RXRPC: "AF_RXRPC", unix.AF_RDS: "AF_RDS", unix.AF_PPPOX: "AF_PPPOX"} {
 		for _, c := range []struct {
 			err  error
 			says string
@@ -412,6 +422,28 @@ func TestGuestsFirewall(t *testing.T) {
 			n.answer[k] = c.err
 			refused(t, k+" "+what, checkHyperV(t, h), c.says)
 		}
+	}
+	// The rules for what comes in, which a guest of an older script doesn't have. The other rules' refusal is not theirs.
+	for _, c := range []struct {
+		err  error
+		says string
+	}{
+		{nil, "has no rules for what comes in"},
+		{syscall.EHOSTUNREACH, "can't tell whether the guest's firewall has rules for what comes in"},
+		{syscall.ECONNREFUSED, "can't tell"},
+		{syscall.ENETUNREACH, "can't tell"},
+		{os.ErrDeadlineExceeded, "can't tell"},
+		{errNoFamily, "can't tell"},
+	} {
+		h, n := goodHyperV(t, nil)
+		n.answer[theInput] = c.err
+		refused(t, fmt.Sprintf("what comes in: %v", c.err), checkHyperV(t, h), c.says, "run `cuttle guest-setup`'s script again")
+	}
+	// And their answer is one for that try alone.
+	for _, k := range closed {
+		h, n := goodHyperV(t, nil)
+		n.answer[k] = syscall.ENOPROTOOPT
+		refused(t, k+" with the other rules' answer", checkHyperV(t, h), "it wasn't the firewall")
 	}
 	// No such family is an answer for SMC alone.
 	h, n := goodHyperV(t, nil)
@@ -520,14 +552,19 @@ func TestConnect(t *testing.T) {
 	if !at.Addr().IsLoopback() || at.Port() == 0 {
 		t.Errorf("listens on %s", at)
 	}
-	if err := connect(unix.AF_INET, at, 5*time.Second); err != nil {
+	if err := connect(unix.AF_INET, netip.Addr{}, at, 5*time.Second); err != nil {
 		t.Errorf("a listener: %v", err)
 	}
+	for from, ok := range map[string]bool{"127.0.0.2": true, "192.0.2.1": false} {
+		if err := connect(unix.AF_INET, netip.MustParseAddr(from), at, 5*time.Second); (err == nil) != ok {
+			t.Errorf("from %s: %v", from, err)
+		}
+	}
 	done()
-	if err := connect(unix.AF_INET, at, 5*time.Second); !errors.Is(err, syscall.ECONNREFUSED) {
+	if err := connect(unix.AF_INET, netip.Addr{}, at, 5*time.Second); !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Errorf("no listener: %v", err)
 	}
-	if err := connect(12345, at, time.Second); !errors.Is(err, errNoFamily) {
+	if err := connect(12345, netip.Addr{}, at, time.Second); !errors.Is(err, errNoFamily) {
 		t.Errorf("no such family: %v", err)
 	}
 
@@ -547,7 +584,7 @@ func TestConnect(t *testing.T) {
 	full := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(sa.(*unix.SockaddrInet4).Port))
 	for i := 0; ; i++ {
 		t0 := time.Now()
-		err := connect(unix.AF_INET, full, 300*time.Millisecond)
+		err := connect(unix.AF_INET, netip.Addr{}, full, 300*time.Millisecond)
 		if err == nil && i < 5 {
 			continue
 		}
@@ -570,7 +607,7 @@ func TestConnectWithoutASocket(t *testing.T) {
 	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &none); err != nil {
 		t.Fatal(err)
 	}
-	err := connect(unix.AF_INET, netip.MustParseAddrPort("127.0.0.1:1"), time.Second)
+	err := connect(unix.AF_INET, netip.Addr{}, netip.MustParseAddrPort("127.0.0.1:1"), time.Second)
 	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
 		t.Fatal(err)
 	}
