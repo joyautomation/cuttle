@@ -535,6 +535,14 @@ function Stop-Machine {
 
 # --- -Install ---
 
+# Ubuntu's installer puts its disc out at the end. When that is just done, Windows still looks for the disc and fails.
+function Remove-Dvd([int]$seconds = 60) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ($d = @(Get-VMDvdDrive -VMName $VmName)) {
+        try { $d | Remove-VMDvdDrive } catch { if ((Get-Date) -ge $end) { throw }; Start-Sleep -Seconds 1 }
+    }
+}
+
 # Windows refuses this (84) until a new adapter has given itself an address, which takes some seconds.
 function Disable-NetBios([int]$index, [int]$seconds = 60) {
     $end = (Get-Date).AddSeconds($seconds)
@@ -742,7 +750,7 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
         Say 'Ubuntu is installed'
         [void](Invoke-Guest 'cloud-init status --wait' -seconds 600)
         Stop-Machine
-        Get-VMDvdDrive -VMName $VmName | Remove-VMDvdDrive
+        Remove-Dvd
         Get-VMHardDiskDrive -VMName $VmName | Where-Object { $_.Path -eq $Seed } | Remove-VMHardDiskDrive
         Remove-Item -LiteralPath $Seed -Force
     } finally { $held.Dispose() }

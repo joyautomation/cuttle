@@ -101,6 +101,17 @@ Same 'other firewalls' (& {
     Refuses 'NetBIOS, which stays on' 'it answers 84' { Disable-NetBios 5 1 }
 }
 
+# --- the installer's disc: Windows may fail once, when Ubuntu has just put it out ---
+& {
+    function Start-Sleep { }
+    function Get-VMDvdDrive { param($VMName) $script:Drives }
+    function Remove-VMDvdDrive { process { $script:Asked++; if ($script:Asked -le $script:Until) { throw 'it cannot be found' }; $script:Drives = @() } }
+    $script:Drives = @('a drive'); $script:Asked = 0; $script:Until = 1; Remove-Dvd
+    Same 'the drive, taken away at the second try' "$($script:Asked) $($script:Drives.Count)" '2 0'
+    $script:Drives = @('a drive'); $script:Until = 1000000000
+    Refuses 'a drive that stays' 'it cannot be found' { Remove-Dvd 1 }
+}
+
 # --- -Verify: a PC of made-up answers ---
 function Obj([hashtable]$h) { return [pscustomobject]$h }
 $S = Obj @{ Server = 'https://c.test:8443'; CuttleAddress = '10.0.0.7'; Port = 8443; Resolver = '1.1.1.1'; Mode = 'api-key'; OwnCa = $false; Prefix = '172.31.254.0/29'
