@@ -184,17 +184,33 @@ func TestWatchSeesOnlyTheRenderWithChrome(t *testing.T) {
 	}
 }
 
-// A process that was there for a moment at the start, without a wall, is in the
-// report at the end.
-func TestWatchKeepsAShortLife(t *testing.T) {
+// watched runs the watcher over a bash script and gives what it printed. The
+// watcher has a PID namespace of its own, as in a render: it reads all of /proc,
+// and would else take the Chrome of another test, or of the machine, for the
+// script's.
+func watched(t *testing.T, script string) (string, error) {
+	t.Helper()
+	needBwrap(t)
+	bw, err := findBwrap()
+	if err != nil {
+		t.Fatal(err)
+	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The test binary is the helper when it is started by the helper's name.
+	args := []string{"--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc",
+		"/bin/bash", "-c", `exec -a "$0" "$@"`, HelperName, self}
+	out, err := exec.Command(bw, append(args, WatchRender("/bin/bash", "-c", script)[1:]...)...).CombinedOutput()
+	return string(out), err
+}
+
+// A process that was there for a moment at the start, without a wall, is in the
+// report at the end.
+func TestWatchKeepsAShortLife(t *testing.T) {
 	const script = `(exec -a /x/chrome-headless-shell bash -c 'sleep 0.1; :' --type=gpu-process) & sleep 1`
-	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
-	c.Args[0] = HelperName
-	if out, err := c.CombinedOutput(); err != nil || !strings.Contains(string(out), "kind=gpu-process ") || !strings.Contains(string(out), " filters=+0 ") {
+	if out, err := watched(t, script); err != nil || !strings.Contains(out, "kind=gpu-process ") || !strings.Contains(out, " filters=+0 ") {
 		t.Errorf("%v %s", err, out)
 	}
 }
@@ -202,10 +218,6 @@ func TestWatchKeepsAShortLife(t *testing.T) {
 // The watcher says which processes were there only briefly, and forgets none. It
 // has a line for each GPU process, and one for others that are alike.
 func TestWatchSaysBriefly(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	const script = `
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=short) &
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
@@ -213,14 +225,12 @@ func TestWatchSaysBriefly(t *testing.T) {
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
 (exec -a /x/chrome-headless-shell bash -c 'sleep 2; :' --type=stays > /dev/null 2>&1) &
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=long) & sleep 1.2`
-	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
-	c.Args[0] = HelperName
-	out, err := c.CombinedOutput()
-	if n, m := strings.Count(string(out), kindLine+gpuKind+" "), strings.Count(string(out), kindLine+"short "); n != 2 || m != 1 {
+	out, err := watched(t, script)
+	if n, m := strings.Count(out, kindLine+gpuKind+" "), strings.Count(out, kindLine+"short "); n != 2 || m != 1 {
 		t.Errorf("%d and %d lines: %s", n, m, out)
 	}
 	for kind, brief := range map[string]bool{"short": true, "long": false, "stays": false} {
-		_, l, ok := strings.Cut(string(out), kindLine+kind+" ")
+		_, l, ok := strings.Cut(out, kindLine+kind+" ")
 		l, _, _ = strings.Cut(l, "\n")
 		if err != nil || !ok || strings.HasSuffix(l, briefly) != brief {
 			t.Errorf("%s: %v %s", kind, err, out)
@@ -231,17 +241,11 @@ func TestWatchSaysBriefly(t *testing.T) {
 // A watcher that is held up in the life of a process doesn't call that life brief:
 // how long it was is not known then.
 func TestWatchHeldUpSaysNothingBrief(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	const script = `
 (exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=held) &
 sleep 0.1; kill -STOP $PPID; sleep 1; kill -CONT $PPID; sleep 0.3`
-	c := exec.Command(self, WatchRender("/bin/bash", "-c", script)[1:]...)
-	c.Args[0] = HelperName
-	out, err := c.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), kindLine+"held ") || strings.Contains(string(out), briefly) {
+	out, err := watched(t, script)
+	if err != nil || !strings.Contains(out, kindLine+"held ") || strings.Contains(out, briefly) {
 		t.Errorf("%v %s", err, out)
 	}
 }
