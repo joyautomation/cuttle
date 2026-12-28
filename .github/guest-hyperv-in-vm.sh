@@ -332,10 +332,14 @@ hv_down() {
 }
 
 # hv_quiet: logind and systemd are at rest after a start with a bad file. They once asked each other about the
-# account's unit for ever, in about every third start: logind then takes a whole processor, and more and more memory.
+# account's unit for ever, on some machines in about every third start: logind then takes a whole processor, and more and
+# more memory. That needs systemd to load the unit for each answer and drop it again, so the unit must stay in memory:
+# list-units shows only what is there, and loads nothing.
 hv_quiet() {
-  local g=/sys/fs/cgroup/system.slice/systemd-logind.service a b m p q
+  local g=/sys/fs/cgroup/system.slice/systemd-logind.service a b m p q u
   [ "$(systemctl is-active cuttle-egress)" = failed ] || die "the firewall's unit is $(systemctl is-active cuttle-egress)"
+  u=user@$(id -u cuttle).service
+  [ -n "$(systemctl list-units --all --plain --no-legend "$u")" ] || die "systemd doesn't keep $u in memory"
   sleep 5
   a=$(sed -n 's/^usage_usec //p' $g/cpu.stat) p=$(cut -d' ' -f14,15 /proc/1/stat | tr ' ' +)
   sleep 5
