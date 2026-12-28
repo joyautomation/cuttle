@@ -948,7 +948,8 @@ func (e *env) briefOf(id string) string {
 // A rebase round moves the base at the take. Dropped uncounted, the base
 // comes back; cut and counted, it stays, and either way the next brief's
 // earlier diff is against the base the conflicting commit was built on,
-// never main's change inverted.
+// never main's change inverted. What comes before the rules is the request's own;
+// the rules are the same in every brief.
 func TestRebaseRoundCut(t *testing.T) {
 	t.Run("dropped", func(t *testing.T) {
 		e, id, before := rebaseQueued(t)
@@ -962,7 +963,7 @@ func TestRebaseRoundCut(t *testing.T) {
 			t.Fatalf("base %q next %q conflict %q rounds %d", r.Base, r.NextRound, r.Conflict, len(r.Rounds))
 		}
 		e.run.take(e.ctx)
-		if b := e.briefOf(id); strings.Contains(b, "other") || !strings.Contains(b, "CONFLICT") {
+		if b, _, ok := strings.Cut(e.briefOf(id), "\n## Rules\n"); !ok || strings.Contains(b, "other") || !strings.Contains(b, "CONFLICT") {
 			t.Errorf("brief:\n%s", b)
 		}
 	})
@@ -976,7 +977,7 @@ func TestRebaseRoundCut(t *testing.T) {
 			t.Fatalf("next %q conflict %q", r.NextRound, r.Conflict)
 		}
 		e.run.take(e.ctx)
-		if b := e.briefOf(id); strings.Contains(b, "other") || !strings.Contains(b, "CONFLICT") {
+		if b, _, ok := strings.Cut(e.briefOf(id), "\n## Rules\n"); !ok || strings.Contains(b, "other") || !strings.Contains(b, "CONFLICT") {
 			t.Errorf("brief:\n%s", b)
 		}
 		e.steps()
