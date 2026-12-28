@@ -45,7 +45,7 @@ type Store interface {
 func From(s State, fn func(*Request) error) func(*Request) error {
 	return func(r *Request) error {
 		if r.State != s {
-			return &WrongStateError{State: r.State, Why: "expected " + string(s)}
+			return &WrongStateError{State: r.Shown(), Why: "expected " + string(s)}
 		}
 		if fn == nil {
 			return nil
@@ -67,7 +67,7 @@ func FromAny(ss []State, fn func(*Request) error) func(*Request) error {
 			for i, s := range ss {
 				names[i] = string(s)
 			}
-			return &WrongStateError{State: r.State, Why: "expected one of " + strings.Join(names, ", ")}
+			return &WrongStateError{State: r.Shown(), Why: "expected one of " + strings.Join(names, ", ")}
 		}
 		if fn == nil {
 			return nil
@@ -131,25 +131,25 @@ func (r *Request) Latest() *Round {
 // landing mid-approve can't slip between the check and the change.
 func (r *Request) CheckApprove(round int, commit, tree, override string) error {
 	if r.State != Review {
-		return &WrongStateError{State: r.State, Why: "only a request in review can be approved"}
+		return &WrongStateError{State: r.Shown(), Why: "only a request in review can be approved"}
 	}
 	l := r.Latest()
 	if l == nil || l.Commit == "" || l.Tree == "" || len(l.Gate) == 0 {
-		return &WrongStateError{State: r.State, Why: "the latest round has no commit, tree or gate result"}
+		return &WrongStateError{State: r.Shown(), Why: "the latest round has no commit, tree or gate result"}
 	}
 	for _, f := range r.Flags {
 		if f.Kind == FlagNoChange {
-			return &WrongStateError{State: r.State, Why: "the request changes nothing"}
+			return &WrongStateError{State: r.Shown(), Why: "the request changes nothing"}
 		}
 	}
 	want := ""
 	if !gatePassed(l.Gate) {
 		o, why := r.Override()
 		if why != "" {
-			return &WrongStateError{State: r.State, Why: "the gate fails: " + why}
+			return &WrongStateError{State: r.Shown(), Why: "the gate fails: " + why}
 		}
 		if o == nil || override == "" {
-			return &WrongStateError{State: r.State, Why: "the gate fails"}
+			return &WrongStateError{State: r.Shown(), Why: "the gate fails"}
 		}
 		want = o.Hash
 	}

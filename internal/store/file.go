@@ -270,7 +270,7 @@ func (f *File) Update(id string, fn func(*Request) error) (Request, error) {
 func (f *File) UpdateApplyNow(id string, fn func(*Request) error) (Request, error) {
 	return f.update(id, func(r *Request) error {
 		if r.RevertOf == "" || r.State != Approved && r.State != Applying {
-			return &WrongStateError{State: r.State, Why: "only an approved revert, or one that is being applied, goes onto the plant first"}
+			return &WrongStateError{State: r.Shown(), Why: "only an approved revert, or one that is being applied, goes onto the plant first"}
 		}
 		return fn(r)
 	}, func(d *Decision) *Decision {
@@ -315,7 +315,7 @@ func (f *File) Transition(id string, to State, fn func(*Request) error) (Request
 	return f.change(id, func(r *Request) error {
 		from := r.State
 		if err := Transition(from, to); err != nil {
-			return &WrongStateError{State: from, Why: err.Error()}
+			return &WrongStateError{State: r.Shown(), Why: err.Error()}
 		}
 		if fn != nil {
 			if err := fn(r); err != nil {

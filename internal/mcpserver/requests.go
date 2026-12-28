@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -43,6 +44,8 @@ type requestRow struct {
 	UpdatedAt time.Time   `json:"updated_at"`
 	Flags     int         `json:"flags"`
 	Waiting   string      `json:"waiting,omitempty"`
+	// NotConfirmed are units of the change that another instance runs.
+	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
 }
 
 type requestArgs struct {
@@ -73,6 +76,8 @@ type requestView struct {
 	Waiting     *words      `json:"waiting,omitempty"`
 	RemotePhase string      `json:"remote_phase,omitempty"`
 	Applied     *bool       `json:"applied,omitempty"`
+	// NotConfirmed are units of the change that another instance runs.
+	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
 
 	Title        *words       `json:"title,omitempty"`
 	Text         *words       `json:"text,omitempty"`
@@ -237,7 +242,8 @@ func (s *Server) addRequests(m *mcp.Server) {
 		var rows []requestRow
 		for _, r := range l.Requests {
 			rows = append(rows, requestRow{ID: r.ID, Title: rm.quote("", r.Title, 200), State: r.State, Round: r.Round, Unit: name(r.Unit),
-				By: name(r.By), Via: name(r.Via), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Flags: r.FlagsCount, Waiting: r.Waiting})
+				By: name(r.By), Via: name(r.Via), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Flags: r.FlagsCount, Waiting: r.Waiting,
+				NotConfirmed: notConfirmed(r.Elsewhere)})
 		}
 		v.Requests = keep(rm, rows)
 		if n := len(v.Requests); n < len(rows) && n > 0 {
@@ -306,6 +312,15 @@ func files(d api.Diff) []api.FileDiff {
 	return slices.Concat(d.Logic, d.Screens, d.Tests, d.Config, d.System)
 }
 
+// notConfirmed are the units that another instance runs, fit to show an agent.
+func notConfirmed(e []contract.Elsewhere) []contract.Elsewhere {
+	var out []contract.Elsewhere
+	for _, x := range e {
+		out = append(out, contract.Elsewhere{Unit: name(x.Unit), On: name(x.On), Removed: x.Removed})
+	}
+	return out
+}
+
 // viewRequest fills the card's view, the most telling part first: what
 // doesn't fit is the oldest comments and answers.
 func viewRequest(d api.Detail) requestView {
@@ -315,7 +330,11 @@ func viewRequest(d api.Detail) requestView {
 		Questions: []question{}, Assumptions: []words{}, Overrides: []words{}, Flags: []flagView{}, Gate: []gateView{}, Files: []fileView{},
 		Answers: []answerView{}, Comments: []comment{}}
 	if d.Apply != nil {
-		v.Applied = &d.Apply.OK
+		v.NotConfirmed = notConfirmed(d.Apply.Elsewhere)
+		if !d.Apply.NoneHere || !d.Apply.OK {
+			ok := d.Apply.OK && len(d.Apply.Elsewhere) == 0
+			v.Applied = &ok
+		}
 	}
 	if d.Remote != nil {
 		v.RemotePhase = string(d.Remote.Phase)

@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 // A person can approve a revert although its checks failed (store.Request.Override). That
@@ -84,6 +86,12 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 		}
 	}
 	if why == "" {
+		// Override or not: a system.yaml that serve couldn't start on again never merges.
+		if why, err = b.wouldStrand(ctx, r.Latest().Commit); err != nil {
+			return false, err
+		}
+	}
+	if why == "" {
 		return false, nil
 	}
 	if rg := r.Remote; rg != nil && (rg.Phase == store.RemoteStaged || rg.Phase == store.RemoteWaiting) {
@@ -101,6 +109,47 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 		return nil
 	}))
 	return err == nil, err
+}
+
+// wouldStrand is why commit must not reach main: its system.yaml can't be read, or is one
+// that this instance couldn't start on again. "" for no reason.
+func (b *Builder) wouldStrand(ctx context.Context, commit string) (string, error) {
+	if b.System == nil {
+		return "", nil
+	}
+	// A commit that passed stays one that passes, and with a git server this is asked at
+	// every poll of its CI: an export each time, and one that failed would drop the approval.
+	b.mu.Lock()
+	passed := b.canStart == commit
+	b.mu.Unlock()
+	if passed {
+		return "", nil
+	}
+	sys, err := b.System(commit)
+	if err == nil {
+		err = sys.CanServe(b.Instance)
+		if err == nil {
+			b.mu.Lock()
+			b.canStart = commit
+			b.mu.Unlock()
+			return "", nil
+		}
+		return cantMove(err), nil
+	}
+	if Ending(ctx) {
+		return "", contract.ErrCutOff // the approval stays for the next start
+	}
+	b.Logf("builder: reading system.yaml of %s: %v", commit, err)
+	var refused system.Refused
+	if errors.As(err, &refused) {
+		return "Cuttle could not start again after it: " + shortText(refused.Error()), nil
+	}
+	return "Cuttle couldn't read its system.yaml, so it can't say that it could start again after it. Approve it once more", nil
+}
+
+// cantMove is the refusal of a change that moves the builder or renames its instance.
+func cantMove(err error) string {
+	return "Cuttle can't move the builder or rename its instance yet, and nothing was changed. After this change it could not start again: " + err.Error()
 }
 
 // overrideView is what the card offers on r: approving it although checks failed, or why

@@ -340,7 +340,7 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 				return err
 			}
 			if x.Remote == nil || x.Remote.Staged != rg.Staged {
-				return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
+				return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
 			}
 			x.Remote.Phase, x.Remote.PushedAt, x.Remote.AtBranch = store.RemoteWaiting, &now, rg.Staged
 			x.Remote.Trouble, x.Remote.Detail = "", ""
@@ -477,7 +477,7 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 			return err
 		}
 		if x.Remote == nil || x.Remote.Staged != rg.Staged {
-			return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
+			return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
 		}
 		x.Remote.CheckedAt, x.Remote.PushedAt, x.Remote.Trouble = &now, &since, ""
 		x.Remote.Detail, x.Remote.URL = shortText(res.Detail), safeURL(res.URL)
@@ -564,7 +564,7 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 		b.landMu.Unlock()
 		return store.Request{}, err
 	}
-	moved := &store.WrongStateError{State: cur.State, Why: "the request has moved on from the wait the stop meant"}
+	moved := &store.WrongStateError{State: cur.Shown(), Why: "the request has moved on from the wait the stop meant"}
 	if !stoppable(cur) || (s.Phase == api.StopCI) != (cur.State == store.Approved) {
 		b.landMu.Unlock()
 		return store.Request{}, moved
@@ -743,7 +743,7 @@ func (b *Builder) keepWaiting(r store.Request, trouble store.Trouble, detail str
 			return err
 		}
 		if (x.Remote == nil) != (r.Remote == nil) || x.Remote != nil && x.Remote.Staged != r.Remote.Staged {
-			return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
+			return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
 		}
 		if x.Remote == nil {
 			x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID)}
@@ -808,6 +808,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		where := "merged"
 		if ahead {
 			where = "on the plant"
+			if r.Apply != nil && len(r.Apply.Elsewhere) > 0 {
+				where = "sent to the plant; " + contract.AwayText(r.Apply.Elsewhere)
+			}
 			if !allRunIt(r.Apply) {
 				where = "not on every unit"
 			}

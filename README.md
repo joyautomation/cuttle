@@ -325,6 +325,49 @@ The last line should be the new version. Then run step 2's **Both ways go on her
 as after every restart of `cuttle serve`. If the new release's README (now `$DEMO/cuttle/README.md`) names another Go
 or Claude Code version in step 1 or 6, install that one before you build and start.
 
+### Upgrading from v0.1.3 or earlier
+
+One unit now runs on one instance, and Cuttle runs only as the builder of its `system.yaml`. A `system.yaml` that
+worked before can be refused. **When it is, `cuttle serve` exits and starts no units.** Its message says which it is:
+
+| The message says | What to edit |
+|---|---|
+| a unit `is assigned to` two instances | Leave the unit under `assign:` once. |
+| `only one instance can be the builder` | Keep one `{ role: builder, ... }` under `roles:`. |
+| there are several instances `and none is the builder` | Add `{ role: builder, on: <name> }` under `roles:`, naming the instance that runs Cuttle. |
+| `no instance is named` your `CUTTLE_INSTANCE` | Set `CUTTLE_INSTANCE` to one of the names it lists. |
+| your instance `is not the builder` | Run Cuttle as the builder, or give this instance the builder role. |
+
+A second machine that runs its own units with its own `cuttle serve` today **stops running them after the upgrade**:
+only the builder is served, and nothing runs the other instances' units yet.
+
+To edit `system.yaml`, stop Cuttle and change it through a clone of the system repository (with the `DEMO` of step 2):
+
+```sh manual
+git clone -q $DEMO/system.git $DEMO/system-edit
+```
+
+Edit `$DEMO/system-edit/system.yaml` as the table says, then push it and start Cuttle again:
+
+```sh manual
+cd $DEMO/system-edit && git -c user.name=admin -c user.email=admin@localhost commit -qam 'system.yaml: fit for the new release' && git push -q origin HEAD:main
+```
+
+With a git server (`--remote`), that is not enough: Cuttle starts on the server's `main`, which still has the old
+`system.yaml`, and starts no units. Before starting Cuttle, push the same commit to the git server's `main` too, as
+somebody who may push there: `git push <git server url> HEAD:main`, from `$DEMO/system-edit`.
+
+If `main` is protected there, push the commit to another branch and merge it through a pull request, with a merge
+commit (not squashed or rebased). Then bring the merge back before starting Cuttle, from `$DEMO/system-edit`:
+`git pull -q --ff-only <git server url> main && git push -q origin HEAD:main`.
+
+The steps were run without a git server, and with a `file://` one: the plain push, and a merge commit made with
+`git merge` in place of a pull request.
+
+A change that would move the builder or rename its instance can't be approved: Cuttle can't do that yet. The card and
+the agent name a unit on another instance as not confirmed, never as applied. A program that waits for the state
+`applied` must also take `applied-here` and `unconfirmed`.
+
 ## What does not work yet
 
 - **Development stage.** Formats and commands change without notice. Downloads are the archives on the [releases page](https://github.com/joyautomation/cuttle/releases); there is no package for `apt` or another package manager.

@@ -63,11 +63,11 @@ func (b *Builder) withdrawNow(ctx context.Context, id, by string, s api.StopBody
 	if _, merged, err := b.WS.Merged(ctx, id); err != nil {
 		return store.Request{}, err
 	} else if merged {
-		return store.Request{}, &store.WrongStateError{State: cur.State, Why: "it is merged already"}
+		return store.Request{}, &store.WrongStateError{State: cur.Shown(), Why: "it is merged already"}
 	}
 	return b.Store.Transition(id, store.Rejected, func(x *store.Request) error {
 		if withdrawPhase(*x) != s.Phase || withdrawRound(*x) != s.Round {
-			return &store.WrongStateError{State: x.State, Why: "the request has moved on from what the card showed"}
+			return &store.WrongStateError{State: x.Shown(), Why: "the request has moved on from what the card showed"}
 		}
 		d := &store.Decision{Kind: store.Reject, By: by, At: b.now().UTC(), Round: latestN(*x), Reason: s.Reason}
 		if s.Phase == api.StopChecks {
@@ -88,5 +88,5 @@ func stillApproved(cur, was store.Request) error {
 		c.Kind == store.Approve && c.By == w.By && c.Round == w.Round && c.At.Equal(w.At) {
 		return nil
 	}
-	return &store.WrongStateError{State: cur.State, Why: "it isn't the approval that this step began with"}
+	return &store.WrongStateError{State: cur.Shown(), Why: "it isn't the approval that this step began with"}
 }

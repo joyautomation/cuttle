@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"mime/multipart"
 	"net"
@@ -238,7 +239,7 @@ func newE2E(t *testing.T) *e2e {
 }
 
 // newE2ESystem is newE2E with its own system.yaml.
-func newE2ESystem(t *testing.T, system string) *e2e {
+func newE2ESystem(t *testing.T, system string, more ...map[string]string) *e2e {
 	t.Helper()
 	needRunnerHost(t)
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -256,12 +257,16 @@ func newE2ESystem(t *testing.T, system string) *e2e {
 	if err := gitws.Init(context.Background(), e.repo); err != nil {
 		t.Fatal(err)
 	}
-	seedRepo(t, e.repo, map[string]string{
+	files := map[string]string{
 		"system.yaml":                 system,
 		"AGENTS.md":                   "# agents\n",
 		"units/lift/nautilus.yaml":    "name: lift\n",
 		"units/lift/programs/main.st": "PROGRAM main\nEND_PROGRAM\n",
-	})
+	}
+	for _, m := range more {
+		maps.Copy(files, m)
+	}
+	seedRepo(t, e.repo, files)
 	return e
 }
 
