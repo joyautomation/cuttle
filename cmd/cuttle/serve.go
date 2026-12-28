@@ -66,6 +66,12 @@ func runServe(args []string) int {
 		})
 	}
 	fs.Parse(args)
+	// Parsing stops at a stray word, and every flag after it would be
+	// dropped in silence: `--remote-no-ci false --remote-ci-check x`.
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "cuttle serve: unexpected argument %q (a flag that is true or false takes its value as --flag=false)\n", fs.Arg(0))
+		return 2
+	}
 	if *roundTimeout < time.Minute || *roundTimeout > 4*time.Hour {
 		fmt.Fprintln(os.Stderr, "cuttle serve: --round-timeout must be 1m to 4h")
 		return 2
@@ -173,6 +179,9 @@ func runServe(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
+	}
+	if rem != nil && !rem.HasCI() {
+		fmt.Fprintln(os.Stderr, "cuttle serve: --remote-no-ci: no check on the git server is waited for")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

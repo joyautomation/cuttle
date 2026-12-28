@@ -327,7 +327,7 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 				return err
 			}
 			clearRemoteFlags(x)
-			x.Remote = &store.RemoteGate{Phase: store.RemoteStaged, Branch: remoteBranch(r.ID), Onto: head, Staged: staged}
+			x.Remote = &store.RemoteGate{Phase: store.RemoteStaged, Branch: remoteBranch(r.ID), Onto: head, Staged: staged, WithoutCI: !b.Remote.HasCI()}
 			return nil
 		})
 		return err
@@ -501,6 +501,9 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		}
 		x.Remote.CheckedAt, x.Remote.PushedAt, x.Remote.Trouble = &now, &since, ""
 		x.Remote.Detail, x.Remote.URL = shortText(res.Detail), safeURL(res.URL)
+		if hasCI {
+			x.Remote.WithoutCI = false // a later restart without CI says so again
+		}
 		return nil
 	})
 	b.setDue(r.ID, b.now().Add(b.RemoteTimes.Poll))
@@ -520,13 +523,81 @@ func stillCI(t store.Trouble, res CIResult) bool {
 	return false
 }
 
+const ciHeld = "the git server's CI didn't let this through, so this waits and asks again: "
+
+// onItsWay: the staged commit is out, and not yet merged.
+func onItsWay(g *store.RemoteGate) bool {
+	return g.Phase == store.RemoteStaged || g.Phase == store.RemoteWaiting
+}
+
+// dropCIWords takes out of g what CI said or was waited for. It is for a record from
+// when the git server had CI, once it has none.
+func dropCIWords(g *store.RemoteGate) {
+	switch {
+	case strings.HasPrefix(string(g.Trouble), "ci-"):
+		g.Trouble, g.Detail = "", ""
+	case g.Trouble == "" && g.CheckedAt != nil:
+		g.Detail = ""
+	}
+	g.URL = ""
+}
+
+// lastKnown is what was last heard of the check that g waited for.
+func lastKnown(g *store.RemoteGate) string {
+	switch {
+	case g.Trouble == store.TroubleCIRed:
+		return "the check had FAILED: " + strings.TrimPrefix(g.Detail, ciHeld)
+	case g.Trouble == store.TroubleCINone:
+		return "no required check had appeared"
+	case g.Trouble == store.TroubleCIRunning:
+		return "the check had not finished in time"
+	case g.Detail != "" && (g.Trouble != "" || g.CheckedAt != nil):
+		return g.Detail
+	case g.CheckedAt != nil:
+		return "the check had not finished"
+	}
+	return "no answer from the check had been read"
+}
+
+// goesOnWithoutCI says once, on the request's activity, that one which was staged while
+// the git server had CI goes on without that check: serve was restarted with
+// --remote-no-ci. A check that had failed is named, so that it isn't dropped in silence.
+// The record is marked first, so it is never said twice.
+func (b *Builder) goesOnWithoutCI(r store.Request) (store.Request, error) {
+	g := r.Remote
+	if b.Remote == nil || b.Remote.HasCI() || g == nil || g.WithoutCI || !onItsWay(g) || r.GoesNow() {
+		return r, nil
+	}
+	known := lastKnown(g)
+	out, err := b.Store.Update(r.ID, func(x *store.Request) error {
+		if err := stillGoing(*x, r); err != nil {
+			return err
+		}
+		if x.Remote == nil || x.Remote.Staged != g.Staged {
+			return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
+		}
+		dropCIWords(x.Remote)
+		x.Remote.WithoutCI = true
+		if x.Remote.PushedAt != nil {
+			now := b.now().UTC() // the time that main may stay unread counts from here
+			x.Remote.PushedAt = &now
+		}
+		return nil
+	})
+	if err != nil {
+		return r, err
+	}
+	b.say(out, "Goes on without the git server's check: serve now runs with --remote-no-ci. Last known: "+strings.TrimRight(known, "."))
+	return out, nil
+}
+
 // ciFailed sends the request back to review: the person approved, the
 // second gate said no. Main and the remote's main are untouched. A revert waits where it
 // is, with its branch, and CI is read again: somebody can run it once more there.
 func (b *Builder) ciFailed(ctx context.Context, r store.Request, trouble store.Trouble, detail, url string) error {
 	if r.RevertOf != "" {
 		now := b.now().UTC()
-		return b.keepWaiting(r, trouble, "the git server's CI didn't let this through, so this waits and asks again: "+detail, func(g *store.RemoteGate) {
+		return b.keepWaiting(r, trouble, ciHeld+detail, func(g *store.RemoteGate) {
 			g.CheckedAt, g.URL = &now, safeURL(url)
 		})
 	}
@@ -542,7 +613,11 @@ func (b *Builder) backToReview(ctx context.Context, r store.Request, kind store.
 		if err := stillGoing(*x, r); err != nil {
 			return err
 		}
-		return sendBack(r.ID, kind, flagText, detail, url)(x)
+		if err := sendBack(r.ID, kind, flagText, detail, url)(x); err != nil {
+			return err
+		}
+		x.Remote.WithoutCI = !b.Remote.HasCI()
+		return nil
 	}))
 	if err == nil {
 		if derr := b.WS.DropStage(ctx, r.ID); derr != nil {
@@ -608,7 +683,11 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 			if !b.Remote.HasCI() {
 				kind, said = store.FlagRemoteStopped, "stopped by "+oneLine(by)+" before it was merged"
 			}
-			return sendBack(id, kind, said, "stopped by "+oneLine(by), "")(x)
+			if err := sendBack(id, kind, said, "stopped by "+oneLine(by), "")(x); err != nil {
+				return err
+			}
+			x.Remote.WithoutCI = !b.Remote.HasCI()
+			return nil
 		}))
 	} else {
 		out, err = b.Store.Transition(id, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {

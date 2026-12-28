@@ -1327,7 +1327,10 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	if err != nil {
 		return err
 	}
-	if rg := r.Remote; rg != nil && (rg.Phase == store.RemoteStaged || rg.Phase == store.RemoteWaiting) && rg.Onto != head && !r.GoesNow() {
+	if r, err = b.goesOnWithoutCI(r); err != nil {
+		return err
+	}
+	if rg := r.Remote; rg != nil && onItsWay(rg) && rg.Onto != head && !r.GoesNow() {
 		// Main moved under a staged commit: it never lands. The approval
 		// starts again, rebased, re-gated and CI'd.
 		if r, err = b.dropStaged(ctx, r); err != nil {

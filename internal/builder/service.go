@@ -728,9 +728,16 @@ func (s *Service) bare(r store.Request) api.Detail {
 	}
 	shown := r
 	shown.State = r.Shown()
+	// A record that ended while the server had CI keeps CI's words: they happened.
 	if b := s.Builder; r.Remote != nil && b.Remote != nil && !b.Remote.HasCI() {
 		g := *r.Remote
-		g.NoCI, shown.Remote = true, &g
+		pending := r.State == store.Approved && onItsWay(&g) || r.State == store.Applying && !g.MainPushed
+		if g.WithoutCI || pending {
+			if !g.WithoutCI && onItsWay(&g) {
+				dropCIWords(&g)
+			}
+			g.NoCI, g.URL, shown.Remote = true, "", &g
+		}
 	}
 	d := api.Detail{Request: shown, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
 	if l := r.Latest(); l != nil {

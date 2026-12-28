@@ -61,11 +61,18 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 		b.clearDue(r.ID)
 		return false
 	}
+	// What its check had said would go with the record that is replaced below.
+	said, err := b.goesOnWithoutCI(*r)
+	if err != nil {
+		b.Logf("builder: %s: not put back for the revert %s: %v", r.ID, rv.ID, err)
+		return false
+	}
+	r = &said
 	note := putBackNote
 	if !b.Remote.HasCI() {
 		note = putBackNoCI
 	}
-	_, err := b.Store.Update(r.ID, func(x *store.Request) error {
+	_, err = b.Store.Update(r.ID, func(x *store.Request) error {
 		if err := stillApproved(*x, *r); err != nil {
 			return err
 		}
@@ -73,7 +80,7 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 			return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
 		}
 		x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID),
-			Detail: note + rv.ID + ", which " + whoSent(*rv)}
+			Detail: note + rv.ID + ", which " + whoSent(*rv), WithoutCI: !b.Remote.HasCI()}
 		return nil
 	})
 	var wrong *store.WrongStateError

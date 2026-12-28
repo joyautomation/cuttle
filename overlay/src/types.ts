@@ -196,6 +196,8 @@ export interface RemoteGate {
 	at_branch?: string;
 	/** the git server has no CI */
 	no_ci?: boolean;
+	/** this wait is for no check, and the activity says so where that was new */
+	without_ci?: boolean;
 }
 /** text is Cuttle's, one line, for the person reading. */
 export interface Waiting {

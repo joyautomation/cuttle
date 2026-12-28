@@ -82,6 +82,72 @@ func TestWithoutCIAStopIsNotSaidToBeCI(t *testing.T) {
 		t.Errorf("%s %+v", r.State, r.Flags)
 	}
 	saidCI(t, r)
+	// Approved again, it goes, and the stop's flag is gone.
+	if err := e.approve(id); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; e.get(id).State != store.Applied; i++ {
+		if i > 9 {
+			t.Fatalf("%+v", e.get(id))
+		}
+		e.step()
+	}
+	if f := e.get(id).Flags; flagged(f, store.FlagRemoteStopped) {
+		t.Errorf("%+v", f)
+	}
+}
+
+// A stop's flag says nothing about the change, so a rebase doesn't take it for one.
+func TestAStopFlagIsNotAMovedVerdict(t *testing.T) {
+	x := store.Request{Flags: []store.Flag{{Kind: store.FlagRemoteStopped, Severity: store.Red}}}
+	if fl := rebaseFlags(x, nil, nil, nil, nil, nil, store.Round{}, nil); flagged(fl, store.FlagRebaseMoved) {
+		t.Errorf("%+v", fl)
+	}
+}
+
+// notes are the activity's lines about going on without the check.
+func notes(e *env) (out []string) {
+	for _, ev := range e.sink.events {
+		if strings.HasPrefix(ev.Text, "Goes on without") {
+			out = append(out, ev.Text)
+		}
+	}
+	return out
+}
+
+const goesOn = "Goes on without the git server's check: serve now runs with --remote-no-ci. Last known: "
+
+// What the check had said is on the activity, once, and no longer on the card.
+func TestARestartWithoutCISaysSoOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		ci         []CIResult
+	}{
+		{"never read", "no answer from the check had been read.", nil},
+		{"running", "build: in_progress.", []CIResult{{State: CIPending, Seen: true, Detail: "build: in_progress", URL: "https://ci.example/1"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, fr, ck := remoteEnv(t)
+			fr.ci = tc.ci
+			id := toWaiting(t, e)
+			if tc.ci != nil {
+				ck.add(11 * time.Second)
+				e.step()
+			}
+			noServerCI(t, fr)
+			fr.mainErr = errors.New("no network") // it stays on its way over more steps
+			for range 3 {
+				ck.add(11 * time.Second)
+				e.step()
+			}
+			if got := notes(e); len(got) != 1 || got[0] != goesOn+tc.want {
+				t.Errorf("%q", got)
+			}
+			if r := e.want(id, store.Approved); !r.Remote.WithoutCI || r.Remote.URL != "" {
+				t.Errorf("%+v", r.Remote)
+			}
+		})
+	}
 }
 
 // A revert that CI held back goes on once serve is restarted without CI, and what
@@ -99,6 +165,7 @@ func TestARestartWithoutCIEndsTheWaitOfARevert(t *testing.T) {
 		e.b.Step(e.ctx)
 	}
 	noServerCI(t, e.fr)
+	e.sink.events = nil
 	for i := 0; e.get(rv).State != store.Applied; i++ {
 		if i > 9 {
 			t.Fatalf("still held: %+v", e.get(rv))
@@ -108,6 +175,9 @@ func TestARestartWithoutCIEndsTheWaitOfARevert(t *testing.T) {
 	}
 	if r := e.get(rv); r.Remote.Trouble != "" {
 		t.Errorf("%+v", r.Remote)
+	}
+	if got := notes(e.env); len(got) != 1 || !strings.HasPrefix(got[0], goesOn+"the check had FAILED: ") || strings.Contains(got[0], "asks again") {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -170,5 +240,34 @@ func TestWithoutCIListAndCardSaySo(t *testing.T) {
 	up, checks, _ := e.b.offerBranch(e.ctx, e.get(id))
 	if !up || checks != ". This git server has no checks of its own" {
 		t.Errorf("%v %q", up, checks)
+	}
+}
+
+// Before its first step after the restart, the card already drops what CI said of one
+// that is on its way. One that CI sent back keeps it: it happened.
+func TestWithoutCITheCardDropsOldCIWords(t *testing.T) {
+	e, s := svcSetup(t, editLift)
+	fr := newFakeRemote()
+	ck := e.clock()
+	e.b.Remote = fr
+	e.b.RemoteTimes = RemoteTimes{Poll: 10 * time.Second, Start: time.Minute, Timeout: 10 * time.Minute}
+	fr.ci = []CIResult{{State: CIPending, Seen: true, Detail: "build: in_progress", URL: "https://ci.example/1"}}
+	id := toWaiting(t, e)
+	ck.add(11 * time.Second)
+	e.step()
+	noServerCI(t, fr)
+	d, err := s.Get(e.ctx, front, id)
+	if err != nil || !d.Remote.NoCI || d.Remote.URL != "" || d.Remote.Detail != "" {
+		t.Errorf("%v %+v", err, d.Remote)
+	}
+	if _, err := e.b.Store.Update(id, func(x *store.Request) error {
+		x.Remote.Phase = store.RemoteFailed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d, err = s.Get(e.ctx, front, id)
+	if err != nil || d.Remote.NoCI || d.Remote.URL == "" || d.Remote.Detail == "" {
+		t.Errorf("%v %+v", err, d.Remote)
 	}
 }

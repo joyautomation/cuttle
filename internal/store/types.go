@@ -138,6 +138,9 @@ type RemoteGate struct {
 	// AtBranch is the commit that Cuttle's last push of Branch put there, "" when none got
 	// through. The commands on the card (GitFix) need it: without it no clone has the commit.
 	AtBranch string `json:"at_branch,omitempty"`
+	// WithoutCI: the staged commit waits for no check of the git server's, and nothing
+	// has to say so any more. Unset on one that was staged while the server had CI.
+	WithoutCI bool `json:"without_ci,omitempty"`
 	// NoCI is set in a view only, never saved: the git server has no checks of its own.
 	NoCI bool `json:"no_ci,omitempty"`
 }

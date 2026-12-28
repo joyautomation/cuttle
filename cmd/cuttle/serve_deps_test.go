@@ -174,3 +174,17 @@ func TestLeaseTimes(t *testing.T) {
 		}
 	}
 }
+
+// A word that no flag takes ends the parsing, and would drop every flag after it.
+func TestServeRefusesAStrayWord(t *testing.T) {
+	if os.Getenv("CUTTLE_STRAY_WORD") != "" {
+		os.Exit(runServe([]string{"--remote", "file:///x", "--remote-no-ci", "false", "--remote-ci-check", "g"}))
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestServeRefusesAStrayWord$")
+	cmd.Env = append(os.Environ(), "CUTTLE_STRAY_WORD=1")
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 || !strings.Contains(string(out), `unexpected argument "false"`) {
+		t.Errorf("%v %s", err, out)
+	}
+}
