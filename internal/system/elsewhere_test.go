@@ -1,6 +1,7 @@
 package system
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -103,22 +104,28 @@ func TestUnassigned(t *testing.T) {
 		}
 		return s
 	}
-	both := "{unit: here, on: a}, {unit: far, on: b}"
+	both, one := "{unit: here, on: a}, {unit: far, on: b}", "{unit: here, on: a}"
 	for name, c := range map[string]struct {
-		prev  *System
-		next  string
-		stays map[string]bool
-		want  []string
+		prev    *System
+		next    string
+		changed []string
+		there   bool
+		want    []string
 	}{
-		"assigned, here and elsewhere": {sys(both), both, map[string]bool{"here": true, "far": true}, nil},
-		"nobody's":                     {sys(both), both, map[string]bool{"z": true, "b": true, "here": true}, []string{"b", "z"}},
-		"nobody's, removed":            {sys(both), both, map[string]bool{"z": false}, []string{"z"}},
-		"taken off and removed":        {sys(both), "{unit: here, on: a}", map[string]bool{"far": false}, nil},
-		"taken off and changed":        {sys(both), "{unit: here, on: a}", map[string]bool{"far": true}, []string{"far"}},
-		"no system.yaml before":        {nil, both, map[string]bool{"z": false, "far": true}, []string{"z"}},
+		"assigned, here and elsewhere":  {sys(both), both, []string{"here", "far"}, true, nil},
+		"nobody's":                      {sys(both), both, []string{"z", "b", "here"}, true, []string{"b", "z"}},
+		"nobody's, removed":             {sys(both), both, []string{"z"}, false, []string{"z"}},
+		"taken off and removed":         {sys(both), one, []string{"far"}, false, nil},
+		"taken off and changed":         {sys(both), one, []string{"far"}, true, []string{"far"}},
+		"taken off, none of it changed": {sys(both), one, nil, true, []string{"far"}},
+		"no system.yaml before":         {nil, both, []string{"z", "far"}, true, []string{"z"}},
 	} {
-		if got := Unassigned(c.prev, sys(c.next), c.stays); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: %v, want %v", name, got, c.want)
+		got, err := Unassigned(c.prev, sys(c.next), c.changed, func(string) (bool, error) { return c.there, nil })
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v (%v)", name, got, c.want, err)
 		}
+	}
+	if _, err := Unassigned(sys(both), sys(one), nil, func(string) (bool, error) { return false, errors.New("git") }); err == nil {
+		t.Error("a repo that can't be read passes")
 	}
 }

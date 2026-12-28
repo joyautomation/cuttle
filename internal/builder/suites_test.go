@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
 )
@@ -114,5 +115,59 @@ func TestAChangedSuiteIsFlagged(t *testing.T) {
 		e.ok(e.approve(id))
 		e.one()
 		e.want(id, store.Applied)
+	}
+}
+
+// A unit that the change takes off its instance is named as long as the repo has it, whatever
+// else of it changed; one that goes with its files is not.
+func TestAUnitTakenOffItsInstance(t *testing.T) {
+	const mf, extra = "units/spare/nautilus.yaml", "units/spare/extra.st"
+	parse := func(assign string) *system.System {
+		s, err := system.Parse([]byte("version: 1\ninstances: [{name: a}]\nassign: [" + assign + "]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	with, without := parse("{unit: lift, on: a}, {unit: spare, on: a}"), parse("{unit: lift, on: a}")
+	for what, c := range map[string]struct {
+		gone []string
+		want []string
+	}{
+		"only system.yaml changed":   {nil, []string{"spare"}},
+		"and one file of it is gone": {[]string{extra}, []string{"spare"}},
+		"and all of it is gone":      {[]string{extra, mf}, nil},
+	} {
+		base, _ := svcSetup(t, editLift)
+		e := withOrderGate(base)
+		e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return with, nil }
+		add := e.inReview(map[string]string{mf: "name: spare", extra: "x", "system.yaml": "with"})
+		e.ok(e.approve(add))
+		e.one()
+		before := e.want(add, store.Applied).Merge
+
+		head, _ := e.ws.Head(e.ctx)
+		files := clone(e.ws.commits[head].files)
+		files["system.yaml"] = "without"
+		for _, p := range c.gone {
+			delete(files, p)
+		}
+		e.ws.mu.Lock()
+		after := e.ws.put(head, files, "after", nil)
+		e.ws.mu.Unlock()
+		e.b.System = func(commit string) (*system.System, error) {
+			if commit == after {
+				return without, nil
+			}
+			return with, nil
+		}
+		name, err := e.b.elsewhere(e.ctx, store.Request{Base: before, Merge: after})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var res contract.ApplyResult
+		if name(&res); !slices.Equal(res.Unassigned, c.want) {
+			t.Errorf("%s: %v, want %v", what, res.Unassigned, c.want)
+		}
 	}
 }

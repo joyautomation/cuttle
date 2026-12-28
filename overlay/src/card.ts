@@ -598,8 +598,9 @@ export function resultHead(a: Apply, shown?: string, g?: RemoteGate): { tone: 'o
 		return { tone: 'notice', text: and(a.none_here ? `Merged; ${away}.` : `Applied here; ${away}.`) };
 	}
 	if (!a.ok) return { tone: 'bad', text: and(failed) };
-	if (!a.units.length) return { tone: 'notice', text: idle || 'There was no unit to apply it to.' };
-	return idle ? { tone: 'notice', text: and('Applied to every assigned unit.') } : { tone: 'ok', text: 'Applied to every unit.' };
+	// Nothing was done to any unit here: all that the change can be said to be is merged.
+	if (idle) return { tone: 'notice', text: and(a.units.every((u) => u.action === 'none') ? 'Merged.' : 'Applied to every assigned unit.') };
+	return !a.units.length ? { tone: 'notice', text: 'There was no unit to apply it to.' } : { tone: 'ok', text: 'Applied to every unit.' };
 }
 
 /** Whose result it is when Cuttle ended in the middle of the apply. */

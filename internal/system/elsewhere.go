@@ -104,16 +104,31 @@ func Elsewhere(prev, next *System, here string, touched func(unit string) bool) 
 	return away, len(away) > 0 && !local
 }
 
-// Unassigned are the units a change touches that no instance runs after it. stays has every
-// unit with a changed file, and whether one of those files is still there: a unit that the
-// change takes off its instance together with its files is no such unit.
-func Unassigned(prev, next *System, stays map[string]bool) []string {
-	var out []string
-	for u, left := range stays {
-		if next.on(u) == "" && (left || prev == nil || prev.on(u) == "") {
-			out = append(out, u)
+// Unassigned are the units that a change touches and no instance runs after it: of changed,
+// the units with a changed file, and of those that it takes off their instance. there says
+// whether the repo still has a unit after the change: one that is taken off its instance and
+// out of the repo is no such unit.
+func Unassigned(prev, next *System, changed []string, there func(unit string) (bool, error)) ([]string, error) {
+	units := slices.Clone(changed)
+	if prev != nil {
+		for _, a := range prev.Assign {
+			units = append(units, a.Unit)
 		}
 	}
-	slices.Sort(out)
-	return out
+	slices.Sort(units)
+	var out []string
+	for _, u := range slices.Compact(units) {
+		if next.on(u) != "" {
+			continue
+		}
+		if prev != nil && prev.on(u) != "" {
+			if ok, err := there(u); err != nil {
+				return nil, err
+			} else if !ok {
+				continue
+			}
+		}
+		out = append(out, u)
+	}
+	return out, nil
 }

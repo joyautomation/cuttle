@@ -832,8 +832,9 @@ describe('units that another instance runs', () => {
 	it('never says every unit when nothing runs one of them, or when there was none', () => {
 		const idle = { unassigned: ['tank', 'fan'] };
 		expect(resultHead(apply)).toEqual({ tone: 'notice', text: 'There was no unit to apply it to.' });
-		expect(resultHead({ ...apply, ...idle })).toEqual({ tone: 'notice', text: 'No instance runs tank, fan.' });
-		expect(resultHead({ ...some, ...idle })).toEqual({ tone: 'notice', text: 'Applied to every assigned unit. No instance runs tank, fan.' });
+		expect(resultHead({ ...apply, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
+		expect(resultHead({ ...some, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
+		expect(resultHead({ ...some, units: [...some.units, { unit: 'pump', action: 'restart', ok: true } as never], ...idle })).toEqual({ tone: 'notice', text: 'Applied to every assigned unit. No instance runs tank, fan.' });
 		expect(resultHead({ ...some, ...idle, ok: false })).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance runs tank, fan.' });
 		expect(resultHead({ ...some, ...idle, elsewhere: away }).text).toBe('Applied here; pump on plc-2 not confirmed. No instance runs tank, fan.');
 		expect(resultHead({ ...apply, ...idle, elsewhere: away, none_here: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance runs tank, fan.');

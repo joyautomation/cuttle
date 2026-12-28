@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -1768,13 +1769,19 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 		paths[i] = f.Path
 	}
 	away, none := system.Elsewhere(prev, next, b.Instance, touches(paths))
-	stays := map[string]bool{}
-	for _, f := range d {
-		if u := UnitOf(f.Path); u != "" {
-			stays[u] = stays[u] || f.Change != api.Deleted
+	idle, err := system.Unassigned(prev, next, Units(paths), func(unit string) (bool, error) {
+		_, err := b.WS.File(ctx, r.Merge, "units/"+unit+"/nautilus.yaml", maxKeyFile)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
 		}
+		if errors.Is(err, ErrNotFile) { // too large, say: it is there
+			err = nil
+		}
+		return err == nil, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("looking for the units that the change leaves without an instance: %w", err)
 	}
-	idle := system.Unassigned(prev, next, stays)
 	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere, res.Unassigned = away, none, idle }, nil
 }
 
