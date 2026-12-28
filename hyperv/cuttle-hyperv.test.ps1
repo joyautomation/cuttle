@@ -57,6 +57,7 @@ foreach ($c in @('the disk', $diskList, 'disk', $false), @('the folder', $folder
 }
 Same 'a folder that inherits' (Get-AclFaults ($PrivateFolder -replace 'D:P', 'D:') (Get-Allowed 'root' '') $true) @('it takes over the rights of the folder above')
 Same 'no list at all' (Get-AclFaults 'O:BAD:NO_ACCESS_CONTROL' (Get-Allowed 'file' '') $false) @('everybody may do everything')
+Same "Hyper-V's entry on a file" @(Get-AclFaults "$PrivateFile(A;;FA;;;$cap)" (Get-Allowed 'file' $id) $true).Count 1
 Same "Hyper-V's entry on the key" @(Get-AclFaults "$PrivateFile(A;;FR;;;$cap)" (Get-Allowed 'key' $id) $true).Count 1
 Same "another machine's disk" @(Get-AclFaults $diskList (Get-Allowed 'disk' '00000000-0000-0000-0000-000000000001') $false).Count 1
 Same 'the machines may do more in the folder' @(Get-AclFaults "$folder(A;;FA;;;S-1-5-83-0)" (Get-Allowed 'folder' '') $true).Count 1
@@ -70,8 +71,12 @@ try {
     [void][IO.Directory]::CreateDirectory("$t\in")
     foreach ($w in 'root', 'folder') { Same "a real $w that inherits" @(Get-FileFaults "$t\in" $w '') @("$t\in: it takes over the rights of the folder above") }
     [IO.File]::WriteAllText("$t\f", 'x')
-    Same 'a real file' @(Get-FileFaults "$t\f" 'file' '') @()
-    Same 'a real key that inherits' @(Get-FileFaults "$t\f" 'key' '') @("$t\f: it takes over the rights of the folder above")
+    foreach ($w in 'file', 'key') { Same "a real $w that inherits" @(Get-FileFaults "$t\f" $w '') @("$t\f: it takes over the rights of the folder above") }
+    Refuses 'a private file over one that inherits' 'takes over the rights' { New-PrivateFile "$t\f" }
+    New-PrivateFile "$t\p"; [IO.File]::WriteAllText("$t\p", 'x')
+    Same 'a real private file' @(Get-FileFaults "$t\p" 'file' '') @()
+    $keep = $SettingsFile; $SettingsFile = "$t\settings.json"
+    try { foreach ($n in 1, 2) { Save-Settings ([pscustomobject]@{ A = $n }) }; Same 'the settings' "$(@(Get-FileFaults $SettingsFile 'file' '')) $(([IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json).A)" ' 2' } finally { $SettingsFile = $keep }
     [void](New-Item -ItemType Junction -Path "$t\link" -Value "$t\in")
     Same 'a link' @(Get-FileFaults "$t\link" 'folder' '') @("$t\link is a link")
     # ssh-keygen gives its files to the person who runs it.
@@ -79,17 +84,66 @@ try {
     try { Same 'the text of a new key' ((New-Key) -match '^ssh-ed25519 \S+ \S+\z') $true } finally { $Dir = $keep }
     Same 'a new key' @(Get-FileFaults "$t\in\key" 'key' '') @()
     Same 'its public half' @(Get-FileFaults "$t\in\key.pub" 'file' '') @()
+    # What ssh writes, and the machine's host key.
+    & {
+        $Dir = "$t\ssh"; New-PrivateFolder $Dir; $script:Seen = @(); $script:Guest = '192.0.2.1'
+        function Start-Process { param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError, $RedirectStandardInput, [switch]$NoNewWindow, [switch]$PassThru)
+            foreach ($f in $RedirectStandardOutput, $RedirectStandardError, "$Dir\known_hosts.try") { $script:Seen += "$([IO.Path]::GetFileName($f)):$(@(Get-FileFaults $f 'file' ''))" }; throw 'far enough' }
+        function Get-VM { param($Name) [pscustomobject]@{ State = 'Running' } }
+        Refuses 'ssh, as far as its files' 'far enough' { Wait-FirstSignIn 1 }
+        Same 'the files of ssh' $script:Seen @('out.txt:', 'err.txt:', 'known_hosts.try:')
+    }
+    # The disk with the installer's answers, read back.
+    $files = @{ 'user-data' = "a`n"; 'meta-data' = 'b' }
+    foreach ($c in @(
+            @('as written', { }, @()), @("Windows's own folder", { [void][IO.Directory]::CreateDirectory("$seedDir\System Volume Information") }, @()),
+            @('another file', { [IO.File]::WriteAllText("$seedDir\vendor-data", 'x') }, @('a file vendor-data')), @('another folder', { [void][IO.Directory]::CreateDirectory("$seedDir\x") }, @('a folder x')),
+            @('other answers', { [IO.File]::WriteAllText("$seedDir\user-data", "A`n") }, @('user-data is another')), @('a file gone', { [IO.File]::Delete("$seedDir\meta-data") }, @('meta-data is missing'))
+        )) {
+        $seedDir = "$t\$([guid]::NewGuid())"; [void][IO.Directory]::CreateDirectory($seedDir)
+        foreach ($f in $files.Keys) { [IO.File]::WriteAllText("$seedDir\$f", $files[$f]) }
+        & $c[1]; Same "the answers: $($c[0])" @(Get-SeedFaults $seedDir $files) $c[2]
+    }
+    # The same by New-Seed itself: somebody writes to the disk before it is read back.
+    & {
+        $script:SeedDir = "$t\mounted"; [void][IO.Directory]::CreateDirectory($script:SeedDir)
+        $script:Letter = @('Z', 'Y', 'X', 'W', 'V' | Where-Object { -not (Test-Path "${_}:\") })[0]; $script:Calls = @()
+        function New-VHD { }
+        function Mount-VHD { param($Path, [switch]$ReadOnly, [switch]$Passthru) $script:Calls += "mount$(if ($ReadOnly) { ' to read' })"; if ($ReadOnly -and $script:Evil) { [IO.File]::WriteAllText("$script:SeedDir\vendor-data", 'x') }; 'disk' }
+        function Dismount-VHD { param($Path) $script:Calls += 'dismount' }
+        function Get-Disk { 'disk' }
+        function Initialize-Disk { param($PartitionStyle) }
+        function New-Partition { param([switch]$UseMaximumSize, [switch]$AssignDriveLetter) [pscustomobject]@{ DriveLetter = $script:Letter } }
+        function Get-Partition { [pscustomobject]@{ DriveLetter = $script:Letter } }
+        function Format-Volume { param($FileSystem, $NewFileSystemLabel, $Confirm) }
+        subst "$($script:Letter):" $script:SeedDir
+        try {
+            $script:Evil = $false; New-Seed 'answers'
+            Same 'the disk is read back when nobody can write' $script:Calls @('mount', 'dismount', 'mount to read', 'dismount')
+            $script:Evil = $true; Refuses 'a disk that somebody else wrote to' 'a file vendor-data' { New-Seed 'answers' }
+        } finally { subst "$($script:Letter):" /D }
+    }
     # A PowerShell of its own, with the script as this one has it.
     $keep = $Copy; $Copy = "$t\cuttle-hyperv.ps1"
     try {
+        Save-Copy
+        Refuses 'a copy that is there already' 'is there already' { Save-Copy }
         Same 'the end of a fresh one' (Invoke-Fresh 'exit 7') 7
         Same 'it has the functions' (Invoke-Fresh "if (Test-Address '192.0.2.7') { exit 5 }") 5
         Same 'its fault' (Invoke-Fresh "Stop-Here 'this line belongs to the test'; exit 0") 100
         Same 'a command that fails in it' (Invoke-Fresh "Get-Item 'C:\no such file'; exit 0") 100
         Same 'the copy' ([IO.File]::ReadAllText($Copy) -ceq [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'cuttle-hyperv.ps1'))) $true
         Same "the copy's list" @(Get-FileFaults $Copy 'file' '') @()
+        [IO.File]::AppendAllText($Copy, "`n# more")
+        Refuses 'a copy that somebody changed' "isn't this script" { Invoke-Fresh 'exit 7' }
+        [IO.File]::Delete($Copy); [IO.File]::WriteAllText($Copy, $Text, [Text.Encoding]::ASCII)
+        Refuses "a copy that takes over the folder's rights" "It isn't run" { Invoke-Fresh 'exit 7' }
     } finally { $Copy = $keep }
 } finally { if (Test-Path "$t\link") { [IO.Directory]::Delete("$t\link") }; if (Test-Path $t) { [IO.Directory]::Delete($t, $true) } }
+
+# --- the end of an installation whose runner doesn't run ---
+foreach ($l in "cuttle runner: token file /home/cuttle/.config/cuttle/runner-token holds no runner token (cuttle_rt_)`nactivating", "Cuttle doesn't take this runner's token, which was revoked`nfailed") { Same 'a wrong token' ((Get-RunnerFault $l) -like '*only its token is wrong*') $true }
+Same 'another fault of the runner' ((Get-RunnerFault "no key`nfailed") -like '*token*') $false
 
 # --- another firewall: by Windows's list of those that took a part over, and by those that say they are on ---
 # Windows Server, which CI has, keeps no such list.
@@ -114,7 +168,7 @@ Same 'other firewalls' (& {
 # --- -Verify: a PC of made-up answers ---
 function Obj([hashtable]$h) { return [pscustomobject]$h }
 $S = Obj @{ Server = 'https://c.test:8443'; CuttleAddress = '10.0.0.7'; Port = 8443; Resolver = '1.1.1.1'; Mode = 'api-key'; OwnCa = $false; Prefix = '172.31.254.0/29'
-    HostAddress = '172.31.254.1'; GuestAddress = '172.31.254.2'; Denied = @($AlwaysDenied) + '203.0.113.0/24'; SwitchId = 'sw'; VmId = $id; MadeRoot = $true }
+    HostAddress = '172.31.254.1'; GuestAddress = '172.31.254.2'; Denied = @($AlwaysDenied) + '203.0.113.0/24'; SwitchId = 'sw'; AdapterId = '37dced81-5401-46d8-881e-c7606df37e87'; VmId = $id; MadeRoot = $true }
 $alias = 'vEthernet (CuttleNAT)'
 function New-Pc {
     return @{
@@ -131,7 +185,8 @@ function New-Pc {
             AutomaticStartAction = 'Nothing'; AutomaticStopAction = 'ShutDown'; EnhancedSessionTransportType = 'VMBus'; OperationalStatus = 'Ok'; SecondaryOperationalStatus = $null }
         Snapshots = @(); Firmware = Obj @{ SecureBoot = 'On'; SecureBootTemplate = 'MicrosoftUEFICertificateAuthority' }; Nested = $false
         Services = @($ServicesOff | ForEach-Object { Obj @{ Id = "Microsoft:X\$_"; Enabled = $false } }) + @($ServicesOn | ForEach-Object { Obj @{ Id = "Microsoft:X\$_"; Enabled = $true } })
-        Adapters = @(Obj @{ VMName = 'cuttle'; SwitchName = 'CuttleNAT'; MacAddressSpoofing = 'Off'; DhcpGuard = 'On'; RouterGuard = 'On'; PortMirroringMode = 'None' }); OtherAdapters = @()
+        Adapters = @(Obj @{ VMName = 'cuttle'; VMId = $id; SwitchName = 'CuttleNAT'; SwitchId = 'sw'; MacAddressSpoofing = 'Off'; DhcpGuard = 'On'; RouterGuard = 'On'; PortMirroringMode = 'None' }); OtherAdapters = @()
+        OtherVms = @(); OtherSwitches = @(); OtherDisks = @(); Fails = ''
         Acl = @(Get-Rules $S); PlainAcl = @(); Disks = @($Disk); Dvd = @(); Com = @('', ''); Gpu = @(); Dda = @(); Files = @()
     }
 }
@@ -151,17 +206,17 @@ function Get-NetAdapterBinding { param($Name, $ComponentID, [switch]$AllBindings
 function Get-CimInstance { param($ClassName, $Filter) if ($Filter -ne 'InterfaceIndex=5') { throw 'another adapter' }; Obj @{ TcpipNetbiosOptions = $Pc.Netbios } }
 function Get-NetIPAddress { param($AddressFamily, $InterfaceIndex) $Pc.Addresses; if (-not $InterfaceIndex) { $Pc.OtherAddresses | ForEach-Object { Obj @{ IPAddress = $_; PrefixLength = 24 } } } }
 function Get-NetRoute { param($AddressFamily) $Pc.Routes | ForEach-Object { Obj @{ DestinationPrefix = $_ } } }
-function Get-VMSwitch { param($Name) Obj @{ Name = 'CuttleNAT'; SwitchType = $Pc.SwitchType; Id = 'sw' } }
+function Get-VMSwitch { param($Name) if ($Pc.SwitchType) { Obj @{ Name = 'CuttleNAT'; SwitchType = $Pc.SwitchType; Id = 'sw' } }; $Pc.OtherSwitches }
 function Get-NetNat { $Pc.Nat }
 function Get-NetNatStaticMapping { $Pc.Mappings }
-function Get-VM { param($Name) $Pc.Vm }
+function Get-VM { param($Name) @($Pc.Vm) + $Pc.OtherVms | Where-Object { $_ } }
 function Get-VMSnapshot { param($VMName) $Pc.Snapshots }
 function Get-VMFirmware { param($VMName) $Pc.Firmware }
 function Get-VMProcessor { param($VMName) Obj @{ ExposeVirtualizationExtensions = $Pc.Nested } }
 function Get-VMIntegrationService { param($VMName) $Pc.Services }
 function Get-VMNetworkAdapterExtendedAcl { param($VMName) $Pc.Acl }
 function Get-VMNetworkAdapterAcl { param($VMName) $Pc.PlainAcl }
-function Get-VMHardDiskDrive { param($VMName) $Pc.Disks | ForEach-Object { Obj @{ Path = $_ } } }
+function Get-VMHardDiskDrive { param($VMName, $VM) $(if (-not $VM) { $Pc.Disks; $Pc.OtherDisks } elseif ($VM -eq $Pc.Vm) { $Pc.Disks } else { $Pc.OtherDisks }) | ForEach-Object { Obj @{ Path = $_ } } }
 function Get-VMDvdDrive { param($VMName) $Pc.Dvd }
 function Get-VMComPort { param($VMName) $Pc.Com | ForEach-Object { Obj @{ Path = $_ } } }
 function Get-VMGpuPartitionAdapter { param($VMName) $Pc.Gpu }
@@ -225,23 +280,58 @@ Same 'an export' (Format-Disk 'C:\x.avhdx' (Obj @{ OperationalStatus = 'Ok'; Sec
 $script:Listed = @('cuttle.vhdx', 'key', 'settings.json')
 function Get-ChildItem { $script:Listed | ForEach-Object { Obj @{ Name = $_; FullName = "$Dir\$_"; PSIsContainer = $false } } }
 function Kinds($r) { return (@($r.Mine | ForEach-Object { $_.Kind }) -join ' ') + ' / ' + $r.Not.Count + $(if (@($r.Mine | Where-Object { $_.Kind -eq 'files' -and $_.Keep })) { ', the settings stay' }) }
-$all = 'vm rule rule rule rule nat switch files / 0'
+$all = 'vm nat switch rule rule rule rule files / 0'
 foreach ($c in @(
         @('all of it', { }, $all),
         @('cut off before the machine had a number', { $script:T.VmId = '' }, $all),
-        @('another machine of that name', { $Pc.Vm.Id = [guid]::NewGuid() }, 'rule rule rule rule nat switch files / 1'),
-        @('the same, and ours never was', { $script:T.VmId = ''; $Pc.Disks = @('D:\theirs.vhdx') }, 'rule rule rule rule nat switch files / 1'),
-        @('a disk of somebody else in ours', { $Pc.Disks += 'D:\theirs.vhdx' }, 'vm rule rule rule rule nat switch files / 1'),
-        @('a rule for another adapter', { $Pc.Fw[1].InterfaceAlias = @('Ethernet') }, 'vm rule rule rule nat switch files / 1'),
-        @('a NAT for another network', { $Pc.Nat[0].InternalIPInterfaceAddressPrefix = '10.9.0.0/24' }, 'vm rule rule rule rule switch files / 1'),
-        @('another switch of that name', { $script:T.SwitchId = 'other' }, 'vm rule rule rule rule nat files / 1'),
-        @('a switch that is a way out', { $Pc.SwitchType = 'External' }, 'vm rule rule rule rule nat files / 1'),
-        @('a switch that another machine uses', { $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; SwitchName = 'CuttleNAT' }) }, 'vm rule rule rule rule nat files / 1, the settings stay'),
-        @("somebody's file", { $script:Listed += 'notes.txt' }, 'vm rule rule rule rule nat switch files / 1')
+        @('another machine of that name', { $Pc.Vm.Id = [guid]::NewGuid(); $Pc.Adapters = @() }, 'nat switch rule rule rule rule files / 1'),
+        @('the same, and ours never was', { $script:T.VmId = ''; $Pc.Disks = @('D:\theirs.vhdx'); $Pc.Adapters = @() }, 'nat switch rule rule rule rule files / 1'),
+        @('a disk of somebody else in ours', { $Pc.Disks += 'D:\theirs.vhdx' }, 'vm nat switch rule rule rule rule files / 1'),
+        @('a rule for another adapter', { $Pc.Fw[1].InterfaceAlias = @('Ethernet') }, 'vm nat switch rule rule rule files / 1'),
+        @('cut off after the switch went', { $Pc.Vm = $null; $Pc.Nat = @(); $Pc.SwitchType = ''; foreach ($f in $Pc.Fw) { $f.InterfaceAlias = @('{37DCED81-5401-46D8-881E-C7606DF37E87}') } }, 'rule rule rule rule files / 0'),
+        @('a rule for another adapter that is gone', { $Pc.Fw[1].InterfaceAlias = @('{00000000-5401-46D8-881E-C7606DF37E87}') }, 'vm nat switch rule rule rule files / 1'),
+        @('a NAT for another network', { $Pc.Nat[0].InternalIPInterfaceAddressPrefix = '10.9.0.0/24' }, 'vm switch rule rule rule rule files / 1'),
+        @('another switch of that name', { $script:T.SwitchId = 'other' }, 'vm nat rule rule rule rule files / 1'),
+        @('a switch that is a way out', { $Pc.SwitchType = 'External' }, 'vm nat rule rule rule rule files / 1'),
+        @('a switch that another machine uses', { $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw' }) }, 'vm files / 1, the settings stay'),
+        @('a second machine of that name', { $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }); $Pc.OtherDisks = @('D:\theirs.vhdx') }, 'vm nat switch rule rule rule rule files / 1'),
+        @('the same, on our switch', { $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }); $Pc.OtherAdapters = @(Obj @{ VMName = 'cuttle'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw' }) }, 'vm files / 2, the settings stay'),
+        @('a second switch of that name, in use', { $Pc.OtherSwitches = @(Obj @{ Name = 'CuttleNAT'; SwitchType = 'Internal'; Id = 'sw2' }); $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw2' }) }, 'vm nat switch rule rule rule rule files / 1'),
+        @("somebody's file", { $script:Listed += 'notes.txt' }, 'vm nat switch rule rule rule rule files / 1')
     )) {
     $Pc = New-Pc; $script:T = $S.PSObject.Copy(); $script:Listed = @('cuttle.vhdx', 'key', 'settings.json')
     & $c[1]
     Same "remove: $($c[0])" (Kinds (Get-Remains $script:T)) $c[2]
+}
+
+# What it does then, with a second machine and a second switch of the same names. Every command here only notes what it was given.
+& {
+    function Assert-Admin { }
+    function Read-Settings { $S }
+    function Test-Path { param($LiteralPath, $PathType) $LiteralPath -eq $Dir }
+    function Remove-Item { param($LiteralPath, [switch]$Recurse, [switch]$Force) $script:Did += "delete $LiteralPath" }
+    function Did($what) { $script:Did += $what; if ($what -eq $Pc.Fails) { throw 'it does not go' } }
+    function Named($kind, $name, $object) { if ($name) { "every $kind of the name" } else { "$kind $($object.Id)" } }
+    function Stop-VM { param($Name, $VM, [switch]$TurnOff, $Confirm) Did "stop $(Named 'machine' $Name $VM)" }
+    function Remove-VM { param($Name, $VM, [switch]$Force) Did "remove $(Named 'machine' $Name $VM)"; $Pc.Vm = $null }
+    function Remove-VMSwitch { param($Name, $VMSwitch, [switch]$Force) Did "remove $(Named 'switch' $Name $VMSwitch)"; $Pc.SwitchType = '' }
+    function Remove-NetNat { param($Name, $Confirm) Did "remove nat $Name" }
+    function Remove-NetFirewallRule { param($Name) Did "remove rule $Name" }
+    $Yes = $true; [void]$Yes
+    $rules = @($FirewallNames | ForEach-Object { "remove rule $_" })
+    $stop = "stop machine $id"; $vmGoes = $stop, "remove machine $id"
+    $whole = $vmGoes + 'remove nat CuttleNAT' + 'remove switch sw' + $rules
+    foreach ($c in @(
+            @('all of it', '', { }, $whole, ''),
+            @('beside others of the same names', '', { $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }); $Pc.OtherSwitches = @(Obj @{ Name = 'CuttleNAT'; SwitchType = 'External'; Id = 'sw2' }) }, $whole, ''),
+            @('a machine that does not stop', $stop, { }, @($stop), 'Run -Remove again'),
+            @('a switch that does not go', 'remove switch sw', { }, @($vmGoes + 'remove nat CuttleNAT' + 'remove switch sw'), 'Run -Remove again'),
+            @('a switch in use', '', { $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw' }) }, $vmGoes, 'another machine uses it')
+        )) {
+        $Pc = New-Pc; $Pc.Vm.State = 'Running'; $Pc.Fails = $c[1]; $script:Did = @(); & $c[2]
+        if ($c[4]) { Refuses "removing: $($c[0])" $c[4] { Invoke-Remove } } else { Invoke-Remove }
+        Same "removed: $($c[0])" $script:Did $c[3]
+    }
 }
 
 Remove-Item Function:\Write-Host

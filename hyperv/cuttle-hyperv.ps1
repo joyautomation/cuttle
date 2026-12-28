@@ -220,7 +220,8 @@ function Get-AclFaults([string]$sddl, [hashtable]$allowed, [bool]$own) {
 # Get-Allowed WHAT VMID: the accounts for a folder or file of ours. Hyper-V adds entries of its own when the machine is made.
 function Get-Allowed([string]$what, [string]$vmId) {
     $a = @{ $SidSystem = -1; $SidAdmins = -1 }
-    if ($what -in 'folder', 'file', 'disk') { $a[$SidHyperV] = -1 }
+    # Not a file: Hyper-V's worker of a machine could change this script's copy then, which an administrator runs.
+    if ($what -in 'folder', 'disk') { $a[$SidHyperV] = -1 }
     if ($what -eq 'folder') {
         $a['S-1-3-0'] = -1 # who makes a file there: only one of these can
         $a[$SidMachines] = 0x12008f -bor 0x80000006
@@ -232,7 +233,7 @@ function Get-Allowed([string]$what, [string]$vmId) {
 function Get-FileFaults([string]$path, [string]$what, [string]$vmId) {
     $i = Get-Item -LiteralPath $path -Force
     if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$path is a link" }
-    foreach ($f in Get-AclFaults (Get-Acl -LiteralPath $path).Sddl (Get-Allowed $what $vmId) ($what -in 'root', 'folder', 'key')) { "${path}: $f" }
+    foreach ($f in Get-AclFaults (Get-Acl -LiteralPath $path).Sddl (Get-Allowed $what $vmId) ($what -ne 'disk')) { "${path}: $f" }
 }
 
 $PrivateFolder = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
@@ -243,6 +244,17 @@ function New-PrivateFolder([string]$path) {
     $sec = New-Object Security.AccessControl.DirectorySecurity
     $sec.SetSecurityDescriptorSddlForm($PrivateFolder)
     [void][IO.Directory]::CreateDirectory($path, $sec)
+}
+
+# New-PrivateFile PATH: an empty file that takes over nothing from the folder. When the machine is made, Hyper-V gives
+# itself full control of the folder and of everything in it that does.
+function New-PrivateFile([string]$path) {
+    $sec = New-Object Security.AccessControl.FileSecurity
+    $sec.SetSecurityDescriptorSddlForm($PrivateFile)
+    ([IO.File]::Create($path, 4096, [IO.FileOptions]::None, $sec)).Dispose()
+    # Over a file that is there already, Create leaves the old list.
+    $faults = @(Get-FileFaults $path 'file' '')
+    if ($faults) { Stop-Here "$($faults -join '; '). It isn't used." }
 }
 
 # Any account can make a folder in ProgramData, so one that is there already is looked at first, in every mode.
@@ -260,7 +272,10 @@ function Read-Settings {
     return Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json
 }
 
-function Save-Settings($s) { [IO.File]::WriteAllText($SettingsFile, (ConvertTo-Json $s)) }
+function Save-Settings($s) {
+    if (-not (Test-Path -LiteralPath $SettingsFile)) { New-PrivateFile $SettingsFile }
+    [IO.File]::WriteAllText($SettingsFile, (ConvertTo-Json $s))
+}
 
 # --- What this PC must have ---
 
@@ -378,7 +393,7 @@ function Get-Checks($s) {
         Get-FileFaults $Root 'root' ''
         Get-FileFaults $Dir 'folder' ''
         foreach ($f in Get-ChildItem -LiteralPath $Dir -Force) {
-            $what = switch ($f.Name) { 'key' { 'key' } 'cuttle.vhdx' { 'disk' } 'seed.vhdx' { 'disk' } default { 'file' } }
+            $what = switch ($f.Name) { 'cuttle.vhdx' { 'disk' } 'seed.vhdx' { 'disk' } default { 'file' } }
             Get-FileFaults $f.FullName $what $s.VmId
         }
     }
@@ -482,6 +497,7 @@ function Invoke-Guest([string]$command, [string]$inputFile = '', [int]$seconds =
     $a = '-F NUL -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no ' +
         "-o IdentitiesOnly=yes -i `"$(Join-Path $Dir 'key')`" -o IdentityAgent=none -o UpdateHostKeys=no -o StrictHostKeyChecking=$strict " +
         "-o `"UserKnownHostsFile=$hosts`" -o GlobalKnownHostsFile=NUL"
+    foreach ($f in $out, $err) { New-PrivateFile $f }
     $p = @{ FilePath = (Join-Path $OpenSsh 'ssh.exe'); RedirectStandardOutput = $out; RedirectStandardError = $err; NoNewWindow = $true; PassThru = $true }
     if ($inputFile) { $p.RedirectStandardInput = $inputFile } else { $a += ' -n' }
     $p.ArgumentList = "$a $Admin@$($script:Guest) `"$command`""
@@ -516,7 +532,7 @@ function Wait-FirstSignIn([int]$minutes) {
     $end = (Get-Date).AddMinutes($minutes)
     while ((Get-Date) -lt $end) {
         if ("$((Get-VM -Name $VmName).State)" -ne 'Running') { Stop-Here 'The machine has gone off during the installation.' }
-        if (Test-Path -LiteralPath $try) { Remove-Item -LiteralPath $try -Force }
+        New-PrivateFile $try
         $r = Invoke-Guest 'findmnt -no SOURCE,FSTYPE /' -seconds 20 -FirstTime
         if ($r.Code -eq 0 -and $r.Out -match '^/dev/sd[a-z][0-9]+\s+ext4\z') { Move-Item -LiteralPath $try -Destination (Join-Path $Dir 'known_hosts'); return }
         Start-Sleep -Seconds 5
@@ -542,8 +558,16 @@ function Stop-Machine {
 # Hyper-V's commands remember a machine as this process has seen it. They don't notice that Ubuntu's installer put its
 # disc out, then can't take the drive away, and what they read back could be old too.
 # The copy is this script as it was read when it began: a file outside our folder could be another one by now.
+function Save-Copy {
+    if (Test-Path -LiteralPath $Copy) { Stop-Here "$Copy is there already." }
+    New-PrivateFile $Copy
+    [IO.File]::WriteAllText($Copy, $Text, [Text.Encoding]::ASCII)
+}
+
 function Invoke-Fresh([string]$commands) {
-    if (-not (Test-Path -LiteralPath $Copy)) { [IO.File]::WriteAllText($Copy, $Text, [Text.Encoding]::ASCII) }
+    $faults = @(Get-FileFaults $Copy 'file' '')
+    if ($faults) { Stop-Here "$($faults -join '; '). It isn't run." }
+    if ([IO.File]::ReadAllText($Copy) -cne $Text) { Stop-Here "$Copy isn't this script. It isn't run." }
     $c = "`$ErrorActionPreference = 'Stop'; try { . '$Copy'; $commands } catch { Write-Host `$_.Exception.Message; exit 100 }"
     if ($c.Contains('"')) { throw 'Windows would take the quotes out of this' }
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $c | ForEach-Object { Write-Host $_ }
@@ -572,6 +596,7 @@ function New-Network($s) {
     [void](New-VMSwitch -SwitchName $NetName -SwitchType Internal)
     $s.SwitchId = "$((Get-VMSwitch -Name $NetName).Id)"; Save-Settings $s
     $a = Get-HostAdapter
+    $s.AdapterId = "$($a.InterfaceGuid)".Trim('{}'); Save-Settings $s
     # The rules come first: with the bindings first, Windows asked for names there for some seconds.
     foreach ($r in Get-FirewallRules $a.Name) {
         $p = @{ Name = $r.Name; DisplayName = "Cuttle: $($r.Name)"; Direction = $r.Direction; Action = 'Block'; Profile = 'Any'; Protocol = $r.Protocol; InterfaceAlias = $r.Alias }
@@ -618,9 +643,29 @@ function New-Seed([string]$text) {
         $p = $d | New-Partition -UseMaximumSize -AssignDriveLetter
         [void]($p | Format-Volume -FileSystem FAT32 -NewFileSystemLabel CIDATA -Confirm:$false)
         $utf8 = New-Object Text.UTF8Encoding $false
-        [IO.File]::WriteAllText("$($p.DriveLetter):\user-data", $text, $utf8)
-        [IO.File]::WriteAllText("$($p.DriveLetter):\meta-data", "instance-id: cuttle-$([guid]::NewGuid())`nlocal-hostname: cuttle`n", $utf8)
+        $files = @{ 'user-data' = $text; 'meta-data' = "instance-id: cuttle-$([guid]::NewGuid())`nlocal-hostname: cuttle`n" }
+        foreach ($f in $files.Keys) { [IO.File]::WriteAllText("$($p.DriveLetter):\$f", $files[$f], $utf8) }
     } finally { Dismount-VHD -Path $Seed }
+    # FAT knows no access lists, so until here every program on this PC could write there too, and the installer does what
+    # it reads. Now the file is in our folder, and nobody can write to what is mounted to be read only.
+    try {
+        $p = @(Mount-VHD -Path $Seed -ReadOnly -Passthru | Get-Disk | Get-Partition)
+        if ($p.Count -ne 1 -or "$($p[0].DriveLetter)" -notmatch '^[A-Z]\z') { Stop-Here "$Seed can't be read back." }
+        $faults = @(Get-SeedFaults "$($p[0].DriveLetter):\" $files)
+        if ($faults) { Stop-Here "Another program on this PC has written to the disk with the installer's answers: $($faults -join '; '). The machine was not made." }
+    } finally { Dismount-VHD -Path $Seed }
+}
+
+# Get-SeedFaults FOLDER FILES: what isn't exactly as it was written. Windows makes the folder System Volume Information
+# on each new volume. The installer doesn't look into it.
+function Get-SeedFaults([string]$folder, [hashtable]$files) {
+    $there = @(Get-ChildItem -LiteralPath $folder -Force)
+    foreach ($i in $there) {
+        if ($i.PSIsContainer) { if ($i.Name -ne 'System Volume Information') { "a folder $(ConvertTo-Plain $i.Name)" } }
+        elseif ($i.Name -cnotin $files.Keys) { "a file $(ConvertTo-Plain $i.Name)" }
+        elseif ([Convert]::ToBase64String([IO.File]::ReadAllBytes($i.FullName)) -cne [Convert]::ToBase64String((New-Object Text.UTF8Encoding $false).GetBytes($files[$i.Name]))) { "$($i.Name) is another" }
+    }
+    foreach ($f in $files.Keys) { if ($f -cnotin @($there | ForEach-Object { $_.Name })) { "$f is missing" } }
 }
 
 function New-Machine($s, [string]$isoPath) {
@@ -709,7 +754,7 @@ function Invoke-Install {
     $wide = @($reach | Where-Object { [int]$_.Split('/')[1] -lt 8 -and -not (Test-Covered $_ $AlwaysDenied) })
     if ($wide) { Stop-Here "This PC sends most of the internet another way ($($wide -join ', ')), as with a VPN that is on. With it the machine's way can't be told from your network's. Turn it off, then run this again." }
     $s = [pscustomobject]@{ Version = 1; Server = $Server; CuttleAddress = $CuttleAddress; Port = $u.Port; Resolver = $Resolver; Mode = $Mode; OwnCa = [bool]$RootCert
-        Prefix = ''; HostAddress = ''; GuestAddress = ''; Denied = @(); SwitchId = ''; VmId = ''; MadeRoot = -not (Test-Path -LiteralPath $Root) }
+        Prefix = ''; HostAddress = ''; GuestAddress = ''; Denied = @(); SwitchId = ''; AdapterId = ''; VmId = ''; MadeRoot = -not (Test-Path -LiteralPath $Root) }
     $taken = $reach + $Deny + "$CuttleAddress/32", "$Resolver/32"
     foreach ($p in $Places) {
         if (-not (@($taken | Where-Object { Test-Overlap $_ $p }))) { $s.Prefix = $p; break }
@@ -740,6 +785,7 @@ function Invoke-Install {
         New-PrivateFolder $Dir
         Assert-Folders $true
         Save-Settings $s
+        Save-Copy
         New-Network $s
         $pub = New-Key
         New-Seed (Set-Blanks $yaml @{ GUEST = $s.GuestAddress; HOST = $s.HostAddress; RESOLVER = $s.Resolver; PUBKEY = $pub })
@@ -774,6 +820,7 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
     try { Test-FromInside } catch { Stop-Machine; throw }
     Install-Cuttle $s $archivePath $sum
     Say 'handing over the token and the key'
+    $script:Handed = "$tokenPath and $keyPath"
     Send-Secret $tokenPath 'runner-token'
     Send-Secret $keyPath $(if ($Mode -eq 'subscription') { 'claude-token' } else { 'anthropic-key' })
     if ($rootPath) { Send-Secret $rootPath 'root.crt' }
@@ -781,9 +828,14 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
     Start-Sleep -Seconds 20
     $r = Invoke-Guest 'sudo journalctl -q --no-pager -o cat -n 5 _SYSTEMD_USER_UNIT=cuttle-runner.service; sudo systemctl --user -M cuttle@ is-active cuttle-runner'
     Write-Host "`nWhat the runner says:`n$($r.Out)`n"
-    if ($r.Code -ne 0) { Stop-Here 'The runner does not run. The lines above say why.' }
+    if ($r.Code -ne 0) { Stop-Here (Get-RunnerFault $r.Out) }
     Say "done. Now delete $tokenPath and $keyPath from this PC."
     Say "the machine doesn't start with Windows yet: Start-VM $VmName"
+}
+
+function Get-RunnerFault([string]$said) {
+    if ($said -match "holds no runner token|doesn't take this runner's token") { return "The runner does not run, and only its token is wrong: the lines above say how. Everything else is installed." }
+    return 'The runner does not run. The lines above say why.'
 }
 
 # --- -Verify ---
@@ -799,30 +851,38 @@ function Invoke-Verify {
 
 # --- -Remove ---
 
-# Get-Remains SETTINGS: what is Cuttle's here, and what only has its name. Each is known by its name and its place.
+# Get-Remains SETTINGS: what is Cuttle's here, and what only has its name, in the order in which it is taken away. Hyper-V
+# lets several machines and switches have one name, and its commands take all of a name, so each is told by its number.
 function Get-Remains($s) {
-    $mine = @(); $not = @(); $inUse = $false
+    $mine = @(); $not = @(); $inUse = $false; $ours = @()
     foreach ($v in Get-VM | Where-Object { $_.Name -eq $VmName }) {
-        $d = @(Get-VMHardDiskDrive -VMName $VmName | ForEach-Object { $_.Path })
+        $d = @(Get-VMHardDiskDrive -VM $v | ForEach-Object { $_.Path })
         $elsewhere = @($d | Where-Object { (Split-Path $_) -ne $Dir })
-        if (($s.VmId -and "$($v.Id)" -ne $s.VmId) -or (-not $s.VmId -and ($elsewhere -or -not $d))) { $not += "the virtual machine $VmName ($($v.Id))" }
+        if (($s.VmId -and "$($v.Id)" -ne $s.VmId) -or (-not $s.VmId -and ($elsewhere -or -not $d))) { $not += "the virtual machine $VmName ($($v.Id)), another one of that name" }
         else {
-            $mine += @{ Kind = 'vm'; Text = "the virtual machine $VmName ($($v.State))" }
+            $ours += "$($v.Id)"
+            $mine += @{ Kind = 'vm'; Id = "$($v.Id)"; Text = "the virtual machine $VmName ($($v.State))" }
             foreach ($e in $elsewhere) { $not += "the disk $e, which was attached to it" }
         }
     }
-    foreach ($r in @(Get-NetFirewallRule -Name $FirewallNames -ErrorAction SilentlyContinue)) {
-        $on = ($r | Get-NetFirewallInterfaceFilter).InterfaceAlias -join ','
-        if ($on -eq "vEthernet ($NetName)") { $mine += @{ Kind = 'rule'; Id = $r.Name; Text = "the firewall rule $($r.Name)" } } else { $not += "the firewall rule $($r.Name), which is for $on" }
-    }
-    foreach ($n in Get-NetNat | Where-Object { $_.Name -eq $NetName }) {
-        if ($n.InternalIPInterfaceAddressPrefix -eq $s.Prefix) { $mine += @{ Kind = 'nat'; Text = "the NAT $NetName ($($s.Prefix))" } } else { $not += "the NAT $NetName, which is for $($n.InternalIPInterfaceAddressPrefix)" }
-    }
+    $switches = @()
     foreach ($w in Get-VMSwitch | Where-Object { $_.Name -eq $NetName }) {
-        $others = @(Get-VMNetworkAdapter -VMName * | Where-Object { $_.SwitchName -eq $NetName -and $_.VMName -ne $VmName } | ForEach-Object { $_.VMName })
+        $others = @(Get-VMNetworkAdapter -VMName * | Where-Object { "$($_.SwitchId)" -eq "$($w.Id)" -and "$($_.VMId)" -notin $ours } | ForEach-Object { $_.VMName })
         if (($s.SwitchId -and "$($w.Id)" -ne $s.SwitchId) -or "$($w.SwitchType)" -ne 'Internal') { $not += "the virtual switch $NetName ($($w.Id))" }
-        elseif ($others) { $inUse = $true; $not += "the virtual switch $NetName, which $($others -join ', ') uses" }
-        else { $mine += @{ Kind = 'switch'; Text = "the virtual switch $NetName, with this PC's address $($s.HostAddress)" } }
+        elseif ($others) { $inUse = $true; $not += "the virtual switch $NetName, which $($others -join ', ') uses, with its NAT and its firewall rules" }
+        else { $switches += @{ Kind = 'switch'; Id = "$($w.Id)"; Text = "the virtual switch $NetName, with this PC's address $($s.HostAddress)" } }
+    }
+    # A switch that stays keeps this PC's address on it, so what closes this PC there stays too. And the rules go after it.
+    if (-not $inUse) {
+        foreach ($n in Get-NetNat | Where-Object { $_.Name -eq $NetName }) {
+            if ($n.InternalIPInterfaceAddressPrefix -eq $s.Prefix) { $mine += @{ Kind = 'nat'; Text = "the NAT $NetName ($($s.Prefix))" } } else { $not += "the NAT $NetName, which is for $($n.InternalIPInterfaceAddressPrefix)" }
+        }
+        $mine += $switches
+        foreach ($r in @(Get-NetFirewallRule -Name $FirewallNames -ErrorAction SilentlyContinue)) {
+            $on = ($r | Get-NetFirewallInterfaceFilter).InterfaceAlias -join ','
+            # Windows shows the adapter's number in place of its name when the adapter is gone, as after a removal that was cut off.
+            if ($on -eq "vEthernet ($NetName)" -or ($s.AdapterId -and $on.Trim('{}') -eq $s.AdapterId)) { $mine += @{ Kind = 'rule'; Id = $r.Name; Text = "the firewall rule $($r.Name)" } } else { $not += "the firewall rule $($r.Name), which is for $on" }
+        }
     }
     $strange = @(Get-ChildItem -LiteralPath $Dir -Force | Where-Object { $_.Name -notin $OurFiles -or $_.PSIsContainer })
     foreach ($f in $strange) { $not += $f.FullName }
@@ -834,15 +894,17 @@ function Get-Remains($s) {
 function Remove-One($item, $s) {
     switch ($item.Kind) {
         'vm' {
-            if ("$((Get-VM -Name $VmName).State)" -ne 'Off') { Stop-VM -Name $VmName -TurnOff -Confirm:$false }
-            Remove-VM -Name $VmName -Force
-            if (@(Get-VM | Where-Object { $_.Name -eq $VmName })) { Stop-Here 'it is still there' }
+            foreach ($v in @(Get-VM | Where-Object { "$($_.Id)" -eq $item.Id })) {
+                if ("$($v.State)" -ne 'Off') { Stop-VM -VM $v -TurnOff -Confirm:$false }
+                Remove-VM -VM $v -Force
+            }
+            if (@(Get-VM | Where-Object { "$($_.Id)" -eq $item.Id })) { Stop-Here 'it is still there' }
         }
         'rule' { Remove-NetFirewallRule -Name $item.Id }
         'nat' { Remove-NetNat -Name $NetName -Confirm:$false }
         'switch' {
-            Remove-VMSwitch -Name $NetName -Force
-            if (@(Get-VMSwitch | Where-Object { $_.Name -eq $NetName })) { Stop-Here 'it is still there' }
+            foreach ($w in @(Get-VMSwitch | Where-Object { "$($_.Id)" -eq $item.Id })) { Remove-VMSwitch -VMSwitch $w -Force }
+            if (@(Get-VMSwitch | Where-Object { "$($_.Id)" -eq $item.Id })) { Stop-Here 'it is still there' }
         }
         'files' {
             # Hyper-V keeps the machine's settings and state elsewhere, under its number.
@@ -872,8 +934,9 @@ function Invoke-Remove {
     if (-not $Yes -and (Read-Host 'Type yes to delete it') -cne 'yes') { Stop-Here 'Nothing was deleted.' }
     $failed = $false
     foreach ($m in $r.Mine) {
-        # As long as something is left, the settings stay, by which the next run knows it.
-        if ($m.Kind -eq 'files' -and $failed) { Say "not deleted, because of the above: $($m.Text)"; continue }
+        # The machine goes first and what closes this PC to it last, so nothing goes after something that didn't. The
+        # settings, by which the next run knows the rest, are at the end.
+        if ($failed) { Say "not deleted, because of the above: $($m.Text)"; continue }
         try { Remove-One $m $s; Say "deleted: $($m.Text)" } catch { $failed = $true; Say "NOT deleted: $($m.Text): $($_.Exception.Message)" }
     }
     Write-Host @'
@@ -892,6 +955,7 @@ Now, since the disk was deleted and not overwritten:
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $script:Changed = $false
+$script:Handed = ''
 $script:Guest = ''
 try {
     if (@($Install, $Verify, $Remove | Where-Object { $_ }).Count -ne 1) {
@@ -903,6 +967,7 @@ try {
 } catch {
     Write-Host "`ncuttle: $($_.Exception.Message)"
     if ($Install) {
+        if ($script:Handed) { Write-Host "cuttle: the machine is still on, with the token and the key in it. Now delete $script:Handed from this PC." }
         if ($script:Changed) { Write-Host "cuttle: the installation is not complete. Take away what is there, then begin anew: .\cuttle-hyperv.ps1 -Remove" }
         else { Write-Host 'cuttle: nothing on this PC was changed.' }
     }
