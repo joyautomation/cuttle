@@ -529,8 +529,9 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     function New-Key { Did 'New-Key'; 'ssh-ed25519 A b' }
     # What is written is what is read later; and the mark that both tasks are there comes after both.
     function Save-Settings($s) { Assert-Settings (ConvertTo-Json $s | ConvertFrom-Json); if ($s.Ready) { Did "ready after $($Pc.Tasks.Count)" } }
-    # After the look from inside it can also be a machine that doesn't obey.
-    function Stop-Machine { Did 'Stop-Machine'; if ($script:Ignores -and $script:Did -contains 'Test-FromInside') { throw 'nor does it shut down' } }
+    # The look from inside is at a machine that is on.
+    function Test-FromInside { $Pc.Vm.State = 'Running'; Did 'Test-FromInside' }
+    function Stop-AtOnce($v) { Did "turn off $($v.Id)"; if ($script:Ignores) { throw 'it is still Running' } }
     function Remove-EmptyFolder($path) { Did "away: $(Split-Path -Leaf $path)" }
     function Exit-Lock { Did 'unlock' }
     function Get-SourceLog { }
@@ -563,8 +564,8 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
                 @('something has come meanwhile', 'Assert-Fresh', 0, @('New-PrivateFolder', 'Enter-Lock', 'unlock', 'away: Cuttle'), 'belongs to the test', @('nothing on this PC was changed.')),
                 @('another installation is at work', 'Enter-Lock', 0, @('New-PrivateFolder', 'Enter-Lock', 'unlock', 'away: Cuttle'), 'belongs to the test', @('nothing on this PC was changed.')),
                 @('no copy, so no machine', 'Save-Copy', 0, $made[0..3], 'belongs to the test', @($anew)),
-                @('it reaches this PC from inside', 'Test-FromInside', 0, @($whole[0..($whole.Count - 6)] + 'Stop-Machine'), 'belongs to the test', @($anew)),
-                @('nor does it shut down then', 'Test-FromInside', 0, @($whole[0..($whole.Count - 6)] + 'Stop-Machine'), "belongs to the test`nnor does it shut down", @($anew)),
+                @('it reaches this PC from inside', 'Test-FromInside', 0, @($whole[0..($whole.Count - 6)] + "turn off $id"), 'belongs to the test', @($anew)),
+                @('nor does Windows turn it off then', 'Test-FromInside', 0, @($whole[0..($whole.Count - 6)] + "turn off $id"), "belongs to the test`nThe machine must be off, and Windows doesn't turn it off (it is still Running). Restart Windows", @($anew)),
                 @('stopped before the secrets', 'Install-Cuttle', 0, $whole[0..($whole.Count - 5)], 'belongs to the test', @($anew)),
                 @('stopped at the first secret', 'secret runner-token', 0, $whole[0..($whole.Count - 2)], 'belongs to the test', @($on, $anew)),
                 @('a runner that does not run', '', 3, $whole, 'does not run', @($on, $anew))

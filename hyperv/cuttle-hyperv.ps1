@@ -755,7 +755,7 @@ function Wait-SignIn {
     [void](Assert-Guest 'signing in' $r)
 }
 
-# For -Install and -Update, while every setting is right: it is asked to shut down. If the machine ignores that, Windows
+# For -Install and -Update, while no wall is known to be open: it is asked to shut down. If the machine ignores that, Windows
 # can't turn it off any more either (see Stop-AtOnce).
 function Stop-Machine {
     $why = ''; $job = $null
@@ -1070,8 +1070,10 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
     Wait-SignIn
     try { Test-FromInside }
     catch {
+        # A wall is open: turned off, not asked.
         $why = $_.Exception.Message
-        try { Stop-Machine } catch { Stop-Here "$why`n$($_.Exception.Message)" }
+        try { foreach ($v in @(Get-On $s.VmId)) { Stop-AtOnce $v } }
+        catch { Stop-Here "$why`nThe machine must be off, and Windows doesn't turn it off ($($_.Exception.Message)). Restart Windows, which ends it." }
         throw
     }
     Install-Cuttle $s $archivePath $sum $NotYet
