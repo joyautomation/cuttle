@@ -3,10 +3,12 @@ package builder
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/adapter/fake"
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -307,6 +309,10 @@ func TestAnEndAfterTheGoAheadLandedSaysWhoCanRunIt(t *testing.T) {
 
 				// The next approval takes it to the server's main.
 				set(nil)
+				edit := "#!/bin/sh\nBRIEF=$(cat)\n" + strings.Replace(editLift, "(* trip *)", "(* trip, again *)", 1)
+				if err := os.WriteFile(e.run.adapter.(*fake.Fake).Script, []byte(edit), 0o700); err != nil {
+					t.Fatal(err)
+				}
 				two := toWaiting(t, e)
 				ck.add(11 * time.Second)
 				e.step()
