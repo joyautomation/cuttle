@@ -623,7 +623,7 @@ func TestQuestionsAtAnyDepth(t *testing.T) {
 	if ing.Questions != want || ing.Commit != main {
 		t.Errorf("both: %q", ing.Questions)
 	}
-	if got := builder.SplitQuestions(ing.Questions); len(got) != 3 {
+	if got, _ := builder.SplitQuestions(ing.Questions); len(got) != 3 {
 		t.Errorf("split %q", got)
 	}
 }

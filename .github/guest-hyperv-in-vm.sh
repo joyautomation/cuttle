@@ -348,7 +348,32 @@ hv_down() {
   [ "$(systemctl is-active "$u")" = inactive ] || die "$u is $(systemctl is-active "$u")"
   ! sudo systemctl start "$u" || die "$u starts by hand"
   ! pgrep -u cuttle || die "something of the account runs"
+  # A sign-in of the account, by PAM as ssh does it: logind makes a session, and asks for the account's unit again.
+  sudo systemd-run --quiet --wait --collect --pipe -p User=cuttle -p PAMName=login /bin/sh -c 'echo "session $XDG_SESSION_ID"' |
+    grep -E '^session [a-z0-9]+$' || die "logind gave the sign-in no session"
+  [ "$(systemctl is-active "$u")" = inactive ] || die "$u is $(systemctl is-active "$u") after a sign-in"
+  ! pgrep -u cuttle || die "something of the account runs after a sign-in"
+  hv_quiet
   sudo cp /root/good.nft $rules
+}
+
+# hv_quiet: logind and systemd are at rest after a start with a bad file. They once asked each other about the
+# account's unit for ever, on some machines in about every third start: logind then takes a whole processor, and more and
+# more memory. That needs systemd to load the unit for each answer and drop it again, so the unit must stay in memory:
+# list-units shows only what is there, and loads nothing.
+hv_quiet() {
+  local g=/sys/fs/cgroup/system.slice/systemd-logind.service a b m p q u
+  [ "$(systemctl is-active cuttle-egress)" = failed ] || die "the firewall's unit is $(systemctl is-active cuttle-egress)"
+  u=user@$(id -u cuttle).service
+  [ -n "$(systemctl list-units --all --plain --no-legend "$u")" ] || die "systemd doesn't keep $u in memory"
+  sleep 5
+  a=$(sed -n 's/^usage_usec //p' $g/cpu.stat) p=$(cut -d' ' -f14,15 /proc/1/stat | tr ' ' +)
+  sleep 5
+  b=$(sed -n 's/^usage_usec //p' $g/cpu.stat) q=$(cut -d' ' -f14,15 /proc/1/stat | tr ' ' +)
+  m=$(cat $g/memory.current)
+  echo "in 5 s logind took $(((b - a) / 1000)) ms and systemd $(((q - p) * 10)) ms; logind has $((m / 1048576)) MB"
+  [ $((b - a)) -lt 500000 ] && [ $(((q - p) * 10)) -lt 500 ] && [ "$m" -lt 52428800 ] || die "logind and systemd don't come to rest"
+  timeout 5 loginctl list-users >/dev/null || die "logind doesn't answer"
 }
 
 hv_good_file() {

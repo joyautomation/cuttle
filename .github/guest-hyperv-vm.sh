@@ -94,6 +94,7 @@ in_vm hv_bad_file cut
 again
 in_vm hv_down failed
 in_vm hv_bad_file old
+for _ in 1 2 3 4 5 6 7 8 9; do again; in_vm hv_quiet; done
 again
 in_vm hv_down shape
 in_vm hv_good_file
