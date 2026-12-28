@@ -1,6 +1,8 @@
 package gitws
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -60,6 +62,10 @@ func undo(t *testing.T, r *Repo, head, parent, change, main string) (got, git bu
 		t.Fatal(err)
 	}
 	return got, git, m
+}
+
+func takeItems(parent, change, main []byte) (less, rest []byte, lists []*addedList, ok bool) {
+	return newTaking(ctx).takeItems(parent, change, main)
 }
 
 // Git alone finds a conflict in every one of these. want is the file after the revert, and ""
@@ -141,6 +147,17 @@ func TestARevertOfListItems(t *testing.T) {
 		{"a tab", plain, add(plain, "  - { name: T1 }\t# x\n"), add(plain, "  - { name: T1 }\t# x\n", t2), ""},
 		{"line ends of Windows on some lines", plain, add(plain, "  - { name: T1 }\r\n"), add(plain, "  - { name: T1 }\r\n", t2), ""},
 		{"a key more in the item around it", deep, before(deep, "  - id: d2", "      - r2\n"), before(deep, "  - id: d2", "      - r2\n      - r3\n    off: true\n"), ""},
+		{"two at once, an empty line above each", gaps("A", "B"), gaps("A", "N", "M", "B"), gaps("A", "N", "M", "Y", "B"), gaps("A", "Y", "B")},
+		{"two at once, empty lines, one between them since", gaps("A", "B"), gaps("A", "N", "M", "B"), gaps("A", "N", "Y", "M", "B"), gaps("A", "Y", "B")},
+		{"at the end after empty lines", gaps("A", "B"), gaps("A", "B", "N", "M"), gaps("A", "B", "N", "M", "Y"), gaps("A", "B", "Y")},
+		{"two empty lines at one place", "l:\n  - A\n\n\n  - B\n", "l:\n  - A\n\n\n  - N\n\n  - M\n\n  - B\n", "l:\n  - A\n\n\n  - N\n\n  - M\n\n  - Y\n\n  - B\n", "l:\n  - A\n\n\n  - Y\n\n  - B\n"},
+		{"an equal comment, its own is gone since", "l:\n  - a\n  # spare\n", "l:\n  - a\n  # spare\n  # spare\n  - x\n  # spare\n  - z\n", "l:\n  - a\n  # spare\n  # spare\n  - x\n  - y\n  - z\n", ""},
+		{"an equal comment, an item between since", "l:\n  - a\n  # ---\n", "l:\n  - a\n  # ---\n  - x\n  # ---\n  - z\n", "l:\n  - a\n  # ---\n  - x\n  # pumps\n  - p\n  # ---\n  - z\n", ""},
+		{"an equal comment, all in one piece", "l:\n  - a\n  # ---\n", "l:\n  - a\n  # ---\n  - x\n  # ---\n  - z\n", "l:\n  - a\n  # ---\n  - x\n  # ---\n  - z\n  - p\n", "l:\n  - a\n  # ---\n  - p\n"},
+		{"a number and the same as a text", "l:\n  - a\n", "l:\n  - a\n  - 5\n", "l:\n  - a\n  - \"5\"\n  - 5\n  - 6\n", "l:\n  - a\n  - \"5\"\n  - 6\n"},
+		{"a list that starts on the line of its colon", "? l\n: - a\n", "? l\n: - a\n  - x\n", "? l\n: - a\n  - x\n  - y\n", ""},
+		{"as deep as is read", nest(maxYAMLDepth-2, "- a\n"), nest(maxYAMLDepth-2, "- a\n", "- x\n"), nest(maxYAMLDepth-2, "- a\n", "- x\n", "- y\n"), nest(maxYAMLDepth-2, "- a\n", "- y\n")},
+		{"deeper than is read", nest(maxYAMLDepth, "- a\n"), nest(maxYAMLDepth, "- a\n", "- x\n"), nest(maxYAMLDepth, "- a\n", "- x\n", "- y\n"), ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, git, main := undo(t, r, head, c.parent, c.change, c.main)
@@ -304,6 +321,200 @@ func TestTakeItemsReadsWhatIsLeft(t *testing.T) {
 	const l = "l:\n  - |+\n    a\n"
 	if _, got, _, ok := takeItems([]byte(l), []byte(l+"  - b\n"), []byte(l+"  - b\n\n  - c\n")); ok {
 		t.Errorf("the text got a line more:\n%s", got)
+	}
+}
+
+// gaps is a list with an empty line between the items.
+func gaps(items ...string) string { return "l:\n  - " + strings.Join(items, "\n\n  - ") + "\nk: 1\n" }
+
+// nest is a list under n keys, each in the one before.
+func nest(n int, items ...string) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(strings.Repeat(" ", i) + "k:\n")
+	}
+	for _, x := range items {
+		b.WriteString(strings.Repeat(" ", n) + x)
+	}
+	return b.String()
+}
+
+// The largest list that fits in a file is solved, and it uses little of the steps.
+func TestManyListItems(t *testing.T) {
+	t.Parallel()
+	var b, more strings.Builder
+	b.WriteString("tags:\n")
+	for i := range 45000 {
+		fmt.Fprintf(&b, "  - { name: T%d }\n", i)
+	}
+	for i := range 20000 {
+		fmt.Fprintf(&more, "\n  - { name: X%d }\n", i)
+	}
+	const x, y = "  - { name: X }\n", "  - { name: Y }\n"
+	r, head := newRepo(t, map[string]string{tagsFile: "x: 1\n"})
+	p := b.String()
+	start := time.Now()
+	got, git, _ := undo(t, r, head, p, p+x, p+x+y)
+	if git.Conflict == "" || got.Conflict != "" || fileOf(t, r, got.Tree, tagsFile) != p+y {
+		t.Errorf("git: %q, and then %q", git.Conflict, got.Conflict)
+	}
+	t.Log("the whole revert:", time.Since(start))
+	for _, c := range []struct{ parent, change, main, want string }{
+		{p, p + x, p + x + y, p + y},
+		{"tags:\n  - a\n", "tags:\n  - a\n" + more.String(), "tags:\n  - a\n" + more.String() + y, "tags:\n  - a\n" + y},
+	} {
+		w := newTaking(ctx)
+		start := time.Now()
+		_, rest, _, ok := w.takeItems([]byte(c.parent), []byte(c.change), []byte(c.main))
+		if !ok || string(rest) != c.want {
+			t.Errorf("not solved, %v", ok)
+		}
+		t.Log("took", time.Since(start), "and steps", maxItemSteps-w.steps)
+		if used := maxItemSteps - w.steps; used > 100000 {
+			t.Errorf("%d steps", used)
+		}
+	}
+}
+
+// Equal comments that could go with any of many items end in git's conflict when the steps are used
+// up, and that is the same each time.
+func TestTooManyWaysStayGits(t *testing.T) {
+	t.Parallel()
+	// n items under 50 equal comments each, and half as many comments were there before: with
+	// more steps every one of these could be solved.
+	files := func(n int) (parent, change, main string) {
+		var b strings.Builder
+		b.WriteString("tags:\n  - a\n")
+		for i := range n {
+			fmt.Fprintf(&b, "%s  - x%d\n", strings.Repeat("  # c\n", 50), i)
+		}
+		return "tags:\n  - a\n" + strings.Repeat("  # c\n", n*25), b.String(), b.String() + "  - y\n"
+	}
+	take := func(n int) (steps int, ok bool) {
+		p, c, m := files(n)
+		w := newTaking(ctx)
+		start := time.Now()
+		_, rest, _, ok := w.takeItems([]byte(p), []byte(c), []byte(m))
+		t.Log(n, "items:", ok, "after", time.Since(start))
+		if ok && string(rest) != p+"  - y\n" {
+			t.Errorf("%d items: %.300s", n, rest)
+		}
+		return w.steps, ok
+	}
+	if left, ok := take(10); !ok || left <= 0 {
+		t.Errorf("a few: %v, %d steps left", ok, left)
+	}
+	n1, ok1 := take(1000)
+	n2, ok2 := take(1000)
+	if ok1 || ok2 || n1 >= 0 || n1 != n2 {
+		t.Errorf("many: %v and %v, %d and %d steps left", ok1, ok2, n1, n2)
+	}
+	r, head := newRepo(t, map[string]string{tagsFile: "x: 1\n"})
+	p, c, m := files(1000)
+	got, git, _ := undo(t, r, head, p, c, m)
+	if git.Conflict == "" || got.Conflict != git.Conflict || !slices.Equal(got.Paths, git.Paths) || got.Tree != "" {
+		t.Errorf("%.200q, git says %.200q", got.Conflict, git.Conflict)
+	}
+}
+
+// endsAfter is done once it was asked n times.
+type endsAfter struct {
+	context.Context
+	n *int
+}
+
+func (e endsAfter) Err() error {
+	if *e.n--; *e.n < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// Whenever a look is cut short, it says so: it is never a conflict.
+func TestALookCutShortIsNoConflict(t *testing.T) {
+	t.Parallel()
+	parent, change := plain, before(plain, "alarms:", "  - T1\n  - T2\n")
+	main := before(change, "alarms:", "  - T3\n")
+	r, head := newRepo(t, map[string]string{tagsFile: parent})
+	c1 := seed(t, r, head, map[string]string{tagsFile: change}, nil)
+	m := seed(t, r, c1, map[string]string{tagsFile: main}, nil)
+	cut := 0
+	for n := 0; ; n++ {
+		left := n
+		rp, err := r.revertTree(endsAfter{ctx, &left}, c1, m, head)
+		if err == nil {
+			if rp.Conflict != "" {
+				t.Fatalf("asked %d times: %+v", n, rp)
+			}
+			if left >= 0 {
+				break
+			}
+			continue
+		}
+		if cut++; !errors.Is(err, context.Canceled) || rp.Tree != "" || rp.Conflict != "" {
+			t.Fatalf("asked %d times: %+v %v", n, rp, err)
+		}
+	}
+	if cut < 5 {
+		t.Errorf("only %d were cut short", cut)
+	}
+	// The search for comments stops by itself, and doesn't first come to its end.
+	over, end := context.WithCancel(ctx)
+	end()
+	l := splitLines([]byte("# c\n- x\n"))
+	if _, ok := newTaking(over).withComments(l, nil, []block{{1, 1, 2}}); ok {
+		t.Error("it went on")
+	}
+	if _, ok := newTaking(ctx).withComments(l, nil, []block{{1, 1, 2}}); !ok {
+		t.Error("it doesn't fit at all, so this tests nothing")
+	}
+}
+
+// A panic in the second try is git's conflict, and is logged.
+func TestAPanicInTheSecondTryStaysGits(t *testing.T) {
+	r, head := newRepo(t, map[string]string{tagsFile: "x: 1\n"})
+	var log []string
+	r.Logf = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+	r.onSecondTry = func() { panic("the reader broke") }
+	one := before(plain, "alarms:", "  - T1\n")
+	got, git, _ := undo(t, r, head, plain, one, before(one, "alarms:", "  - T2\n"))
+	if git.Conflict == "" || got.Conflict != git.Conflict || !slices.Equal(got.Paths, git.Paths) || got.Tree != "" {
+		t.Errorf("%+v, git says %+v", got, git)
+	}
+	if len(log) != 1 || !strings.Contains(log[0], "the reader broke") {
+		t.Errorf("logged %q", log)
+	}
+}
+
+// Files under .cuttle/ are never changed by a revert, so they get no second try.
+func TestAConflictInCuttlesFolderStaysGits(t *testing.T) {
+	r, head := newRepo(t, map[string]string{tagsFile: "x: 1\n"})
+	const y = ".cuttle/x.yaml"
+	at := func(parent, s string) string {
+		oid := r.blobID([]byte(s))
+		if err := r.writeBlob(ctx, []byte(s), oid); err != nil {
+			t.Fatal(err)
+		}
+		tree, err := r.writeTree(ctx, parent, map[string]entry{y: {mode: modeFile, oid: oid}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := r.commitTree(ctx, tree, parent, "x\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	one := before(plain, "alarms:", "  - T1\n")
+	c0 := at(head, plain)
+	c1 := at(c0, one)
+	m := at(c1, before(one, "alarms:", "  - T2\n"))
+	git, err := r.replayTree(ctx, c1, m, c0)
+	if err != nil || git.Conflict == "" {
+		t.Fatalf("no conflict: %+v %v", git, err)
+	}
+	if got, err := r.RevertTree(ctx, c1, m); err != nil || got.Conflict != git.Conflict || !slices.Equal(got.Paths, git.Paths) || got.Tree != "" {
+		t.Errorf("%+v %v, git says %+v", got, err, git)
 	}
 }
 

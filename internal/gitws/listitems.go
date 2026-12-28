@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,11 @@ const (
 	maxItemsFile  = 1 << 20 // a larger file stays a conflict
 	maxItemsFiles = 50      // and so do more files than this
 	maxYAMLDepth  = 64
+
+	// How far one revert looks for the comments that go with its items, in lines compared. It is
+	// a count and no time: the same revert must end the same way whenever and wherever it is
+	// looked at. An ordinary file needs about one for each line of its lists.
+	maxItemSteps = 1 << 20
 )
 
 // revertTree is the tree of onto without what the change from parent to commit did, or git's
@@ -37,63 +43,89 @@ func (r *Repo) revertTree(ctx context.Context, commit, onto, parent string) (bui
 		return git, err
 	}
 	for _, p := range git.Paths {
-		if ext := strings.ToLower(path.Ext(p)); ext != ".yaml" && ext != ".yml" {
+		if ext := strings.ToLower(path.Ext(p)); ext != ".yaml" && ext != ".yml" || inCuttle(p) {
 			return git, nil
 		}
 	}
+	rp, ok, err := r.withoutItems(ctx, commit, onto, parent, git.Paths)
+	if !ok && err == nil {
+		err = ctx.Err() // a look that was cut short knows nothing
+	}
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	if !ok {
+		return git, nil
+	}
+	return rp, nil
+}
+
+// withoutItems is revertTree's second try, for a conflict in paths. ok is false when git's conflict
+// stays, and so it does when reading the YAML panics: a revert is made in goroutines of serve.
+func (r *Repo) withoutItems(ctx context.Context, commit, onto, parent string, paths []string) (rp builder.Replayed, ok bool, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			r.logf("gitws: undoing list items of %s on %s: panic: %v\n%s", commit, onto, v, debug.Stack())
+			rp, ok, err = builder.Replayed{}, false, nil
+		}
+	}()
+	if r.onSecondTry != nil {
+		r.onSecondTry()
+	}
+	t := newTaking(ctx)
 	less, main := map[string]entry{}, map[string]entry{} // the files without the items
 	lists := map[string][]*addedList{}
-	for _, p := range git.Paths {
+	for _, p := range paths {
 		var data [3][]byte
 		var mode string
 		for i, c := range []string{parent, commit, onto} {
 			if data[i], mode, err = r.itemsFile(ctx, c, p); err != nil {
-				return builder.Replayed{}, err
+				return builder.Replayed{}, false, err
 			}
 			if data[i] == nil {
-				return git, nil
+				return builder.Replayed{}, false, nil
 			}
 			if i == 1 {
 				less[p] = entry{mode: mode}
 			}
 		}
-		c, m, ls, ok := takeItems(data[0], data[1], data[2])
+		c, m, ls, ok := t.takeItems(data[0], data[1], data[2])
 		if !ok {
-			return git, nil
+			return builder.Replayed{}, false, nil
 		}
 		lists[p] = ls
 		if less[p], err = r.blobEntry(ctx, less[p].mode, c); err != nil {
-			return builder.Replayed{}, err
+			return builder.Replayed{}, false, err
 		}
 		if main[p], err = r.blobEntry(ctx, mode, m); err != nil {
-			return builder.Replayed{}, err
+			return builder.Replayed{}, false, err
 		}
 	}
 	lessCommit, err := r.withFiles(ctx, commit, less)
 	if err != nil {
-		return builder.Replayed{}, err
+		return builder.Replayed{}, false, err
 	}
 	mainCommit, err := r.withFiles(ctx, onto, main)
 	if err != nil {
-		return builder.Replayed{}, err
+		return builder.Replayed{}, false, err
 	}
-	rp, err := r.replayTree(ctx, lessCommit, mainCommit, parent)
+	rp, err = r.replayTree(ctx, lessCommit, mainCommit, parent)
 	if err != nil {
-		return builder.Replayed{}, err
+		return builder.Replayed{}, false, err
 	}
 	if rp.Conflict != "" {
-		return git, nil
+		return builder.Replayed{}, false, nil
 	}
-	for _, p := range git.Paths {
+	for _, p := range paths {
 		data, _, err := r.itemsFile(ctx, rp.Tree, p)
 		if err != nil {
-			return builder.Replayed{}, err
+			return builder.Replayed{}, false, err
 		}
-		if data == nil || !holdsLists(data, lists[p]) {
-			return git, nil
+		if data == nil || !t.holdsLists(data, lists[p]) {
+			return builder.Replayed{}, false, nil
 		}
 	}
-	return rp, nil
+	return rp, true, nil
 }
 
 // itemsFile is a file and its mode; nil when it isn't there, is no file, or is too large.
@@ -129,6 +161,37 @@ func (r *Repo) withFiles(ctx context.Context, c string, files map[string]entry) 
 	return strings.TrimSpace(string(out)), err
 }
 
+// taking is the work of one second try, over all its files.
+type taking struct {
+	ctx   context.Context
+	steps int // what is left of maxItemSteps
+	keys  map[*yaml.Node]map[string]*yaml.Node
+}
+
+func newTaking(ctx context.Context) *taking {
+	return &taking{ctx: ctx, steps: maxItemSteps, keys: map[*yaml.Node]map[string]*yaml.Node{}}
+}
+
+// spend is false when there are no n steps left, or nobody waits any more.
+func (t *taking) spend(n int) bool {
+	t.steps -= n
+	return t.steps >= 0 && t.ctx.Err() == nil
+}
+
+// value is what key says in m, or nil.
+func (t *taking) value(m *yaml.Node, key string) *yaml.Node {
+	if m.Kind != yaml.MappingNode {
+		return nil
+	}
+	if t.keys[m] == nil {
+		t.keys[m] = make(map[string]*yaml.Node, len(m.Content)/2)
+		for i := 0; i < len(m.Content); i += 2 {
+			t.keys[m][m.Content[i].Value] = m.Content[i+1]
+		}
+	}
+	return t.keys[m][key]
+}
+
 // addedList is a list that the change added items to: in the change's file, in the parent's and
 // in main's.
 type addedList struct {
@@ -140,12 +203,13 @@ type addedList struct {
 
 // takeItems gives change and main without the list items that the change from parent to change
 // added. ok is false when there are none, when a list with such items was changed in another way
-// too, when main hasn't got each of them once and as it was, or when it can't be told.
-func takeItems(parent, change, main []byte) (less, rest []byte, lists []*addedList, ok bool) {
+// too, when main hasn't got each of them once and as it was, when it can't be told, or when the
+// steps or ctx ran out.
+func (t *taking) takeItems(parent, change, main []byte) (less, rest []byte, lists []*addedList, ok bool) {
 	p, ok1 := readItems(parent)
 	c, ok2 := readItems(change)
 	m, ok3 := readItems(main)
-	if !ok1 || !ok2 || !ok3 || !addedItems(p, c, m, nil, &lists) || len(lists) == 0 {
+	if !ok1 || !ok2 || !ok3 || !t.addedItems(p, c, m, nil, &lists) || len(lists) == 0 {
 		return nil, nil, nil, false
 	}
 	pl, cl, ml := splitLines(parent), splitLines(change), splitLines(main)
@@ -166,10 +230,15 @@ func takeItems(parent, change, main []byte) (less, rest []byte, lists []*addedLi
 		for i := range blocks {
 			blocks[i] = blocks[i].plus(-cf)
 		}
-		if !withComments(cl[cf:ct], pl[pf:pt], blocks) {
+		loose, ok := t.withComments(cl[cf:ct], pl[pf:pt], blocks)
+		if !ok {
 			return nil, nil, nil, false
 		}
+		ats := make([]block, len(blocks))
 		for i, b := range blocks {
+			if t.ctx.Err() != nil {
+				return nil, nil, nil, false
+			}
 			b = b.plus(cf)
 			at, ok := itemLines(ml, l.m, l.have[i])
 			at.from -= b.item - b.from // the comments that came with it
@@ -184,6 +253,15 @@ func takeItems(parent, change, main []byte) (less, rest []byte, lists []*addedLi
 				return nil, nil, nil, false
 			}
 			gone[l.was[i]], gone[l.have[i]] = true, true
+			blocks[i], ats[i] = b, at
+		}
+		// Which comments are whose can't be told there. It makes no difference where main still
+		// has all of it in one piece: every way leaves the same.
+		for _, x := range loose {
+			b, at := block{from: blocks[x[0]].from, to: blocks[x[1]].to}, block{from: ats[x[0]].from, to: ats[x[1]].to}
+			if at.from > at.to || !slices.EqualFunc(cl[b.from:b.to], ml[at.from:at.to], bytes.Equal) {
+				return nil, nil, nil, false
+			}
 		}
 	}
 	less, rest = without(cl, cutC), without(ml, cutM)
@@ -200,7 +278,7 @@ func takeItems(parent, change, main []byte) (less, rest []byte, lists []*addedLi
 }
 
 // holdsLists says whether each list is in data, and is main's without the items.
-func holdsLists(data []byte, lists []*addedList) bool {
+func (t *taking) holdsLists(data []byte, lists []*addedList) bool {
 	n, ok := readItems(data)
 	if !ok {
 		return false
@@ -208,7 +286,7 @@ func holdsLists(data []byte, lists []*addedList) bool {
 	for _, l := range lists {
 		at := n
 		for _, k := range l.path {
-			if at = valueOf(at, k); at == nil {
+			if at = t.value(at, k); at == nil {
 				return false
 			}
 		}
@@ -272,8 +350,10 @@ func canon(n *yaml.Node) string {
 // alone, so one inside an item of another list isn't looked at: items above may have gone. It is
 // false when the change did more to such a list than to add items, or when main hasn't got each
 // of these exactly once. Any other difference is left to git.
-func addedItems(p, c, m *yaml.Node, at []string, out *[]*addedList) bool {
+func (t *taking) addedItems(p, c, m *yaml.Node, at []string, out *[]*addedList) bool {
 	switch {
+	case t.ctx.Err() != nil:
+		return false
 	case canon(p) == canon(c):
 		return true
 	case p.Kind == yaml.MappingNode && c.Kind == yaml.MappingNode:
@@ -282,7 +362,7 @@ func addedItems(p, c, m *yaml.Node, at []string, out *[]*addedList) bool {
 		}
 		for i := 0; i < len(c.Content); i += 2 {
 			k := c.Content[i].Value
-			if pv := valueOf(p, k); pv != nil && !addedItems(pv, c.Content[i+1], valueOf(m, k), append(slices.Clone(at), k), out) {
+			if pv := t.value(p, k); pv != nil && !t.addedItems(pv, c.Content[i+1], t.value(m, k), append(slices.Clone(at), k), out) {
 				return false
 			}
 		}
@@ -291,13 +371,18 @@ func addedItems(p, c, m *yaml.Node, at []string, out *[]*addedList) bool {
 		return true
 	}
 	ps, cs := canons(p), canons(c)
-	if len(ps) == len(cs) || !slices.ContainsFunc(cs, func(s string) bool { return !slices.Contains(ps, s) }) && len(cs) < len(ps) {
+	inP, inC := counts(ps), counts(cs)
+	if len(ps) == len(cs) || len(cs) < len(ps) && !slices.ContainsFunc(cs, func(s string) bool { return inP[s] == 0 }) {
 		return true // items were changed, or only taken out
 	}
 	if m == nil || m.Kind != yaml.SequenceNode {
 		return false
 	}
 	ms := canons(m)
+	inM, where := counts(ms), make(map[string]int, len(ms))
+	for j, s := range ms {
+		where[s] = j
+	}
 	l := &addedList{path: at, p: p, c: c, m: m}
 	was, mine := 0, map[int]bool{} // that all of ps are there is seen in the lines
 	for i, s := range cs {
@@ -305,32 +390,22 @@ func addedItems(p, c, m *yaml.Node, at []string, out *[]*addedList) bool {
 			was++
 			continue
 		}
-		if count(cs, s) != 1 || count(ms, s) != 1 {
+		if inC[s] != 1 || inM[s] != 1 {
 			return false
 		}
-		j := slices.Index(ms, s)
+		j := where[s]
 		mine[j] = true
 		l.was, l.have = append(l.was, c.Content[i]), append(l.have, m.Content[j])
 	}
+	var left strings.Builder
 	for j, s := range ms {
 		if !mine[j] {
-			l.left += s
+			left.WriteString(s)
 		}
 	}
+	l.left = left.String()
 	*out = append(*out, l)
 	return true
-}
-
-func valueOf(m *yaml.Node, key string) *yaml.Node {
-	if m.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
-		}
-	}
-	return nil
 }
 
 func canons(list *yaml.Node) []string {
@@ -341,11 +416,10 @@ func canons(list *yaml.Node) []string {
 	return out
 }
 
-func count(ss []string, s string) (n int) {
-	for _, x := range ss {
-		if x == s {
-			n++
-		}
+func counts(ss []string) map[string]int {
+	n := make(map[string]int, len(ss))
+	for _, s := range ss {
+		n[s]++
 	}
 	return n
 }
@@ -432,38 +506,76 @@ func listLines(lines [][]byte, list *yaml.Node) (from, to int, ok bool) {
 }
 
 // withComments moves the start of each block up over the comments and empty lines that came with
-// it, so that the lines of change without the blocks are those of parent, byte for byte. It is false
+// it, so that the lines of change without the blocks are those of parent, byte for byte. ok is false
 // when that can't be. A block begins at the line item, and from is what is found.
-func withComments(change, parent [][]byte, blocks []block) bool {
-	type place struct{ block, line int }
-	dead := map[place]bool{}
-	var fit func(n, c, p int) bool // the rest, from line c of change and p of parent, before block n
-	fit = func(n, c, p int) bool {
-		if n == len(blocks) {
-			return slices.EqualFunc(change[c:], parent[p:], bytes.Equal)
-		}
-		if dead[place{n, p}] {
-			return false
-		}
-		b := &blocks[n]
+//
+// Between equal lines there can be more than one way to do that. The first block then gets as many
+// as it can, and loose has the first and the last of each run of blocks that share such lines.
+func (t *taking) withComments(change, parent [][]byte, blocks []block) (loose [][2]int, ok bool) {
+	// Before a block, the lines of parent up to p are matched. After it, that can be any line
+	// from least to most.
+	type step struct{ p, least, most int }
+	steps := make([][]step, len(blocks))
+	at, c := []int{0}, 0
+	for n, b := range blocks {
 		top := b.item
 		for top > c && isBetween(change[top-1]) {
 			top--
 		}
-		for from := top; from <= b.item; from++ {
-			k := from - c
-			if p+k > len(parent) || !slices.EqualFunc(change[c:from], parent[p:p+k], bytes.Equal) {
-				break
+		seen, next := map[int]bool{}, []int(nil)
+		for _, p := range at {
+			k := 0
+			for c+k < b.item && p+k < len(parent) && bytes.Equal(change[c+k], parent[p+k]) {
+				k++
 			}
-			if fit(n+1, b.to, p+k) {
-				b.from = from
-				return true
+			if !t.spend(k + 1) {
+				return nil, false
+			}
+			if c+k < top {
+				continue
+			}
+			steps[n] = append(steps[n], step{p, p + top - c, p + k})
+			for q := p + top - c; q <= p+k; q++ {
+				if !seen[q] {
+					seen[q] = true
+					next = append(next, q)
+				}
 			}
 		}
-		dead[place{n, p}] = true
-		return false
+		at, c = next, b.to
 	}
-	return fit(0, 0, 0)
+	end := len(parent) - (len(change) - c)
+	if !slices.Contains(at, end) || !slices.EqualFunc(change[c:], parent[end:], bytes.Equal) {
+		return nil, false
+	}
+	// Back from the end: next[n] has only those p that lead there, with the least that comes after.
+	next := make([]map[int]int, len(blocks)+1)
+	next[len(blocks)] = map[int]int{end: end}
+	for n := len(blocks) - 1; n >= 0; n-- {
+		next[n] = map[int]int{}
+		for _, s := range steps[n] {
+			for q := s.least; q <= s.most; q++ {
+				if _, ok := next[n+1][q]; ok {
+					next[n][s.p] = q
+					break
+				}
+			}
+		}
+	}
+	p, first := 0, 0
+	c = 0
+	for n := range blocks {
+		q := next[n][p]
+		blocks[n].from = c + q - p
+		p, c = q, blocks[n].to
+		if len(next[n+1]) == 1 { // every way comes through here
+			if n > first {
+				loose = append(loose, [2]int{first, n})
+			}
+			first = n + 1
+		}
+	}
+	return loose, true
 }
 
 // sameBut says whether b is a without the nodes of gone.
