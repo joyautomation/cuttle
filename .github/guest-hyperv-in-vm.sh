@@ -383,7 +383,7 @@ hv_order() {
 older_rules() { sed -e '/^  chain runner {$/a\    ct state established,related ct direction original accept' -e 's/ip saddr 127\.0\.0\.3 /ip saddr 127.0.0.2 /'; }
 # hv_flow: a program of the system asks a server by UDP and ends, as systemd-resolved does, and then one of the account's sends from
 # the same port to the same server. With the rule that the account's chain once began with, that arrives. The same by a ping,
-# which every account may send here: its id is in the port's place.
+# whose id is in the port's place. This image lets no account have a socket for that; others do, so it is let here for the trial.
 hv_flow() {
   step "a flow by UDP, and one by ping, that a system account opened"
   cat >/tmp/flow.py <<'P'
@@ -408,7 +408,8 @@ while True:
     d, a = s.recvfrom(100); print("got", d.decode()); s.sendto(b"yes", a)' >/tmp/flow.log 2>&1 &
   until_true 10 "the server" grep -q ready /tmp/flow.log
   sudo cat $rules | older_rules >/tmp/flow.nft
-  local state port=40000
+  local state port=40000 pings; pings=$(sysctl -n net.ipv4.ping_group_range); echo "groups that may ping: $pings"
+  sudo sysctl -qw net.ipv4.ping_group_range="0 2147483647"
   for state in older now; do
     port=$((port + 1))
     if [ $state = now ]; then sudo nft -f $rules; else sudo nft -f /tmp/flow.nft; fi
@@ -418,6 +419,7 @@ while True:
     sudo -u systemd-resolve python3 /tmp/ping.py $port "$state-system" | tee /tmp/ping.$state
     sudo -u cuttle python3 /tmp/ping.py $port "$state-account" | tee -a /tmp/ping.$state
   done
+  sudo sysctl -qw net.ipv4.ping_group_range="$pings"
   sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   cat /tmp/flow.log
   for state in now-system older-system older-account; do grep -qx "got $state" /tmp/flow.log || die "the control: $state didn't arrive"; done
