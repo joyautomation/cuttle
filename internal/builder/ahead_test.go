@@ -1548,3 +1548,92 @@ func TestStartOnTheNewestAhead(t *testing.T) {
 		t.Errorf("main doesn't hold them: %v", err)
 	}
 }
+
+// With a key, main alone on the server isn't all of a push: somebody let it in by hand.
+func TestARevertThatArrivedWithoutItsGoAhead(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	e.fr.signs = true
+	e.ok(e.click(e.rv))
+	e.one()
+	r := e.want(e.rv, store.Applying)
+	e.fr.down(nil)
+	e.fr.remoteMain = r.Merge
+	pushes := e.fr.count("pushmain")
+	e.ck.add(6 * time.Minute)
+	e.one()
+	if r = e.want(e.rv, store.Applied); !r.Remote.MainPushed || e.fr.count("pushmain") != pushes+1 {
+		t.Errorf("%+v, %d more pushes", r.Remote, e.fr.count("pushmain")-pushes)
+	}
+}
+
+// A revert that can't get a go-ahead doesn't go onto the plant first, and says why. One
+// whose server can't be asked does: nothing here asks it.
+func TestARevertThatCannotBeSignedWaits(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	e.fr.canSign = &RefusedError{Here: true, Why: "units/x is a symlink"}
+	e.ok(e.click(e.rv))
+	merges := e.ws.merges
+	e.one()
+	if r := e.want(e.rv, store.Approved); r.Decision.ApplyNow != nil || e.ws.merges != merges {
+		t.Fatalf("%+v, %d merges", r.Decision, e.ws.merges-merges)
+	}
+	if ev := e.sink.events; !strings.Contains(ev[len(ev)-1].Text, "is a symlink") {
+		t.Errorf("%+v", ev[len(ev)-1])
+	}
+	if a := e.fr.askedServer; len(a) == 0 || a[len(a)-1] {
+		t.Errorf("the server was asked: %v", a)
+	}
+}
+
+// Cuttle had a key, runs without it now, and holds main back: main being there already,
+// let in by hand, doesn't end the wait of a revert.
+func TestARevertHeldBackWithoutAGoAheadKey(t *testing.T) {
+	e := aheadCase(t, "checkmain")
+	e.ok(e.click(e.rv))
+	e.one()
+	r := e.want(e.rv, store.Applying)
+	e.fr.down(nil)
+	e.fr.remoteMain = r.Merge
+	e.fr.canSign = &RefusedError{Here: true, Why: "plc-2 is the builder now"}
+	pushes := e.fr.count("pushmain")
+	e.ck.add(6 * time.Minute)
+	e.one()
+	if r = e.want(e.rv, store.Applying); r.Remote.MainPushed || !strings.Contains(r.Remote.Detail, "plc-2 is the builder now") || e.fr.count("pushmain") != pushes {
+		t.Errorf("%+v", r.Remote)
+	}
+	e.fr.canSign = nil
+	e.ck.add(time.Hour)
+	e.one()
+	if r = e.want(e.rv, store.Applied); !r.Remote.MainPushed {
+		t.Errorf("%+v", r.Remote)
+	}
+}
+
+// When Cuttle itself holds main back, the card gives nobody a command that moves main, also
+// when a refusal of the server's had put the branch there before.
+func TestNoGitFixForAGoAheadRefusal(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		e := aheadCase(t, "merged")
+		e.fr.down(nil)
+		step := func() store.Request {
+			e.ck.add(time.Hour)
+			e.one()
+			return e.want(e.rv, store.Applying)
+		}
+		if before {
+			e.fr.pushMain = &RefusedError{Why: "protected branch"}
+			if r := step(); GitFix(r, "") == "" || r.Remote.AtBranch != r.Merge {
+				t.Fatalf("no branch: %+v", r.Remote)
+			}
+		}
+		branches := e.fr.count("pushbranch")
+		e.fr.pushMain = &RefusedError{Here: true, Why: "plc-2 is the builder now"}
+		r := step()
+		if r.Remote.AtBranch != "" || GitFix(r, r.Merge) != "" || e.fr.count("pushbranch") != branches {
+			t.Errorf("before %v: %+v, %d more branches", before, r.Remote, e.fr.count("pushbranch")-branches)
+		}
+		if d := r.Remote.Detail; !strings.Contains(d, "plc-2 is the builder now") || strings.Contains(d, "git commands") {
+			t.Errorf("before %v: %q", before, d)
+		}
+	}
+}

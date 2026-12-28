@@ -1,0 +1,853 @@
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/cuttle/internal/goahead"
+)
+
+// With a signing key every push of main takes a go-ahead along: one signed record on
+// goRef that says what each instance may run. Both land in one atomic push, with a lease
+// on the go-ahead that this Cuttle knows to be there. So a builder that was replaced lands
+// neither.
+//
+// Three things are not what they seem (tried with git 2.43):
+//   - A server that hides goRef refuses it and still takes main, atomic or not, when the
+//     lease says "nothing is there yet". So main never goes up with the first go-ahead.
+//   - A push that failed may have landed. So its exit code decides nothing: the server is
+//     asked, and the same go-ahead is pushed again.
+//   - A lease forces the ref. Whether a record follows the last one is for whoever reads it.
+
+const (
+	goRef   = "refs/cuttle/go"
+	mainRef = "refs/heads/main"
+
+	lookTime   = 30 * time.Second
+	lookBlocks = 20 << 10 // of 512 bytes: 10 MB, the largest file that a look may write
+)
+
+// GoStore is the system repo as the go-aheads need it: gitws.Repo.
+type GoStore interface {
+	FilesSum(ctx context.Context, commit string) (string, error)
+	InstancesAt(ctx context.Context, commit string) ([]string, error)
+	GoRefs(ctx context.Context) (map[string]string, error)
+	SetGoRef(ctx context.Context, name, commit string) error
+	DropGoRef(ctx context.Context, name string) error
+	WriteGoAhead(ctx context.Context, record, signature []byte, parents []string) (string, error)
+	ReadGoAhead(ctx context.Context, commit string) (record, signature []byte, err error)
+}
+
+// signing is the state of a Remote that signs.
+type signing struct {
+	store GoStore
+	key   *goahead.PrivateKey
+	keys  *goahead.Keys
+	logf  func(format string, a ...any)
+	now   func() time.Time
+
+	mu sync.Mutex // one push of a go-ahead, or look at one, at a time
+	// notTaken is why the server takes no go-ahead, as its last answer proved; "" when it
+	// took the last one, or none was tried.
+	notTaken string
+	step     func(name string) // tests: called after each step
+}
+
+// Sign makes the remote sign: from now on a push of main takes a go-ahead along. others
+// are the other builders' public keys. It is called before the first push.
+func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.PublicKey, logf func(string, ...any)) error {
+	keys, err := goahead.NewKeys(append([]goahead.PublicKey{key.Public()}, others...)...)
+	if err != nil {
+		return err
+	}
+	r.sign = &signing{store: store, key: key, keys: keys, logf: logf, now: time.Now, step: func(string) {}}
+	return nil
+}
+
+// Signs implements builder.Remote.
+func (r *Remote) Signs() bool { return r.sign != nil }
+
+// unsigned is the state of a Remote without a key, whose system repo may have go-aheads
+// from a start with one.
+type unsigned struct {
+	store GoStore
+	logf  func(format string, a ...any)
+}
+
+// WithoutKey has the remote heed what a start with a key saved in the system repo: to
+// leave the key out doesn't undo a step-down. It is called before the first push.
+func (r *Remote) WithoutKey(store GoStore, logf func(string, ...any)) {
+	r.unsigned = &unsigned{store, logf}
+}
+
+// steppedDown refuses when another builder has taken over, as saved here. Its go-ahead
+// was verified before it was saved, so no key is needed, and one that can't be read
+// refuses too.
+func steppedDown(ctx context.Context, store GoStore, saved map[string]string) error {
+	oid := saved["replaced-by"]
+	if oid == "" {
+		return nil
+	}
+	data, _, err := store.ReadGoAhead(ctx, oid)
+	var x goahead.Record
+	if err == nil {
+		err = json.Unmarshal(data, &x)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || x.Builder == "" {
+		return stop("another builder has taken over, and its go-ahead saved here can't be read: this Cuttle puts nothing on the git server any more")
+	}
+	return stop(replaced, x.Builder, x.Term)
+}
+
+// mayPush refuses a push of main at commit without a key, when one with a key was here
+// before and that push would undo what it did. signedBefore: it has put go-aheads there.
+func (u *unsigned) mayPush(ctx context.Context, commit string) (signedBefore bool, err error) {
+	if u == nil {
+		return false, nil
+	}
+	saved, err := u.store.GoRefs(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := steppedDown(ctx, u.store, saved); err != nil {
+		return false, err
+	}
+	if saved["go"] == "" {
+		return false, nil
+	}
+	instances, err := u.store.InstancesAt(ctx, commit)
+	if err != nil {
+		return true, err
+	}
+	if len(instances) > 1 {
+		return true, stop("Start it with the key again (--signing-key): this Cuttle signed before, and with several instances main goes to the git server only with a go-ahead")
+	}
+	return true, nil
+}
+
+// StartWithoutKey is StartSigning for a start without a key. The server isn't asked.
+func (r *Remote) StartWithoutKey(ctx context.Context, head string) (warn string, err error) {
+	before, err := r.unsigned.mayPush(ctx, head)
+	var ref *builder.RefusedError
+	switch {
+	case errors.As(err, &ref):
+		return noChange + ref.Why, nil
+	case before: // what can't be read at head is for the start of the units to say
+		return "this Cuttle signed go-aheads before and has no --signing-key now: other instances don't get its changes, and another builder isn't noticed", nil
+	case err != nil:
+		return "", err
+	}
+	if names, err := r.unsigned.store.InstancesAt(ctx, head); err == nil && len(names) > 1 {
+		return "the system has several instances and there is no --signing-key: no other instance can follow this one", nil
+	}
+	return "", nil
+}
+
+const noChange = "no change goes to the git server until this is put right: "
+
+// notTakenError is the proof that the server doesn't take go-aheads: git's own word that
+// it has no atomic push, or its refusal of a go-ahead that was pushed alone.
+type notTakenError struct{ why string }
+
+func (e *notTakenError) Error() string { return "the git server doesn't take go-aheads: " + e.why }
+
+// stop is a refusal that is Cuttle's own.
+func stop(format string, a ...any) error {
+	return &builder.RefusedError{Here: true, Why: fmt.Sprintf(format, a...)}
+}
+
+// refs are what the server's two refs name, "" for one that isn't there.
+type refs struct{ main, goAhead string }
+
+func (r *Remote) serverRefs(ctx context.Context) (refs, error) {
+	out, err := r.run(ctx, "ls-remote", r.cfg.URL, mainRef, goRef)
+	if err != nil {
+		return refs{}, refusal(err.(*gitErr))
+	}
+	var s refs
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if l == "" {
+			continue
+		}
+		oid, name, _ := strings.Cut(l, "\t")
+		if !oidRe.MatchString(oid) {
+			return refs{}, errors.New("remote: ls-remote answered something else")
+		}
+		switch name {
+		case mainRef:
+			s.main = oid
+		case goRef:
+			s.goAhead = oid
+		}
+	}
+	return s, nil
+}
+
+// known is a go-ahead with its commit. The zero value is none.
+type known struct {
+	oid  string
+	rec  goahead.Record
+	hash string
+}
+
+// names reports whether k says that each of the instances runs commit, and nothing else.
+func (k known) names(commit string, instances []string) bool {
+	if k.oid == "" || len(k.rec.Instances) != len(instances) {
+		return false
+	}
+	for _, n := range instances {
+		if i, ok := k.rec.For(n); !ok || i.Commit != commit {
+			return false
+		}
+	}
+	return true
+}
+
+// mine opens a go-ahead that this Cuttle saved.
+func (s *signing) mine(ctx context.Context, oid string) (known, error) {
+	rec, sig, err := s.store.ReadGoAhead(ctx, oid)
+	if err != nil {
+		return known{}, fmt.Errorf("remote: reading the saved go-ahead %s: %w", oid, err)
+	}
+	x, err := s.keys.Open(rec, sig)
+	if err != nil {
+		return known{}, stop("the go-ahead saved in the system repo doesn't hold with the keys given: %v", err)
+	}
+	if x.Key != s.key.ID() {
+		return known{}, stop("the last go-ahead here is signed with another key (%s, term %d): one term belongs to one key, so start with that key", x.Key[:12], x.Term)
+	}
+	return known{oid, x, goahead.Hash(rec)}, nil
+}
+
+func givenUp(number uint64) string { return "given-up/" + strconv.FormatUint(number, 10) }
+
+const replaced = "%s is the builder now (term %d): this Cuttle puts nothing on the git server any more"
+
+// settle gives the go-ahead that the server has, which the next one follows; the zero
+// value when there is none on the server and none was ever there. When the server's isn't
+// one that this Cuttle made, or is gone, it says so as a refusal, or puts it back.
+func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, error) {
+	s := r.sign
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return known{}, err
+	}
+	if err := steppedDown(ctx, s.store, saved); err != nil {
+		return known{}, err
+	}
+	var last known
+	if oid := saved["go"]; oid != "" {
+		if last, err = s.mine(ctx, oid); err != nil {
+			return known{}, err
+		}
+	}
+	if srv.goAhead == last.oid {
+		return last, nil
+	}
+	if srv.goAhead == "" {
+		if several {
+			return known{}, r.tell(stop("the go-ahead is gone from the git server"),
+				"If no other builder has taken over since, put it back: git --git-dir %s push %s %s:%s", r.cfg.GitDir, r.cfg.URL, goRef, goRef)
+		}
+		s.logf("remote: the go-ahead number %d is gone from the git server: putting it there again", last.rec.Number)
+		return last, r.pushAlone(ctx, last, known{}, several)
+	}
+	for name, oid := range saved {
+		if oid != srv.goAhead || name == "go" {
+			continue
+		}
+		// One of ours whose push had seemed to fail.
+		k, err := s.mine(ctx, oid)
+		if err != nil {
+			return known{}, err
+		}
+		if k.rec.Number > last.rec.Number {
+			return k, s.landed(ctx, k)
+		}
+	}
+	rec, sig, err := r.fetchGoAhead(ctx)
+	if err != nil {
+		return known{}, err
+	}
+	const theirs = "the git server's go-ahead isn't this Cuttle's last one and isn't a newer builder's"
+	x, err := s.keys.Open(rec, sig)
+	if err != nil {
+		return known{}, r.tell(stop(theirs+": %v", err), "It was put there by somebody else, or damaged. %s", r.putBack(last))
+	}
+	if x.Key == s.key.ID() {
+		if x.Number <= last.rec.Number {
+			return known{}, r.tell(stop(theirs+": it is an older one, number %d", x.Number), "The git server was restored from a copy, or somebody put it there. %s", r.putBack(last))
+		}
+		return known{}, r.tell(stop("the git server has the go-ahead number %d with this Cuttle's own key, and this Cuttle didn't make it", x.Number),
+			"Either this machine or its system repo was restored from a copy: then take the git server's over, with: git --git-dir %s fetch %s +%s:%s . "+
+				"Or somebody else signs with a copy of the key: then take their access to the git server away first, and make new keys for every instance",
+			r.cfg.GitDir, r.cfg.URL, goRef, goRef)
+	}
+	if x.Term <= last.rec.Term {
+		return known{}, r.tell(stop(theirs+": it is of %s, term %d", x.Builder, x.Term), "%s", r.putBack(last))
+	}
+	// A copy without its parents: they may hold commits that this repo lacks.
+	oid, err := s.store.WriteGoAhead(ctx, rec, sig, nil)
+	if err == nil {
+		err = s.store.SetGoRef(ctx, "replaced-by", oid)
+	}
+	if err != nil {
+		return known{}, err
+	}
+	return known{}, stop(replaced, x.Builder, x.Term)
+}
+
+// putBack is what a person does to have the last go-ahead on the server again.
+func (r *Remote) putBack(last known) string {
+	if last.oid == "" {
+		return "This Cuttle has never put one there: find out who did"
+	}
+	return fmt.Sprintf("If no other builder has taken over since, put the last one back: git --git-dir %s push --force %s %s:%s", r.cfg.GitDir, r.cfg.URL, goRef, goRef)
+}
+
+// tell logs what a person can do about err, which the card has no room for.
+func (r *Remote) tell(err error, format string, a ...any) error {
+	r.sign.logf("%v. %s", err, fmt.Sprintf(format, a...))
+	return err
+}
+
+// landed saves that the server has k.
+func (s *signing) landed(ctx context.Context, k known) error {
+	s.step("pushed")
+	if err := s.store.SetGoRef(ctx, "go", k.oid); err != nil {
+		return err
+	}
+	s.step("saved")
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return err
+	}
+	for name, oid := range saved {
+		if name != "go" && oid == k.oid {
+			if err := s.store.DropGoRef(ctx, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// next is the go-ahead that follows last and has every instance run commit: the one that
+// waits already, or a new one. It is saved before it is returned. The server was read
+// before (settle), so one that waits and doesn't fit hasn't landed; it is kept, since it
+// still may.
+func (s *signing) next(ctx context.Context, last known, commit string, instances []string) (known, error) {
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return known{}, err
+	}
+	highest := last.rec.Number
+	for name := range saved {
+		if n, ok := strings.CutPrefix(name, "given-up/"); ok {
+			x, err := strconv.ParseUint(n, 10, 64)
+			if err != nil {
+				return known{}, err
+			}
+			highest = max(highest, x)
+		}
+	}
+	if oid := saved["pending"]; oid != "" && oid != last.oid {
+		p, err := s.mine(ctx, oid)
+		if err != nil {
+			return known{}, err
+		}
+		if saved[givenUp(p.rec.Number)] == "" && p.rec.Number > last.rec.Number {
+			if p.rec.Prev == last.hash && p.names(commit, instances) {
+				return p, nil
+			}
+			if err := s.store.SetGoRef(ctx, givenUp(p.rec.Number), oid); err != nil {
+				return known{}, err
+			}
+			s.step("given up")
+		}
+		highest = max(highest, p.rec.Number)
+	}
+	files, err := s.store.FilesSum(ctx, commit)
+	if err != nil {
+		return known{}, unsignable(err)
+	}
+	rec := goahead.Record{Term: max(last.rec.Term, 1), Number: highest + 1, Prev: last.hash,
+		At: s.now().UTC().Format(time.RFC3339), Complete: true}
+	for _, n := range instances {
+		rec.Instances = append(rec.Instances, goahead.Instance{Name: n, Commit: commit, Files: files})
+	}
+	data, sig, err := s.key.Sign(rec)
+	if err != nil {
+		return known{}, err
+	}
+	parents := []string{commit}
+	if last.oid != "" {
+		parents = []string{last.oid, commit}
+	}
+	oid, err := s.store.WriteGoAhead(ctx, data, sig, parents)
+	if err != nil {
+		return known{}, err
+	}
+	s.step("written")
+	if err := s.store.SetGoRef(ctx, "pending", oid); err != nil {
+		return known{}, err
+	}
+	s.step("pending")
+	return s.mine(ctx, oid)
+}
+
+func unsignable(err error) error {
+	var u *gitws.UnsignableError
+	if errors.As(err, &u) {
+		return stop("this version can't be signed for the instances: %s", u.Why)
+	}
+	return err
+}
+
+// pushAlone puts k where last is on the server, and leaves main as it is.
+func (r *Remote) pushAlone(ctx context.Context, k, last known, several bool) error {
+	return r.pushGo(ctx, k, last, "", several)
+}
+
+// pushGo puts k where last is on the server and, with main set, the server's main on that
+// commit: both or neither. nil: the server has them.
+func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several bool) error {
+	s := r.sign
+	if !oidRe.MatchString(k.oid) || main != "" && (!oidRe.MatchString(main) || last.oid == "") {
+		return errors.New("remote: bad go-ahead") // never main with a lease on nothing
+	}
+	args := []string{"push", "--porcelain", "--no-verify", "--no-follow-tags", "--atomic",
+		"--force-with-lease=" + goRef + ":" + last.oid, r.cfg.URL, k.oid + ":" + goRef}
+	if main != "" {
+		args = append(args, main+":"+mainRef)
+	}
+	_, err := r.run(ctx, args...)
+	if err == nil {
+		s.notTaken = ""
+		return s.landed(ctx, k)
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	ge := err.(*gitErr)
+	if strings.Contains(ge.text, "does not support --atomic push") {
+		s.notTaken = "it has no atomic push"
+		return &notTakenError{s.notTaken}
+	}
+	srv, lerr := r.serverRefs(ctx)
+	if lerr != nil {
+		return lerr
+	}
+	switch srv.goAhead {
+	case k.oid:
+		if err := s.landed(ctx, k); err != nil {
+			return err
+		}
+		if main != "" && srv.main != main {
+			return fmt.Errorf("remote: the go-ahead arrived without main: %s", oneLine(ge.text))
+		}
+		return nil
+	case last.oid:
+		line := goLine(ge.text)
+		if main == "" && refusedForGood(line) {
+			s.notTaken = oneLine(line)
+			return &notTakenError{s.notTaken}
+		}
+		if strings.Contains(line, "stale info") {
+			return ge // it moved and moved back
+		}
+		return refusal(ge)
+	}
+	if _, err := r.settle(ctx, srv, several); err != nil {
+		return err
+	}
+	return ge // an earlier one of ours arrived: the next try follows it
+}
+
+// goLine is what git's porcelain says of a refused goRef, "" for nothing.
+func goLine(text string) string {
+	for _, l := range strings.Split(text, "\n") {
+		if f := strings.Split(l, "\t"); len(f) == 3 && f[0] == "!" && strings.HasSuffix(f[1], ":"+goRef) {
+			return f[2]
+		}
+	}
+	return ""
+}
+
+// refusedForGood: the server's rules refuse the ref, as against a disk that is full or a
+// lock that is held.
+func refusedForGood(line string) bool {
+	if !strings.HasPrefix(line, "[remote rejected]") {
+		return false
+	}
+	for _, k := range []string{"unpacker error", "cannot lock ref", "failed to update ref", "atomic", "missing necessary objects"} {
+		if strings.Contains(line, k) {
+			return false
+		}
+	}
+	return true
+}
+
+// today pushes main without a go-ahead, for a system of one instance.
+func (r *Remote) today(ctx context.Context, commit, why string, logf func(string, ...any)) error {
+	logf("remote: WARNING: main goes to the git server without a go-ahead: %s. No other instance could follow this one", why)
+	return r.push(ctx, commit+":"+mainRef)
+}
+
+// pushSigned is PushMain with a key: nil only when the server has main at commit and a
+// go-ahead that names it, or takes no go-ahead and there is one instance.
+func (r *Remote) pushSigned(ctx context.Context, commit string) error {
+	s := r.sign
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	instances, err := s.store.InstancesAt(ctx, commit)
+	if err != nil {
+		return err
+	}
+	several := len(instances) > 1
+	srv, err := r.serverRefs(ctx)
+	if err != nil {
+		return err
+	}
+	last, err := r.settle(ctx, srv, several)
+	if err == nil {
+		if srv.main == commit && last.names(commit, instances) {
+			return nil
+		}
+		err = r.pushBoth(ctx, &srv, last, commit, instances)
+	}
+	var no *notTakenError
+	if !errors.As(err, &no) {
+		return err
+	}
+	if several {
+		return severalNeedIt(no)
+	}
+	if srv.main == commit {
+		s.logf("remote: WARNING: %v. No other instance could follow this one", no)
+		return nil
+	}
+	return r.today(ctx, commit, no.why, s.logf)
+}
+
+func severalNeedIt(no *notTakenError) error {
+	return stop("%v, and a system of several instances needs them", no)
+}
+
+// pushBoth follows last on the server with main at commit and its go-ahead. srv.main moves
+// with what it did.
+func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, instances []string) error {
+	s := r.sign
+	several := len(instances) > 1
+	if last.oid == "" && srv.main != commit {
+		if several {
+			return firstByHand()
+		}
+		if err := r.today(ctx, commit, "the first go-ahead follows it", s.logf); err != nil {
+			return err
+		}
+		s.step("main alone")
+		srv.main = commit
+	}
+	k, err := s.next(ctx, last, commit, instances)
+	if err != nil {
+		return err
+	}
+	if srv.main == commit {
+		return r.pushAlone(ctx, k, last, several)
+	}
+	return r.pushGo(ctx, k, last, commit, several)
+}
+
+func firstByHand() error {
+	return stop("the git server has no go-ahead yet, and its main isn't Cuttle's: with several instances main doesn't go there alone. Push Cuttle's main there by hand once")
+}
+
+// tookOver reports, for a main on the server that has moved away from Cuttle's, that
+// another builder did it: as a refusal, nil otherwise.
+func (r *Remote) tookOver(ctx context.Context, head string) error {
+	s := r.sign
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	instances, err := s.store.InstancesAt(ctx, head)
+	if err != nil {
+		return err
+	}
+	srv, err := r.serverRefs(ctx)
+	if err != nil {
+		return err
+	}
+	if srv.goAhead == "" {
+		return nil
+	}
+	_, lerr := r.settle(ctx, srv, len(instances) > 1)
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return err
+	}
+	if err := steppedDown(ctx, s.store, saved); err != nil {
+		return err
+	}
+	var ref *builder.RefusedError
+	if lerr != nil && !errors.As(lerr, &ref) {
+		return lerr // not known: no word yet on who moved main
+	}
+	return nil
+}
+
+// ready looks, before a change lands on main (now at head), whether the push after it can
+// work: the server's go-ahead is the last one of this Cuttle. One that is missing for a
+// main that both have is put there.
+func (r *Remote) ready(ctx context.Context, head string) error {
+	s := r.sign
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	instances, err := s.store.InstancesAt(ctx, head)
+	if err != nil {
+		return err
+	}
+	several := len(instances) > 1
+	srv, err := r.serverRefs(ctx)
+	if err != nil {
+		return err
+	}
+	last, err := r.settle(ctx, srv, several)
+	if err != nil || last.names(head, instances) {
+		return err
+	}
+	if srv.main != head {
+		if last.oid == "" && several {
+			return firstByHand()
+		}
+		return nil
+	}
+	k, err := s.next(ctx, last, head, instances)
+	if err != nil {
+		var ref *builder.RefusedError
+		if !several && errors.As(err, &ref) {
+			s.logf("remote: WARNING: no go-ahead for the main that is there: %s", ref.Why)
+			return nil
+		}
+		return err
+	}
+	return r.pushAlone(ctx, k, last, several)
+}
+
+// readyOr is ready, with a server that takes no go-ahead being no error for one instance.
+func (r *Remote) readyOr(ctx context.Context, head string) error {
+	err := r.ready(ctx, head)
+	var no *notTakenError
+	if !errors.As(err, &no) {
+		return err
+	}
+	if in, ierr := r.sign.store.InstancesAt(ctx, head); ierr != nil {
+		return ierr
+	} else if len(in) > 1 {
+		return severalNeedIt(no)
+	}
+	return nil // the push says it
+}
+
+// CanSign implements builder.Remote.
+func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
+	s := r.sign
+	if s == nil {
+		if !ask {
+			return nil // its push can wait, a revert's way onto the plant can't
+		}
+		_, err := r.unsigned.mayPush(ctx, commit)
+		return err
+	}
+	if !oidRe.MatchString(commit) {
+		return errors.New("remote: bad commit")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	instances, err := s.store.InstancesAt(ctx, commit)
+	if err != nil {
+		return err
+	}
+	several := len(instances) > 1
+	if s.notTaken != "" {
+		if several {
+			return severalNeedIt(&notTakenError{s.notTaken})
+		}
+		return nil // nothing is signed there
+	}
+	if _, err := s.store.FilesSum(ctx, commit); err != nil {
+		return unsignable(err)
+	}
+	if !several || !ask {
+		return nil
+	}
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return err
+	}
+	if saved["go"] == "" {
+		return firstByHand()
+	}
+	return r.atomic(ctx, saved["go"])
+}
+
+// atomic asks the server for atomic push with the go-ahead that it has. Nothing moves.
+func (r *Remote) atomic(ctx context.Context, oid string) error {
+	_, err := r.run(ctx, "push", "--porcelain", "--dry-run", "--no-verify", "--atomic", "--force-with-lease="+goRef+":"+oid, r.cfg.URL, oid+":"+goRef)
+	if err == nil {
+		return nil
+	}
+	ge := err.(*gitErr)
+	if strings.Contains(ge.text, "does not support --atomic push") {
+		return severalNeedIt(&notTakenError{"it has no atomic push"})
+	}
+	return refusal(ge)
+}
+
+// StartSigning looks at the server when Cuttle starts, main being at head. warn is for a
+// person. An error means that Cuttle must not start: a system of several instances whose
+// server has never taken a go-ahead and doesn't take this one.
+func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, err error) {
+	s := r.sign
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return "", err
+	}
+	instances, err := s.store.InstancesAt(ctx, head)
+	if err != nil {
+		return "", err
+	}
+	err = r.ready(ctx, head)
+	if err == nil && len(instances) > 1 {
+		if saved, serr := s.store.GoRefs(ctx); serr == nil && saved["go"] != "" {
+			err = r.atomic(ctx, saved["go"])
+		}
+	}
+	if err == nil {
+		return "", nil
+	}
+	var no *notTakenError
+	if errors.As(err, &no) {
+		if len(instances) == 1 {
+			return no.Error() + ". Changes go there without one, and no other instance could follow this one", nil
+		}
+		if err = severalNeedIt(no); saved["go"] == "" {
+			return "", err
+		}
+	}
+	var ref *builder.RefusedError
+	if errors.As(err, &ref) {
+		return noChange + ref.Why, nil
+	}
+	return "the git server's go-ahead can't be looked at now, so that comes with the next change: " + err.Error(), nil
+}
+
+// fetchGoAhead reads the server's go-ahead, and nothing below it, through a repo of its
+// own: what a stranger put there never enters the system repo.
+func (r *Remote) fetchGoAhead(ctx context.Context) (record, signature []byte, err error) {
+	ctx, cancel := context.WithTimeout(ctx, lookTime)
+	defer cancel()
+	dir, err := os.MkdirTemp(r.cfg.Scratch, "look-")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(dir)
+	at := "--git-dir=" + dir
+	format := "sha1"
+	if out, err := r.run(ctx, "rev-parse", "--show-object-format"); err != nil {
+		return nil, nil, err
+	} else if strings.TrimSpace(out) == "sha256" {
+		format = "sha256"
+	}
+	if _, err := r.run(ctx, at, "init", "--quiet", "--bare", "--object-format="+format); err != nil {
+		return nil, nil, err
+	}
+	// The shell's limit on a file's size holds for all that git starts, and the pack is one file.
+	if _, err := r.runLimited(ctx, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
+		"fetch", "--quiet", "--depth=1", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+goRef+":refs/look"); err != nil {
+		return nil, nil, refusal(err.(*gitErr))
+	}
+	out, err := r.run(ctx, at, "ls-tree", "-r", "-l", "-z", "--full-tree", "refs/look")
+	if err != nil {
+		return nil, nil, err
+	}
+	// Two files and no more. Any other tree gives nothing, which no key has signed.
+	var got = map[string][]byte{}
+	ents := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	if len(ents) != 2 {
+		return nil, nil, nil
+	}
+	for _, e := range ents {
+		meta, name, _ := strings.Cut(e, "\t")
+		f := strings.Fields(meta) // mode, type, id, size
+		most := map[string]int{goahead.RecordFile: goahead.MaxRecord, goahead.SignatureFile: goahead.MaxSignature}[name]
+		if len(f) != 4 || f[0] != "100644" || !oidRe.MatchString(f[2]) {
+			return nil, nil, nil
+		}
+		if n, err := strconv.Atoi(f[3]); err != nil || n > most {
+			return nil, nil, nil
+		}
+		data, err := r.run(ctx, at, "cat-file", "blob", f[2])
+		if err != nil {
+			return nil, nil, err
+		}
+		got[name] = []byte(data)
+	}
+	return got[goahead.RecordFile], got[goahead.SignatureFile], nil
+}
+
+// runLimited is run under a limit on the size of any file that git writes.
+func (r *Remote) runLimited(ctx context.Context, a ...string) (string, error) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		return "", &gitErr{text: err.Error(), code: -1}
+	}
+	limited := *r
+	limited.git = sh
+	limited.before = []string{"-c", "ulimit -f " + strconv.Itoa(lookBlocks) + " && exec \"$0\" \"$@\"", r.git}
+	return limited.run(ctx, a...)
+}
+
+// KeyPlace refuses a key's file that is in one of the dirs, or in a folder that leads
+// there through a link.
+func KeyPlace(file string, dirs []string) error {
+	dir, err := filepath.EvalSymlinks(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return err
+	}
+	for _, d := range dirs {
+		if d, err = filepath.Abs(d); err != nil { // Rel knows nothing of the current folder
+			return err
+		}
+		for _, d := range slices.Compact([]string{d, realPath(d)}) {
+			if rel, err := filepath.Rel(d, filepath.Join(dir, filepath.Base(file))); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+				return fmt.Errorf("the key file %s is in %s, which code that agents wrote can come near: keep it elsewhere", file, d)
+			}
+		}
+	}
+	return nil
+}
+
+func realPath(p string) string {
+	if q, err := filepath.EvalSymlinks(p); err == nil {
+		return q
+	}
+	return p
+}

@@ -922,6 +922,16 @@ func outerEnv() []string {
 // beside it (often links into it), and these of /etc, when they exist.
 const usrDir = "/usr"
 
+// HostPaths are the machine's own paths that every sandbox can read, besides what a run
+// mounts: a secret is in none of them.
+func HostPaths() []string {
+	out := append([]string{usrDir}, rootDirs...)
+	for _, f := range etcFiles {
+		out = append(out, "/etc/"+f)
+	}
+	return out
+}
+
 var rootDirs = []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"}
 
 var etcFiles = []string{"ld.so.cache", "ld.so.conf", "ld.so.conf.d", "nsswitch.conf", "localtime", "alternatives", "ssl/certs", "ca-certificates"}

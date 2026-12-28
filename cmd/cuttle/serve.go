@@ -180,6 +180,11 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
 	}
+	keys, err := rf.keys(name, *repo, *state)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
 	if rem != nil && !rem.HasCI() {
 		fmt.Fprintln(os.Stderr, "cuttle serve: --remote-no-ci: no check on the git server is waited for")
 	}
@@ -223,6 +228,12 @@ func runServe(args []string) int {
 		return 1
 	}
 	defer deps.Store.Close()
+	if warn, err := startSigning(ctx, rem, keys, deps.Repo, tokens.Logf); err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: go-aheads:", err)
+		return 1
+	} else if warn != "" {
+		fmt.Fprintln(os.Stderr, "cuttle serve: WARNING:", warn)
+	}
 	pool, err := serve.NewPool(*lo, *hi)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
