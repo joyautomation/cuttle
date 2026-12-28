@@ -81,7 +81,18 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 	}
 	if len(r.Answers) > 0 {
 		b.WriteString("\n## Your questions and the answers\n")
+		round := 0
 		for _, a := range r.Answers {
+			// What stood around the questions says what they are about, and
+			// often what was proposed. QUESTIONS.md is gone by now.
+			if a.Round != round {
+				round = a.Round
+				for _, x := range r.Rounds {
+					if x.N == round && x.QuestionsBackground != "" {
+						fmt.Fprintf(&b, "\nWhat you wrote around the questions, round %d:\n\n%s\n", round, quoteAll(x.QuestionsBackground))
+					}
+				}
+			}
 			fmt.Fprintf(&b, "\nQ (round %d): %s\nA: %s\n", a.Round, a.Q, a.A)
 		}
 	}
@@ -102,7 +113,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 ## Rules
 
 Follow AGENTS.md at the root of the tree. In short:
-- When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop.
+- When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop. Write one numbered item per question, with its options and your proposal inside that item.
 - Before changing a unit the request didn't name, say so.
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
@@ -217,54 +228,6 @@ func cap(s string, n int) string {
 		return s[:n]
 	}
 	return s
-}
-
-// SplitQuestions turns QUESTIONS.md into one entry per question: a list
-// item or a numbered line starts a question; other lines continue it. A
-// file with no list is one question.
-func SplitQuestions(text string) []string {
-	var out []string
-	var cur []string
-	flush := func() {
-		if q := strings.TrimSpace(strings.Join(cur, "\n")); q != "" && len(out) < maxQuestions {
-			out = append(out, cap(q, maxItem))
-		}
-		cur = nil
-	}
-	for _, line := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "#") {
-			continue
-		}
-		if start := listItem(t); start != "" {
-			flush()
-			cur = []string{start}
-			continue
-		}
-		if t == "" {
-			continue
-		}
-		cur = append(cur, t)
-	}
-	flush()
-	if len(out) == 0 {
-		return []string{}
-	}
-	return out
-}
-
-func listItem(t string) string {
-	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
-		return strings.TrimSpace(t[2:])
-	}
-	i := 0
-	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
-		i++
-	}
-	if i > 0 && i < len(t) && (t[i] == '.' || t[i] == ')') {
-		return strings.TrimSpace(t[i+1:])
-	}
-	return ""
 }
 
 // UnitOf returns the unit a repo path belongs to: units/<u>/... → u.
@@ -572,7 +535,13 @@ func Record(r store.Request) []byte {
 			continue
 		}
 		fmt.Fprintf(&b, "\n## Questions, round %d\n\n", x.N)
+		if x.QuestionsContained && x.QuestionsBackground != "" {
+			fmt.Fprintf(&b, "%s\n\n", quoteAll(x.QuestionsBackground))
+		}
 		for _, q := range x.Questions {
+			if x.QuestionsContained {
+				q = contain(q, "  ")
+			}
 			fmt.Fprintf(&b, "- %s\n", q)
 		}
 	}
@@ -586,7 +555,11 @@ func Record(r store.Request) []byte {
 			if a.Via != "" {
 				by = " (" + byVia(a.By, a.Via) + ")"
 			}
-			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", a.Q, by, quoteVia(a.A, a.Via, "  > "))
+			q := a.Q
+			if slices.ContainsFunc(r.Rounds, func(x store.Round) bool { return x.N == a.Round && x.QuestionsContained }) {
+				q = contain(q, "    ") // further in than "  A:", so none of it reads as one
+			}
+			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", q, by, quoteVia(a.A, a.Via, "  > "))
 		}
 	}
 	if len(r.Comments) > 0 {

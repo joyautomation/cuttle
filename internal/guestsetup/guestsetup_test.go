@@ -281,7 +281,32 @@ table inet cuttle_egress {
 	if string(got) != want {
 		t.Errorf("the rules are\n%s", got)
 	}
-	unit := between(t, text, "  put /etc/systemd/system/cuttle-egress.service <<'UNIT'", "UNIT")
+	unit := between(t, text, "  put /etc/systemd/system/cuttle-egress.service <<UNIT", "UNIT")
+	// The script's own put, over the file that an older script left.
+	file := filepath.Join(t.TempDir(), "unit")
+	if err := os.WriteFile(file, []byte("[Unit]\nBefore=network-pre.target\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	put := "put() {\n" + between(t, text, "put() {", "}") + "}\n"
+	if out, err := exec.Command("/bin/sh", "-c", "set -eu\nuid=1234\n"+put+"put \"$1\" <<UNIT\n"+unit+"UNIT\n", "sh", file).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	written, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit = string(written)
+	// Without the second line logind and systemd never stop asking each other about the account when the rules don't load.
+	if !strings.Contains(unit, "\nBefore=network-pre.target\nBefore=user@1234.service\n") || strings.Contains(unit, "$") {
+		t.Errorf("the firewall's unit doesn't name the account's:\n%s", unit)
+	}
+	if n := strings.Count(text, "restart systemd-resolved"); n != 1 || !strings.Contains(text, "\n  systemctl reset-failed systemd-resolved.service\n  systemctl restart systemd-resolved.service\n") {
+		t.Errorf("%d restarts of the guest's DNS service, or one that systemd may refuse", n)
+	}
+	// This, and not the line above, is what keeps the account down without its rules.
+	if d := between(t, text, "  put \"/etc/systemd/system/user@$uid.service.d/cuttle-egress.conf\" <<'UNIT'", "UNIT"); d != "[Unit]\nRequires=cuttle-egress.service\nAfter=cuttle-egress.service\n" {
+		t.Errorf("the account's unit has %q", d)
+	}
 	for _, l := range []string{"ExecStart=/usr/sbin/nft -f /etc/cuttle/egress.nft\nExecStart=/bin/sh /etc/cuttle/egress-check.sh\n", "RemainAfterExit=yes\n", "Type=oneshot\n"} {
 		if !strings.Contains(unit, l) {
 			t.Errorf("the firewall's unit has no %q", l)

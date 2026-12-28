@@ -146,6 +146,8 @@
 
 <style>
 	.dg { margin: 8px 0; }
+	/* A window wider than a phone has the room for a diagram of two networks at once. */
+	@media (min-width: 601px) { .dg { --frame-h: max(320px, min(460px, 70vh)); } }
 	.meta { opacity: 0.8; font-size: 13px; margin: 8px 0; }
 	.unm { border-left: 3px solid #c9a227; padding-left: 8px; margin: 6px 0; }
 	.unm ul { margin: 2px 0; padding-left: 18px; font-size: 12px; }

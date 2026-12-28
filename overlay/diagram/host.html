@@ -12,8 +12,13 @@ button[title^="Leave the diff"]{display:none!important}
 .cuttle-ro .legend,.cuttle-ro .ropill{display:none!important}
 /* Also hidden there: the "?" help (it lists editing gestures and writes to the running controller:
    Toggle Bit, Force, Set Live Value) and the lock that offers to make the picture draggable. */
-.cuttle-ro .nx-help,.cuttle-ro [class*="controls-interactive"],.cuttle-ro [aria-label="Toggle Interactivity"]{display:none!important}/* On a phone the FBD mini-map covers a third of the picture. */
-@media (max-width:600px){.cuttle-ro .svelte-flow__minimap{display:none!important}}</style>
+.cuttle-ro .nx-help,.cuttle-ro [class*="controls-interactive"],.cuttle-ro [aria-label="Toggle Interactivity"]{display:none!important}
+/* In a narrow or low frame (the card's, a phone's) the FBD mini-map lies over the blocks. A big
+   view keeps it. These are the sizes of this page's own window, which is the frame. */
+@media (max-width:600px),(max-height:600px){.svelte-flow__minimap{display:none!important}}
+/* But a program that does not fit (host.js adds the class) has the map in a wide frame under a
+   mouse: nothing else in the picture says how much more there is. */
+@media (min-width:601px) and (pointer:fine){.cuttle-big .svelte-flow__minimap{display:block!important}}</style>
 <div id="app"></div>
 <script src="host.js"></script>
 <script src="fbd-flow.js" crossorigin="anonymous"></script>

@@ -266,9 +266,9 @@ program() {
 # seconds (14 s each in one guest on Hyper-V), and what asks it meanwhile fails.
 wait_for_logins() {
   n=0
-  until loginctl list-users >/dev/null 2>&1; do
+  until said=$(loginctl list-users 2>&1 >/dev/null); do
     n=$((n + 1))
-    [ $n -lt 5 ] || stop "systemd-logind doesn't answer. Restart the guest, then run this script again"
+    [ $n -lt 5 ] || stop "systemd-logind doesn't answer ($said). Restart the guest, then run this script again"
     sleep 1
   done
 }
@@ -333,6 +333,9 @@ Domains=~.
 LLMNR=no
 MulticastDNS=no
 CONF
+  # systemd refuses the sixth start of a service within 10 seconds, and this guest would be left without names. This
+  # clears its count.
+  systemctl reset-failed systemd-resolved.service
   systemctl restart systemd-resolved.service
   # Read back: the network's own settings can name another server too.
   n=0
@@ -430,12 +433,15 @@ for c in output runner; do
 done
 CHECK
   # No Condition...= here: one that isn't met is no failure, and the account would start without rules.
-  put /etc/systemd/system/cuttle-egress.service <<'UNIT'
+  # Before=user@...: with it systemd keeps that unit in memory. Without it, and with rules that don't load, logind asks for the
+  # unit's state, systemd loads it to answer and drops it, which makes logind ask again, for ever: nobody can sign in.
+  put /etc/systemd/system/cuttle-egress.service <<UNIT
 [Unit]
 Description=Cuttle: what the runner's account may reach
 DefaultDependencies=no
 After=local-fs.target
 Before=network-pre.target
+Before=user@$uid.service
 Wants=network-pre.target
 [Service]
 Type=oneshot

@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
+	import { alsoText, aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -14,7 +14,7 @@
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
 	// `shown` counts the times the page was shown again after being hidden, with no stream meanwhile.
-	let { client, id, tick = '', shown = 0, live = [], draft: given, naut }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft; naut?: InstanceEvent['naut_moved'] } = $props();
+	let { client, id, tick = '', shown = 0, live = [], draft: given, naut, heard = 0 }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft; naut?: InstanceEvent['naut_moved']; heard?: number } = $props();
 	const own = newDraft();
 	const draft = $derived(given ?? own);
 
@@ -75,7 +75,8 @@
 	let inst = $state<InstanceEvent>();
 	// So can a revert that is on the plant before its push: it is still applying.
 	const ended = $derived(d?.state === 'applied' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
-	$effect(() => { void id; void tick; if (ended) client.instance().then((i) => (inst = i), () => {}); });
+	const loadInst = () => client.instance().then((i) => (inst = i), () => {});
+	$effect(() => { void id; void tick; void heard; if (ended) void untrack(loadInst); });
 	const sinceStart = $derived(ended ? startLines(id, inst) : []);
 	let fetched = $state<AgentEvent[]>([]);
 	async function loadEvents() {
@@ -119,12 +120,16 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.git_fix = r.git_fix;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.git_fix = r.git_fix;
 	}
-	const watching = $derived(d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	// What a unit runs after a change that it didn't take also moves with another request's apply, or by
+	// itself, and no event of this request tells of it.
+	const failedOn = $derived(!!d?.apply && !d.apply.ok);
+	$effect(() => { void heard; if (untrack(() => failedOn)) void untrack(refresh); });
+	const watching = $derived(failedOn || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
-		const t = setInterval(refresh, 20_000);
+		const t = setInterval(() => { void refresh(); if (failedOn && ended) void loadInst(); }, 20_000);
 		return () => clearInterval(t);
 	});
 	const runnerLine = $derived(d ? runnerText(d) : undefined);
@@ -286,6 +291,7 @@
 	{#if questions.length}
 		<section aria-label="Questions">
 			<h3>Questions</h3>
+			{#if round?.questions_background}<Prose text={round.questions_background} />{/if}
 			{#each questions as q, i}
 				<label><Prose text={q} /><textarea rows="2" bind:value={draft.answers[i]}></textarea></label>
 			{/each}
@@ -397,6 +403,8 @@
 				{#if d.apply.at_start}<p class="notice">{atStartText(d.apply)}</p>{/if}
 				{#each d.apply.units as u}
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(unitSaid(u))}{u.error ? ` (${clean(u.error)})` : ''}</p>
+					{@const runs = runsNow(d, u.unit, inst)}
+					{#if runs}<p class="unit">{runs}</p>{/if}
 					{@const undone = undoneText(u)}
 					{#if undone}
 						<div class="notice" role="note" aria-label="Saved values of {clean(u.unit)}">
