@@ -86,6 +86,8 @@ type Repo struct {
 	Now          func() time.Time
 	Logf         func(format string, a ...any) // what doesn't fail a call; nil: nowhere
 
+	onSecondTry func() // tests only: called when a revert gets its second try
+
 	noWork bool // init only: git refuses a work tree with --bare
 	// emptyTree is the empty tree's id, the only source of attributes:
 	// git reads a bare repo's from HEAD otherwise, and main's
@@ -352,7 +354,7 @@ func exitCode(err error) int {
 }
 
 // run runs one git command. extra adds to the environment (only
-// GIT_INDEX_FILE is ever added).
+// GIT_INDEX_FILE and the dates are ever added).
 func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
 	argv := r.argv(args...)
 	cmd := exec.CommandContext(ctx, r.git, argv...)

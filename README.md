@@ -255,7 +255,10 @@ The approved change is a commit in the system repository: `git -C ~/cuttle-demo/
 To undo a change, press **Revert this change** on its card. It takes out only that change: later ones stay, and the card
 names them. That files a request of its own, which is checked and approved like any other. With later changes in it, that
 mix has not run on the plant before, and the card says so. When a later change overlaps with it, the change can't be taken
-out alone: the card names the later changes to the same file, and not each of them has to be in the way. When main no
+out alone: the card names the later changes to the same file, and not each of them has to be in the way. Whole items that
+the change added to a list in a YAML file, such as tags, can be taken out also when the items beside them changed later,
+as long as they are still there as the change left them. (Not in a list within an item of another list, nor in one
+written as `[a, b]`.) When main no
 longer has the change, the card says so, and which revert took it out, if one did.
 If only rules or tests fail on the revert, its card offers **Approve although checks failed**: a check can be newer
 than what the plant ran before the change. A failed build, and a check that didn't finish, can't be approved. The offer
