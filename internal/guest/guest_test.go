@@ -148,6 +148,7 @@ func TestUndeclared(t *testing.T) {
 		{what: "no systemd-detect-virt", kernel: "6.8.0-49-generic", vmErr: exec.ErrNotFound},
 		{what: "nothing readable", kernel: "ABSENT", vmErr: exec.ErrNotFound},
 		{what: "WSL2", kernel: "6.6.87.2-microsoft-standard-WSL2", vm: "microsoft"},
+		{what: "a machine that could be a guest on Hyper-V", kernel: "6.8.0-163-generic", vm: "microsoft"},
 		{what: "a Mac's VM", kernel: "6.8.0-49-generic", vm: "apple", refuses: true},
 	} {
 		h := good(t, map[string]string{"proc/sys/kernel/osrelease": c.kernel, "proc/self/mountinfo": "ABSENT", "proc/self/status": "ABSENT"})
@@ -226,6 +227,9 @@ func TestTypesThatNoListAllows(t *testing.T) {
 // The finished kinds may only list what a capture from a real guest showed.
 func TestKindsAreUnlistedUntilCaptured(t *testing.T) {
 	for _, k := range Kinds {
+		if k.Name == "hyperv" {
+			continue // hyperv_test.go has its capture
+		}
 		if len(k.Types) != 0 || len(k.Paths) != 0 {
 			t.Errorf("%s has a mount list: give this test the capture it is from", k.Name)
 		}
@@ -466,14 +470,14 @@ func TestDetectVM(t *testing.T) {
 		}
 		t.Setenv("PATH", dir+":/usr/bin:/bin")
 		ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
-		got, err := detectVM(ctx)
+		got, err := detectVirt(ctx, "--vm")
 		cancel()
 		if got != c.want || (err != nil) != c.fails {
 			t.Errorf("%s: %q, %v", c.what, got, err)
 		}
 	}
 	t.Setenv("PATH", t.TempDir())
-	if got, err := detectVM(t.Context()); err == nil {
+	if got, err := detectVirt(t.Context(), "--vm"); err == nil {
 		t.Errorf("without the program: %q", got)
 	}
 }

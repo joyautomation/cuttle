@@ -1,5 +1,5 @@
 // Package guest looks at the Linux that a runner is in, when that Linux is a
-// guest made for the runner on a person's Mac. There a second
+// guest made for the runner on a person's own computer. There a second
 // wall stands between the sandbox and the person's files, and these checks
 // see from inside that it has no hole: no folder of the host, no way to
 // root. What can't be read is refused.
@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -29,6 +31,9 @@ import (
 type Kind struct {
 	Name string
 	VM   string // its mark: what systemd-detect-virt --vm prints
+	// SharedMark: other machines have the mark too, so a runner without
+	// --guest goes on there.
+	SharedMark bool
 	// Types are the filesystems that may be mounted, from a capture of a
 	// real guest. Never one that shows a folder of the host.
 	Types []string
@@ -36,7 +41,9 @@ type Kind struct {
 	// it is can't be seen from inside: any of a listed type passes there. A
 	// path may carry more than one mount (an autofs with the real filesystem
 	// on top), so it has a list; a mount passes if any of it fits.
-	Paths map[string][]Listed
+	Paths  map[string][]Listed
+	marks  func(context.Context, *Host) error  // nil: VM is enough
+	checks func(context.Context, *Guest) error // nil: the checks for every kind are enough
 }
 
 // Listed is what may be mounted at a path.
@@ -49,6 +56,7 @@ type Listed struct {
 // refuses every guest: its list comes from a real one, not from a guess.
 var Kinds = []Kind{
 	{Name: "lima", VM: "apple"},
+	{Name: "hyperv", VM: "microsoft", SharedMark: true, Types: hypervTypes, Paths: hypervPaths, marks: hypervMarks, checks: hypervChecks},
 }
 
 // Lookup is the kind of that name.
@@ -75,6 +83,15 @@ type Host struct {
 	Dial     func(path string) error                  // connects to a unix socket
 	StateFS  func(dir string) (FS, error)
 	Now      func() time.Time
+
+	// For a kind with checks of its own.
+	Container func(context.Context) (string, error) // systemd-detect-virt --container
+	Getenv    func(string) string
+	User      func() (string, error) // the account's name
+	Vsock     func() error           // tries for an AF_VSOCK socket
+	Resolve   func(ctx context.Context, host string) (netip.Addr, error)
+	Listen    func() (at netip.AddrPort, done func(), err error)             // on 127.0.0.1
+	Connect   func(family int, to netip.AddrPort, limit time.Duration) error // a stream
 
 	kinds []Kind
 }
@@ -107,11 +124,13 @@ const accountEvery = time.Hour
 func ThisHost() *Host {
 	return &Host{
 		Root: "/", UID: os.Getuid(), GID: os.Getgid(), Groups: os.Getgroups,
-		VM: detectVM,
+		VM:        func(ctx context.Context) (string, error) { return detectVirt(ctx, "--vm") },
+		Container: func(ctx context.Context) (string, error) { return detectVirt(ctx, "--container") },
 		Account: func(ctx context.Context, gid int) error {
 			return askAccount(ctx, viaManager, programs{"sudo", "id", "getent"}, gid, accountTimeout)
 		},
 		Dial: dialSocket, StateFS: stateFS, Now: time.Now, kinds: Kinds,
+		Getenv: os.Getenv, User: userName, Vsock: openVsock, Resolve: resolve, Listen: listen, Connect: connect,
 	}
 }
 
@@ -120,10 +139,34 @@ func (h *Host) read(path string) (string, error) {
 	return string(b), err
 }
 
+// dir are the names in a directory.
+func (h *Host) dir(path string) ([]string, error) {
+	es, err := os.ReadDir(filepath.Join(h.Root, path))
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(es))
+	for i, e := range es {
+		names[i] = e.Name()
+	}
+	return names, nil
+}
+
+func (h *Host) lstat(path string) (fs.FileInfo, error) { return os.Lstat(filepath.Join(h.Root, path)) }
+
+func userName() (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	return u.Username, nil
+}
+
 const osrelease = "/proc/sys/kernel/osrelease"
 
 // Undeclared looks at a host whose runner has no --guest. A guest that the
-// checks are for is refused, so that none goes without them unseen. Any
+// checks are for is refused, so that none goes without them unseen, if its
+// mark is its alone: Hyper-V's is also that of a cloud machine and of WSL. Any
 // other host, also one that can't be read, goes on as it is.
 func (h *Host) Undeclared(ctx context.Context) error {
 	vm, err := h.VM(ctx)
@@ -131,7 +174,7 @@ func (h *Host) Undeclared(ctx context.Context) error {
 		return nil
 	}
 	for _, k := range h.kinds {
-		if k.VM == vm {
+		if k.VM == vm && !k.SharedMark {
 			return fmt.Errorf("this is a virtual machine on a Mac: start the runner with --guest=%s, which checks that it can't reach the Mac's files (docs/Remote-runner.md says how to set one up)", k.Name)
 		}
 	}
@@ -140,10 +183,14 @@ func (h *Host) Undeclared(ctx context.Context) error {
 
 // Guest is a guest whose kind was declared and is the host's.
 type Guest struct {
-	Kernel  string // its release, as a runner may say it
-	host    *Host
-	kind    Kind
-	askedAt time.Time // when the account last had no way to root
+	Kernel   string // its release, as a runner may say it
+	Reach    Reach  // for a kind whose firewall is checked
+	Log      func(format string, a ...any)
+	net      *network // nil until the firewall was first seen at work
+	host     *Host
+	kind     Kind
+	askedAt  time.Time // when the account last had no way to root
+	probedAt time.Time // when the guest's firewall was last seen at work
 }
 
 // Declare checks --guest against the host's own marks.
@@ -166,6 +213,11 @@ func (h *Host) Declare(ctx context.Context, name string) (*Guest, error) {
 	}
 	if vm != k.VM {
 		return nil, fmt.Errorf("--guest=%s: systemd-detect-virt says %q here, not %q: make the guest as docs/Remote-runner.md says, or leave --guest out if this is no guest", name, vm, k.VM)
+	}
+	if k.marks != nil {
+		if err := k.marks(ctx, h); err != nil {
+			return nil, fmt.Errorf("--guest=%s: %w", name, err)
+		}
 	}
 	return &Guest{Kernel: plain(kernel), host: h, kind: k}, nil
 }
@@ -205,7 +257,13 @@ func (g *Guest) check(ctx context.Context, state string) error {
 	if err := g.checkState(state, ms); err != nil {
 		return err
 	}
-	return g.checkRoot(ctx)
+	if err := g.checkRoot(ctx); err != nil {
+		return err
+	}
+	if g.kind.checks != nil {
+		return g.kind.checks(ctx, g)
+	}
+	return nil
 }
 
 const mountinfo = "/proc/self/mountinfo"
@@ -420,10 +478,10 @@ func dialSocket(path string) error {
 	return err
 }
 
-func detectVM(ctx context.Context) (string, error) {
+func detectVirt(ctx context.Context, what string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, virtTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "systemd-detect-virt", "--vm")
+	cmd := exec.CommandContext(ctx, "systemd-detect-virt", what)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	// It prints "none" with exit code 1.

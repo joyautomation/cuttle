@@ -241,6 +241,27 @@ key in, and how to start the runner. From then on the runner starts with the vir
 - **When the runner ends** it is started again after a minute, but not after exit code 3 or 4, which want a person.
 - **To take it all away,** delete the machine: `limactl delete --force cuttle`. Then [revoke its token](#stop-a-runner).
 
+## In a virtual machine on Windows
+
+**Not ready yet:** nothing here makes the virtual machine for you, and nobody has run one on a real PC. What is there is the runner's part.
+
+`--guest=hyperv` is for a virtual machine of its own on Hyper-V (Windows 11 Pro or Enterprise), with Ubuntu Server 24.04. WSL is
+none: the runner refuses it with `--guest`, and warns without. Beside [the checks of every kind](#in-a-virtual-machine-on-a-mac), the runner refuses unless
+
+- it started by UEFI with Secure Boot on;
+- the integration services Key-Value Pair Exchange, VSS and Guest Service Interface are off, and their programs don't run;
+- no program in it can open a Hyper-V socket (`AF_VSOCK`) to the Windows host;
+- its own process has no filter of system calls (`RestrictAddressFamilies=`, `SystemCallFilter=` and the like in its unit), which could answer
+  in the kernel's place and hide what other programs of the account can reach;
+- its account has one user number only: no line in `/etc/subuid` and `/etc/subgid`, and no `newuidmap`;
+- the guest's own firewall stops the account from reaching anything but Cuttle, `api.anthropic.com` and names. The runner tries that at its
+  first take and then every 10 minutes, with connects to itself, to ports 22, 135 and 445 of the Windows host, and to each `--egress-probe ADDRESS:PORT` that you give.
+  At the first take Cuttle and `api.anthropic.com` must answer too, or the runner exits with code 5 and its unit starts it again.
+  Later it only logs when one of them stops answering or an address outside the guest has no route, and when that is over.
+
+**Without `--guest=hyperv` nothing is checked and nothing is said**, since a cloud machine looks the same. And the runner can't see the
+settings on Windows: the rules on the virtual switch, checkpoints, or who can copy the disk.
+
 ## If it doesn't work
 
 | What the runner says | What to do |

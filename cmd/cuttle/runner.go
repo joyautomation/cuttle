@@ -14,6 +14,9 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -84,7 +87,16 @@ func runRunner(args []string) int {
 	dailyBudget := fs.Float64("daily-budget-usd", 50, "the most this runner's agent may spend in a UTC day, all rounds together (above 0; there is no unlimited)")
 	roundBudget := fs.Float64("round-budget-usd", 0, "an optional ceiling on one round's spend; 0 is none")
 	script := fs.String("fake-agent", "", "development: a script that plays the agent (no model)")
-	guestKind := fs.String("guest", "", "the kind of virtual machine that was made for this runner on a Mac: lima. The runner then checks, before it takes a request, that no folder of the host is mounted and that its account has no way to root (docs/Remote-runner.md)")
+	guestKind := fs.String("guest", "", "the kind of virtual machine that was made for this runner: lima on a Mac, hyperv on Windows. The runner then checks, before it takes a request, that no folder of the host is mounted and that its account has no way to root, and with hyperv also the guest's firewall and what the host offers (docs/Remote-runner.md)")
+	var closed []netip.AddrPort
+	fs.Func("egress-probe", "ADDRESS:PORT (IPv4), repeatable, with --guest=hyperv: a further address, of the plant for example, that the guest's firewall must refuse", func(v string) error {
+		a, err := netip.ParseAddrPort(v)
+		if err != nil || !a.Addr().Is4() || a.Port() == 0 {
+			return errors.New("want an IPv4 address and a port, such as 192.0.2.1:443")
+		}
+		closed = append(closed, a)
+		return nil
+	})
 	maxDisk := fs.Int64("max-disk", 256, "with --guest: warn when the guest's disk may grow beyond this many GiB")
 	models := map[string]string{}
 	fs.Func("model-for", "KIND=MODEL, repeatable: the model for one kind of round (first, gate, answers, comment, rebase, restart); --model for the rest", func(v string) error {
@@ -143,6 +155,9 @@ func runRunner(args []string) int {
 			return fail(2, "%v", err)
 		}
 	}
+	if len(closed) > 0 && *guestKind != "hyperv" {
+		return fail(2, "--egress-probe is for a runner with --guest=hyperv only")
+	}
 	lg := log.New(os.Stderr, "", log.LstdFlags)
 	if w := guest.WSLWarning(thisHost().Root); w != "" {
 		lg.Printf("cuttle runner: WARNING: %s", w)
@@ -180,6 +195,8 @@ func runRunner(args []string) int {
 		if w := g.DiskWarning(r.State, *maxDisk<<30); w != "" {
 			lg.Printf("cuttle runner: WARNING: %s", w)
 		}
+		g.Log = func(f string, a ...any) { lg.Printf("cuttle runner: WARNING: "+f, a...) }
+		g.Reach = guest.Reach{Cuttle: hostPort(u), Closed: closed}
 		r.Info.Kernel = g.Kernel
 		r.Ready = func(ctx context.Context) error { return g.Check(ctx, r.State) }
 	}
@@ -205,6 +222,15 @@ func runRunner(args []string) int {
 	default:
 		return fail(1, "%v", err)
 	}
+}
+
+// hostPort is the address behind a URL of http or https.
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = u.Scheme
+	}
+	return net.JoinHostPort(u.Hostname(), port)
 }
 
 // newRunner builds a runner, all but its Client: the state dir, the
