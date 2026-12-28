@@ -57,6 +57,12 @@ func TestTheCardSaysWhatARevertLeaves(t *testing.T) {
 	if got := e.undo(rv); !reflect.DeepEqual(got, u) {
 		t.Errorf("on the revert: %+v, want %+v", got, u)
 	}
+	// A commit that main hasn't got as this request's merge: nothing.
+	_, err := e.st.Update(x, func(r *store.Request) error { r.Merge = e.ws.commits[r.Merge].parent; return nil })
+	e.ok(err)
+	if got := e.undo(x); got != nil {
+		t.Errorf("not its merge: %+v", got)
+	}
 	// A request in any other state says nothing.
 	if got := e.undo(e.inReview(tank("z"))); got != nil {
 		t.Errorf("in review and no revert: %+v", got)

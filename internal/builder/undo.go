@@ -79,13 +79,15 @@ func (b *Builder) undo(ctx context.Context, target store.Request, by map[string]
 	if err != nil {
 		return nil, err
 	}
-	if on, err := b.after(ctx, head, target.Merge); err != nil || !on {
-		return nil, err
-	}
-	ms, err := b.WS.Merges(ctx, target.Merge)
+	ms, err := b.WS.Merges(ctx, "")
 	if err != nil {
 		return nil, err
 	}
+	at := slices.Index(ms, Merge{ID: target.ID, Commit: target.Merge})
+	if at < 0 {
+		return nil, nil // main hasn't got it
+	}
+	ms = ms[:at]
 	u := &api.Undo{Of: undoRef(target.ID, by), Later: []api.UndoRef{}}
 	stay, gone := stays(ms, target.ID, by)
 	if gone != "" {
