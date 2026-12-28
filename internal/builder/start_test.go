@@ -786,6 +786,7 @@ func TestWhichUndoneChangeAUnitStillHas(t *testing.T) {
 		"and that is undone too":   {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), undoes(done(3, nil), "r-2"), half(undoes(done(4, nil), "r-3"), "m1")}, "r-1"},
 		"it has the undoing":       {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), half(done(3, nil), "m2")}, ""},
 		"it never had the change":  {[]store.Request{done(1, nil), done(2, nil), half(undoes(done(3, nil), "r-2"), "m1")}, ""},
+		"only the older of two":    {[]store.Request{done(1, nil), done(2, nil), half(undoes(done(3, nil), "r-2 r-1"), "m1")}, "r-1"},
 		"nothing was undone":       {[]store.Request{done(1, nil), half(done(2, nil), "m1")}, ""},
 	} {
 		n := len(c.reqs)

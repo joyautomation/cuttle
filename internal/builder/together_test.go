@@ -96,6 +96,80 @@ func TestSeveralChangesGoOutTogether(t *testing.T) {
 	}
 }
 
+// Between the look at the card and the filing, one of the others moved on: nothing is filed.
+func TestSeveralAreLookedAtAgainWhenFiled(t *testing.T) {
+	for why, moves := range map[string]func(e *orderEnv, y string) error{
+		"which goes out with it, has moved on": func(e *orderEnv, y string) error {
+			_, err := e.st.Transition(y, store.Applying, func(r *store.Request) error { r.Again = &store.Again{By: "ben"}; return nil })
+			return err
+		},
+		"already, which goes out with it": func(e *orderEnv, y string) error {
+			_, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "ana", State: store.Queued, RevertOf: store.Reverts(y)})
+			return err
+		},
+	} {
+		e := orderSetup(t)
+		x := e.onPlant(lift("1"))
+		plant := e.b.Applier
+		e.b.Applier = &fakeApplier{fail: true} // so that a person can have it tried once more
+		y := e.inReview(lift("2"))
+		e.ok(e.approve(y))
+		e.one()
+		e.want(y, store.ApplyFailed)
+		e.b.Applier = plant
+		z := e.onPlant(lift("3"))
+		was, err := e.st.List()
+		e.ok(err)
+		e.ok(moves(e, y))
+		n := e.count()
+		e.b.Store = listed{e.st, was} // the card was made from this
+		if _, err := e.together(x, z, y, x); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), why) || !strings.Contains(err.Error(), y) {
+			t.Errorf("%v, want %q", err, why)
+		}
+		if e.count() != n {
+			t.Errorf("%s: something was filed", why)
+		}
+	}
+}
+
+// listed lists the requests as they were.
+type listed struct {
+	store.Store
+	was []store.Request
+}
+
+func (s listed) List() ([]store.Request, error) { return slices.Clone(s.was), nil }
+
+// A later change that only the first guess took along stays.
+func TestTogetherLeavesOutWhatIsNotNeeded(t *testing.T) {
+	e := orderSetup(t)
+	x, y := e.onPlant(lift("1")), e.onPlant(lift("2"))
+	e.onPlant(lift("3"))
+	e.onPlant(lift("2")) // and back, so main has what y made
+	if u := e.undo(x); !u.Overlap || ids(u.Together) != y+" "+x {
+		t.Errorf("%+v", u)
+	}
+}
+
+// One of several is out by another revert: that says nothing of the others.
+func TestOneOfSeveralIsOutAlready(t *testing.T) {
+	e := orderSetup(t)
+	x, y := e.onPlant(lift("1")), e.onPlant(lift("2"))
+	rv, err := e.together(x, y, x)
+	e.ok(err)
+	e.one()
+	r, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "ana", State: store.Queued, RevertOf: store.Reverts(y), Where: store.Where{Unit: "lift"}})
+	e.ok(err)
+	e.one()
+	e.ok(e.approve(r.ID))
+	e.one()
+	e.want(r.ID, store.Applied)
+	late := e.onPlant(lift("4"))
+	if u := e.undo(rv); u.Out || u.Gone != nil || !u.Overlap || ids(u.Way) != late {
+		t.Errorf("%+v", u)
+	}
+}
+
 // Only the list that the card shows is filed, in its order.
 func TestAnotherListThanTheCardsIsRefused(t *testing.T) {
 	e := orderSetup(t)
