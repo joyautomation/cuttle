@@ -43,8 +43,13 @@
 	// The FBD view opens either at a readable zoom on the top-left (a big program; left alone) or,
 	// when everything fits, on a fit that it can work out before every block has its size, which
 	// cuts the bottom off. In that second case only, the viewer's own fit button is pressed
-	// once the picture has settled.
-	var fitting = false;
+	// once the picture has settled, unless the person has touched the viewer by then: the picture
+	// never moves under somebody's hand.
+	// This whole block goes away once the viewer frames only after every node is measured.
+	var fitting = false, touched = false;
+	['pointerdown', 'wheel', 'keydown'].forEach(function (type) {
+		window.addEventListener(type, function () { touched = true; }, { capture: true, passive: true });
+	});
 	window.addEventListener('message', function (ev) {
 		if (ev.source !== card || card === window || fitting) return;
 		fitting = true;
@@ -54,7 +59,7 @@
 			var now = view && document.querySelector('.svelte-flow__node') ? view.style.transform : '';
 			same = now && now === last ? same + 1 : 0;
 			last = now;
-			if (++tries > 60) return clearInterval(t);
+			if (touched || ++tries > 60) return clearInterval(t);
 			if (same < 3) return;
 			clearInterval(t);
 			var zoom = /scale\(([\d.]+)\)/.exec(now);
