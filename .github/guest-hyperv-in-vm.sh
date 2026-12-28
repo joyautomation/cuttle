@@ -5,9 +5,11 @@ block=/etc/modprobe.d/cuttle-no-vsock.conf
 extra=(snapd packagekit fwupd modemmanager udisks2 open-vm-tools lxd-installer multipath-tools open-iscsi fuse3)
 
 manager() { systemctl show -p MainPID --value "user@$(id -u cuttle)"; }
-# opens FAMILY: can this login have a socket of the family? By number: 40 is vsock, 43 smc, 33 rxrpc.
-opens() { python3 -c 'import socket, sys; socket.socket(int(sys.argv[1]), socket.SOCK_DGRAM if sys.argv[1] == "33" else socket.SOCK_STREAM, 2 if sys.argv[1] == "33" else 0)' "$1" 2>/tmp/err; }
-loaded() { grep -E '^(vsock|hv_sock|[a-z_]*vsock[a-z_]*|vmw_vmci|smc|smc_diag|rxrpc) ' /proc/modules | cut -d' ' -f1 | xargs || true; }
+kinds="40 43 33 21 24" # families by number: vsock, smc, rxrpc, rds, pppox
+rare=/etc/modprobe.d/blacklist-rare-network.conf # Ubuntu's own, which stops rds
+# opens FAMILY: can this login have a socket of the family?
+opens() { python3 -c 'import socket, sys; f = int(sys.argv[1]); socket.socket(f, *{33: (socket.SOCK_DGRAM, 2), 21: (socket.SOCK_SEQPACKET, 0)}.get(f, (socket.SOCK_STREAM, 0)))' "$1" 2>/tmp/err; }
+loaded() { grep -E '^(vsock|hv_sock|[a-z_]*vsock[a-z_]*|vmw_vmci|smc|smc_diag|rxrpc|pppox|pppoe|pptp|l2tp_ppp|rds|rds_[a-z]*) ' /proc/modules | cut -d' ' -f1 | xargs || true; }
 # connects USER ADDRESS PORT: prints "yes", or the error's number.
 connects() {
   sudo -u "$1" python3 -c '
@@ -80,12 +82,20 @@ hv_purge() {
   # So that the rules are tried against SMC: the image has rxrpc and vsock, and no smc.
   sudo apt-get -q update >/dev/null
   sudo DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=600 install "linux-modules-extra-$(uname -r)" at >/dev/null
-  modinfo -n smc vsock rxrpc
+  step "the modules, and Ubuntu's packages that have them"
+  local m
+  for m in vsock smc rxrpc rds rds_tcp pppox pppoe pptp l2tp_ppp; do dpkg -S "$(modinfo -n $m)"; done
+  # One that is built in could not be blocked.
+  ! grep -E '/(vsock|hv_sock|smc|rxrpc|rds|rds_tcp|pppox|pppoe)\.ko' "/lib/modules/$(uname -r)/modules.builtin" || die "built in"
 }
 
 hv_restart_first() {
   step "the control: a program of this login gets each kind of socket"
-  for f in 40 43 33; do opens $f || die "family $f: $(cat /tmp/err)"; done
+  grep -x "alias net-pf-21 off" $rare
+  ! opens 21 || die "Ubuntu's own file doesn't stop rds"
+  # Away until hv_families is through, or it would hide whether our block works.
+  sudo mv $rare /root/rare
+  for f in $kinds; do opens $f || die "family $f: $(cat /tmp/err)"; done
   loaded
   step "so the script asks for a restart, before there is an account"
   local code=0
@@ -99,7 +109,7 @@ hv_restart_first() {
 
 no_sockets() {
   local f
-  for f in 40 43 33; do
+  for f in $kinds; do
     ! opens $f || die "a program here gets a socket of family $f"
     grep -F "Address family not supported" /tmp/err || { cat /tmp/err; die "family $f fails for another reason"; }
   done
@@ -146,7 +156,9 @@ hv_setup() {
 }
 
 # As the rules were once, in two parts. "Established" stood before the account's jump:
-before_order() { sed -e '/ct direction original/d' -e '/^    ct state established,related accept$/d' -e 's/^    meta skuid [0-9]* jump runner$/    ct state established,related accept\n&/'; }
+before_order() { sed '/^  chain input {$/,$!{/ct direction original/d;/^    ct state established,related accept$/d;s/^    meta skuid [0-9]* jump runner$/    ct state established,related accept\n&/}'; }
+# And there was no chain for what comes in.
+no_input() { sed '/^  chain input {$/,/^  }$/d'; }
 # And the last one let out every packet that has no account's number.
 old_shape() { sed -e '/meta skuid 0-999 accept/d' -e '/61184-65519/{n;s/counter reject/meta skuid >= 1000 counter reject/}'; }
 
@@ -155,11 +167,19 @@ hv_families() {
   step "the kernel's block is there: the runner's look at the families passes"
   families none
   [ -z "$(loaded)" ] || die "loaded: $(loaded)"
-  step "without its line for rxrpc, and then without the file: the runner refuses"
+  step "without its lines for one family, and then without the file: the runner refuses"
   sudo cp -p $block /root/block
-  sudo sed -i '/^install rxrpc /d' $block
-  ! cmp -s <(sudo cat /root/block) $block || die "nothing to change"
-  families AF_RXRPC
+  # From the last that the runner tries to the first, since a module that is loaded stays.
+  local c
+  for c in "pppo[xe]:AF_PPPOX" "rds[a-z_]*:AF_RDS" "rxrpc:AF_RXRPC"; do
+    sudo cat /root/block | sed "/^install ${c%:*} /d" | sudo tee $block >/dev/null
+    ! cmp -s <(sudo cat /root/block) $block || die "nothing to change"
+    families "${c#*:}"
+    # The account can have rds listen, too: 276 is SOL_RDS, 8 its transport and 2 TCP.
+    [ "$c" != "rds[a-z_]*:AF_RDS" ] || sudo -u cuttle python3 -c 'import socket; socket.socket(21, socket.SOCK_SEQPACKET).setsockopt(276, 8, 2)'
+  done
+  loaded
+  sudo mv /root/rare $rare
   sudo rm $block
   families AF_SMC
   step "the file is back, but the modules stay until a restart: it still refuses"
@@ -195,25 +215,35 @@ hv_rules() {
   [ $code = 3 ] && grep -F "The kernel has loaded smc" /tmp/out || { cat /tmp/out; die "exit code $code"; }
 }
 
-# Programs that listen, of the account (18081, by MPTCP 18083, by SMC 18084) and of
+# Programs that listen, of the account (18081, by MPTCP 18083, by SMC 18084, by RxRPC 18087) and of
 # this login (18082). Each reads what came and then sends "from <account>": closing a connection with
-# something unread in it would throw the answer away. The log says what each one read.
-# SMC is loaded since hv_rules, so the kernel's block does nothing here: these are the rules alone.
+# something unread in it would throw the answer away. The log says what each one read. Two more of the account
+# have room for one in their queue (18085, by MPTCP 18086), and send at once.
+# SMC, RxRPC and RDS are loaded since hv_families, so the kernel's block does nothing here: these are the rules alone.
 hv_serve() {
   cat >/tmp/serve.py <<'P'
-import getpass, select, socket, sys
+import ctypes, getpass, select, socket, struct, sys
 me = ("from " + getpass.getuser()).encode()
-ls = []
+ls, small = [], []
 for a in sys.argv[1:]:
-    kind, port = a.split(":")
+    kind, port, room = (a + ":8").split(":")[:3]
+    if kind == "rxrpc":  # the kernel answers for it, so there is nothing to read here
+        s = socket.socket(33, socket.SOCK_DGRAM, 2)
+        # struct sockaddr_rxrpc: the service, and then a socket's address for IPv4
+        at = struct.pack("=HHHHH", 33, 1234, socket.SOCK_DGRAM, 16, socket.AF_INET) + struct.pack("!H4x8x", int(port))
+        at = at.ljust(36, b"\0")
+        if ctypes.CDLL(None, use_errno=True).bind(s.fileno(), at, len(at)): raise OSError(ctypes.get_errno(), "rxrpc")
+        rx = s
+        continue
     family, proto = {"mptcp": (socket.AF_INET, 262), "smc": (43, 0)}.get(kind, (socket.AF_INET, 0))
     s = socket.socket(family, socket.SOCK_DGRAM if kind == "udp" else socket.SOCK_STREAM, proto)
     if family == 43:  # Python has no addresses for it, and they are those of IPv4
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM, fileno=s.detach())
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind(("0.0.0.0", int(port)))
-    if kind != "udp": s.listen(8)
+    if kind != "udp": s.listen(int(room))
     ls.append(s)
+    if room == "1": small.append(s)
 print("listening", flush=True)
 while True:
     for s in select.select(ls, [], [])[0]:
@@ -222,27 +252,87 @@ while True:
             else:
                 with s.accept()[0] as c:
                     c.settimeout(5)
-                    print(s.getsockname()[1], "read", c.recv(100), flush=True)
+                    if s not in small: print(s.getsockname()[1], "read", c.recv(100), flush=True)
                     c.sendall(me)
         except OSError as e: print(e, flush=True)
 P
   step "listeners of the account and of this login"
   opens 43 || die "no SMC: $(cat /tmp/err)"
-  sudo systemd-run --user -M cuttle@ --quiet --collect --unit=ci-serve python3 /tmp/serve.py tcp:18081 udp:18081 mptcp:18083 smc:18084
+  sudo systemd-run --user -M cuttle@ --quiet --collect --unit=ci-serve python3 /tmp/serve.py tcp:18081 udp:18081 mptcp:18083 smc:18084 tcp:18085:1 mptcp:18086:1 rxrpc:18087
   sudo systemd-run --uid=joe --quiet --collect --unit=ci-serve-joe python3 /tmp/serve.py tcp:18082 udp:18082
-  until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[123] ")" = 5 ]'
+  until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[12356] ")" = 7 ]'
+  hv_peer
   ss -tuln
 }
 # What the account's listeners read, for the job's log.
 hv_served() { sudo journalctl -q --no-pager -o cat _UID="$(id -u cuttle)" | grep -E '^1808[0-9] read |Errno|timed out' || true; }
-# hv_order before: the older order. hv_order now: the rules' own.
+
+# hv_peer makes another machine: a network of its own in this guest, with an address that isn't the PC's.
+hv_peer() {
+  sudo ip netns add peer
+  sudo ip link add ci0 type veth peer name ci1 netns peer
+  sudo ip addr add 198.51.100.1/30 dev ci0; sudo ip link set ci0 up
+  sudo ip -n peer addr add 198.51.100.2/30 dev ci1; sudo ip -n peer link set ci1 up
+}
+# asks PORT [PROTOCOL]: what that machine gets from this guest's port: "nothing", "connected", or the first bytes.
+# Six clients, who stay: the queue of the account's listener is then full, and the kernel answers for it.
+asks() {
+  sudo ip netns exec peer python3 - "$@" <<'P'
+import select, socket, sys, time
+cs = []
+for _ in range(6):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM, int(sys.argv[2]) if len(sys.argv) > 2 else 0)
+    s.setblocking(False)
+    try: s.connect(("198.51.100.1", int(sys.argv[1])))
+    except BlockingIOError: pass
+    cs.append(s); time.sleep(0.15)
+end, got = time.time() + 6, "nothing"
+while time.time() < end and cs and got in ("nothing", "connected"):
+    for s in select.select(cs, [], [], 0.5)[0]:
+        # An end, too, shows that there was a connection: rds takes one and closes it.
+        try: got = s.recv(12).decode() or "connected"
+        except ConnectionResetError: got = "connected"
+        except OSError: pass
+        cs.remove(s)
+    for s in cs:
+        try: s.getpeername(); got = "connected" if got == "nothing" else got
+        except OSError: pass
+print(got)
+P
+}
+# hv_others STATE: what a machine that isn't the PC gets. Without the rules for what comes in ssh, RDS' own port and the listeners
+# with a full queue answer it; with them nothing does. Only data counts for the listeners: "connected" is no answer of theirs.
+hv_others() {
+  step "another machine than the PC, with the rules: $1"
+  local p got want bad=
+  for p in 22 16385 18085 "18086 262"; do
+    got=$(asks $p); echo "$1: port $p: $got"
+    case $1:$p in
+    noinput:22) want=SSH-2.0-Open ;;
+    noinput:16385) want=connected ;;
+    noinput:*) want="from cuttle" ;;
+    *) want=nothing ;;
+    esac
+    [ "$got" = "$want" ] || bad+=" port $p gave \"$got\", not \"$want\";"
+  done
+  [ -z "$bad" ] || die "$1:$bad"
+  if [ "$1" = now ]; then ! sudo ip netns exec peer ping -c 1 -W 3 198.51.100.1 || die "it answers a ping"; fi
+  hv_served
+}
+
+# hv_order before: the older order. hv_order now: the rules' own. hv_order noinput: without those for what comes in.
 hv_order() {
   step "the rules' order: $1"
   if [ "$1" = before ]; then
-    sudo cat $rules | before_order >/tmp/before.nft
+    sudo cat $rules | no_input | before_order >/tmp/before.nft
     sudo nft -f /tmp/before.nft
     ! sudo sh /etc/cuttle/egress-check.sh >/tmp/out || die "the check takes that order"
     grep -F "chain output does not begin with" /tmp/out || { cat /tmp/out; die "it fails for another reason"; }
+  elif [ "$1" = noinput ]; then
+    sudo cat $rules | no_input >/tmp/noinput.nft
+    sudo nft -f /tmp/noinput.nft
+    ! sudo sh /etc/cuttle/egress-check.sh >/tmp/out 2>&1 || die "the check takes rules without the chain input"
+    grep -F "chain input is not where" /tmp/out || { cat /tmp/out; die "it fails for another reason"; }
   else
     sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
   fi
@@ -255,6 +345,11 @@ hv_blocked() {
   until_true 60 "the account's manager" sh -c "systemctl is-active user@$(id -u cuttle)"
   REST=1 firewall blocked
   families none
+  step "an older script's rules, which have none for what comes in: the runner refuses"
+  sudo nft 'flush chain inet cuttle_egress input; delete chain inet cuttle_egress input'
+  firewall noinput
+  sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+  firewall blocked
 }
 
 hv_again() {
@@ -270,9 +365,15 @@ hv_again() {
   printf '[Service]\nExecStart=\nExecStart=/bin/sleep 6000\n' | dropin
   user start cuttle-runner
   local pid m code=0; pid=$(prop MainPID) m=$(manager)
+  sudo cp $rules /root/good.nft
+  sudo cat /root/good.nft | no_input >/tmp/noinput.nft # as an older script left it
+  sudo cp /tmp/noinput.nft $rules
+  sudo nft -f $rules
   sudo nft flush chain inet cuttle_egress runner
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it failed"; }
   sudo nft list chain inet cuttle_egress runner | grep -F "10.0.2.2 tcp dport 8443 accept" || die "the rules aren't back"
+  sudo nft list chain inet cuttle_egress input | grep -F "ip saddr 10.0.2.2 tcp dport 22 accept" || die "the rules for what comes in aren't there"
+  sudo cmp $rules /root/good.nft
   [ "$pid" != 0 ] && [ "$(prop MainPID) $(manager)" = "$pid $m" ] || die "it was $pid under $m, and is $(prop MainPID) under $(manager)"
   [ "$(grep -c 'cuttle guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Cuttle's line"; }
   for f in /etc/cron.deny /etc/at.deny; do [ "$(grep -cx cuttle $f)" = 1 ] || { cat $f; die "$f"; }; done
@@ -382,4 +483,25 @@ hv_good_file() {
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it failed"; }
   sudo cmp $rules /root/good.nft
   [ "$(systemctl is-active cuttle-egress "user@$(id -u cuttle)" | sort -u)" = active ] || die "the firewall or the account is down"
+}
+
+# Every family of sockets that the account gets, by the numbers of the kernel, with some kinds and protocols each: some
+# exist for one pair only. Last, since it loads modules. The account may ask for any; what the firewall can't stop must not be there.
+hv_every_family() {
+  step "the families of sockets that the account gets"
+  cut -d' ' -f1 /proc/modules | sort >/tmp/before
+  sudo -u cuttle python3 - <<'P' | tee /tmp/families
+import errno, socket
+for f in range(64):
+    got = {}
+    for k in (1, 2, 3, 4, 5, 6, 10):
+        for p in (0, 1, 2, 6, 17, 33, 115, 132, 136, 256, 262):
+            try: socket.socket(f, k, p).close(); e = "yes"
+            except OSError as x: e = errno.errorcode.get(x.errno, x.errno)
+            if e != "EAFNOSUPPORT": got.setdefault(e, []).append(f"{k}/{p}")
+    if got: print(f, {n: n for n in dir(socket) if n.startswith("AF_") and getattr(socket, n) == f}, {e: len(v) if e != "yes" else " ".join(v) for e, v in got.items()})
+P
+  echo "modules that this loaded:"; cut -d' ' -f1 /proc/modules | sort | comm -13 /tmp/before - | xargs
+  local f
+  for f in $kinds; do ! grep "^$f " /tmp/families || die "family $f is there"; done
 }

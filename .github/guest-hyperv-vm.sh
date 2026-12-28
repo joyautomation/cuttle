@@ -13,7 +13,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 nic=,ipv6=off # else QEMU names a second DNS server, by IPv6
 # So that this machine can be one that connects to a program in the guest: hv_serve has the ports.
-for p in 18081 18082 18083 18084; do nic+=",hostfwd=tcp:127.0.0.1:$p-:$p,hostfwd=udp:127.0.0.1:$p-:$p"; done
+for p in 18081 18082 18083 18084 18085 18086 18087; do nic+=",hostfwd=tcp:127.0.0.1:$p-:$p,hostfwd=udp:127.0.0.1:$p-:$p"; done
 boot() {
   start -cpu host,kvm=off -smbios "type=0,vendor=Microsoft Corporation" -smbios "type=1,manufacturer=Microsoft Corporation,product=Hyper-V"
   [ "$(vm systemd-detect-virt --vm)" = microsoft ] || die "the machine is $(vm systemd-detect-virt --vm)"
@@ -38,21 +38,57 @@ except OSError:
 print(got.decode() or "nothing")
 P
 }
-# answers WHAT WANT: what the account's listeners send, by TCP, MPTCP and UDP. The login's always answers.
-# And so does the account's by SMC, under either order. That is a known limit of the rules: the kernel makes
-# the socket below, so its packets have no account's number, neither when the connection is made nor for what is
-# left to send when the program closes it. Plain TCP on this side is enough, since SMC falls back to it.
-# Only modprobe's block stops that one: hv_blocked has it, and hv_families that the runner refuses without it.
+# crowd PORT: the same from six that connect and stay, so that the listener's queue is full.
+crowd() {
+  python3 - "$1" <<'P'
+import select, socket, sys, time
+cs = []
+for _ in range(6):
+    cs.append(socket.create_connection(("127.0.0.1", int(sys.argv[1])))); time.sleep(0.15)
+end, got = time.time() + 8, b""
+while time.time() < end and cs and not got:
+    for s in select.select(cs, [], [], 0.5)[0]:
+        try: got = got or s.recv(100)
+        except OSError: pass
+        cs.remove(s)
+print(got.decode() or "nothing")
+P
+}
+# version PORT: what an RxRPC socket's kernel says when somebody asks for its version. No program there has a part in it.
+version() {
+  python3 - "$1" <<'P'
+import socket, struct, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(5)
+s.connect(("127.0.0.1", int(sys.argv[1])))
+got = b""
+try:
+    s.send(struct.pack("!5I4B2H65x", 1, 0, 0, 0, 1, 13, 1, 0, 0, 0, 1234)) # 13 is VERSION, 1 that a client asks; it reads the text's first byte
+    got = s.recv(200)
+except OSError:
+    pass
+print("its version" if b"AF_RXRPC" in got else got or "nothing")
+P
+}
+# answers STATE: what the guest's listeners send to the PC, with the rules of hv_order STATE.
+#   before   all answer
+#   now      none does, whoever listens: only ssh comes in
+#   noinput  the login's do, and the account's don't, but for those where the kernel answers: a queue that is full, SMC and
+#            RxRPC. Those packets have no account's number. It comes after "now", so it shows that the listeners were still there.
 answers() {
-  local p
-  for p in tcp:18082 udp:18082; do [ "$(from ${p/:/ })" = "from joe" ] || die "$1: the login's listener doesn't answer by $p"; done
-  for p in tcp:18081 udp:18081 tcp:18083; do
-    got=$(from ${p/:/ }); echo "$1: $p: $got"
-    [ "$got" = "$2" ] || die "$1: $p gave \"$got\", not \"$2\""
+  local p got want bad=
+  for p in from:tcp:18082 from:udp:18082 from:tcp:18081 from:udp:18081 from:tcp:18083 crowd:18085 crowd:18086 from:tcp:18084 version:18087; do
+    got=$(${p//:/ }); echo "$1: $p: $got"
+    case $1:$p in
+    now:*) want=nothing ;;
+    *:version:*) want="its version" ;;
+    *18082) want="from joe" ;;
+    noinput:*1808[13]) want=nothing ;;
+    *) want="from cuttle" ;;
+    esac
+    [ "$got" = "$want" ] || bad+=" $p gave \"$got\", not \"$want\";"
   done
-  got=$(from tcp 18084); echo "$1: a listener by SMC (known limit: only the kernel's block stops it): $got"
   in_vm hv_served
-  [ "$got" = "from cuttle" ] || die "$1: the listener by SMC gave \"$got\", not the known limit's \"from cuttle\""
+  [ -z "$bad" ] || die "$1:$bad"
 }
 
 step "the machine"
@@ -84,9 +120,13 @@ in_vm hv_families
 in_vm hv_rules
 in_vm hv_serve
 in_vm hv_order before
-answers "the older order of the rules" "from cuttle"
+answers before
 in_vm hv_order now
-answers "the rules" nothing
+answers now
+in_vm hv_others now
+in_vm hv_order noinput
+answers noinput
+in_vm hv_others noinput
 again
 in_vm hv_blocked
 in_vm hv_again
@@ -100,5 +140,6 @@ in_vm hv_down shape
 in_vm hv_good_file
 again
 in_vm hv_blocked
+in_vm hv_every_family
 stop
 echo; echo "all passed"

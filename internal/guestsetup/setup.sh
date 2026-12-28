@@ -35,7 +35,8 @@
 #   /etc/hosts, /etc/systemd/resolved.conf.d/50-cuttle.conf   Cuttle's name, and the DNS server
 #   /etc/subuid, /etc/subgid          the account's lines go
 #   /etc/cron.deny, /etc/at.deny      a line for the account: their jobs would start without the firewall's rules
-#   /etc/cuttle/egress.nft, /etc/cuttle/egress-check.sh   the guest's firewall: what the account may reach
+#   /etc/cuttle/egress.nft, /etc/cuttle/egress-check.sh   the guest's firewall: what the account may reach, and that
+#                                     from outside only the PC comes in, by ssh
 #   /etc/systemd/system/cuttle-egress.service, user@<number>.service.d   without it systemd starts nothing of the account
 #   nftables.service                  masked: it would empty that firewall
 # To take it away, delete the guest.
@@ -179,6 +180,11 @@ check_hyperv() {
       [ ! -e "$d/$p" ] || refuse "$d/$p is here, which gives an account further numbers. Take it out."
     done
   done
+  # The way out of this guest is the PC that it runs on, and the only one that the firewall lets in.
+  host=$(ip -4 route show default | ways_out)
+  is_ipv4 "$host" || refuse "This guest must have one way out, by IPv4, which is the PC that it runs on. Its default routes go to: ${host:-nothing}."
+  got=$(ss -Htn state established 'sport = :22' | other_logins)
+  [ -z "$got" ] || refuse "Somebody is signed in here by ssh from$got. The guest's firewall lets in ssh only from the PC that the guest runs on, $host, so that would be cut off. Run this from there, or in the machine's own window."
   [ ! -e /usr/bin/cloud-init ] || [ -e /etc/cloud/cloud-init.disabled ] ||
     refuse "cloud-init is on: a disk that somebody attaches later could change this guest. Turn it off: sudo touch /etc/cloud/cloud-init.disabled"
   # Where there is such a list of who may, the list of who may not isn't read.
@@ -189,6 +195,16 @@ check_hyperv() {
   got=$(awk -v name="$name" -v ip="$cuttle_ip" '/# cuttle guest-setup$/ { next } { sub(/#.*/, "") }
     { for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name) && $1 != ip) print $1 }' /etc/hosts | head -n 1)
   [ -z "$got" ] || refuse "/etc/hosts has $got for $name, not $cuttle_ip."
+}
+
+# ways_out reads the default routes and prints each gateway once.
+ways_out() { sed -n 's/^default via \([^ ]*\).*/\1/p' | sort -u | xargs; }
+
+# other_logins reads what ss prints of ssh's connections, and prints who isn't the PC or this guest itself.
+other_logins() {
+  awk -v host="$host" '
+    { p = $NF; sub(/:[0-9]*$/, "", p); gsub(/^\[|\]$/, "", p); sub(/^::ffff:/, "", p) }
+    p != "" && p != host && p != "::1" && p !~ /^127\./ && !seen[p]++ { printf " %s", p }'
 }
 
 is_ours() { [ -f "$mark" ] && [ ! -L "$mark" ] && [ "$(stat -c %u "$mark")" = 0 ]; }
@@ -294,15 +310,15 @@ add_packages() {
 }
 
 # The kernel loads these when any account asks for such a socket. vsock is the way
-# to the Windows host, and the others stand on it. The packets of smc and rxrpc are
-# the kernel's own, so the firewall can't tell whose they are. It refuses those
-# that open a connection, and there this is a second line. But it lets out answers
-# to whoever connects to such a socket, and only this stops those. A module that
-# is loaded already stays, so then the guest must start anew, before there is an
-# account that could use it.
+# to the Windows host, and the others stand on it. What pppox and those on it send
+# is no IP, so the firewall never sees it, and only this stops it. The packets of
+# smc, rxrpc and rds are the kernel's own, so the firewall can't tell whose they
+# are. It refuses those that open a connection, and lets in none from outside: there
+# this is a second line. A module that is loaded already stays, so then the guest
+# must start anew, before there is an account that could use it.
 block_modules() {
   conf=/etc/modprobe.d/cuttle-no-vsock.conf
-  modules="vsock hv_sock vsock_loopback vsock_diag vhost_vsock vmw_vsock_vmci_transport vmw_vmci vmw_vsock_virtio_transport vmw_vsock_virtio_transport_common smc smc_diag rxrpc"
+  modules="vsock hv_sock vsock_loopback vsock_diag vhost_vsock vmw_vsock_vmci_transport vmw_vmci vmw_vsock_virtio_transport vmw_vsock_virtio_transport_common smc smc_diag rxrpc pppox pppoe pptp l2tp_ppp rds rds_tcp rds_rdma"
   for m in $modules; do echo "install $m /bin/false"; done | put $conf
   # The first modules come from the initramfs, which has a copy of that file.
   sum=$(sha256sum <$conf)
@@ -369,7 +385,9 @@ CONF
 
 # What the account may reach: names, Anthropic, Cuttle. The rules go by the
 # number of a packet's account. The last one has no number: it refuses every
-# other account, and every packet that has none.
+# other account, and every packet that has none. And what may come in: nothing from
+# outside but ssh from the PC, or the kernel would answer for the account, by packets
+# that have no number and belong to a connection.
 install_firewall() {
   [ "$uid" -lt 60000 ] && [ "$uid" != "$admin_uid" ] || stop "the account cuttle has the number $uid, which the firewall can't tell from others"
   # The kernel's name for the account is in the rules and in a file's name.
@@ -393,8 +411,10 @@ install_firewall() {
   put "$rules" <<RULES
 # What the runner's account may reach. Accounts by number: $uid cuttle, $admin_uid this guest's login.
 # Its own chain comes first: it may go on with a connection that it opened, and not answer one that came in.
-# Sockets that the kernel makes (smc, rxrpc) have no number and can answer: modprobe's block is what stops those.
 # The last rule of output has no number, so it refuses what no other rule knows.
+# Some answers have no number either: the kernel's own, for a listener whose queue is full. So nothing comes in from outside
+# but ssh from the PC that this guest runs on, $host. The first rule of input is for the runner, which can't read
+# these rules: only that rule gives its try this answer.
 table inet cuttle_egress
 delete table inet cuttle_egress
 table inet cuttle_egress {
@@ -415,21 +435,35 @@ table inet cuttle_egress {
     ip daddr $cuttle_ip tcp dport $port accept
     counter reject with icmpx admin-prohibited
   }
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
+    iifname "lo" accept
+    ct state established,related accept
+    ip saddr $host tcp dport 22 accept
+    counter drop
+  }
 }
 RULES
   put /etc/cuttle/egress-check.sh <<'CHECK'
 #!/bin/sh
 # The first rule of output must send the account's packets to its chain, and the first one there must know only connections that
-# the account opened. The last rule of each chain must be a plain reject, with no account and no other condition in it.
-for c in output runner; do
+# the account opened. The first one of input is what the runner tries. The last rule of each chain must refuse, with no account
+# and no other condition in it. And the kernel must ask output and input at all.
+last='reject( with icmpx admin-prohibited)?'
+for c in output runner input; do
+  hook="type filter hook $c priority (filter|0); policy (accept|drop);"
   case $c in
   output) first='meta skuid [0-9]+ jump runner' ;;
-  runner) first='ct state established,related ct direction original accept' ;;
+  runner) first='ct state established,related ct direction original accept' hook= ;;
+  input) first='ip saddr 127\.0\.0\.2 ip daddr 127\.0\.0\.53 tcp dport 53 reject with icmp (type )?prot-unreachable' last=drop ;;
   esac
-  lines=$(/usr/sbin/nft list chain inet cuttle_egress $c | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ')
+  all=$(/usr/sbin/nft list chain inet cuttle_egress $c)
+  [ -z "$hook" ] || printf '%s\n' "$all" | grep -qE "^[[:space:]]*$hook\$" || { echo "chain $c is not where the kernel asks it"; exit 1; }
+  lines=$(printf '%s\n' "$all" | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ')
   printf '%s\n' "$lines" | head -n 1 | grep -qE "^[[:space:]]*$first\$" || { echo "chain $c does not begin with \"$first\""; exit 1; }
   printf '%s\n' "$lines" | tail -n 1 |
-    grep -qE '^[[:space:]]*(counter packets [0-9]+ bytes [0-9]+ )?reject( with icmpx admin-prohibited)?$' || { echo "chain $c does not end in a plain reject"; exit 1; }
+    grep -qE "^[[:space:]]*(counter packets [0-9]+ bytes [0-9]+ )?$last\$" || { echo "chain $c does not end in a plain ${last%%(*}"; exit 1; }
 done
 CHECK
   # No Condition...= here: one that isn't met is no failure, and the account would start without rules.

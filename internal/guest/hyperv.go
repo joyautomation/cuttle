@@ -201,11 +201,11 @@ func (h *Host) checkVsock() error {
 	return nil
 }
 
-// checkFamilies: sockets whose packets are the kernel's own, so the guest's
-// firewall can't tell whose they are and lets their answers out to whoever
-// connects. Only the block of their modules stops those, and that the firewall
-// refuses a connect says nothing about the block. A family that is built in
-// gives a socket too, so the try is enough.
+// checkFamilies: sockets that the guest's firewall doesn't know as the account's.
+// The packets of the first three are the kernel's own, and those of PPPOX are no
+// IP, so the firewall never sees them. The block of their modules stops them, and
+// that the firewall refuses a connect says nothing about the block. A family that
+// is built in gives a socket too, so the try is enough.
 func (h *Host) checkFamilies() error {
 	const fix = "run `cuttle guest-setup`'s script again, then restart the guest"
 	for _, f := range []struct {
@@ -214,12 +214,14 @@ func (h *Host) checkFamilies() error {
 	}{
 		{"AF_SMC", unix.AF_SMC, unix.SOCK_STREAM, 0},
 		{"AF_RXRPC", unix.AF_RXRPC, unix.SOCK_DGRAM, unix.AF_INET}, // it has no other kind
+		{"AF_RDS", unix.AF_RDS, unix.SOCK_SEQPACKET, 0},            // nor has this one
+		{"AF_PPPOX", unix.AF_PPPOX, unix.SOCK_STREAM, 0},           // 0 is PPPoE
 	} {
 		switch err := h.Socket(f.family, f.kind, f.proto); {
 		case err == nil:
-			return fmt.Errorf("a program here can open sockets of the family %s, whose answers the guest's firewall doesn't stop: %s", f.name, fix)
+			return fmt.Errorf("a program here can open sockets of the family %s, which the guest's firewall can't stop: %s", f.name, fix)
 		case !errors.Is(err, syscall.EAFNOSUPPORT):
-			return fmt.Errorf("can't tell whether a program here can open sockets of the family %s, whose answers the guest's firewall doesn't stop: %w: %s", f.name, err, fix)
+			return fmt.Errorf("can't tell whether a program here can open sockets of the family %s, which the guest's firewall can't stop: %w: %s", f.name, err, fix)
 		}
 	}
 	return nil

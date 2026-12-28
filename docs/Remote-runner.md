@@ -251,15 +251,16 @@ none: the runner refuses it with `--guest`, and warns without. Beside [the check
 - it started by UEFI with Secure Boot on;
 - the integration services Key-Value Pair Exchange, VSS and Guest Service Interface are off, and their programs don't run;
 - no program in it can open a Hyper-V socket (`AF_VSOCK`) to the Windows host;
-- no program in it can open a socket of the families `AF_SMC` and `AF_RXRPC`, whose answers the guest's own firewall can't stop. The setup's script blocks
-  both; if the runner finds one, run the script again and then restart the guest;
+- no program in it can open a socket of the families `AF_SMC`, `AF_RXRPC`, `AF_RDS` and `AF_PPPOX`. The guest's own firewall can't tell whose the packets
+  of the first three are, and never sees those of the last. The setup's script blocks them; if the runner finds one, run the script again and then restart the guest;
 - its own process has no filter of system calls (`RestrictAddressFamilies=`, `SystemCallFilter=` and the like in its unit), which could answer
   in the kernel's place and hide what other programs of the account can reach;
 - its account has one user number only: no line in `/etc/subuid` and `/etc/subgid`, and no `newuidmap`;
 - the guest's own firewall stops the account from reaching anything but Cuttle, `api.anthropic.com` and names. The runner tries that at its
   first take and then every 10 minutes, with connects to itself, to ports 22, 135 and 445 of the Windows host, and to each `--egress-probe ADDRESS:PORT` that you give.
   At the first take Cuttle and `api.anthropic.com` must answer too, or the runner exits with code 5 and its unit starts it again.
-  Later it only logs when one of them stops answering or an address outside the guest has no route, and when that is over.
+  Later it only logs when one of them stops answering or an address outside the guest has no route, and when that is over;
+- that firewall also has the rules for what comes in, which the runner tries with the others. A guest of an older script has none: run the new one there.
 
 `cuttle guest-setup` prints the script that makes such a machine ready, from the inside. In a fresh Ubuntu Server 24.04, as its one login:
 
@@ -270,6 +271,8 @@ sudo sh ~/guest-setup.sh hyperv https://cuttle.example.com:8443 api-key 192.0.2.
 ```
 
 The two addresses are Cuttle's and that of the DNS server that the guest shall ask; both go into the guest's settings, so run the script again when one changes.
+**From outside only the Windows PC comes in, by ssh on port 22.** The script takes the guest's default gateway for the PC, so run it again when that changes; until then only
+the machine's own window lets you in. Nothing else in the guest answers another computer, a ping neither.
 Add `own-ca` at the end for a certificate from a CA of your own. The script may end with exit code 3 and ask for a restart of the guest: then run the same line again after it.
 It refuses a guest with snapd, PackageKit, udisks2 and some more, and names them. It writes the guest's firewall, and without its rules nothing that systemd starts runs as the runner's account, also after a restart. `cron` and `at` take no jobs from that account.
 
