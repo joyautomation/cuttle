@@ -9,14 +9,7 @@ set -euo pipefail
 [ "${CI:-}" = true ] || { echo "for CI only" >&2; exit 1; }
 cuttle=$1 naut=$2 guest_test=$3
 here=$(cd "$(dirname "$0")" && pwd)
-image=https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
-sum=ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
-T=$(mktemp -d); cd "$T"
-url=https://cuttle.test:8443
-
-die() { echo "FAIL: $*" >&2; exit 1; }
-step() { echo; echo "== $*"; }
-trap 'code=$?; [ $code = 0 ] || for f in console.log serve.log caddy.log; do [ ! -e "$T/$f" ] || { echo "== the end of $f"; tail -n 30 "$T/$f"; }; done; kill $(jobs -p) 2>/dev/null; exit $code' EXIT
+. "$here/guest-vm-lib.sh"
 
 step "this machine is no guest: the script refuses it"
 "$cuttle" guest-setup | cat >guest-setup.sh
@@ -26,10 +19,7 @@ cat out
 [ ! -e /etc/cuttle ] && [ ! -e /opt/cuttle ] || die "it changed something"
 
 step "the machine"
-curl -fsS --proto '=https' --retry 3 -o base.img $image
-echo "$sum  base.img" | sha256sum -c
-qemu-img create -q -f qcow2 -b base.img -F qcow2 disk.qcow2 20G
-ssh-keygen -q -t ed25519 -N '' -f key
+new_disk
 # The login as Lima makes it: the Mac's user number, and a home with a second name.
 cat >user-data <<U
 #cloud-config
@@ -49,20 +39,6 @@ runcmd:
   - sh -c 'echo "10.0.2.2 cuttle.test" >>/etc/hosts'
 U
 cloud-localds seed.img user-data
-opts=(-i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
-vm() { ssh "${opts[@]}" -p 2222 joe@127.0.0.1 "$@"; }
-in_vm() { vm bash /tmp/ci/guest-in-vm.sh "$1"; }
-start() { # the machine's names and processor
-  qemu-system-x86_64 -accel kvm -m 6144 -smp 4 -display none -monitor none -serial file:console.log \
-    -drive file=disk.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw,readonly=on \
-    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 "$@" &
-  qemu=$!
-  for _ in $(seq 60); do vm true 2>/dev/null && break; kill -0 $qemu || die "qemu ended"; sleep 2; done
-  vm cloud-init status --wait || [ $? = 2 ] || die "cloud-init" # 2: done, with a warning
-  vm mkdir -p /tmp/ci
-  scp -q "${opts[@]}" -P 2222 "$here/guest-in-vm.sh" "$here/fake-agent.sh" "$guest_test" joe@127.0.0.1:/tmp/ci/
-}
-stop() { vm sudo poweroff || true; wait $qemu; }
 
 start -cpu host,kvm=off -smbios "type=0,vendor=Apple Inc." -smbios "type=1,manufacturer=Apple Inc.,product=Apple Virtualization Generic Platform"
 [ "$(vm systemd-detect-virt --vm)" = apple ] || die "the machine doesn't pass for an Apple one"

@@ -259,6 +259,18 @@ none: the runner refuses it with `--guest`, and warns without. Beside [the check
   At the first take Cuttle and `api.anthropic.com` must answer too, or the runner exits with code 5 and its unit starts it again.
   Later it only logs when one of them stops answering or an address outside the guest has no route, and when that is over.
 
+`cuttle guest-setup` prints the script that makes such a machine ready, from the inside. In a fresh Ubuntu Server 24.04, as its one login:
+
+```sh
+./cuttle guest-setup | cat > ~/guest-setup.sh
+less ~/guest-setup.sh
+sudo sh ~/guest-setup.sh hyperv https://cuttle.example.com:8443 api-key 192.0.2.7 192.0.2.1
+```
+
+The two addresses are Cuttle's and that of the DNS server that the guest shall ask; both go into the guest's settings, so run the script again when one changes.
+Add `own-ca` at the end for a certificate from a CA of your own. The script may end with exit code 3 and ask for a restart of the guest: then run the same line again after it.
+It refuses a guest with snapd, PackageKit, udisks2 and some more, and names them. It writes the guest's firewall, and without its rules nothing that systemd starts runs as the runner's account, also after a restart. `cron` and `at` take no jobs from that account.
+
 **Without `--guest=hyperv` nothing is checked and nothing is said**, since a cloud machine looks the same. And the runner can't see the
 settings on Windows: the rules on the virtual switch, checkpoints, or who can copy the disk.
 

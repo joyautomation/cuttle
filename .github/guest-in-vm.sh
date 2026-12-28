@@ -21,14 +21,15 @@ until_true() { # SECONDS WHAT COMMAND...
 }
 untouched() {
   local p
-  for p in /etc/cuttle /opt/cuttle /etc/apt/apt.conf.d/52cuttle-guest $unit /var/lib/systemd/linger/cuttle /run/cuttle-guest-setup.lock /usr/bin/bwrap; do
+  for p in /etc/cuttle /opt/cuttle /etc/apt/apt.conf.d/52cuttle-guest $unit /var/lib/systemd/linger/cuttle /run/cuttle-guest-setup.lock /usr/bin/bwrap \
+    /etc/modprobe.d/cuttle-no-vsock.conf /etc/apt/preferences.d/cuttle-guest /etc/systemd/resolved.conf.d /etc/systemd/system/cuttle-egress.service /etc/cron.deny; do
     [ ! -e "$p" ] || die "it refused, and $p is there"
   done
 }
 # no TEXT ARGUMENT...: the script refuses with TEXT, and changes nothing.
 no() {
   local want=$1 out code=0; shift
-  out=$(sudo sh "$S" "$@" 2>&1) || code=$?
+  out=$(${SUDO:-sudo} sh "$S" "$@" 2>&1) || code=$?
   [ "$code" != 0 ] || die "it ran with: $*"
   grep -qF -- "$want" <<<"$out" || die "no \"$want\" in: $out"
   [ $code = 2 ] || grep -qF "Nothing was changed." <<<"$out" || die "it doesn't say that nothing was changed: $out"
@@ -317,5 +318,6 @@ revoked() {
   ended 4 || die "it was started again"
 }
 
+. "$(dirname "$0")/guest-hyperv-in-vm.sh"
 "$@"
-echo "ok: $1"
+echo "ok: $*"
