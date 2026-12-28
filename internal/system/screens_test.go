@@ -1,8 +1,10 @@
 package system
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -36,6 +38,31 @@ func TestCheckWarnsOfAPumpWithoutPipes(t *testing.T) {
 			`"pipes":[{"points":[],"from":{"equip":"P1","port":"out"}}]}`, []string{`pump "P2"`}},
 		{"pipes repeated too", `{"equipment":[{"id":"Pa","component":"Pump"}],"units":[{"each":["a"],"as":"s","pipes":[{"from":{"equip":"P{s}"}}]}]}`, nil},
 		{"not JSON", `{`, nil},
+		{"an anchored run under it", doc(pump+`,{"id":"A","component":"Tank","x":-200,"y":80,"width":100},{"id":"B","component":"Tank","x":700,"y":80,"width":100}`,
+			`{"points":[],"from":{"equip":"A"},"to":{"equip":"B"}}`), nil},
+		{"an L across it", doc(pump, `{"points":[[145,0],[0,400]],"routing":"orthogonal"}`), nil},
+		{"a diagonal through it", doc(pump, `{"points":[[0,0],[290,290]]}`), nil},
+		{"between a tank and a point", doc(pump+`,{"id":"A","component":"Tank","x":-200,"y":80,"width":100}`,
+			`{"points":[[500,145]],"from":{"equip":"A"}}`), nil},
+		// Known, and accepted: the leg down from A is outside the gap to B.
+		{"under a tank, on the leg down from it", doc(`{"id":"P","component":"Pump","x":105,"y":250,"width":90},`+
+			`{"id":"A","component":"Tank","x":100,"y":0,"width":100},{"id":"B","component":"Tank","x":700,"y":500,"width":100}`,
+			`{"points":[],"routing":"orthogonal","from":{"equip":"A","port":"bottom"},"to":{"equip":"B"}}`), []string{`pump "P"`}},
+		{"equipment moved by its step", `{"units":[{"each":[1,2],"step":[0,300],"equipment":[{"id":"P{n}","component":"Pump","x":100,"y":100,"width":90}]}],` +
+			`"pipes":[{"points":[[145,445]],"from":{"equip":"P1"}}]}`, nil},
+		{"points moved by their step", `{"equipment":[{"id":"P","component":"Pump","x":100,"y":400,"width":90}],` +
+			`"units":[{"each":[1,2],"step":[0,300],"pipes":[{"points":[[145,145]]}]}]}`, nil},
+		{"to filled in", `{"equipment":[{"id":"P1","component":"Pump"},{"id":"P2","component":"Pump"}],` +
+			`"units":[{"each":[1,2],"pipes":[{"to":{"equip":"P{n}"}}]}]}`, nil},
+		{"a large number filled in", `{"units":[{"each":[1000001],"equipment":[{"id":"P{n}","component":"Pump"}]}],` +
+			`"pipes":[{"from":{"equip":"P1000001"}}]}`, nil},
+		{"no width is 120", doc(`{"id":"P","component":"Pump","x":100,"y":100}`, `{"points":[[210,145],[400,145]]}`), nil},
+		{"width from props", doc(`{"id":"P","component":"Pump","x":100,"y":100,"props":{"width":300}}`, `{"points":[[400,145]]}`), nil},
+		{"height from props", doc(`{"id":"P","component":"Pump","x":100,"y":100,"width":90,"props":{"height":300}}`, `{"points":[[145,400]]}`), nil},
+		{"the unit's own drawing, no size", doc(`{"id":"V","component":"Valve","x":100,"y":100}`, far), nil},
+		{"the unit's own drawing, sized", doc(`{"id":"V","component":"Valve","x":100,"y":100,"width":60}`, far), []string{`valve "V"`}},
+		{"no more than 20 of a screen", `{"units":[{"each":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22],"step":[0,200],` +
+			`"equipment":[{"id":"P","component":"Pump","x":900}]}],"pipes":[{"points":[[0,0]]}]}`, slices.Repeat([]string{`pump "P"`}, 20)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -51,6 +78,14 @@ func TestCheckWarnsOfAPumpWithoutPipes(t *testing.T) {
 			write("system.yaml", "version: 1\ninstances:\n  - { name: a }\nassign:\n  - { unit: u, on: a }\n")
 			write("units/u/nautilus.yaml", "name: u\n")
 			write("units/u/a.mimic.json", tc.doc)
+			if strings.HasPrefix(tc.name, "the unit's own drawing") {
+				write("units/u/hmi/src/lib/Valve.svelte", "<svg/>")
+			}
+			// Left out, as naut leaves them out.
+			for _, d := range []string{"build", "dist", "other"} {
+				write("units/u/"+d+"/b.mimic.json", doc(pump, far))
+			}
+			write("units/u/other/nautilus.yaml", "name: other\n")
 			fs, err := Check(dir)
 			if err != nil {
 				t.Fatal(err)
@@ -77,5 +112,38 @@ func TestExampleScreenHasNoUnpipedSymbol(t *testing.T) {
 	}
 	for _, f := range fs {
 		t.Errorf("%s", f)
+	}
+}
+
+// A small file can ask for far more than it holds. None of it is written out.
+func TestCheckDoesNotWriteOutAHugeScreen(t *testing.T) {
+	values := strings.Repeat("1,", 1998) + "1"
+	points := strings.Repeat("[1,1],", 19999) + "[1,1]"
+	long := strings.Repeat("x", 100_000)
+	for name, unit := range map[string]string{
+		"points":        `{"each":[` + values + `],"pipes":[{"points":[` + points + `]}]}`,
+		"items":         `{"each":[` + values + `],"equipment":[{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}]}`,
+		"a long name":   `{"each":[` + values + `],"equipment":[{"id":"` + long + `{n}"}]}`,
+		"a long value":  `{"each":["` + long + `"],"equipment":[{"id":"` + strings.Repeat("{n}", 100_000) + `"}]}`,
+		"a filled name": `{"each":["` + long[:200] + `"],"equipment":[{"id":"` + strings.Repeat("{n}", 66) + `"}]}`,
+		"not one value": `{"each":[{"a":1}],"equipment":[{"id":"{n}"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var doc screenDoc
+			text := `{"equipment":[{"id":"P","component":"Pump","x":900}],"pipes":[{"points":[[0,0]]}],"units":[` + unit + `]}`
+			if err := json.Unmarshal([]byte(text), &doc); err != nil {
+				t.Fatal(err)
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, ok := doc.written()
+			runtime.ReadMemStats(&after)
+			if ok {
+				t.Error("the screen was looked at")
+			}
+			if n := after.TotalAlloc - before.TotalAlloc; n > 4<<20 {
+				t.Errorf("allocated %d bytes", n)
+			}
+		})
 	}
 }

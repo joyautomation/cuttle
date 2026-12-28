@@ -22,7 +22,8 @@ already released. See `../README.md` for the fleet-wide version check.
 
 - `fleet.st` — the fleet-wide rollups (`SitesOnline`, `AnyPumpRunning`,
   `SystemDemandLps`, `TankLevelPct`), guarded on each site's own
-  `__Online`.
+  `__Online`, and the `…Flowing` tags the screen's pipes read: a pump
+  running at a site that is online.
 - `overview.fbd` — the informational well-dispatch flags
   (`Well1Called`/`Well2Called`), by tank level. *Open With → Function
   Block Diagram*.

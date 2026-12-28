@@ -16,7 +16,7 @@
 			"id": "WELL1_PUMP1",
 			"component": "Pump",
 			"x": 240,
-			"y": 104,
+			"y": 104.25,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well1_Pump1.Run", "speedPct": "Well1_Pump1.SpeedHz" }
@@ -35,7 +35,7 @@
 			"id": "WELL2_PUMP1",
 			"component": "Pump",
 			"x": 240,
-			"y": 384,
+			"y": 384.25,
 			"width": 90,
 			"label": "P-1",
 			"bind": { "running": "Well2_Pump1.Run", "speedPct": "Well2_Pump1.SpeedHz" }
