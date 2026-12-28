@@ -233,6 +233,12 @@ func Check(dir string) ([]Finding, error) {
 		units[u] = c.loadUnit(u)
 	}
 	c.resolve(order, units)
+	// Last: advice must not take the place of an error under maxFindings.
+	for _, u := range names {
+		if units[u] != nil {
+			c.screens(u)
+		}
+	}
 	return c.findings, nil
 }
 

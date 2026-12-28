@@ -178,6 +178,16 @@ tests:
         advance: 5s
         expect: { Well1_Pump1_SpeedSP: 30.0 }
 
+  - name: a dark site's pipes don't show flow
+    suspend: [sim]
+    given: { Well1__Online: true, Well1_Pump1.Run: true, Booster1__Online: true, Booster1_Pump1.Run: true }
+    steps:
+      - scans: 1
+        expect: { Well1_Flowing: true, Booster1_P1Flowing: true, Booster1_P2Flowing: false }
+      - given: { Well1__Online: false, Booster1__Online: false }
+        scans: 1
+        expect: { Well1_Flowing: false, Booster1_P1Flowing: false }
+
   - name: a dark site suppresses its own pump-fault alarm instead of leaving it active
     suspend: [sim]
     given: {
