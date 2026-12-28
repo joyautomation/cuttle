@@ -63,7 +63,7 @@ func (b *Builder) makeWay(ctx context.Context, all []store.Request) bool {
 			return err
 		}
 		if x.Remote == nil || x.Remote.Staged != r.Remote.Staged {
-			return &store.WrongStateError{State: x.State, Why: "its staged commit was dropped"}
+			return &store.WrongStateError{State: x.Shown(), Why: "its staged commit was dropped"}
 		}
 		x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(x.ID),
 			Detail: putBackNote + rv.ID + ", which " + whoSent(*rv)}

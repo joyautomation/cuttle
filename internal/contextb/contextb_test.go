@@ -199,3 +199,16 @@ func TestPartialTagsAndBadSecondUnitDir(t *testing.T) {
 		t.Errorf("defaulted to a unit with another directory present:\n%s", s)
 	}
 }
+
+// With two instances an agent is told what this one can't know of the other's units.
+func TestContextOfAUnitOnAnotherInstance(t *testing.T) {
+	root := tree(t)
+	write(t, root, "system.yaml", "version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}, {unit: well, on: b}]\nroles: [{role: builder, on: a}]\n")
+	s := build(t, root, store.Request{ID: "r-20261212-0004", Where: store.Where{Unit: "well"}})
+	for _, want := range []string{"instance `a` is assigned: `lift`", "instance `b` is assigned: `well`",
+		"This Cuttle is on `a`", "don't call it applied", "Not read: the unit is assigned to instance `b`."} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+}

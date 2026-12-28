@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
+	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -74,7 +74,7 @@
 	// What Cuttle's last start did is not in the request: only an ended one can have it.
 	let inst = $state<InstanceEvent>();
 	// So can a revert that is on the plant before its push: it is still applying.
-	const ended = $derived(d?.state === 'applied' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
+	const ended = $derived(d?.state === 'applied' || d?.state === 'applied-here' || d?.state === 'unconfirmed' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
 	const loadInst = () => client.instance().then((i) => (inst = i), () => {});
 	$effect(() => { void id; void tick; void heard; if (ended) void untrack(loadInst); });
 	const sinceStart = $derived(ended ? startLines(id, inst) : []);
@@ -398,10 +398,11 @@
 			<h3>Result</h3>
 			{#if d.merge}<p>Merged into main as <code>{clean(d.merge).slice(0, 12)}</code>.</p>{/if}
 			{#if d.apply}
-				<p class={d.apply.ok ? 'ok' : 'bad'}>{d.apply.ok ? 'Applied to every unit.' : d.apply.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.'}</p>
+				{@const head = resultHead(d.apply)}
+				<p class={head.tone}>{head.text}</p>
 				{#if d.apply.error}<p class="bad">The last try didn't get to any unit: {clean(d.apply.error)}{#if d.apply.units.length}. What each unit runs is from the try before:{/if}</p>{/if}
 				{#if d.apply.at_start}<p class="notice">{atStartText(d.apply)}</p>{/if}
-				{#each d.apply.units as u}
+				{#each d.apply.units.filter((u) => !(d?.apply?.none_here && u.ok && u.action === 'none')) as u}
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(unitSaid(u))}{u.error ? ` (${clean(u.error)})` : ''}</p>
 					{@const runs = runsNow(d, u.unit, inst)}
 					{#if runs}<p class="unit">{runs}</p>{/if}

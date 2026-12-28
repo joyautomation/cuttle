@@ -122,7 +122,7 @@ func (s *Service) twinChanged(id string) {
 		return
 	}
 	s.hub.publish(api.StreamEvent{Name: api.EventState, Unit: r.Where.Unit,
-		State: &api.StateEvent{ID: id, State: r.State, Round: latestN(r)}})
+		State: &api.StateEvent{ID: id, State: r.Shown(), Round: latestN(r)}})
 }
 
 // costText shows a cost event's micro-dollars as dollars: "14000" is
@@ -290,7 +290,7 @@ func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) 
 	}
 	id, err := s.create(r, st, check, filed)
 	if errors.Is(err, errFiledAlready) {
-		return api.CreateResponse{ID: first.ID, Already: first.State}, nil
+		return api.CreateResponse{ID: first.ID, Already: first.Shown()}, nil
 	}
 	if err != nil {
 		return api.CreateResponse{}, err
@@ -560,7 +560,11 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 }
 
 func summary(r store.Request) api.Summary {
-	return api.Summary{ID: r.ID, Title: r.Title, State: r.State, Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
+	var away []contract.Elsewhere
+	if r.Apply != nil {
+		away = r.Apply.Elsewhere
+	}
+	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: len(r.Flags), PickedBy: r.PickedBy}
 }
 
@@ -721,7 +725,9 @@ func (s *Service) bare(r store.Request) api.Detail {
 	for i := range r.Rounds {
 		r.Rounds[i].Lease, r.Rounds[i].UploadToken = "", ""
 	}
-	d := api.Detail{Request: r, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
+	shown := r
+	shown.State = r.Shown()
+	d := api.Detail{Request: shown, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
 	if l := r.Latest(); l != nil {
 		d.Round, d.Commit, d.Tree, d.TimedOut = l.N, l.Commit, l.Tree, l.TimedOut
 	}
@@ -815,7 +821,7 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 		}
 		l := r.Latest()
 		if l == nil || len(l.Questions) == 0 {
-			return &store.WrongStateError{State: r.State, Why: "the latest round asked nothing"}
+			return &store.WrongStateError{State: r.Shown(), Why: "the latest round asked nothing"}
 		}
 		// A round kept by a Cuttle from before can ask the same words more
 		// than once, apart from space at the ends: each asking takes its own
@@ -885,7 +891,7 @@ func (s *Service) Comment(ctx context.Context, c api.Caller, id string, b api.Co
 		if r.RevertOf != "" {
 			// A revert runs no agent, so there is no one to comment to:
 			// reject it, or approve it.
-			return &store.WrongStateError{State: r.State, Why: "a revert takes no comments"}
+			return &store.WrongStateError{State: r.Shown(), Why: "a revert takes no comments"}
 		}
 		if err := ownerOnly(c, r, "comments on it", "comment on it"); err != nil {
 			return err
@@ -920,15 +926,18 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 				return api.Detail{}, err
 			}
 			if !plain {
-				return api.Detail{}, &store.WrongStateError{State: r.State, Why: notPlain(r)}
+				return api.Detail{}, &store.WrongStateError{State: r.Shown(), Why: notPlain(r)}
 			}
 			switch moved, looked := s.nautNow(ctx); {
 			case !looked:
-				return api.Detail{}, &store.WrongStateError{State: r.State, Why: whyNautUnseen}
+				return api.Detail{}, &store.WrongStateError{State: r.Shown(), Why: whyNautUnseen}
 			case moved:
-				return api.Detail{}, &store.WrongStateError{State: r.State, Why: whyNautMoved}
+				return api.Detail{}, &store.WrongStateError{State: r.Shown(), Why: whyNautMoved}
 			}
 		}
+	}
+	if err := s.keepsBuilder(id, b.Commit); err != nil {
+		return api.Detail{}, err
 	}
 	at := s.Now().UTC()
 	settle, err := s.Builder.choosePutBack(ctx, id, at, b)
@@ -954,6 +963,27 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
 	}
 	return d, err
+}
+
+// keepsBuilder refuses a commit whose system.yaml this Cuttle could not start on again: one
+// that takes its instance out, or gives the builder role to another. A file that can't be
+// read is the checks' to say.
+func (s *Service) keepsBuilder(id, commit string) error {
+	if s.Builder.System == nil || commit == "" {
+		return nil
+	}
+	sys, err := s.Builder.System(commit)
+	if err != nil {
+		return nil
+	}
+	if err := sys.CanServe(s.Builder.Instance); err != nil {
+		r, gerr := s.get(id)
+		if gerr != nil {
+			return gerr
+		}
+		return &store.WrongStateError{State: r.Shown(), Why: cantMove(err)}
+	}
+	return nil
 }
 
 // ApplyNow implements api.Service: a person puts an approved revert on the plant before the
@@ -1068,7 +1098,7 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 		return api.CreateResponse{}, err
 	}
 	if (target.State != store.Applied && target.State != store.ApplyFailed) || target.Merge == "" {
-		return api.CreateResponse{}, &store.WrongStateError{State: target.State, Why: "only an applied request can be reverted"}
+		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: "only an applied request can be reverted"}
 	}
 	// These words are Cuttle's, so they don't repeat a key, or the start of one
 	// where the title was cut.
@@ -1085,10 +1115,10 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 			return err
 		}
 		if x := byID(all)[id]; x == nil || x.State != target.State {
-			return &store.WrongStateError{State: target.State, Why: "the request has moved on"}
+			return &store.WrongStateError{State: target.Shown(), Why: "the request has moved on"}
 		}
 		if x := openRevert(all, id); x != "" {
-			return &store.WrongStateError{State: target.State, Why: "request " + x + " is reverting it already"}
+			return &store.WrongStateError{State: target.Shown(), Why: "request " + x + " is reverting it already"}
 		}
 		return nil
 	}, nil)

@@ -25,6 +25,12 @@ const (
 )
 
 // States lists every state, in lifecycle order.
+// Values that Shown gives for an Applied request. No request is stored with them.
+const (
+	AppliedHere State = "applied-here" // applied here; some unit elsewhere isn't confirmed
+	Unconfirmed State = "unconfirmed"  // merged; it reaches only units elsewhere
+)
+
 var States = []State{Queued, Working, Questions, Gating, Review, Approved, Applying, Applied, Rejected, ApplyFailed, Failed}
 
 // transitions is the whole state machine. Anything not listed is refused.

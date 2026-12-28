@@ -56,6 +56,18 @@ func (r *Request) SetResult(res contract.ApplyResult) {
 	r.EndAgain()
 }
 
+// Shown is the state as a person or a program is told it: a request is "applied" only
+// if nothing that it changes runs on another instance.
+func (r Request) Shown() State {
+	switch {
+	case r.State != Applied || r.Apply == nil || len(r.Apply.Elsewhere) == 0:
+		return r.State
+	case r.Apply.NoneHere:
+		return Unconfirmed
+	}
+	return AppliedHere
+}
+
 // EndAgain ends a try that a person asked for: without SetResult, the last result stays.
 func (r *Request) EndAgain() {
 	r.Again = nil

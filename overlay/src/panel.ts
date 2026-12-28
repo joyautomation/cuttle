@@ -1,3 +1,4 @@
+import { awayText } from './card';
 import { ApiError } from './api';
 import { clean } from './safe';
 import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
@@ -19,7 +20,7 @@ export const needsYou = (s: string) => s === 'review' || s === 'questions';
 
 const LABELS: Record<string, string> = {
 	queued: 'Queued', working: 'Working', questions: 'Has questions', gating: 'Checking', review: 'Ready for review',
-	approved: 'Approved', applying: 'Applying', applied: 'Applied', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed',
+	approved: 'Approved', applying: 'Applying', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed',
 };
 export const stateLabel = (s: string) => LABELS[s] ?? s;
 
@@ -34,6 +35,7 @@ export function rowNotes(r: Summary): string[] {
 	if (r.picked_by) out.push(`picked up by ${clean(r.picked_by)}`);
 	if (r.state === 'queued' && r.waiting) out.push(WAITS[r.waiting] ?? 'waiting for a runner');
 	if (r.remote_wait) out.push(REMOTE[r.remote_wait] ?? 'waiting for the remote');
+	if (r.elsewhere?.length) out.push(awayText(r.elsewhere));
 	return out;
 }
 
@@ -124,7 +126,7 @@ export function startFeed(o: FeedOpts): () => void {
 				o.onState?.(ev);
 				// What the event doesn't carry: who picked it up or a wait on the remote (the same state
 				// and round again), and why a request that was just queued waits.
-				if (!next || ev.state === 'queued' || (old?.state === ev.state && old.round === ev.round)) void load();
+				if (!next || ev.state === 'queued' || ev.state === 'applied-here' || ev.state === 'unconfirmed' || (old?.state === ev.state && old.round === ev.round)) void load();
 			},
 		},
 	};

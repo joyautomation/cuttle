@@ -489,6 +489,26 @@ func (s Start) undoneIn(commit string, ms []Merge, by map[string]*store.Request)
 	return ""
 }
 
+// awayOf are the units of the request id that another instance runs. When they can't be
+// read again, they are as the last result of the request names them.
+func (b *Builder) awayOf(id string) []contract.Elsewhere {
+	r, err := b.Store.Get(id)
+	if err != nil {
+		return nil
+	}
+	var res contract.ApplyResult
+	name, err := b.elsewhere(context.Background(), r)
+	if err != nil {
+		b.Logf("cuttle serve: %s: %v", id, err)
+		if r.Apply != nil {
+			return r.Apply.Elsewhere
+		}
+		return nil
+	}
+	name(&res)
+	return res.Elsewhere
+}
+
 // Started tells people what the start did: the log, the revert's activity, and, until it
 // is out of date, GET /instance. It is called before Run.
 func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
@@ -533,6 +553,9 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 		b.Logf("cuttle serve: %s can't run %s, the start's commit (%s): %s", u.Unit, p.Commit, u.Error, text)
 	}
 	b.keepTried(p, res)
+	if v := p.Unpushed; v != nil {
+		v.Elsewhere = b.awayOf(v.Request)
+	}
 	b.mu.Lock()
 	b.unpushed, b.startFailed = p.Unpushed, failed
 	b.startApply = nil
@@ -542,9 +565,14 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 	b.mu.Unlock()
 
 	if v := p.Unpushed; v != nil {
-		text := "On the plant. The git server doesn't have it (" + p.why + ")"
-		if v.Why != api.UnpushedBehind && v.Why != api.UnpushedEmpty {
-			text = "On the plant. The git server isn't known to have it (" + p.why + ")"
+		text := "On the plant"
+		if len(v.Elsewhere) > 0 {
+			text = "Sent to the plant; " + contract.AwayText(v.Elsewhere)
+		}
+		if v.Why == api.UnpushedBehind || v.Why == api.UnpushedEmpty {
+			text += ". The git server doesn't have it (" + p.why + ")"
+		} else {
+			text += ". The git server isn't known to have it (" + p.why + ")"
 		}
 		if len(v.WentBack) > 0 {
 			text += ". Not on the plant, because of that: " + strings.Join(v.WentBack, ", ")

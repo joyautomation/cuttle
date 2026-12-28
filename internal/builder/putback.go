@@ -117,7 +117,7 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 	if err := r.CheckApprove(a.Round, a.Commit, a.Tree, a.Override); err != nil {
 		return nil, err
 	}
-	refused := func(why string) error { return &store.WrongStateError{State: r.State, Why: why} }
+	refused := func(why string) error { return &store.WrongStateError{State: r.Shown(), Why: why} }
 	if r.RevertOf == "" {
 		return nil, refused("only a revert puts old values back")
 	}

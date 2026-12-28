@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
+import type { Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -39,7 +39,7 @@ const failedStep = (f: FailedStep) => `${f.unit ? f.unit + ': ' : ''}${STEP[f.st
 /** Who took which failed checks upon themselves, once it is approved. A failed apply has words of its own. */
 export function overrodeText(d: Detail): string | undefined {
 	const o = d.decision?.overrode;
-	if (!o || !['approved', 'applying', 'applied'].includes(d.state)) return undefined;
+	if (!o || !['approved', 'applying', 'applied', 'applied-here', 'unconfirmed'].includes(d.state)) return undefined;
 	return clean(`Approved by ${d.decision!.by} although checks failed (${o.failed.map(failedStep).join('; ')}).`);
 }
 const STEP: Record<string, string> = { check: 'naut check', test: 'tests', 'cuttle-check': 'the check of the system' };
@@ -127,7 +127,7 @@ export function mergeEvents(have: AgentEvent[], more: AgentEvent[], max = 200): 
 }
 
 /** Can the reviewer file a revert? After a merge, whatever the apply result. */
-export const canRevert = (d: Detail): boolean => (d.state === 'applied' || d.state === 'apply-failed') && !!d.merge;
+export const canRevert = (d: Detail): boolean => ['applied', 'applied-here', 'unconfirmed', 'apply-failed'].includes(d.state) && !!d.merge;
 
 export const NEXT_ROUND: Record<string, string> = {
 	answers: 'Waiting to run again with your answers.', comment: 'Waiting to run again with your comment.',
@@ -230,7 +230,8 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 		return { red: true, lines: [`${by} is putting this revert on the plant before the git server has it (since ${when(a.at)}).`, ...(d.waiting ? [sentence(d.waiting.text)] : [])] };
 	}
 	if (!a.applied_at) return undefined;
-	if (d.state !== 'applying') return { red: false, lines: [`${by} ${d.apply?.ok ? 'put this on' : 'sent this to'} the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.${d.apply?.ok ? '' : ' It did not go onto every unit: the result below says which.'}`] };
+	const away = d.apply?.elsewhere?.length ? ` ${awayText(d.apply.elsewhere)}.` : '';
+	if (d.state !== 'applying') return { red: false, lines: [`${by} ${d.apply?.ok && !away ? 'put this on' : 'sent this to'} the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.${d.apply?.ok ? '' : ' It did not go onto every unit: the result below says which.'}${away}`] };
 	if (d.again) {
 		return { red: true, lines: [`${clean(d.again.by)} is putting this revert on the plant once more (since ${when(d.again.at)}).`,
 			...(d.waiting ? [sentence(d.waiting.text)] : []), ...(g?.main_pushed ? [] : ['Cuttle changes nothing else on the plant until the git server has it.'])] };
@@ -238,10 +239,11 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	if (g?.main_pushed) return undefined;
 	const next = g?.trouble === 'diverged' && !g.at_branch ? `Somebody changed main on the git server by hand. Cuttle goes on by itself once main there is at a commit that Cuttle made. The git server doesn't have the branch that the git commands for this need (cuttle/${clean(d.id)}); Cuttle keeps trying to put it there.`
 		: g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
-		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
+		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|sent to the plant; .*? not confirmed|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
 		: g?.trouble ? 'Cuttle can\'t reach the git server and keeps trying. If it is gone for good, start Cuttle with another one, or with none.' : 'Its push comes next.';
 	return { red: true, lines: [
-		d.apply?.ok ? `The plant runs this revert, and the git server isn't known to have it. ${by} put it there on ${when(a.applied_at)}.`
+		d.apply?.ok && away ? `${by} sent this revert to the plant on ${when(a.applied_at)}, before the git server had it.${away}`
+			: d.apply?.ok ? `The plant runs this revert, and the git server isn't known to have it. ${by} put it there on ${when(a.applied_at)}.`
 			: `This revert did not go onto every unit: the result below says which. ${by} sent it there on ${when(a.applied_at)}, before the git server had it.`,
 		'Cuttle changes nothing else on the plant until the git server has it.', next,
 	] };
@@ -295,6 +297,7 @@ export function gitFixOf(d: Detail): { say: string; commands: string } | undefin
 export const aheadNotice = (a: AheadRevert): { before: string; after: string } =>
 	!a.applied_at ? { before: `${clean(a.by)} is putting the revert `, after: ` on the plant before the git server has it (since ${when(a.at)}).` }
 	: a.again ? { before: `${clean(a.again.by)} is putting the revert `, after: ` on the plant once more (since ${when(a.again.at)}). Cuttle changes nothing else until the git server has it.` }
+	: a.ok && a.elsewhere?.length ? { before: 'The revert ', after: `, which the git server isn't known to have, is not on the whole plant: ${awayText(a.elsewhere)}. Cuttle changes nothing else until it is pushed.` }
 	: a.ok ? { before: 'The plant runs the revert ', after: `, which the git server isn't known to have. ${clean(a.by)} put it there on ${when(a.applied_at)}. Cuttle changes nothing else until it is pushed.` }
 	: { before: 'The revert ', after: ` did not go onto every unit of the plant (${when(a.applied_at)}). Cuttle changes nothing else until the git server has it.` };
 
@@ -557,6 +560,19 @@ export const unitOutcome = (u: UnitApply): string => (u.ok ? 'ok' : 'failed')
 /** A unit's line under its name: one the apply did nothing to says so; a failure keeps its action and outcome. */
 export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ? 'unchanged' : `${u.action}: ${unitOutcome(u)}`);
 
+/** Names the units that another instance runs: nothing here says what they run. */
+export const awayText = (e: Elsewhere[]): string =>
+	`${e.map((x) => (x.removed ? `${clean(x.unit)} (removed from ${clean(x.on)})` : `${clean(x.unit)} on ${clean(x.on)}`)).join(', ')} not confirmed`;
+
+/** The first line of the result. "Applied" is said only of what runs here. */
+export function resultHead(a: Apply): { tone: 'ok' | 'bad' | 'notice'; text: string } {
+	const failed = a.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.';
+	if (!a.elsewhere?.length) return a.ok ? { tone: 'ok', text: 'Applied to every unit.' } : { tone: 'bad', text: failed };
+	const away = awayText(a.elsewhere);
+	if (!a.ok) return { tone: 'bad', text: `${failed} ${away}.` };
+	return { tone: 'notice', text: a.none_here ? `Merged; ${away}.` : `Applied here; ${away}.` };
+}
+
 /** Whose result it is when Cuttle ended in the middle of the apply. */
 export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'
 	+ (a.ok ? '' : ' It was not tried again after that. If the machine was still starting up then, that can be why it failed.');
@@ -581,7 +597,7 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	const out: string[] = [];
 	const v = i?.unpushed_revert;
 	if (v?.request === id) {
-		out.push(`On the plant. ${SERVER[v.why] ?? SERVER.down} ${FIRST[v.why] ?? 'The'} next approved change takes it to the git server${v.along.length ? `, together with ${some(v.along)}` : ''}.`);
+		out.push(`${v.elsewhere?.length ? `Sent to the plant; ${awayText(v.elsewhere)}.` : 'On the plant.'} ${SERVER[v.why] ?? SERVER.down} ${FIRST[v.why] ?? 'The'} next approved change takes it to the git server${v.along.length ? `, together with ${some(v.along)}` : ''}.`);
 		if (v.went_back.length) out.push(`Not on the plant, because the git server isn't known to have them: ${some(v.went_back)}.`);
 	}
 	for (const u of i?.start_failed ?? []) {

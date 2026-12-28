@@ -120,7 +120,7 @@ func (b *Builder) ApplyRuns(ctx context.Context, r store.Request) ([]api.AgainUn
 
 // mayTryAgain is the offer for r, or a WrongStateError that says why there is none.
 func (b *Builder) mayTryAgain(ctx context.Context, r store.Request) (*api.AgainOffer, error) {
-	no := func(why string) error { return &store.WrongStateError{State: r.State, Why: why} }
+	no := func(why string) error { return &store.WrongStateError{State: r.Shown(), Why: why} }
 	if !r.CanApplyAgain() || r.Merge == "" {
 		return nil, no("it isn't a change that some unit didn't take")
 	}
@@ -204,11 +204,11 @@ func (b *Builder) saveAgain(r store.Request, by string, seen *int) (store.Reques
 		return store.Request{}, err
 	}
 	if x := openRevert(all, r.ID); x != "" {
-		return store.Request{}, &store.WrongStateError{State: r.State, Why: x + " is reverting it"}
+		return store.Request{}, &store.WrongStateError{State: r.Shown(), Why: x + " is reverting it"}
 	}
 	click := func(x *store.Request) error {
 		if seen == nil || *seen != x.Results || x.Results != r.Results || x.State != r.State || !x.CanApplyAgain() {
-			return &store.WrongStateError{State: x.State, Why: whyMoved}
+			return &store.WrongStateError{State: x.Shown(), Why: whyMoved}
 		}
 		x.Again = &store.Again{By: by, At: b.now().UTC()}
 		return nil

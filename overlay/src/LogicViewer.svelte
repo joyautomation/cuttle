@@ -104,7 +104,7 @@
 		// An apply announced while the page was hidden is not announced again: check() finds it by the hash.
 		const unsubscribe = typeof EventSource === 'undefined' ? undefined : sharedStream(client.base).subscribe({ on: { 'request.state': (m) => {
 			try {
-				if ((JSON.parse(m.data) as { state?: string }).state === 'applied') {
+				if ((JSON.parse(m.data) as { state?: string }).state === 'applied' || (JSON.parse(m.data) as { state?: string }).state === 'applied-here') {
 					clearTimeout(t); ctl?.abort(); seq++; loading = false; busy = false; shown = null; frameFail = ''; updating = true; err = '';
 					t = setTimeout(() => afterApply(0), 2500);
 				}

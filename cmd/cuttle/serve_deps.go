@@ -47,8 +47,12 @@ type plantStart struct {
 }
 
 func (p plantStart) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
-	if _, err := p.nauts.System(req.Commit); err != nil {
+	sys, err := p.nauts.System(req.Commit)
+	if err != nil {
 		return contract.ApplyResult{}, fmt.Errorf("reading system.yaml at %s: %w", req.Commit, err)
+	}
+	if err := sys.CanServe(p.inst.Name); err != nil {
+		return contract.ApplyResult{}, err
 	}
 	p.nauts.EndLeftovers(ctx)
 	return p.inst.Apply(ctx, req)
@@ -188,6 +192,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 	g := &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser}
 	b := &builder.Builder{
 		Store: d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran, Wanted: inst.Rec.Wanted,
+		Instance: name, System: inst.Nauts.System,
 		State: state, Attachments: att,
 		Gate:        g,
 		NautVersion: o.NautVersion, Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,

@@ -133,7 +133,11 @@ func (b *Builder) Build(ctx context.Context, r store.Request, tree, dir string) 
 		if len(f.partial) > 0 {
 			fmt.Fprintf(&w, "This table is partial: %s could not be read or parsed.\n\n", list(f.partial))
 		}
-		b.liveSection(ctx, &w, target, f)
+		if on := x.away[target]; on != "" {
+			fmt.Fprintf(&w, "## Live values\n\nNot read: the unit is assigned to instance %s.\n\n", val(on))
+		} else {
+			b.liveSection(ctx, &w, target, f)
+		}
 	} else {
 		w.WriteString("## Tags\n\nThe request names no unit, so no tag table. Tags declared in more than one unit:\n\n")
 		n := 0
@@ -189,8 +193,21 @@ func (x *rd) systemSection(w *bytes.Buffer, tree string) ([]string, int) {
 	} else if s, err := system.Parse(b); err != nil {
 		w.WriteString("system.yaml does not parse: " + val(err.Error()) + "\n\n")
 	} else {
+		runs := "runs"
+		if len(s.Instances) > 1 {
+			runs = "is assigned"
+		}
 		for _, i := range s.Instances {
-			fmt.Fprintf(w, "- instance %s runs: %s\n", val(i.Name), list(s.UnitsOn(i.Name)))
+			fmt.Fprintf(w, "- instance %s %s: %s\n", val(i.Name), runs, list(s.UnitsOn(i.Name)))
+		}
+		if len(s.Instances) > 1 {
+			x.away = map[string]string{}
+			for _, a := range s.Assign {
+				if a.On != s.Builder() {
+					x.away[a.Unit] = a.On
+				}
+			}
+			fmt.Fprintf(w, "\nThis Cuttle is on %s. It applies changes to that instance's units only: a change to a unit on another instance is not confirmed here, so don't call it applied.\n", val(s.Builder()))
 		}
 		w.WriteString("\n")
 	}
@@ -692,7 +709,11 @@ func (x *rd) readFile(p string) ([]byte, error) {
 // rd reads files under root, the resolved export. A directory symlinked out
 // of the tree must not be followed, so every path is resolved and checked
 // against root before it is opened.
-type rd struct{ root string }
+type rd struct {
+	root string
+	// away names the instance of each unit that another than the builder runs.
+	away map[string]string
+}
 
 func (x *rd) inside(p string) bool {
 	root := x.root

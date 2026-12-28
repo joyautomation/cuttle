@@ -9,6 +9,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 func ruleFailed(ids ...string) []store.GateStep {
@@ -67,6 +68,9 @@ func (e *orderEnv) detail(s *Service, id string) api.Detail {
 // record and the plant have it.
 func TestARevertIsApprovedAlthoughChecksFailed(t *testing.T) {
 	e, s, target, rv := overrideEnv(t, ruleFailed(testFailed, testFailed))
+	// With a system.yaml that serve can start on, the last look at it lets this through.
+	sys := liftElsewhere(t, "a")
+	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
 	d := e.detail(s, rv)
 	if d.Override == nil || d.Override.Hash == "" || d.Override.Blocked != "" || len(d.Override.Failed) != 1 || d.Override.Failed[0].Errors != 2 {
 		t.Fatalf("the card: %+v", d.Override)

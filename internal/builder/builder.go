@@ -18,6 +18,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -43,6 +44,10 @@ type Builder struct {
 	Gate    Gate
 	Twins   contract.Twins
 	Applier contract.Applier
+	// Instance is this instance's name, and System is system.yaml at a commit: an apply's
+	// result names the units that run elsewhere. Nil System: none is named.
+	Instance string
+	System   func(commit string) (*system.System, error)
 	// Runs is what each unit runs, of those that commit wants or that run now: its commit,
 	// or "" (reconcile.Reconciler.Runs). Nil: nobody knows.
 	Runs func(commit string) (map[string]string, error)
@@ -128,6 +133,7 @@ type Builder struct {
 	l           leases                 // the protocol's in-memory side (lease.go)
 	maps        mapCache               // runner-labels.yaml at the last commit read (labels.go)
 	nextLapse   time.Time              // the sweep's next due time (under mu)
+	canStart    string                 // the last commit that wouldStrand let through
 	unpushed    *api.UnpushedRevert    // what the start found, until a push carries it (start.go)
 	startFailed map[string]startFailed // by unit, those that couldn't run the start's commit
 	startApply  *startApply            // the start's result, while a request can take it for its own
@@ -492,7 +498,7 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 			if recovering {
 				r, err = b.Store.Update(r.ID, func(x *store.Request) error {
 					if x.State != store.Working {
-						return &store.WrongStateError{State: x.State, Why: "not working"}
+						return &store.WrongStateError{State: x.Shown(), Why: "not working"}
 					}
 					x.Interrupted++
 					return nil
@@ -953,7 +959,7 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	}
 	if r.State != store.Gating {
 		// A person withdrew it before the gate began: nothing is left to check.
-		return &store.WrongStateError{State: r.State, Why: "not in its checks"}
+		return &store.WrongStateError{State: r.Shown(), Why: "not in its checks"}
 	}
 	l := r.Latest()
 	if l == nil || l.Commit == "" {
@@ -1695,14 +1701,57 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 	return err
 }
 
-// converge asks the runtime to bring the plant to the merge.
+// converge asks the runtime to bring the plant to the merge. What names the units that run
+// elsewhere is read first: without it nothing is applied, as the result would say applied of
+// a unit that nothing here ran.
 func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
+	name, err := b.elsewhere(ctx, r)
+	if err != nil {
+		if Ending(ctx) {
+			return contract.ApplyResult{}, contract.ErrCutOff
+		}
+		return contract.ApplyResult{}, err
+	}
 	res, err := b.bring(ctx, r)
 	if err == nil {
 		b.nameLast(&res, r.Apply)
 		b.tellPutBack(r, &res)
+		name(&res)
 	}
 	return res, err
+}
+
+// elsewhere reads system.yaml as it was before and after r's merge, and gives what notes in
+// a result the units of the change that another instance runs.
+func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contract.ApplyResult), error) {
+	if b.System == nil {
+		return func(*contract.ApplyResult) {}, nil
+	}
+	next, err := b.System(r.Merge)
+	if err != nil {
+		return nil, fmt.Errorf("reading system.yaml of the change: %w", err)
+	}
+	prev, err := b.System(r.Base)
+	var refused system.Refused
+	if errors.As(err, &refused) {
+		prev = nil // one that this Cuttle refuses: the change may be what repairs it
+	} else if err != nil {
+		return nil, fmt.Errorf("reading system.yaml from before the change: %w", err)
+	}
+	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
+	if err != nil {
+		return nil, fmt.Errorf("comparing the change: %w", err)
+	}
+	paths := make([]string, len(d))
+	for i, f := range d {
+		paths[i] = f.Path
+	}
+	all := ChangedByUnit(paths)
+	away, none := system.Elsewhere(prev, next, b.Instance, func(unit string) bool {
+		own, root := reconcile.Touches(all, unit)
+		return own || root
+	})
+	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere = away, none }, nil
 }
 
 // nameLast has the line of a unit that is down and that this apply didn't bring up name the version

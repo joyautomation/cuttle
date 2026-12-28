@@ -119,7 +119,7 @@ func (b *Builder) keepOurs(ctx context.Context, id string) error {
 			return err
 		}
 		if x.Remote == nil {
-			return &store.WrongStateError{State: x.State, Why: "it has moved on"}
+			return &store.WrongStateError{State: x.Shown(), Why: "it has moved on"}
 		}
 		if err != nil {
 			x.Remote.AtBranch = ""
