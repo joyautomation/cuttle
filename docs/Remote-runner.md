@@ -280,13 +280,13 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\Cuttle\cuttle-hyperv.ps1
 
 - **`-Verify`** compares every setting on the PC with what it must be, and changes nothing.
 - **`-Start`** does the same, and starts the machine if all are right. The task `Cuttle-Start` does it when Windows is restarted. **Always start the machine this way, never in Hyper-V Manager:** that looks at nothing, and only the next round of the watch would find what is wrong.
-- **The task `Cuttle-Watch` looks every 10 minutes while the machine is on.** If a setting is wrong or can't be read, it shuts the machine down, or turns it off when that takes more than 2 minutes. A request that
+- **The task `Cuttle-Watch` looks every 10 minutes while the machine is on.** If a setting is wrong or can't be read, it turns the machine off at once, without a shutdown: a machine that was taken over needn't obey one. A request that
   is worked on then goes to a runner again. The usual reasons are a program that you installed, which put itself on the machine's network, and a VPN with public addresses. While `-Update` or another run of the script is
   at work, a round can come up to 5 minutes later.
 - **If the event log names something `bound to that adapter`,** a program put itself on the machine's network, and no mode of the script takes it off. Do it yourself, then run `-Start`:
   `Disable-NetAdapterBinding -Name 'vEthernet (CuttleNAT)' -AllBindings -ComponentID <the name in the log>`
 - **A machine that was taken down stays off** until Windows is restarted or you run `-Start`, and both look at everything first. Why it went is in the event log: Event Viewer, Windows Logs, Application, source `Cuttle`.
-  One that you stopped yourself with `Stop-VM cuttle` stays off in the same way.
+  One that you stopped yourself with `Stop-VM cuttle` stays off in the same way. If you asked it to shut down and it doesn't, restart Windows: until then Windows can't turn it off either.
 - **`-Update -Archive <new archive> -Sums <its SHA256SUMS>`** brings another release of Cuttle into the machine, which it starts if it is off, and restarts the runner, which ends a request that it works on. Use the script of that release for it: it takes the
   old one's place. Ubuntu's own updates come by themselves, with a restart at 04:00 when one needs it.
 - **Never export, checkpoint or copy the machine.** Its disk holds the token and the key, and an export of a machine that is on holds its memory too. If a copy got away, revoke the token and make a new key.

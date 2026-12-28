@@ -1,6 +1,8 @@
 # Tests of cuttle-hyperv.ps1 without Hyper-V, in Windows PowerShell 5.1: its reckoning, and -Verify against
-# a PC of made-up answers (taken from a real one), with each setting broken alone. It changes nothing.
+# a PC of made-up answers (taken from a real one), with each setting broken alone. It writes files of its own in the
+# temp folder and, only in CI, makes two tasks of its own; both go again. It does not run on a PC where a machine of Cuttle is.
 . (Join-Path $PSScriptRoot 'cuttle-hyperv.ps1')
+if ((Test-Installed) -or (Get-SourceLog)) { [Console]::WriteLine('A machine of Cuttle is on this PC, or something is left of one. These tests do not run beside it.'); exit 1 }
 $script:Failed = 0
 # Not Write-Host, for which there is a stand-in below.
 function Tell([string]$text) { [Console]::WriteLine($text) }
@@ -113,6 +115,27 @@ try {
         foreach ($x in '', '[]', '"x"', 'null') { Set-PrivateFile $SettingsFile $x; Refuses "settings that are $x" "can't be read as settings of Cuttle" { Read-Settings } }
         [IO.File]::Delete($SettingsFile); [IO.File]::WriteAllText($SettingsFile, (ConvertTo-Json $good))
         Refuses 'settings that take over the rights of the folder' "It isn't used" { Read-Settings }
+        # Another run replaces them just now. Start-Sleep stands for the time in which it ends, and counts.
+        & {
+            $script:Slept = 0; $script:Then = {}
+            function Start-Sleep { $script:Slept++; & $script:Then; [Threading.Thread]::Sleep(50) }
+            Refuses 'a wrong list, at once' "It isn't used" { Read-Settings }; Same 'a wrong list is looked at once' $script:Slept 0
+            [IO.File]::Delete($SettingsFile); Set-PrivateFile $SettingsFile '{"Version":1}'; Refuses 'another version, at once' 'made by another version' { Read-Settings }; Same 'another version is read once' $script:Slept 0
+            Set-PrivateFile $SettingsFile 'x'; Refuses 'no JSON, at once' 'JSON' { Read-Settings }; Same 'no JSON is read once' $script:Slept 0
+            Save-Settings $good; [IO.File]::Move($SettingsFile, "$SettingsFile.away")
+            $script:Then = { if ($script:Slept -eq 2) { [IO.File]::Move("$SettingsFile.away", $SettingsFile) } }
+            Same 'gone, then there' "$((Read-Settings).VmId) $script:Slept" "$id 2"
+            foreach ($what in 'read', 'replaced') {
+                $script:Slept = 0; $script:Held = [IO.File]::Open($SettingsFile, 'Open', 'Read', 'None'); $script:Then = { if ($script:Slept -eq 2) { $script:Held.Dispose() } }
+                try { if ($what -eq 'read') { [void](Read-Settings) } else { Save-Settings $good } } finally { $script:Held.Dispose() }
+                Same "in use, then ${what}" "$((Read-Settings).VmId) $script:Slept $(Test-Path "$SettingsFile.new")" "$id 2 False"
+            }
+            $script:Then = {}; $script:Held = [IO.File]::Open($SettingsFile, 'Open', 'Read', 'None')
+            try { Refuses 'in use for good' 'being used by another process' { Read-Settings } } finally { $script:Held.Dispose() }
+            [IO.File]::Delete($SettingsFile); $script:Slept = 0; $began = Get-Date
+            Refuses 'gone for good' 'is missing, so what belongs to Cuttle here is unknown' { Read-Settings }
+            Same 'gone for good: some seconds, not more' "$($script:Slept -gt 5) $(((Get-Date) - $began).TotalSeconds -lt 10)" 'True True'
+        }
     }
     [void](New-Item -ItemType Junction -Path "$t\link" -Value "$t\in")
     Same 'a link' @(Get-FileFaults "$t\link" 'folder' '') @("$t\link is a link")
@@ -209,7 +232,7 @@ try {
 } finally { if (Test-Path "$t\link") { [IO.Directory]::Delete("$t\link") }; if (Test-Path $t) { [IO.Directory]::Delete($t, $true) } }
 
 # --- the end of an installation whose runner doesn't run ---
-foreach ($l in "cuttle runner: token file /home/cuttle/.config/cuttle/runner-token holds no runner token (cuttle_rt_)`nactivating", "Cuttle doesn't take this runner's token, which was revoked`nfailed") { Same 'a wrong token' ((Get-RunnerFault $l) -like '*only its token is wrong*') $true }
+foreach ($l in "cuttle runner: token file /home/cuttle/.config/cuttle/runner-token holds no runner token (cuttle_rt_)`nactivating", "Cuttle doesn't take this runner's token, which was revoked`nfailed") { Same 'a wrong token' ((Get-RunnerFault $l) -like '*only its token is wrong*-Remove, then -Install*') $true }
 Same 'another fault of the runner' ((Get-RunnerFault "no key`nfailed") -like '*token*') $false
 
 # --- another firewall: by Windows's list of those that took a part over, and by those that say they are on ---
@@ -300,6 +323,20 @@ function Get-VMAssignableDevice { param($VMName) $Pc.Dda }
 function Get-FileFaults { param($path) if ((Split-Path -Leaf $path) -in $Pc.Gone + $Pc.Closed) { throw 'no such file' }; if ($path -eq $Dir) { $Pc.Files } elseif ($path -eq $Copy) { $Pc.CopyFaults } elseif ($path -eq $Root) { $Pc.RootFaults } elseif ($path -eq $SettingsFile) { $Pc.SettingsFaults } }
 function Get-SourceLog { $Pc.Log }
 function Get-ChildItem { $Pc.InDir | ForEach-Object { Obj @{ Name = $_; FullName = "$Dir\$_" } } }
+# From here on nothing reaches Windows: each command of the script that may change something throws, unless a test has a
+# stand-in for it. So does what writes the script's files. Such a call also counts by itself, since the script may catch it.
+$script:Reached = @()
+& {
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'cuttle-hyperv.ps1'), [ref]$null, [ref]$null)
+    $own = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+    $used = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -like '*-*' -and $_ -notin $own } | Sort-Object -Unique)
+    $harmless = 'New-Object', 'New-TimeSpan', 'New-ScheduledTaskAction', 'New-ScheduledTaskPrincipal', 'New-ScheduledTaskSettingsSet', 'New-ScheduledTaskTrigger', 'Set-StrictMode', 'Start-Sleep', 'Write-Host', 'Write-Warning'
+    $script:Guarded = @($used | Where-Object { $_ -notin $harmless -and $_ -notmatch '^(Get|Test|Read|Select|Where|ForEach|Sort|Split|Join|ConvertTo|ConvertFrom)-' }) + 'New-PrivateFile', 'New-PrivateFolder', 'Enter-Lock'
+}
+foreach ($f in $script:Guarded) { . ([scriptblock]::Create("function $f { `$script:Reached += '$f'; throw 'the test has no stand-in for $f' }")) }
+foreach ($f in 'Remove-EventLog', 'Register-ScheduledTask', 'Stop-VM', 'New-PrivateFile') { Refuses "$f without a stand-in" "no stand-in for $f" ([scriptblock]::Create("$f 'x' -ErrorAction SilentlyContinue")) }
+Same 'and it counts' $script:Reached @('Remove-EventLog', 'Register-ScheduledTask', 'Stop-VM', 'New-PrivateFile'); $script:Reached = @()
+
 $script:Said = @()
 function Write-Host { param($Object) $script:Said += "$Object" }
 function Wrong { $script:Said = @(); $n = Test-All $S; return @($n) + @($script:Said | Where-Object { $_ -like '  WRONG*' } | ForEach-Object { $_.Substring(9) }) }
@@ -427,27 +464,33 @@ foreach ($c in @(
     function Remove-Item { param($LiteralPath, [switch]$Recurse, [switch]$Force) $script:Did += "delete $LiteralPath" }
     function Did($what) { $script:Did += $what; if ($what -eq $Pc.Fails) { throw 'it does not go' } }
     function Named($kind, $name, $object) { if ($name) { "every $kind of the name" } else { "$kind $($object.Id)" } }
-    function Stop-VM { param($Name, $VM, [switch]$TurnOff, $Confirm) Did "stop $(Named 'machine' $Name $VM)" }
+    # One that is asked to shut down is no turn-off, and fails here.
+    function Stop-VM { param($Name, $VM, [switch]$TurnOff, [switch]$Force, $Confirm) if (-not $TurnOff) { throw 'asked' }; if ($script:Did -notcontains "stop $(Named 'machine' $Name $VM)") { Did "stop $(Named 'machine' $Name $VM)" } elseif ($Pc.Fails -like 'stop *') { throw 'it does not go' }; $VM.State = 'Off' }
+    $script:Now = [datetime]'2030-01-01T12:00:00'
+    function Get-Date { $script:Now }
+    function Start-Sleep { param($Seconds) $script:Now = $script:Now.AddSeconds($Seconds) }
     function Remove-VM { param($Name, $VM, [switch]$Force) Did "remove $(Named 'machine' $Name $VM)"; $Pc.Vm = $null }
     function Remove-VMSwitch { param($Name, $VMSwitch, [switch]$Force) Did "remove $(Named 'switch' $Name $VMSwitch)"; $Pc.SwitchType = '' }
     function Remove-NetNat { param($Name, $Confirm) Did "remove nat $Name" }
     function Remove-NetFirewallRule { param($Name) Did "remove rule $Name" }
+    function Remove-EventLog { param($Source, $ErrorAction) Did "remove events of $Source" }
     function Unregister-ScheduledTask { param($TaskName, $TaskPath, $Confirm) Did "remove task $TaskPath$TaskName" }
     function Enter-Lock { $script:Did += 'lock'; & $script:Meanwhile }
     function Read-Host { $script:Did += 'ask'; $script:Answer }
     $Yes = $false; $script:Answer = 'yes'; $script:Meanwhile = { }; [void]$Yes
     $rules = @($FirewallNames | ForEach-Object { "remove rule $_" })
-    $stop = "stop machine $id"; $noStart = "remove task \$TaskStart"; $vmGoes = 'ask', 'lock', $noStart, $stop, "remove machine $id", "remove task \$TaskWatch"
-    $whole = $vmGoes + 'remove nat CuttleNAT' + 'remove switch sw' + $rules
+    $stop = "stop machine $id"; $noStart = "remove task \$TaskStart"; $vmGoes = 'ask', 'lock', $stop, $noStart, "remove machine $id", "remove task \$TaskWatch"
+    $whole = $vmGoes + 'remove nat CuttleNAT' + 'remove switch sw' + $rules + 'remove events of Cuttle'
     foreach ($c in @(
             @('all of it', '', { }, $whole, ''),
             @('beside others of the same names', '', { $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }); $Pc.OtherSwitches = @(Obj @{ Name = 'CuttleNAT'; SwitchType = 'External'; Id = 'sw2' }) }, $whole, ''),
-            @('a machine that does not stop', $stop, { }, @('ask', 'lock', $noStart, $stop), 'Run -Remove again'),
+            @('a machine that does not go off', $stop, { }, @('ask', 'lock', $stop), 'it does not go). Nothing was deleted. Restart Windows'),
             @('a switch that does not go', 'remove switch sw', { }, @($vmGoes + 'remove nat CuttleNAT' + 'remove switch sw'), 'Run -Remove again'),
             @('a switch in use', '', { $Pc.OtherAdapters = @(Obj @{ VMName = 'other'; VMId = 'o'; SwitchName = 'CuttleNAT'; SwitchId = 'sw' }) }, $vmGoes, 'another machine uses it'),
             @('a switch that somebody changed', '', { $Pc.SwitchType = 'External' }, $vmGoes, 'somebody has changed it'),
             @('another answer', '', { $script:Answer = 'y' }, @('ask'), 'Nothing was deleted'),
             @('the watch took it down meanwhile', '', { $script:Meanwhile = { $Pc.Vm.State = 'Off' } }, @($whole | Where-Object { $_ -ne $stop }), ''),
+            @('it is saved, so it is off', '', { $Pc.Vm.State = 'Saved' }, @($whole | Where-Object { $_ -ne $stop }), ''),
             @('it is another list by now', '', { $script:Meanwhile = { $Pc.Nat = @() } }, @('ask', 'lock'), 'has changed since that list')
         )) {
         $script:Answer = 'yes'; $script:Meanwhile = { }
@@ -486,6 +529,8 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     function New-Key { Did 'New-Key'; 'ssh-ed25519 A b' }
     # What is written is what is read later; and the mark that both tasks are there comes after both.
     function Save-Settings($s) { Assert-Settings (ConvertTo-Json $s | ConvertFrom-Json); if ($s.Ready) { Did "ready after $($Pc.Tasks.Count)" } }
+    # After the look from inside it can also be a machine that doesn't obey.
+    function Stop-Machine { Did 'Stop-Machine'; if ($script:Ignores -and $script:Did -contains 'Test-FromInside') { throw 'nor does it shut down' } }
     function Remove-EmptyFolder($path) { Did "away: $(Split-Path -Leaf $path)" }
     function Exit-Lock { Did 'unlock' }
     function Get-SourceLog { }
@@ -519,11 +564,12 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
                 @('another installation is at work', 'Enter-Lock', 0, @('New-PrivateFolder', 'Enter-Lock', 'unlock', 'away: Cuttle'), 'belongs to the test', @('nothing on this PC was changed.')),
                 @('no copy, so no machine', 'Save-Copy', 0, $made[0..3], 'belongs to the test', @($anew)),
                 @('it reaches this PC from inside', 'Test-FromInside', 0, @($whole[0..($whole.Count - 6)] + 'Stop-Machine'), 'belongs to the test', @($anew)),
+                @('nor does it shut down then', 'Test-FromInside', 0, @($whole[0..($whole.Count - 6)] + 'Stop-Machine'), "belongs to the test`nnor does it shut down", @($anew)),
                 @('stopped before the secrets', 'Install-Cuttle', 0, $whole[0..($whole.Count - 5)], 'belongs to the test', @($anew)),
                 @('stopped at the first secret', 'secret runner-token', 0, $whole[0..($whole.Count - 2)], 'belongs to the test', @($on, $anew)),
                 @('a runner that does not run', '', 3, $whole, 'does not run', @($on, $anew))
             )) {
-            $Pc = New-Pc; $Pc.Tasks = @(); $script:Did = @(); $script:Fresh = @(); $script:Looks = 0; $script:Fails = $c[1]; $script:RunnerCode = $c[2]; $script:Changed = $false; $script:Handed = ''
+            $Pc = New-Pc; $Pc.Tasks = @(); $script:Did = @(); $script:Fresh = @(); $script:Looks = 0; $script:Fails = $c[1]; $script:Ignores = $c[0] -like 'nor does*'; $script:RunnerCode = $c[2]; $script:Changed = $false; $script:Handed = ''
             # The folder of the lab's PC may be there; this is about a new one.
             function Test-Path { $false }
             if ($c[4]) { Refuses "installing: $($c[0])" $c[4] { Invoke-Install } } else { Invoke-Install }
@@ -547,13 +593,14 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     function Enter-Lock { param($seconds) if ($script:Taken) { $script:Did += "wait $seconds"; $script:Now = $script:Now.AddSeconds($seconds); throw 'at work' }; $script:Did += 'lock' }
     function Write-EventLog { param($LogName, $Source, $EventId, $EntryType, $Message) $script:Did += "event $EventId"; $script:Events += $Message }
     function Start-VM { param($Name) $script:Did += "start $Name"; $Pc.Vm.State = $script:Becomes; if ($script:StartFails) { throw 'no memory' } }
-    # Obeys: it shuts down when it is asked to. Goes: it can be turned off.
-    function Stop-VM { param($VM, [switch]$TurnOff, [switch]$Force, $Confirm, [switch]$AsJob)
-        $script:Did += "$(if ($TurnOff) { 'turn off' } else { 'shut down' }) $(if ($VM -eq $Pc.Vm) { 'ours' } else { 'ANOTHER' })"
-        if ($TurnOff) { if (-not $script:Goes) { throw 'it does not go' }; $VM.State = 'Off' } else { if (-not $AsJob) { throw 'without a limit' }; if ($script:RefusesToShut) { throw 'its service is off' }; if ($script:Obeys) { $VM.State = 'Off' }; Obj @{ State = $(if ($script:JobFails) { 'Failed' } else { 'Running' }) } } }
+    # GoesAfter: so many tries to turn it off are refused, as while it shuts down for somebody else.
+    function Stop-VM { param($VM, [switch]$TurnOff, [switch]$Force, $Confirm)
+        if (-not $TurnOff) { throw 'it must not be asked' }
+        if ($script:Tries++ -eq 0) { $script:Did += "turn off $(if ($VM -eq $Pc.Vm) { 'ours' } else { 'ANOTHER' })" }
+        if ($script:Tries -le $script:GoesAfter) { throw "its state`nforbids it" }; $VM.State = 'Off' }
     $open = { $Pc.Acl = @() }
     $kept = $S
-    $off = 'lock', 'shut down ours', 'event 3'
+    $off = 'lock', 'turn off ours', 'event 3'
     foreach ($c in @(
             # What; is it on; what is changed; what is done; how it ends; seconds slept
             @('watch', 'all is right', 'Running', { }, @('lock'), '', 0),
@@ -565,30 +612,28 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
             @('watch', 'the settings cannot be read', 'Running', { $script:NoSettings = $true }, $off, '', 0),
             @('watch', 'nor can the disks', 'Running', { $script:NoSettings = $true; $script:NoDisks = $true }, $off, '', 0),
             @('watch', 'beside another of its name', 'Running', { & $open; $Pc.OtherVms = @(Obj @{ Name = 'cuttle'; State = 'Running'; Id = 'o' }) }, $off, '', 10),
-            @('watch', 'it does not shut down', 'Running', { & $open; $script:Obeys = $false }, @('lock', 'shut down ours', 'turn off ours', 'event 3'), '', 130),
-            @('watch', 'it cannot be asked to shut down', 'Running', { & $open; $script:RefusesToShut = $true }, @('lock', 'shut down ours', 'turn off ours', 'event 3'), '', 10),
-            @('watch', 'its shutdown fails', 'Running', { & $open; $script:Obeys = $false; $script:JobFails = $true }, @('lock', 'shut down ours', 'turn off ours', 'event 3'), '', 10),
+            @('watch', 'it shuts down for somebody else just now', 'Running', { & $open; $script:GoesAfter = 3 }, $off, '', 13),
             @('watch', 'it is paused', 'Paused', $open, $off, '', 10),
             @('watch', 'it is starting', 'Starting', $open, $off, '', 10),
             @('watch', 'it is saved', 'Saved', $open, @('lock'), '', 0),
-            @('watch', 'somebody else may have changed the folder', 'Running', { $Pc.RootFaults = @('x') }, @('shut down ours', 'event 3'), '', 0),
+            @('watch', 'somebody else may have changed the folder', 'Running', { $Pc.RootFaults = @('x') }, @('turn off ours', 'event 3'), '', 0),
             @('watch', 'what must be cannot be told', 'Running', { $script:S = Obj @{ VmId = $id; Ready = $true } }, $off, '', 10),
             @('watch', 'an installation is at work', 'Running', { $script:S.Ready = $false; $Pc.Tasks = @($Pc.Tasks[1]); $script:Taken = $true }, @('wait 0', 'event 5', "wait $LockSeconds"), '', 0),
             @('watch', 'an installation is at work, and a rule is gone', 'Running', { & $open; $script:S.Ready = $false; $Pc.Tasks = @($Pc.Tasks[1]) }, $off, '', 10),
             @('watch', 'an installation is at work, and its own task is gone', 'Running', { $script:S.Ready = $false; $Pc.Tasks = @() }, $off, '', 10),
             @('watch', 'the installation was cut off before its mark', 'Running', { $script:S.Ready = $false }, @('lock'), '', 0),
             @('watch', 'the task that starts it is gone', 'Running', { $Pc.Tasks = @($Pc.Tasks[1]) }, $off, '', 10),
-            @('watch', 'it cannot be stopped', 'Running', { & $open; $script:Obeys = $false; $script:Goes = $false }, @('lock', 'shut down ours', 'turn off ours', 'event 4'), 'still on', 130),
+            @('watch', 'it cannot be stopped', 'Running', { & $open; $script:GoesAfter = 1000 }, @('lock', 'turn off ours', 'event 4'), 'still on', 30),
             @('watch', 'Hyper-V does not answer', 'Running', { $script:NoVms = $true }, @('lock', 'event 4'), 'no answer', 0),
-            @('watch', 'the lock is taken, and a rule is gone', 'Running', { & $open; $script:Taken = $true }, @('wait 0', 'event 5', "wait $LockSeconds", 'shut down ours', 'event 3'), '', 10),
+            @('watch', 'the lock is taken, and a rule is gone', 'Running', { & $open; $script:Taken = $true }, @('wait 0', 'event 5', "wait $LockSeconds", 'turn off ours', 'event 3'), '', 10),
             @('start', 'all is right', 'Off', { }, @('lock', 'start cuttle', 'event 1'), '', 0),
             @('start', 'it is on', 'Running', { }, @('lock'), '', 0),
             @('start', 'a rule is gone', 'Off', $open, @('lock', 'event 2'), 'the rules on its adapter', 0),
             @('start', 'a rule is gone and it is on', 'Running', $open, @($off + 'event 2'), 'the rules on its adapter', 10),
             @('start', 'the same just after Windows has started', 'Running', { & $open; $script:Boot = $script:Now }, @($off + 'event 2'), 'the rules on its adapter', 10),
             @('start', 'it is on, and wrong for a moment', 'Running', { & $open; $script:HealsAfter = 10 }, @('lock'), '', 10),
-            @('start', 'it is on and cannot be stopped', 'Running', { & $open; $script:Obeys = $script:Goes = $false }, @('lock', 'shut down ours', 'turn off ours', 'event 4', 'event 2'), 'the rules on its adapter', 130),
-            @('start', 'it is paused at once', 'Off', { $script:Becomes = 'Paused' }, @('lock', 'start cuttle', 'shut down ours', 'event 3', 'event 2'), 'It is Paused', 0),
+            @('start', 'it is on and cannot be stopped', 'Running', { & $open; $script:GoesAfter = 1000 }, @('lock', 'turn off ours', 'event 4', 'event 2'), 'the rules on its adapter', 30),
+            @('start', 'it is paused at once', 'Off', { $script:Becomes = 'Paused' }, @('lock', 'start cuttle', 'turn off ours', 'event 3', 'event 2'), 'It is Paused', 0),
             @('start', 'Hyper-V refuses', 'Off', { $script:Becomes = 'Off'; $script:StartFails = $true }, @('lock', 'start cuttle', 'event 2'), 'no memory', 0),
             @('start', 'Hyper-V does not answer', 'Off', { $script:NoVms = $true }, @('lock', 'event 2'), 'no answer', 0),
             @('start', 'somebody else may have changed the folder', 'Off', { $Pc.RootFaults = @('x') }, @('event 2'), 'Nothing in it is used', 0),
@@ -605,7 +650,7 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
         $script:S = $kept.PSObject.Copy()
         $Pc = New-Pc; $Pc.Vm.State = $c[2]; $script:Did = @(); $script:Events = @(); $script:Slept = 0; $script:Boot = $script:Now.AddDays(-1)
         $script:Becomes = 'Running'; $script:StartFails = $false; $script:HealsAfter = [int]::MaxValue
-        $script:Obeys = $script:Goes = $true; $script:RefusesToShut = $script:JobFails = $script:NoSettings = $script:Taken = $script:NoDisks = $script:NoVms = $false
+        $script:GoesAfter = $script:Tries = 0; $script:NoSettings = $script:Taken = $script:NoDisks = $script:NoVms = $false
         function Get-VM { param($Name) if ($script:NoVms) { throw 'no answer' }; @($Pc.Vm) + $Pc.OtherVms | Where-Object { $_ } }
         function Get-VMHardDiskDrive { param($VMName, $VM) if ($script:NoDisks) { throw 'no disks' }; $(if (-not $VM -or $VM -eq $Pc.Vm) { $Pc.Disks } else { 'D:\theirs.vhdx' }) | ForEach-Object { Obj @{ Path = $_ } } }
         & $c[3]
@@ -618,8 +663,25 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
             $is = if ($script:NoVms) { "*Whether it is on can't be told.*" } elseif ($Pc.Vm.State -eq 'Off') { '*was not started. It stays off*' } else { "*it is on. $TaskWatch looks at it*" }
             Same "$($c[0]), the log says how it is: $($c[1])" ($script:Events[-1] -like $is) $true
         }
+        if ($script:Did -contains 'event 4' -and -not $script:NoVms) { Same "$($c[0]), the log says what ends it: $($c[1])" ([bool]@($script:Events -like '*(it is still Running: its state forbids it). Restart Windows, which ends it.*')) $true }
         foreach ($e in $script:Events) { if ($e -like '*was shut*' -or $e -like '*was turned*' -or $e -like '*It stays off*') { Same "$($c[0]), the log says the way back: $($c[1])" ($e -like "*stays off until Windows is restarted or somebody runs*$Copy -Start*") $true } }
         if ("$($script:Did)" -like '*event 3*' -and -not $script:NoSettings -and -not $Pc.RootFaults -and $Pc.Acl.Count -eq 0) { Same "$($c[0]), the log says why: $($c[1])" ("$($script:Events)" -replace '(?s).*(the rules on its adapter: .{13}).*', '$1') 'the rules on its adapter: is missing: I' }
+    }
+
+    # Asked to shut down, by -Install and -Update
+    foreach ($c in @(
+            @('it does', { $script:Goes = 5 }, '', 5),
+            @('it is off', { $Pc.Vm.State = 'Off' }, '', 0),
+            @('it ignores that', { }, "The machine doesn't shut down. Restart Windows, which ends it.", 181),
+            @('Windows refuses', { $script:Asked = 'throw' }, "The machine doesn't shut down (its service is off). Restart Windows, which ends it.", 0),
+            @('that fails', { $script:Asked = 'Failed' }, "The machine doesn't shut down. Restart Windows, which ends it.", 0)
+        )) {
+        function Stop-VM { param($Name, [switch]$TurnOff, [switch]$Force, $Confirm, [switch]$AsJob) if ($Name -ne $VmName -or $TurnOff -or -not $AsJob) { throw 'not that way' }; if ($script:Asked -eq 'throw') { throw 'its service is off' }; Obj @{ State = $script:Asked } }
+        function Start-Sleep { param($Seconds) $script:Now = $script:Now.AddSeconds($Seconds); $script:Slept += $Seconds; if ($script:Slept -ge $script:Goes) { $Pc.Vm.State = 'Off' } }
+        $Pc = New-Pc; $Pc.Vm.State = 'Running'; $script:Slept = 0; $script:Goes = [int]::MaxValue; $script:Asked = 'Running'; $script:NoVms = $false
+        & $c[1]
+        if ($c[2]) { Refuses "asked to shut down: $($c[0])" $c[2] { Stop-Machine } } else { Stop-Machine; Same "asked to shut down: $($c[0])" $Pc.Vm.State 'Off' }
+        Same "asked to shut down, slept: $($c[0])" $script:Slept $c[3]
     }
 
     # -Update
@@ -657,7 +719,8 @@ Same 'the folder of the copy' (Split-Path $Copy) $Root
     }
 }
 
-Remove-Item Function:\Write-Host
+Microsoft.PowerShell.Management\Remove-Item Function:\Write-Host
+Same 'what would have reached Windows' $script:Reached @()
 if ($script:Failed) { Write-Host "$script:Failed failed"; exit 1 }
 Write-Host 'all passed'
 exit 0

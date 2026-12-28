@@ -29,7 +29,7 @@
 #   four rules of Windows Firewall  CuttleNAT-*, for that network's adapter only
 #   the virtual machine cuttle      with rules on its adapter that keep it off this PC and off your network
 #   two tasks of Windows          Cuttle-Start, when Windows is started anew: -Start. Cuttle-Watch, every 10 minutes: -Watch, which compares
-#                                   every setting while the machine is on, and takes the machine down if one is wrong
+#                                   every setting while the machine is on, and turns the machine off if one is wrong
 #   the source Cuttle               in Windows's event log "Application", where these two say what they did
 # There is no switch to leave a part of this out: where one can't be had, there is no runner.
 [CmdletBinding()]
@@ -259,6 +259,8 @@ function Get-Allowed([string]$what, [string]$vmId) {
 
 function Get-FileFaults([string]$path, [string]$what, [string]$vmId) {
     $i = Get-Item -LiteralPath $path -Force
+    # So Windows says it when the file went away since that line.
+    if ([int]$i.Attributes -eq -1) { throw (New-Object IO.FileNotFoundException "$path is gone") }
     if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$path is a link" }
     foreach ($f in Get-AclFaults (Get-Acl -LiteralPath $path).Sddl (Get-Allowed $what $vmId) ($what -ne 'disk')) { "${path}: $f" }
 }
@@ -292,13 +294,33 @@ function Assert-Folders([bool]$both) {
     if ($faults) { Stop-Here "Somebody else than an administrator may have changed Cuttle's folder: $($faults -join '; '). Nothing in it is used." }
 }
 
+# Whether a file was gone or in use: 32 and 33 are in use, and 1175 to 1177 a replacement that Windows didn't finish.
+function Test-Passing($fault) {
+    if ("$($fault.CategoryInfo.Category)" -eq 'ObjectNotFound') { return $true }
+    for ($e = $fault.Exception; $e; $e = $e.InnerException) {
+        if ($e -is [IO.FileNotFoundException] -or $e -is [Management.Automation.ItemNotFoundException]) { return $true }
+        if ($e -is [IO.IOException] -and ($e.HResult -band 0xffff) -in 32, 33, 1175, 1176, 1177) { return $true }
+    }
+    return $false
+}
+
+# Wait-File DO: while one run replaces a file, another finds none there for a moment, or can't open it. So that is tried
+# again for 3 seconds. Whatever else is wrong counts at once.
+function Wait-File([scriptblock]$do) {
+    $until = (Get-Date).AddSeconds(3)
+    while ($true) {
+        try { return & $do } catch { if (-not (Test-Passing $_) -or (Get-Date) -ge $until) { throw } }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 # Set-PrivateFile PATH TEXT: another file takes its place, so a run that is cut off never leaves a half one there. The tests
-# see only the end of it, and would pass without that: keep it. Windows doesn't promise that it is one step for a reader.
+# see only the end of it, and would pass without that: keep it. For a reader it is not one step.
 function Set-PrivateFile([string]$path, [string]$text) {
     New-PrivateFile "$path.new"
     [IO.File]::WriteAllText("$path.new", $text, [Text.Encoding]::ASCII)
-    if (Test-Path -LiteralPath $path) { [IO.File]::Replace("$path.new", $path, [NullString]::Value) } else { [IO.File]::Move("$path.new", $path) }
-    $faults = @(Get-FileFaults $path 'file' '')
+    Wait-File { if (Test-Path -LiteralPath $path) { [IO.File]::Replace("$path.new", $path, [NullString]::Value) } else { [IO.File]::Move("$path.new", $path) } }
+    $faults = @(Wait-File { Get-FileFaults $path 'file' '' })
     if ($faults) { Stop-Here "$($faults -join '; '). It isn't used." }
 }
 
@@ -312,14 +334,17 @@ $OtherVersion = "Cuttle's machine on this PC was made by another version of this
 
 function Read-Settings {
     Assert-Folders (Test-Path -LiteralPath $Dir)
-    if (-not (Test-Path -LiteralPath $SettingsFile)) {
-        # Where the first version had them.
-        if (Test-Path -LiteralPath (Join-Path $Dir 'settings.json')) { Stop-Here $OtherVersion }
-        Stop-Here "$SettingsFile is missing, so what belongs to Cuttle here is unknown."
+    $json = Wait-File {
+        if (-not (Test-Path -LiteralPath $SettingsFile)) {
+            # Where the first version had them.
+            if (Test-Path -LiteralPath (Join-Path $Dir 'settings.json')) { Stop-Here $OtherVersion }
+            throw (New-Object IO.FileNotFoundException "$SettingsFile is missing, so what belongs to Cuttle here is unknown.")
+        }
+        $faults = @(Get-FileFaults $SettingsFile 'file' '')
+        if ($faults) { Stop-Here "$($faults -join '; '). It isn't used." }
+        Get-Content -LiteralPath $SettingsFile -Raw
     }
-    $faults = @(Get-FileFaults $SettingsFile 'file' '')
-    if ($faults) { Stop-Here "$($faults -join '; '). It isn't used." }
-    $s = Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json
+    $s = $json | ConvertFrom-Json
     Assert-Settings $s
     return $s
 }
@@ -730,10 +755,16 @@ function Wait-SignIn {
     [void](Assert-Guest 'signing in' $r)
 }
 
+# For -Install and -Update, while every setting is right: it is asked to shut down. If the machine ignores that, Windows
+# can't turn it off any more either (see Stop-AtOnce).
 function Stop-Machine {
-    if ("$((Get-VM -Name $VmName).State)" -ne 'Off') { Stop-VM -Name $VmName -Confirm:$false }
+    $why = ''; $job = $null
+    if ("$((Get-VM -Name $VmName).State)" -ne 'Off') { try { $job = Stop-VM -Name $VmName -Force -Confirm:$false -AsJob } catch { $why = " ($($_.Exception.Message))" } }
     $end = (Get-Date).AddMinutes(3)
-    while ("$((Get-VM -Name $VmName).State)" -ne 'Off') { if ((Get-Date) -gt $end) { Stop-Here "The machine doesn't shut down." }; Start-Sleep -Seconds 1 }
+    while ("$((Get-VM -Name $VmName).State)" -ne 'Off') {
+        if ($why -or ($job -and "$($job.State)" -eq 'Failed') -or (Get-Date) -gt $end) { Stop-Here "The machine doesn't shut down$why. Restart Windows, which ends it." }
+        Start-Sleep -Seconds 1
+    }
 }
 
 # Every start of the installed machine goes this way.
@@ -1037,7 +1068,12 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
     if ((Invoke-Fresh "exit (Test-All (Read-Settings) '$($NotYet -join "', '")')") -ne 0) { Stop-Here 'So the machine was not started again.' }
     Start-VM -Name $VmName
     Wait-SignIn
-    try { Test-FromInside } catch { Stop-Machine; throw }
+    try { Test-FromInside }
+    catch {
+        $why = $_.Exception.Message
+        try { Stop-Machine } catch { Stop-Here "$why`n$($_.Exception.Message)" }
+        throw
+    }
     Install-Cuttle $s $archivePath $sum $NotYet
     New-Task $TaskStart
     if ((Read-Task $TaskStart) -ne (Format-Task $TaskStart)) { Stop-Here "Windows has the task $TaskStart in another way than it was made: $(Read-Task $TaskStart)" }
@@ -1053,7 +1089,7 @@ If no window opens: Hyper-V Manager, "$VmName", Connect.
 }
 
 function Get-RunnerFault([string]$said) {
-    if ($said -match "holds no runner token|doesn't take this runner's token") { return "The runner does not run, and only its token is wrong: the lines above say how. Everything else is installed." }
+    if ($said -match "holds no runner token|doesn't take this runner's token") { return "The runner does not run, and only its token is wrong: the lines above say how. A token can't be handed over alone: -Remove, then -Install with one that is right." }
     return 'The runner does not run. The lines above say why.'
 }
 
@@ -1071,7 +1107,7 @@ function Invoke-Verify {
     if (-not (Test-Installed)) { Stop-Here 'There is no machine of Cuttle on this PC.' }
     $s = Read-Settings
     $wrong = Test-All $s
-    if ($wrong) { Stop-Here "$wrong of these are not as they must be. Stop the machine until that is put right: Stop-VM $VmName" }
+    if ($wrong) { Stop-Here "$wrong of these are not as they must be. Turn the machine off until that is put right: Stop-VM $VmName -TurnOff" }
     Say 'every setting is as it must be'
     Say (Get-LastLook)
 }
@@ -1098,25 +1134,27 @@ function Get-OurMachines([string]$id) {
     }
 }
 
-# Off within SECONDS: shut down if it does that, and turned off if not. A machine that was taken over needn't obey.
-function Stop-Within($v, [int]$seconds) {
-    function Get-State { return "$((Get-VM | Where-Object { "$($_.Id)" -eq "$($v.Id)" }).State)" }
-    $job = $null
-    try { $job = Stop-VM -VM $v -Force -Confirm:$false -AsJob } catch { Say "it can't be shut down: $($_.Exception.Message)" }
-    $end = (Get-Date).AddSeconds($seconds)
-    while ($job -and "$($job.State)" -ne 'Failed' -and (Get-State) -ne 'Off' -and (Get-Date) -lt $end) { Start-Sleep -Seconds 1 }
-    if ((Get-State) -eq 'Off') { return 'shut down' }
-    Stop-VM -VM $v -TurnOff -Force -Confirm:$false
-    if ((Get-State) -ne 'Off') { Stop-Here "it is still $(Get-State)" }
-    return 'turned off, since it did not shut down'
+# Turned off at once, and never asked to shut down: a wall may be open, and a machine that was taken over needn't obey. The
+# request would do harm too: while a machine ignores one, Hyper-V refuses to turn it off. If somebody else has asked it just
+# now it may still go by itself, so this tries for some seconds.
+function Stop-AtOnce($v) {
+    $end = (Get-Date).AddSeconds(20)
+    while ($true) {
+        $why = ''
+        try { Stop-VM -VM $v -TurnOff -Force -Confirm:$false } catch { $why = ": $($_.Exception.Message -replace '\s+', ' ')" }
+        $state = "$((Get-VM | Where-Object { "$($_.Id)" -eq "$($v.Id)" }).State)"
+        if ($state -eq 'Off') { return }
+        if ((Get-Date) -ge $end) { Stop-Here "it is still $state$why" }
+        Start-Sleep -Seconds 1
+    }
 }
 
 # Stop-Ours MACHINES REASONS: takes each down and logs it. Returns how many are still on.
 function Stop-Ours($machines, [string[]]$why) {
     $left = 0; $reasons = "`n" + ($why -join "`n")
     foreach ($v in $machines) {
-        try { $how = Stop-Within $v 120; Write-Happening 3 "The virtual machine $VmName was $how, because something is not as it must be. $StaysOff$reasons" }
-        catch { $left++; Write-Happening 4 "The virtual machine $VmName must be off and can't be stopped ($($_.Exception.Message)). This is tried again within 10 minutes. Or restart Windows.$reasons" }
+        try { Stop-AtOnce $v; Write-Happening 3 "The virtual machine $VmName was turned off, because something is not as it must be. $StaysOff$reasons" }
+        catch { $left++; Write-Happening 4 "The virtual machine $VmName must be off, and Windows doesn't turn it off ($($_.Exception.Message)). Restart Windows, which ends it. Until then this is tried again every 10 minutes.$reasons" }
     }
     return $left
 }
@@ -1288,7 +1326,6 @@ function Remove-One($item, $s) {
     switch ($item.Kind) {
         'vm' {
             foreach ($v in @(Get-VM | Where-Object { "$($_.Id)" -eq $item.Id })) {
-                if ("$($v.State)" -ne 'Off') { Stop-VM -VM $v -TurnOff -Confirm:$false }
                 Remove-VM -VM $v -Force
             }
             if (@(Get-VM | Where-Object { "$($_.Id)" -eq $item.Id })) { Stop-Here 'it is still there' }
@@ -1335,6 +1372,12 @@ function Invoke-Remove {
     $shown = Format-Remains $r
     $s = Read-Settings; $r = Get-Remains $s
     if ((Format-Remains $r) -cne $shown) { Stop-Here 'What is there has changed since that list. Nothing was deleted. Run -Remove again.' }
+    # Nothing goes while the machine is on.
+    foreach ($m in $r.Mine | Where-Object { $_.Kind -eq 'vm' }) {
+        foreach ($v in @(Get-VM | Where-Object { "$($_.Id)" -eq $m.Id -and (Test-On $_) })) {
+            try { Stop-AtOnce $v } catch { Stop-Here "Windows doesn't turn off the virtual machine $VmName ($($_.Exception.Message)). Nothing was deleted. Restart Windows, which ends it, then run -Remove again." }
+        }
+    }
     $failed = $false
     foreach ($m in $r.Mine) {
         # The machine goes first and what closes this PC to it last, so nothing goes after something that didn't. The
