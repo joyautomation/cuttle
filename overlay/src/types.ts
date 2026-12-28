@@ -262,7 +262,7 @@ export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: str
 export interface Again { by: string; at: string }
 /** along: the other requests the next push takes along. went_back: those after it that ended on the plant, and that it doesn't run since a start. */
 export interface UnpushedRevert {
-	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[];
+	request: string; commit: string; why: 'behind' | 'empty' | 'diverged' | 'refused' | 'down' | string; along: string[]; went_back: string[]; elsewhere?: Elsewhere[];
 }
 /** commit: what the unit runs instead, '' when it is down. request: the newest one in the commit that it couldn't run.
  * still_has: the newest request whose change it runs although a later revert undid it.

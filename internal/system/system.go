@@ -68,8 +68,21 @@ func Load(path string) (*System, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data)
+	s, err := Parse(data)
+	if err != nil {
+		return nil, Refused{err}
+	}
+	return s, nil
 }
+
+// Refused is Load's error for a file that was read and doesn't hold up, as against one that
+// couldn't be read.
+type Refused struct{ Err error }
+
+func (r Refused) Error() string { return r.Err.Error() }
+
+// Unwrap gives what the file was refused for.
+func (r Refused) Unwrap() error { return r.Err }
 
 // Validate checks the schema: version 1, unique instance names, assignments
 // and roles that name declared instances, each unit assigned to at most one
@@ -154,6 +167,9 @@ func (s *System) CanServe(name string) error {
 		names[i] = x.Name
 	}
 	all := strings.Join(names, ", ")
+	if all == "" {
+		all = "none"
+	}
 	if !slices.Contains(names, name) {
 		return fmt.Errorf("system.yaml: no instance is named %q (CUTTLE_INSTANCE). It names: %s", name, all)
 	}

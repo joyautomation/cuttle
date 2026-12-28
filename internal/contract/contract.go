@@ -6,6 +6,7 @@ package contract
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -201,6 +202,20 @@ type Elsewhere struct {
 	On   string `json:"on"`
 	// Removed: the change takes the unit off that instance.
 	Removed bool `json:"removed,omitempty"`
+}
+
+// AwayText names the units that another instance runs: nothing here says what they run.
+// The card says it in the same words (awayText).
+func AwayText(e []Elsewhere) string {
+	parts := make([]string, len(e))
+	for i, x := range e {
+		if x.Removed {
+			parts[i] = x.Unit + " (removed from " + x.On + ")"
+		} else {
+			parts[i] = x.Unit + " on " + x.On
+		}
+	}
+	return strings.Join(parts, ", ") + " not confirmed"
 }
 
 // ErrCutOff is what an Applier returns when Cuttle ended before the apply was through. What the

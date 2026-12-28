@@ -290,7 +290,7 @@ func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) 
 	}
 	id, err := s.create(r, st, check, filed)
 	if errors.Is(err, errFiledAlready) {
-		return api.CreateResponse{ID: first.ID, Already: first.State}, nil
+		return api.CreateResponse{ID: first.ID, Already: first.Shown()}, nil
 	}
 	if err != nil {
 		return api.CreateResponse{}, err
@@ -981,7 +981,7 @@ func (s *Service) keepsBuilder(id, commit string) error {
 		if gerr != nil {
 			return gerr
 		}
-		return &store.WrongStateError{State: r.State, Why: "Cuttle could not start again after it: " + err.Error()}
+		return &store.WrongStateError{State: r.State, Why: cantMove(err)}
 	}
 	return nil
 }
@@ -1098,7 +1098,7 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 		return api.CreateResponse{}, err
 	}
 	if (target.State != store.Applied && target.State != store.ApplyFailed) || target.Merge == "" {
-		return api.CreateResponse{}, &store.WrongStateError{State: target.State, Why: "only an applied request can be reverted"}
+		return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: "only an applied request can be reverted"}
 	}
 	// These words are Cuttle's, so they don't repeat a key, or the start of one
 	// where the title was cut.
@@ -1115,10 +1115,10 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string) (api.Crea
 			return err
 		}
 		if x := byID(all)[id]; x == nil || x.State != target.State {
-			return &store.WrongStateError{State: target.State, Why: "the request has moved on"}
+			return &store.WrongStateError{State: target.Shown(), Why: "the request has moved on"}
 		}
 		if x := openRevert(all, id); x != "" {
-			return &store.WrongStateError{State: target.State, Why: "request " + x + " is reverting it already"}
+			return &store.WrongStateError{State: target.Shown(), Why: "request " + x + " is reverting it already"}
 		}
 		return nil
 	}, nil)

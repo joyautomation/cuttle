@@ -535,6 +535,8 @@ type UnpushedRevert struct {
 	Along []string `json:"along"`
 	// WentBack are the requests after it that ended on the plant and that it doesn't run since a start.
 	WentBack []string `json:"went_back"`
+	// Elsewhere are units of the revert that another instance runs: not confirmed.
+	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 }
 
 // StartFailed is a unit that doesn't run the commit Cuttle started on.

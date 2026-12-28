@@ -1700,49 +1700,57 @@ func (b *Builder) apply(ctx context.Context, id string) error {
 	return err
 }
 
-// converge asks the runtime to bring the plant to the merge.
+// converge asks the runtime to bring the plant to the merge. What names the units that run
+// elsewhere is read first: without it nothing is applied, as the result would say applied of
+// a unit that nothing here ran.
 func (b *Builder) converge(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
+	name, err := b.elsewhere(ctx, r)
+	if err != nil {
+		if Ending(ctx) {
+			return contract.ApplyResult{}, contract.ErrCutOff
+		}
+		return contract.ApplyResult{}, err
+	}
 	res, err := b.bring(ctx, r)
 	if err == nil {
 		b.nameLast(&res, r.Apply)
 		b.tellPutBack(r, &res)
-		b.nameElsewhere(ctx, r, &res)
+		name(&res)
 	}
 	return res, err
 }
 
-// nameElsewhere notes in res the units of r's change that another instance runs, from
-// system.yaml as it was when r was merged.
-func (b *Builder) nameElsewhere(ctx context.Context, r store.Request, res *contract.ApplyResult) {
+// elsewhere reads system.yaml as it was before and after r's merge, and gives what notes in
+// a result the units of the change that another instance runs.
+func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contract.ApplyResult), error) {
 	if b.System == nil {
-		return
+		return func(*contract.ApplyResult) {}, nil
 	}
-	res.Elsewhere, res.NoneHere = nil, false
 	next, err := b.System(r.Merge)
 	if err != nil {
-		// The apply read it too, and says so in its result.
-		b.Logf("builder: %s: reading system.yaml of the change: %v", r.ID, err)
-		return
+		return nil, fmt.Errorf("reading system.yaml of the change: %w", err)
 	}
 	prev, err := b.System(r.Base)
-	if err != nil {
+	var refused system.Refused
+	if errors.As(err, &refused) {
 		prev = nil // one that this Cuttle refuses: the change may be what repairs it
+	} else if err != nil {
+		return nil, fmt.Errorf("reading system.yaml from before the change: %w", err)
 	}
-	all := map[string][]string{}
 	d, err := b.WS.Diff(ctx, r.Base, r.Merge)
 	if err != nil {
-		b.Logf("builder: %s: comparing the change: %v", r.ID, err)
-	} else {
-		paths := make([]string, len(d))
-		for i, f := range d {
-			paths[i] = f.Path
-		}
-		all = ChangedByUnit(paths)
+		return nil, fmt.Errorf("comparing the change: %w", err)
 	}
-	res.Elsewhere, res.NoneHere = system.Elsewhere(prev, next, b.Instance, func(unit string) bool {
+	paths := make([]string, len(d))
+	for i, f := range d {
+		paths[i] = f.Path
+	}
+	all := ChangedByUnit(paths)
+	away, none := system.Elsewhere(prev, next, b.Instance, func(unit string) bool {
 		own, root := reconcile.Touches(all, unit)
-		return own || root || err != nil // not known: it isn't left out
+		return own || root
 	})
+	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere = away, none }, nil
 }
 
 // nameLast has the line of a unit that is down and that this apply didn't bring up name the version

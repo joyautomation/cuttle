@@ -808,6 +808,9 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		where := "merged"
 		if ahead {
 			where = "on the plant"
+			if r.Apply != nil && len(r.Apply.Elsewhere) > 0 {
+				where = "sent to the plant; " + contract.AwayText(r.Apply.Elsewhere)
+			}
 			if !allRunIt(r.Apply) {
 				where = "not on every unit"
 			}

@@ -47,13 +47,11 @@ func Elsewhere(prev, next *System, here string, touched func(unit string) bool) 
 		if was == here || is == here {
 			local = true
 		}
-		switch {
-		case is != "" && is != here:
+		if is != "" && is != here {
 			away = append(away, contract.Elsewhere{Unit: u, On: is})
-		case is == "" && was != here:
-			away = append(away, contract.Elsewhere{Unit: u, On: was, Removed: true})
-		case was != "" && was != is && was != here:
-			// It moved here: the other instance has it until it takes the change.
+		}
+		// The instance it was on has it until it takes the change.
+		if was != "" && was != is && was != here {
 			away = append(away, contract.Elsewhere{Unit: u, On: was, Removed: true})
 		}
 	}

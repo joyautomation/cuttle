@@ -80,7 +80,7 @@ func TestElsewhere(t *testing.T) {
 		"taken off elsewhere":        {base, "{unit: here, on: a}", "", []contract.Elsewhere{off("far", "b")}, true},
 		"moved away from here":       {base, "{unit: here, on: b}, {unit: far, on: b}", "", []contract.Elsewhere{on("here", "b")}, false},
 		"moved here":                 {base, "{unit: here, on: a}, {unit: far, on: a}", "", []contract.Elsewhere{off("far", "b")}, false},
-		"moved between two others":   {base, "{unit: here, on: a}, {unit: far, on: c}", "", []contract.Elsewhere{on("far", "c")}, true},
+		"moved between two others":   {base, "{unit: here, on: a}, {unit: far, on: c}", "", []contract.Elsewhere{on("far", "c"), off("far", "b")}, true},
 		"a unit nobody is assigned":  {base, base, "spare", nil, false},
 		"a file that every unit has": {base, base, "here far spare", []contract.Elsewhere{on("far", "b")}, false},
 	} {

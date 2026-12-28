@@ -548,8 +548,14 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	delete(b.pushTries, r.ID)
 	b.mu.Unlock()
 	text := "On the plant"
+	if len(res.Elsewhere) > 0 {
+		text = "Sent to the plant; " + contract.AwayText(res.Elsewhere)
+	}
 	if !res.OK {
 		text = "It did not go onto the plant"
+		if len(res.Elsewhere) > 0 {
+			text += "; " + contract.AwayText(res.Elsewhere)
+		}
 	}
 	if r.PushOwed() {
 		text += ". Its push to the git server comes next"

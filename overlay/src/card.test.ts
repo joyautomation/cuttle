@@ -265,6 +265,11 @@ describe('startLines', () => {
 		expect(got[0]).toContain('no answer when Cuttle started. The next approved change takes it to the git server, together with a, b, c, d, e and 2 more.');
 		expect(got[1]).toBe("Not on the plant, because the git server isn't known to have them: r-5.");
 	});
+	it('says nothing is on the plant that another instance runs', () => {
+		const got = startLines('r-4', at({ unpushed_revert: { ...v, elsewhere: [{ unit: 'pump', on: 'plc-2' }] } }))[0];
+		expect(got).toMatch(/^Sent to the plant; pump on plc-2 not confirmed\. /);
+		expect(got).not.toContain('On the plant');
+	});
 	it('says what has to be put right before the next approved change can take it there', () => {
 		const line = (why: string) => startLines('r-4', at({ unpushed_revert: { ...v, why } }))[0];
 		const next = 'next approved change takes it to the git server.';
@@ -658,6 +663,7 @@ describe('a revert that goes onto the plant before its push', () => {
 		d.apply!.ok = false; expect(aheadLines(d)!.lines[0]).toMatch(/^This revert did not go onto every unit/);
 		d.remote!.trouble = 'refused'; expect(aheadLines(d)!.lines[2]).toEqual(expect.stringMatching(/^The git server refuses the push: dial tcp: i\/o timeout\. Cuttle keeps trying: put its token right/));
 		d.remote!.detail = 'not on every unit, push pending: no'; expect(aheadLines(d)!.lines[2]).toMatch(/^The git server refuses the push: no\. /);
+		d.remote!.detail = 'sent to the plant; lift on b, pump on b not confirmed, push pending: no'; expect(aheadLines(d)!.lines[2]).toMatch(/^The git server refuses the push: no\. /);
 		d.remote!.trouble = 'diverged'; expect(aheadLines(d)!.lines[2]).toMatch(/by hand/);
 		d.remote!.trouble = undefined; expect(aheadLines(d)!.lines[2]).toBe('Its push comes next.');
 		d.state = 'apply-failed'; d.remote!.main_pushed = true;

@@ -239,7 +239,7 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	if (g?.main_pushed) return undefined;
 	const next = g?.trouble === 'diverged' && !g.at_branch ? `Somebody changed main on the git server by hand. Cuttle goes on by itself once main there is at a commit that Cuttle made. The git server doesn't have the branch that the git commands for this need (cuttle/${clean(d.id)}); Cuttle keeps trying to put it there.`
 		: g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
-		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
+		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|sent to the plant; .*? not confirmed|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
 		: g?.trouble ? 'Cuttle can\'t reach the git server and keeps trying. If it is gone for good, start Cuttle with another one, or with none.' : 'Its push comes next.';
 	return { red: true, lines: [
 		d.apply?.ok && away ? `${by} sent this revert to the plant on ${when(a.applied_at)}, before the git server had it.${away}`
@@ -597,7 +597,7 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	const out: string[] = [];
 	const v = i?.unpushed_revert;
 	if (v?.request === id) {
-		out.push(`On the plant. ${SERVER[v.why] ?? SERVER.down} ${FIRST[v.why] ?? 'The'} next approved change takes it to the git server${v.along.length ? `, together with ${some(v.along)}` : ''}.`);
+		out.push(`${v.elsewhere?.length ? `Sent to the plant; ${awayText(v.elsewhere)}.` : 'On the plant.'} ${SERVER[v.why] ?? SERVER.down} ${FIRST[v.why] ?? 'The'} next approved change takes it to the git server${v.along.length ? `, together with ${some(v.along)}` : ''}.`);
 		if (v.went_back.length) out.push(`Not on the plant, because the git server isn't known to have them: ${some(v.went_back)}.`);
 	}
 	for (const u of i?.start_failed ?? []) {
