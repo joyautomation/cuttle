@@ -1354,11 +1354,11 @@ func TestTheLastGoAheadSaysThatThereWereSeveral(t *testing.T) {
 	g.ok(g.r.CheckMain(ctx, g.main))
 	was := g.main
 	out := g.merge("system.yaml", oneInstance)
-	g.hook("update", refuseGo)
+	g.server("config", "receive.advertiseAtomic", "false") // it can take no go-ahead any more
 	if err := g.r.PushMain(ctx, out); err == nil || g.at(mainRef) != was {
 		t.Errorf("%v; the server's main is %s, it was %s", err, g.at(mainRef), was)
 	}
-	g.hook("update", "exit 0")
+	g.server("config", "--unset", "receive.advertiseAtomic")
 	g.ok(g.r.PushMain(ctx, out))
 	g.has(out)
 }
