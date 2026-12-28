@@ -92,6 +92,18 @@ func (p PublicKey) file(kind string) keyFile {
 	return keyFile{Kind: kind, System: p.System, Builder: p.Builder, KeyID: p.ID(), Public: base64.StdEncoding.EncodeToString(p.key)}
 }
 
+// EncodePublic is p's .pub file, on one line.
+func EncodePublic(p PublicKey) (json.RawMessage, error) { return json.Marshal(p.file(kindPublic)) }
+
+// DecodePublic reads what EncodePublic or a .pub file holds.
+func DecodePublic(b []byte) (PublicKey, error) {
+	k, pub, why := parseKey(b, kindPublic)
+	if why != "" {
+		return PublicKey{}, errors.New("a builder's key in it " + why)
+	}
+	return PublicKey{System: k.System, Builder: k.Builder, key: pub}, nil
+}
+
 // Write puts the private key in the new file path, mode 0600, and the public one in
 // path.pub. It replaces nothing.
 func (k *PrivateKey) Write(path string) error {
@@ -166,7 +178,19 @@ func readKey(path, kind string, ours bool) (keyFile, ed25519.PublicKey, error) {
 	if err != nil {
 		return keyFile{}, nil, err
 	}
-	var k keyFile
+	k, pub, why := parseKey(b, kind)
+	if why != "" {
+		return bad(why)
+	}
+	if ours && (int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0) {
+		return bad("must belong to this user, with no rights for others (mode 0600)")
+	}
+	return k, pub, nil
+}
+
+// parseKey reads the bytes of a key file. why is what is wrong with them, "" for nothing.
+func parseKey(b []byte, kind string) (k keyFile, pub ed25519.PublicKey, why string) {
+	bad := func(why string) (keyFile, ed25519.PublicKey, string) { return keyFile{}, nil, why }
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if len(b) > maxKeyFile || d.Decode(&k) != nil {
@@ -181,9 +205,6 @@ func readKey(path, kind string, ours bool) (keyFile, ed25519.PublicKey, error) {
 		}
 		return bad("is not a builder's key file")
 	}
-	if ours && (int(st.Uid) != os.Getuid() || fi.Mode().Perm()&0o077 != 0) {
-		return bad("must belong to this user, with no rights for others (mode 0600)")
-	}
 	pub, err := base64.StdEncoding.Strict().DecodeString(k.Public)
 	if err != nil || len(pub) != ed25519.PublicKeySize || !systemRe.MatchString(k.System) || !nameRe.MatchString(k.Builder) {
 		return bad("is not a whole key file")
@@ -191,7 +212,7 @@ func readKey(path, kind string, ours bool) (keyFile, ed25519.PublicKey, error) {
 	if (PublicKey{key: pub}).ID() != k.KeyID {
 		return bad("is damaged: its key id is not that of its key")
 	}
-	return k, pub, nil
+	return k, pub, ""
 }
 
 // ReadPublic reads a builder's .pub file.

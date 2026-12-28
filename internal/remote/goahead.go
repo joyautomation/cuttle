@@ -37,6 +37,9 @@ const (
 
 	lookTime   = 30 * time.Second
 	lookBlocks = 20 << 10 // of 512 bytes: 10 MB, the largest file that a look may write
+
+	fetchTime   = 10 * time.Minute
+	fetchBlocks = 4 << 20 // 2 GB, the largest file that a fetch of a whole version may write
 )
 
 // GoStore is the system repo as the go-aheads need it: gitws.Repo.
@@ -796,7 +799,7 @@ func (r *Remote) fetchGoAhead(ctx context.Context) (record, signature []byte, er
 		return nil, nil, err
 	}
 	// The shell's limit on a file's size holds for all that git starts, and the pack is one file.
-	if _, err := r.runLimited(ctx, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
+	if _, err := r.runLimited(ctx, lookBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
 		"fetch", "--quiet", "--depth=1", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+goRef+":refs/look"); err != nil {
 		return nil, nil, refusal(err.(*gitErr))
 	}
@@ -839,15 +842,15 @@ func unlessJunk(ctx context.Context, err error) error {
 	return err
 }
 
-// runLimited is run under a limit on the size of any file that git writes.
-func (r *Remote) runLimited(ctx context.Context, a ...string) (string, error) {
+// runLimited is run under a limit, in blocks of 512 bytes, on the size of any file that git writes.
+func (r *Remote) runLimited(ctx context.Context, blocks int, a ...string) (string, error) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		return "", &gitErr{text: err.Error(), code: -1}
 	}
 	limited := *r
 	limited.git = sh
-	limited.before = []string{"-c", "ulimit -f " + strconv.Itoa(lookBlocks) + " && exec \"$0\" \"$@\"", r.git}
+	limited.before = []string{"-c", "ulimit -f " + strconv.Itoa(blocks) + " && exec \"$0\" \"$@\"", r.git}
 	return limited.run(ctx, a...)
 }
 

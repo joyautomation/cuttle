@@ -1,0 +1,48 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/joyautomation/cuttle/internal/gitws"
+)
+
+// Reader is the git server as an instance sees it that follows another one's go-aheads. It
+// has no way to push: nothing here gives git that word.
+type Reader struct{ r *Remote }
+
+// NewReader is for the server at url, read into the bare repo gitDir. tokenFile and
+// scratch are as in Config.
+func NewReader(url, tokenFile, gitDir, scratch string) (*Reader, error) {
+	r, err := New(Config{URL: url, TokenFile: tokenFile, GitDir: gitDir, Scratch: scratch, NoCI: true})
+	if err != nil {
+		// New speaks of the builder's flags.
+		return nil, errors.New(strings.ReplaceAll(strings.ReplaceAll(err.Error(), "--remote-token-file", "--follow-token-file"), "--remote", "--follow"))
+	}
+	return &Reader{r}, nil
+}
+
+// Tip is the commit of the server's go-ahead, "" for none.
+func (d *Reader) Tip(ctx context.Context) (string, error) {
+	s, err := d.r.serverRefs(ctx)
+	return s.goAhead, err
+}
+
+// Look reads the go-ahead alone, in a repo of its own that is thrown away. Both are nil for
+// something that isn't in the form of a go-ahead.
+func (d *Reader) Look(ctx context.Context) (record, signature []byte, err error) {
+	return d.r.fetchGoAhead(ctx)
+}
+
+// Fetch brings the go-ahead with all that it has below it to gitws.Incoming.
+func (d *Reader) Fetch(ctx context.Context) error {
+	long := *d.r
+	long.cfg.GitTimeout = fetchTime
+	_, err := long.runLimited(ctx, fetchBlocks, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+		"--no-auto-maintenance", d.r.cfg.URL, "+"+goRef+":"+gitws.Incoming)
+	if err != nil {
+		return refusal(err.(*gitErr))
+	}
+	return nil
+}

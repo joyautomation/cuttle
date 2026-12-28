@@ -1,0 +1,380 @@
+package follow
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/goahead"
+)
+
+func TestItRunsWhatIsSignedForIt(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	f := b.start()
+	b.runs("tank=" + c1)
+	if n := f.News(); n.Number != 1 || n.Commit != c1 || n.Builder != "a" || n.HeardAt == nil || n.WithoutServer || n.Refused+n.Trouble+n.Waiting != "" {
+		t.Errorf("news: %+v", n)
+	}
+	b.turn(f)
+	if len(b.plant.reqs) != 1 {
+		t.Errorf("the same go-ahead was applied %d times", len(b.plant.reqs))
+	}
+	c2 := b.version(map[string]string{"units/tank/x.st": "new"})
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank=" + c2)
+	if s := b.saved(); s.Seen.Number != 2 || s.Units["tank"].Good != c2 || len(s.Files) != 2 {
+		t.Errorf("saved: %+v", s)
+	}
+	// Two commits stay needed: the one obeyed, and what a unit ran well before.
+	b.version(map[string]string{"units/tank/x.st": "newer"})
+	b.sign(nil)
+	b.turn(f)
+	if s := b.saved(); len(s.Files) != 2 {
+		t.Errorf("hashes kept: %v", s.Files)
+	}
+	for _, e := range []string{trialPrefix, ".tmp"} {
+		if m, _ := filepath.Glob(filepath.Join(b.state, "follow", "*"+e+"*")); len(m) > 0 {
+			t.Errorf("left behind: %v", m)
+		}
+	}
+}
+
+// Each of these is on the server after a good first version. None may change a unit.
+func TestWhatItRefuses(t *testing.T) {
+	t.Parallel()
+	signed := func(change func(b *box, r *goahead.Record)) func(b *box) {
+		return func(b *box) { b.sign(func(r *goahead.Record) { change(b, r) }) }
+	}
+	for name, c := range map[string]struct {
+		files map[string]string // the second version
+		put   func(b *box)
+		why   string
+	}{
+		"signed by a key that nobody carried": {nil, func(b *box) {
+			r := b.record()
+			r.Key = b.other.ID()
+			rec, sig, err := b.other.Sign(r)
+			if err != nil {
+				b.t.Fatal(err)
+			}
+			b.put(rec, sig)
+		}, "no key held here signed it"},
+		"changed after it was signed": {nil, func(b *box) {
+			rec, sig, _ := b.key.Sign(b.record())
+			b.put(bytes.Replace(rec, []byte(`"number":2`), []byte(`"number":3`), 1), sig)
+		}, "no key held here signed it"},
+		"no go-ahead at all": {nil, func(b *box) { b.put([]byte("x"), []byte("y")) }, "signature can't be read"},
+		"for another version's files": {nil, signed(func(b *box, r *goahead.Record) {
+			for i := range r.Instances {
+				r.Instances[i].Files = strings.Repeat("0", 64)
+			}
+		}), "aren't the ones that were signed"},
+		"a version that didn't come": {nil, signed(func(b *box, r *goahead.Record) {
+			for i := range r.Instances {
+				r.Instances[i].Commit = strings.Repeat("1", 40)
+			}
+		}), "didn't come with it"},
+		"it doesn't follow the one before": {nil, signed(func(b *box, r *goahead.Record) { r.Prev = strings.Repeat("2", 64) }), "doesn't follow"},
+		"a gap that leads elsewhere":       {nil, signed(func(b *box, r *goahead.Record) { r.Number, r.Prev = 9, strings.Repeat("2", 64) }), "lead elsewhere"},
+		"a gap with no way back":           {nil, signed(func(b *box, r *goahead.Record) { r.Number, r.Prev = 9, "" }), ""},
+		"a unit from another instance": {map[string]string{
+			"system.yaml": strings.Replace(sysV1, "[{unit: tank, on: b}]", "[{unit: tank, on: b}, {unit: pump, on: b}]", 1)}, signed(func(b *box, r *goahead.Record) {}), "moves the unit pump here"},
+		"it isn't named, and the version has it": {nil, signed(func(b *box, r *goahead.Record) { r.Instances = r.Instances[:1] }), "doesn't name b, and system.yaml"},
+		"it is named, and the version hasn't it": {map[string]string{
+			"system.yaml": "version: 1\ninstances: [{name: a}]\nassign: []\nroles: [{role: builder, on: a}]\n"}, signed(func(b *box, r *goahead.Record) {
+			r.Instances = append(r.Instances, goahead.Instance{Name: "b", Commit: b.main, Files: r.Instances[0].Files})
+		}), "names b, and system.yaml"},
+		"it is made the builder": {map[string]string{"system.yaml": strings.Replace(sysV1, "on: a}]\n", "on: b}]\n", 1)}, signed(func(b *box, r *goahead.Record) {}), "makes b the builder"},
+		"a version that cuttle check refuses": {map[string]string{
+			"units/tank/nautilus.yaml": "name: tank\nsparkplug:\n  password-file: /etc/shadow\n"}, signed(func(b *box, r *goahead.Record) {}), "cuttle check refuses"},
+		"a system.yaml that can't be read": {map[string]string{"system.yaml": "version: 99\ninstances: [{name: a}, {name: b}]\n"}, func(b *box) {
+			sum, err := b.repo.FilesSum(ctx, b.main)
+			if err != nil {
+				b.t.Fatal(err)
+			}
+			r := goahead.Record{V: 1, System: b.key.System, Term: 1, Number: 2, Builder: "a", Key: b.key.ID(), Prev: b.prev, At: b.last.At, Complete: true,
+				Moves: []goahead.Move{}, Instances: []goahead.Instance{{Name: "a", Commit: b.main, Files: sum}, {Name: "b", Commit: b.main, Files: sum}}}
+			rec, sig, err := b.key.Sign(r)
+			if err != nil {
+				b.t.Fatal(err)
+			}
+			b.put(rec, sig)
+		}, "can't be used here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBox(t)
+			if strings.Contains(name, "from another instance") {
+				// pump was on a from the first version on.
+				b.version(map[string]string{"system.yaml": strings.Replace(sysV1, "on: b}]", "on: b}, {unit: pump, on: a}]", 1), "units/pump/nautilus.yaml": "name: pump\n"})
+				b.sign(nil)
+				b.fresh()
+			}
+			good := b.main
+			f := b.start()
+			b.runs("tank=" + good)
+			was := b.saved()
+			b.version(map[string]string{"units/tank/x.st": "new"})
+			b.version(c.files)
+			c.put(b)
+			b.turn(f)
+			b.refused(f, c.why)
+			b.runs("tank=" + good)
+			if s := b.saved(); s.Seen.Hash != was.Seen.Hash {
+				t.Errorf("it was saved as obeyed: %+v", s.Seen)
+			}
+			if len(b.plant.reqs) != 1 {
+				t.Errorf("a unit was touched")
+			}
+			// A start with it there runs the saved version, and says why it runs no newer one.
+			b.plant.runs = map[string]string{}
+			f = b.start()
+			b.runs("tank=" + good)
+			b.refused(f, c.why)
+		})
+	}
+}
+
+func TestAnOlderGoAheadIsNotObeyed(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	first := b.lastC
+	c2 := b.version(map[string]string{"units/tank/x.st": "new"})
+	b.sign(nil)
+	f := b.start()
+	b.runs("tank=" + c2)
+	b.serve(first)
+	b.turn(f)
+	b.refused(f, "older than 2")
+	b.runs("tank=" + c2)
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.refused(f, "older than 2")
+	b.runs("tank=" + c2)
+	// And one that was made before the join file isn't by a box that never ran.
+	b.fresh()
+	f = b.start()
+	b.refused(f, "older than 2")
+	b.runs()
+}
+
+func TestItCatchesUpOverAGap(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	b.down = true
+	b.turn(f)
+	for i := range 4 {
+		b.version(map[string]string{"units/tank/x.st": fmt.Sprint(i)})
+		b.sign(func(r *goahead.Record) {
+			if i == 2 {
+				r.Number++ // the builder gave one up
+			}
+		})
+	}
+	b.turn(f)
+	if n := f.News(); n.Trouble == "" || n.Refused != "" {
+		t.Errorf("news without a server: %+v", n)
+	}
+	b.down = false
+	b.turn(f)
+	b.runs("tank=" + b.main)
+	if n := f.News(); n.Number != 6 || n.Trouble != "" {
+		t.Errorf("news: %+v", n)
+	}
+}
+
+func TestStartWithoutTheServer(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.down = true
+	f := b.start()
+	b.runs() // it never had a version
+	if n := f.News(); n.Trouble == "" {
+		t.Errorf("news: %+v", n)
+	}
+	b.down = false
+	b.turn(f)
+	b.runs("tank=" + b.main)
+	b.down, b.plant.runs = true, map[string]string{}
+	f = b.start()
+	b.runs("tank=" + b.main)
+	if n := f.News(); !n.WithoutServer {
+		t.Errorf("news: %+v", n)
+	}
+	b.down = false
+	b.turn(f)
+	if n := f.News(); n.WithoutServer || n.Trouble != "" {
+		t.Errorf("news: %+v", n)
+	}
+}
+
+func TestStartWaitsForTheServerIfThatIsTheRule(t *testing.T) {
+	defer func(was func() bool) { startsWithoutServer = was }(startsWithoutServer)
+	startsWithoutServer = func() bool { return false }
+	b := newBox(t)
+	b.start()
+	b.down, b.plant.runs = true, map[string]string{}
+	f := b.start()
+	b.runs()
+	b.turn(f)
+	b.runs()
+	if n := f.News(); !strings.Contains(n.Waiting, "cuttle instance confirm") {
+		t.Errorf("news: %+v", n)
+	}
+	if err := OpenDir(b.state).Confirm(); err != nil {
+		t.Fatal(err)
+	}
+	b.turn(f)
+	b.runs("tank=" + b.main)
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs()
+	b.down = false
+	b.turn(f)
+	b.runs("tank=" + b.main)
+	if n := f.News(); n.Waiting != "" {
+		t.Errorf("news: %+v", n)
+	}
+}
+
+// A unit that the version before had here is fine; one that any other instance ever had
+// isn't; and an instance that was taken out and comes back gets its units again.
+func TestUnitsThatComeAndGo(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	out := "version: 1\ninstances: [{name: a}]\nassign: []\nroles: [{role: builder, on: a}]\n"
+	c := b.version(map[string]string{"system.yaml": out})
+	b.sign(nil)
+	b.turn(f)
+	b.runs()
+	if n := f.News(); !n.NotNamed || n.Commit != c || n.Refused != "" {
+		t.Errorf("news: %+v", n)
+	}
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs()
+	// A new unit, and the old one.
+	c = b.version(map[string]string{"units/pump/nautilus.yaml": "name: pump\n",
+		"system.yaml": strings.Replace(sysV1, "on: b}]", "on: b}, {unit: pump, on: b}]", 1)})
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank="+c, "pump="+c)
+	// Away and back, while this box hears nothing: the unit was elsewhere in between.
+	b.version(map[string]string{"system.yaml": strings.Replace(sysV1, "on: b}]", "on: b}, {unit: pump, on: a}]", 1)})
+	b.sign(nil)
+	b.version(map[string]string{"units/x": "1", "system.yaml": strings.Replace(sysV1, "on: b}]", "on: b}, {unit: pump, on: b}]", 1)})
+	b.sign(nil)
+	b.turn(f)
+	b.refused(f, "moves the unit pump here, which was on a")
+	b.runs("tank="+c, "pump="+c)
+}
+
+func TestAUnitThatDoesNotTakeAVersion(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	f := b.start()
+	c2 := b.version(map[string]string{"units/tank/x.st": "bad"})
+	b.plant.bad[c2] = true
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank=" + c1)
+	if u := b.saved().Units["tank"]; u != (unit{Good: c1, Refused: c2}) {
+		t.Errorf("saved: %+v", u)
+	}
+	// The next start doesn't try it again.
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs("tank=" + c1)
+	if r := b.plant.reqs[len(b.plant.reqs)-1]; r.Stay["tank"] != c1 || len(r.Back) != 0 {
+		t.Errorf("asked for %+v", r)
+	}
+	// A newer go-ahead for the same version does.
+	b.plant.bad = map[string]bool{}
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank=" + c2)
+}
+
+// The process dies at every step of taking a new version. The next one, with the server or
+// without, runs one of the two, whole; from the save on it is the new one; and it never
+// takes its own state for a copy.
+func TestItDiesAtEachStep(t *testing.T) {
+	t.Parallel()
+	before := []string{"asked", "looked", "fetched", "checked", "kept", "save: marker written", "save: marker synced", "save: follow.json written"}
+	after := []string{"save: follow.json renamed", "save: state synced", "save: old marker removed", "applying", "applied one"}
+	for i, at := range append(before, after...) {
+		for _, down := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, server down %v", at, down), func(t *testing.T) {
+				t.Parallel()
+				b := newBox(t)
+				c1 := b.main
+				f := b.start()
+				c2 := b.version(map[string]string{"units/tank/x.st": "new"})
+				b.sign(nil)
+				b.kill = at
+				if !b.turn(f) {
+					t.Fatal("that step didn't come")
+				}
+				b.down = down
+				f = b.start()
+				if f.hold != free {
+					t.Fatalf("a false alarm: %s", f.News().Waiting)
+				}
+				want := c2
+				if down && i < len(before) {
+					want = c1
+				}
+				b.runs("tank=" + want)
+				if r := b.plant.reqs[len(b.plant.reqs)-1]; want == c2 && r.Back["tank"] != c1 {
+					t.Errorf("no way back was kept: %+v", r)
+				}
+				if m, _ := filepath.Glob(filepath.Join(b.state, "follow", markerPrefix+"*")); len(m) != 1 {
+					t.Errorf("markers: %v", m)
+				}
+				b.down = false
+				b.turn(f)
+				b.runs("tank=" + c2)
+			})
+		}
+	}
+}
+
+// Files that are put back as other ones than were signed never reach a unit.
+func TestExportComparesEachTime(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	f.st.Files[b.main] = strings.Repeat("0", 64)
+	if err := f.Export(ctx, b.main, t.TempDir()); err == nil {
+		t.Error("other files than the signed ones were exported")
+	}
+	if err := f.Export(ctx, strings.Repeat("3", 40), t.TempDir()); err == nil {
+		t.Error("a version that no go-ahead has was exported")
+	}
+}
+
+// When the saved version is gone from the disk, what an earlier serve left running goes on.
+func TestLeftoversLiveUntilTheVersionReads(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.start()
+	b.down, b.plant.ended, b.plant.runs = true, 0, map[string]string{}
+	m, _ := filepath.Glob(filepath.Join(b.state, "follow", "system.git", "objects", "*"))
+	for _, p := range m {
+		os.RemoveAll(p)
+	}
+	f := b.start()
+	b.runs()
+	if b.plant.ended != 0 || f.News().Trouble == "" {
+		t.Errorf("ended %d times; news %+v", b.plant.ended, f.News())
+	}
+}
