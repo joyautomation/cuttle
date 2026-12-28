@@ -61,7 +61,7 @@ type fakeNet struct {
 
 const (
 	theListener = "127.0.0.1:40001"
-	theInput    = "127.0.0.2 127.0.0.53:53" // what the rules for what comes in refuse
+	theInput    = "127.0.0.3 127.0.0.53:53" // what the rules for what comes in refuse
 )
 
 func (n *fakeNet) connect(family int, from netip.Addr, to netip.AddrPort, limit time.Duration) error {
@@ -428,7 +428,7 @@ func TestGuestsFirewall(t *testing.T) {
 		err  error
 		says string
 	}{
-		{nil, "has no rules for what comes in"},
+		{nil, "its rules are an older script's"},
 		{syscall.EHOSTUNREACH, "can't tell whether the guest's firewall has rules for what comes in"},
 		{syscall.ECONNREFUSED, "can't tell"},
 		{syscall.ENETUNREACH, "can't tell"},
@@ -555,7 +555,7 @@ func TestConnect(t *testing.T) {
 	if err := connect(unix.AF_INET, netip.Addr{}, at, 5*time.Second); err != nil {
 		t.Errorf("a listener: %v", err)
 	}
-	for from, ok := range map[string]bool{"127.0.0.2": true, "192.0.2.1": false} {
+	for from, ok := range map[string]bool{"127.0.0.3": true, "192.0.2.1": false} {
 		if err := connect(unix.AF_INET, netip.MustParseAddr(from), at, 5*time.Second); (err == nil) != ok {
 			t.Errorf("from %s: %v", from, err)
 		}
