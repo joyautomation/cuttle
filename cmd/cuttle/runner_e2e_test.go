@@ -193,8 +193,9 @@ func waitFor(t *testing.T, what string, within time.Duration, cond func() bool) 
 // The ports that freePort hands out, below the range the kernel picks from for
 // a listener on :0 (32768 and up). A port taken from there and given back could
 // be another listener's by the time serve, which starts its units first, gets
-// to listen on it.
-const portLo, portSpan = 10000, 10000
+// to listen on it. They end below 18000: the tests of other packages, which run
+// beside these, give ports from there on to units.
+const portLo, portSpan = 10000, 8000
 
 var portNext atomic.Uint32 // the offset from portLo to try next
 
@@ -217,7 +218,7 @@ func freePort(t *testing.T) int {
 
 // unitPorts returns the first of the 21 ports that a test gives serve's units.
 // They are above freePort's: a unit must never get the front's port.
-func unitPorts() int { return portLo + portSpan + rand.IntN(10000) }
+func unitPorts() int { return 20000 + rand.IntN(10000) }
 
 // e2e is a built cuttle, a fake naut, a seeded repo and a state dir, all
 // on paths with no symlink (the sandbox binds only those). naut and the
