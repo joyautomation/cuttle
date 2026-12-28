@@ -40,7 +40,7 @@ func (b *Builder) movesUnit(ctx context.Context, base, commit string) (string, e
 	if err != nil {
 		return "", err
 	}
-	homes, err := b.WS.Homes(ctx, commit, "")
+	homes, err := b.WS.Homes(ctx, commit)
 	if err != nil {
 		return "", err
 	}

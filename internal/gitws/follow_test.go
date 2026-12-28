@@ -30,31 +30,27 @@ func TestHomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name, commit, since string
-		want                []string
+		name, commit string
+		want         []string
 	}{
-		{"the first", c1, "", []string{"a"}},
-		{"all", merge, "", []string{"a", "b", "c", "d", "side"}},
-		{"since the second", c4, c2, []string{"a", "c", "d"}},
-		{"nothing since", c4, c4, nil},
+		{"the first", c1, []string{"a"}},
+		{"all", merge, []string{"a", "b", "c", "d", "side"}},
+		{"without the side", c4, []string{"a", "b", "c", "d"}},
 	} {
-		got, err := r.Homes(ctx, c.commit, c.since)
+		got, err := r.Homes(ctx, c.commit)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		var want map[string]bool
+		want := map[string]bool{}
 		for _, i := range c.want {
-			if want == nil {
-				want = map[string]bool{}
-			}
 			want[i] = true
 		}
 		if !reflect.DeepEqual(got["lift"], want) {
 			t.Errorf("%s: %v, want %v", c.name, got["lift"], want)
 		}
 	}
-	for _, c := range [][2]string{{"main", ""}, {c1, "main"}, {strings.Repeat("1", 40), ""}} {
-		if got, err := r.Homes(ctx, c[0], c[1]); err == nil {
+	for _, c := range []string{"main", strings.Repeat("1", 40)} {
+		if got, err := r.Homes(ctx, c); err == nil {
 			t.Errorf("%v: %v", c, got)
 		}
 	}

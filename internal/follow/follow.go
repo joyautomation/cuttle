@@ -40,7 +40,7 @@ type Repo interface {
 	ReadGoAhead(ctx context.Context, commit string) (record, signature []byte, err error)
 	Parents(ctx context.Context, commit string) ([]string, error)
 	HasCommit(ctx context.Context, commit string) bool
-	Homes(ctx context.Context, commit, since string) (map[string]map[string]bool, error)
+	Homes(ctx context.Context, commit string) (map[string]map[string]bool, error)
 	Export(ctx context.Context, commit, dst string) error
 }
 
@@ -512,36 +512,14 @@ func sameFiles(dir, commit, want string) error {
 	return nil
 }
 
-// moves refuses the version c when it puts a unit here that another instance had: that one
-// may be cut off, and then it runs the unit still. A unit that the version obeyed now has here
-// already is fine, unless it was elsewhere since.
+// moves refuses the version c when it puts a unit here that another instance ever had: that
+// one may be cut off, and then it runs the unit still. All of the history counts, also for a
+// unit that is here already: the version obeyed now has passed the same look.
 func (f *Follower) moves(ctx context.Context, c string, sys *system.System) error {
 	me := f.id.instance
-	had, was := map[string]bool{}, ""
-	if f.st.obeys() {
-		var files string
-		was, files, _ = target(f.st.rec, me)
-		if err := f.version(ctx, was, files, func(_ string, old *system.System) error {
-			for _, u := range old.UnitsOn(me) {
-				had[u] = true
-			}
-			return nil
-		}); err != nil {
-			return fmt.Errorf("the version obeyed now can't be read: %v", err)
-		}
-	}
-	homes, err := f.Repo.Homes(ctx, c, "")
+	homes, err := f.Repo.Homes(ctx, c)
 	if err != nil {
 		return err
-	}
-	if was != "" {
-		since, err := f.Repo.Homes(ctx, c, was)
-		if err != nil {
-			return err
-		}
-		for u := range had {
-			homes[u] = since[u]
-		}
 	}
 	for _, m := range system.Moves(nil, sys, homes) {
 		if m.To == me {

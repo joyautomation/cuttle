@@ -76,7 +76,7 @@ type Workspace interface {
 	CaseCollisions(ctx context.Context, from, to string) ([]CaseCollision, error)
 	// Homes gives, by unit, the instances that any version of system.yaml had it on, up to
 	// commit and without those that since holds ("": all).
-	Homes(ctx context.Context, commit, since string) (map[string]map[string]bool, error)
+	Homes(ctx context.Context, commit string) (map[string]map[string]bool, error)
 }
 
 // ErrNotFile is Workspace.File's error for a path that is there but isn't

@@ -225,7 +225,8 @@ func instanceJoin(file, state string, o follow.JoinOpts, stdout io.Writer) error
 	if done.Kept {
 		fmt.Fprint(stdout, ", which was saved here and is newer than the file")
 	}
-	fmt.Fprintln(stdout, ".\nCheck that the key ids above are the ones that cuttle instance add printed on the builder.")
+	fmt.Fprintf(stdout, ".\nOne file is for one machine: no other one may join as %s, since both would run its units.", j.Instance)
+	fmt.Fprintln(stdout, "\nCheck that the key ids above are the ones that cuttle instance add printed on the builder.")
 	if done.Again {
 		fmt.Fprintln(stdout, "Its sign-in token stays as it was.")
 		return nil

@@ -23,7 +23,6 @@ test('all is well', async ({ page }) => {
 	await expect(page.getByText('Requests are made and approved on the builder.')).toBeVisible();
 	await expect(page.getByText('No requests yet')).toHaveCount(0);
 	await expect(page.locator('.ahead')).toHaveCount(0);
-	await page.screenshot({ path: 'test-results/follow-well.png' });
 });
 
 test('what is wrong comes first', async ({ page }) => {
@@ -31,5 +30,4 @@ test('what is wrong comes first', async ({ page }) => {
 		refused: 'the version ' + follows.commit + " can't be used here", trouble: "the git server doesn't answer" });
 	await expect(page.locator('.ahead')).toHaveCount(4);
 	await expect(page.locator('.ahead').first()).toContainText('No unit is started. The state folder is from a copy');
-	await page.screenshot({ path: 'test-results/follow-wrong.png' });
 });

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/goahead"
 )
@@ -206,6 +207,53 @@ func TestTheWayBackGoesByTheHashes(t *testing.T) {
 	b.turn(f)
 	b.refused(f, "lead elsewhere")
 	b.runs("tank=" + c1)
+}
+
+// A fetch that breaks off is tried again by itself, at the same go-ahead, and not at once.
+func TestAFetchThatBreaksOffIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	f := b.start()
+	c2 := b.version(map[string]string{"units/tank/x.st": "2"})
+	b.sign(nil)
+	b.cut, f.Poll = 1, time.Hour
+	f.turn(ctx)
+	if n := f.News(); n.Trouble == "" {
+		t.Errorf("news: %+v", n)
+	}
+	f.turn(ctx)
+	b.runs("tank=" + c1)
+	b.cut, f.Poll, f.due = 2, 20*time.Millisecond, time.Time{}
+	for end := time.Now().Add(20 * time.Second); f.News().Commit != c2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never tried again: %+v", f.News())
+		}
+		f.turn(ctx)
+	}
+	b.runs("tank=" + c2)
+	if n := f.News(); n.Trouble != "" {
+		t.Errorf("news: %+v", n)
+	}
+}
+
+// What the builder signed runs, wherever the server's main is: the signature is the approval,
+// and a server can refuse main and take the go-ahead.
+func TestItObeysTheSignatureAndNotMain(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	b.git(b.server, "fetch", "-q", b.src, c1+":refs/heads/main")
+	f := b.start()
+	c2 := b.version(map[string]string{"units/tank/x.st": "2"})
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank=" + c2)
+	// And a main that nobody signed changes nothing.
+	c3 := b.version(map[string]string{"units/tank/x.st": "3"})
+	b.git(b.server, "fetch", "-q", b.src, c3+":refs/heads/main")
+	b.turn(f)
+	b.runs("tank=" + c2)
 }
 
 func TestStartWithoutTheServer(t *testing.T) {

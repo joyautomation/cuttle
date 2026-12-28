@@ -95,21 +95,13 @@ func (r *Repo) Parents(ctx context.Context, commit string) ([]string, error) {
 }
 
 // Homes gives, by unit, the instances that any version of system.yaml had it on, up to
-// commit and without those that since holds ("": all). A unit is safe on a new instance
-// only when no other one ever had it: one that was cut off may run it still. A version
-// that can't be read never ran, and is left out.
-func (r *Repo) Homes(ctx context.Context, commit, since string) (map[string]map[string]bool, error) {
+// commit. A unit is safe on a new instance only when no other one ever had it: one that was
+// cut off may run it still. A version that can't be read never ran, and is left out.
+func (r *Repo) Homes(ctx context.Context, commit string) (map[string]map[string]bool, error) {
 	if err := checkOID("commit", commit); err != nil {
 		return nil, err
 	}
-	args := []string{"log", "--full-history", "-m", "--root", "--raw", "--no-abbrev", "--no-renames", "--no-show-signature", "--format=", commit}
-	if since != "" {
-		if err := checkOID("commit", since); err != nil {
-			return nil, err
-		}
-		args = append(args, "^"+since)
-	}
-	out, err := r.run(ctx, nil, nil, append(args, "--", "system.yaml")...)
+	out, err := r.run(ctx, nil, nil, "log", "--full-history", "-m", "--root", "--raw", "--no-abbrev", "--no-renames", "--no-show-signature", "--format=", commit, "--", "system.yaml")
 	if err != nil {
 		return nil, err
 	}

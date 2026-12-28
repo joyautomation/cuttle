@@ -135,7 +135,7 @@ func TestInstanceCommand(t *testing.T) {
 
 	token := regexp.MustCompile(`(?m)^CUTTLE_TOKEN=\S{20,}$`)
 	code, first := run("", "join", at("b.join"), "--state", at("b"))
-	if code != 0 || len(token.FindAllString(first, -1)) != 1 || !strings.Contains(first, a.ID()) || !strings.Contains(first, "no go-ahead older than number 7") {
+	if code != 0 || len(token.FindAllString(first, -1)) != 1 || !strings.Contains(first, a.ID()) || !strings.Contains(first, "no go-ahead older than number 7") || !strings.Contains(first, "One file is for one machine") {
 		t.Fatalf("join: %d %s", code, first)
 	}
 	tok := strings.TrimPrefix(token.FindString(first), "CUTTLE_TOKEN=")

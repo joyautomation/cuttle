@@ -1344,3 +1344,21 @@ func TestAnInstanceThatIsTakenOutHearsOfIt(t *testing.T) {
 		t.Errorf("one that nobody pushed: %v, %v", told, err)
 	}
 }
+
+// The same where no --builder-key says that there can be several: the last go-ahead does.
+func TestTheLastGoAheadSaysThatThereWereSeveral(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	g.alone = true
+	g.open()
+	g.ok(g.r.CheckMain(ctx, g.main))
+	was := g.main
+	out := g.merge("system.yaml", oneInstance)
+	g.hook("update", refuseGo)
+	if err := g.r.PushMain(ctx, out); err == nil || g.at(mainRef) != was {
+		t.Errorf("%v; the server's main is %s, it was %s", err, g.at(mainRef), was)
+	}
+	g.hook("update", "exit 0")
+	g.ok(g.r.PushMain(ctx, out))
+	g.has(out)
+}

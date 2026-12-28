@@ -491,7 +491,7 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 			return err
 		}
 		if main != "" && srv.main != main {
-			return fmt.Errorf("remote: the go-ahead arrived without main: %s", oneLine(ge.text))
+			return fmt.Errorf("remote: the git server took the go-ahead and not main, so the other instances can run this version already: %s", oneLine(ge.text))
 		}
 		return nil
 	case last.oid:

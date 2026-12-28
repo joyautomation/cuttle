@@ -247,6 +247,9 @@ them without a gap, and the files are exactly the signed ones, at every start of
 
 - **The server is gone:** the units run on. After a restart it waits 15 seconds for the server and then starts them on the
   saved version. The page says so.
+- **`main` on the git server doesn't count:** the signature is the approval. If the server takes the go-ahead and refuses `main`,
+  the instances run the change, while the builder's card says that its push is pending and the builder's own units wait. It
+  goes through by itself once the server lets `main` in.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
   go-ahead comes.
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units

@@ -37,7 +37,7 @@ type memWS struct {
 	homes   map[string]map[string]bool // what Homes answers
 }
 
-func (w *memWS) Homes(context.Context, string, string) (map[string]map[string]bool, error) {
+func (w *memWS) Homes(context.Context, string) (map[string]map[string]bool, error) {
 	return w.homes, nil
 }
 

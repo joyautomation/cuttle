@@ -42,6 +42,7 @@ type box struct {
 	state string
 	plant *plant
 	down  bool   // the git server doesn't answer
+	cut   int    // so many fetches break off
 	kill  string // the step at which the process dies, "" for never
 	log   []string
 	argv  [][]string
@@ -331,6 +332,10 @@ func (s *steps) Look(ctx context.Context) ([]byte, []byte, error) {
 }
 
 func (s *steps) Fetch(ctx context.Context) error {
+	if s.b.cut > 0 {
+		s.b.cut--
+		return errDown
+	}
 	err := s.r.Fetch(ctx)
 	s.b.at("fetched")
 	return err
