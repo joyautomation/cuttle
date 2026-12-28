@@ -933,3 +933,55 @@ func TestTheRemoteLeavesTheSystemRepoAlone(t *testing.T) {
 		t.Errorf("only %d calls", len(f.calls))
 	}
 }
+
+// What the card shows of a refusal starts with what tells most.
+func TestARefusalTellsTheServersWordsFirst(t *testing.T) {
+	const failed = "error: failed to push some refs to 'https://git.example/acme/plant.git'\nTo https://git.example/acme/plant.git\n"
+	for name, c := range map[string]struct{ in, want string }{
+		"a hook's words": {
+			"remote: Changes are frozen on this server today.        \n" + failed + "!\tabc:refs/heads/main\t[remote rejected] (pre-receive hook declined)\nDone",
+			"remote: Changes are frozen on this server today. ! abc:refs/heads/main [remote rejected] (pre-receive hook declined)",
+		},
+		"a protected branch": {
+			failed + "hint: see the rules.\n!\tabc:refs/heads/main\t[remote rejected] (protected branch hook declined)\nDone\nremote: error: GH006: Protected branch update failed.\nremote: \nremote: - Changes must be made through a pull request.",
+			"remote: error: GH006: Protected branch update failed. remote: - Changes must be made through a pull request. ! abc:refs/heads/main [remote rejected] (protected branch hook declined) hint: see the rules.",
+		},
+		"no word of the server's": {
+			"hint: Updates were rejected.\n" + failed + " ! [rejected] abc -> main (non-fast-forward)",
+			"! [rejected] abc -> main (non-fast-forward) hint: Updates were rejected.",
+		},
+		"the server's words and no ref": {
+			"fatal: unable to access it: The requested URL returned error: 403\nremote: Permission denied to x.\n" + failed,
+			"remote: Permission denied to x. fatal: unable to access it: The requested URL returned error: 403",
+		},
+		"nothing better than git's own": {
+			"error: failed to push some refs to '/srv/plant.git'\nfatal: permission denied",
+			"fatal: permission denied error: failed to push some refs to '/srv/plant.git'",
+		},
+		"over 300 bytes": {
+			failed + "remote: permission denied " + strings.Repeat("abcdefghi ", 40),
+			"remote: permission denied " + strings.Repeat("abcdefghi ", 26) + "abcdefghi…",
+		},
+	} {
+		ref, ok := refusal(&gitErr{text: c.in}).(*builder.RefusedError)
+		if !ok || ref.Why != c.want {
+			t.Errorf("%s: %v\n got %+v\nwant %q", name, ok, ref, c.want)
+		}
+	}
+}
+
+// The same with a real git and a hook that says why.
+func TestARefusedPushTellsTheHooksWords(t *testing.T) {
+	f := newFixture(t, nil)
+	c := f.commit(t, "", "a", "one")
+	if err := os.WriteFile(filepath.Join(f.remote, "hooks", "pre-receive"), []byte("#!/bin/sh\necho 'Changes are frozen on this server today.' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var ref *builder.RefusedError
+	if err := f.r.PushBranch(ctx, id1, c); !errors.As(err, &ref) {
+		t.Fatalf("%v", err)
+	}
+	if !strings.HasPrefix(ref.Why, "remote: Changes are frozen on this server today. ! ") || !strings.Contains(ref.Why, "pre-receive hook declined") || strings.Contains(ref.Why, "remote.git") {
+		t.Errorf("%q", ref.Why)
+	}
+}

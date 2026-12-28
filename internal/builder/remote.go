@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -1056,7 +1057,15 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 
 // shortText cleans text from a remote or git for the card: one line, no
 // control characters, at most 300 bytes.
-func shortText(s string) string { return CutText(oneLine(strings.Join(strings.Fields(s), " "))) }
+func shortText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	return CutText(strings.Join(strings.Fields(s), " "))
+}
 
 // CutText cuts s to 300 bytes, at a word, with "…" for the rest.
 func CutText(s string) string {

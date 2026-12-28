@@ -306,10 +306,35 @@ func refusal(e *gitErr) error {
 		"repository not found", "[rejected]", "[remote rejected]", "non-fast-forward", "protected branch", "fetch first",
 		"not authorized", "does not appear to be a git repository"} {
 		if strings.Contains(t, k) {
-			return &builder.RefusedError{Why: oneLine(e.text)}
+			return &builder.RefusedError{Why: oneLine(tellingFirst(e.text))}
 		}
 	}
 	return e
+}
+
+// tellingFirst puts git's text of a refusal in the order a person needs it, since the card
+// cuts its end: the server's own lines, then what git says of each ref it didn't take, then
+// the rest. Beside either of those, the lines that only name the server's address are left out.
+func tellingFirst(text string) string {
+	var server, rejected, rest, address []string
+	for _, l := range strings.Split(text, "\n") {
+		switch l = strings.TrimSpace(l); {
+		case l == "remote:":
+		case strings.HasPrefix(l, "remote:"):
+			server = append(server, l)
+		case strings.Contains(l, "[rejected]") || strings.Contains(l, "[remote rejected]"):
+			rejected = append(rejected, l)
+		case strings.HasPrefix(l, "error: failed to push some refs") || strings.HasPrefix(l, "To ") || l == "Done":
+			address = append(address, l)
+		default:
+			rest = append(rest, l)
+		}
+	}
+	out := slices.Concat(server, rejected, rest)
+	if len(server)+len(rejected) == 0 {
+		out = append(out, address...)
+	}
+	return strings.Join(out, "\n")
 }
 
 func oneLine(s string) string {

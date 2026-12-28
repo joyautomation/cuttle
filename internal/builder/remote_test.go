@@ -609,3 +609,40 @@ func TestWhatCannotBeSignedNeverLands(t *testing.T) {
 		}
 	}
 }
+
+// A refusal longer than a commit's subject line arrives whole, on the card and behind it.
+func TestALongRefusalArrivesWhole(t *testing.T) {
+	why := "remote: Changes are frozen on this server until the audit of the pumps is over. Ask the person on call to lift the freeze, then approve once more."
+	e, fr, _ := remoteEnv(t)
+	fr.pushErr = &RefusedError{Why: why}
+	id := e.create("trip", "lift")
+	e.step()
+	e.approve(id)
+	e.step()
+	e.step()
+	r := e.want(id, store.Review)
+	var said string
+	for _, f := range r.Flags {
+		if f.Kind == store.FlagRemoteRefused {
+			said = f.Detail
+		}
+	}
+	if said != "the remote refused: "+why || r.Remote.Detail != why {
+		t.Errorf("flag %q\ndetail %q", said, r.Remote.Detail)
+	}
+}
+
+func TestShortText(t *testing.T) {
+	words := strings.Repeat("abcdefghi ", 40)
+	for in, want := range map[string]string{
+		"  one\ntwo\r\n\tthree  ": "one two three",
+		"a\x00b\x1bc\x7fd\u009be": "a b c d e",
+		words:                     strings.TrimRight(words[:290], " ") + "…",
+		strings.Repeat("x", 400):  strings.Repeat("x", 297) + "…",
+		strings.Repeat("é", 200):  strings.Repeat("é", 148) + "…",
+	} {
+		if got := shortText(in); got != want {
+			t.Errorf("shortText(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}
