@@ -755,6 +755,44 @@ func (r *Remote) Announced(ctx context.Context, commit string) (bool, error) {
 	return true, nil
 }
 
+// unseen is a look that failed with err after the server had answered. why is for the card,
+// unless the time was up or Cuttle's own refusal says it.
+func unseen(ctx context.Context, err error, why string) error {
+	var ref *builder.RefusedError
+	switch {
+	case errors.As(err, &ref) && ref.Here:
+		why = ref.Why
+	case ctx.Err() != nil:
+		why = "it took too long"
+	}
+	return &builder.LookError{Why: why, Err: err}
+}
+
+// unread is a look that failed with err as the server's refs were asked.
+func unread(ctx context.Context, err error) error {
+	look := &builder.LookError{Err: err}
+	var ref *builder.RefusedError
+	var ge *gitErr
+	switch {
+	case ctx.Err() != nil: // no answer in time
+	case errors.As(err, &ref):
+		look.Why = "the git server didn't let Cuttle read the repository, or it isn't there"
+	case !errors.As(err, &ge):
+		look.Why = "Cuttle can't read what the git server answered"
+	case ge.code < 0:
+		look.Why = here
+	case strings.Contains(ge.text, "returned error:"):
+		look.Why = "the git server answered with an error"
+	}
+	return look
+}
+
+const (
+	here      = "something failed on this machine, and Cuttle's log says what"
+	unsaved   = "the go-aheads saved on this machine can't be read"
+	unfetched = "the git server's main has commits that aren't here, and they couldn't be fetched"
+)
+
 // Reached implements builder.Remote.
 func (r *Remote) Reached(ctx context.Context, commit string) (got builder.Reached, err error) {
 	if !oidRe.MatchString(commit) {
@@ -767,7 +805,7 @@ func (r *Remote) Reached(ctx context.Context, commit string) (got builder.Reache
 	}
 	srv, err := r.serverRefs(ctx)
 	if err != nil {
-		return got, err
+		return got, unread(ctx, err)
 	}
 	if got.Main, err = r.mainReached(ctx, commit, srv.main); err != nil || s == nil {
 		return got, err
@@ -783,27 +821,38 @@ func (r *Remote) mainReached(ctx context.Context, commit, main string) (bool, er
 		return false, nil
 	}
 	if _, err := r.run(ctx, "cat-file", "-e", main+"^{commit}"); err == nil {
-		return r.holds(ctx, main, commit)
+		in, err := r.holds(ctx, main, commit)
+		if err != nil {
+			err = unseen(ctx, err, here)
+		}
+		return in, err
 	} else if ctx.Err() != nil {
-		return false, ctx.Err()
+		return false, unseen(ctx, ctx.Err(), here)
 	}
 	dir, err := r.scratchRepo(ctx)
 	if err != nil {
-		return false, err
+		return false, unseen(ctx, err, here)
 	}
 	defer os.RemoveAll(dir)
 	at := "--git-dir=" + dir
 	if _, err := r.runLimited(ctx, fetchBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
 		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+mainRef+":refs/look"); err != nil {
-		return false, refusal(err.(*gitErr))
+		if ctx.Err() != nil {
+			return false, &builder.LookError{Why: "the git server's main has commits that aren't here, and fetching them took too long", Err: err}
+		}
+		return false, unseen(ctx, err, unfetched)
 	}
 	if _, err := r.run(ctx, at, "cat-file", "-e", commit+"^{commit}"); err != nil {
 		if ctx.Err() != nil {
-			return false, ctx.Err()
+			return false, unseen(ctx, ctx.Err(), here)
 		}
 		return false, nil // all of main is there, and commit isn't
 	}
-	return r.holds(ctx, "refs/look", commit, at)
+	in, err := r.holds(ctx, "refs/look", commit, at)
+	if err != nil {
+		err = unseen(ctx, err, here)
+	}
+	return in, err
 }
 
 // goReached reports whether a go-ahead that has an instance run commit, or a version after it,
@@ -812,7 +861,7 @@ func (r *Remote) goReached(ctx context.Context, commit, at string) (bool, error)
 	s := r.sign
 	saved, err := s.store.GoRefs(ctx)
 	if err != nil {
-		return false, err
+		return false, unseen(ctx, err, unsaved)
 	}
 	byHash := map[string]known{}
 	for name, oid := range saved {
@@ -821,12 +870,14 @@ func (r *Remote) goReached(ctx context.Context, commit, at string) (bool, error)
 		}
 		k, err := s.mine(ctx, oid)
 		if err != nil {
-			return false, err
+			return false, unseen(ctx, err, unsaved)
 		}
 		byHash[k.hash] = k
 		if name == "go" || oid == at {
-			if in, err := r.tells(ctx, k.rec, commit); in || err != nil {
-				return in, err
+			if in, err := r.tells(ctx, k.rec, commit); err != nil {
+				return false, unseen(ctx, err, here)
+			} else if in {
+				return true, nil
 			}
 		}
 	}
@@ -836,19 +887,24 @@ func (r *Remote) goReached(ctx context.Context, commit, at string) (bool, error)
 	// Somebody else's, which says what it follows.
 	_, rec, sig, err := r.fetchGoAhead(ctx)
 	if err != nil {
-		return false, err
+		return false, unseen(ctx, err, "the git server's go-ahead isn't this Cuttle's last one, and it couldn't be fetched")
 	}
 	x, err := s.keys.Open(rec, sig)
 	if err != nil {
-		return false, err
+		return false, unseen(ctx, err, "the git server's go-ahead isn't one of a builder known here: "+err.Error())
 	}
 	if slices.ContainsFunc(x.Instances, func(i goahead.Instance) bool { return i.Commit == commit }) {
 		return true, nil
 	}
 	if before, ok := byHash[x.Prev]; ok {
-		return r.tells(ctx, before.rec, commit)
+		in, err := r.tells(ctx, before.rec, commit)
+		if err != nil {
+			err = unseen(ctx, err, here)
+		}
+		return in, err
 	}
-	return false, errors.New("the git server's go-ahead isn't this Cuttle's, and doesn't say whether one of its own was there before")
+	const other = "the git server's go-ahead isn't this Cuttle's, and doesn't say whether one of its own was there before"
+	return false, unseen(ctx, errors.New(other), other)
 }
 
 // tells reports whether rec has an instance run commit, or a version after it.

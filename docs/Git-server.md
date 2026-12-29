@@ -258,8 +258,16 @@ them without a gap, and the files are exactly the signed ones, at every start of
   doesn't take the change back from the other instances: the card then says which units there can run it, and shows the
   change as not confirmed. It gets to the server's `main` with the next approval, or a revert takes it back.
 - **A stop asks the server first what it has**, since a push can arrive though its answer is lost. If it has all of the change,
-  the push isn't stopped and the change goes on. If it gives no answer, the card says that this isn't known, and which
-  units can run the change if it did arrive. The next approval or a revert settles it once the server answers.
+  the push isn't stopped and the change goes on. If it gives no answer, or the look fails, the card says that this isn't
+  known, and why, and which units can run the change if it did arrive. The next approval or a revert settles it once a push
+  gets through. The look has 15 seconds, so with a large history or a slow line it can end as "not known" when somebody
+  changed the server's `main` by hand: Cuttle then has to fetch that `main` first.
+- **"Not pushed" is what the server answered when it was asked.** A mirror that is behind can answer so for a change that is
+  there, and a push that was cut off can still arrive after the look. The next push finds that.
+- **When only `main` is missing, `main` travels alone**, and the server doesn't check once more that the go-ahead there is
+  still this builder's. If another builder takes over in that moment, `main` can still move to the change and the replaced
+  builder puts it on its own units. It is a change that was approved and that its go-ahead named, and no instance obeys
+  `main`. At its next look the replaced builder sees the new one and puts nothing there any more.
 - **The server names a newer go-ahead and gives the old one**, as a mirror that is behind can: the units run on, the page says
   so, and the instance asks again, at most 5 minutes apart, until it gets the one that was named.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer

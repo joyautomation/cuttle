@@ -79,6 +79,30 @@ type Reached struct {
 	GoAhead bool // a go-ahead landed that has an instance run it, or a version after it
 }
 
+// LookError is a look at the git server (Reached) that failed. Why is for the card, in a
+// person's words; "" when the server gave no answer. Err has the whole of it, for the log.
+type LookError struct {
+	Why string
+	Err error
+}
+
+func (e *LookError) Error() string { return e.Err.Error() }
+
+func (e *LookError) Unwrap() error { return e.Err }
+
+// unseen says on the card why a look failed.
+func unseen(err error) string {
+	why := "something failed on this machine, and Cuttle's log says what"
+	var look *LookError
+	if errors.As(err, &look) {
+		if look.Why == "" {
+			return "it gave no answer"
+		}
+		why = shortText(look.Why)
+	}
+	return "that couldn't be looked at: " + why
+}
+
 const announcedText = "remote: the git server took the go-ahead and not main, so the other instances can run this version already: "
 
 // Remote is the customer's git remote and its CI. Every error text it
@@ -113,7 +137,7 @@ type Remote interface {
 	// version that comes after it. Always, when Cuttle doesn't sign.
 	Announced(ctx context.Context, commit string) (bool, error)
 	// Reached asks the server what it has of commit, whatever came of a push of it. An error:
-	// that isn't known. Without a key it knows of no go-ahead.
+	// that isn't known, and a LookError says why. Without a key it knows of no go-ahead.
 	Reached(ctx context.Context, commit string) (Reached, error)
 	// CanSign refuses a commit that couldn't get a go-ahead: it is asked before the commit
 	// lands on main. Without a key it refuses only what a start with one left behind forbids.
@@ -778,7 +802,7 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 			return nil
 		}))
 	} else {
-		out, err = b.endUnpushed(ctx, cur, true, func(x *store.Request) (string, error) {
+		out, err = b.endUnpushed(ctx, cur, nil, func(x *store.Request) (string, error) {
 			if !stoppable(*x) {
 				return "", moved
 			}
@@ -820,13 +844,14 @@ var errArrived = errors.New("the git server has it")
 
 // endUnpushed ends r, which is merged here and whose push of main didn't get through. how says
 // what ended it. The server is asked first what it has: a push can have arrived whose answer
-// was lost, or that Cuttle didn't live to read. stop: a person ends it, so one that has all
-// arrived doesn't end (errArrived).
+// was lost, or that Cuttle didn't live to read. refused is the error of the push that ends it;
+// nil: a person stops it, and then one that has all arrived doesn't end (errArrived).
 //
 // It is saved as apply-failed with no unit, as nothing here had it; when the server has its
 // go-ahead, or can have it, the units that other instances can run it on are named too, and it
 // is shown as unconfirmed (Shown).
-func (b *Builder) endUnpushed(ctx context.Context, r store.Request, stop bool, how func(x *store.Request) (string, error)) (store.Request, error) {
+func (b *Builder) endUnpushed(ctx context.Context, r store.Request, refused error, how func(x *store.Request) (string, error)) (store.Request, error) {
+	stop := refused == nil
 	var has Reached
 	asked := b.ask(ctx, func(ctx context.Context) (err error) {
 		ctx, cancel := context.WithTimeout(ctx, revertAsks)
@@ -840,12 +865,16 @@ func (b *Builder) endUnpushed(ctx context.Context, r store.Request, stop bool, h
 	case errors.Is(asked, errPutOff):
 		return store.Request{}, asked
 	case asked != nil:
-		has = Reached{}
 		b.Logf("builder: %s: asking the git server what it has of it: %v", r.ID, asked)
 	case stop && has.Main && (has.GoAhead || !b.Remote.Signs()):
 		return store.Request{}, errArrived
 	}
-	told := r.Remote.Announced || has.GoAhead
+	var landed *AnnouncedError // by the push that ends it, as an earlier one's is saved
+	told := r.Remote.Announced || errors.As(refused, &landed) || has.GoAhead
+	byHand := ""
+	if ref := (*RefusedError)(nil); errors.As(refused, &ref) && ref.Diverged {
+		byHand = " Before that, somebody who may change the git server's main has to put it back to a commit that Cuttle made."
+	}
 	name := func(*contract.ApplyResult) {}
 	if told || asked != nil && b.Remote.Signs() {
 		var err error
@@ -865,31 +894,50 @@ func (b *Builder) endUnpushed(ctx context.Context, r store.Request, stop bool, h
 		}
 		res := contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
 		name(&res)
-		here := ""
+		here, next := "", ""
 		if !res.NoneHere {
 			here = " The units here don't have it."
+			next = " They get it with the next approval." + byHand
+		} else if byHand != "" {
+			next = " The next approval goes on from it." + byHand
 		}
 		itsMain := "its main doesn't have the change"
 		if has.Main {
 			itsMain = "its main has the change"
 		} else if asked != nil {
-			itsMain = "whether its main has the change isn't known, as it gave no answer"
+			itsMain = "whether its main has the change isn't known, as " + unseen(asked)
+		}
+		after := "" // the last words of a card have no full stop
+		if byHand != "" {
+			after = "." + strings.TrimSuffix(byHand, ".")
 		}
 		switch {
 		case told && len(res.Elsewhere) == 0:
-			said = "merged here. The git server has its go-ahead, and " + itsMain + ", which reaches no unit of another instance: " + said + staysOnMain
+			said = "merged here. The git server has its go-ahead, which reaches no unit of another instance, and " + itsMain + ". The push was " + said
+			if has.Main {
+				said += ". The units get it with the next approval unless it is reverted" + after
+			} else {
+				said += staysOnMain
+			}
+		case told && has.Main:
+			said = "Other instances can run this change already (" + contract.AwayText(res.Elsewhere) + "): the git server took its go-ahead, and " + itsMain + "." + here +
+				next + " A revert takes it back from the other instances. The push was " + said
 		case told:
 			said = "Other instances can run this change already (" + contract.AwayText(res.Elsewhere) + "): the git server took its go-ahead, and " + itsMain + "." + here +
 				" The next approval takes it there, once the git server lets main in; a revert takes it back from the other instances. The push was " + said
 		case asked != nil && len(res.Elsewhere) > 0:
-			said = "It isn't known whether the git server has this change, as it gave no answer. If it does, other instances can run it (" + contract.AwayText(res.Elsewhere) + ")." + here +
-				" Once the server answers, the next approval takes the change there, and a revert takes it back everywhere. The push was " + said
+			what := "the git server has this change"
+			if has.Main {
+				what = "the git server has the go-ahead of this change, which its main has"
+			}
+			said = "It isn't known whether " + what + ", as " + unseen(asked) + ". If it does, other instances can run it (" + contract.AwayText(res.Elsewhere) + ")." + here +
+				" Once a push gets through again, the next approval takes the change everywhere, and a revert takes it back everywhere. The push was " + said
 		case asked != nil:
-			said = "merged here. It isn't known whether the git server has it, as that gave no answer: " + said + staysOnMain
+			said = "merged here. It isn't known whether the git server has it, as " + unseen(asked) + ". The push was " + said + staysOnMain
 		case has.Main && b.Remote.Signs():
-			said = "merged here. The git server's main has it, without a go-ahead for the other instances: " + said + ". The units get it with the next approval unless it is reverted"
+			said = "merged here. The git server's main has it, without a go-ahead for the other instances: " + said + ". The units get it with the next approval unless it is reverted" + after
 		case has.Main:
-			said = "merged here. The git server's main has it: " + said + ". The units get it with the next approval unless it is reverted"
+			said = "merged here. The git server's main has it: " + said + ". The units get it with the next approval unless it is reverted" + after
 		case stop:
 			said = "merged here, not pushed: " + said + staysOnMain
 		default:
@@ -1087,7 +1135,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		}
 		var ref *RefusedError
 		if errors.As(err, &ref) && r.RevertOf == "" {
-			_, terr := b.endUnpushed(ctx, r, false, func(x *store.Request) (string, error) {
+			_, terr := b.endUnpushed(ctx, r, err, func(x *store.Request) (string, error) {
 				return shortText(ref.Why), nil
 			})
 			return true, terr

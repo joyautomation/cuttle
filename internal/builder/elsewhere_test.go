@@ -221,7 +221,7 @@ func TestAnEndAfterTheGoAheadLandedSaysWhoCanRunIt(t *testing.T) {
 		"here too": {"{unit: lift, on: a}", both, store.Unconfirmed,
 			[]string{there + "pump on b not confirmed)", "its main doesn't have the change", "The units here don't have it"}, []string{"the units here get it with"}, "goes live"},
 		"only here": {both, both, store.ApplyFailed,
-			[]string{"merged here. The git server has its go-ahead, and its main doesn't have the change", "no unit of another instance", "stays on main"}, []string{"it goes live with"}, "Other instances can"},
+			[]string{"merged here. The git server has its go-ahead, which reaches no unit of another instance, and its main doesn't have the change", "no unit of another instance", "stays on main"}, []string{"it goes live with"}, "Other instances can"},
 	} {
 		for _, stop := range []bool{true, false} {
 			t.Run(fmt.Sprint(name, ", stopped ", stop), func(t *testing.T) {
