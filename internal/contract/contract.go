@@ -118,9 +118,14 @@ const (
 // Kinds of a line in UnitApply.Stays and SavedCheck.Stays, in the order in which they are listed.
 // A saved value wins over the initial value of the project.
 const (
-	StaysInit  = "stays-init"  // the saved value is still the old initial value
-	StaysValue = "stays"       // the saved value stays, and no more is known of it
-	StaysOther = "stays-other" // the same of a TIME, a text, an enumeration or a struct: only the name is given
+	StaysInit  = "stays-init" // the saved value is still the old initial value
+	StaysValue = "stays"      // the saved value stays, and no more is known of it
+	// The same of a TIME, a text, an enumeration or a struct, and of a value that has changed since
+	// the start: only the name is given.
+	StaysOther = "stays-other"
+	// The saved value wins, and it isn't known whether this change brought the initial value. Only
+	// before an approval. The unit may not run on the saved value yet, if it saves nothing now.
+	StaysUnsure = "stays-unsure"
 )
 
 // SavedCheck is what approving a change would do to what one unit has saved: names only, as in

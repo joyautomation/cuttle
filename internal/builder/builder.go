@@ -1472,7 +1472,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				if err := gated(x); err != nil {
 					return err
 				}
-				x.Decision = nil
+				x.Decision, x.Stays = nil, nil
 				noTrouble(x)
 				x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "the gate fails after rebasing onto main"})
 				return nil
@@ -1500,7 +1500,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				if err := stillApproved(*x, r); err != nil {
 					return err
 				}
-				x.Decision = nil
+				x.Decision, x.Stays = nil, nil
 				noTrouble(x)
 				if len(units) > 0 {
 					x.Flags = addFlag(x.Flags, screensUnseen(units))

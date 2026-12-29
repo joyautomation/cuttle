@@ -162,9 +162,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-losing', review, { saved: [{ unit: 'lift-station', at, lines: lost.lines.slice(0, 2) }, { unit: 'overview', at }, { unit: 'pump-house', at, why: 'moved' }, { unit: 'spare', at, why: 'down' }, { unit: 'tank-farm', at, why: 'along' }] });
 	// Saved values that win over the change's new initial ones: before the approval, in the result, and with no result yet.
 	const stay = [{ kind: 'stays-init', names: ['MinSpeedHz', 'AVeryLongInstanceName.WithAMember.AndAnotherOne'] }, { kind: 'stays', names: ['LevelHigh'], more: 2 }, { kind: 'stays-other', names: ['StartDelay'] }];
-	state.lostAnswer.units['lift-station'].values.push({ kind: 'stays-init', name: 'MinSpeedHz', was: '25', started: '30' }, { kind: 'stays-init', name: 'AVeryLongInstanceName.WithAMember.AndAnotherOne', was: '50', started: '58' }, { kind: 'stays', name: 'LevelHigh', was: '61.5', started: '55' });
+	state.lostAnswer.units['lift-station'].values.push({ kind: 'stays-init', name: 'MinSpeedHz', was: '25', started: '30' }, { kind: 'stays-init', name: 'AVeryLongInstanceName.WithAMember.AndAnotherOne', was: '50', started: '58' }, { kind: 'stays', name: 'LevelHigh', was: '61.5', started: '55' }, { kind: 'stays-unsure', name: 'LevelHigh', was: '61.5', started: '55' });
 	const { stays: _, ...applied } = fixture('detail_applied'), result = (x) => ({ ...applied.apply, units: [{ unit: 'lift-station', action: 'restart', ok: true, error: '', commit: 'c', rolled_back: false, at: '', ...x }] });
 	add('r-stays', review, { saved: [{ unit: 'lift-station', at, stays: stay }] });
+	add('r-unsure', review, { saved: [{ unit: 'lift-station', at, stays: [{ kind: 'stays-unsure', names: ['LevelHigh'] }] }] });
 	add('r-stayed', applied, { stays: [{ unit: 'lift-station', at, lines: stay }], apply: result({ stays: { n: 3, at, lines: stay } }) });
 	add('r-staysaid', applied, { stays: [{ unit: 'lift-station', at, lines: stay }], apply: result({}) });
 	// A revert in review, and what the change it reverts had lost.

@@ -2,7 +2,7 @@ package builder
 
 // What approving a change would do to the units' saved values, for the card of a request in
 // review. The answer lives here, in memory: it never gets into the request, so not to main or to
-// the git server either. It decides nothing.
+// the git server either, but for the names in Stays, which an approval keeps. It decides nothing.
 //
 // The loop makes it after the request reached its review, so it holds up neither its twin nor its
 // approval, and again whenever it no longer holds: after a restart of Cuttle, when a unit was

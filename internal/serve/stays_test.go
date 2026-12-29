@@ -87,14 +87,15 @@ func TestStaysOfARealUnit(t *testing.T) {
 }
 
 func TestStaysRule(t *testing.T) {
-	const val, base = contract.StaysValue, contract.StaysInit
+	const val, base, unsure = contract.StaysValue, contract.StaysInit, contract.StaysUnsure
 	for _, c := range []struct {
 		name, before, after, inits, old string // old "": not known
 		gone                            []LostValue
 		want                            map[string]string
 	}{
 		{name: "still the old one", before: `{"tags":{"A":70},"paramBases":{"A":70}}`, after: `{"tags":{"A":70}}`, inits: `{"A":75}`, old: `{"A":70}`, want: map[string]string{base: "A"}},
-		{name: "the old one isn't known", before: `{"tags":{"A":70},"paramBases":{"A":70}}`, after: `{"tags":{"A":70}}`, inits: `{"A":75}`, want: map[string]string{val: "A"}},
+		{name: "the old one isn't known", before: `{"tags":{"A":70},"paramBases":{"A":70}}`, after: `{"tags":{"A":70}}`, inits: `{"A":75}`, want: map[string]string{unsure: "A"}},
+		{name: "the program moved it", before: `{"tags":{"A":70},"paramBases":{"A":70}}`, after: `{"tags":{"A":72}}`, inits: `{"A":75}`, old: `{"A":70}`, want: map[string]string{contract.StaysOther: "A"}},
 		{name: "a number is a number", before: `{"tags":{"A":70}}`, after: `{"tags":{"A":70}}`, inits: `{"A":70.0}`, old: `{"A":60}`},
 		{name: "the project didn't move past it", before: `{"tags":{"A":71},"paramBases":{"A":70.0}}`, after: `{"tags":{"A":71}}`, inits: `{"A":70}`, old: `{"A":75}`},
 		{name: "an earlier change brought it", before: `{"tags":{"A":70},"paramBases":{"A":70}}`, after: `{"tags":{"A":70}}`, inits: `{"A":75}`, old: `{"A":75.0}`},
@@ -208,7 +209,7 @@ func TestTheResultSaysNothingWithoutTheLoad(t *testing.T) {
 	s, dir := staysHost(t)
 	a := loadOf(t, spOld, spNew)
 	s.h.AddStays(s.h.Ctx, &a, "u", dir("c3"), func(string) DryAnswer { return DryAnswer{Why: contract.SavedNoSave} })
-	if got := kindsOf(&contract.Lost{Lines: a.Stays}); !reflect.DeepEqual(got, map[string]string{contract.StaysValue: "SP"}) {
+	if got := kindsOf(&contract.Lost{Lines: a.Stays}); !reflect.DeepEqual(got, map[string]string{contract.StaysUnsure: "SP"}) {
 		t.Fatalf("without the version that runs: %v", got)
 	}
 	if ua := s.apply3(spOld+" ", ""); !ua.OK || ua.Lost != nil || ua.Stays != nil {

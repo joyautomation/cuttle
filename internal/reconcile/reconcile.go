@@ -335,11 +335,15 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	case cur == req.Commit:
 		// Already there. An apply can follow the start that brought it there, as after a
 		// Cuttle that ended in the middle of one. What that start found the version didn't
-		// take over belongs to the change, so what was said of it stands.
-		if last, ok := r.LastApply(unit); ok && last.OK && !last.RolledBack && last.Commit == cur && last.Lost != nil {
-			l := *last.Lost
-			l.Lines = slices.Clone(l.Lines)
-			last.Lost = &l
+		// take over, and what it kept, belongs to the change, so what was said of it stands.
+		if last, ok := r.LastApply(unit); ok && last.OK && !last.RolledBack && last.Commit == cur && (last.Lost != nil || last.Stays != nil) {
+			for _, p := range []**contract.Lost{&last.Lost, &last.Stays} {
+				if *p != nil {
+					l := **p
+					l.Lines = slices.Clone(l.Lines)
+					*p = &l
+				}
+			}
 			return last
 		}
 		return ua // idempotent

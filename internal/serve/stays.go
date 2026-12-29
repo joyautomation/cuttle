@@ -131,14 +131,14 @@ type staying struct {
 }
 
 // kept is the saved value under key if the version goes on with it, although its initial value
-// is another one.
-func (s staying) kept(had, has map[string]json.RawMessage, key string, isInit func(json.RawMessage) bool) (json.RawMessage, bool) {
-	was, ok := had[key]
+// is another one. moved is true when the value isn't the saved one any more: the program wrote it.
+func (s staying) kept(had, has map[string]json.RawMessage, key string, isInit func(json.RawMessage) bool) (val json.RawMessage, moved, ok bool) {
+	was, found := had[key]
 	is, still := has[key]
-	if !ok || !still || isInit(was) || isInit(is) {
-		return nil, false
+	if !found || !still || isInit(was) || isInit(is) {
+		return nil, false, false
 	}
-	return was, !slices.ContainsFunc(s.gone, func(v LostValue) bool {
+	return was, !sameValue(was, is), !slices.ContainsFunc(s.gone, func(v LostValue) bool {
 		k := v.What + " " + v.Name
 		return k == key || strings.HasPrefix(k, key+".") || strings.HasPrefix(k, key+"[")
 	})
@@ -159,7 +159,7 @@ func (s staying) params(old inits, known bool) (vs []LostValue) {
 		if _, ok := had[key]; !ok {
 			key = "member " + name
 		}
-		was, ok := s.kept(had, has, key, func(v json.RawMessage) bool { return sameValue(v, init) })
+		was, moved, ok := s.kept(had, has, key, func(v json.RawMessage) bool { return sameValue(v, init) })
 		if !ok {
 			continue
 		}
@@ -175,8 +175,11 @@ func (s staying) params(old inits, known bool) (vs []LostValue) {
 			v.Kind = contract.StaysInit
 		}
 		v.Started = init
-		if t := places[key].typ; t != "" && !plainTypes[strings.ToUpper(t)] {
+		if t := places[key].typ; moved || t != "" && !plainTypes[strings.ToUpper(t)] {
 			v = LostValue{Kind: contract.StaysOther, What: v.What, Name: v.Name}
+		}
+		if !known {
+			v.Kind = contract.StaysUnsure
 		}
 		vs = append(vs, v)
 	}
@@ -191,7 +194,7 @@ func (s staying) others(now, old map[string]any) (vs []LostValue) {
 		if _, param := s.inits[name]; param || reflect.DeepEqual(old[name], init) {
 			continue
 		}
-		if _, ok := s.kept(had, has, "tag "+name, func(v json.RawMessage) bool { return isWritten(v, init) }); ok {
+		if _, _, ok := s.kept(had, has, "tag "+name, func(v json.RawMessage) bool { return isWritten(v, init) }); ok {
 			vs = append(vs, LostValue{Kind: contract.StaysOther, What: "tag", Name: name})
 		}
 	}
@@ -264,7 +267,7 @@ func (s staying) stays(dir, before string, old func() (inits, bool)) (vs []LostV
 }
 
 func stayLines(vs []LostValue) (out []contract.UndoneLine) {
-	for _, kind := range []string{contract.StaysInit, contract.StaysValue, contract.StaysOther} {
+	for _, kind := range []string{contract.StaysInit, contract.StaysValue, contract.StaysOther, contract.StaysUnsure} {
 		var names []string
 		for _, v := range vs {
 			if v.Kind == kind {

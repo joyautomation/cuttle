@@ -533,34 +533,53 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string], nam
 		mild: false, left: true,
 	};
 }
-/** Saved values that a unit goes on with although a change gives them a new initial value: before the approval, in the result, or
- * as it was said at the approval. by has the values where the server gave them. */
+/** Saved values that win over the initial values of a change: before the approval, in the result, or as it was said at the
+ * approval. by has the values where the server gave them. The result is from the start: a value may have moved since. */
 export function staysText(name: string, all: UndoneLine[] | undefined, said: 'before' | 'after' | 'then', by?: LostResponse['units'][string], at?: string): { head: string; lines: { text: string; whole?: string }[]; end?: string } | undefined {
-	if (!all?.length) return undefined;
-	const unit = clean(name), n = all.reduce((k, l) => k + (l.names?.length ?? 0) + (l.more ?? 0), 0), one = n === 1;
+	const count = (ls: UndoneLine[]) => ls.reduce((k, l) => k + (l.names?.length ?? 0) + (l.more ?? 0), 0);
+	const n = count(all ?? []), one = n === 1, after = said === 'after', unsure = count((all ?? []).filter((l) => l.kind === 'stays-unsure'));
+	if (!all || !n) return undefined;
+	const unit = clean(name), stays = after ? 'stayed' : 'stays';
 	const lines: { text: string; whole?: string }[] = [];
 	for (const l of all) {
-		const old = l.kind === 'stays-init';
+		const old = l.kind === 'stays-init', open = l.kind === 'stays-unsure', other = l.kind === 'stays-other';
 		for (const x of l.names ?? []) {
 			const v = by?.values.find((y) => y.kind === l.kind && y.name === x);
 			const was = v?.was ? clean(v.was) : '', init = v?.started ? clean(v.started) : '';
-			lines.push({ text: was && init ? `${clean(x)} stays at ${clip(was, LONG)}${old ? ', still the old initial value' : ''}. The new initial value is ${clip(init, LONG)}.`
-				: `${clean(x)} stays at ${old ? 'the old initial value' : 'its saved value'}.`,
-				...(was.length > LONG || init.length > LONG ? { whole: `saved ${was}\nnew initial value ${init}` } : {}) });
+			lines.push({ text: other ? `${clean(x)} ${after ? "didn't" : "doesn't"} take its new initial value.`
+				: open ? (was && init ? `${clean(x)} starts at ${clip(was, LONG)}. The initial value is ${clip(init, LONG)}.` : `${clean(x)} starts at its saved value.`)
+				: was && init ? `${clean(x)} ${stays} at ${clip(was, LONG)}${old ? ', still the old initial value' : ''}. The new initial value is ${clip(init, LONG)}.`
+				: `${clean(x)} ${stays} at ${old ? 'the old initial value' : 'its saved value'}.`,
+				...(!other && (was.length > LONG || init.length > LONG) ? { whole: `saved ${was}\n${open ? '' : 'new '}initial value ${init}` } : {}) });
 		}
-		if (l.more) lines.push({ text: `And ${l.more} more ${l.more === 1 ? 'stays' : 'stay'} at ${old ? 'the old initial value' : l.more === 1 ? 'its saved value' : 'their saved values'}.` });
+		const sole = l.more === 1;
+		if (l.more) lines.push({ text: `And ${l.more} more ${other ? `${after ? "didn't" : sole ? "doesn't" : "don't"} take ${sole ? 'its new initial value' : 'their new initial values'}`
+			: `${open ? (sole ? 'starts' : 'start') : after ? 'stayed' : sole ? 'stays' : 'stay'} at ${old ? 'the old initial value' : sole ? 'its saved value' : 'their saved values'}`}.` });
 	}
+	if (unsure) lines.push({ text: `Cuttle couldn't find out ${unsure === 1 ? `whether ${n > unsure ? 'the last' : 'this'} initial value is` : `which of ${n > unsure ? 'the last' : 'these'} ${unsure} initial values are`} new.` });
 	if (said !== 'then' && by?.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (said !== 'then' && by?.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
-	const what = `${n} new initial ${one ? 'value' : 'values'}`, keeps = one ? 'the saved value' : 'the saved values';
+	const what = `${n} new initial ${one ? 'value' : 'values'}`, saved = one ? 'the saved value' : 'the saved values';
+	const wins = `${unit} starts with ${n} saved ${one ? 'value' : 'values'} and not with the initial ${one ? 'value' : 'values'} of the new version.`;
+	const then = `Said before the approval${at && !at.startsWith('0001') ? `, ${when(at)}` : ''}: `;
 	return {
-		head: said === 'before' ? `With this change, ${what} won't take effect on ${unit}: it keeps ${keeps}.`
-			: said === 'after' ? `With this change, ${what} did not take effect on ${unit}: it kept ${keeps}.`
-			: `Said before the approval${at && !at.startsWith('0001') ? `, ${when(at)}` : ''}: with this change, ${what} won't take effect on ${unit}, which keeps ${keeps}.`,
+		head: unsure ? (said === 'then' ? then : '') + wins
+			: said === 'before' ? `With this change, ${what} won't take effect on ${unit}: it starts with ${saved}.`
+			: after ? `With this change, ${what} did not take effect on ${unit}: it started with ${saved}.`
+			: `${then}with this change, ${what} won't take effect on ${unit}, which starts with ${saved}.`,
 		lines,
-		end: said === 'before' ? `If ${unit} should run with ${one ? 'the new value' : 'a new value'}, enter it at the unit after the change is applied.`
-			: said === 'after' ? `If ${unit} should run with ${one ? 'the new value' : 'a new value'}, enter it at the unit.` : undefined,
+		end: said === 'then' ? undefined : `If ${unit} should run with ${one ? `the ${unsure ? 'initial' : 'new'} value` : `${unsure ? 'an initial' : 'a new'} value`}, enter it at the unit${after ? '' : ' after the change is applied'}.`,
 	};
+}
+/** What the card said at the approval, for the units whose result doesn't say it, without the names that the approval was to put
+ * an old value back for: those don't stay, and the result says what became of them. */
+export function staysSaid(d: Pick<Detail, 'stays' | 'apply'>, toPut: Record<string, string[]>): NonNullable<Detail['stays']> {
+	return (d.stays ?? []).flatMap((x) => {
+		const u = d.apply?.units.find((y) => y.unit === x.unit);
+		if (u?.stays) return [];
+		const put = new Set([...(toPut[x.unit] ?? []), ...(u?.put_back ?? []).flatMap((l) => l.names ?? [])]);
+		return [{ ...x, lines: x.lines.map((l) => ({ ...l, names: (l.names ?? []).filter((n) => !put.has(n)) })).filter((l) => l.names.length || l.more) }];
+	});
 }
 /** One lost name, however its unit's list changes. It can have several old values, and at most one of them is ticked. */
 export const backKey = (unit: string, v: { what: string; name: string }): string => JSON.stringify([unit, v.what, v.name]);

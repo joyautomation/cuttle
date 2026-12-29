@@ -619,14 +619,17 @@ test('new initial values without effect are said before the approval and after i
 		return page.getByRole('note', { name: 'Saved values that lift-station keeps' });
 	};
 	const box = await at('r-stays');
-	await expect(box).toContainText("With this change, 6 new initial values won't take effect on lift-station: it keeps the saved values.");
+	await expect(box).toContainText("With this change, 6 new initial values won't take effect on lift-station: it starts with the saved values.");
 	await expect(box).toContainText('MinSpeedHz stays at 25, still the old initial value. The new initial value is 30.');
-	await expect(box).toContainText('StartDelay stays at its saved value.');
+	await expect(box).toContainText("StartDelay doesn't take its new initial value.");
+	const unsure = await at('r-unsure');
+	await expect(unsure).toContainText("LevelHigh starts at 61.5. The initial value is 55.");
+	await expect(unsure).toContainText("Cuttle couldn't find out whether this initial value is new.");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	const res = await at('r-stayed');
 	await expect(res).toHaveCount(1); // not what was said before it as well
-	await expect(res).toContainText('With this change, 6 new initial values did not take effect on lift-station: it kept the saved values.');
-	await expect(res).toContainText('LevelHigh stays at 61.5. The new initial value is 55.');
+	await expect(res).toContainText('With this change, 6 new initial values did not take effect on lift-station: it started with the saved values.');
+	await expect(res).toContainText('LevelHigh stayed at 61.5. The new initial value is 55.');
 	const said = await at('r-staysaid');
 	await expect(said).toContainText(/Said before the approval, .+: with this change, 6 new initial values/);
 	await expect(said).toContainText('MinSpeedHz stays at the old initial value.');

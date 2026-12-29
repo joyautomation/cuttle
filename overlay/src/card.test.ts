@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
 
@@ -312,22 +312,47 @@ describe('staysText', () => {
 	const values = [{ kind: 'stays-init', name: 'MinSpeedHz', was: '25', started: '30' }, { kind: 'stays', name: 'LevelSP', was: '61.5', started: '55' }];
 	it('says which new initial values have no effect, and never who set a value', () => {
 		const s = staysText('lift', all, 'before', { values })!;
-		expect(s.head).toBe("With this change, 4 new initial values won't take effect on lift: it keeps the saved values.");
+		expect(s.head).toBe("With this change, 4 new initial values won't take effect on lift: it starts with the saved values.");
 		expect(s.lines.map((l) => l.text)).toEqual(['MinSpeedHz stays at 25, still the old initial value. The new initial value is 30.',
-			'LevelSP stays at 61.5. The new initial value is 55.', 'And 1 more stays at its saved value.', 'Delay stays at its saved value.']);
+			'LevelSP stays at 61.5. The new initial value is 55.', 'And 1 more stays at its saved value.', "Delay doesn't take its new initial value."]);
 		expect(s.end).toBe('If lift should run with a new value, enter it at the unit after the change is applied.');
 	});
 	it('does without the values', () => {
 		const s = staysText('lift', all.slice(0, 1), 'after', { values: [], why: 'sign-in' })!;
-		expect(s.head).toBe('With this change, 1 new initial value did not take effect on lift: it kept the saved value.');
-		expect(s.lines.map((l) => l.text)).toEqual(['MinSpeedHz stays at the old initial value.', "The values aren't shown here, because lift asks for a sign-in of its own."]);
-		expect(staysText('lift', all, 'then', undefined, '2026-12-24T14:02:00Z')!.head).toMatch(/^Said before the approval, .+: with this change, 4 new initial values won't take effect on lift, which keeps the saved values\.$/);
+		expect(s.head).toBe('With this change, 1 new initial value did not take effect on lift: it started with the saved value.');
+		expect(s.lines.map((l) => l.text)).toEqual(['MinSpeedHz stayed at the old initial value.', "The values aren't shown here, because lift asks for a sign-in of its own."]);
+		expect(staysText('lift', all, 'then', undefined, '2026-12-24T14:02:00Z')!.head).toMatch(/^Said before the approval, .+: with this change, 4 new initial values won't take effect on lift, which starts with the saved values\.$/);
 		expect([staysText('lift', undefined, 'before'), staysText('lift', [], 'after')]).toEqual([undefined, undefined]);
 	});
 	it('gives a long value whole beside the line', () => {
 		const s = staysText('lift', [{ kind: 'stays', names: ['A'] }], 'before', { values: [{ kind: 'stays', name: 'A', was: '1'.repeat(300), started: '2' }] })!;
 		expect(s.lines[0].whole).toBe(`saved ${'1'.repeat(300)}\nnew initial value 2`);
 		expect(s.lines[0].text.length).toBeLessThan(300);
+	});
+	it('speaks of the start in the result', () => {
+		const s = staysText('lift', all, 'after', { values })!;
+		expect(s.lines.map((l) => l.text)).toEqual(['MinSpeedHz stayed at 25, still the old initial value. The new initial value is 30.',
+			'LevelSP stayed at 61.5. The new initial value is 55.', 'And 1 more stayed at its saved value.', "Delay didn't take its new initial value."]);
+	});
+	it('claims no new initial value where that is not known', () => {
+		const lines = [{ kind: 'stays-unsure', names: ['A'] }];
+		const s = staysText('lift', lines, 'before', { values: [{ kind: 'stays-unsure', name: 'A', was: '70', started: '75' }] })!;
+		expect(s.head).toBe('lift starts with 1 saved value and not with the initial value of the new version.');
+		expect(s.lines.map((l) => l.text)).toEqual(['A starts at 70. The initial value is 75.', "Cuttle couldn't find out whether this initial value is new."]);
+		expect(s.end).toBe('If lift should run with the initial value, enter it at the unit after the change is applied.');
+		expect(staysText('lift', lines, 'then')!.head).toBe('Said before the approval: lift starts with 1 saved value and not with the initial value of the new version.');
+		const mixed = staysText('lift', [{ kind: 'stays-other', names: ['Delay'] }, { kind: 'stays-unsure', names: ['A'], more: 1 }], 'before')!;
+		expect(mixed.lines.map((l) => l.text)).toEqual(["Delay doesn't take its new initial value.", 'A starts at its saved value.', 'And 1 more starts at its saved value.', "Cuttle couldn't find out which of the last 2 initial values are new."]);
+	});
+	it('does not repeat what was said of a value that was put back', () => {
+		const said = [{ unit: 'lift', at: '', lines: [{ kind: 'stays', names: ['A', 'B'] }, { kind: 'stays-other', names: ['C'] }] }];
+		const unit = (x: Partial<UnitApply>) => ({ units: [{ unit: 'lift', ...x }] }) as unknown as Detail['apply'];
+		const names = (d: Pick<Detail, 'stays' | 'apply'>, put = {}) => staysSaid(d, put).flatMap((x) => x.lines.flatMap((l) => l.names));
+		expect(names({ stays: said })).toEqual(['A', 'B', 'C']);
+		expect(names({ stays: said }, { lift: ['A'], other: ['B'] })).toEqual(['B', 'C']);
+		expect(names({ stays: said, apply: unit({ put_back: [{ kind: 'put-back', names: ['A', 'C'] }] }) })).toEqual(['B']);
+		expect(names({ stays: said, apply: unit({ stays: { n: 1, at: '', lines: [] } }) })).toEqual([]);
+		expect(staysText('lift', staysSaid({ stays: said }, { lift: ['A', 'B', 'C'] })[0].lines, 'then')).toBeUndefined();
 	});
 	it('leaves the other saved values as they were', () => expect(savedText({ unit: 'lift', stays: all }).mild).toBe(true));
 });
