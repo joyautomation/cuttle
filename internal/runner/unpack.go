@@ -16,7 +16,7 @@ import (
 )
 
 // Caps on a context archive. The tree is an export of main (ingest's caps),
-// plus context.md and the attachments (10 of at most 20 MiB).
+// plus context.md, naut's guide and the attachments (10 of at most 20 MiB).
 const (
 	ctxMaxEntries = 25_000
 	ctxMaxBytes   = 512 << 20 // the whole stream, headers included

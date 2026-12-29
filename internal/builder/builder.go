@@ -62,7 +62,10 @@ type Builder struct {
 	// Wanted are the units that commit wants on this instance (reconcile.Reconciler.Wanted).
 	Wanted         func(commit string) ([]string, error)
 	ContextBuilder ContextBuilder
-	Sink           EventSink
+	// Guide is naut's own guidance for an agent, which each round gets as GuideFile. "": the
+	// naut has none, and no brief speaks of it. Set before Run.
+	Guide string
+	Sink  EventSink
 	// Saved says before the approval what a change does to the units' saved values. Nil: nobody
 	// does, and the card says nothing of it.
 	Saved SavedChecker

@@ -317,6 +317,15 @@ func runServe(args []string) int {
 	loop.Add(1)
 	go func() {
 		defer loop.Done()
+		// Before the first round, so that each has it. Only the builder waits for it, also when
+		// naut hangs: the units' upkeep, the front and the runners' listener don't. Until the
+		// builder runs, a runner is told that Cuttle is starting, and tries again.
+		if g, ok := svc.Builder.Gate.(*gate.Gate); ok {
+			guide, why := g.Guide(ctx)
+			if svc.Builder.Guide = guide; guide == "" && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: "+noGuide(why))
+			}
+		}
 		if err := svc.Builder.Run(ctx); err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "cuttle serve: builder:", err)
 		}

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -1143,7 +1144,7 @@ func (b *Builder) roundDir(id string, n int) string {
 }
 
 // writeRound writes the round's dir, <state>/agent/<id>/<n>/: the
-// export, cuttle/ (context.md and the attachments), brief.md, job.json,
+// export, cuttle/ (context.md, naut's guide and the attachments), brief.md, job.json,
 // and context.tar built from them, written to a temp file, fsynced and
 // renamed, so that it existing means it is complete. Only the latest
 // round's dir is kept.
@@ -1171,7 +1172,12 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 			return err
 		}
 	}
-	brief := Brief(r, *r.Latest(), conflict, prevDiff)
+	if b.Guide != "" {
+		if err := os.WriteFile(filepath.Join(cdir, path.Base(GuideFile)), []byte(b.Guide), 0o600); err != nil {
+			return err
+		}
+	}
+	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "")
 	sum := sha256.Sum256([]byte(brief))
 	job := runnerapi.Job{Lease: *l, BriefSHA256: hex.EncodeToString(sum[:])}
 	jb, err := json.MarshalIndent(job, "", "  ")
