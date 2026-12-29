@@ -170,7 +170,11 @@ of [its virtual machine](#in-a-virtual-machine-on-a-mac) failed, and no request 
 ## In a virtual machine on a Mac
 
 `cuttle runner` needs Linux. On a Mac that is a virtual machine, which can also keep the agent away
-from your own files, if none of them are in it. [A script makes one](#make-the-virtual-machine-on-a-mac). **Nobody has tried it on a real Mac yet.**
+from your own files, if none of them are in it. [A script makes one](#make-the-virtual-machine-on-a-mac).
+
+**Not ready yet: no runner has worked on a real Mac.** So far we looked at such machines on one Mac (Apple's processor, macOS 27.0.1, Lima 2.3.2), each right after its
+first start: at what is mounted in them, and at the runner's account. The checks below pass for what we saw in the one made as this page says, and refuse one with the Mac's home or one folder in it.
+Nobody has tried the script, a runner or a request there, a second start, sleep, or a Mac with an Intel processor. Don't rely on it before these lines are gone.
 
 - **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): start the runner with `--guest=lima`. Before it takes a request it checks
   that no folder of the Mac is mounted, that its files are on the machine's own disk, and that its account has no way to root:
@@ -183,16 +187,18 @@ from your own files, if none of them are in it. [A script makes one](#make-the-v
   into the group `users`, and an account in a second group is refused.
   In a system unit with `User=`, also set `XDG_RUNTIME_DIR=/run/user/<uid>`: such a unit doesn't have it, and without it the
   runner can't reach the user manager, `enable-linger` or not.
-  **In this version `--guest=lima` refuses every machine**: the list of mounts that belong there is still missing.
+- **A kind of mount that a fresh machine doesn't have is refused,** also if it isn't the Mac's, and so is all that is new under `/mnt`: a further disk of Lima's, Rosetta's folder, or the first snap that is installed.
+  The line in the log names it. Lima's own small disk at `/mnt/lima-cidata`, which has your user name and Lima's settings on it, may stay: only root can read it.
 - **Any virtual machine on Apple's virtualization, also without Lima,** is refused without `--guest=lima`, so that none runs unchecked by mistake.
-  The checks are the same for all of them. A Linux machine that isn't on a Mac is the way until they are finished.
+  The checks are the same for all of them. **One that Lima runs on QEMU doesn't look like a Mac's:** `--guest=lima` refuses it, but without `--guest` a runner works in it
+  and checks nothing. So make it with `--vm-type=vz`, and leave `--guest=lima` in.
 - **Upgrade Cuttle first, then the runner.** A runner with `--guest` tells Cuttle its kernel's version, and a Cuttle from
   before that refuses it.
 
 ### Make the virtual machine on a Mac
 
-**In this version the runner in it takes no requests yet** (see above). CI runs these steps in a virtual machine on
-x86-64 Linux that has the names of a Mac's. Not tried: a real Mac, Lima, and an arm64 machine.
+**It isn't ready yet** (see above). CI runs the script, and starts the runner with its checks, in a virtual machine on x86-64 Linux that has the names
+of a Mac's. On a real Mac only `limactl create` and `limactl start` below were tried, with other sizes.
 
 Do steps 1 and 2 first. Then, on the Mac, make a machine that shares no folder with it and has no program for containers:
 

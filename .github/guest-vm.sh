@@ -3,8 +3,8 @@
 # Ubuntu 24.04. guest-vm.sh CUTTLE NAUT GUEST_TEST
 #
 # The machine starts twice from one disk. First it has the names of a virtual
-# machine on a Mac, so the script takes it for one, and so does the runner, which
-# works in none yet. Then it is what it is, KVM, and the runner takes a request.
+# machine on a Mac, so the script takes it for one, and so does the runner, whose
+# checks pass. Then it is what it is, KVM, and the runner takes a request.
 set -euo pipefail
 [ "${CI:-}" = true ] || { echo "for CI only" >&2; exit 1; }
 cuttle=$1 naut=$2 guest_test=$3

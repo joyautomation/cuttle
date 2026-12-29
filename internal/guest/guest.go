@@ -55,7 +55,7 @@ type Listed struct {
 // Kinds are the guests that --guest names. A kind without a mount list
 // refuses every guest: its list comes from a real one, not from a guess.
 var Kinds = []Kind{
-	{Name: "lima", VM: "apple"},
+	{Name: "lima", VM: "apple", Types: limaTypes, Paths: limaPaths},
 	{Name: "hyperv", VM: "microsoft", SharedMark: true, Types: hypervTypes, Paths: hypervPaths, marks: hypervMarks, checks: hypervChecks},
 }
 

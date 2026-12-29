@@ -92,7 +92,6 @@ func TestRunnerInAGuest(t *testing.T) {
 		{"WSL", wsl, "microsoft", nil, exitStopTaken, true, "WARNING: this is WSL", "--guest"},
 		{"a Mac's VM", "6.8.0-49-generic", "apple", nil, exitGuest, false, "--guest=lima", "taking from"},
 		{"declared, and not one", "6.8.0-49-generic", "none", []string{"--guest=lima"}, exitGuest, false, `"none"`, "taking from"},
-		{"declared, and a mount that isn't listed", "6.8.0-49-generic", "apple", []string{"--guest=lima"}, exitGuest, false, `"/" (ext4) is mounted here`, ""},
 		{"WSL, declared as a kind", wsl, "microsoft", []string{"--guest=wsl"}, 2, false, "no such kind", "taking from"},
 		{"WSL, declared as a Mac's", wsl, "apple", []string{"--guest=lima"}, exitGuest, false, "--guest=lima: this is WSL", "taking from"},
 		{"no such kind", "6.8.0-49-generic", "none", []string{"--guest=docker"}, 2, false, "lima", "taking from"},
@@ -117,8 +116,20 @@ func TestRunnerInAGuest(t *testing.T) {
 	}
 }
 
+// A folder of the Mac in the guest: the runner takes nothing.
+func TestRunnerInAGuestWithAFolder(t *testing.T) {
+	code, said, takes := runOnHost(t, func(h *guest.Host) {
+		if err := os.WriteFile(filepath.Join(h.Root, "proc/self/mountinfo"), []byte("22 1 254:1 / / rw - ext4 /dev/vda1 rw\n23 22 0:44 / /Users/x ro - virtiofs m ro\n"), 0o644); err != nil {
+			t.Error(err)
+		}
+	}, "6.8.0-49-generic", "apple", "--guest=lima")
+	if code != exitGuest || len(takes) != 0 || !strings.Contains(said, `"/Users/x" (virtiofs) is mounted here`) {
+		t.Errorf("exit %d after %d takes:\n%s", code, len(takes), said)
+	}
+}
+
 // A guest that passes every check takes work and says which kernel it has.
-// No kind has its list of mounts yet, so this one is the test's.
+// Its list of mounts is the test's own, so that one mount is enough.
 func TestRunnerInAGuestThatPasses(t *testing.T) {
 	kinds := guest.Kinds
 	t.Cleanup(func() { guest.Kinds = kinds })

@@ -224,14 +224,15 @@ func TestTypesThatNoListAllows(t *testing.T) {
 	}
 }
 
-// The finished kinds may only list what a capture from a real guest showed.
-func TestKindsAreUnlistedUntilCaptured(t *testing.T) {
+// The mounts of each kind are from a capture of a real guest, which its tests have.
+func TestKinds(t *testing.T) {
+	captures := map[string]string{"lima": limaOurs, "hyperv": hypervMounts}
 	for _, k := range Kinds {
-		if k.Name == "hyperv" {
-			continue // hyperv_test.go has its capture
-		}
-		if len(k.Types) != 0 || len(k.Paths) != 0 {
-			t.Errorf("%s has a mount list: give this test the capture it is from", k.Name)
+		ms, err := parseMounts(captures[k.Name])
+		if err != nil {
+			t.Errorf("%s has no capture: %v", k.Name, err)
+		} else if err := k.checkMounts(ms); err != nil {
+			t.Errorf("%s: %v", k.Name, err)
 		}
 	}
 	if k, err := Lookup("lima"); err != nil || k.VM != "apple" {
