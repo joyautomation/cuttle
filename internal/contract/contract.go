@@ -120,7 +120,7 @@ const (
 const (
 	StaysInit  = "stays-init"  // the saved value is still the old initial value
 	StaysValue = "stays"       // the saved value stays, and no more is known of it
-	StaysOther = "stays-other" // the same of a TIME, a text or a struct, which only the manifests were compared for
+	StaysOther = "stays-other" // the same of a TIME, a text, an enumeration or a struct: only the name is given
 )
 
 // SavedCheck is what approving a change would do to what one unit has saved: names only, as in

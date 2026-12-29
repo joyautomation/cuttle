@@ -637,7 +637,7 @@ export function revertedText(name: string, x: RevertedUnit, many = false): { hea
 			: `Write ${n === 1 ? 'it' : 'them'} down before you approve if ${n === 1 ? 'it still matters' : 'they still matter'}, and enter ${n === 1 ? 'it' : 'them'} again after the revert.`,
 	};
 }
-export const SAVED_LEFT_OUT = 'Substitutes, shelved and acknowledged alarms, edits made on the running unit, and I/O settings are not checked. A value can still change before you approve, and one that fits can mean something else in the new version. A new initial value of a program\'s own variable, or of an instance\'s member that is a time, a text or an enumeration, is not checked either: a saved value wins over it.';
+export const SAVED_LEFT_OUT = 'Substitutes, shelved and acknowledged alarms, edits made on the running unit, and I/O settings are not checked. A value can still change before you approve, and one that fits can mean something else in the new version. A new initial value of a program\'s own variable is not checked either: a saved value wins over it.';
 export const NO_COPY = 'It was started although no copy of its saved values could be made. A value that didn\'t fit is lost. Is the disk full?';
 
 /** A running unit whose saved values aren't copied: said while what was set can still be written down. */

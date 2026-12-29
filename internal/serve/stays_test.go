@@ -109,6 +109,9 @@ func TestStaysRule(t *testing.T) {
 		{name: "members", before: `{"members":{"P1":{"SP":{"type":"REAL","value":4},"[1].X":{"type":"REAL","value":5}}},"paramBases":{"P1.SP":4,"P1[1].X":4}}`,
 			after: `{"members":{"P1":{"SP":{"type":"REAL","value":4},"[1].X":{"type":"REAL","value":5}}}}`, inits: `{"P1.SP":6,"P1[1].X":6}`, old: `{"P1.SP":4,"P1[1].X":4}`,
 			want: map[string]string{base: "P1.SP", val: "P1[1].X"}},
+		{name: "members that aren't plain", before: `{"members":{"P1":{"T":{"type":"TIME","value":5000},"S":{"type":"STRING","value":"one"},"M":{"type":"Mode","value":1}}},"paramBases":{"P1.T":5000,"P1.S":"one","P1.M":1}}`,
+			after: `{"members":{"P1":{"T":{"type":"TIME","value":5000},"S":{"type":"STRING","value":"one"},"M":{"type":"Mode","value":1}}}}`, inits: `{"P1.T":7000,"P1.S":"two","P1.M":1}`, old: `{"P1.T":5000,"P1.S":"one","P1.M":2}`,
+			want: map[string]string{contract.StaysOther: "P1.S P1.T"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := staying{before: parsed(t, c.before), after: parsed(t, c.after), gone: c.gone}
@@ -118,14 +121,20 @@ func TestStaysRule(t *testing.T) {
 			if c.want == nil {
 				c.want = map[string]string{}
 			}
-			if got := stayKinds(s.params(old, old != nil)); !reflect.DeepEqual(got, c.want) {
+			vs := s.params(old, old != nil)
+			if got := stayKinds(vs); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("got %v, want %v", got, c.want)
+			}
+			for _, v := range vs {
+				if named := v.Kind == contract.StaysOther; named != (v.Was == nil) || named != (v.Started == nil) {
+					t.Errorf("the values of %s: %+v", v.Name, v)
+				}
 			}
 		})
 	}
 }
 
-// staysHost is a host whose unit u runs c1, with SP at its initial value 70; c3 makes that 75.
+// staysHost is a host whose unit u runs c1, with SP at its initial value 71.25; c3 makes that 75.
 func staysHost(t *testing.T) (*savedHost, func(commit string) string) {
 	s := newSavedHost(t)
 	export := s.h.Export
@@ -138,7 +147,7 @@ func staysHost(t *testing.T) (*savedHost, func(commit string) string) {
 	if ua := s.apply("c1", "", nil); !ua.OK {
 		t.Fatalf("%+v", ua)
 	}
-	s.saves(`{"tags":{"SP":70},"paramBases":{"SP":70}}`)
+	s.saves(`{"tags":{"SP":71.25},"paramBases":{"SP":71.25}}`)
 	return s, func(commit string) string {
 		dir, err := s.h.export(s.h.Ctx, commit)
 		if err != nil {
@@ -160,31 +169,31 @@ func loadOf(t *testing.T, saved, first string) DryAnswer {
 }
 
 const (
-	sp70 = `{"tags":{"SP":70},"paramBases":{"SP":70}}`
-	sp75 = `{"tags":{"SP":70},"paramBases":{"SP":75}}` // what a load of c3 saves first
+	spOld = `{"tags":{"SP":71.25},"paramBases":{"SP":71.25}}`
+	spNew = `{"tags":{"SP":71.25},"paramBases":{"SP":75}}` // what a load of c3 saves first
 )
 
 func TestTheResultSaysWhatStays(t *testing.T) {
 	s, dir := staysHost(t)
-	a, loads := loadOf(t, sp70, sp75), 0
-	s.h.AddStays(s.h.Ctx, &a, "u", dir("c3"), func(string) DryAnswer { loads++; return loadOf(t, sp70, sp70) })
+	a, loads := loadOf(t, spOld, spNew), 0
+	s.h.AddStays(s.h.Ctx, &a, "u", dir("c3"), func(string) DryAnswer { loads++; return loadOf(t, spOld, spOld) })
 	if got := kindsOf(&contract.Lost{Lines: a.Stays}); !reflect.DeepEqual(got, map[string]string{contract.StaysInit: "SP"}) || loads != 1 {
 		t.Fatalf("before the approval: %v after %d loads", got, loads)
 	}
-	b := loadOf(t, sp70, sp75) // the initial values of what runs are kept now
+	b := loadOf(t, spOld, spNew) // the initial values of what runs are kept now
 	s.h.AddStays(s.h.Ctx, &b, "u", dir("c3"), func(string) DryAnswer { loads++; return DryAnswer{} })
 	if loads != 1 || len(b.Stays) != 1 {
 		t.Errorf("asked again: %d loads, %+v", loads, b.Stays)
 	}
-	ua := s.apply3(sp70+" ", "")
+	ua := s.apply3(spOld+" ", "")
 	if !ua.OK || ua.Lost != nil || !reflect.DeepEqual(kindsOf(ua.Stays), map[string]string{contract.StaysInit: "SP"}) || ua.Stays.At.IsZero() {
 		t.Fatalf("%+v, stays %+v", ua, ua.Stays)
 	}
-	if b, _ := json.Marshal(ua); strings.Contains(string(b), "75") && !strings.Contains(ua.At.String()+ua.Stays.At.String(), "75") {
+	if b, _ := json.Marshal(ua); strings.Contains(string(b), "71.25") {
 		t.Errorf("the result has a value: %s", b)
 	}
 	vs, why := s.h.LostValues(s.h.Ctx, "u", "c3", *ua.Stays)
-	if why != "" || len(vs) != 1 || string(vs[0].Was) != "70" || string(vs[0].Started) != "75" {
+	if why != "" || len(vs) != 1 || string(vs[0].Was) != "71.25" || string(vs[0].Started) != "75" {
 		t.Errorf("the values: %+v %q", vs, why)
 	}
 	// Nothing was lost, so the card of a revert has nothing to offer.
@@ -197,12 +206,12 @@ func TestTheResultSaysWhatStays(t *testing.T) {
 // What wasn't found out before the approval isn't guessed after it.
 func TestTheResultSaysNothingWithoutTheLoad(t *testing.T) {
 	s, dir := staysHost(t)
-	a := loadOf(t, sp70, sp75)
+	a := loadOf(t, spOld, spNew)
 	s.h.AddStays(s.h.Ctx, &a, "u", dir("c3"), func(string) DryAnswer { return DryAnswer{Why: contract.SavedNoSave} })
 	if got := kindsOf(&contract.Lost{Lines: a.Stays}); !reflect.DeepEqual(got, map[string]string{contract.StaysValue: "SP"}) {
 		t.Fatalf("without the version that runs: %v", got)
 	}
-	if ua := s.apply3(sp70+" ", ""); !ua.OK || ua.Lost != nil || ua.Stays != nil {
+	if ua := s.apply3(spOld+" ", ""); !ua.OK || ua.Lost != nil || ua.Stays != nil {
 		t.Errorf("%+v, stays %+v", ua, ua.Stays)
 	}
 }

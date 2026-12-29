@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -51,20 +52,23 @@ func folderKey(dir string) (string, error) {
 		if err != nil {
 			return err
 		}
-		var b []byte
 		if d.Type()&fs.ModeSymlink != 0 {
-			var to string
-			to, err = os.Readlink(p)
-			b = []byte("-> " + to)
-		} else {
-			b, err = readRegular(p)
+			to, err := os.Readlink(p)
+			fmt.Fprintf(sum, "%q -> %q\n", rel, to)
+			return err
 		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", rel)
+		}
+		f, err := os.Open(p)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(sum, "%q %d\n", rel, len(b))
-		sum.Write(b)
-		return nil
+		defer f.Close()
+		of := sha256.New()
+		_, err = io.Copy(of, f)
+		fmt.Fprintf(sum, "%q %x\n", rel, of.Sum(nil))
+		return err
 	})
 	return hex.EncodeToString(sum.Sum(nil)), err
 }
@@ -140,11 +144,16 @@ func (s staying) kept(had, has map[string]json.RawMessage, key string, isInit fu
 	})
 }
 
+// plainTypes are the types of a member that has its values given. What naut saves of another (a
+// TIME, a text, an enumeration) isn't what anybody wrote.
+var plainTypes = map[string]bool{"BOOL": true, "SINT": true, "INT": true, "DINT": true, "LINT": true, "USINT": true, "UINT": true, "UDINT": true, "ULINT": true,
+	"BYTE": true, "WORD": true, "DWORD": true, "LWORD": true, "REAL": true, "LREAL": true}
+
 // params are the parameters that keep a saved value where the version before, with the initial
 // values old, had another initial value than this one. known is false when old isn't known: then
 // an earlier change can have brought the new one.
 func (s staying) params(old inits, known bool) (vs []LostValue) {
-	had, has := flat(s.before), saved(s.after)
+	had, has, places := flat(s.before), saved(s.after), savedPlaces(s.before)
 	for name, init := range s.inits {
 		key := "tag " + name
 		if _, ok := had[key]; !ok {
@@ -166,12 +175,15 @@ func (s staying) params(old inits, known bool) (vs []LostValue) {
 			v.Kind = contract.StaysInit
 		}
 		v.Started = init
+		if t := places[key].typ; t != "" && !plainTypes[strings.ToUpper(t)] {
+			v = LostValue{Kind: contract.StaysOther, What: v.What, Name: v.Name}
+		}
 		vs = append(vs, v)
 	}
 	return vs
 }
 
-// others are the setpoints that naut has no parameter for (a TIME, a text, a struct) and whose
+// others are the setpoint tags that naut has no parameter for (a TIME, a text, a struct) and whose
 // `init` differs between the two manifests. Their names are all that is known.
 func (s staying) others(now, old map[string]any) (vs []LostValue) {
 	had, has := flat(s.before), saved(s.after)
@@ -309,6 +321,8 @@ func (h *NautHost) staysAfter(ctx context.Context, unit, commit, from string, s 
 	if from == label("") {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, lostWait) // an apply waits for this
+	defer cancel()
 	var dirs [2]string
 	for i, c := range []string{commit, from} {
 		exp, err := h.export(ctx, c)

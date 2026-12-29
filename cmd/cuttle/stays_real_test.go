@@ -6,6 +6,8 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,13 +35,13 @@ const staysManifest = "name: lift\nserver:\n  addr: \"localhost:8080\"\nretain:\
 	"wirings:\n  - type: Pump\n    members: {}\ninstances:\n  - { name: P101, type: Pump }\n  - { name: P102, type: Pump }\n"
 
 const staysProgram = "TYPE Limits : STRUCT Hi : REAL; On : BOOL; END_STRUCT END_TYPE\n" +
-	"TYPE Pump : STRUCT Running : BOOL; SpeedSP : REAL := 50.0; END_STRUCT END_TYPE\n" +
+	"TYPE Pump : STRUCT Running : BOOL; SpeedSP : REAL := 50.0; Delay : TIME := T#5s; Note : STRING := 'one'; END_STRUCT END_TYPE\n" +
 	"PROGRAM PSt\nVAR RETAIN Kept : DINT := 3; END_VAR\n" +
 	"IF Kick THEN Prog := 6.0; END_IF\nOut := Still;\nEND_PROGRAM\n"
 
 const agentMovesInits = "#!/bin/sh\ncd units/lift || exit 1\n" +
 	"sed -i 's/init: 50.0/init: 55.0/; s/init: 70.0/init: 75.0/; s/init: 4 /init: 9 /; s/init: 21.0/init: 22.0/; s/name: Flag, role: setpoint, type: BOOL, init: false/name: Flag, role: setpoint, type: BOOL, init: true/; s/init: 5.0/init: 8.0/; s/init: 10.0, min: 0, max: 100/init: 11.0, min: 0, max: 40/; s/T#5s/T#7s/; s/\"one\"/\"two\"/; s/Hi: 30.0/Hi: 35.0/' nautilus.yaml\n" +
-	"sed -i 's/REAL := 50.0/REAL := 58.0/; s/DINT := 3/DINT := 4/' main.st\necho '@cost 0.01'\n"
+	"sed -i 's/REAL := 50.0/REAL := 58.0/; s/DINT := 3/DINT := 4/; s/T#5s/T#7s/; s/STRING := .one./STRING := \\x27two\\x27/' main.st\necho '@cost 0.01'\n"
 
 // staysIn are the lines as "kind: names".
 func staysIn(ls []contract.UndoneLine) string {
@@ -61,7 +63,7 @@ func TestNewInitialValuesThatHaveNoEffect(t *testing.T) {
 	l.saved("61.5", "71.5", `"Rng": 90`, `"Prog": 6`)
 	l.write(`{"name":"Kick","value":false}`)
 	time.Sleep(4 * time.Second)
-	const want = "stays-init: Flag NoType P102.SpeedSP Still Whole; stays: P101.SpeedSP Prog Rng Setpoint; stays-other: Dur Lim Txt"
+	const want = "stays-init: Flag NoType P102.SpeedSP Still Whole; stays: P101.SpeedSP Prog Rng Setpoint; stays-other: Dur Lim P101.Delay P101.Note P102.Delay P102.Note Txt"
 	checked := func(id string) contract.SavedCheck {
 		t.Helper()
 		var d api.Detail
@@ -89,7 +91,7 @@ func TestNewInitialValuesThatHaveNoEffect(t *testing.T) {
 	}
 	right := func(when string, vs map[string]api.LostValue) {
 		t.Helper()
-		for n, w := range map[string][2]string{"Still": {"70", "75"}, "Setpoint": {"61.5", "55"}, "P101.SpeedSP": {"71.5", "58"}, "Prog": {"6", "8"}, "Dur": {}} {
+		for n, w := range map[string][2]string{"Still": {"70", "75"}, "Setpoint": {"61.5", "55"}, "P101.SpeedSP": {"71.5", "58"}, "Prog": {"6", "8"}, "Dur": {}, "P101.Delay": {}, "P102.Note": {}} {
 			if v, ok := vs[n]; !ok || v.Was != w[0] || v.Started != w[1] {
 				t.Errorf("%s: %s is %+v, want %v", when, n, v, w)
 			}
@@ -112,6 +114,19 @@ func TestNewInitialValuesThatHaveNoEffect(t *testing.T) {
 		t.Errorf("kept from before the approval: %+v", d.Stays)
 	}
 	right("the result", values(change))
+	for _, p := range []string{"requests", "twin", "gate", "export", filepath.Join("retain", "lift.inits")} {
+		filepath.WalkDir(filepath.Join(l.state, p), func(p string, e os.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				if b, _ := os.ReadFile(p); strings.Contains(string(b), "61.5") || strings.Contains(string(b), "71.5") {
+					t.Errorf("a value is in %s", p)
+				}
+			}
+			return nil
+		})
+	}
+	if ents, err := os.ReadDir(filepath.Join(l.state, "retain", "lift.inits")); err != nil || len(ents) != 2 {
+		t.Errorf("the initial values that are kept: %v %v", ents, err)
+	}
 
 	l.login()
 	st, b := l.c.do("POST", "/_cuttle/api/requests/"+change+"/revert", "application/json", nil)
