@@ -8,7 +8,7 @@
 #   sudo sh ~/guest-setup.sh lima ADDRESS MODE [own-ca]
 #   sudo sh ~/guest-setup.sh hyperv ADDRESS MODE CUTTLE_IP RESOLVER [own-ca]
 #
-#   lima, hyperv   what the guest runs on: a Mac, or Windows with Hyper-V
+#   lima, hyperv   what the guest runs on: a Mac (not ready: the runner refuses to start there), or Windows with Hyper-V
 #   ADDRESS    Cuttle's address for runners: https://<name>:8443
 #   MODE       api-key, or subscription for your own Claude plan
 #   CUTTLE_IP  the IPv4 address behind that name: the guest's firewall needs it
@@ -77,6 +77,7 @@ refuse() { stop "$* Nothing was changed."; }
 
 usage() {
   echo "usage: sudo sh guest-setup.sh lima https://<name>:8443 api-key|subscription [own-ca]" >&2
+  echo "         (on a Mac. Not ready: the runner refuses to start there)" >&2
   echo "       sudo sh guest-setup.sh hyperv https://<name>:8443 api-key|subscription <Cuttle's IPv4 address> <DNS server's IPv4 address> [own-ca]" >&2
   exit 2
 }
@@ -690,6 +691,11 @@ finish() {
     fi
     echo "  sudo systemctl --user -M cuttle@ restart cuttle-runner"
     return 0
+  fi
+  if [ "$kind" = lima ]; then
+    echo "NOT READY: in this version the runner refuses to start in a virtual machine on a Mac, since none has worked"
+    echo "on a real one yet. Put no token and no key into this guest. The rest of this text is for later."
+    echo
   fi
   take="sudo -H -u cuttle sh -c 'umask 077; mkdir -p ~/.config/cuttle; cat > ~/.config/cuttle/<name>'"
   if [ "$kind" = hyperv ]; then
