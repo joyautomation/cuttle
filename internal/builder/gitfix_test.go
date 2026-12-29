@@ -228,7 +228,7 @@ func TestTheWordsForTrouble(t *testing.T) {
 	seen := map[string]store.Trouble{}
 	answers := map[string]CIResult{"red": {State: CIFail, Seen: true}, "none": {State: CIPending}, "running": {State: CIPending, Seen: true}, "green": {State: CIPass, Seen: true}}
 	for trouble, c := range map[store.Trouble]struct{ words, still string }{
-		"":                     {"not pushed yet", ""},
+		"":                     {"not known to be pushed", ""},
 		store.TroubleDown:      {"remote down", ""},
 		store.TroubleDiverged:  {"main changed by hand at the remote", ""},
 		store.TroubleRefused:   {"remote refused", ""},

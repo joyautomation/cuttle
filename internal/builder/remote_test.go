@@ -33,6 +33,8 @@ type fakeRemote struct {
 	onCheckMain func() // runs inside CheckMain/HeldHead, outside the lock
 
 	unannounced bool // main is there without its go-ahead
+	reached     Reached
+	reachedErr  error
 	signs       bool
 	canSign     error
 	askedServer []bool // each CanSign
@@ -103,6 +105,12 @@ func (f *fakeRemote) HasCI() bool { return !f.noCI }
 func (f *fakeRemote) Signs() bool { return f.signs }
 func (f *fakeRemote) Announced(context.Context, string) (bool, error) {
 	return !f.unannounced, nil
+}
+func (f *fakeRemote) Reached(ctx context.Context, c string) (Reached, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.note("reached")
+	return f.reached, f.reachedErr
 }
 func (f *fakeRemote) CanSign(ctx context.Context, c string, ask bool) error {
 	f.mu.Lock()

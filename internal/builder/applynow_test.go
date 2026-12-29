@@ -778,9 +778,9 @@ func TestAPushThatIsOwedDoesNotSayOnThePlant(t *testing.T) {
 		for i := 0; i < 4 && (!e.get(e.rv).Ahead() || e.get(e.rv).Remote.Detail == ""); i++ {
 			e.b.Step(e.ctx)
 		}
-		want, never := "on the plant, push pending: ", "applied here, never pushed: "
+		want, never := "on the plant, push pending: ", "applied here, not known to be on the git server: "
 		if sick {
-			want, never = "not on every unit, push pending: ", "not on every unit, and never pushed: "
+			want, never = "not on every unit, push pending: ", "not on every unit, and not known to be on the git server: "
 		}
 		if d := e.get(e.rv).Remote.Detail; !strings.HasPrefix(d, want) {
 			t.Errorf("sick %v: %q", sick, d)
