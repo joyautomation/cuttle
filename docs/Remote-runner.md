@@ -170,9 +170,14 @@ of [its virtual machine](#in-a-virtual-machine-on-a-mac) failed, and no request 
 ## In a virtual machine on a Mac
 
 `cuttle runner` needs Linux. On a Mac that is a virtual machine, which can also keep the agent away
-from your own files, if none of them are in it. [A script makes one](#make-the-virtual-machine-on-a-mac). **Nobody has tried it on a real Mac yet.**
+from your own files, if none of them are in it. [A script makes one](#make-the-virtual-machine-on-a-mac).
 
-- **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): start the runner with `--guest=lima`. Before it takes a request it checks
+**Not ready yet: no runner has worked on a real Mac, so in this version none starts in a virtual machine on Apple's virtualization,** with `--guest=lima` or without. A Linux machine that isn't on a Mac is
+the way until then. What follows is what is there so far. We looked at such machines on one Mac (Apple's processor, macOS 27.0.1, Lima 2.3.2), each right after its
+first start: at what is mounted in them, and at the runner's account. The checks below pass for what we saw in the one made as this page says, and refuse one with the Mac's home or one folder in it.
+Nobody has tried the script, a runner or a request there, a second start, sleep, or a Mac with an Intel processor.
+
+- **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): the runner's option is `--guest=lima`, which refuses every machine for now. The checks behind it, before each request:
   that no folder of the Mac is mounted, that its files are on the machine's own disk, and that its account has no way to root:
   a group of its own and no other, no capabilities, no Docker, and `NoNewPrivileges=yes` in its systemd unit. At the start and then about once an
   hour it also asks `sudo` and the user database: no rule of `sudo` may work without a password, not even for one command. If a
@@ -183,16 +188,19 @@ from your own files, if none of them are in it. [A script makes one](#make-the-v
   into the group `users`, and an account in a second group is refused.
   In a system unit with `User=`, also set `XDG_RUNTIME_DIR=/run/user/<uid>`: such a unit doesn't have it, and without it the
   runner can't reach the user manager, `enable-linger` or not.
-  **In this version `--guest=lima` refuses every machine**: the list of mounts that belong there is still missing.
-- **Any virtual machine on Apple's virtualization, also without Lima,** is refused without `--guest=lima`, so that none runs unchecked by mistake.
-  The checks are the same for all of them. A Linux machine that isn't on a Mac is the way until they are finished.
+- **A kind of mount that a fresh machine doesn't have is refused,** also if it isn't the Mac's, and so is all that is new under `/mnt`: a further disk of Lima's, Rosetta's folder, or the first snap that is installed.
+  The line in the log names it. Lima's own small disk at `/mnt/lima-cidata`, which has your user name and Lima's settings on it, may stay if it is mounted so that only root can read it, as Lima does.
+  **Not seen:** a further disk that somebody mounts by hand outside `/mnt`, with a filesystem that the machine has anyway, such as ext4.
+- **Any virtual machine on Apple's virtualization, also without Lima,** is refused without `--guest=lima` too, so that none runs unchecked by mistake.
+  The checks are the same for all of them, and a container in one is refused too. **One that Lima runs on QEMU doesn't look like a Mac's:** `--guest=lima` refuses it, but without `--guest` a runner works in it
+  and checks nothing. Don't use one for a runner.
 - **Upgrade Cuttle first, then the runner.** A runner with `--guest` tells Cuttle its kernel's version, and a Cuttle from
   before that refuses it.
 
 ### Make the virtual machine on a Mac
 
-**In this version the runner in it takes no requests yet** (see above). CI runs these steps in a virtual machine on
-x86-64 Linux that has the names of a Mac's. Not tried: a real Mac, Lima, and an arm64 machine.
+**It isn't ready yet** (see above). CI runs the script, and the runner's checks, in a virtual machine on x86-64 Linux that has the names
+of a Mac's. On a real Mac only `limactl create` and `limactl start` below were tried, with other sizes.
 
 Do steps 1 and 2 first. Then, on the Mac, make a machine that shares no folder with it and has no program for containers:
 
@@ -205,6 +213,10 @@ limactl start cuttle
 
 `hostLoopback = false` (Lima 2.3 or later) keeps the machine away from programs that listen only on the Mac itself. The runner
 can't check that. What the Mac offers to its whole network the machine still reaches, like any other computer there.
+
+**The other direction stays open: Lima forwards the machine's ports to the Mac.** By the source of Lima 2.3.2 (we haven't tried it), when any program in the machine listens on a TCP or UDP port,
+on `127.0.0.1`, `::1` or all addresses, Lima opens the same port on the Mac's own `127.0.0.1` and passes connections in. Only ssh's ports are left out. A program that got out of
+the sandbox could so pose as a local service that your browser or your tools trust at `localhost`. No setting on this page closes that, and the runner doesn't check it.
 
 Put Cuttle's archive for `linux_arm64` (`linux_amd64` on an Intel Mac) into it. Check it first, as the README says:
 
@@ -227,7 +239,7 @@ sudo sh ~/guest-setup.sh lima https://<name>:8443 subscription own-ca
 - `own-ca` goes with Caddy and its `root.crt`. Leave it out with Tailscale.
 
 It takes some minutes: it downloads `claude` (300 MB) and builds `naut`. At the end it prints how to put the token and the
-key in, and how to start the runner. From then on the runner starts with the virtual machine.
+key in, and how to start the runner. That is for later: put no token and no key into the machine while the runner refuses to work there.
 
 - **It is only for a fresh machine that does nothing else.** Before it changes anything it refuses one that isn't a virtual machine
   on Apple's virtualization with Ubuntu 24.04, or that has a program for containers, another person's account, another folder in
@@ -353,7 +365,7 @@ settings on Windows: the rules on the virtual switch, checkpoints, or who can co
 | "the runner API isn't on this address" | The proxy passes on to the front page's address, not to `--runner-addr`. |
 | "unauthenticated", exit code 4 | The token was revoked, or is another Cuttle's. |
 | `runner.auth "subscription" is not the token's "api-key"`, or the other way round | The token and the Claude option don't fit together. Make a token of the other kind (step 2), or use the other command of step 4. |
-| exit code 5, or a line with `--guest` | A check of the virtual machine failed; the line says which, and what to change. |
+| exit code 5, or a line with `--guest` | A check of the virtual machine failed; the line says which, and what to change. In a Mac's virtual machine none starts yet. |
 | "runner.kernel" or "unknown field" | Cuttle is older than this runner: upgrade Cuttle first. |
 | exit code 3 | Cuttle runs another version of `naut`. Install that one here. |
 

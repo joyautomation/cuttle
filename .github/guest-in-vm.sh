@@ -234,13 +234,37 @@ starts() {
   [ "$f" = "inactive no" ] || die "$(id -un) runs it: $f"
   rm -r ~/.config/cuttle
 
-  step "with its keys the runner starts, and refuses to work here (no list of mounts yet)"
+  step "with its keys the runner starts, and refuses to work: a Mac's guest isn't ready"
   user start cuttle-runner
   until_true 30 "exit code 5" sh -c "sudo systemctl --user -M cuttle@ show -p ExecMainStatus --value cuttle-runner | grep -qx 5"
   log | tail -n 2
-  log | grep -qF -- "--guest=lima: " || die "it ended for another reason"
+  log | grep -qF -- "--guest=lima isn't ready: " || die "it ended for another reason"
+  user stop cuttle-runner
+  user reset-failed cuttle-runner 2>/dev/null || true
+
+  step "with the switch for this test its checks pass: it stays, and asks Cuttle for a request"
+  sed -n 's/ --guest=lima/& --guest-untried/; /^ExecStart=/{s/^/[Service]\nExecStart=\n/;p}' $unit | dropin
+  grep -qF -- " --guest-untried " $unit.d/ci.conf || die "the switch isn't there"
+  cat /proc/self/mountinfo
+  user start cuttle-runner
+  until_true 60 "the runner is taking" taking
+  sleep 15 # the checks come after that line, and take a second or two
+  log | tail -n 3
+  log | grep -qF "WARNING: --guest-untried: " || die "it doesn't say that it is untried"
+  ! log | grep -F -- "--guest=lima: " || die "a check fails"
+  [ "$(prop ActiveState) $(prop NRestarts)" = "active 0" ] || die "it doesn't stay: $(prop ActiveState) $(prop NRestarts)"
+
+  # It looks again before each take, and Cuttle lets one wait less than a minute.
+  step "something is mounted while it runs: it takes nothing more, and is started again after a minute"
+  sudo mkdir /mnt/ci
+  sudo mount -t tmpfs ci /mnt/ci
+  until_true 90 "exit code 5" sh -c "sudo systemctl --user -M cuttle@ show -p ExecMainStatus --value cuttle-runner | grep -qx 5"
+  log | tail -n 2
+  log | grep -F -- "--guest=lima: " | grep -qF '"/mnt/ci" (tmpfs) is mounted here' || die "it ended for another reason"
   [ "$(prop RestartUSec) $(prop SubState)" = "1min auto-restart" ] || die "$(prop RestartUSec) $(prop SubState)"
   user stop cuttle-runner
+  sudo umount /mnt/ci
+  sudo rmdir /mnt/ci
 
   step "which exit codes start it again"
   for code in 1 2 5 3 4; do

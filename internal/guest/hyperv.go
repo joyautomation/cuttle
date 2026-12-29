@@ -31,18 +31,25 @@ var hypervPaths = map[string][]Listed{
 // hypervMarks tells a machine of its own on Hyper-V from WSL, which runs on
 // the same hypervisor and has the same name for systemd-detect-virt --vm.
 func hypervMarks(ctx context.Context, h *Host) error {
-	c, err := h.Container(ctx)
-	if err != nil {
-		return fmt.Errorf("can't tell whether this is a container: systemd-detect-virt: %w", err)
-	}
-	if c != "none" {
-		return fmt.Errorf("systemd-detect-virt --container says %q here, not \"none\": the runner needs a virtual machine of its own", c)
+	if err := h.checkNoContainer(ctx); err != nil {
+		return err
 	}
 	if isWSL(h.Root) || h.Getenv("WSL_DISTRO_NAME") != "" {
 		return errors.New("this is WSL")
 	}
 	if _, err := h.dir("/sys/firmware/efi"); err != nil {
 		return fmt.Errorf("this machine didn't start by UEFI, as a generation 2 machine on Hyper-V does: %w", err)
+	}
+	return nil
+}
+
+func (h *Host) checkNoContainer(ctx context.Context) error {
+	c, err := h.Container(ctx)
+	if err != nil {
+		return fmt.Errorf("can't tell whether this is a container: systemd-detect-virt: %w", err)
+	}
+	if c != "none" {
+		return fmt.Errorf("systemd-detect-virt --container says %q here, not \"none\": the runner needs a virtual machine of its own", c)
 	}
 	return nil
 }

@@ -87,7 +87,8 @@ func runRunner(args []string) int {
 	dailyBudget := fs.Float64("daily-budget-usd", 50, "the most this runner's agent may spend in a UTC day, all rounds together (above 0; there is no unlimited)")
 	roundBudget := fs.Float64("round-budget-usd", 0, "an optional ceiling on one round's spend; 0 is none")
 	script := fs.String("fake-agent", "", "development: a script that plays the agent (no model)")
-	guestKind := fs.String("guest", "", "the kind of virtual machine that was made for this runner: lima on a Mac, hyperv on Windows. The runner then checks, before it takes a request, that no folder of the host is mounted and that its account has no way to root, and with hyperv also the guest's firewall and what the host offers (docs/Remote-runner.md)")
+	guestKind := fs.String("guest", "", "the kind of virtual machine that was made for this runner: hyperv on Windows. (lima, on a Mac, isn't ready: the runner refuses to start with it.) The runner then checks, before it takes a request, that no folder of the host is mounted and that its account has no way to root, and with hyperv also the guest's firewall and what the host offers (docs/Remote-runner.md)")
+	guestUntried := fs.Bool("guest-untried", false, "for Cuttle's own tests: start with a --guest that isn't ready. Don't use it for work: nobody has tried what it lets in")
 	var closed []netip.AddrPort
 	fs.Func("egress-probe", "ADDRESS:PORT (IPv4), repeatable, with --guest=hyperv: a further address, of the plant for example, that the guest's firewall must refuse", func(v string) error {
 		a, err := netip.ParseAddrPort(v)
@@ -151,9 +152,15 @@ func runRunner(args []string) int {
 		return fail(2, "--max-disk is a number of GiB, 1 or more")
 	}
 	if given["guest"] {
-		if _, err := guest.Lookup(*guestKind); err != nil {
+		k, err := guest.Lookup(*guestKind)
+		if err != nil {
 			return fail(2, "%v", err)
 		}
+		if *guestUntried && k.Untried == "" {
+			return fail(2, "--guest-untried is for a kind of guest that isn't ready, and %s isn't one", k.Name)
+		}
+	} else if *guestUntried {
+		return fail(2, "--guest-untried is for a runner with --guest only")
 	}
 	if len(closed) > 0 && *guestKind != "hyperv" {
 		return fail(2, "--egress-probe is for a runner with --guest=hyperv only")
@@ -164,8 +171,13 @@ func runRunner(args []string) int {
 	}
 	var g *guest.Guest
 	if given["guest"] {
-		if g, err = thisHost().Declare(context.Background(), *guestKind); err != nil {
+		h := thisHost()
+		h.AllowUntried = *guestUntried
+		if g, err = h.Declare(context.Background(), *guestKind); err != nil {
 			return fail(exitGuest, "%v", err)
+		}
+		if *guestUntried {
+			lg.Printf("cuttle runner: WARNING: --guest-untried: a runner in such a virtual machine isn't ready. This is for tests only")
 		}
 	} else if err := thisHost().Undeclared(context.Background()); err != nil {
 		return fail(exitGuest, "%v", err)
