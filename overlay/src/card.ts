@@ -917,15 +917,19 @@ const MOVE_CASE: Record<string, string> = {
 	'signal lost': 'When a signal is lost', 'power back': 'When power or the controller comes back', 'limit by hand': 'At a high or low limit, run by hand',
 	'more demand': 'When more is needed than one machine can give', 'two at once': 'When two run at once',
 };
-const MOVE_HOW: Record<string, string> = { asked: 'the agent asked', said: 'said by the person, the agent says', assumed: 'assumed by the agent' };
+const MOVE_HOW: Record<string, string> = { asked: 'asked, the agent says', said: 'said by the person, the agent says', assumed: 'assumed by the agent' };
 
 export interface MoveLine { name: string; how: string; answer: string }
 /** What the card shows about what moves. It never says that an answer is right, or how many there are. */
 export function movesOf(m: Moves): { lines: MoveLine[]; amber?: string; nothing?: string; other: string[]; note: string } {
 	const lines = m.lines.map((l) => ({ name: MOVE_CASE[l.case] ?? l.case, how: l.how ? MOVE_HOW[l.how] ?? l.how : '', answer: l.how ? l.answer ?? '' : '' }));
+	const other = m.other ?? [], unknown = "Cuttle can't tell whether something moves here.";
+	const amber = m.no_reason ? 'The agent says that nothing moves, and gave no reason.' + (m.unknown ? ' ' + unknown : '')
+		: !m.unknown || m.nothing ? undefined
+		: other.length ? 'Nothing that the agent wrote here is a line that Cuttle can read. ' + unknown
+		: "The agent didn't say whether something moves here, and Cuttle can't tell.";
 	return {
-		lines, nothing: m.nothing, other: m.other ?? [],
-		amber: m.unknown && !m.nothing ? "The agent didn't say whether something moves here, and Cuttle can't tell." : undefined,
-		note: m.unknown ? (m.nothing ? "Cuttle can't tell whether something moves here." : '') : 'Cuttle checks only that each line is there, not whether an answer is right.',
+		lines, nothing: m.nothing, other, amber,
+		note: m.unknown ? (amber ? '' : unknown) : 'Cuttle checks only that each line is there, not whether an answer is right.',
 	};
 }

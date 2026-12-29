@@ -152,7 +152,8 @@ type Detail struct {
 	TimedOut bool       `json:"timed_out"`
 	CostUSD  float64    `json:"cost_usd"` // all rounds
 	Diff     Diff       `json:"diff"`
-	// Moves is set when the latest round's change touches what controls a unit.
+	// Moves is set when the latest round's change touches what controls a unit. After a clean
+	// rebase the answers are the agent's from before it.
 	Moves *Moves              `json:"moves,omitempty"`
 	Twins []contract.TwinLink `json:"twins"`
 	// Saved is what approving it would do to the units' saved values, in review, for a person.
@@ -1155,6 +1156,8 @@ type Moves struct {
 	Unknown bool `json:"unknown,omitempty"`
 	// Nothing is why the agent says that nothing moves; "" when it doesn't say that.
 	Nothing string `json:"nothing,omitempty"`
+	// NoReason: the agent says that nothing moves, and not why.
+	NoReason bool `json:"no_reason,omitempty"`
 	// Other is what the agent wrote there that answers no case.
 	Other []string `json:"other,omitempty"`
 }

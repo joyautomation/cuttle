@@ -25,11 +25,11 @@ export interface GateResult {
 /** What the agent says happens in one case; without how, it didn't say. */
 export interface MoveAnswer { case: string; how?: string; answer?: string }
 /** What the agent says about what moves. Cuttle knows only whether a case has an answer. */
-export interface Moves { lines: MoveAnswer[]; /** nobody can tell whether something moves */ unknown?: boolean; /** why the agent says that nothing does */ nothing?: string; other?: string[] }
+export interface Moves { lines: MoveAnswer[]; /** nobody can tell whether something moves */ unknown?: boolean; /** why the agent says that nothing does */ nothing?: string; /** it says that nothing does, and not why */ no_reason?: boolean; other?: string[] }
 export interface Final {
 	summary: string; assumptions: string[]; overrides: string[]; units_changed: string[];
 	/** as the agent wrote it; the card shows Detail.moves */
-	moves?: MoveAnswer[]; nothing_moves?: string; moves_other?: string[];
+	moves?: MoveAnswer[]; nothing_moves?: string; nothing_moves_no_reason?: boolean; moves_other?: string[];
 }
 export interface Round {
 	n: number; kind: 'first' | 'answers' | 'gate' | 'comment' | 'rebase' | 'revert' | 'restart' | string; agent: string; model: string; started_at: string; ended_at?: string;

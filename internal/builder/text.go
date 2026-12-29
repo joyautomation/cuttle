@@ -158,7 +158,7 @@ When you change a program, a manifest, a tag file or anything else that controls
 - limit by hand | <from> | <what happens at a high or low limit while it is run by hand>
 - more demand | <from> | <what happens when more is needed than one machine can give>
 - two at once | <from> | <what happens when two run, or are called for, at the same time>
-<from> is one word: asked (you asked it), said (the person said it) or assumed (neither). A case that can't come up here gets its line too, with why. When the person has to decide a case, ask it like any other question.
+<from> is one word: asked (you asked it), said (the person said it) or assumed (neither). A case that can't come up here gets its line too: assumed, and why it can't. When the person has to decide a case, ask it like any other question.
 Answer all five in every round, for the change as a whole, and look again at what an earlier request assumed: what did no harm can be wrong once something is controlled by it.
 When nothing moves, write one line instead: - nothing moves | <why>. The reviewer sees each case without a line as not said.
 `)

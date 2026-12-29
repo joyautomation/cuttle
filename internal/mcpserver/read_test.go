@@ -902,13 +902,22 @@ func TestViewOfWhatMoves(t *testing.T) {
 	d.Moves = &api.Moves{Lines: []store.MoveAnswer{{Case: store.MoveSignalLost, How: store.MoveAssumed, Answer: "it stops"}, {Case: store.MovePowerBack}}, Other: []string{"more"}}
 	m := viewRequest(d).WhatMoves
 	b, _ := json.Marshal(m)
-	if m == nil || len(m.Said) != 2 || len(m.NotSaid) != 1 || m.NotSaid[0] != store.MovePowerBack || !strings.Contains(string(b), "signal lost | assumed | it stops") || !strings.Contains(m.Note, "not whether an answer is right") {
+	if m == nil || len(m.Said) != 1 || len(m.Other) != 1 || len(m.NotSaid) != 1 || m.NotSaid[0] != store.MovePowerBack || !strings.Contains(string(b), "signal lost | assumed | it stops") || !strings.Contains(m.Note, "not whether an answer is right") {
 		t.Errorf("%s", b)
 	}
 	d.Moves = &api.Moves{Unknown: true}
 	if m := viewRequest(d).WhatMoves; !strings.Contains(m.Note, "didn't say whether something moves") {
 		t.Errorf("%+v", m)
 	}
+	d.Moves.Other = []string{"the pump"}
+	if m := viewRequest(d).WhatMoves; !strings.Contains(m.Note, "a line that Cuttle can read") {
+		t.Errorf("%+v", m)
+	}
+	d.Moves = &api.Moves{Unknown: true, NoReason: true}
+	if m := viewRequest(d).WhatMoves; !strings.Contains(m.Note, "gave no reason") || strings.Contains(m.Note, "didn't say") {
+		t.Errorf("%+v", m)
+	}
+	d.Moves.NoReason = false
 	d.Moves.Nothing = "a comment only"
 	if m := viewRequest(d).WhatMoves; m.Nothing == nil || strings.Contains(m.Note, "didn't say") {
 		t.Errorf("%+v", m)

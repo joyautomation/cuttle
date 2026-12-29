@@ -374,6 +374,7 @@ test('what moves: each case with where its answer is from, a missing one in ambe
 		await expect(s.getByRole('heading')).toHaveText('What the agent says about what moves');
 		await expect(s.locator('.move').first()).toHaveText(/When a signal is lost\s+assumed by the agent\s*P-2 stops, and the trip stays latched\./);
 		await expect(s).toContainText('said by the person, the agent says');
+		await expect(s).toContainText('asked, the agent says');
 		await expect(s.locator('.flag')).toHaveCount(1);
 		await expect(s.locator('.flag.amber')).toHaveText('When more is needed than one machine can give: not said');
 		await expect(s).toContainText('Cuttle checks only that each line is there, not whether an answer is right.');
@@ -395,6 +396,9 @@ test('what moves: each case with where its answer is from, a missing one in ambe
 		s = await at('r-moves-mute');
 		await expect(s.locator('.flag.amber')).toHaveText("The agent didn't say whether something moves here, and Cuttle can't tell.");
 		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-mute-${size.width}.png` });
+		s = await at('r-moves-bare');
+		await expect(s.locator('.flag.amber')).toHaveText("The agent says that nothing moves, and gave no reason. Cuttle can't tell whether something moves here.");
+		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-bare-${size.width}.png` });
 	}
 	// a change that touches nothing that controls has none of it
 	await expect(await at('r-20261209-0007')).toHaveCount(0);

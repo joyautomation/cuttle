@@ -1136,12 +1136,18 @@ describe('what a revert takes out', () => {
 describe('movesOf', () => {
 	it('says of a case only what the agent said, and names one without an answer', () => {
 		const m = movesOf(fx('detail_moves').moves!);
-		expect(m.lines.map((l) => l.how)).toEqual(['assumed by the agent', 'said by the person, the agent says', 'the agent asked', '', 'assumed by the agent']);
+		expect(m.lines.map((l) => l.how)).toEqual(['assumed by the agent', 'said by the person, the agent says', 'asked, the agent says', '', 'assumed by the agent']);
 		expect(m.lines[3]).toEqual({ name: 'When more is needed than one machine can give', how: '', answer: '' });
 		expect(m.amber).toBeUndefined();
 	});
 	it('is amber when nobody can tell and the agent says nothing', () => {
 		expect(movesOf({ lines: [], unknown: true }).amber).toContain("Cuttle can't tell");
 		expect(movesOf(fx('detail_moves_nothing').moves!)).toMatchObject({ amber: undefined, note: "Cuttle can't tell whether something moves here." });
+	});
+	it('says that the agent gave no reason, or wrote no line that counts, and not that it said nothing', () => {
+		const m = movesOf(fx('detail_moves_no_reason').moves!);
+		expect(m).toMatchObject({ amber: "The agent says that nothing moves, and gave no reason. Cuttle can't tell whether something moves here.", nothing: undefined, note: '' });
+		expect(movesOf({ lines: [{ case: 'signal lost' }], no_reason: true }).amber).toBe('The agent says that nothing moves, and gave no reason.');
+		expect(movesOf({ lines: [], unknown: true, other: ['the pump'] }).amber).toContain('a line that Cuttle can read');
 	});
 });

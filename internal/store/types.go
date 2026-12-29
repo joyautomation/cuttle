@@ -325,7 +325,7 @@ type Round struct {
 	QuestionsBackground string        `json:"questions_background,omitempty"`
 	Final               *FinalMessage `json:"final,omitempty"`
 	// Moves is what Cuttle can tell of whether the change since the base can move anything
-	// (MovesOutput, MovesUnsure). "": it touches nothing that controls, or no agent made it.
+	// (MovesOutput, MovesUnsure). "": it touches nothing that controls, or it is a revert.
 	Moves  string     `json:"moves,omitempty"`
 	Commit string     `json:"commit"` // the ingested commit on req/<id>
 	Tree   string     `json:"tree"`   // its tree hash: approving merges only this tree
@@ -341,10 +341,11 @@ type FinalMessage struct {
 	Overrides    []string `json:"overrides"`
 	UnitsChanged []string `json:"units_changed"`
 	// Moves are the answers to the cases that anything that moves must have one for;
-	// NothingMoves is why the agent says that nothing does, and MovesOther what it wrote
-	// there in another shape. Left out when empty: a record from before has the same bytes.
+	// NothingMoves is why the agent says that nothing does, NothingNoWhy that it says so
+	// without a reason, and MovesOther what it wrote there in another shape. Left out when empty: a record from before has the same bytes.
 	Moves        []MoveAnswer `json:"moves,omitempty"`
 	NothingMoves string       `json:"nothing_moves,omitempty"`
+	NothingNoWhy bool         `json:"nothing_moves_no_reason,omitempty"`
 	MovesOther   []string     `json:"moves_other,omitempty"`
 }
 

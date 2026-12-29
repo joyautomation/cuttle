@@ -474,15 +474,26 @@ func (w *memWS) File(ctx context.Context, commit, p string, max int64) ([]byte, 
 	return []byte(s), nil
 }
 
-// Outputs: a unit has one when a file of it says so in these words.
-func (w *memWS) Outputs(ctx context.Context, commit string) ([]string, error) {
-	var out []string
-	for p, v := range w.commits[commit].files {
-		if u := UnitOf(p); strings.Contains(v, "role: output") && !slices.Contains(out, u) {
-			out = append(out, u)
+// Declared: a unit has an output when a file of it says so in these words, and one tag file
+// when its manifest has the line "tag-files: [<name>]". One that isn't there is unclear.
+func (w *memWS) Declared(ctx context.Context, commit string) (Declared, error) {
+	var d Declared
+	files := w.commits[commit].files
+	for p, v := range files {
+		u := UnitOf(p)
+		if strings.Contains(v, "role: output") && !slices.Contains(d.Outputs, u) {
+			d.Outputs = append(d.Outputs, u)
+		}
+		if _, rest, ok := strings.Cut(v, "tag-files: ["); ok {
+			name, _, _ := strings.Cut(rest, "]")
+			f := "units/" + u + "/" + name
+			d.TagFiles = append(d.TagFiles, f)
+			if _, ok := files[f]; !ok {
+				d.Unclear = append(d.Unclear, u)
+			}
 		}
 	}
-	return out, nil
+	return d, nil
 }
 
 func (w *memWS) ManifestKeys(ctx context.Context, from, to string) ([]KeyChange, error) {

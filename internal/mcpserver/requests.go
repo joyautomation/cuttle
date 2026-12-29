@@ -325,10 +325,11 @@ func notConfirmed(e []contract.Elsewhere) []contract.Elsewhere {
 }
 
 // movesView is what the agent says about what moves (api.Moves). NotSaid are the cases
-// without an answer.
+// without an answer, and Other is what stands there and answers none.
 type movesView struct {
 	Said    []words  `json:"said"`
 	NotSaid []string `json:"not_said"`
+	Other   []words  `json:"answers_no_case,omitempty"`
 	Nothing *words   `json:"nothing_moves,omitempty"`
 	Note    string   `json:"note"`
 }
@@ -412,15 +413,24 @@ func viewRequest(d api.Detail) requestView {
 				}
 				said = append(said, a.Case+" | "+a.How+" | "+a.Answer)
 			}
-			x.Said = quotes(byAgent, append(said, m.Other...), 500)
+			x.Said = quotes(byAgent, said, 500)
+			if len(m.Other) > 0 {
+				x.Other = quotes(byAgent, m.Other, 500)
+			}
 			if m.Nothing != "" {
 				x.Nothing = rm.fit(rm.quote(byAgent, m.Nothing, 500))
 			}
 			if m.Unknown {
 				x.Note = "Cuttle can't tell whether something moves here."
-				if m.Nothing == "" {
+				if m.Nothing == "" && !m.NoReason {
 					x.Note = "The agent didn't say whether something moves, and Cuttle can't tell."
+					if len(m.Other) > 0 {
+						x.Note = "Nothing that the agent wrote there is a line that Cuttle can read, and Cuttle can't tell whether something moves."
+					}
 				}
+			}
+			if m.NoReason {
+				x.Note = "The agent says that nothing moves, and gave no reason. " + x.Note
 			}
 			v.WhatMoves = x
 		}
