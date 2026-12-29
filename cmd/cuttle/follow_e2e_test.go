@@ -137,13 +137,18 @@ func (p *pair) login(origin, token string) *client {
 func (p *pair) approve(c *client) (string, api.Detail) {
 	p.t.Helper()
 	_, id := p.fileRequest()
-	var d api.Detail
+	return id, p.approveID(c, id)
+}
+
+// approveID approves the request id once it is in review.
+func (p *pair) approveID(c *client, id string) (d api.Detail) {
+	p.t.Helper()
 	waitFor(p.t, "the review", 90*time.Second, func() bool { d = c.detail(id); return d.State == "review" })
 	body, _ := json.Marshal(map[string]any{"round": d.Round, "commit": d.Commit, "tree": d.Tree})
 	if st, out := c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json", strings.NewReader(string(body))); st != http.StatusOK {
 		p.t.Fatalf("approve: %d %s", st, out)
 	}
-	return id, d
+	return d
 }
 
 func (p *pair) status(c *client) (s api.InstanceStatus) {

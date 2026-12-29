@@ -293,7 +293,9 @@ changes its state by a report, and nothing on the plant is done for one.
 
 - **A change to a unit of another instance** ends as "not confirmed". While every instance that it reaches reports that it runs
   the change, or a newer version, and is healthy, the page says "Reported running on plc-2" in its place. When one falls silent
-  it reads "not confirmed" again, with what was reported last. A change that takes a unit off an instance stays "not confirmed".
+  it reads "not confirmed" again, with what was reported last. A change that takes a unit off an instance stays "not confirmed",
+  and so does one that was reverted, or whose unit the instance has no more. The page can't tell that a later change took
+  something back by hand: "or a newer version" is meant so.
 - **What needs a look is said beside the instance:** two programs that report under one name, an instance that went back to an
   older go-ahead (a machine put back from a copy), a clock that is minutes off, and a version that the builder doesn't have.
 - **A newer version of `system.yaml`** can't be approved before each other instance has reported that its Cuttle can read it.

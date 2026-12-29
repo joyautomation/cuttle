@@ -811,6 +811,7 @@ export function changeLines(d: Detail): { text: string; bad: boolean }[] {
 	const what = d.revert_of ? 'revert' : 'change';
 	return (d.reported ?? []).map((r) => {
 		const u = clean(r.unit), on = clean(r.on), c = clean(r.commit ?? '').slice(0, 12);
+		if (r.newer) return { text: `${on}'s last report is in a form that this Cuttle can't read, so nothing says what ${u} runs: update the builder.`, bad: true };
 		if (r.heard === 'never') return { text: `${on} has never reported, so nothing says what ${u} runs.`, bad: false };
 		const then = r.heard !== 'now', runs = then ? 'ran' : 'runs', is = then ? 'was' : 'is';
 		const [say, bad] = ((): [string, boolean] => {
@@ -842,12 +843,13 @@ export function resultHead(a: Apply, shown?: string, g?: RemoteGate, on?: string
 	if (shown === 'unconfirmed' && !a.ok && a.elsewhere?.length) {
 		return g?.detail && !g.main_pushed ? { tone: 'notice', text: and(sentence(g.detail)), whole: true } : { tone: 'notice', text: and(`Merged; ${away}.`) };
 	}
-	const failed = a.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.';
+	const failed = a.units.length ? 'Applying failed on at least one unit' : 'Not applied to any unit';
 	if (a.elsewhere?.length) {
-		if (!a.ok) return { tone: 'bad', text: and(`${failed} ${away}.`) };
+		// A good report isn't part of what failed: its own line says it.
+		if (!a.ok) return { tone: 'bad', text: and(on?.length ? `${failed}.` : `${failed}; ${away}.`) };
 		return { tone: 'notice', text: and(a.none_here ? `Merged; ${away}.` : `Applied here; ${away}.`) };
 	}
-	if (!a.ok) return { tone: 'bad', text: and(failed) };
+	if (!a.ok) return { tone: 'bad', text: and(`${failed}.`) };
 	// Nothing was done to any unit here: all that the change can be said to be is merged.
 	if (idle) return { tone: 'notice', text: and(a.units.every((u) => u.action === 'none') ? 'Merged.' : 'Applied to every assigned unit.') };
 	return !a.units.length ? { tone: 'notice', text: 'There was no unit to apply it to.' } : { tone: 'ok', text: 'Applied to every unit.' };

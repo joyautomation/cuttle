@@ -12,7 +12,8 @@ import (
 
 // Changes gives what the instances say of a change that is on main as merge, of the units away
 // that others than the builder run. on are the instances that say they run all of it well now;
-// nil when one of them doesn't, or when anything speaks against it. The reports are those of
+// nil when one of them doesn't, when the newest go-ahead has a unit no more on its instance, or
+// when anything else speaks against it. That a later change took this one back isn't known here. The reports are those of
 // this moment, for as many changes as are asked for.
 func (b *Book) Changes(ctx context.Context) func(merge string, away []contract.Elsewhere) (said []api.ReportedChange, on []string) {
 	sg, ok := b.signed(ctx)
@@ -24,6 +25,14 @@ func (b *Book) Changes(ctx context.Context) func(merge string, away []contract.E
 		for _, x := range away {
 			r := api.ReportedChange{Unit: x.Unit, On: x.On, Removed: x.Removed, Heard: api.HeardNever}
 			e, had := last[x.On]
+			if e.newer { // what it said before that is no longer what it says
+				r.Newer = true
+				if e.Report.V != 0 {
+					r.Heard, r.At = e.heard(now)
+				}
+				said, all = append(said, r), false
+				continue
+			}
 			if !had || e.Report.V == 0 {
 				said, all = append(said, r), false
 				continue
@@ -42,7 +51,7 @@ func (b *Book) Changes(ctx context.Context) func(merge string, away []contract.E
 			gone := homes != nil && homes[x.Unit] != x.On // the newest go-ahead has it no more
 			r.State, r.Commit = b.has(ctx, merge, x, p, gone, ok && p.Obeys.Number < sg.Number)
 			// Trouble is only that nothing newer comes: it says nothing against what runs.
-			all = all && named && r.State == api.ChangeRuns && r.Heard == api.HeardNow && !r.Twice && !e.newer &&
+			all = all && named && r.State == api.ChangeRuns && r.Heard == api.HeardNow && !r.Twice && !gone &&
 				(p.State == OK || p.State == Trouble)
 			if !slices.Contains(on, x.On) {
 				on = append(on, x.On)

@@ -72,6 +72,59 @@ func TestReportsOnTheCard(t *testing.T) {
 	}
 }
 
+// A version after the change needn't have it once a revert of it is on main: what the instances
+// say stays on the card, and nothing sums it up as "running". Nor when the revert is reverted.
+func TestNoLabelOnceItIsReverted(t *testing.T) {
+	base, s := svcSetup(t, editLift)
+	e := withOrderGate(base)
+	sys := liftElsewhere(t, "a")
+	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
+	s.Changes = func(context.Context) func(string, []contract.Elsewhere) ([]api.ReportedChange, []string) {
+		return func(string, []contract.Elsewhere) ([]api.ReportedChange, []string) {
+			return []api.ReportedChange{{Unit: "lift", On: "b", State: api.ChangeRuns, Heard: api.HeardNow}}, []string{"b"}
+		}
+	}
+	check := func(when, id string, label bool) {
+		t.Helper()
+		if d := e.detail(s, id); (d.ReportedOn != nil) != label || len(d.Reported) != 1 || d.State != store.Unconfirmed {
+			t.Errorf("%s, the card of %s: %s %+v on %v", when, id, d.State, d.Reported, d.ReportedOn)
+		}
+		l, err := s.List(e.ctx, front, api.ListQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range l.Requests {
+			if r.ID == id && (r.ReportedOn != nil) != label {
+				t.Errorf("%s, the row of %s: on %v", when, id, r.ReportedOn)
+			}
+		}
+	}
+	merged := func(id string) {
+		t.Helper()
+		e.ok(e.approve(id))
+		e.one()
+		e.want(id, store.Applied)
+	}
+	reverts := func(id string) string {
+		t.Helper()
+		rv, err := s.Revert(e.ctx, front, id, api.RevertBody{})
+		e.ok(err)
+		e.one()
+		return e.want(rv.ID, store.Review).ID
+	}
+	id := e.inReview(lift("new"))
+	merged(id)
+	check("merged", id, true)
+	rv := reverts(id)
+	check("its revert is in review", id, true)
+	merged(rv)
+	check("reverted", id, false)
+	check("reverted", rv, true)
+	merged(reverts(rv))
+	check("the revert is reverted", id, false)
+	check("the revert is reverted", rv, false)
+}
+
 // system.yaml goes to a newer version only once every other instance can read it, for the
 // person who approves and for an approval that is there already.
 func TestANewerSystemWaitsForOldInstances(t *testing.T) {

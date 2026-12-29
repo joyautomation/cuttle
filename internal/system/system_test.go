@@ -50,3 +50,17 @@ func TestParseRefusals(t *testing.T) {
 		}
 	}
 }
+
+// A Cuttle that reads a newer version still reads the files from before it.
+func TestReadsEachVersionUpToItsOwn(t *testing.T) {
+	s, err := Parse([]byte(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for version, ok := range map[int]bool{-1: false, 0: false, 1: true, 2: true, 3: false} {
+		s.Version = version
+		if err := s.validate(2); (err == nil) != ok || !ok && !strings.Contains(err.Error(), "version must be 1 to 2") {
+			t.Errorf("version %d: %v", version, err)
+		}
+	}
+}

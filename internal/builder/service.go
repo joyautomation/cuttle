@@ -548,7 +548,9 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 			if said == nil {
 				said = s.Changes(ctx)
 			}
-			_, x.ReportedOn = said(all[i].Merge, all[i].Apply.Elsewhere)
+			if !takenOut(all, all[i].ID) {
+				_, x.ReportedOn = said(all[i].Merge, all[i].Apply.Elsewhere)
+			}
 		}
 		if all[i].State == store.Queued && needsAgent(all[i]) {
 			if view == nil {
@@ -573,6 +575,12 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 // onOthers: r is merged, and another instance has a unit of it.
 func onOthers(r store.Request) bool {
 	return r.Merge != "" && r.Apply != nil && len(r.Apply.Elsewhere) > 0
+}
+
+// takenOut: main has a revert of the change id. A version after the change needn't have it then.
+// It stays so when that revert is reverted itself: a unit may run a version from between the two.
+func takenOut(all []store.Request, id string) bool {
+	return slices.ContainsFunc(all, func(r store.Request) bool { return r.Merge != "" && r.RevertOf.Names(id) })
 }
 
 func summary(r store.Request) api.Summary {
@@ -641,7 +649,13 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 			}
 		}
 		if s.Changes != nil && onOthers(r) {
-			d.Reported, d.ReportedOn = s.Changes(ctx)(r.Merge, r.Apply.Elsewhere)
+			var on []string
+			d.Reported, on = s.Changes(ctx)(r.Merge, r.Apply.Elsewhere)
+			if all, err := s.Store.List(); err != nil {
+				s.Logf("service: %s: whether it was reverted is unread: %v", r.ID, err)
+			} else if !takenOut(all, r.ID) {
+				d.ReportedOn = on
+			}
 		}
 		if d.GitFix, err = s.Builder.gitFix(ctx, r); err != nil {
 			s.Logf("service: %s: how to let it through at the git server is unread: %v", r.ID, err)

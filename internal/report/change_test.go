@@ -55,6 +55,8 @@ func TestWhatIsSaidOfAChange(t *testing.T) {
 		"down":                             {Unit{}, 42, well, nil, api.ChangeDown, false},
 		"not there yet":                    {Unit{}, 41, well, nil, api.ChangeWithout, false},
 		"a version from nowhere":           {Unit{Commit: alien, Healthy: true}, 42, well, nil, api.ChangeUnknown, false},
+		"taken out later, and still runs":  {Unit{Commit: cur, Healthy: true}, 42, well, noWell, api.ChangeRuns, false},
+		"moved later, and still runs":      {Unit{Commit: cur, Healthy: true}, 42, well, func(d *desk) { d.homes["well"] = "c" }, api.ChangeRuns, false},
 		"taken out later":                  {Unit{}, 42, well, noWell, api.ChangeGone, false},
 		"the change takes it out":          {Unit{}, 42, out, noWell, api.ChangeGone, false},
 		"it is to go and isn't told yet":   {Unit{Commit: old, Healthy: true}, 41, out, noWell, api.ChangeStill, false},
@@ -115,9 +117,12 @@ func TestReportedRunningNeedsAll(t *testing.T) {
 				d.send("c", p)
 			}
 		}, nil},
-		"one is out":            {func(d *desk) { d.send("c", c()); delete(d.signed.Commits, "c") }, nil},
-		"nothing can be read":   {func(d *desk) { d.send("c", c()); d.see("c"); d.err = errors.New("git") }, nil},
-		"system.yaml is unread": {func(d *desk) { d.send("c", c()); d.homes = nil }, []string{"b", "c"}},
+		"one is out":          {func(d *desk) { d.send("c", c()); delete(d.signed.Commits, "c") }, nil},
+		"nothing can be read": {func(d *desk) { d.send("c", c()); d.see("c"); d.err = errors.New("git") }, nil},
+		"system.yaml is unread": {func(d *desk) {
+			d.send("c", c())
+			d.Homes = func(context.Context, string) (map[string]string, error) { return nil, errors.New("bad yaml") }
+		}, []string{"b", "c"}},
 	} {
 		d := newDesk(t)
 		d.send("b", good(1))
@@ -137,6 +142,31 @@ func TestReportedRunningNeedsAll(t *testing.T) {
 	}
 	if d.change(well); len(d.afterOf) == 0 {
 		t.Error("no answer of git is kept")
+	}
+}
+
+// A report in a newer form is all that is said of the instance, also when it is the first one.
+// Nothing from before it is, until a report can be read again.
+func TestAChangeAndANewerForm(t *testing.T) {
+	d := newDesk(t)
+	newer := good(2)
+	newer.V = 2
+	want := api.ReportedChange{Unit: "well", On: "b", Newer: true, Heard: api.HeardNever}
+	d.send("b", newer)
+	if said, on := d.change(well); on != nil || len(said) != 1 || said[0] != want {
+		t.Errorf("the first one: %v %+v", on, said)
+	}
+	d.send("b", good(1))
+	if said, on := d.change(well); len(on) != 1 || said[0].Newer || said[0].State != api.ChangeRuns {
+		t.Errorf("one that can be read: %v %+v", on, said)
+	}
+	d.send("b", newer)
+	for range 2 {
+		said, on := d.change(well)
+		if on != nil || len(said) != 1 || !said[0].Newer || said[0].State != "" || said[0].Commit != "" {
+			t.Errorf("after one that could be read: %v %+v", on, said)
+		}
+		d.at = d.at.Add(silentAfter)
 	}
 }
 

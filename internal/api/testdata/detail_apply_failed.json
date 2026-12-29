@@ -224,7 +224,7 @@
     "tree": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
   },
   "merge": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
-  "reported": [{ "unit": "booster", "on": "plc-2", "state": "runs", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "heard": "now", "at": "2026-12-09T18:12:40Z", "held": "trouble", "twice": true }, { "unit": "fan", "on": "plc-3", "removed": true, "heard": "never" }],
+  "reported": [{ "unit": "booster", "on": "plc-2", "state": "runs", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "heard": "now", "at": "2026-12-09T18:12:40Z", "held": "trouble", "twice": true }, { "unit": "fan", "on": "plc-3", "removed": true, "heard": "never", "newer": true }],
   "reported_on": ["plc-2"],
   "apply": { "elsewhere": [{ "unit": "booster", "on": "plc-2" }, { "unit": "fan", "on": "plc-3", "removed": true }], "none_here": true, "unassigned": ["spare"],
     "commit": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",

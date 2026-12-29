@@ -127,7 +127,7 @@ type Summary struct {
 	// Elsewhere are the units of the change that another instance runs.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 	// ReportedOn are the instances of Elsewhere, when each says now that it runs all of the
-	// change and is well. For a person at the front.
+	// change and is well, and no merged revert names the change. For a person at the front.
 	ReportedOn []string `json:"reported_on,omitempty"`
 }
 
@@ -644,7 +644,7 @@ type ReportedChange struct {
 	Unit    string `json:"unit"`
 	On      string `json:"on"`
 	Removed bool   `json:"removed,omitempty"` // the change takes the unit off On
-	State   string `json:"state,omitempty"`   // "" with HeardNever
+	State   string `json:"state,omitempty"`   // "" with HeardNever or Newer
 	Commit  string `json:"commit,omitempty"`  // what the unit runs
 	Heard   string `json:"heard"`             // HeardNow and the like
 	// At is when the report came, by the builder's clock.
@@ -653,6 +653,8 @@ type ReportedChange struct {
 	Held string `json:"held,omitempty"`
 	// Twice: two programs report as On, so this may be of another machine.
 	Twice bool `json:"twice,omitempty"`
+	// Newer: On's last report was in a form that this Cuttle can't read. There is no State then.
+	Newer bool `json:"newer,omitempty"`
 }
 
 // The values of ReportedChange.State.

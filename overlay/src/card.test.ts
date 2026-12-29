@@ -971,7 +971,7 @@ describe('units that another instance runs', () => {
 	});
 	it('says applied here, and names the rest', () => {
 		expect(resultHead({ ...apply, elsewhere: away })).toEqual({ tone: 'notice', text: 'Applied here; pump on plc-2 not confirmed.' });
-		expect(resultHead({ ...apply, ok: false, units: [{} as never], elsewhere: away }).text).toBe('Applying failed on at least one unit. pump on plc-2 not confirmed.');
+		expect(resultHead({ ...apply, ok: false, units: [{} as never], elsewhere: away }).text).toBe('Applying failed on at least one unit; pump on plc-2 not confirmed.');
 	});
 	it('says first who can run a change whose push ended after its go-ahead', () => {
 		const a = { ...apply, ok: false, elsewhere: away }, g = { phase: 'waiting', branch: 'b', announced: true, detail: 'Other instances can run this change already (pump on plc-2 not confirmed): x' };
@@ -1112,6 +1112,10 @@ describe('what other instances report of a change', () => {
 			}
 		expect(lines({ heard: 'once' })[0]).toContain('since Cuttle started.');
 	});
+	it('a report in a newer form: that alone, however long ago the one before was', () => {
+		for (const heard of ['now', 'once', 'never'])
+			expect(lines({ newer: true, heard, at, state: undefined, commit: undefined })).toEqual(["! plc-2's last report is in a form that this Cuttle can't read, so nothing says what well runs: update the builder."]);
+	});
 	it('what may make it untrue', () => {
 		expect(lines({ held: 'refused' })[0]).toBe("! plc-2 reports: well runs this change or a newer version. It doesn't obey the newest go-ahead that it saw: see plc-2's own page.");
 		expect(lines({ held: 'trouble' })[0]).not.toMatch(/^!/);
@@ -1128,7 +1132,9 @@ describe('what other instances report of a change', () => {
 		const a = { commit: 'c', ok: true, units: [], elsewhere: [{ unit: 'well', on: 'plc-2' }] };
 		expect(resultHead({ ...a, none_here: true }, 'unconfirmed', undefined, ['plc-2'])).toEqual({ tone: 'notice', text: 'Merged; reported running on plc-2.' });
 		expect(resultHead(a, 'applied-here', undefined, ['plc-2'])).toEqual({ tone: 'notice', text: 'Applied here; reported running on plc-2.' });
-		expect(resultHead({ ...a, ok: false }, 'apply-failed', undefined, ['plc-2']).tone).toBe('bad');
+		// The good report has its own line, outside the red one.
+		expect(resultHead({ ...a, ok: false }, 'apply-failed', undefined, ['plc-2'])).toEqual({ tone: 'bad', text: 'Not applied to any unit.' });
+		expect(resultHead({ ...a, ok: false, units: [{} as never], unassigned: ['tank'] }, 'apply-failed', undefined, ['plc-2'])).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance runs tank.' });
 		expect(resultHead(a, 'applied-here', undefined, []).text).toContain('not confirmed');
 	});
 });

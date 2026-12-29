@@ -240,7 +240,7 @@ export interface Waiting {
 }
 export interface Summary {
 	id: string; title: string; state: State; round: number; cost_usd: number; by: string; elsewhere?: Elsewhere[];
-	/** the instances of elsewhere, when each says now that it runs all of the change and is well */
+	/** the instances of elsewhere, when each says now that it runs all of the change and is well, and no merged revert names it */
 	reported_on?: string[];
 	created_at: string; updated_at: string; unit: string; flags_count: number;
 	/** the personal access token whose agent filed it for by */
@@ -316,6 +316,8 @@ export interface ReportedUnit { unit: string; state: 'runs' | 'unhealthy' | 'oth
 export interface ReportedChange {
 	unit: string; on: string; removed?: boolean; state?: 'runs' | 'unhealthy' | 'refused' | 'without' | 'unknown' | 'down' | 'still' | 'gone' | string;
 	commit?: string; heard: 'now' | 'once' | 'never' | string; at?: string; held?: 'refused' | 'waiting' | 'trouble' | string; twice?: boolean;
+	/** its last report can't be read here: no state */
+	newer?: boolean;
 }
 /** number: 0 or absent before the first go-ahead. waiting: why no unit is started. refused: why the newest go-ahead isn't obeyed. */
 export interface Follows {

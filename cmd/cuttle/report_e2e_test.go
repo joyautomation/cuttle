@@ -162,6 +162,18 @@ func TestAnInstanceReports(t *testing.T) {
 	if s := seen(); s.Twice || s.Back || s.ClockOff != 0 || s.Units[0].Unknown {
 		t.Errorf("a warning after plain restarts: %+v", s)
 	}
+
+	// The change that well didn't take is reverted. What b runs then comes after it, without it.
+	st, out := b.do("POST", "/_cuttle/api/requests/"+two+"/revert", "application/json", strings.NewReader("{}"))
+	var rv api.CreateResponse
+	if st != http.StatusCreated || json.Unmarshal(out, &rv) != nil {
+		t.Fatalf("revert: %d %s", st, out)
+	}
+	p.approveID(b, rv.ID)
+	runs(api.ReportedRuns, 4, 1)
+	says(two, api.ChangeRuns, api.HeardNow, false)
+	says(rv.ID, api.ChangeRuns, api.HeardNow, true)
+	says(one, api.ChangeRuns, api.HeardNow, true)
 	f.cmd.Process.Signal(syscall.SIGTERM)
 	<-f.done
 	was := time.Now()
