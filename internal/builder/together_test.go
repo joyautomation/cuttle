@@ -594,6 +594,9 @@ func TestTheOldValuesOfSeveral(t *testing.T) {
 		}
 		return x
 	}
+	most := 6.0
+	outside := v("SP", "7", "", false)
+	outside.Fit, outside.Range = "7", &contract.Range{Max: &most}
 	unknown := v("SP", "7", "", false)
 	unknown.Fit = "7"
 	l := func(vs ...api.RevertedValue) api.RevertedUnit { return api.RevertedUnit{Values: vs} }
@@ -606,6 +609,7 @@ func TestTheOldValuesOfSeveral(t *testing.T) {
 		"the same value":               {[]api.RevertedUnit{l(v("SP", "5", "t5", false)), l(v("SP", "5", "t5", false))}, "5 t5"},
 		"three":                        {[]api.RevertedUnit{l(v("SP", "7", "t7", false)), l(v("PV", "1", "t1", false), v("SP", "6", "", true)), l(v("SP", "5", "t5", false))}, "5 t5, 7 t7, 6 , 1 t1"},
 		"the newer doesn't fit":        {[]api.RevertedUnit{l(v("SP", "7", "", true)), l(v("SP", "5", "t5", false))}, "5 t5, 7 "},
+		"the older is outside a range": {[]api.RevertedUnit{l(v("SP", "5", "t5", false)), l(outside)}, "5 t5, 7 "},
 		"neither does":                 {[]api.RevertedUnit{l(v("SP", "7", "", true)), l(v("SP", "5", "", true))}, "5 , 7 "},
 		"nobody knows of the newer":    {[]api.RevertedUnit{l(unknown), l(v("SP", "5", "t5", false))}, "5 t5, 7 "},
 		"the newer can't be put back":  {[]api.RevertedUnit{l(v("SP", "7", "", false)), l(v("SP", "5", "t5", false))}, "5 t5, 7 "},
@@ -665,7 +669,7 @@ func TestTheListsOfSeveral(t *testing.T) {
 // Two changes that one start brought to the unit lost what they lost once.
 func TestAListOfTwoChangesCountsOnce(t *testing.T) {
 	e := savedSetup(t)
-	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]bool{"fit": true}, became: contract.PutDone}
+	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]contract.PutFit{"fit": {Takes: true}}, became: contract.PutDone}
 	head, _ := e.ws.Head(e.ctx)
 	x, y := e.onPlant(lift("y1")), e.onPlant(lift("y2"))
 	e.result(x, contract.UnitApply{})
@@ -691,13 +695,13 @@ func (e *savedEnv) revertOf(ids ...string) string {
 // Of a name that two changes lost, one value can be put back.
 func TestOneTickForAName(t *testing.T) {
 	e := savedSetup(t)
-	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]bool{"fit": true}, became: contract.PutDone}
+	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]contract.PutFit{"fit": {Takes: true}}, became: contract.PutDone}
 	base, _ := e.ws.Head(e.ctx)
 	x, y := e.onPlant(lift("y1")), e.onPlant(lift("y2"))
 	e.result(x, contract.UnitApply{})
 	e.result(y, contract.UnitApply{})
 	at := func(id string) string { return e.get(id).Merge }
-	e.f.each, e.f.fits = true, map[string]bool{"fit0": true, "fit1": true}
+	e.f.each, e.f.fits = true, map[string]contract.PutFit{"fit0": {Takes: true}, "fit1": {Takes: true}}
 	e.f.lists = []contract.LostList{{N: 1, From: base, To: at(x)}, {N: 2, From: at(x), To: at(y)}}
 	e.f.starts("lift", "run-9", at(y))
 	id := e.revertOf(y, x)

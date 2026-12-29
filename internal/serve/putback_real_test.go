@@ -68,7 +68,7 @@ func TestARealNautNotesWhatAPersonEntered(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := g.saved()
-	out, lines, notes, err := putBack([]byte(before), vs)
+	out, lines, notes, err := putBack([]byte(before), vs, nil)
 	if err != nil || len(notes) != len(vs) {
 		t.Fatalf("%+v %v: %s", lines, err, before)
 	}

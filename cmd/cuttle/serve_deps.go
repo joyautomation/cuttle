@@ -277,7 +277,7 @@ func (s savedChecks) LostAt(ctx context.Context, unit string, pick func([]contra
 	return out, found, err
 }
 
-func (s savedChecks) Fits(ctx context.Context, id, unit, dir string, pick func([]contract.LostList) (int, error)) map[string]bool {
+func (s savedChecks) Fits(ctx context.Context, id, unit, dir string, pick func([]contract.LostList) (int, error)) map[string]contract.PutFit {
 	vs, err := s.inst.Nauts.LostToPut(ctx, unit, pick)
 	if err != nil || len(vs) == 0 {
 		return nil

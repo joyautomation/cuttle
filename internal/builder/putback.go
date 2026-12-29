@@ -22,7 +22,7 @@ import (
 type PutBacker interface {
 	// Fits says which of unit's old values the revert exported to dir takes, by their Fit; nil when
 	// that can't be found out. It loads the revert, and takes 20 s at the most.
-	Fits(ctx context.Context, id, unit, dir string, pick func([]contract.LostList) (int, error)) map[string]bool
+	Fits(ctx context.Context, id, unit, dir string, pick func([]contract.LostList) (int, error)) map[string]contract.PutFit
 	// KeepPutBack keeps the values with these ticks for the approval of id at approved, or
 	// nothing: ErrPutChanged when one of them isn't as it was.
 	// The values are in the lists that the picks choose.
@@ -70,7 +70,7 @@ func neverStarted(r store.Request, approved time.Time) bool {
 
 // offerPutBack takes the ticks from l that the revert isn't known to take. fits is what is known of
 // it, if that holds.
-func offerPutBack(l *api.RevertedUnit, fits map[string]bool, holds bool) {
+func offerPutBack(l *api.RevertedUnit, fits map[string]contract.PutFit, holds bool) {
 	for i := range l.Values {
 		v := &l.Values[i]
 		fit, known := fits[v.Fit]
@@ -80,7 +80,9 @@ func offerPutBack(l *api.RevertedUnit, fits map[string]bool, holds bool) {
 			v.Tick, l.PutWhy = "", api.PutChecking
 		case !known:
 			v.Tick, l.PutWhy = "", api.PutUnchecked
-		case !fit:
+		case fit.Range != nil:
+			v.Tick, v.Held, v.Range = "", v.Tick, fit.Range
+		case !fit.Takes:
 			v.Tick, v.Unfit = "", true
 		}
 	}
@@ -130,6 +132,9 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 			missing = whyPutUnknown // no value of this unit has a tick now, changed or not
 		}
 		for _, v := range l.Values {
+			if v.Held != "" && slices.Contains(a.PutBack, v.Held) {
+				return nil, refused("the old value of " + cleanText(v.Name, 200, false) + " is outside the range that this revert gives it (" + v.Range.String() + "), so it can't be put back. Nothing was approved")
+			}
 			if v.Tick != "" && slices.Contains(a.PutBack, v.Tick) {
 				if p := (place{u, v.What, v.Name}); ticked[p] {
 					return nil, refused("two old values of " + cleanText(v.Name, 200, false) + " are ticked, and only one can be put back. Nothing was approved")

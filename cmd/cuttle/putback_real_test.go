@@ -623,3 +623,97 @@ func TestTheRevertsCardAfterAKillInTheChangesApply(t *testing.T) {
 		t.Errorf("the card gets %+v", u)
 	}
 }
+
+const (
+	rangeManifest = "name: lift\nserver:\n  addr: \"localhost:8080\"\nretain:\n  file: retain.json\n" +
+		"tasks:\n  - program: main.st\n    scan: 100ms\ntags:\n" +
+		"  - { name: Setpoint, role: setpoint, type: REAL, init: 50.0 }\n" +
+		"  - { name: Over, role: setpoint, type: REAL, init: 10.0, min: 0, max: 100 }\n" +
+		"  - { name: Edge, role: setpoint, type: REAL, init: 10.0, min: 0, max: 100 }\n" +
+		"  - { name: Out, role: state, type: REAL, init: 0.0 }\n"
+	// Its first change makes the ranges smaller, its second one takes the tags out.
+	agentNarrowsThenRemoves = "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"if grep -q 'max: 100' nautilus.yaml; then sed -i 's/max: 100/max: 40/' nautilus.yaml\n" +
+		"else sed -i '/name: Over,/d; /name: Edge,/d' nautilus.yaml; fi\necho '@cost 0.01'\n"
+)
+
+// An old value can be outside the range that the revert's version has: naut keeps a saved value when
+// a change makes its range smaller, and would take it at the start without a word. It has no box. A
+// revert that takes the smaller range out too has one for it.
+func TestAnOldValueOutsideItsRange(t *testing.T) {
+	for _, c := range []struct{ both, apart bool }{{false, false}, {true, false}, {false, true}} {
+		both := c.both
+		t.Run(fmt.Sprintf("both %v, in a tag file %v", c.both, c.apart), func(t *testing.T) {
+			t.Parallel()
+			agent, manifest, more := agentNarrowsThenRemoves, rangeManifest, []string(nil)
+			if c.apart {
+				own, tags := "", "- { name: Stay, role: setpoint, type: REAL, init: 1.0 }\n" // the file is never empty
+				for line := range strings.Lines(manifest) {
+					if strings.Contains(line, "max: 100") {
+						tags += strings.TrimPrefix(line, "  ")
+					} else {
+						own += line
+					}
+				}
+				agent, manifest, more = strings.ReplaceAll(agent, "nautilus.yaml", "tags.yaml"), own+"tag-files: [tags.yaml]\n", []string{"tags.yaml", tags}
+			}
+			l := realLiftWithProgram(t, agent, manifest, "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n", more...)
+			defer func() { l.down() }()
+			l.write(`{"name":"Over","value":90.5}`)
+			l.write(`{"name":"Edge","value":40}`)
+			l.saved("61.5", "90.5", `"Edge": 40`)
+			narrows := l.approved()
+			l.until(narrows, store.Applied)
+			if v := l.tag("tags", "Over"); v != "90.5" {
+				t.Fatalf("after the range changed Over is %s, so this shows nothing", v)
+			}
+			removes := l.approved()
+			if d := l.until(removes, store.Applied); d.Apply.Units[0].Lost == nil {
+				t.Fatalf("the change lost nothing: %+v", d.Apply)
+			}
+			var id string
+			if both {
+				l.login()
+				st, b := l.c.do("POST", "/_cuttle/api/requests/"+narrows+"/revert", "application/json", strings.NewReader(fmt.Sprintf(`{"together":[%q,%q]}`, removes, narrows)))
+				var made api.CreateResponse
+				if st != http.StatusCreated || json.Unmarshal(b, &made) != nil {
+					t.Fatalf("revert: %d %s", st, b)
+				}
+				id = made.ID
+				l.until(id, store.Review)
+				waitFor(t, "the check of the saved values", 60*time.Second, func() bool {
+					u := l.lost(id)
+					return len(u.Values) == 2 && u.PutWhy != api.PutChecking
+				})
+			} else {
+				id = l.reverts(removes)
+			}
+			u := l.lost(id)
+			if len(u.Values) != 2 || u.PutWhy != "" {
+				t.Fatalf("the card: %+v", u)
+			}
+			ticks, over := []string{"Edge"}, "10"
+			if both {
+				ticks, over = append(ticks, "Over"), "90.5"
+			}
+			for _, v := range u.Values {
+				if boxed := v.Name == "Edge" || both; boxed != (v.Tick != "") || boxed != (v.Range == nil) || v.Unfit || !boxed && v.Range.String() != "0 to 40" {
+					t.Errorf("the card has %+v, range %v", v, v.Range)
+				}
+			}
+			if st, b := l.ticks(id, u, ticks...); st != http.StatusOK {
+				t.Fatalf("approve: %d %s", st, b)
+			}
+			d := l.until(id, store.Applied)
+			if got := putKinds(d.Apply.Units[0]); !reflect.DeepEqual(got, map[string]string{contract.PutDone: strings.Join(ticks, " ")}) {
+				t.Errorf("the result says %v", got)
+			}
+			if e, o := l.tag("tags", "Edge"), l.tag("tags", "Over"); e != "40" || o != over {
+				t.Errorf("Edge is %s and Over %s, want 40 and %s", e, o, over)
+			}
+			if st := l.tryWrite(`{"name":"Over","value":90.5}`); (st == http.StatusBadRequest) == both || both && st/100 != 2 {
+				t.Errorf("entered at the unit 90.5 is answered %d", st)
+			}
+		})
+	}
+}

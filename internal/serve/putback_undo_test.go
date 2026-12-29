@@ -486,7 +486,7 @@ func TestTheListWithoutThePutBack(t *testing.T) {
 // A program that is called like a tag: naut's notes on the tag aren't on the program's variable.
 func TestAPutBackOfAVariableLeavesTheNotesOnATag(t *testing.T) {
 	v := PutValue{Name: "Main.N", Place: []string{"locals", "Main", "N"}, Was: raw("3"), Seen: raw("7")}
-	out, _, notes, err := putBack([]byte(`{"locals":{"Main":{"N":7}},"paramBases":{"Main":1},"tags":{"Main":2}}`), []PutValue{v})
+	out, _, notes, err := putBack([]byte(`{"locals":{"Main":{"N":7}},"paramBases":{"Main":1},"tags":{"Main":2}}`), []PutValue{v}, nil)
 	if want := `{"locals":{"Main":{"N":3}},"paramBases":{"Main":1},"tags":{"Main":2}}`; err != nil || string(out) != want || len(notes) != 1 || notes[0].About != nil {
 		t.Errorf("%s %+v %v", out, notes, err)
 	}
@@ -751,7 +751,7 @@ func TestAnUndoLeavesWhatAPersonEntered(t *testing.T) {
 func TestAnUndoFindsTheEntryOnAMember(t *testing.T) {
 	v := PutValue{Name: "P1.SP", Place: []string{"members", "P1", "SP"}, Type: "REAL", Was: raw("4.5"), Seen: raw("5")}
 	n := PutValue{Name: "Main.N", Place: []string{"locals", "Main", "N"}, Was: raw("3"), Seen: raw("7")}
-	out, _, notes, err := putBack([]byte(`{"locals":{"Main":{"N":7}},"members":{"P1":{"SP":{"type":"REAL","value":5}}}}`), []PutValue{v, n})
+	out, _, notes, err := putBack([]byte(`{"locals":{"Main":{"N":7}},"members":{"P1":{"SP":{"type":"REAL","value":5}}}}`), []PutValue{v, n}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +774,7 @@ func TestAnUndoOfTwoValuesWithOneName(t *testing.T) {
 			contract.PutDone + " A.B.C, " + contract.PutUndone + " A.B.C"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out, lines, notes, err := putBack([]byte(`{"members":`+c.had+`}`), []PutValue{a, b})
+			out, lines, notes, err := putBack([]byte(`{"members":`+c.had+`}`), []PutValue{a, b}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -820,7 +820,7 @@ func TestAnUndoOfTwoValuesWithOneEntry(t *testing.T) {
 		{Name: "A.B.C", Place: []string{"members", "A", "B.C"}, Type: "REAL", Was: raw("1"), Seen: raw("5")},
 		{Name: "A.B.C", Place: []string{"members", "A.B", "C"}, Type: "REAL", Was: raw("2"), Seen: raw("6")},
 	}
-	out, _, notes, err := putBack([]byte(saved), vs)
+	out, _, notes, err := putBack([]byte(saved), vs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

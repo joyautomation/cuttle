@@ -172,21 +172,31 @@ func (h *NautHost) LostToPut(ctx context.Context, unit string, pick func([]contr
 }
 
 // DryPutBack is saved with vs in it, for a load that says which of them the version takes, and
-// what the load's answer then says of each, by its Fit: nil when it says nothing.
-func DryPutBack(saved []byte, vs []PutValue) (b []byte, fits func(DryAnswer) map[string]bool, err error) {
-	b, lines, _, err := putBack(saved, vs)
-	return b, func(a DryAnswer) map[string]bool {
+// what the load's answer then says of each, by its Fit: nil when it says nothing. dir is the
+// version's folder of the unit: naut doesn't say which value is outside its range.
+func DryPutBack(saved []byte, vs []PutValue, dir string) (b []byte, fits func(DryAnswer) map[string]contract.PutFit, err error) {
+	rs, err := readRanges(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, lines, _, err := putBack(saved, vs, nil)
+	return b, func(a DryAnswer) map[string]contract.PutFit {
 		if a.Why != "" || a.Quiet || slices.ContainsFunc(a.Lines, func(l contract.UndoneLine) bool { return l.Kind != contract.LostType && l.Kind != contract.LostGone }) {
 			return nil // more was refused than has a name
 		}
 		what := map[string]string{"tags": "tag", "locals": "variable", "members": "member"}
-		out := map[string]bool{}
+		out := map[string]contract.PutFit{}
 		for _, v := range vs {
 			in := slices.ContainsFunc(lines, func(l putLine) bool { return l.Kind == contract.PutDone && slices.Contains(l.Names, v.Name) })
-			out[v.fit()] = in && !slices.ContainsFunc(a.Values, func(x LostValue) bool {
+			takes := in && !slices.ContainsFunc(a.Values, func(x LostValue) bool {
 				rest, ok := strings.CutPrefix(x.Name, v.Name)
 				return ok && x.What == what[v.Place[0]] && (rest == "" || rest[0] == '.' || rest[0] == '[') // or a part of it
 			})
+			fit := contract.PutFit{Takes: takes}
+			if r := rs.outside(v); takes && r != nil {
+				fit = contract.PutFit{Range: r}
+			}
+			out[v.fit()] = fit
 		}
 		return out
 	}, err
@@ -286,9 +296,10 @@ func (h *NautHost) hasPutIn(unit, commit string) bool {
 // putIn is b, what unit has saved, with the chosen values in it, for the start on commit. The
 // file is written first: whoever reads it next finds them there. own: commit wrote that file, so
 // what an earlier start on it did still holds, as it does if the version wrote it that they went
-// in for. Nothing here stops the start. The caller holds the
+// in for. udir is the version's folder of the unit: what is outside a range of its own stays out, as
+// main can have moved since the card was made. Nothing here stops the start. The caller holds the
 // unit's savedLock and has made the copy from before the start.
-func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
+func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 	u, f, ok := h.putFor(unit, commit)
 	if !ok {
 		return b
@@ -319,7 +330,12 @@ func (h *NautHost) putIn(unit, commit string, b []byte, own bool) []byte {
 		// Without the copy a revert that fails couldn't give the unit back what it has now.
 		f.Done = all(contract.PutNoCopy)
 	default:
-		out, lines, notes, err := putBack(b, f.Values)
+		rs, err := readRanges(udir)
+		if err != nil { // main can have brought that since the card was made: no number goes in unseen
+			log.Printf("cuttle: WARNING: %s: the ranges of its tags can't be read, so no old value of a tag that is a number is put back: %v", unit, h.plain(err))
+			rs = &ranges{unread: true}
+		}
+		out, lines, notes, err := putBack(b, f.Values, rs)
 		if err == nil && len(out) > MaxSaved {
 			err = errTooBig
 		}
@@ -507,7 +523,12 @@ func (h *NautHost) withPutBack(unit, commit string, copied []byte) []byte {
 	if !ok || !slices.ContainsFunc(f.Done, func(l putLine) bool { return l.Kind == contract.PutDone }) {
 		return copied
 	}
-	if out, _, _, err := putBack(copied, f.Values); err == nil {
+	vs := slices.DeleteFunc(slices.Clone(f.Values), func(v PutValue) bool { // a range is about tags alone
+		return v.Place[0] == "tags" && slices.ContainsFunc(f.Done, func(l putLine) bool {
+			return (l.Kind == contract.PutRange || l.Kind == contract.PutUnread) && slices.Contains(l.Names, v.Name)
+		})
+	})
+	if out, _, _, err := putBack(copied, vs, nil); err == nil {
 		return out
 	}
 	return copied
@@ -660,13 +681,14 @@ func (s *savedParts) has(v PutValue) (is json.RawMessage, ok bool) {
 }
 
 // putBack is the saved file b with vs in it, each if the file still has what was seen, and the notes
-// on what those replaced. With a value go naut's notes on the one before it.
-func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, notes []putNote, err error) {
+// on what those replaced. One that rs bars stays out. With a value go naut's
+// notes on the one before it.
+func putBack(b []byte, vs []PutValue, rs *ranges) (out []byte, done []putLine, notes []putNote, err error) {
 	s, err := openSaved(b)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var in, left []string
+	var in, left, beyond, unknown []string
 	for _, v := range vs {
 		if !validPlace(v.Place) {
 			return nil, nil, nil, errors.New("a value has no place")
@@ -681,6 +703,12 @@ func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, notes []putNo
 			continue
 		case !same(is, v.Seen):
 			left = append(left, v.Name)
+			continue
+		case rs.bars(v) == contract.PutRange:
+			beyond = append(beyond, v.Name)
+			continue
+		case rs.bars(v) != "":
+			unknown = append(unknown, v.Name)
 			continue
 		}
 		in = append(in, v.Name)
@@ -710,6 +738,12 @@ func putBack(b []byte, vs []PutValue) (out []byte, done []putLine, notes []putNo
 	}
 	if len(left) > 0 {
 		done = append(done, putLine{Kind: contract.PutChanged, Names: left})
+	}
+	if len(beyond) > 0 {
+		done = append(done, putLine{Kind: contract.PutRange, Names: beyond})
+	}
+	if len(unknown) > 0 {
+		done = append(done, putLine{Kind: contract.PutUnread, Names: unknown})
 	}
 	if len(notes) == 0 {
 		return b, done, nil, nil

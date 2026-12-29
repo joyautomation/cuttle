@@ -426,7 +426,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		}
 		on.unread = kept.Unread
 		if kind == kindStart {
-			h.putIn(unit, commit, nil, kept.Own)
+			h.putIn(unit, commit, udir, nil, kept.Own)
 		}
 		return kept, on, nil
 	}
@@ -441,7 +441,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		if u, _, ok := h.putFor(unit, commit); ok {
 			followed = u.request
 		}
-		b = h.putIn(unit, commit, b, kept.Own)
+		b = h.putIn(unit, commit, udir, b, kept.Own)
 	}
 	b = h.undoPut(unit, commit, followed, b)
 	// Synced, as the record of the run is: a power cut must not leave it empty or cut off
