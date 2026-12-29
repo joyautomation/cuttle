@@ -641,10 +641,23 @@ const (
 // a change makes its range smaller, and would take it at the start without a word. It has no box. A
 // revert that takes the smaller range out too has one for it.
 func TestAnOldValueOutsideItsRange(t *testing.T) {
-	for _, both := range []bool{false, true} {
-		t.Run(fmt.Sprint(both), func(t *testing.T) {
+	for _, c := range []struct{ both, apart bool }{{false, false}, {true, false}, {false, true}} {
+		both := c.both
+		t.Run(fmt.Sprintf("both %v, in a tag file %v", c.both, c.apart), func(t *testing.T) {
 			t.Parallel()
-			l := realLiftWithProgram(t, agentNarrowsThenRemoves, rangeManifest, "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n")
+			agent, manifest, more := agentNarrowsThenRemoves, rangeManifest, []string(nil)
+			if c.apart {
+				own, tags := "", "- { name: Stay, role: setpoint, type: REAL, init: 1.0 }\n" // the file is never empty
+				for line := range strings.Lines(manifest) {
+					if strings.Contains(line, "max: 100") {
+						tags += strings.TrimPrefix(line, "  ")
+					} else {
+						own += line
+					}
+				}
+				agent, manifest, more = strings.ReplaceAll(agent, "nautilus.yaml", "tags.yaml"), own+"tag-files: [tags.yaml]\n", []string{"tags.yaml", tags}
+			}
+			l := realLiftWithProgram(t, agent, manifest, "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n", more...)
 			defer func() { l.down() }()
 			l.write(`{"name":"Over","value":90.5}`)
 			l.write(`{"name":"Edge","value":40}`)
@@ -697,6 +710,9 @@ func TestAnOldValueOutsideItsRange(t *testing.T) {
 			}
 			if e, o := l.tag("tags", "Edge"), l.tag("tags", "Over"); e != "40" || o != over {
 				t.Errorf("Edge is %s and Over %s, want 40 and %s", e, o, over)
+			}
+			if st := l.tryWrite(`{"name":"Over","value":90.5}`); (st == http.StatusBadRequest) == both || both && st/100 != 2 {
+				t.Errorf("entered at the unit 90.5 is answered %d", st)
 			}
 		})
 	}

@@ -123,7 +123,7 @@ export interface LostValue { kind: string; name: string; was?: string; started?:
 export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }>; reverted?: Record<string, RevertedUnit>; chosen?: Record<string, string[]> }
 /** On a revert in review: what the change it reverts made a unit lose, and the unit hasn't got back. now is absent when nothing is saved under the name, or when now_why says why it isn't given: 'old-list' or 'no-word'. tick, sent with the approval,
  * has the revert start with was; it is another one when was or now changes. unfit: the revert doesn't take was. range: the one that the revert gives the tag, when was is outside it. before: the change that lost it, when the list has several old values of the name. put_why: 'checking' or 'unchecked', why no value has a tick. */
-export interface RevertedUnit { at?: string; values: { kind: string; what: string; name: string; was?: string; now?: string; now_why?: string; cut?: boolean; tick?: string; unfit?: boolean; range?: { min?: number; max?: number }; before?: string }[]; more?: number; some?: boolean; why?: string; put_why?: string }
+export interface RevertedUnit { at?: string; values: { kind: string; what: string; name: string; was?: string; now?: string; now_why?: string; cut?: boolean; tick?: string; unfit?: boolean; range?: { min?: number; max?: number; none?: boolean }; before?: string }[]; more?: number; some?: boolean; why?: string; put_why?: string }
 /** Where a unit's saved state differs between the copy from before a version that failed and what that version left; names
  * only. back: the unit runs on the copy again; else nothing was put back. */
 export interface Undone { back: boolean; at: string; lines: UndoneLine[] }

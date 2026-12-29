@@ -2,8 +2,10 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -39,6 +41,10 @@ func TestWhichOldValuesAreOutsideTheirRange(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s at %s: %q, want %q", c.tag, c.was, got, c.want)
 		}
+	}
+	var none *ranges
+	if none.bars(tagPut("Both", "90", "")) != "" {
+		t.Error("without ranges a value is barred")
 	}
 	for _, place := range [][]string{{"members", "Both", "Both"}, {"locals", "Main", "Both"}} {
 		if rs.outside(PutValue{Name: "Both", Place: place, Was: raw("90")}) != nil {
@@ -102,5 +108,121 @@ func TestTheStartLooksAtTheRangesItself(t *testing.T) {
 	}
 	if got := s.became(); got != contract.PutDone+" Pulses, "+contract.PutRange+" SP" {
 		t.Errorf("became: %s", got)
+	}
+	if got := string(s.h.withPutBack("u", "c4", []byte(`{"tags":{"SP":86420}}`))); got != `{"tags":{"Pulses":9007199254740993,"SP":86420}}` {
+		t.Errorf("the start is said to have had %s", got)
+	}
+}
+
+// What the version has can't be read: a number that can have a range stays out, and says why.
+func TestTheStartCannotReadTheRanges(t *testing.T) {
+	s := lostBoth(t)
+	export := s.h.Export
+	s.h.Export = func(ctx context.Context, commit, dir string) error {
+		err := export(ctx, commit, dir)
+		if err != nil || commit != "c4" {
+			return err
+		}
+		p := filepath.Join(dir, "units", "u", "nautilus.yaml")
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(p, append(b, "\ntag-files: [gone.yaml]\n"...), 0o644)
+	}
+	if err := s.chooses("SP", "Pulses"); err != nil {
+		t.Fatal(err)
+	}
+	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
+	if ua := s.reverts("c4", "c3", nil); !ua.OK || ua.Lost != nil {
+		t.Errorf("%+v, lost %+v", ua, ua.Lost)
+	}
+	if got := s.has(); got != `{"tags":{"SP":86420}}` {
+		t.Errorf("it started on %s", got)
+	}
+	if got := s.became(); got != contract.PutUnread+" Pulses SP" {
+		t.Errorf("became: %s", got)
+	}
+	if got := string(s.h.withPutBack("u", "c4", []byte(`{"tags":{"SP":86420}}`))); got != `{"tags":{"SP":86420}}` {
+		t.Errorf("the start is said to have had %s", got)
+	}
+	unread := &ranges{unread: true}
+	for _, v := range []PutValue{tagPut("Lim", `{"Hi":1}`, ""), {Name: "P.SP", Place: []string{"members", "P", "SP"}, Was: raw("1")}} {
+		if unread.bars(v) != "" {
+			t.Errorf("%s has no range and stays out", v.Name)
+		}
+	}
+}
+
+func TestRangesInTagFiles(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const files = "tags:\n  - { name: Own, max: 1 }\ntag-files: [tags.yaml, ./sub/../sub/more.yaml, empty.yaml]\n"
+	put("u/nautilus.yaml", files)
+	put("u/tags.yaml", "- { name: One, role: setpoint, type: REAL, min: 0, max: 40 }\n- { name: Free, init: 1 }\n")
+	put("u/sub/more.yaml", "- { name: Two, min: 5 }\n")
+	put("u/empty.yaml", "")
+	put("out.yaml", "- { name: Out, max: 1 }\n")
+	u := filepath.Join(dir, "u")
+	rs, err := readRanges(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tag, want := range map[string]string{"Own": "at most 1", "One": "0 to 40", "Two": "at least 5", "Free": ""} {
+		got := ""
+		for _, was := range []string{"-90", "90"} {
+			if r := rs.outside(tagPut(tag, was, "")); r != nil {
+				got = r.String()
+			}
+		}
+		if got != want {
+			t.Errorf("%s has the range %q, want %q", tag, got, want)
+		}
+	}
+	if err := os.Symlink("../out.yaml", filepath.Join(u, "link.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("tags.yaml", filepath.Join(u, "in.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	put("u/big.yaml", "- { name: Big, max: 1 }\n#"+strings.Repeat("x", maxRegular))
+	for _, f := range []string{"gone.yaml", "../out.yaml", filepath.Join(dir, "out.yaml"), "link.yaml", "in.yaml", "sub", "big.yaml", "nautilus.yaml"} {
+		put("u/nautilus.yaml", "tag-files: [tags.yaml, "+f+"]\n")
+		if rs, err := readRanges(u); err == nil || rs != nil {
+			t.Errorf("%s is read", f)
+		}
+	}
+}
+
+// naut only asks whether a number is below the one limit or above the other.
+func TestLimitsThatAreNoNumber(t *testing.T) {
+	rs, err := readRanges(rangeDir(t, "  - { name: NoMin, min: .nan, max: 10 }\n  - { name: Nan, min: .nan, max: .nan }\n  - { name: Far, min: 0, max: .inf }\n"+
+		"  - { name: Open, min: -.inf, max: .inf }\n  - { name: Up, min: .inf }\n  - { name: Down, min: 0, max: -.inf }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ tag, was, want string }{
+		{"NoMin", "-1e300", ""}, {"NoMin", "11", "at most 10"}, {"Nan", "5", ""}, {"Far", "1e300", ""}, {"Far", "-1", "at least 0"},
+		{"Open", "-1e300", ""}, {"Up", "1e300", "no number is in it"}, {"Down", "5", "no number is in it"},
+	} {
+		got := ""
+		if r := rs.outside(tagPut(c.tag, c.was, "")); r != nil {
+			got = r.String()
+			if _, err := json.Marshal(r); err != nil {
+				t.Errorf("%s: the answer with it would be empty: %v", c.tag, err)
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s at %s: %q, want %q", c.tag, c.was, got, c.want)
+		}
 	}
 }

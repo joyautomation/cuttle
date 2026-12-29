@@ -73,11 +73,15 @@ type UnitApply struct {
 type Range struct {
 	Min *float64 `json:"min,omitempty"`
 	Max *float64 `json:"max,omitempty"`
+	// None: no number is in it, as a limit is infinite on the wrong side.
+	None bool `json:"none,omitempty"`
 }
 
 func (r Range) String() string {
 	f := func(x *float64) string { return strconv.FormatFloat(*x, 'f', -1, 64) }
 	switch {
+	case r.None:
+		return "no number is in it"
 	case r.Min == nil && r.Max == nil:
 		return "any"
 	case r.Min == nil:
@@ -104,6 +108,7 @@ const (
 	PutUndone  = "put-undone"   // the revert failed, and these values are again as before it; after a late roll-back the rest is as the revert left it
 	PutRefused = "put-refused"  // put in, and the version didn't take it over
 	PutRange   = "put-range"    // left: it is outside the range that the version gives the tag
+	PutUnread  = "put-unread"   // left: the ranges of the version's tags couldn't be read, so nobody can say whether it is in its own
 	PutLeft    = "put-left"     // the revert failed, and the unit goes on with what it left, these values among it
 )
 

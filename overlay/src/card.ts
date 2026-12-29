@@ -605,6 +605,7 @@ const PUT_BACK: Record<string, string> = {
 	'put-back': 'Put back, as ticked at the approval',
 	'put-changed': 'Not put back, because the value changed after the approval',
 	'put-range': 'Not put back, because the old value is outside the range that this version gives it',
+	'put-unread': 'Not put back, because Cuttle couldn\'t read which range this version gives it',
 	'put-no-copy': 'Not put back, because no copy of the saved values could be made first',
 	'put-failed': 'Not put back, because the saved values couldn\'t be written',
 	'put-no-start': 'Not put back, because the unit wasn\'t started with this revert',
@@ -616,7 +617,7 @@ const PUT_BACK: Record<string, string> = {
 export const putBackLines = (u: UnitApply): string[] => (u.put_back ?? []).map((l) =>
 	`${PUT_BACK[l.kind] ?? 'To be put back, and Cuttle can\'t say what became of it'}: ${(l.names ?? []).map(clean).join(', ')}${l.more ? ` and ${l.more} more` : ''}.`);
 
-const rangeText = (r: { min?: number; max?: number }): string => r.min === undefined ? `at most ${r.max}` : r.max === undefined ? `at least ${r.min}` : `${r.min} to ${r.max}`;
+const rangeText = (r: { min?: number; max?: number; none?: boolean }): string => r.none ? 'no number is in it' : r.min === undefined ? `at most ${r.max}` : r.max === undefined ? `at least ${r.min}` : `${r.min} to ${r.max}`;
 export interface RevertedLine { text: string; whole?: string; cut?: boolean; key?: string; tick?: string; put?: string; label?: string }
 /** On a revert: what the change that it reverts lost of what a unit had saved. It only comes back if a person ticks it. */
 export function revertedText(name: string, x: RevertedUnit, many = false): { head: string; at?: string; lines: RevertedLine[]; end?: string } {
@@ -645,17 +646,20 @@ export function revertedText(name: string, x: RevertedUnit, many = false): { hea
 	if (x.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
 	if (x.put_why === 'checking') lines.push({ text: 'Cuttle is still checking which old values this revert takes. Those can then be ticked here to be put back.' });
 	if (x.put_why === 'unchecked') lines.push({ text: 'Cuttle couldn\'t check which old values this revert takes, so none can be ticked here to be put back.' });
-	const rest = n - boxes - x.values.filter((v) => v.range).length; // those can't be entered again
+	// What can be entered again: not what is outside its range. shown is what the card gives of that.
+	const barred = x.values.filter((v) => v.range).length, rest = n - boxes - barred, shown = rest - (x.more ?? 0), them = shown === 1 ? 'it' : 'them', matter = shown === 1 ? 'it still matters' : 'they still matter';
+	const others = `the other old ${shown === 1 ? 'value' : 'values'}`, part = !!x.more || x.values.some((v) => v.cut);
 	return {
 		head: boxes ? `${Change} lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}. ${n === 1 ? 'It stays as it is now unless you tick it.' : 'They stay as they are now unless you tick them.'}`
 			: `${Change} lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}, and the revert doesn't bring ${n === 1 ? 'it' : 'them'} back.`,
 		at: x.at && !x.at.startsWith('0001') ? `The old ${n === 1 ? 'value is' : 'values are'} from ${when(x.at)}, before ${many ? 'one of those changes' : 'that change'} started.` : undefined,
 		lines,
 		end: x.why || !rest ? undefined
-			: boxes ? `${x.more || x.values.some((v) => v.cut) ? 'Not every old value can be ticked or shown in full. ' : ''}Write down what has no box before you approve if it still matters, and enter it again after the revert.`
-			: x.more || x.values.some((v) => v.cut)
-			? 'Write down what is shown here before you approve if it still matters, and enter it again after the revert. The rest isn\'t shown.'
-			: `Write ${rest < n ? `the other old ${rest === 1 ? 'value' : 'values'}` : rest === 1 ? 'it' : 'them'} down before you approve if ${rest === 1 ? 'it still matters' : 'they still matter'}, and enter ${rest === 1 ? 'it' : 'them'} again after the revert.`,
+			: boxes ? [part ? 'Not every old value can be ticked or shown in full.' : '', !barred ? 'Write down what has no box before you approve if it still matters, and enter it again after the revert.'
+				: shown ? `Write down ${others} without a box before you approve if ${matter}, and enter ${them} again after the revert.` : ''].filter(Boolean).join(' ')
+			: part ? (!barred ? 'Write down what is shown here before you approve if it still matters, and enter it again after the revert. '
+				: shown ? `Write down ${others} shown here before you approve if ${matter}, and enter ${them} again after the revert. ` : '') + 'The rest isn\'t shown.'
+			: `Write ${barred ? others : them} down before you approve if ${matter}, and enter ${them} again after the revert.`,
 	};
 }
 export const SAVED_LEFT_OUT = 'Substitutes, shelved and acknowledged alarms, edits made on the running unit, and I/O settings are not checked. A value can still change before you approve, and one that fits can mean something else in the new version. A new initial value of a program\'s own variable is not checked either: a saved value wins over it.';

@@ -732,7 +732,7 @@ func TestAPutBackDoesNotMakeTheCopyNewer(t *testing.T) {
 	if err := os.Chtimes(s.h.retainPath("u"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	_, on, err := s.h.carry("u", "c4", kindStart, false, t.TempDir())
+	_, on, err := s.h.carry("u", "c4", kindStart, false, rangeDir(t, ""))
 	if err != nil || !strings.Contains(s.saved(), "71.5") {
 		t.Fatalf("nothing was put back, so this shows nothing: %s %v", s.saved(), err)
 	}

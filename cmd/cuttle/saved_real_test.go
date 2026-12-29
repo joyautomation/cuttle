@@ -51,12 +51,17 @@ func realLiftOn(t *testing.T, agent, manifest string) *realLift {
 	return realLiftWithProgram(t, agent, manifest, "PROGRAM PSt\nOut := Setpoint;\nEND_PROGRAM\n")
 }
 
-func realLiftWithProgram(t *testing.T, agent, manifest, program string) *realLift {
+// more are other files of its folder: a name, its text, and so on.
+func realLiftWithProgram(t *testing.T, agent, manifest, program string, more ...string) *realLift {
 	naut := realNaut(t)
 	const system = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"
 	e := newE2ESystem(t, system)
-	seedRepo(t, e.repo, map[string]string{"system.yaml": system, "AGENTS.md": "# agents\n",
-		"units/lift/nautilus.yaml": manifest, "units/lift/main.st": program})
+	files := map[string]string{"system.yaml": system, "AGENTS.md": "# agents\n",
+		"units/lift/nautilus.yaml": manifest, "units/lift/main.st": program}
+	for i := 0; i+1 < len(more); i += 2 {
+		files["units/lift/"+more[i]] = more[i+1]
+	}
+	seedRepo(t, e.repo, files)
 	e.naut = naut
 	noneLeft(t, e.state)
 	l := &realLift{e2e: e, t: t, agent: agent}
@@ -68,14 +73,20 @@ func realLiftWithProgram(t *testing.T, agent, manifest, program string) *realLif
 // write is an operator who enters a value.
 func (l *realLift) write(tag string) {
 	l.t.Helper()
+	if st := l.tryWrite(tag); st/100 != 2 {
+		l.t.Fatalf("writing %s: %d", tag, st)
+	}
+}
+
+// tryWrite is the same, and gives naut's answer.
+func (l *realLift) tryWrite(tag string) int {
+	l.t.Helper()
 	resp, err := http.Post("http://"+nautAddr(l.t, l.one())+"/api/tags", "application/json", strings.NewReader(tag))
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		l.t.Fatalf("writing %s: %s", tag, resp.Status)
-	}
+	return resp.StatusCode
 }
 
 func (l *realLift) approve(id string) {

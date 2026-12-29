@@ -435,6 +435,17 @@ describe('what can be put back', () => {
 		expect(revertedText('lift', { values: [v('A', { range: { max: 0 } }), v('B', { tick: 't' })] }).end).toBeUndefined();
 		expect(revertedText('lift', { values: [v('A', { range: { max: 0 } }), v('B', { unfit: true })] }).end).toBe('Write the other old value down before you approve if it still matters, and enter it again after the revert.');
 	});
+	it('never says to enter such a value again beside others', () => {
+		const out = v('A', { range: { max: 0 } }), unfit = (name: string) => v(name, { unfit: true }), box = v('B', { tick: 't' });
+		const end = (values: ReturnType<typeof v>[], x = {}) => revertedText('lift', { values, ...x }).end;
+		expect(end([out, box, unfit('C')])).toBe('Write down the other old value without a box before you approve if it still matters, and enter it again after the revert.');
+		expect(end([out, box, unfit('C'), unfit('D')])).toContain('the other old values without a box before you approve if they still matter');
+		expect(end([out, box], { more: 2 })).toBe('Not every old value can be ticked or shown in full.');
+		expect(end([out, box, unfit('C')], { more: 2 })).toBe('Not every old value can be ticked or shown in full. Write down the other old value without a box before you approve if it still matters, and enter it again after the revert.');
+		expect(end([out, unfit('C')], { more: 1 })).toBe("Write down the other old value shown here before you approve if it still matters, and enter it again after the revert. The rest isn't shown.");
+		expect(end([out], { more: 1 })).toBe("The rest isn't shown.");
+		expect(revertedText('lift', { values: [v('A', { range: { none: true } })] }).lines[0].text).toContain('gives it (no number is in it)');
+	});
 	it('says why no value has one', () => {
 		expect(revertedText('lift', { values: [v('A')], put_why: 'checking' }).lines.at(-1)!.text).toContain('still checking');
 		expect(revertedText('lift', { values: [v('A')], put_why: 'unchecked' }).lines.at(-1)!.text).toContain("couldn't check");
@@ -448,7 +459,7 @@ describe('what can be put back', () => {
 		expect(untickedElsewhere(t.gone, now)).toEqual(["C of lift isn't listed here now, so it isn't ticked any more."]);
 	});
 	it('has a line for each thing that can become of one', () => {
-		const kinds = ['put-back', 'put-changed', 'put-range', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
+		const kinds = ['put-back', 'put-changed', 'put-range', 'put-unread', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
 		const ls = putBackLines({ unit: 'lift', put_back: kinds.map((kind) => ({ kind, names: ['A', 'B'], more: 1 })) } as unknown as UnitApply);
 		expect(new Set(ls).size).toBe(kinds.length);
 		for (const l of ls) { expect(l).toMatch(/: A, B and 1 more\.$/); expect(l).not.toContain("can't say"); }

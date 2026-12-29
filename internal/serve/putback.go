@@ -331,8 +331,9 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 		f.Done = all(contract.PutNoCopy)
 	default:
 		rs, err := readRanges(udir)
-		if err != nil { // no range is known, so the values go in: when the card was made it could be read
-			log.Printf("cuttle: %s: the ranges of its tags can't be read: %v", unit, h.plain(err))
+		if err != nil { // main can have brought that since the card was made: no number goes in unseen
+			log.Printf("cuttle: WARNING: %s: the ranges of its tags can't be read, so no old value of a tag that is a number is put back: %v", unit, h.plain(err))
+			rs = &ranges{unread: true}
 		}
 		out, lines, notes, err := putBack(b, f.Values, rs)
 		if err == nil && len(out) > MaxSaved {
@@ -523,7 +524,9 @@ func (h *NautHost) withPutBack(unit, commit string, copied []byte) []byte {
 		return copied
 	}
 	vs := slices.DeleteFunc(slices.Clone(f.Values), func(v PutValue) bool { // a range is about tags alone
-		return v.Place[0] == "tags" && slices.ContainsFunc(f.Done, func(l putLine) bool { return l.Kind == contract.PutRange && slices.Contains(l.Names, v.Name) })
+		return v.Place[0] == "tags" && slices.ContainsFunc(f.Done, func(l putLine) bool {
+			return (l.Kind == contract.PutRange || l.Kind == contract.PutUnread) && slices.Contains(l.Names, v.Name)
+		})
 	})
 	if out, _, _, err := putBack(copied, vs, nil); err == nil {
 		return out
@@ -678,14 +681,14 @@ func (s *savedParts) has(v PutValue) (is json.RawMessage, ok bool) {
 }
 
 // putBack is the saved file b with vs in it, each if the file still has what was seen, and the notes
-// on what those replaced. One that is outside its range in rs stays out. With a value go naut's
+// on what those replaced. One that rs bars stays out. With a value go naut's
 // notes on the one before it.
-func putBack(b []byte, vs []PutValue, rs ranges) (out []byte, done []putLine, notes []putNote, err error) {
+func putBack(b []byte, vs []PutValue, rs *ranges) (out []byte, done []putLine, notes []putNote, err error) {
 	s, err := openSaved(b)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var in, left, beyond []string
+	var in, left, beyond, unknown []string
 	for _, v := range vs {
 		if !validPlace(v.Place) {
 			return nil, nil, nil, errors.New("a value has no place")
@@ -701,8 +704,11 @@ func putBack(b []byte, vs []PutValue, rs ranges) (out []byte, done []putLine, no
 		case !same(is, v.Seen):
 			left = append(left, v.Name)
 			continue
-		case rs.outside(v) != nil:
+		case rs.bars(v) == contract.PutRange:
 			beyond = append(beyond, v.Name)
+			continue
+		case rs.bars(v) != "":
+			unknown = append(unknown, v.Name)
 			continue
 		}
 		in = append(in, v.Name)
@@ -735,6 +741,9 @@ func putBack(b []byte, vs []PutValue, rs ranges) (out []byte, done []putLine, no
 	}
 	if len(beyond) > 0 {
 		done = append(done, putLine{Kind: contract.PutRange, Names: beyond})
+	}
+	if len(unknown) > 0 {
+		done = append(done, putLine{Kind: contract.PutUnread, Names: unknown})
 	}
 	if len(notes) == 0 {
 		return b, done, nil, nil
