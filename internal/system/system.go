@@ -2,7 +2,6 @@
 package system
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // Reads is the newest version of system.yaml that this Cuttle can read. An instance reports it,
@@ -47,8 +48,14 @@ var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Parse decodes and validates system.yaml bytes.
 func Parse(data []byte) (*System, error) {
+	if err := yamlfile.Check(data); err != nil {
+		return nil, fmt.Errorf("system.yaml: %w", err)
+	}
 	var s System
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec, err := yamlfile.Decoder(data)
+	if err != nil {
+		return nil, fmt.Errorf("system.yaml: %w", err)
+	}
 	dec.KnownFields(true)
 	if err := dec.Decode(&s); err != nil {
 		if errors.Is(err, io.EOF) {

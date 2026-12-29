@@ -1,7 +1,6 @@
 package system
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // LabelsFile is the map of which labels a runner needs, at the root of the system repo. No file:
@@ -53,7 +53,13 @@ func ParseLabels(data []byte) (Needs, error) {
 		// without a word, and a need would be lost with it.
 		Needs map[string][]yaml.Node `yaml:"needs"`
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := yamlfile.Check(data); err != nil {
+		return nil, fmt.Errorf("%s: %w", LabelsFile, err)
+	}
+	dec, err := yamlfile.Decoder(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", LabelsFile, err)
+	}
 	dec.KnownFields(true)
 	if err := dec.Decode(&f); err != nil {
 		if errors.Is(err, io.EOF) {

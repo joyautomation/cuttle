@@ -26,12 +26,11 @@ import (
 	"time"
 	"unicode"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
 	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // Caps on what is read and written.
@@ -232,7 +231,7 @@ func (x *rd) readUnit(tree, unit string) *unitFacts {
 	root := filepath.Join(tree, "units", unit)
 	f := &unitFacts{auth: "unknown (nautilus.yaml could not be read or parsed)"}
 	var man map[string]any
-	if b, err := x.readFile(filepath.Join(root, "nautilus.yaml")); err == nil && yaml.Unmarshal(b, &man) == nil {
+	if b, err := x.readFile(filepath.Join(root, "nautilus.yaml")); err == nil && yamlfile.Unmarshal(b, &man) == nil {
 		f.auth = "off (no auth: key in nautilus.yaml)"
 		if _, ok := man["auth"]; ok {
 			f.auth = "on (auth: is set in nautilus.yaml)"
@@ -255,7 +254,7 @@ func (x *rd) readUnit(tree, unit string) *unitFacts {
 					f.partial = append(f.partial, clean(s, 100))
 				} else {
 					var l any
-					if yaml.Unmarshal(b, &l) != nil {
+					if yamlfile.Unmarshal(b, &l) != nil {
 						f.partial = append(f.partial, clean(s, 100))
 					} else {
 						f.tags = append(f.tags, tagsOf(l, "")...)
@@ -328,7 +327,7 @@ func (x *rd) ioTags(root string, v any) (out []tag, file string, ok bool) {
 			Unit   string `yaml:"unit"`
 		} `yaml:"signals"`
 	}
-	if yaml.Unmarshal(b, &d) != nil {
+	if yamlfile.Unmarshal(b, &d) != nil {
 		return nil, file, false
 	}
 	for _, s := range d.Signals {
@@ -375,7 +374,7 @@ func (x *rd) readReqs(p string) ([]req, bool) {
 			Tags  []string `yaml:"tags"`
 		} `yaml:"requirements"`
 	}
-	if yaml.Unmarshal(b, &d) != nil {
+	if yamlfile.Unmarshal(b, &d) != nil {
 		return nil, false
 	}
 	var out []req
@@ -400,7 +399,7 @@ func (x *rd) readTests(p string) []test {
 			} `yaml:"steps"`
 		} `yaml:"tests"`
 	}
-	if yaml.Unmarshal(b, &d) != nil {
+	if yamlfile.Unmarshal(b, &d) != nil {
 		return nil
 	}
 	var out []test

@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // Git calls it a conflict when a later change touched a YAML list right beside the items that a
@@ -303,9 +304,9 @@ func readItems(data []byte) (*yaml.Node, bool) {
 	if !bytes.HasSuffix(data, []byte("\n")) || bytes.ContainsAny(data, "\t\r\u0085\u2028\u2029\ufeff") {
 		return nil, false
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec, err := yamlfile.Decoder(data)
 	var doc, more yaml.Node
-	if dec.Decode(&doc) != nil || !errors.Is(dec.Decode(&more), io.EOF) {
+	if err != nil || dec.Decode(&doc) != nil || !errors.Is(dec.Decode(&more), io.EOF) {
 		return nil, false
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || !plainNode(doc.Content[0], 0) {

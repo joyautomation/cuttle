@@ -212,8 +212,11 @@ func TestRecheckUnparsedRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := refusedPaths(ing)
-	for _, p := range []string{"units/a/nautilus.yaml", "units/b/tags.yml"} {
-		if ref[p] != "a unit YAML file that doesn't parse" {
+	for p, why := range map[string]string{
+		"units/a/nautilus.yaml": "a unit YAML file that has the same key twice in one mapping",
+		"units/b/tags.yml":      "a unit YAML file that doesn't parse",
+	} {
+		if ref[p] != why {
 			t.Errorf("%s: %q", p, ref[p])
 		}
 	}

@@ -36,10 +36,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // Defaults and caps.
@@ -531,7 +530,7 @@ func composeView(udir, view, rel string) (string, string, error) {
 		var mf struct {
 			TagFiles []string `yaml:"tag-files"`
 		}
-		if yaml.Unmarshal(manifest, &mf) == nil {
+		if yamlfile.Unmarshal(manifest, &mf) == nil {
 			for _, tf := range mf.TagFiles {
 				if tf = path.Clean(tf); path.IsAbs(tf) || tf == "." || tf == ".." || strings.HasPrefix(tf, "../") || strings.HasPrefix(tf, "lib/") {
 					continue
@@ -859,7 +858,7 @@ func taskFile(manifest []byte, task string) (string, bool) {
 			Program string `yaml:"program"`
 		} `yaml:"tasks"`
 	}
-	if err := yaml.Unmarshal(manifest, &m); err != nil {
+	if err := yamlfile.Unmarshal(manifest, &m); err != nil {
 		return "", false
 	}
 	found, file := false, ""

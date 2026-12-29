@@ -16,8 +16,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
-
-	"gopkg.in/yaml.v3"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // DryAnswer is what is known of one unit's saved values under a change.
@@ -127,7 +126,7 @@ func savesInRetainFile(dir string) bool {
 			File string `yaml:"file"`
 		} `yaml:"retain"`
 	}
-	return err == nil && yaml.Unmarshal(b, &m) == nil && (m.Retain.File == "" || m.Retain.File == retainFile)
+	return err == nil && yamlfile.Unmarshal(b, &m) == nil && (m.Retain.File == "" || m.Retain.File == retainFile)
 }
 
 // DryAfter holds what the unit had saved against naut's own first save after the load, and what

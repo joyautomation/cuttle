@@ -1,0 +1,155 @@
+package yamlfile
+
+import (
+	"encoding/base64"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestUnmarshalIsBounded(t *testing.T) {
+	long := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("n", 90000)))
+	// The parser copies the whole prefix into each node.
+	longTag := "%TAG !e! tag:" + strings.Repeat("t", 500000) + "\n---\nl: [" + strings.Repeat("!e!x a,", 2000) + "]\n"
+	utf16 := func(s string) string { return "\xff\xfe" + strings.Join(strings.Split(s, ""), "\x00") + "\x00" }
+	for name, c := range map[string]struct {
+		file string
+		n    int // entries, -1: too large, -2: a key twice
+	}{
+		"a long value many times":  {"n: &n !!binary " + long + "\nl: [" + strings.Repeat("*n,", 5000) + "]\n", -1},
+		"a long key many times":    {"n: &n " + long + "\nm: [" + strings.Repeat("{ *n : 1 },", 5000) + "]\n", -1},
+		"a long tag many times":    {"n: &n !<" + strings.Repeat("t", 100000) + "> x\nl: [" + strings.Repeat("*n,", 5000) + "]\n", -1},
+		"a key's long alias name":  {"a: &" + strings.Repeat("t", 100000) + " x\nm: &m { ? *" + strings.Repeat("t", 100000) + " : 1 }\nn: [" + strings.Repeat("*m,", 5000) + "]\n", -1},
+		"a long tag on a key":      {"n: &n !<" + strings.Repeat("t", 100000) + "> x\nm: [" + strings.Repeat("{ *n : 1 },", 5000) + "]\n", -1},
+		"a long tag in short":      {longTag, -1},
+		"the same in UTF-16":       {utf16(longTag), -1},
+		"a short tag in short":     {"%TAG !e! tag:yaml.org,2002:\n---\nl: [!e!str a, b]\n", 2},
+		"no line for tags":         {"# %TAG" + strings.Repeat("x", 200) + "\nl: [a]\n", 1},
+		"many merges of nothing":   {strings.Repeat("<<: {}\n", 5000) + "l: [a]\n", -2},
+		"a key twice, far down":    {"l: [a]\nm: [{ a: 1, b: 2, a: 3 }]\n", -2},
+		"one merge of a list":      {"a: &a { l: [a, b] }\nb: &b { c: 1 }\n<<: [*a, *b]\n", 2},
+		"it holds itself":          {"l: &l [*l]\n", -1},
+		"too deep":                 {"l: " + strings.Repeat("[", 300) + strings.Repeat("]", 300) + "\n", -1},
+		"a big file, and no bomb":  {"l:\n" + strings.Repeat("  - a_tag_with_a_name\n", 150000), 150000},
+		"a few aliases":            {"a: &a x\nl: [*a, *a]\n", 2},
+		"empty":                    {"", 0},
+		"only the first is looked": {"l: [a]\n---\nn: &n [*n]\n", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var v struct{ L []string }
+			var a, b runtime.MemStats
+			runtime.ReadMemStats(&a)
+			err := Unmarshal([]byte(c.file), &v)
+			runtime.ReadMemStats(&b)
+			if mb := (b.TotalAlloc - a.TotalAlloc) >> 20; mb > 512 {
+				t.Errorf("%d MB allocated for a file of %d KB", mb, len(c.file)>>10)
+			}
+			if c.n < 0 {
+				want := ErrTooLarge
+				if c.n == -2 {
+					want = ErrSameKey
+				}
+				if !errors.Is(err, want) || v.L != nil {
+					t.Errorf("%v, %d entries", err, len(v.L))
+				}
+			} else if err != nil || len(v.L) != c.n {
+				t.Errorf("%v, %d entries, want %d", err, len(v.L), c.n)
+			}
+		})
+	}
+	var v any
+	if err := Unmarshal([]byte("a: ["), &v); err == nil || errors.Is(err, ErrTooLarge) {
+		t.Errorf("a broken file: %v", err)
+	}
+}
+
+// The look for %TAG lines takes time by the size of the file, however often the word is in it. The
+// measure is a comment of the same size without the word: a look to the line's end each time took
+// thousands of times as long.
+func TestDecoderIsLinear(t *testing.T) {
+	file := func(word string, size int) []byte {
+		return []byte("name: lift\n# " + strings.Repeat(word, size/len(word)) + "\n")
+	}
+	best := func(data []byte) time.Duration {
+		b := time.Hour
+		for range 3 {
+			start := time.Now()
+			if err := Check(data); err != nil {
+				t.Fatal(err)
+			}
+			if b = min(b, time.Since(start)); b > 5*time.Second {
+				break
+			}
+		}
+		return b
+	}
+	for _, word := range []string{"%TAG", "%TAGx"} {
+		if with, without := best(file(word, 1<<20)), best(file("%TUGx", 1<<20)); with > 100*without {
+			t.Fatalf("%s: %v, and %v without the word", word, with, without)
+		}
+		if err := Check(file(word, 8<<20)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// Every other package decodes through this one. Who needs the library too says here why, and takes
+// its decoder from Decoder.
+func TestWhoImportsTheLibrary(t *testing.T) {
+	why := map[string]string{
+		"../gitws/keys.go":      "counts the nodes itself, with the paths to them",
+		"../gitws/listitems.go": "nodes only, and refuses aliases",
+		"../gitws/outputs.go":   "counts the nodes itself, over all files of a unit",
+		"../serve/lost.go":      "yaml.Node as the type of a field",
+		"../system/check.go":    "nodes only, and refuses aliases",
+		"../system/labels.go":   "refuses unknown fields, after Check",
+		"../system/system.go":   "refuses unknown fields, after Check",
+	}
+	n := 0
+	for _, dir := range []string{"..", "../../cmd"} {
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || p == "../yamlfile/yamlfile.go" {
+				return err
+			}
+			n++
+			f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+			if err != nil {
+				return err
+			}
+			for _, im := range f.Imports {
+				if !strings.Contains(strings.ToLower(im.Path.Value), "yaml") || strings.HasSuffix(im.Path.Value, "/internal/yamlfile\"") {
+					continue
+				}
+				if why[p] == "" || im.Name != nil {
+					t.Errorf("%s imports %s: use yamlfile, or say here why it is bounded", p, im.Path.Value)
+				}
+				delete(why, p)
+				ast.Inspect(f, func(x ast.Node) bool {
+					if s, ok := x.(*ast.SelectorExpr); ok {
+						if id, ok := s.X.(*ast.Ident); ok && id.Name == "yaml" && (s.Sel.Name == "Unmarshal" || s.Sel.Name == "NewDecoder") {
+							t.Errorf("%s uses yaml.%s: use yamlfile's", p, s.Sel.Name)
+						}
+					}
+					return true
+				})
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p := range why {
+		t.Errorf("%s doesn't import the library any more: take it out here", p)
+	}
+	if n < 100 {
+		t.Errorf("looked at only %d files", n)
+	}
+}
