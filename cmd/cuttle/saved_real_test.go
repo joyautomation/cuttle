@@ -41,6 +41,7 @@ type realLift struct {
 	c   *client
 
 	agent string
+	env   []string // of serve, beside its own
 }
 
 func newRealLift(t *testing.T) *realLift { return realLiftWith(t, agentBreaks) }
@@ -53,6 +54,13 @@ func realLiftOn(t *testing.T, agent, manifest string) *realLift {
 
 // more are other files of its folder: a name, its text, and so on.
 func realLiftWithProgram(t *testing.T, agent, manifest, program string, more ...string) *realLift {
+	l := realLiftToStart(t, agent, manifest, program, more...)
+	l.begin()
+	return l
+}
+
+// realLiftToStart is realLiftWithProgram before Cuttle runs.
+func realLiftToStart(t *testing.T, agent, manifest, program string, more ...string) *realLift {
 	naut := realNaut(t)
 	const system = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"
 	e := newE2ESystem(t, system)
@@ -64,10 +72,12 @@ func realLiftWithProgram(t *testing.T, agent, manifest, program string, more ...
 	seedRepo(t, e.repo, files)
 	e.naut = naut
 	noneLeft(t, e.state)
-	l := &realLift{e2e: e, t: t, agent: agent}
+	return &realLift{e2e: e, t: t, agent: agent}
+}
+
+func (l *realLift) begin() {
 	l.up()
 	l.write(`{"name":"Setpoint","value":61.5}`)
-	return l
 }
 
 // write is an operator who enters a value.
@@ -101,7 +111,7 @@ func (l *realLift) approve(id string) {
 // up starts cuttle serve, also once more after it ended.
 func (l *realLift) up() {
 	l.session = nil
-	l.srv = l.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", l.script("agent", l.agent))
+	l.srv = l.serve(append([]string{"CUTTLE_DEV_UNSAFE=1"}, l.env...), "--fake-agent", l.script("agent", l.agent))
 }
 
 // down ends it. Defer it: the harness's own cleanup kills serve, which leaves its controller.

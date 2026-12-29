@@ -5,9 +5,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -55,6 +57,69 @@ func (l *realLift) starts(id string, vs map[string]api.LostValue, names ...strin
 	if st, out := l.c.do("POST", "/_cuttle/api/requests/"+id+"/approve", "application/json", strings.NewReader(string(b))); st != http.StatusOK {
 		l.t.Fatalf("approve: %d %s", st, out)
 	}
+}
+
+// heldLift is a lift whose Cuttle runs a git that a test can hold (holdGit), so that what comes
+// between an approval and the start doesn't depend on how fast the machine is.
+func heldLift(t *testing.T, agent string) *realLift {
+	t.Helper()
+	l := realLiftToStart(t, agent, staysManifest, staysProgram)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(l.tmp, "git")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// "hold" is a condition for the shell. A call whose Cuttle was killed never gets to git.
+	held := fmt.Sprintf(`#!/bin/sh
+at=%[1]q
+if [ -f "$at/hold" ] && ( . "$at/hold" ) 2>/dev/null; then
+	: > "$at/held"
+	while [ -f "$at/hold" ]; do
+		kill -0 $PPID 2>/dev/null || exit 1
+		sleep 0.05
+	done
+	kill -0 $PPID 2>/dev/null || exit 1
+fi
+exec %[2]q "$@"
+`, dir, git)
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(held), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l.env = []string{"PATH=" + dir + ":" + os.Getenv("PATH")}
+	l.begin()
+	return l
+}
+
+// holdGit holds each git call that when, a condition for the shell, is true for. The first gives
+// a function that waits until one is held, the second lets go.
+func (l *realLift) holdGit(when string) (held, release func()) {
+	l.t.Helper()
+	hold, is := filepath.Join(l.tmp, "git", "hold"), filepath.Join(l.tmp, "git", "held")
+	os.Remove(is)
+	if err := os.WriteFile(hold+".new", []byte(when+"\n"), 0o644); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := os.Rename(hold+".new", hold); err != nil {
+		l.t.Fatal(err)
+	}
+	return func() {
+			l.t.Helper()
+			waitFor(l.t, "git to be held", time.Minute, func() bool { _, err := os.Stat(is); return err == nil })
+		}, func() {
+			l.t.Helper()
+			if err := os.Remove(hold); err != nil {
+				l.t.Fatal(err)
+			}
+		}
+}
+
+// holdMerge holds the last look at the commit of id before it goes onto main.
+func (l *realLift) holdMerge(id string) (held, release func()) {
+	l.t.Helper()
+	return l.holdGit(`case "$*" in *" merge-base --is-ancestor "*" ` + l.c.detail(id).Commit + `") ;; *) false ;; esac`)
 }
 
 func wantSet(t *testing.T, d api.Detail, kind, names string) {
@@ -172,14 +237,18 @@ func TestTickedInitialValuesThereAndBack(t *testing.T) {
 // Cuttle is killed just after the approval of a change that is no revert.
 func TestATickedInitialValueSurvivesAKill(t *testing.T) {
 	t.Parallel()
-	l := realLiftWithProgram(t, agentMovesInits, staysManifest, staysProgram)
+	l := heldLift(t, agentMovesInits)
 	defer func() { l.down() }()
 	l.saved("61.5")
 	l.login()
 	_, change := l.fileRequestText("make the lift faster")
-	l.starts(change, l.kept(change), "Setpoint")
+	vs := l.kept(change)
+	held, release := l.holdMerge(change)
+	l.starts(change, vs, "Setpoint")
+	held()
 	l.srv.cmd.Process.Kill()
 	<-l.srv.done
+	release()
 	l.up()
 	l.login()
 	wantSet(t, l.until(change, store.Applied), contract.PutInit, "Setpoint")
@@ -216,28 +285,24 @@ func TestAChangeThatFailsTakesTheTickedInitialValueWithIt(t *testing.T) {
 // Killed in the apply, before the unit has the change: the next start is the one that puts the value in.
 func TestAKillInTheApplyOfATickedInitialValue(t *testing.T) {
 	t.Parallel()
-	l := realLiftWithProgram(t, agentMovesInits, staysManifest, staysProgram)
+	l := heldLift(t, agentMovesInits)
 	defer func() { l.down() }()
 	l.saved("61.5")
 	l.login()
 	_, change := l.fileRequestText("make the lift faster")
-	l.starts(change, l.kept(change), "Setpoint")
+	vs := l.kept(change)
 	put := filepath.Join(l.state, "retain", "lift.before", change+".back")
-	for end := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
-		b, _ := os.ReadFile(filepath.Join(l.state, "requests", change+".json"))
-		if strings.Contains(string(b), `"state": "applying"`) || strings.Contains(string(b), `"state":"applying"`) {
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatalf("no apply: %.300s", b)
-		}
-	}
+	// The apply asks git what the change is before it starts anything.
+	held, release := l.holdGit(fmt.Sprintf(`grep -Eq '"state": ?"applying"' %q`, filepath.Join(l.state, "requests", change+".json")))
+	l.starts(change, vs, "Setpoint")
+	held()
 	l.srv.cmd.Process.Kill()
 	<-l.srv.done
+	release()
 	if b, err := os.ReadFile(put); err != nil {
 		t.Fatal(err)
 	} else if strings.Contains(string(b), `"in"`) {
-		t.Log("the value was in before the kill, so this run shows less")
+		t.Error("the value was in before the kill")
 	}
 	l.up()
 	l.login()
@@ -276,7 +341,7 @@ func TestATickWithANoteOnMain(t *testing.T) {
 // It gets onto main between the approval and the start.
 func TestFilesThatChangeAfterTheTick(t *testing.T) {
 	t.Parallel()
-	l := realLiftWithProgram(t, agentNotes, staysManifest, staysProgram)
+	l := heldLift(t, agentNotes)
 	defer func() { l.down() }()
 	l.saved("61.5")
 	l.login()
@@ -285,8 +350,11 @@ func TestFilesThatChangeAfterTheTick(t *testing.T) {
 	_, note := l.fileRequestText("please write a note")
 	l.until(note, store.Review)
 	vs := l.kept(change)
+	held, release := l.holdMerge(note)
 	l.approve(note)
+	held()
 	l.starts(change, vs, "Setpoint")
+	release()
 	l.until(note, store.Applied)
 	wantSet(t, l.until(change, store.Applied), contract.PutMoved, "Setpoint")
 	if v := l.tag("tags", "Setpoint"); v != "61.5" {
@@ -298,16 +366,21 @@ func TestFilesThatChangeAfterTheTick(t *testing.T) {
 // Somebody writes at the lift between the approval and the start, while Cuttle is down.
 func TestAValueThatChangesAfterTheTick(t *testing.T) {
 	t.Parallel()
-	l := realLiftWithProgram(t, agentMovesInits, staysManifest, staysProgram)
+	l := heldLift(t, agentMovesInits)
 	defer func() { l.down() }()
 	l.saved("61.5")
 	l.login()
 	_, change := l.fileRequestText("make the lift faster")
-	l.starts(change, l.kept(change), "Setpoint", "Still")
+	vs := l.kept(change)
+	held, release := l.holdMerge(change)
+	l.starts(change, vs, "Setpoint", "Still")
+	held()
 	l.srv.cmd.Process.Kill()
 	<-l.srv.done
+	release()
 	l.write(`{"name":"Setpoint","value":63.5}`)
-	time.Sleep(5 * time.Second) // naut saves every 2 s
+	own := filepath.Join("/proc", fmt.Sprint(l.one()), "cwd", "retain.json")
+	waitFor(t, "naut's own save", 30*time.Second, func() bool { b, _ := os.ReadFile(own); return strings.Contains(string(b), "63.5") })
 	l.up()
 	l.login()
 	d := l.until(change, store.Applied)
