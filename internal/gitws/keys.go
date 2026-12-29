@@ -122,10 +122,21 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 	if err != nil {
 		return nil, err
 	}
+	// The pointers in each content that was read, by its blob: a large tree is read once, not
+	// once for each of the two sides and once more here. Only the pointers are read from these:
+	// the loop below takes entries out of vals.
+	type result struct {
+		k   keys
+		err error
+	}
+	done := map[string]result{}
+	keep := func(data []byte, k keys, err error) { done[r.blobID(data)] = result{k, err} }
 	said := map[string]bool{} // units whose line is out
 	for _, p := range paths {
 		ka, ea := sensitive(a[p])
 		kb, eb := sensitive(b[p])
+		keep(a[p], ka, ea)
+		keep(b[p], kb, eb)
 		// Ingest refuses a changed unit YAML that doesn't parse, so this
 		// is one seeded on main, or a rebase.
 		if ea != nil || eb != nil {
@@ -188,7 +199,12 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 	named := map[string]string{}
 	for _, side := range []map[string][]byte{a, b} {
 		for m, data := range side {
-			for p, why := range pointedFiles(m, data) {
+			x, ok := done[r.blobID(data)]
+			if !ok {
+				x.k, x.err = sensitive(data)
+				keep(data, x.k, x.err)
+			}
+			for p, why := range pointedBy(m, x.k, x.err) {
 				named[p] = why
 			}
 		}

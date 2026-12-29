@@ -208,7 +208,7 @@ const (
 	// or as more where that says too little of the work: nodeWeight for each node, as aliases let a small file be as much as a large one, and one
 	// for each pairsWeight pairs of keys, which are what a decode costs.
 	bytesWeight = 2
-	nodeWeight  = 4
+	nodeWeight  = 8
 	pairsWeight = 100
 	// unreadWeight is the least that a file which doesn't read counts toward what is read of one
 	// change, not toward its total: it may have been read nearly to its end, however small it is.

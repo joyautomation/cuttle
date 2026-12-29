@@ -86,8 +86,8 @@ func TestIngestWeighsTheUnitsYAML(t *testing.T) {
 	}{
 		// Main keeps what it has of a file whose change is refused.
 		"refused files keep main's": {1000, map[string]string{a: "x: [", b: "x: [", c: line(900)}, []string{"parse", "parse", "together"}},
-		"small and dense":           {300000, map[string]string{c: dense}, []string{"together"}},
-		"small and dense, room":     {500000, map[string]string{c: dense}, nil},
+		"small and dense":           {600000, map[string]string{c: dense}, []string{"together"}},
+		"small and dense, room":     {1000000, map[string]string{c: dense}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, main := newRepo(t, map[string]string{a: line(450), b: line(450)})
