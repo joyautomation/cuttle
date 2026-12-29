@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 // @ts-expect-error plain module
 import { start } from './fake.mjs';
 
@@ -118,20 +118,114 @@ test('an instance that follows the builder offers no request', async ({ page }) 
 	await expect(page.getByRole('note', { name: 'Empty plant' })).toHaveCount(0);
 });
 
+// Every read of the front is refused, as when the session has ended.
+async function endSession(page: Page) {
+	const no = (r: Route) => r.fulfill({ status: 401, json: { error: { code: 'unauthenticated', message: 'no session' } } });
+	await page.route('**/_cuttle/api/**', no);
+	return () => page.unroute('**/_cuttle/api/**', no);
+}
+const flip = (page: Page) => page.evaluate(async () => {
+	for (const v of ['hidden', 'visible']) {
+		Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+		await new Promise((r) => setTimeout(r, 50));
+	}
+});
+const over = (page: Page) => page.getByRole('alert').filter({ hasText: 'Your session has ended.' });
+
+for (const how of ['hides and shows the tab', 'opens a card'] as const) test(`the session ends while typing, and the person ${how}: the text stays`, async ({ page }) => {
+	await page.setViewportSize(PHONE);
+	await page.goto(fake.front + '/_cuttle/#/new');
+	await box(page).fill(WORDS);
+	const back = await endSession(page);
+	if (how === 'opens a card') {
+		await page.getByRole('link', { name: 'All requests' }).click();
+		await page.getByRole('link', { name: 'Pump trip draft' }).first().click();
+	} else await flip(page);
+	await expect(over(page)).toContainText('What you typed is still here.');
+	const signIn = over(page).getByRole('link', { name: 'Sign in in a new tab' });
+	await expect(signIn).toHaveAttribute('target', '_blank');
+	expect(new URL(page.url()).pathname).toBe('/_cuttle/');
+	await fits(page, PHONE.width);
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ended-${how.split(' ')[0]}.png` });
+	// Signed in again in the other tab: the line goes, the text is there.
+	await back();
+	await flip(page);
+	await expect(over(page)).toHaveCount(0);
+	await page.goto(fake.front + '/_cuttle/#/new');
+	await expect(box(page)).toHaveValue(WORDS);
+});
+
+test('the session ends with a comment half typed on a card: it stays', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	const comment = page.getByPlaceholder('Comment: another round');
+	await comment.fill('2: five metres');
+	await endSession(page);
+	await flip(page);
+	await expect(over(page)).toBeVisible();
+	await expect(comment).toHaveValue('2: five metres');
+});
+
+test('the session ends with nothing typed: the page goes to sign in', async ({ page }) => {
+	await page.goto(fake.front + '/_cuttle/#/new');
+	await expect(box(page)).toBeVisible();
+	await endSession(page);
+	await flip(page).catch(() => {}); // the page may leave before it is done
+	await expect(page).toHaveURL(/\/_cuttle\/login\?next=/);
+});
+
+test('while it is sent, the text cannot be changed', async ({ page }) => {
+	let answer = () => {};
+	const held = new Promise<void>((r) => (answer = r));
+	await page.route('**/_cuttle/api/requests', async (r) => { if (r.request().method() === 'POST') { await held; await r.fulfill({ status: 500, json: { error: { code: 'internal', message: 'no' } } }); } else await r.fallback(); });
+	await page.goto(fake.front + '/_cuttle/#/new');
+	await box(page).fill(WORDS);
+	await page.getByRole('button', { name: 'Send request' }).click();
+	await expect(box(page)).not.toBeEditable();
+	answer();
+	await expect(box(page)).toBeEditable();
+	await expect(box(page)).toHaveValue(WORDS);
+});
+
 for (const size of [PHONE, DESK]) test(`questions beside a change at ${size.width} are on the card in review`, async ({ page }) => {
 	await page.setViewportSize(size);
 	const d = fake.state.details['r-20261209-0007'];
-	Object.assign(d.rounds.at(-1), { questions: ['**Tank width.** Proposal: 8 m.', 'What on a lost level signal? <img src=x onerror=alert(1)>'], questions_background: 'I built on my proposals.' });
+	Object.assign(d.rounds.at(-1), { questions: ['**Tank width.** Proposal: 8 m.\n\n#### Question 7', 'What on a lost level signal? <img src=x onerror=alert(1)>'], questions_background: 'I built on my proposals.' });
 	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
-	const open = page.locator('section[aria-label="Open questions"]');
+	const open = page.locator('section[aria-label="Questions beside the change"]');
 	await expect(open).toContainText('Question 1');
 	await expect(open).toContainText('Tank width.');
 	await expect(open).toContainText('<img src=x');
 	await expect(open).toContainText('I built on my proposals.');
-	await expect(open).toContainText("without an answer. To answer, comment with the question's number");
+	await expect(open).toContainText("without waiting for an answer. To answer, comment with the question's number");
+	// Only Cuttle's own numbers are headings outside the agent's box.
+	await expect(open.locator('h4:not(.said *)')).toHaveText(['Question 1', 'Question 2']);
+	await expect(open.locator('.said h4')).toHaveText('Question 7');
+	await expect(page.getByRole('note', { name: 'Questions', exact: true })).toHaveText(`The agent asked 2 questions in round ${d.rounds.at(-1).n}: see above.`);
 	await expect(open.locator('textarea, img')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
 	await fits(page, size.width);
 	await open.scrollIntoViewIfNeeded();
 	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/questions-${size.width}.png` });
+	await page.getByPlaceholder('Comment: another round').fill('2: hold the pump');
+	const sent = page.waitForRequest((r) => r.url().endsWith('/comment'));
+	await page.getByRole('button', { name: 'Comment', exact: true }).click();
+	expect((await sent).postDataJSON()).toEqual({ text: '2: hold the pump', round: d.round });
+});
+
+test('a comment begun before a newer round arrived keeps the round it was written on', async ({ page }) => {
+	const id = 'r-20261209-0007', d = fake.state.details[id], was = d.round, last = d.rounds.at(-1);
+	Object.assign(last, { questions: ['How wide?', 'How deep?'] });
+	await page.goto(`${fake.front}/_cuttle/#/requests/${id}`);
+	const comment = page.getByPlaceholder('Comment: another round');
+	await comment.fill('2: five metres');
+	d.rounds.push({ ...last, n: was + 1, questions: ['Which pump?', 'Which valve?'] });
+	d.round = was + 1;
+	fake.state.tell(id);
+	await expect(page.getByText(`Updated to round ${was + 1}.`)).toBeVisible();
+	await expect(comment).toHaveValue('2: five metres');
+	await expect(page.getByRole('note', { name: 'Your comment' })).toContainText(`You began this comment on round ${was}`);
+	const sent = page.waitForRequest((r) => r.url().endsWith('/comment'));
+	await page.getByRole('button', { name: 'Comment', exact: true }).click();
+	expect((await sent).postDataJSON()).toEqual({ text: '2: five metres', round: was });
 });

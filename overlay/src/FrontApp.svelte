@@ -13,7 +13,11 @@
 
 	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
-	const client = makeClient(FRONT, fetch, () => location.assign(loginUrl(FRONT)));
+	// Not while something typed would be lost with the page: then the page says so and stays.
+	let ended = $state(false);
+	const typed = () => (begun && holds) || [...drafts.values()].some((d) => [d.comment, d.reason, d.withdraw, d.mine, ...d.answers].some((s) => s.trim()));
+	const client = makeClient(FRONT, async (...a) => { const r = await fetch(...a); if (r.ok) ended = false; return r; },
+		() => { if (typed()) ended = true; else location.assign(loginUrl(FRONT)); });
 	// The new request's own client doesn't leave the page when the session has ended: the text would be lost. The form says so instead.
 	const filing = makeClient(FRONT);
 	let rows = $state<Summary[]>([]);
@@ -61,6 +65,7 @@
 	const NEW = '#/new';
 	const writing = $derived(hash === NEW && !follows);
 	let begun = $state(false); // the form stays, hidden, while the list or a card is looked at: its text and an unanswered send are kept
+	let holds = $state(false); // there is something in that form
 	$effect(() => { if (writing) begun = true; });
 	function onsent(sent: string) {
 		begun = false;
@@ -71,6 +76,7 @@
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
+{#if ended}<p class="ended" role="alert">Your session has ended. What you typed is still here. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one.</p>{/if}
 <main class:open={!!id || writing}>
 	<nav aria-label="Requests">
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
@@ -102,7 +108,7 @@
 		{:else}<p class="now">{follows ? 'Requests are made and approved on the builder.' : 'No requests yet'}</p>{/each}
 	</nav>
 	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} {heard} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else if !follows && !writing && rows.length}<p class="hint">Pick a request.</p>{/if}
-		{#if begun && !follows}<div hidden={!writing}><a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a><Composer client={filing} front placeholder={empty ? 'A tank with a level, 5 m high' : undefined} {onsent} onclose={() => (location.hash = '#/')} /></div>{/if}</section>
+		{#if begun && !follows}<div hidden={!writing}><a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a><Composer client={filing} front bind:holds placeholder={empty ? 'A tank with a level, 5 m high' : undefined} {onsent} onclose={() => (location.hash = '#/')} /></div>{/if}</section>
 </main>
 
 <style>
@@ -120,6 +126,7 @@
 	.ahead { margin: 0; padding: 12px 16px; border-left: 4px solid #ff5252; border-bottom: 1px solid #333; background: #232321; overflow-wrap: anywhere; } .ahead a { display: inline; padding: 0; border: 0; text-decoration: underline; }
 	.now { margin: 0; padding: 12px 16px; border-bottom: 1px solid #262624; overflow-wrap: anywhere; }
 	nav { display: grid; align-content: start; border-right: 1px solid #333; } nav a { padding: 12px 16px; gap: 2px; color: #9ecbff; text-decoration: none; display: grid; border-bottom: 1px solid #262624; overflow-wrap: anywhere; }
+	.ended { margin: 0; padding: 12px 16px; background: #3a1f1d; color: #ffb4ab; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; } .ended a { color: inherit; font-weight: 600; }
 	nav a.new { display: flex; align-items: center; gap: 8px; min-height: 48px; box-sizing: border-box; font-weight: 600; color: #e8e6e0; background: #2a2a27; } nav a.new.cur { background: #3a3a35; } .now p { margin: 0 0 8px; }
 	nav a { transition: background-color 120ms; } nav a.cur { background: #232321; }
 	@media (prefers-reduced-motion: reduce) { nav a { transition: none; } } small { opacity: 0.7; font-size: 13px; } .err { color: #ff8a80; padding: 0 16px; } .hint { padding: 16px; opacity: 0.7; }

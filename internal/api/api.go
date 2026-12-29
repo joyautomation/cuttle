@@ -447,6 +447,9 @@ type PickupBody struct {
 // CommentBody is POST /requests/{id}/comment.
 type CommentBody struct {
 	Text string `json:"text"`
+	// Round is the round that the card showed: a number in the text is one of
+	// its questions. 0 is the latest.
+	Round int `json:"round,omitempty"`
 }
 
 // RoundRef names a round and the commit and tree the card rendered.

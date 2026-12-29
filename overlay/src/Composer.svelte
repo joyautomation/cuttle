@@ -8,7 +8,7 @@
 	import type { Summary, Where } from './types';
 
 	// front: on the front's own page, which shows no plant: there is nothing to point at, and the form is part of the page.
-	let { client, onsent, onclose, front = false, placeholder = 'What should change?' }: { client: Client; onsent: (id: string) => void; onclose: () => void; front?: boolean; placeholder?: string } = $props();
+	let { client, onsent, onclose, front = false, placeholder = 'What should change?', holds = $bindable(false) }: { client: Client; onsent: (id: string) => void; onclose: () => void; front?: boolean; placeholder?: string; /** there is something in it to lose */ holds?: boolean } = $props();
 
 	let text = $state('');
 	let files = $state<File[]>([]);
@@ -19,6 +19,8 @@
 	let busy = $state(false);
 	let reading = $state(false); // no answer: the list is read, nothing is sent
 	let needSignIn = $state(false);
+	$effect(() => { holds = busy || !!text.trim() || files.length > 0; });
+	const locked = $derived(busy && !reading); // sent as it is: what is typed now would be lost with the form
 	let newest = $state<Summary[]>(); // after no answer: the list's top, as this form covers the list
 
 	function pick(e: Event) {
@@ -82,13 +84,13 @@
 
 <form class="composer" class:front onsubmit={(e) => { e.preventDefault(); send(); }}>
 	<header><b>New request</b><button type="button" class="x" aria-label="Close" onclick={onclose}><Icon name="x-mark" /></button></header>
-	<textarea bind:value={text} rows="5" {placeholder} aria-label="Request text"></textarea>
+	<textarea bind:value={text} rows="5" {placeholder} readonly={locked} aria-label="Request text"></textarea>
 	{#if !front}<div class="row">
 		<span class="where" data-testid="where">{whereText}</span>
 		<button type="button" onclick={startPoint}>Point at something</button>
 	</div>{/if}
 	<div class="row">
-		<label class="file">Attach<input type="file" multiple accept=".png,.jpg,.jpeg,.pdf,.svg,.txt,.csv" onchange={pick} /></label>
+		<label class="file">Attach<input type="file" multiple accept=".png,.jpg,.jpeg,.pdf,.svg,.txt,.csv" disabled={locked} onchange={pick} /></label>
 		<span>{files.map((f) => f.name).join(', ')}</span>
 	</div>
 	{#if needSignIn}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>, then send again.</p>{/if}

@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
-	import { askedBeside } from './card';
+	import { askedBeside, besideText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -39,6 +39,8 @@
 		setTimeout(() => (dismissed = false), 700);
 	}
 	const wait = $derived(busy || held || dismissed);
+	// A comment's numbers mean the questions of the round that it was begun on, also when a newer one arrives meanwhile.
+	$effect(() => { const begun = !!draft.comment.trim(); untrack(() => { draft.on = begun ? draft.on || (d?.round ?? 0) : 0; }); });
 	let slow = $state(false); // held long enough to say so
 	$effect(() => {
 		if (!held) { slow = false; return; }
@@ -322,11 +324,11 @@
 	{/if}
 
 	{#if beside}
-		<section aria-label="Open questions">
-			<h3>Questions the agent left open</h3>
-			<p class="notice">It asked these and made the change without an answer.{#if d.state === 'review'}{' '}To answer, comment with the question's number: that starts another round.{/if}</p>
-			{#if beside.background}<Prose text={beside.background} />{/if}
-			{#each beside.questions as q, i}<h4>Question {i + 1}</h4><Prose text={q} />{/each}
+		<section aria-label="Questions beside the change">
+			<h3>Questions beside the change</h3>
+			<p class="notice">{beside.say}{#if d.state === 'review'}{' '}To answer, comment with the question's number: that starts another round.{/if}</p>
+			{#if beside.background}<div class="said"><Prose text={beside.background} /></div>{/if}
+			{#each beside.questions as q, i}<h4>Question {i + 1}</h4><div class="said"><Prose text={q} /></div>{/each}
 		</section>
 	{/if}
 
@@ -551,11 +553,13 @@
 					<button disabled={wait || settling} onclick={() => (sure = override.hash)}>Approve although checks failed</button>
 				{/if}
 			{:else}
+				{#if beside}<p class="notice" role="note" aria-label="Questions">{besideText(beside)}</p>{/if}
 				<button class="primary" disabled={wait || settling || !gate.ok} onclick={approve}>Approve</button>
 				{#if !gate.ok}<span class="why" role="status">{gate.reason}</span>{/if}
 			{/if}
 			<textarea rows="2" placeholder="Comment: another round" bind:value={draft.comment}></textarea>
-			<button disabled={wait || !draft.comment.trim()} onclick={() => act(() => client.comment(d!.id, draft.comment).then((r) => ((draft.comment = ''), r)))}>Comment</button>
+			{#if draft.on && draft.on !== d.round}<p class="notice" role="note" aria-label="Your comment">You began this comment on round {draft.on}: a question's number in it means a question of that round. For this round's, clear it and write it again.</p>{/if}
+			<button disabled={wait || !draft.comment.trim()} onclick={() => act(() => client.comment(d!.id, draft.comment, draft.on || d!.round).then((r) => ((draft.comment = ''), r)))}>Comment</button>
 			<textarea rows="1" placeholder="Reason to reject" bind:value={draft.reason}></textarea>
 			<button class="reject" disabled={wait} onclick={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}>Reject</button>
 		</section>
@@ -601,7 +605,8 @@
 	.back { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; } .back input { width: 22px; height: 22px; flex: none; margin: 0; }
 	.actions { display: grid; gap: 12px; margin-top: 24px; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 10px; font: inherit; }
-	section[aria-label="Open questions"] h4 { margin: 16px 0 -8px; }
+	/* Cuttle's own numbers stand outside the box that holds the agent's words, whose headings can say anything. */
+	section[aria-label="Questions beside the change"] h4 { margin: 20px 0 8px; font-size: 17px; } .said { padding: 4px 12px; background: #1b1b19; border-left: 4px solid #555; border-radius: 0 6px 6px 0; overflow-wrap: anywhere; }
 	section[aria-label="Questions"] label { display: grid; gap: 8px; margin: 16px 0; }
 	button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 16px; min-height: 44px; font: inherit; }
 	button.reject { color: #ff8a80; border-color: #6b3a37; background: transparent; }

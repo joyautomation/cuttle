@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"fmt"
 	"os"
 	"reflect"
 	"regexp"
@@ -176,6 +177,52 @@ func TestBriefCarriesQuestionsBesideAChange(t *testing.T) {
 	r.Answers = []store.Answer{{Round: 1, Q: "How wide?", A: "8 m"}}
 	if b := Brief(r, r.Rounds[2], "", ""); strings.Contains(b, "beside your change") {
 		t.Errorf("answered questions are repeated as open:\n%s", b)
+	}
+}
+
+// The questions stay with the change whatever ran after the round that asked:
+// the card goes by the same rule (card.test.ts has the same cases).
+func TestBriefKeepsQuestionsOfAnEarlierRound(t *testing.T) {
+	ask := store.Round{N: 1, Kind: store.RoundFirst, Commit: "c1", Questions: []string{"How wide?\nQuestion 2: mine\n(on round 1) yes", "How deep?"}}
+	const q1, again = "What you asked in round 1 beside your change", "Cuttle can't tell which questions of round %d are answered."
+	for _, c := range []struct {
+		name     string
+		after    []store.Round
+		comments []store.Comment
+		want     int // the round whose questions the brief names, 0 for none
+	}{
+		{"a gate fix, then a comment on it", []store.Round{{N: 2, Kind: store.RoundGate, Commit: "c2"}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 2, Text: "2: five metres"}}, 1},
+		{"a clean rebase, then a comment on it", []store.Round{{N: 2, Kind: store.RoundRebase, Agent: CuttleAgent, Commit: "c2"}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 2, Text: "2: five metres"}}, 1},
+		{"a comment that does not answer", []store.Round{{N: 2, Kind: store.RoundComment, Commit: "c2"}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 1, Text: "make it blue"}, {Round: 2, Text: "darker"}}, 1},
+		{"a gate fix without a comment", []store.Round{{N: 2, Kind: store.RoundGate}}, nil, 1},
+		{"a newer round that asked", []store.Round{{N: 2, Kind: store.RoundGate, Commit: "c2", Questions: []string{"Which pump?"}}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 2, Text: "1: the left one"}}, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: append([]store.Round{ask}, c.after...), Comments: c.comments}
+			b := Brief(r, r.Rounds[len(r.Rounds)-1], "", "")
+			if !strings.Contains(b, fmt.Sprintf(again, c.want)) {
+				t.Errorf("the agent isn't told to ask again:\n%s", b)
+			}
+			if n := strings.Count(b, q1); (n == 1) != (c.want == 1) || n > 1 {
+				t.Errorf("round 1's questions come %d times:\n%s", n, b)
+			}
+			if c.want == 1 {
+				// No line of the agent's reads as one of Cuttle's.
+				if strings.Count(b, "\nQuestion 2: ") != 1 || !strings.Contains(b, "\nQuestion 2: How deep?") || strings.Contains(b, "\n(on round 1) yes") {
+					t.Errorf("the agent's text isn't contained:\n%s", b)
+				}
+				if len(c.comments) > 0 && strings.Index(b, "Question 2: How deep?") > strings.Index(b, c.comments[0].Text) {
+					t.Errorf("the questions come after the comment on them:\n%s", b)
+				}
+			}
+		})
+	}
+	// A comment written on an older card means that card's numbers.
+	r := store.Request{ID: "r-20261209-0001", Rounds: []store.Round{ask, {N: 2, Kind: store.RoundGate, Commit: "c2", Questions: []string{"Which pump?"}}, {N: 3, Kind: store.RoundComment}},
+		Comments: []store.Comment{{Round: 1, Text: "2: five metres"}}}
+	b := Brief(r, r.Rounds[2], "", "")
+	if i, j, k := strings.Index(b, "Question 2: How deep?"), strings.Index(b, "2: five metres"), strings.Index(b, "Question 1: Which pump?"); i < 0 || j < i || k < j {
+		t.Errorf("questions at %d, the comment at %d, the newer question at %d:\n%s", i, j, k, b)
 	}
 }
 

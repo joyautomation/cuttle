@@ -101,18 +101,25 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 			fmt.Fprintf(&b, "\nQ (round %d): %s\nA: %s\n", a.Round, a.Q, a.A)
 		}
 	}
+	asked := 0 // the round whose questions were written last
 	if len(r.Comments) > 0 {
 		b.WriteString("\n## Review comments\n")
-		asked := 0
 		for _, c := range r.Comments {
-			// The reviewer saw the questions of that round beside its change, and
-			// may answer them by number. QUESTIONS.md is gone by now.
-			if c.Round != asked {
-				asked = c.Round
-				writeOpenQuestions(&b, r, c.Round)
+			// The reviewer saw these questions beside the change, and may answer
+			// them by number. QUESTIONS.md is gone by now.
+			if x := askedBeside(r, c.Round); x != nil && x.N != asked {
+				asked = x.N
+				writeAsked(&b, *x)
 			}
 			fmt.Fprintf(&b, "\n(on round %d) %s\n", c.Round, c.Text)
 		}
+	}
+	if x := askedBeside(r, round.N-1); x != nil {
+		b.WriteString("\n## Your questions beside the change\n")
+		if x.N != asked {
+			writeAsked(&b, *x)
+		}
+		fmt.Fprintf(&b, "\nCuttle can't tell which questions of round %d are answered. Do this round's work, and write each one that you still need answered in QUESTIONS.md again, with its options and your proposal: once you ask anything in this round, the card shows only what you ask now.\n", x.N)
 	}
 	if conflict != "" {
 		b.WriteString("\n## Rebase\n\nThe tree is main as it is now. Your earlier change no longer applies to it:\n\n")
@@ -146,23 +153,33 @@ Say that you couldn't run them only after you tried them in exactly this way, an
 	return b.String()
 }
 
-// writeOpenQuestions writes what round n asked and got no answers to, as it
-// made a change all the same, numbered as on the card.
-func writeOpenQuestions(b *strings.Builder, r store.Request, n int) {
-	if slices.ContainsFunc(r.Answers, func(a store.Answer) bool { return a.Round == n }) {
-		return
-	}
-	for _, x := range r.Rounds {
-		if x.N != n || len(x.Questions) == 0 {
+// askedBeside is the round whose questions stand beside the change of round n:
+// the newest one up to n that asked any, whatever ran after it. Nil when there
+// is none, or when its questions were answered: they stand with their answers.
+// The card goes by the same rule (askedBeside in overlay/src/card.ts).
+func askedBeside(r store.Request, n int) *store.Round {
+	for i := len(r.Rounds) - 1; i >= 0; i-- {
+		x := &r.Rounds[i]
+		if x.N > n || len(x.Questions) == 0 {
 			continue
 		}
-		fmt.Fprintf(b, "\nWhat you asked in round %d beside your change. The reviewer saw it with these numbers:\n", n)
-		if x.QuestionsBackground != "" {
-			fmt.Fprintf(b, "\n%s\n", quoteAll(x.QuestionsBackground))
+		if slices.ContainsFunc(r.Answers, func(a store.Answer) bool { return a.Round == x.N }) {
+			return nil
 		}
-		for i, q := range x.Questions {
-			fmt.Fprintf(b, "\nQuestion %d: %s\n", i+1, q)
-		}
+		return x
+	}
+	return nil
+}
+
+// writeAsked writes what round x asked, numbered as on the card. The agent's
+// text is quoted or indented, so that no line of it reads as one of Cuttle's.
+func writeAsked(b *strings.Builder, x store.Round) {
+	fmt.Fprintf(b, "\nWhat you asked in round %d beside your change. The reviewer saw it with these numbers:\n", x.N)
+	if x.QuestionsBackground != "" {
+		fmt.Fprintf(b, "\n%s\n", quoteAll(x.QuestionsBackground))
+	}
+	for i, q := range x.Questions {
+		fmt.Fprintf(b, "\nQuestion %d: %s\n", i+1, contain(q, "  "))
 	}
 }
 

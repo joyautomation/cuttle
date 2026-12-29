@@ -192,6 +192,24 @@ type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
+// A comment is filed under the round of the card it was written on, whose
+// questions its numbers mean: a newer round may have come meanwhile.
+func TestCommentKeepsItsCardsRound(t *testing.T) {
+	e, s := svcSetup(t, editLift)
+	res, err := s.Create(e.ctx, front, api.CreateInput{Text: "add a trip", Where: api.WhereInput{Page: "/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.step()
+	for i, c := range []struct{ shown, want int }{{0, 1}, {1, 1}, {9, 3}, {-1, 4}} {
+		d, err := s.Comment(e.ctx, front, res.ID, api.CommentBody{Text: "2: five metres", Round: c.shown})
+		if err != nil || len(d.Comments) != i+1 || d.Comments[i].Round != c.want {
+			t.Fatalf("on the card of round %d: %v, comments %+v, want round %d", c.shown, err, d.Comments, c.want)
+		}
+		e.step()
+	}
+}
+
 // The review path through the service: create, a round, the card, a
 // stale approve, a comment, the approve, and what may not follow.
 func TestServiceReviewPath(t *testing.T) {
