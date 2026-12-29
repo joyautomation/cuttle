@@ -366,9 +366,10 @@ func TestRunnerKilledMidRound(t *testing.T) {
 	scriptA := e.script("agent-a", "#!/bin/sh\necho agent-a-running\nexec "+sleepA+"\n")
 	scriptB := e.script("agent-b", agentEdits)
 	// This naut has no guide: serve says so, and the rounds below go on without it.
-	if srv := e.serve(nil); !strings.Contains(srv.out.String(), "WARNING: naut gave no guide for the agents (naut agents ended with exit 2; stderr: fake naut: agents .)") {
-		t.Error("serve doesn't say that naut gave no guide")
-	}
+	srv := e.serve(nil)
+	waitFor(t, "serve to say that naut gave no guide", 30*time.Second, func() bool {
+		return strings.Contains(srv.out.String(), "WARNING: naut gave no guide for the agents (naut agents ended with exit 2; stderr: fake naut: agents .)")
+	})
 
 	// Two runner tokens, two state dirs: no token-in-use wait, no lock.
 	tokens := map[string]string{}
@@ -438,11 +439,26 @@ func TestRunnerKilledMidRound(t *testing.T) {
 // state under <state>/dev-runner.
 func TestServeDevRunner(t *testing.T) {
 	e := newE2E(t)
-	// This naut has a guide, and the agent looks for it where the brief says it is.
-	e.naut = e.script("naut-guide", strings.Replace(fakeNaut, "run) ", "agents) echo 'how to build a unit' >AGENTS.md ;;\nrun) ", 1))
+	// This naut has a guide, and the agent looks for it where the brief says it is. It gives
+	// it only once serve listens: serve doesn't wait for it, and the first round does.
+	e.naut = e.script("naut-guide", strings.Replace(fakeNaut, "run) ",
+		"agents) : >asked; until [ -e listens ]; do sleep 0.1; done; echo 'how to build a unit' >AGENTS.md ;;\nrun) ", 1))
 	script := e.script("agent", strings.Replace(agentEdits, "echo agent-running\n",
 		"grep -q "+builder.GuideFile+" && echo \"the guide says: $(cat "+builder.GuideFile+")\"\n", 1))
 	srv := e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", script)
+	var asked string // in the folder that naut writes the guide in
+	waitFor(t, "naut to be asked for its guide while serve listens", 15*time.Second, func() bool {
+		filepath.WalkDir(e.state, func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.Name() == "asked" {
+				asked = p
+			}
+			return nil
+		})
+		return asked != ""
+	})
+	if err := os.WriteFile(filepath.Join(filepath.Dir(asked), "listens"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	c, id := e.fileRequest()
 	d := acceptedBy(t, c, id, "dev-runner")
 	seen := false

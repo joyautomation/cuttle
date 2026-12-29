@@ -256,7 +256,8 @@ func TestBriefCarriesHistory(t *testing.T) {
 func TestBriefOnNautsGuide(t *testing.T) {
 	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
 	with, without := Brief(r, r.Rounds[0], "", "", true), Brief(r, r.Rounds[0], "", "", false)
-	for _, s := range []string{GuideFile + " (read-only)", "## naut's guide", "the guide says not to stop", "never in QUESTIONS.md", "is the folder of one unit"} {
+	for _, s := range []string{GuideFile + " (read-only)", "## naut's guide", "the guide says not to stop", "never in QUESTIONS.md", "is the folder of one unit",
+		"Here that holds for no unit, new or not", "Real I/O goes in the unit's field.yaml"} {
 		if !strings.Contains(with, s) {
 			t.Errorf("the brief with the guide lacks %q", s)
 		}

@@ -32,6 +32,7 @@ func TestGuide(t *testing.T) {
 		"a pipe":     {naut: "mkfifo AGENTS.md", say: "not a plain file"},
 		"marks only": {naut: "printf '<!-- nautilus:begin -->\\n\\n<!-- nautilus:end -->\\n' >AGENTS.md", say: "is empty"},
 		"no text":    {naut: "printf '\\377\\376' >AGENTS.md", say: "is not text"},
+		"NUL bytes":  {naut: "head -c 1000 /dev/zero >AGENTS.md", say: "is not text"},
 		"too big":    {naut: "head -c 300000 /dev/zero | tr '\\0' x >AGENTS.md", say: "is over 256 KiB"},
 		"no process": {naut: ":", fault: true, say: "no process"},
 	} {
@@ -56,6 +57,34 @@ func TestGuide(t *testing.T) {
 			}
 		})
 	}
+}
+
+// naut gets guideTime for its guide, however long a check may take.
+func TestGuideTime(t *testing.T) {
+	g, _ := setup(t, nil)
+	g.Timeout = time.Hour
+	r := &deadlineRunner{}
+	g.Runner = r
+	guide, say := g.Guide(context.Background())
+	if r.left <= 0 || r.left > guideTime {
+		t.Errorf("naut has %s for its guide, want at most %s", r.left, guideTime)
+	}
+	if want := "ran longer than " + guideTime.String(); guide != "" || !strings.Contains(say, want) {
+		t.Errorf("guide %q, say %q; want none, %q", guide, say, want)
+	}
+}
+
+// deadlineRunner notes how long a run may take, and ends as one that took longer.
+type deadlineRunner struct {
+	sandbox.Runner
+	left time.Duration
+}
+
+func (r *deadlineRunner) Start(ctx context.Context, _ sandbox.Spec) (sandbox.Handle, error) {
+	if d, ok := ctx.Deadline(); ok {
+		r.left = time.Until(d)
+	}
+	return nil, context.DeadlineExceeded
 }
 
 // The pinned naut in the gate's real sandbox gives the whole guide for the gate's stub, with

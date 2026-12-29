@@ -176,7 +176,8 @@ const guideRules = `
 
 %s comes from the naut that checks your work. Go by it for how programs, tags, tests and screens are written. This brief and the AGENTS.md of the tree win over it, above all here:
 - Questions: the guide says not to stop, and to write what you assumed in QUESTIONS.md. Don't. When a decision is needed, ask in QUESTIONS.md and stop. What you assumed without asking goes under ## Assumptions in the final message, never in QUESTIONS.md.
-- What it calls the project is the folder of one unit, units/<unit>. Only QUESTIONS.md is at the root of the tree.
+- What it calls the project is the folder of one unit, units/<unit>. Of the files that it names, only QUESTIONS.md goes at the root of the tree.
+- Devices: the guide says how to connect them. Here that holds for no unit, new or not: what you write runs in simulation, and the checks refuse a real driver, device or address in nautilus.yaml. Real I/O goes in the unit's field.yaml.
 - Of the commands that it names you can run only the two below, only as they stand there.
 `
 

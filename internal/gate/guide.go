@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,8 @@ import (
 )
 
 const (
-	// guideTime is how long naut may take to write its guide.
+	// guideTime is how long naut may take to write its guide. Stopping it can take
+	// DefaultGrace and StopLimit more (finish).
 	guideTime = 20 * time.Second
 	// maxGuide is the most of a guide that is taken: the one of the pinned naut is 36 KB.
 	maxGuide = 256 << 10
@@ -98,7 +100,7 @@ func readGuide(dir string) (string, error) {
 	if len(b) > maxGuide {
 		return "", fmt.Errorf("the guide of naut agents is over %d KiB", maxGuide>>10)
 	}
-	if !utf8.Valid(b) {
+	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return "", errors.New("the guide of naut agents is not text")
 	}
 	var lines []string
