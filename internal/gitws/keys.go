@@ -883,7 +883,7 @@ func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
 				continue
 			}
 			if seen[name] {
-				return errors.New("a duplicate key")
+				return yamlfile.ErrSameKey
 			}
 			seen[name] = true
 			p := component(at, name)

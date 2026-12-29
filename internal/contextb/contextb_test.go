@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,7 +191,7 @@ func TestPartialTagsAndBadSecondUnitDir(t *testing.T) {
 	write(t, root, "units/u/nautilus.yaml", "io-list: { file: gone.yaml }\ntag-files: [tags/a.yaml, tags/missing.yaml]\n")
 	write(t, root, "units/u/tags/a.yaml", "- { name: A, role: state }\n")
 	s := build(t, root, store.Request{ID: "r-20261212-0010"})
-	for _, want := range []string{"| `A` |", "This table is partial:", "`gone.yaml`", "`tags/missing.yaml`"} {
+	for _, want := range []string{"| `A` |", "This table is partial:", "`u/gone.yaml`", "`tags/missing.yaml`"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
@@ -310,5 +311,66 @@ func TestALargeSiteIsReadWhole(t *testing.T) {
 	s := build(t, root, store.Request{ID: "r-20261212-0015"})
 	if strings.Contains(s, "## Left out") || !strings.Contains(s, "u19") {
 		t.Errorf("not read whole: %.2000s", s[max(0, len(s)-2000):])
+	}
+}
+
+// A file that can't be read is named with its unit, wherever it would have been used.
+func TestAFileThatCannotBeReadIsNamed(t *testing.T) {
+	var keys strings.Builder
+	keys.WriteString("m:\n")
+	for i := range 10001 {
+		fmt.Fprintf(&keys, "  k%d: 1\n", i)
+	}
+	unit := func() string {
+		root := t.TempDir()
+		write(t, root, "system.yaml", "version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n")
+		write(t, root, "units/u/nautilus.yaml", "io-list: { file: io.yaml }\nrequirements: r.yaml\n")
+		for _, f := range []string{"a_test.yaml", "r.yaml", "io.yaml"} {
+			write(t, root, "units/u/"+f, keys.String())
+		}
+		return root
+	}
+	s := build(t, unit(), store.Request{ID: "r-20261212-0016"})
+	for _, want := range []string{
+		"This table is partial: `u/io.yaml` could not be read or parsed.",
+		"Could not be read or parsed: `u/r.yaml`.",
+		"their tests aren't listed: `u/a_test.yaml`.",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "none found\n\nThese test files") {
+		t.Errorf("said there are no tests:\n%s", s)
+	}
+	root := unit()
+	x := &rd{root: root, alw: yamlfile.NewAllowance()}
+	// Little is left of the allowance, and a tag file takes it, before the other three are read.
+	for range 7 {
+		var v any
+		x.alw.Unmarshal([]byte("x: ["), &v)
+	}
+	write(t, root, "units/u/nautilus.yaml", "tag-files: [big.yaml]\nio-list: { file: io.yaml }\nrequirements: r.yaml\n")
+	write(t, root, "units/u/big.yaml", "a: &a ["+strings.Repeat("x,", 1000)+"]\nl: ["+strings.Repeat("*a,", 1100)+"]\n")
+	for _, f := range []string{"a_test.yaml", "r.yaml", "io.yaml"} {
+		write(t, root, "units/u/"+f, "x: 1\n")
+	}
+	x.readUnit(ctx0, root, "u")
+	for _, want := range []string{"u/io.yaml", "u/r.yaml", "u/a_test.yaml"} {
+		if !slices.Contains(x.leftOut, want) {
+			t.Errorf("%s isn't among what is left out: %v", want, x.leftOut)
+		}
+	}
+}
+
+func TestNoTagFileIsReadOnceTheBuildIsCalledOff(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "units/u/nautilus.yaml", "tag-files: [a.yaml]\n")
+	write(t, root, "units/u/a.yaml", "- { name: A, role: state }\n")
+	gone, cancel := context.WithCancel(ctx0)
+	cancel()
+	f := (&rd{root: root, alw: yamlfile.NewAllowance()}).readUnit(gone, root, "u")
+	if len(f.tags) != 0 {
+		t.Errorf("read %v", f.tags)
 	}
 }

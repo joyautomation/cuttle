@@ -281,8 +281,11 @@ func (r *Repo) readUnitYAML(w *walker, base map[string]entry, named map[string]s
 			k, err = sensitive(data)
 		} else if errors.Is(err, yamlfile.ErrTooManyKeys) {
 			// One that main has over the bound already can still be made smaller.
+			// One that doesn't read anyway is refused for that, as its keys aren't counted.
 			var serr error
-			if k, serr = sensitive(data); serr == nil && notWorse(k, onMain[p]) {
+			if k, serr = sensitive(data); serr != nil {
+				err = serr
+			} else if notWorse(k, onMain[p]) {
 				err = nil
 			}
 		}

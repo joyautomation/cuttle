@@ -192,6 +192,8 @@ type unitFacts struct {
 	tests    []test
 	partial  []string // tag files named but not readable
 	reqBad   bool     // a requirements file is declared but could not be read
+	// badFiles are the requirements and test files that could not be read, with their unit.
+	badReqs, badTests []string
 }
 
 func (x *rd) systemSection(w *bytes.Buffer, tree string) ([]string, int) {
@@ -285,17 +287,19 @@ func (x *rd) readUnit(ctx context.Context, tree, unit string) *unitFacts {
 			}
 		}
 	}
-	io, ioFile, ioOK := x.ioTags(root, man["io-list"])
+	io, ioFile, ioOK := x.ioTags(root, unit, man["io-list"])
 	f.tags = append(f.tags, io...)
 	if !ioOK {
-		f.partial = append(f.partial, clean(ioFile, 100))
+		f.partial = append(f.partial, clean(unit+"/"+ioFile, 100))
 	}
 	switch rq := man["requirements"].(type) {
 	case nil:
 	case string:
 		var ok bool
-		if f.reqs, ok = x.readReqs(safeJoin(root, rq)); !ok {
+		name := unit + "/" + rq
+		if f.reqs, ok = x.readReqs(name, safeJoin(root, rq)); !ok {
 			f.reqBad = true
+			f.badReqs = append(f.badReqs, clean(name, 100))
 		}
 	default:
 		f.reqBad = true
@@ -309,7 +313,11 @@ func (x *rd) readUnit(ctx context.Context, tree, unit string) *unitFacts {
 		case strings.HasSuffix(n, ".mimic.json"), strings.HasSuffix(n, ".scene.json"):
 			f.mimics = append(f.mimics, clean(n, 100))
 		case strings.HasSuffix(n, "_test.yaml") && e.Type().IsRegular():
-			f.tests = append(f.tests, x.readTests(filepath.Join(root, n))...)
+			tests, ok := x.readTests(unit+"/"+n, filepath.Join(root, n))
+			f.tests = append(f.tests, tests...)
+			if !ok {
+				f.badTests = append(f.badTests, clean(unit+"/"+n, 100))
+			}
 		}
 	}
 	seen := map[string]bool{}
@@ -328,7 +336,7 @@ func (x *rd) readUnit(ctx context.Context, tree, unit string) *unitFacts {
 // ioTags reads the signals of the unit's io-list (io.yaml): each row's tag,
 // or <equipment>_<name> by default. Their role is derived by naut, so it is
 // shown as "io-list".
-func (x *rd) ioTags(root string, v any) (out []tag, file string, ok bool) {
+func (x *rd) ioTags(root, unit string, v any) (out []tag, file string, ok bool) {
 	switch t := v.(type) {
 	case string:
 		file = t
@@ -349,7 +357,7 @@ func (x *rd) ioTags(root string, v any) (out []tag, file string, ok bool) {
 			Unit   string `yaml:"unit"`
 		} `yaml:"signals"`
 	}
-	if x.unmarshal(file, b, &d) != nil {
+	if x.unmarshal(unit+"/"+file, b, &d) != nil {
 		return nil, file, false
 	}
 	for _, s := range d.Signals {
@@ -383,7 +391,7 @@ func tagsOf(v any, _ string) []tag {
 	return out
 }
 
-func (x *rd) readReqs(p string) ([]req, bool) {
+func (x *rd) readReqs(name, p string) ([]req, bool) {
 	b, err := x.readFile(p)
 	if err != nil {
 		return nil, false
@@ -396,7 +404,7 @@ func (x *rd) readReqs(p string) ([]req, bool) {
 			Tags  []string `yaml:"tags"`
 		} `yaml:"requirements"`
 	}
-	if x.unmarshal(p, b, &d) != nil {
+	if x.unmarshal(name, b, &d) != nil {
 		return nil, false
 	}
 	var out []req
@@ -406,10 +414,10 @@ func (x *rd) readReqs(p string) ([]req, bool) {
 	return out, true
 }
 
-func (x *rd) readTests(p string) []test {
+func (x *rd) readTests(name, p string) ([]test, bool) {
 	b, err := x.readFile(p)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var d struct {
 		Tests []struct {
@@ -421,8 +429,8 @@ func (x *rd) readTests(p string) []test {
 			} `yaml:"steps"`
 		} `yaml:"tests"`
 	}
-	if x.unmarshal(p, b, &d) != nil {
-		return nil
+	if x.unmarshal(name, b, &d) != nil {
+		return nil, false
 	}
 	var out []test
 	for _, t := range d.Tests {
@@ -445,7 +453,7 @@ func (x *rd) readTests(p string) []test {
 		sort.Strings(tags)
 		out = append(out, test{clean(t.Name, maxField), tags})
 	}
-	return out
+	return out, true
 }
 
 // ---- sections ----
@@ -472,11 +480,12 @@ func reqSection(w *bytes.Buffer, tree string, units []string, all map[string]*un
 			}
 		}
 	}
-	var bad []string
+	var bad, badFiles []string
 	other := false
 	for _, u := range units {
 		if all[u].reqBad {
 			bad = append(bad, u)
+			badFiles = append(badFiles, all[u].badReqs...)
 		}
 		for _, r := range all[u].reqs {
 			if !topReq.MatchString(r.ID) {
@@ -486,6 +495,9 @@ func reqSection(w *bytes.Buffer, tree string, units []string, all map[string]*un
 	}
 	if len(bad) > 0 {
 		fmt.Fprintf(w, "\nRequirement IDs could not be read for %s: do not guess the next ID.\n\n", list(bad))
+		if len(badFiles) > 0 {
+			fmt.Fprintf(w, "Could not be read or parsed: %s.\n\n", list(badFiles))
+		}
 	} else {
 		fmt.Fprintf(w, "\nNext free top-level requirement ID: R%d (the highest R<n> across the units, plus one)\n", max+1)
 		if other {
@@ -513,6 +525,13 @@ func reqSection(w *bytes.Buffer, tree string, units []string, all map[string]*un
 func testSection(w *bytes.Buffer, target string, all map[string]*unitFacts, units []string) {
 	w.WriteString("## Tests\n\nEach test with the tags it sets or checks. A test whose tag you change needs a look.\n\n")
 	n := 0
+	var bad []string
+	for _, u := range units {
+		if target == "" || u == target {
+			bad = append(bad, all[u].badTests...)
+		}
+	}
+units:
 	for _, u := range units {
 		if target != "" && u != target {
 			continue
@@ -520,16 +539,19 @@ func testSection(w *bytes.Buffer, target string, all map[string]*unitFacts, unit
 		for _, t := range all[u].tests {
 			if n >= maxTests {
 				w.WriteString("- more tests not shown\n")
-				return
+				break units
 			}
 			n++
 			fmt.Fprintf(w, "- (%s) %s: %s\n", val(u), val(t.Name), list(t.Tags))
 		}
 	}
-	if n == 0 {
+	if n == 0 && len(bad) == 0 {
 		w.WriteString("- none found\n")
 	}
 	w.WriteString("\n")
+	if len(bad) > 0 {
+		fmt.Fprintf(w, "These test files could not be read or parsed, so their tests aren't listed: %s.\n\n", list(bad))
+	}
 }
 
 func (b *Builder) liveSection(ctx context.Context, w *bytes.Buffer, unit string, f *unitFacts) {
@@ -743,9 +765,6 @@ type rd struct {
 func (x *rd) unmarshal(name string, data []byte, into any) error {
 	err := x.alw.Unmarshal(data, into)
 	if errors.Is(err, yamlfile.ErrTooMuch) {
-		if r, rerr := filepath.Rel(x.root, name); rerr == nil && filepath.IsAbs(name) {
-			name = r
-		}
 		x.leftOut = append(x.leftOut, clean(name, 100))
 	}
 	return err

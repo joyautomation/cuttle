@@ -281,3 +281,56 @@ func TestIngestTakesALargeSite(t *testing.T) {
 		t.Fatalf("%v, refused %+v", err, ing.Refused)
 	}
 }
+
+// Pairs of keys alone are bounded too: a file that main has over them may not get more of them,
+// though no mapping of it is past the bound on keys.
+func TestIngestLetsOverFullPairsShrink(t *testing.T) {
+	const p = "units/lift/nautilus.yaml"
+	mappings := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "m%d:\n%s", i, mapping(9000, "1"))
+		}
+		return b.String()
+	}
+	for name, c := range map[string]struct {
+		change  int
+		refused bool
+	}{"one mapping fewer, still over": {4, false}, "one more": {6, true}} {
+		t.Run(name, func(t *testing.T) {
+			r, main := newRepo(t, map[string]string{p: mappings(5)})
+			dir := export(t, r, main)
+			write(t, dir, p, mappings(c.change))
+			ing, err := r.Ingest(ctx, id1, main, dir, nil)
+			if err != nil || (len(ing.Refused) == 1) != c.refused {
+				t.Errorf("%v, refused %+v", err, ing.Refused)
+			}
+		})
+	}
+}
+
+// A file with large mappings weighs by their pairs of keys, which its size and nodes don't show.
+func TestIngestWeighsPairsOfKeys(t *testing.T) {
+	const p = "units/lift/nautilus.yaml"
+	r, main := newRepo(t, map[string]string{p: "name: lift\n"})
+	r.MaxYAML = 150000
+	dir := export(t, r, main)
+	write(t, dir, p, "m:\n"+mapping(5000, "1"))
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil || len(ing.Refused) != 1 || !strings.Contains(ing.Refused[0].Why, "together (a file weighs") {
+		t.Errorf("%v, refused %+v", err, ing.Refused)
+	}
+}
+
+// A file that has too many keys and, further on, one twice isn't said to be too much work.
+func TestIngestSaysTheSameKeyOfAFileWithTooManyKeys(t *testing.T) {
+	const p = "units/lift/nautilus.yaml"
+	r, main := newRepo(t, map[string]string{p: "name: lift\n"})
+	dir := export(t, r, main)
+	write(t, dir, p, "m:\n"+mapping(10001, "1")+"n:\n  a: 1\n  a: 2\n")
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	const want = "a unit YAML file that has the same key twice in one mapping"
+	if err != nil || len(ing.Refused) != 1 || ing.Refused[0].Why != want {
+		t.Errorf("%v, refused %+v", err, ing.Refused)
+	}
+}
