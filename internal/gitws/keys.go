@@ -703,6 +703,8 @@ func pointedBy(m string, k keys, err error) map[string]string {
 
 var errYAML = errors.New("manifest too large or too deep")
 
+var errKeyTwice = errors.New("a duplicate key")
+
 // keys is what sensitive finds in one YAML file.
 type keys struct {
 	vals  map[string]val // each sensitive key's path in the file → its value
@@ -883,7 +885,7 @@ func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
 				continue
 			}
 			if seen[name] {
-				return yamlfile.ErrSameKey
+				return errKeyTwice
 			}
 			seen[name] = true
 			p := component(at, name)
