@@ -41,7 +41,7 @@ func runInit(args []string) int {
 	if *repo == "" || fs_.NArg() != 0 {
 		return fail(2, "usage: cuttle init --repo <dir> [--example <name>]")
 	}
-	files := map[string][]byte{"system.yaml": []byte(emptySystem)}
+	files := map[string][]byte{"system.yaml": []byte(emptySystem), "AGENTS.md": example.EmptyAgents}
 	if *ex != "" {
 		ok := false
 		for _, n := range example.Names {
@@ -62,13 +62,6 @@ func runInit(args []string) int {
 		if err != nil {
 			return fail(1, "%v", err)
 		}
-	}
-	if _, ok := files["AGENTS.md"]; !ok {
-		b, err := example.Plants.ReadFile("remote-fleet/AGENTS.md")
-		if err != nil {
-			return fail(1, "%v", err)
-		}
-		files["AGENTS.md"] = b
 	}
 	ctx := context.Background()
 	dir, err := filepath.Abs(*repo)

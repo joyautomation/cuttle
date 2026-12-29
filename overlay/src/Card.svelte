@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
+	import { askedBeside } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -203,6 +204,7 @@
 	let sure = $state('');
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
 	const unseen = $derived(screenNotices(round));
+	const beside = $derived(d ? askedBeside(d) : undefined);
 	const questions = $derived(d?.state === 'questions' ? (round?.questions ?? []) : []);
 	// Reset typed answers only when the questions themselves change, not on every reload.
 	const qkey = $derived(`${d?.round ?? 0}\n${questions.join('\n')}`);
@@ -316,6 +318,15 @@
 			{/each}
 			<button class="primary" disabled={wait} onclick={useProposals}>Use all proposals</button>
 			<button disabled={wait || draft.answers.some((a) => !a.trim())} onclick={() => act(() => client.answer(d!.id, questions.map((q, i) => ({ q, a: draft.answers[i] }))))}>Send answers</button>
+		</section>
+	{/if}
+
+	{#if beside}
+		<section aria-label="Open questions">
+			<h3>Questions the agent left open</h3>
+			<p class="notice">It asked these and made the change without an answer.{#if d.state === 'review'}{' '}To answer, comment with the question's number: that starts another round.{/if}</p>
+			{#if beside.background}<Prose text={beside.background} />{/if}
+			{#each beside.questions as q, i}<h4>Question {i + 1}</h4><Prose text={q} />{/each}
 		</section>
 	{/if}
 
@@ -590,6 +601,7 @@
 	.back { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; } .back input { width: 22px; height: 22px; flex: none; margin: 0; }
 	.actions { display: grid; gap: 12px; margin-top: 24px; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 10px; font: inherit; }
+	section[aria-label="Open questions"] h4 { margin: 16px 0 -8px; }
 	section[aria-label="Questions"] label { display: grid; gap: 8px; margin: 16px 0; }
 	button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 16px; min-height: 44px; font: inherit; }
 	button.reject { color: #ff8a80; border-color: #6b3a37; background: transparent; }

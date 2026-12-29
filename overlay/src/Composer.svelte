@@ -7,12 +7,14 @@
 	import { refused, RETRY, stateLabel } from './panel';
 	import type { Summary, Where } from './types';
 
-	let { client, onsent, onclose }: { client: Client; onsent: (id: string) => void; onclose: () => void } = $props();
+	// front: on the front's own page, which shows no plant: there is nothing to point at, and the form is part of the page.
+	let { client, onsent, onclose, front = false, placeholder = 'What should change?' }: { client: Client; onsent: (id: string) => void; onclose: () => void; front?: boolean; placeholder?: string } = $props();
 
 	let text = $state('');
 	let files = $state<File[]>([]);
 	let errors = $state<string[]>([]);
-	let where = $state<Where>(viewInfo());
+	// svelte-ignore state_referenced_locally: a form is on one kind of page for as long as it lives
+	let where = $state<Where>(front ? { page: '/' } : viewInfo());
 	let pointing = $state(false);
 	let busy = $state(false);
 	let reading = $state(false); // no answer: the list is read, nothing is sent
@@ -78,13 +80,13 @@
 	<div class="capture" onclick={onPointClick}><span>Click the thing you mean (Esc to cancel)</span></div>
 {/if}
 
-<form class="composer" onsubmit={(e) => { e.preventDefault(); send(); }}>
+<form class="composer" class:front onsubmit={(e) => { e.preventDefault(); send(); }}>
 	<header><b>New request</b><button type="button" class="x" aria-label="Close" onclick={onclose}><Icon name="x-mark" /></button></header>
-	<textarea bind:value={text} rows="5" placeholder="What should change?" aria-label="Request text"></textarea>
-	<div class="row">
+	<textarea bind:value={text} rows="5" {placeholder} aria-label="Request text"></textarea>
+	{#if !front}<div class="row">
 		<span class="where" data-testid="where">{whereText}</span>
 		<button type="button" onclick={startPoint}>Point at something</button>
-	</div>
+	</div>{/if}
 	<div class="row">
 		<label class="file">Attach<input type="file" multiple accept=".png,.jpg,.jpeg,.pdf,.svg,.txt,.csv" onchange={pick} /></label>
 		<span>{files.map((f) => f.name).join(', ')}</span>
@@ -102,6 +104,7 @@
 <style>
 	.composer { position: fixed; right: 16px; bottom: 76px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; max-height: calc(100vh - 92px); overflow: auto;
 		background: #1d1d1b; color: #e8e6e0; border: 1px solid #444; border-radius: 8px; padding: 12px; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; z-index: 2147483647; }
+	.composer.front { position: static; width: 100%; max-width: 640px; max-height: none; border: 0; background: none; padding: 16px; } .front .row span { min-width: 0; overflow-wrap: anywhere; }
 	header, .row, footer { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 8px 0; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 10px; font: inherit; }
 	.where { font-size: 12px; opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

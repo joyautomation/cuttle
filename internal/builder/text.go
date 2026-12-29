@@ -103,7 +103,14 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 	}
 	if len(r.Comments) > 0 {
 		b.WriteString("\n## Review comments\n")
+		asked := 0
 		for _, c := range r.Comments {
+			// The reviewer saw the questions of that round beside its change, and
+			// may answer them by number. QUESTIONS.md is gone by now.
+			if c.Round != asked {
+				asked = c.Round
+				writeOpenQuestions(&b, r, c.Round)
+			}
 			fmt.Fprintf(&b, "\n(on round %d) %s\n", c.Round, c.Text)
 		}
 	}
@@ -137,6 +144,26 @@ Most other shell commands are refused. A refusal is about that one command: it d
 Say that you couldn't run them only after you tried them in exactly this way, and then say what the answer was.
 `)
 	return b.String()
+}
+
+// writeOpenQuestions writes what round n asked and got no answers to, as it
+// made a change all the same, numbered as on the card.
+func writeOpenQuestions(b *strings.Builder, r store.Request, n int) {
+	if slices.ContainsFunc(r.Answers, func(a store.Answer) bool { return a.Round == n }) {
+		return
+	}
+	for _, x := range r.Rounds {
+		if x.N != n || len(x.Questions) == 0 {
+			continue
+		}
+		fmt.Fprintf(b, "\nWhat you asked in round %d beside your change. The reviewer saw it with these numbers:\n", n)
+		if x.QuestionsBackground != "" {
+			fmt.Fprintf(b, "\n%s\n", quoteAll(x.QuestionsBackground))
+		}
+		for i, q := range x.Questions {
+			fmt.Fprintf(b, "\nQuestion %d: %s\n", i+1, q)
+		}
+	}
 }
 
 // forRound is the request as a round sees it: the brief, the attachments

@@ -1,10 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { askedBeside } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
+
+describe('questions beside a change', () => {
+	const with_ = (f: (d: Detail) => void) => { const d = fx('detail_review'); Object.assign(d.rounds.at(-1)!, { questions: ['How wide?', 'How deep?'], questions_background: 'About the tank.' }); f(d); return d; };
+	it('are shown with the change, before and after the approval', () => {
+		for (const state of ['review', 'applied', 'rejected']) expect(askedBeside(with_((d) => (d.state = state as Detail['state'])))).toEqual({ background: 'About the tank.', questions: ['How wide?', 'How deep?'] });
+	});
+	it('are not those that wait for an answer, nor those of an earlier round', () => {
+		expect(askedBeside(fx('detail_questions'))).toBeUndefined();
+		expect(askedBeside(with_((d) => (d.state = 'questions')))).toBeUndefined();
+		expect(askedBeside(with_((d) => d.rounds.push({ ...d.rounds.at(-1)!, n: 9, questions: [] })))).toBeUndefined();
+		expect(askedBeside(fx('detail_applied'))).toBeUndefined();
+	});
+	it('need a change', () => expect(askedBeside(with_((d) => (d.rounds.at(-1)!.commit = '')))).toBeUndefined());
+});
 
 describe('canApprove', () => {
 	it('is ok for the review fixture', () => expect(canApprove(fx('detail_review')).ok).toBe(true));

@@ -3,6 +3,13 @@ import type { RemoteGate, Follows, UnitStatus, Elsewhere, AgentEvent, AlsoPut, A
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
+/** What the agent asked in a round that made a change all the same: nobody was asked to answer it, so the reviewer must see it. */
+export function askedBeside(d: Detail): { background: string; questions: string[] } | undefined {
+	const r = latestRound(d);
+	if (d.state === 'questions' || !r?.commit || !r.questions?.length) return undefined;
+	return { background: r.questions_background ?? '', questions: r.questions };
+}
+
 /** Does the latest gate pass? A gate with no results is not a pass. */
 export function gatePassed(r: Round | undefined): boolean {
 	return !!r && r.gate.length > 0 && r.gate.every((g) => g.ok);

@@ -156,6 +156,29 @@ func TestBriefNamesTheAllowedCommands(t *testing.T) {
 	}
 }
 
+// A comment may answer, by number, what the agent asked beside its change: the
+// next round gets the questions with the same numbers.
+func TestBriefCarriesQuestionsBesideAChange(t *testing.T) {
+	r := store.Request{ID: "r-20261209-0001", Text: "do it",
+		Rounds: []store.Round{{N: 1, Kind: store.RoundFirst, Commit: "c1", Questions: []string{"How wide?", "How deep?"}, QuestionsBackground: "About the tank."},
+			{N: 2, Kind: store.RoundComment, Commit: "c2"}, {N: 3, Kind: store.RoundComment}},
+		Comments: []store.Comment{{Round: 1, Text: "2: five metres"}, {Round: 1, Text: "and blue"}, {Round: 2, Text: "darker"}}}
+	b := Brief(r, r.Rounds[2], "", "")
+	at := -1
+	for _, s := range []string{"## Review comments", "What you asked in round 1 beside your change", "About the tank.", "Question 1: How wide?", "Question 2: How deep?", "(on round 1) 2: five metres", "(on round 1) and blue", "(on round 2) darker"} {
+		i := strings.Index(b, s)
+		if i <= at || strings.Count(b, s) != 1 {
+			t.Fatalf("%q: at %d after %d, %d times:\n%s", s, i, at, strings.Count(b, s), b)
+		}
+		at = i
+	}
+	// Questions that were answered stand with their answers, and not here too.
+	r.Answers = []store.Answer{{Round: 1, Q: "How wide?", A: "8 m"}}
+	if b := Brief(r, r.Rounds[2], "", ""); strings.Contains(b, "beside your change") {
+		t.Errorf("answered questions are repeated as open:\n%s", b)
+	}
+}
+
 func TestBriefCarriesHistory(t *testing.T) {
 	r := store.Request{ID: "r-20261209-0001", Text: "do it", Where: store.Where{Unit: "lift", Page: "/p", Element: "pump-1"},
 		Rounds: []store.Round{{N: 1, Kind: store.RoundFirst, Gate: []store.GateStep{{Unit: "lift", Step: store.StepTest,
