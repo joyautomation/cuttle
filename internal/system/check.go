@@ -65,7 +65,9 @@ const (
 	IDUnitMissing = "cuttle/unit-missing"
 	IDManifest    = "cuttle/unit-manifest"
 	// IDUnassigned is a unit that the change adds and system.yaml gives to no instance.
-	IDUnassigned  = "cuttle/unit-unassigned"
+	IDUnassigned = "cuttle/unit-unassigned"
+	// IDRetain is a value that is marked to be kept in a unit that keeps nothing.
+	IDRetain      = "cuttle/retain-unkept"
 	IDSimPath     = "cuttle/sim-absolute-path"
 	IDSimDriver   = "cuttle/sim-driver"
 	IDRemote      = "cuttle/remote-unresolved"
@@ -104,8 +106,17 @@ var pathKeys = map[string]bool{
 }
 
 type checker struct {
-	root     *os.Root
-	findings []Finding
+	root       *os.Root
+	findings   []Finding
+	sourceRead int // bytes of programs and libraries
+}
+
+func open(dir string) (*checker, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &checker{root: root}, nil
 }
 
 func (c *checker) add(unit, file, id, format string, a ...any) {
@@ -175,18 +186,25 @@ func clipText(s string, n int) string {
 // Check runs the system rules on the repo at dir and returns every finding
 // (none means the system is sound). An error means the check could not run
 // (dir unreadable), which is a fault, not a verdict.
-func Check(dir string) ([]Finding, error) { return CheckChange(dir, nil) }
+func Check(dir string) ([]Finding, error) { return CheckChange(dir, Change{}) }
 
-// CheckChange is Check on the repo as a change leaves it. added are the units that the
-// change adds: each must be assigned, or it would run nowhere and nothing would say so.
-// Of a unit that was there before, that can be meant.
-func CheckChange(dir string, added []string) ([]Finding, error) {
-	root, err := os.OpenRoot(dir)
+// Change is what CheckChange has to know of a change besides the repo that it leaves.
+type Change struct {
+	// Added are the units that the change adds: each must be assigned, or it would run nowhere
+	// and nothing would say so. Of a unit that was there before, that can be meant.
+	Added []string
+	// Unkept is what Unkept says of the repo before the change. What is unkept after it and
+	// isn't in here fails the check. Nil: not known, and none of it fails.
+	Unkept map[string][]string
+}
+
+// CheckChange is Check on the repo as a change leaves it.
+func CheckChange(dir string, ch Change) ([]Finding, error) {
+	c, err := open(dir)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	c := &checker{root: root}
+	defer c.root.Close()
 	c.checkLabels() // first: a bad system.yaml ends the check
 
 	data, err := c.read("system.yaml")
@@ -203,16 +221,9 @@ func CheckChange(dir string, added []string) ([]Finding, error) {
 	// Every unit directory that exists gets the sim rules; every assigned
 	// one must exist. Owners and importers are the assigned units.
 	present := map[string]bool{}
-	if ents, err := fs.ReadDir(root.FS(), "units"); err == nil {
-		for _, e := range ents {
-			// A plain file in units/ (.gitkeep, README) is not a unit; a
-			// link or directory is, and is checked as one.
-			if e.IsDir() || e.Type()&fs.ModeSymlink != 0 {
-				present[e.Name()] = true
-			}
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		c.add("", "units", IDManifest, "units/ cannot be read: %v", err)
+	names := c.unitDirs()
+	for _, u := range names {
+		present[u] = true
 	}
 	assigned := map[string]bool{}
 	var order []string
@@ -223,16 +234,12 @@ func CheckChange(dir string, added []string) ([]Finding, error) {
 		}
 	}
 	units := map[string]*unitInfo{}
-	var names []string
-	for u := range present {
-		names = append(names, u)
-	}
 	for _, u := range order {
 		if !present[u] {
 			c.add(u, "units/"+u, IDUnitMissing, "system.yaml assigns unit %q but units/%s does not exist", u, u)
 		}
 	}
-	for _, u := range added {
+	for _, u := range ch.Added {
 		if present[u] && nameRe.MatchString(u) && !assigned[u] {
 			on := make([]string, len(sys.Instances))
 			for i, x := range sys.Instances {
@@ -241,22 +248,41 @@ func CheckChange(dir string, added []string) ([]Finding, error) {
 			c.add(u, "system.yaml", IDUnassigned, "units/%s is new and system.yaml assigns it to no instance, so nothing would run it: add { unit: %s, on: <instance> } under assign (instances: %s)", u, u, strings.Join(on, ", "))
 		}
 	}
-	sort.Strings(names)
 	for _, u := range names {
 		if !nameRe.MatchString(u) {
 			c.add(u, "units/"+u, IDManifest, "units/%s: the name breaks the unit name rule", u)
 			continue
 		}
 		units[u] = c.loadUnit(u)
+		c.unkept(u, units[u], ch.Unkept, false)
 	}
 	c.resolve(order, units)
 	// Last: advice must not take the place of an error under maxFindings.
 	for _, u := range names {
 		if units[u] != nil {
+			c.unkept(u, units[u], ch.Unkept, true)
 			c.screens(u)
 		}
 	}
 	return c.findings, nil
+}
+
+// unitDirs lists what is in units/, sorted. A plain file there (.gitkeep, README) is not a
+// unit; a link or directory is, and is checked as one.
+func (c *checker) unitDirs() []string {
+	ents, err := fs.ReadDir(c.root.FS(), "units")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		c.add("", "units", IDManifest, "units/ cannot be read: %v", err)
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		if e.IsDir() || e.Type()&fs.ModeSymlink != 0 {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // unitInfo is what the cross-unit rules need from one unit.
@@ -269,6 +295,9 @@ type unitInfo struct {
 	pubFile   string // the manifest the sparkplug identity came from
 	imports   []importRef
 	inputs    []inputTag // tags declared role: input, with where
+	marked    []string   // what is marked to be kept over a restart (retain.go)
+	place     string     // why nothing of that is kept; "" when it is
+	unread    []string   // the sources that couldn't be read, with why
 }
 
 type inputTag struct{ name, file string }
@@ -322,6 +351,9 @@ func (c *checker) loadUnit(u string) *unitInfo {
 	info.ok = true
 	c.simRules(u, mf, root)
 	c.collect(u, dir, mf, root, info, true)
+	if info.place = noPlace(root); info.place != "" {
+		c.sources(u, dir, root, info)
+	}
 	if onlyMemory(root) {
 		for _, t := range info.inputs {
 			c.warn(u, t.file, IDUnownedInput, "tag %q is role: input but no driver owns it (the unit has only the memory driver), so naut run faults with \"undefined tag\"; declare it role: state here, or own it with a driver; keep the input form in a field config's tag files", clipText(t.name, 80))
@@ -537,6 +569,7 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 			for _, t := range ts.Content {
 				if n := scalar(get(t, "name")); n != "" {
 					info.tags[n] = true
+					info.marks(t)
 					if strings.EqualFold(scalar(get(t, "role")), "input") {
 						info.inputs = append(info.inputs, inputTag{n, file})
 					}
@@ -608,6 +641,7 @@ func (c *checker) tagFile(u, dir, rel string, info *unitInfo) {
 	for _, t := range list.Content {
 		if n := scalar(get(t, "name")); n != "" {
 			info.tags[n] = true
+			info.marks(t)
 			if strings.EqualFold(scalar(get(t, "role")), "input") {
 				info.inputs = append(info.inputs, inputTag{n, p})
 			}

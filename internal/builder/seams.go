@@ -156,6 +156,9 @@ type GateSpec struct {
 	Units     []string // the units the change touches
 	Changed   []string // every path the change touches; empty for an empty change
 	Added     []string // the units that the change adds
+	// Unkept is what the units marked to be kept over a restart before the change, and nothing
+	// kept (system.Unkept). Never nil from the builder: nil is not known.
+	Unkept map[string][]string
 	// Revert: a person asked to take a change out. Its units are checked
 	// as always, but their screens aren't opened: that could take long.
 	Revert bool

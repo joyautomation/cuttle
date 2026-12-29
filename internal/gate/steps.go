@@ -315,9 +315,8 @@ func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (step store.GateS
 	return step, o.out, nil
 }
 
-// systemStep runs cuttle check (internal/system) on the export of a change that adds the
-// units added.
-func systemStep(export string, added []string) (step store.GateStep, err error) {
+// systemStep runs cuttle check (internal/system) on the export of the change ch.
+func systemStep(export string, ch system.Change) (step store.GateStep, err error) {
 	step = store.GateStep{Step: store.StepCuttleCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	// A panic in the check, on a file the agent shaped, is a failing verdict
 	// the agent can read, not a crash of the builder.
@@ -328,7 +327,7 @@ func systemStep(export string, added []string) (step store.GateStep, err error) 
 			err = nil
 		}
 	}()
-	fs, err := checkSystem(export, added)
+	fs, err := checkSystem(export, ch)
 	if err != nil {
 		return step, fmt.Errorf("gate: cuttle check: %w", err)
 	}
