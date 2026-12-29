@@ -88,5 +88,8 @@
     "blocked": "r-20261212-0003 is merged and still on its way",
     "dropped": "r-20261212-0003 was merged meanwhile and held it up"
   },
-  "revert_of": "r-20261209-0007"
+  "revert_of": "r-20261209-0007",
+  "reverts": [
+    "r-20261209-0007"
+  ]
 }

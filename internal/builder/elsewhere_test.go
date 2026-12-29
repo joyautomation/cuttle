@@ -91,10 +91,10 @@ func TestARefusedSecondClickSaysTheShownState(t *testing.T) {
 	if err := e.approve(id); err == nil || !strings.Contains(err.Error(), said) {
 		t.Errorf("approve: %v", err)
 	}
-	if _, err := s.Revert(e.ctx, front, id); err != nil {
+	if _, err := s.Revert(e.ctx, front, id, api.RevertBody{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Revert(e.ctx, front, id); err == nil || !strings.Contains(err.Error(), said) {
+	if _, err := s.Revert(e.ctx, front, id, api.RevertBody{}); err == nil || !strings.Contains(err.Error(), said) {
 		t.Errorf("revert: %v", err)
 	}
 }

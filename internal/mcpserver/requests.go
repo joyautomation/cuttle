@@ -71,7 +71,8 @@ type requestView struct {
 	UpdatedAt   time.Time   `json:"updated_at"`
 	Commit      string      `json:"commit,omitempty"`
 	Merge       string      `json:"merge_commit,omitempty"`
-	RevertOf    string      `json:"revert_of,omitempty"`
+	RevertOf    string      `json:"revert_of,omitempty"` // can have several ids, with a space between
+	Reverts     []string    `json:"reverts,omitempty"`   // the same, newest first
 	Attachments int         `json:"attachments"`
 	Waiting     *words      `json:"waiting,omitempty"`
 	RemotePhase string      `json:"remote_phase,omitempty"`
@@ -327,7 +328,7 @@ func notConfirmed(e []contract.Elsewhere) []contract.Elsewhere {
 func viewRequest(d api.Detail) requestView {
 	v := requestView{ID: d.ID, State: d.State, Round: d.Round, Unit: name(d.Where.Unit), Page: name(d.Where.Page), By: name(d.By), Via: name(d.Via),
 		PickedBy: name(d.PickedBy), Personal: d.Personal, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Commit: d.Commit, Merge: d.Merge,
-		RevertOf: d.RevertOf, Attachments: len(d.Attachments),
+		RevertOf: string(d.RevertOf), Reverts: d.Reverts, Attachments: len(d.Attachments),
 		Questions: []question{}, Assumptions: []words{}, Overrides: []words{}, Flags: []flagView{}, Gate: []gateView{}, Files: []fileView{},
 		Answers: []answerView{}, Comments: []comment{}}
 	if d.Apply != nil {

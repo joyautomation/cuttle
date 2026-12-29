@@ -25,7 +25,8 @@ type PutBacker interface {
 	Fits(ctx context.Context, id, unit, dir string, pick func([]contract.LostList) (int, error)) map[string]bool
 	// KeepPutBack keeps the values with these ticks for the approval of id at approved, or
 	// nothing: ErrPutChanged when one of them isn't as it was.
-	KeepPutBack(ctx context.Context, unit, id string, approved time.Time, pick func([]contract.LostList) (int, error), ticks []string) error
+	// The values are in the lists that the picks choose.
+	KeepPutBack(ctx context.Context, unit, id string, approved time.Time, picks []func([]contract.LostList) (int, error), ticks []string) error
 	PutBacks() []PutBack
 	// UsePutBack has the next start of unit on commit follow the choice.
 	UsePutBack(unit, id, commit string, approved time.Time)
@@ -122,12 +123,19 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 		return nil, refused("only a revert puts old values back")
 	}
 	ticks, missing := map[string][]string{}, whyPutChanged
+	type place struct{ unit, what, name string }
+	ticked := map[place]bool{}
 	for u, l := range b.revertedLost(ctx, r) {
 		if l.PutWhy != "" {
 			missing = whyPutUnknown // no value of this unit has a tick now, changed or not
 		}
 		for _, v := range l.Values {
 			if v.Tick != "" && slices.Contains(a.PutBack, v.Tick) {
+				if p := (place{u, v.What, v.Name}); ticked[p] {
+					return nil, refused("two old values of " + cleanText(v.Name, 200, false) + " are ticked, and only one can be put back. Nothing was approved")
+				} else {
+					ticked[p] = true
+				}
 				ticks[u] = append(ticks[u], v.Tick)
 			}
 		}
@@ -139,12 +147,15 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 		}
 	}
 	for _, u := range slices.Sorted(maps.Keys(ticks)) {
-		pick, _, ok := b.whichList(ctx, r, u)
-		if !ok {
+		var picks []func([]contract.LostList) (int, error)
+		for _, l := range b.whichLists(ctx, r, u) {
+			picks = append(picks, l.pick)
+		}
+		if len(picks) == 0 {
 			return nil, refused(whyPutChanged)
 		}
 		units = append(units, u)
-		if err := b.Saved.KeepPutBack(ctx, u, id, at, pick, ticks[u]); errors.Is(err, ErrPutChanged) {
+		if err := b.Saved.KeepPutBack(ctx, u, id, at, picks, ticks[u]); errors.Is(err, ErrPutChanged) {
 			return nil, refused(whyPutChanged)
 		} else if err != nil {
 			b.Logf("builder: %s: keeping the old values of %s to be put back: %v", id, u, err)

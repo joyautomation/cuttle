@@ -40,6 +40,9 @@
     "reason": "Keep the trip."
   },
   "revert_of": "r-20261209-0007",
+  "reverts": [
+    "r-20261209-0007"
+  ],
   "round": 1,
   "commit": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
   "tree": "1234567890abcdef1234567890abcdef12345678",

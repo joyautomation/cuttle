@@ -105,7 +105,7 @@ func (b *Builder) alsoPuts(ctx context.Context, r store.Request, commit string) 
 		var reqs []api.AlsoRequest
 		for _, m := range ms {
 			x := by[m.ID]
-			if x == nil || !didNotTake(*x) || x.Merge != m.Commit || !failedOn(*x, u) || x.ID == r.RevertOf || revertedIn(ms, m.ID, by) {
+			if x == nil || !didNotTake(*x) || x.Merge != m.Commit || !failedOn(*x, u) || r.RevertOf.Names(x.ID) || revertedIn(ms, m.ID, by) {
 				continue
 			}
 			if ok, err := b.changesUnit(ctx, *x, u, differ); err != nil {
@@ -136,7 +136,7 @@ func failedOn(x store.Request, unit string) bool {
 
 // revertedIn: a request among ms, which the unit lacks, reverts id.
 func revertedIn(ms []Merge, id string, by map[string]*store.Request) bool {
-	return slices.ContainsFunc(ms, func(m Merge) bool { y := by[m.ID]; return y != nil && y.RevertOf == id })
+	return slices.ContainsFunc(ms, func(m Merge) bool { y := by[m.ID]; return y != nil && y.RevertOf.Names(id) })
 }
 
 // changesUnit: x's own change gives unit another version: files of its own or ones that every

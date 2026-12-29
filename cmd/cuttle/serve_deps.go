@@ -283,8 +283,8 @@ func (s savedChecks) Fits(ctx context.Context, id, unit, dir string, pick func([
 	return s.inst.Twins.CheckPutBack(ctx, s.inst.Nauts, id, unit, dir, vs)
 }
 
-func (s savedChecks) KeepPutBack(ctx context.Context, unit, id string, approved time.Time, pick func([]contract.LostList) (int, error), ticks []string) error {
-	err := s.inst.Nauts.KeepPutBack(ctx, unit, id, approved, pick, ticks)
+func (s savedChecks) KeepPutBack(ctx context.Context, unit, id string, approved time.Time, picks []func([]contract.LostList) (int, error), ticks []string) error {
+	err := s.inst.Nauts.KeepPutBack(ctx, unit, id, approved, picks, ticks)
 	if errors.Is(err, serve.ErrPutChanged) {
 		return builder.ErrPutChanged
 	}

@@ -118,7 +118,7 @@ func (e *orderEnv) one() {
 
 func (e *orderEnv) revert(target string) string {
 	e.t.Helper()
-	r, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "ana", State: store.Queued, RevertOf: target,
+	r, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "ana", State: store.Queued, RevertOf: store.Reverts(target),
 		Where: store.Where{Unit: "lift"}})
 	e.ok(err)
 	e.b.Wake()

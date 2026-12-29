@@ -275,18 +275,74 @@ func (r *Repo) Rebase(ctx context.Context, id, commit, onto string) (builder.Rep
 	return r.keepReplay(ctx, id, onto, "Rebase of request "+id+" onto "+onto[:12]+"\n", rp, err)
 }
 
-// Revert implements builder.Workspace: commit's change undone, on onto.
-// The reverted request's record file stays.
-func (r *Repo) Revert(ctx context.Context, id, commit, onto string) (builder.Replayed, error) {
+// Revert implements builder.Workspace: the commits' changes undone, on onto, as one commit.
+// The record files of the reverted requests stay.
+func (r *Repo) Revert(ctx context.Context, id string, commits []string, onto string) (builder.Replayed, error) {
 	if err := checkID(id); err != nil {
 		return builder.Replayed{}, err
 	}
-	parent, err := r.undone(ctx, commit, onto)
-	if err != nil {
-		return builder.Replayed{}, err
-	}
-	rp, err := r.revertTree(ctx, commit, onto, parent)
+	rp, err := r.revertAll(ctx, commits, onto, false)
 	return r.keepReplay(ctx, id, onto, "Revert (request "+id+")\n", rp, err)
+}
+
+// revertAll undoes one commit after the other, each on what the one before left, or gives the
+// first conflict and which commit it is about. What is between two is a commit that nothing
+// names: git 2.43 merges over a commit, and not over a tree. It has a fixed date, so that the same
+// steps give the same commits, however often a card is looked at.
+//
+// A card tries many lists that begin alike, so each step of a list is kept (undoSteps). It can't
+// change: it is made from two commits. A look whose time was over goes on from there the next time.
+// Only a look uses them: what is made is made from what git has now.
+func (r *Repo) revertAll(ctx context.Context, commits []string, onto string, look bool) (rp builder.Replayed, err error) {
+	if len(commits) == 0 {
+		return builder.Replayed{}, errors.New("gitws: no commit to revert")
+	}
+	if look {
+		defer func() {
+			if err != nil && ctx.Err() == nil { // git can have removed a commit that a step is about
+				r.stepMu.Lock()
+				r.undoSteps = nil
+				r.stepMu.Unlock()
+			}
+		}()
+	}
+	for i, c := range commits {
+		if i > 0 {
+			const date = "2000-01-01T00:00:00Z"
+			out, err := r.run(ctx, []string{"GIT_AUTHOR_DATE=" + date, "GIT_COMMITTER_DATE=" + date}, []byte("Between two reverts\n"),
+				"commit-tree", rp.Tree, "-p", onto, "-F", "-")
+			if err != nil {
+				return builder.Replayed{}, err
+			}
+			onto = strings.TrimSpace(string(out))
+		}
+		step := [2]string{onto, c}
+		r.stepMu.Lock()
+		kept, ok := r.undoSteps[step]
+		r.stepMu.Unlock()
+		if ok && look {
+			rp = kept
+		} else {
+			parent, err := r.undone(ctx, c, onto)
+			if err != nil {
+				return builder.Replayed{}, err
+			}
+			if rp, err = r.revertTree(ctx, c, onto, parent); err != nil {
+				return builder.Replayed{}, err
+			}
+			r.stepMu.Lock()
+			if r.undoSteps == nil || len(r.undoSteps) >= 1024 {
+				r.undoSteps = map[[2]string]builder.Replayed{}
+			}
+			r.undoSteps[step] = rp
+			r.stepMu.Unlock()
+		}
+		if rp.Conflict != "" {
+			rp.At = i
+			return rp, nil
+		}
+	}
+	return rp, nil
 }
 
 // undone checks what a revert is made of, and gives the commit it goes back to.
@@ -301,12 +357,12 @@ func (r *Repo) undone(ctx context.Context, commit, onto string) (string, error) 
 }
 
 // RevertTree implements builder.Workspace.
-func (r *Repo) RevertTree(ctx context.Context, commit, onto string) (builder.Replayed, error) {
-	parent, err := r.undone(ctx, commit, onto)
-	if err != nil {
-		return builder.Replayed{}, err
+func (r *Repo) RevertTree(ctx context.Context, commits []string, onto string) (builder.Replayed, error) {
+	look := len(commits) > 1
+	rp, err := r.revertAll(ctx, commits, onto, look)
+	if err != nil && look && ctx.Err() == nil { // what the kept steps are about can be gone; now none is kept
+		rp, err = r.revertAll(ctx, commits, onto, look)
 	}
-	rp, err := r.revertTree(ctx, commit, onto, parent)
 	if err != nil || rp.Conflict != "" {
 		return rp, err
 	}

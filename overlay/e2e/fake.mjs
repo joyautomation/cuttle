@@ -134,6 +134,11 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-undoway', fixture('detail_undo_overlap'));
 	add('r-undogone', fixture('detail_undo_gone'));
 	add('r-undorev', fixture('detail_undo'));
+	add('r-undotogether', fixture('detail_undo_together'));
+	add('r-undomay', fixture('detail_applied'), { undo: { of: undo.of, later: undo.later, later_more: 3, mixed: true, clean: true, same: [undo.later[0]], together: [refW('new'), undo.later[0], undo.of] } });
+	add('r-undoseveral', fixture('detail_undo_several'));
+	add('r-undomany', fixture('detail_undo_many'));
+	add('r-undoback', fixture('detail_undo_together'), { undo: { ...fixture('detail_undo_together').undo, back: [refW('old')] } });
 	add('r-undofailed', fixture('detail_failed'), { title: 'Revert: Seal-in rung', revert_of: 'r-undo', failed_reason: "the revert doesn't apply to main as it is now: it overlaps with what changed later in units/lift-station/programs/main.st", undo: { ...fixture('detail_undo_overlap').undo, of: undo.of } });
 	add('r-undowords', fixture('detail_undo'), { title: 'Long words', undo: { of: refW('of'), later: [refW('later')], mixed: true, clean: true, same: [refW('same')] } });
 	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });
@@ -289,7 +294,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
 			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : state.lostAnswer)); return; }
 			if (m[2] === 'revert' && state.refuseRevert) { Object.assign(details[m[1]], state.refuseRevert); res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'wrong_state', message: "store: request is applied: it can't be taken out alone: a later change overlaps with it" } })); return; }
-			if (m[2] === 'revert') { state.decisions.push({ id: m[1], action: 'revert', origin }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
+			if (m[2] === 'revert') { const chunks = []; for await (const c of req) chunks.push(c); const body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); state.decisions.push({ id: m[1], action: 'revert', origin, ...(body.together ? { together: body.together } : {}) }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
 			if (m[1] === 'r-revlost' && m[2] === 'approve') { // it knows the ticks of now only
 				const chunks = []; for await (const c of req) chunks.push(c);
 				const body = JSON.parse(Buffer.concat(chunks).toString());

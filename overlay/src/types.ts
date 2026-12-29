@@ -102,10 +102,13 @@ export interface UnitApply {
 export interface AlsoPut { unit: string; requests: { id: string; revert?: boolean }[] }
 /** A request by its title, '' when the request isn't kept any more. */
 export interface UndoRef { id: string; title: string }
-/** What reverting `of` takes out and leaves, on main as it is at the look. out: main no longer has it, and nothing else is
+/** with: the others that a revert of several takes out. together: on a change, all that one revert can take out instead, newest first and
+ * this change last. What reverting `of` takes out and leaves, on main as it is at the look. out: main no longer has it, and nothing else is
  * said but gone, the revert that took it out, and its state: only 'applied' says that the plant doesn't run `of` any more. later: what stays. mixed: what the revert gives has not run before. Neither clean nor overlap: whether it can be taken out
  * alone isn't known. way: who changed the files where it overlaps, newest first; not each has to be in the way. same: who changed the same files without an overlap; same_unknown: that couldn't be found out. */
-export interface Undo { of: UndoRef; out?: boolean; gone?: UndoRef; gone_state?: string; later: UndoRef[]; later_more?: number; mixed?: boolean; clean?: boolean; overlap?: boolean; way?: UndoRef[]; same?: UndoRef[]; same_more?: number; same_unknown?: boolean }
+export interface Undo { of: UndoRef; with?: UndoRef[]; together?: UndoRef[]; out?: boolean; gone?: UndoRef; gone_state?: string; later: UndoRef[]; later_more?: number; mixed?: boolean; clean?: boolean; overlap?: boolean; way?: UndoRef[]; same?: UndoRef[]; same_more?: number; same_unknown?: boolean;
+	/** back: older changes that come back with that, because a revert that goes out had taken them out. first: more changes than one revert takes would have to go; it is the newest of them, and can go alone. */
+	back?: UndoRef[]; first?: UndoRef }
 /** What the version that runs now didn't take over of what the unit had saved; names only. client.lost has the values. */
 export interface Lost { n: number; at: string; lines: UndoneLine[] }
 /** Without why and lines, every saved value fits. unit is empty while it isn't known which units it is about. */
@@ -114,8 +117,8 @@ export interface LostValue { kind: string; name: string; was?: string; started?:
 /** why there are no values: 'sign-in', the unit asks for one of its own; 'no-word', it can't be asked. */
 export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }>; reverted?: Record<string, RevertedUnit>; chosen?: Record<string, string[]> }
 /** On a revert in review: what the change it reverts made a unit lose, and the unit hasn't got back. now is absent when nothing is saved under the name, or when now_why says why it isn't given: 'old-list' or 'no-word'. tick, sent with the approval,
- * has the revert start with was; it is another one when was or now changes. unfit: the revert doesn't take was. put_why: 'checking' or 'unchecked', why no value has a tick. */
-export interface RevertedUnit { at?: string; values: { kind: string; what: string; name: string; was?: string; now?: string; now_why?: string; cut?: boolean; tick?: string; unfit?: boolean }[]; more?: number; some?: boolean; why?: string; put_why?: string }
+ * has the revert start with was; it is another one when was or now changes. unfit: the revert doesn't take was. before: the change that lost it, when the list has several old values of the name. put_why: 'checking' or 'unchecked', why no value has a tick. */
+export interface RevertedUnit { at?: string; values: { kind: string; what: string; name: string; was?: string; now?: string; now_why?: string; cut?: boolean; tick?: string; unfit?: boolean; before?: string }[]; more?: number; some?: boolean; why?: string; put_why?: string }
 /** Where a unit's saved state differs between the copy from before a version that failed and what that version left; names
  * only. back: the unit runs on the copy again; else nothing was put back. */
 export interface Undone { back: boolean; at: string; lines: UndoneLine[] }
@@ -141,7 +144,7 @@ export interface Detail {
 	state: State; where: Where; attachments: Attachment[]; base: string; branch: string;
 	rounds: Round[]; answers: { round: number; q: string; a: string; by?: string; via?: string }[];
 	comments: { round: number; by: string; via?: string; at: string; text: string }[];
-	flags: Flag[]; decision?: Decision; revert_of?: string; failed_reason?: string;
+	flags: Flag[]; decision?: Decision; revert_of?: string; /** what a revert takes out, newest first; revert_of is the text that is kept, never one id to compare with */ reverts?: string[]; failed_reason?: string;
 	/** the outside records a service filed the request for; [] for a person's */
 	refs: Ref[];
 	/** the service token's name, for a request a service filed; by is then "service:<name>" */

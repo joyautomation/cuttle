@@ -114,7 +114,7 @@ func (*Service) Stop(context.Context, api.Caller, string, api.StopBody) (api.Det
 	return api.Detail{}, no()
 }
 
-func (*Service) Revert(context.Context, api.Caller, string) (api.CreateResponse, error) {
+func (*Service) Revert(context.Context, api.Caller, string, api.RevertBody) (api.CreateResponse, error) {
 	return api.CreateResponse{}, no()
 }
 

@@ -79,7 +79,7 @@ func TestWhatStays(t *testing.T) {
 	}
 	by := map[string]*store.Request{}
 	for id, of := range map[string]string{"x": "", "y": "", "z": "", "ry": "y", "rry": "ry", "rold": "old", "rx": "x", "rx2": "x", "rrx": "rx"} {
-		by[id] = &store.Request{ID: id, RevertOf: of}
+		by[id] = &store.Request{ID: id, RevertOf: store.RevertList(of)}
 	}
 	for _, c := range []struct {
 		ms         []Merge // newest first, after x
@@ -95,7 +95,7 @@ func TestWhatStays(t *testing.T) {
 		{m("unkept", "y"), "unkept y", ""},
 		{nil, "", ""},
 	} {
-		ids, gone := stays(c.ms, "x", by)
+		ids, gone := stays(c.ms, []string{"x"}, by)
 		if strings.Join(ids, " ") != c.stay || gone != c.gone {
 			t.Errorf("%v: %v %q, want %q %q", c.ms, ids, gone, c.stay, c.gone)
 		}
@@ -116,7 +116,7 @@ func TestAnOverlapIsSaidBeforeTheClick(t *testing.T) {
 		t.Fatalf("%+v, want %s and %s", u, z, y)
 	}
 	n := e.count()
-	if _, err := s.Revert(e.ctx, front, x); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "can't be taken out alone") {
+	if _, err := s.Revert(e.ctx, front, x, api.RevertBody{}); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "can't be taken out alone") {
 		t.Errorf("the click: %v", err)
 	}
 	if e.count() != n {
@@ -132,7 +132,7 @@ func TestAnOverlapIsSaidBeforeTheClick(t *testing.T) {
 	if u = e.undo(x); u.Overlap || !u.Clean || ids(u.Later) != other {
 		t.Errorf("both reverted: %+v", u)
 	}
-	res, err := s.Revert(e.ctx, front, x)
+	res, err := s.Revert(e.ctx, front, x, api.RevertBody{})
 	e.ok(err)
 	e.one()
 	e.ok(e.approve(res.ID))
@@ -179,7 +179,7 @@ func TestARevertThatOverlapsLater(t *testing.T) {
 // slowUndo doesn't answer a dry run before its caller gives up.
 type slowUndo struct{ Workspace }
 
-func (slowUndo) RevertTree(ctx context.Context, _, _ string) (Replayed, error) {
+func (slowUndo) RevertTree(ctx context.Context, _ []string, _ string) (Replayed, error) {
 	<-ctx.Done()
 	return Replayed{}, ctx.Err()
 }
@@ -200,7 +200,7 @@ func TestADryRunWithoutAnAnswer(t *testing.T) {
 	if u == nil || u.Clean || u.Overlap || len(u.Way) != 0 || len(u.Same) != 0 || !u.SameUnknown || !u.Mixed || ids(u.Later) != y {
 		t.Errorf("%+v", u)
 	}
-	if _, err := s.Revert(e.ctx, front, x); err != nil {
+	if _, err := s.Revert(e.ctx, front, x, api.RevertBody{}); err != nil {
 		t.Errorf("the click: %v", err)
 	}
 	if time.Duration(undoTime) > 3*time.Second {
@@ -244,7 +244,7 @@ const liftMain = "units/lift/programs/main.st"
 func (e *orderEnv) refused(x, why string) {
 	e.t.Helper()
 	n := e.count()
-	if _, err := e.service().Revert(e.ctx, front, x); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), why) {
+	if _, err := e.service().Revert(e.ctx, front, x, api.RevertBody{}); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), why) {
 		e.t.Errorf("the click: %v, want %q", err, why)
 	}
 	if e.count() != n {
@@ -280,7 +280,7 @@ func TestAChangeTakenOutOrPutBackByHand(t *testing.T) {
 	if u := e.undo(x); u.Out || u.Gone != nil || !u.Clean || ids(u.Later) != other {
 		t.Errorf("back by hand: %+v", u)
 	}
-	if _, err := e.service().Revert(e.ctx, front, x); err != nil {
+	if _, err := e.service().Revert(e.ctx, front, x, api.RevertBody{}); err != nil {
 		t.Errorf("the click: %v", err)
 	}
 }
@@ -391,11 +391,11 @@ func (slowDiff) Diff(ctx context.Context, _, _ string) ([]api.FileDiff, error) {
 	return nil, ctx.Err()
 }
 
-func (w slowDiff) RevertTree(ctx context.Context, commit, onto string) (Replayed, error) {
+func (w slowDiff) RevertTree(ctx context.Context, commits []string, onto string) (Replayed, error) {
 	if err := ctx.Err(); err != nil {
 		return Replayed{}, err
 	}
-	return w.Workspace.RevertTree(ctx, commit, onto)
+	return w.Workspace.RevertTree(ctx, commits, onto)
 }
 
 // A long list of what was changed by hand leaves the dry run its time.

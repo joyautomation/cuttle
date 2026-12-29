@@ -58,7 +58,7 @@ func undo(t *testing.T, r *Repo, head, parent, change, main string) (got, git bu
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err = r.RevertTree(ctx, c1, m); err != nil {
+	if got, err = r.RevertTree(ctx, []string{c1}, m); err != nil {
 		t.Fatal(err)
 	}
 	return got, git, m
@@ -207,7 +207,7 @@ func TestThreeTagsUndoneInAnyOrder(t *testing.T) {
 					head = commitOf(t, r, head, before(base, "alarms:", strings.Join(left, "")))
 				}
 				for i, n := range order {
-					rp, err := r.RevertTree(ctx, merges[n], head)
+					rp, err := r.RevertTree(ctx, []string{merges[n]}, head)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -241,7 +241,7 @@ func TestALookAgainLeavesNoMore(t *testing.T) {
 	for i := range n {
 		now := time.Unix(int64(1e9+i*1000), 0)
 		r.Now = func() time.Time { return now }
-		if rp, err := r.RevertTree(ctx, c1, m); err != nil || rp.Conflict != "" {
+		if rp, err := r.RevertTree(ctx, []string{c1}, m); err != nil || rp.Conflict != "" {
 			t.Fatalf("%+v %v", rp, err)
 		}
 		var err error
@@ -513,7 +513,7 @@ func TestAConflictInCuttlesFolderStaysGits(t *testing.T) {
 	if err != nil || git.Conflict == "" {
 		t.Fatalf("no conflict: %+v %v", git, err)
 	}
-	if got, err := r.RevertTree(ctx, c1, m); err != nil || got.Conflict != git.Conflict || !slices.Equal(got.Paths, git.Paths) || got.Tree != "" {
+	if got, err := r.RevertTree(ctx, []string{c1}, m); err != nil || got.Conflict != git.Conflict || !slices.Equal(got.Paths, git.Paths) || got.Tree != "" {
 		t.Errorf("%+v %v, git says %+v", got, err, git)
 	}
 }
@@ -543,11 +543,11 @@ func TestARevertTakesOutListItems(t *testing.T) {
 	if rp, err := r.replayTree(ctx, m1, m2, base); err != nil || rp.Conflict == "" || !slices.Equal(rp.Paths, []string{y}) {
 		t.Fatalf("git alone finds no conflict, so this tests nothing: %+v %v", rp, err)
 	}
-	look, err := r.RevertTree(ctx, m1, m2)
+	look, err := r.RevertTree(ctx, []string{m1}, m2)
 	if err != nil || look.Conflict != "" || look.Paths != nil || look.Empty {
 		t.Fatalf("%+v %v", look, err)
 	}
-	made, err := r.Revert(ctx, id3, m1, m2)
+	made, err := r.Revert(ctx, id3, []string{m1}, m2)
 	if err != nil || made.Conflict != "" || made.Commit == "" || made.Tree != look.Tree {
 		t.Fatalf("%+v %v, looked at it was %s", made, err, look.Tree)
 	}
@@ -607,7 +607,7 @@ func TestTheConflictStaysGits(t *testing.T) {
 			if err != nil || git.Conflict == "" {
 				t.Fatalf("no conflict: %+v %v", git, err)
 			}
-			got, err := r.RevertTree(ctx, m1, m2)
+			got, err := r.RevertTree(ctx, []string{m1}, m2)
 			if err != nil || got.Conflict != git.Conflict || !slices.Equal(got.Paths, git.Paths) || got.Tree != "" {
 				t.Errorf("%+v %v, git says %+v", got, err, git)
 			}
@@ -656,7 +656,7 @@ func TestRandomRevertsAreGitsWhenClean(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := r.RevertTree(ctx, c1, c2)
+		got, err := r.RevertTree(ctx, []string{c1}, c2)
 		if err != nil {
 			t.Fatal(err)
 		}

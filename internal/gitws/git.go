@@ -32,6 +32,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/joyautomation/cuttle/internal/builder"
 )
 
 // Limits on what ingest takes from an agent's tree.
@@ -107,6 +109,9 @@ type Repo struct {
 
 	trace func(argv, env []string, dir string)
 	sync  func(path string) (time.Time, error) // syncPath, or a test's
+
+	stepMu    sync.Mutex
+	undoSteps map[[2]string]builder.Replayed // by the commit undone on, and the one undone (revertAll)
 }
 
 // Init creates an empty bare repo at dir with main as its default branch.

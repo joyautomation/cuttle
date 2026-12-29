@@ -98,7 +98,7 @@ func TestACardAndReverts(t *testing.T) {
 	e.wantAlso("a failed revert", y, lifts(api.AlsoRequest{ID: x, Revert: true}))
 	set(x, func(r *store.Request) { r.RevertOf = "" })
 
-	set(y, func(r *store.Request) { r.RevertOf = x })
+	set(y, func(r *store.Request) { r.RevertOf = store.Reverts(x) })
 	e.wantAlso("y reverts it", y, nil)
 	set(y, func(r *store.Request) { r.RevertOf = "" })
 
@@ -106,7 +106,7 @@ func TestACardAndReverts(t *testing.T) {
 	n := e.inReview(map[string]string{"units/tank/programs/x.st": "n"})
 	rv := e.inReview(map[string]string{"units/tank/programs/x.st": "m"})
 	e.lands(rv)
-	set(rv, func(r *store.Request) { r.RevertOf = x })
+	set(rv, func(r *store.Request) { r.RevertOf = store.Reverts(x) })
 	e.wantAlso("its revert is on main", n, nil)
 }
 

@@ -48,8 +48,10 @@ type Request struct {
 	Results int `json:"results,omitempty"`
 	// Record is the commit on main that holds .cuttle/requests/<id>.md:
 	// the merge for an approval, a commit of its own for a rejection.
-	Record   string `json:"record,omitempty"`
-	RevertOf string `json:"revert_of,omitempty"` // set on a request filed by /revert
+	Record string `json:"record,omitempty"`
+	// RevertOf is set on a request filed by /revert, and nowhere else: whatever it says, the
+	// request is a revert and no agent's.
+	RevertOf RevertList `json:"revert_of,omitempty"`
 	// Refs are the outside records a service filed the request for, such
 	// as a reef gap. Only a service sets them, at create;
 	// the merge carries one Cuttle-Ref trailer for each.

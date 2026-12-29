@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +39,7 @@ type fakeSvc struct {
 	applied  api.ApplyNowBody
 	again    api.ApplyAgainBody
 	stopped  api.StopBody
+	reverted api.RevertBody
 }
 
 func (s *fakeSvc) rec(c api.Caller, n string) {
@@ -99,8 +101,9 @@ func (s *fakeSvc) Stop(_ context.Context, c api.Caller, _ string, b api.StopBody
 	s.stopped = b
 	return api.Detail{}, nil
 }
-func (s *fakeSvc) Revert(_ context.Context, c api.Caller, _ string) (api.CreateResponse, error) {
+func (s *fakeSvc) Revert(_ context.Context, c api.Caller, _ string, b api.RevertBody) (api.CreateResponse, error) {
 	s.rec(c, "revert")
+	s.reverted = b
 	return api.CreateResponse{ID: "r2"}, nil
 }
 func (s *fakeSvc) Pickup(_ context.Context, c api.Caller, _ string, _ api.PickupBody) (api.Detail, error) {
@@ -234,6 +237,17 @@ func TestOriginRulesReachService(t *testing.T) {
 	for _, o := range []string{twinO, unitO, ""} {
 		if r := post("/_cuttle/api/requests/r1/stop", o, `{"phase":"ci"}`); r.StatusCode != 403 {
 			t.Errorf("stop from %q: %d", o, r.StatusCode)
+		}
+	}
+	for body, want := range map[string][]string{`{"together":["r-3","r-1"]}`: {"r-3", "r-1"}, `{}`: nil, ``: nil} {
+		if r := post("/_cuttle/api/requests/r1/revert", frontO, body); r.StatusCode != 201 || !slices.Equal(svc.reverted.Together, want) {
+			t.Errorf("revert with %q: %d %+v", body, r.StatusCode, svc.reverted)
+		}
+	}
+	svc.reverted = api.RevertBody{Together: []string{"none"}}
+	for _, body := range []string{`{"together":"r-3"}`, `{"also":["r-3"]}`, `{`, `{}{}`} {
+		if r := post("/_cuttle/api/requests/r1/revert", frontO, body); r.StatusCode != 400 || svc.reverted.Together[0] != "none" {
+			t.Errorf("revert with %q: %d %+v", body, r.StatusCode, svc.reverted)
 		}
 	}
 	if r := post("/_cuttle/api/requests/r1/stop", frontO, `{"phase":"push"}`); r.StatusCode != 200 || svc.stopped.Phase != "push" {

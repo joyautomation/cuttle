@@ -258,8 +258,8 @@ func (w *memWS) Rebase(ctx context.Context, id, commit, onto string) (Replayed, 
 	return Replayed{Commit: n, Tree: treeOf(files)}, nil
 }
 
-func (w *memWS) Revert(ctx context.Context, id, commit, onto string) (Replayed, error) {
-	rp, files := w.undo(commit, onto)
+func (w *memWS) Revert(ctx context.Context, id string, commits []string, onto string) (Replayed, error) {
+	rp, files := w.undo(commits, onto)
 	if rp.Conflict != "" {
 		return rp, nil
 	}
@@ -269,21 +269,24 @@ func (w *memWS) Revert(ctx context.Context, id, commit, onto string) (Replayed, 
 	return rp, nil
 }
 
-func (w *memWS) RevertTree(ctx context.Context, commit, onto string) (Replayed, error) {
-	rp, _ := w.undo(commit, onto)
+func (w *memWS) RevertTree(ctx context.Context, commits []string, onto string) (Replayed, error) {
+	rp, _ := w.undo(commits, onto)
 	return rp, nil
 }
 
-func (w *memWS) undo(commit, onto string) (Replayed, map[string]string) {
+func (w *memWS) undo(commits []string, onto string) (Replayed, map[string]string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	c := w.commits[commit]
-	after := clone(c.files)
-	delete(after, ".cuttle/requests/"+trailer(c, "Cuttle-Request")+".md")
-	before := w.commits[c.parent].files
-	files, conflict := w.replay(after, before, w.commits[onto].files)
-	if conflict != "" {
-		return Replayed{Conflict: conflict, Paths: strings.Split(strings.TrimPrefix(conflict, "CONFLICT (content): "), ", ")}, nil
+	files := w.commits[onto].files
+	for i, commit := range commits {
+		c := w.commits[commit]
+		after := clone(c.files)
+		delete(after, ".cuttle/requests/"+trailer(c, "Cuttle-Request")+".md")
+		before := w.commits[c.parent].files
+		var conflict string
+		if files, conflict = w.replay(after, before, files); conflict != "" {
+			return Replayed{Conflict: conflict, At: i, Paths: strings.Split(strings.TrimPrefix(conflict, "CONFLICT (content): "), ", ")}, nil
+		}
 	}
 	return Replayed{Tree: treeOf(files), Empty: treeOf(files) == treeOf(w.commits[onto].files)}, files
 }

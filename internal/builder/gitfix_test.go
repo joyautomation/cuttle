@@ -67,8 +67,8 @@ func TestGitFix(t *testing.T) {
 func TestTheCardHasTheCommands(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	theirs, first, second := strings.Repeat("a", 40), strings.Repeat("1", 40), strings.Repeat("2", 40)
-	e.b.WS = mergesAre{e.ws, []Merge{{ID: "r-9", Commit: "9"}, {ID: e.x, Commit: second}, {ID: e.get(e.rv).RevertOf, Commit: first}}}
-	for _, id := range []string{e.x, e.get(e.rv).RevertOf} {
+	e.b.WS = mergesAre{e.ws, []Merge{{ID: "r-9", Commit: "9"}, {ID: e.x, Commit: second}, {ID: string(e.get(e.rv).RevertOf), Commit: first}}}
+	for _, id := range []string{e.x, string(e.get(e.rv).RevertOf)} {
 		_, err := e.st.Update(id, func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
 		e.ok(err)
 	}
@@ -273,7 +273,7 @@ func TestADivergedMainIsNamed(t *testing.T) {
 // movedCase is a revert whose first look at the git server's main finds it changed by hand.
 func movedCase(t *testing.T) (e *cutEnv, ours string) {
 	e = aheadCase(t, "checkmain")
-	_, err := e.st.Update(e.get(e.rv).RevertOf, func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
+	_, err := e.st.Update(string(e.get(e.rv).RevertOf), func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
 	e.ok(err)
 	ours, err = e.b.ours(e.ctx)
 	e.ok(err)
@@ -359,7 +359,7 @@ func TestTheBranchWithOursIsLookedAtAgain(t *testing.T) {
 func TestABranchDeletedWhileOutForCIComesBackAfterAStop(t *testing.T) {
 	theirs := strings.Repeat("a", 40)
 	e := aheadCase(t, "out for CI")
-	_, err := e.st.Update(e.get(e.rv).RevertOf, func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
+	_, err := e.st.Update(string(e.get(e.rv).RevertOf), func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
 	e.ok(err)
 	e.fr.down(nil)
 	e.fr.mainErr = &RefusedError{Why: "changed by hand", Diverged: true, Theirs: theirs}
@@ -446,7 +446,7 @@ func TestOursIsNotTaken(t *testing.T) {
 func TestOursIsNotNeeded(t *testing.T) {
 	moved := &RefusedError{Why: "changed by hand", Diverged: true, Theirs: "abc"}
 	e := aheadCase(t, "out for CI")
-	_, err := e.st.Update(e.get(e.rv).RevertOf, func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
+	_, err := e.st.Update(string(e.get(e.rv).RevertOf), func(x *store.Request) error { x.Remote = &store.RemoteGate{MainPushed: true}; return nil })
 	e.ok(err)
 	e.fr.down(nil)
 	e.fr.mainErr = moved

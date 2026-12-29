@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,12 +30,15 @@ type fakeSaved struct {
 	hidden string
 	asked  []string
 	// entered, when set, makes Check wait until its context ends.
-	entered chan string
-	during  func() // happens while a check runs
-	wants   func(commit string) ([]string, error)
-	empty   map[string]bool     // units that have nothing saved
-	lists   []contract.LostList // the lists that are kept
-	lostErr error
+	entered  chan string
+	during   func() // happens while a check runs
+	wants    func(commit string) ([]string, error)
+	empty    map[string]bool     // units that have nothing saved
+	lists    []contract.LostList // the lists that are kept
+	lostErr  error
+	each     bool           // each list has a value of its own to be put back
+	pickTick map[int]string // the same, with these ticks
+	more     int            // values that a list leaves out
 	fakePutBack
 }
 
@@ -43,7 +47,11 @@ func (f *fakeSaved) LostAt(_ context.Context, unit string, pick func([]contract.
 	if err != nil || i < 0 {
 		return api.RevertedUnit{}, false, errors.Join(err, f.lostErr)
 	}
-	return api.RevertedUnit{Values: []api.RevertedValue{{Kind: contract.LostType, What: "tag", Name: "SecretName", Was: fmt.Sprintf("71.%d", i), Tick: f.tick, Fit: "fit"}}}, true, f.lostErr
+	v := api.RevertedValue{Kind: contract.LostType, What: "tag", Name: "SecretName", Was: fmt.Sprintf("71.%d", i), Tick: f.tick, Fit: "fit"}
+	if f.each || f.pickTick != nil {
+		v.Tick, v.Fit = cmp.Or(f.pickTick[i], fmt.Sprint(f.tick, i)), fmt.Sprint("fit", i)
+	}
+	return api.RevertedUnit{Values: []api.RevertedValue{v}, More: f.more}, true, f.lostErr
 }
 
 func (f *fakeSaved) Wants(commit string) ([]string, error) { return f.wants(commit) }

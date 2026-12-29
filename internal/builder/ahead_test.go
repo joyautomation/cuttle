@@ -483,7 +483,7 @@ func TestApplyNowRefuses(t *testing.T) {
 		"another tree":     {func(_ *cutEnv, s *ApplySeen) { s.Tree = "x" }, "moved on"},
 		"another approval": {func(_ *cutEnv, s *ApplySeen) { s.At = s.At.Add(1) }, "moved on"},
 		"another trouble":  {func(_ *cutEnv, s *ApplySeen) { s.Why = store.TroubleDiverged }, "moved on"},
-		"more goes along":  {func(e *cutEnv, _ *ApplySeen) { e.behind(e.get(e.rv).RevertOf) }, "goes along"},
+		"more goes along":  {func(e *cutEnv, _ *ApplySeen) { e.behind(string(e.get(e.rv).RevertOf)) }, "goes along"},
 		"no remote":        {func(e *cutEnv, _ *ApplySeen) { e.b.Remote = nil }, "without a git server"},
 		"twice":            {func(e *cutEnv, _ *ApplySeen) { e.ok(e.click(e.rv)) }, "already"},
 		"in review": {func(e *cutEnv, _ *ApplySeen) {
@@ -983,7 +983,7 @@ func (noHead) Head(context.Context) (string, error) { return "", errors.New("no"
 func TestSomethingElseGoesAlong(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	e.ok(e.click(e.rv))
-	e.behind(e.get(e.rv).RevertOf)
+	e.behind(string(e.get(e.rv).RevertOf))
 	merges := e.ws.merges
 	e.one()
 	if r := e.want(e.rv, store.Approved); r.Decision == nil || r.Decision.ApplyNow != nil || e.ws.merges != merges || r.Merge != "" {
@@ -999,7 +999,7 @@ func TestSomethingElseGoesAlong(t *testing.T) {
 	// One that is merged and still on its way, though it was named.
 	for _, runsIt := range []bool{false, true} { // its unit may have it already, when only the end wasn't saved
 		e = aheadCase(t, "checkmain")
-		along := e.get(e.rv).RevertOf
+		along := string(e.get(e.rv).RevertOf)
 		if !runsIt {
 			e.behind(along)
 		}
@@ -1234,7 +1234,7 @@ func TestWhatIsNamedIsWhatTheUnitsGet(t *testing.T) {
 func TestApplyNowIsForAPlainUndoAtTheMergeToo(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	e.ok(e.click(e.rv))
-	_, err := e.st.Update(e.get(e.rv).RevertOf, func(x *store.Request) error { x.Merge = "another"; return nil })
+	_, err := e.st.Update(string(e.get(e.rv).RevertOf), func(x *store.Request) error { x.Merge = "another"; return nil })
 	e.ok(err)
 	merges := e.ws.merges
 	e.one()

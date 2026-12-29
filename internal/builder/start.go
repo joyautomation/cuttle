@@ -487,9 +487,11 @@ func (s Start) undoneIn(commit string, ms []Merge, by map[string]*store.Request)
 		if r == nil || r.RevertOf == "" || off[r.ID] {
 			continue
 		}
-		off[r.RevertOf] = true
-		if bad := by[r.RevertOf]; bad != nil && bad.Merge != "" && s.Holds(commit, bad.Merge) {
-			return bad.ID
+		for _, id := range r.RevertOf.Words() { // newest first
+			off[id] = true
+			if bad := by[id]; bad != nil && bad.Merge != "" && s.Holds(commit, bad.Merge) {
+				return bad.ID
+			}
 		}
 	}
 	return ""

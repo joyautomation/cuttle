@@ -113,7 +113,7 @@ func TestEscapePlantedGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Merged(ctx, id1)
-	r.Revert(ctx, id2, m, m)
+	r.Revert(ctx, id2, []string{m}, m)
 	r.Rebase(ctx, id1, ing.Commit, m)
 	if b, err := os.ReadFile(marker); err == nil {
 		t.Fatalf("the canary ran: %s", b)

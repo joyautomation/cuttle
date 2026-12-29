@@ -399,18 +399,18 @@ func TestRebaseRevertMerge(t *testing.T) {
 
 	// Reverting request 1 undoes its change and keeps its record. The tree alone can be
 	// had before, with no commit and no branch.
-	only, err := r.RevertTree(ctx, m1, m4)
+	only, err := r.RevertTree(ctx, []string{m1}, m4)
 	if err != nil || only.Conflict != "" || only.Commit != "" {
 		t.Fatalf("the tree of the revert %+v %v", only, err)
 	}
 	if _, err := r.line(ctx, "rev-parse", "--verify", "refs/heads/req/r-20261210-0005"); err == nil {
 		t.Error("the tree of a revert left a branch")
 	}
-	rv, err := r.Revert(ctx, "r-20261210-0005", m1, m4)
+	rv, err := r.Revert(ctx, "r-20261210-0005", []string{m1}, m4)
 	if err != nil || rv.Conflict != "" || rv.Tree != only.Tree {
 		t.Fatalf("revert %+v %v, its tree was %s", rv, err, only.Tree)
 	}
-	if other, err := r.RevertTree(ctx, m2, m4); err != nil || other.Conflict == "" && other.Tree == only.Tree {
+	if other, err := r.RevertTree(ctx, []string{m2}, m4); err != nil || other.Conflict == "" && other.Tree == only.Tree {
 		t.Errorf("the tree of another revert: %+v %v", other, err)
 	}
 	sameMap(t, "reverted", treeFiles(t, r, rv.Commit), map[string]string{

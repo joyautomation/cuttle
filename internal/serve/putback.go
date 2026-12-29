@@ -136,19 +136,24 @@ func (h *NautHost) writePut(unit, request string, f putFile) error {
 }
 
 // KeepPutBack keeps those of unit's lost values whose Ticks are given, for the approval of request
-// at approved. It is ErrPutChanged, and nothing is kept, if one of them isn't offered now.
-func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approved time.Time, pick func([]contract.LostList) (int, error), ticks []string) error {
-	l, _, err := h.LostAt(ctx, unit, pick)
-	if err != nil {
-		return err
+// at approved, from the lists that the picks choose. It is ErrPutChanged, and nothing is kept, if one
+// of them isn't offered now, or two are for one place.
+func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approved time.Time, picks []func([]contract.LostList) (int, error), ticks []string) error {
+	var lost []WasLost
+	for _, pick := range picks {
+		l, _, err := h.LostAt(ctx, unit, pick)
+		if err != nil {
+			return err
+		}
+		lost = append(lost, l.Values...)
 	}
 	f := putFile{Approved: approved}
 	for _, t := range ticks {
-		i := slices.IndexFunc(l.Values, func(v WasLost) bool { return v.Tick != "" && v.Tick == t })
-		if i < 0 {
+		i := slices.IndexFunc(lost, func(v WasLost) bool { return v.Tick != "" && v.Tick == t })
+		if i < 0 || slices.ContainsFunc(f.Values, func(v PutValue) bool { return slices.Equal(v.Place, lost[i].put.Place) }) {
 			return ErrPutChanged
 		}
-		f.Values = append(f.Values, l.Values[i].put)
+		f.Values = append(f.Values, lost[i].put)
 	}
 	return h.plain(h.writePut(unit, request, f))
 }

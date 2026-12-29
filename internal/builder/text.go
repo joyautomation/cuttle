@@ -565,7 +565,7 @@ func Record(r store.Request) []byte {
 		Where       store.Where        `json:"where"`
 		Attachments []recordAttachment `json:"attachments"`
 		Base        string             `json:"base"`
-		RevertOf    string             `json:"revert_of,omitempty"`
+		RevertOf    store.RevertList   `json:"revert_of,omitempty"`
 		Refs        []store.Ref        `json:"refs,omitempty"`
 		PickedBy    string             `json:"picked_by,omitempty"`
 		Rounds      []roundMeta        `json:"rounds"`

@@ -5,6 +5,7 @@
 package front
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -735,7 +736,16 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 			reply(w, http.StatusOK, res, err)
 		}
 	case "revert":
-		res, err := f.Service.Revert(ctx, c, id)
+		var b api.RevertBody
+		body := bufio.NewReader(r.Body)
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{body, r.Body}
+		if _, err := body.Peek(1); err != io.EOF && !decode(w, r, &b) { // it can have no body
+			return
+		}
+		res, err := f.Service.Revert(ctx, c, id, b)
 		reply(w, http.StatusCreated, res, err)
 	case "pickup":
 		var b api.PickupBody

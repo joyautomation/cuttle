@@ -40,16 +40,16 @@ func TestWhoIsInTheWay(t *testing.T) {
 	m1 := landed(t, r, id1, map[string]string{"units/a/a.st": "a2\n", odd: "o2\n"})
 	m2 := landed(t, r, id2, map[string]string{odd: "o3\n"})
 	m3 := landed(t, r, id3, map[string]string{"units/ab/b.st": "b2\n"})
-	rp, err := r.RevertTree(ctx, m1, m3)
+	rp, err := r.RevertTree(ctx, []string{m1}, m3)
 	if err != nil || rp.Conflict == "" || !slices.Equal(rp.Paths, []string{odd}) {
 		t.Fatalf("%+v %v", rp, err)
 	}
-	if rp, err = r.RevertTree(ctx, m3, m3); err != nil || rp.Conflict != "" || rp.Paths != nil || rp.Tree == "" || rp.Empty {
+	if rp, err = r.RevertTree(ctx, []string{m3}, m3); err != nil || rp.Conflict != "" || rp.Paths != nil || rp.Tree == "" || rp.Empty {
 		t.Errorf("a clean one: %+v %v", rp, err)
 	}
 	// Taken out by another commit: nothing is left to do, though the record files stay.
 	m4 := landed(t, r, id4, map[string]string{"units/ab/b.st": "b1\n"})
-	if rp, err = r.RevertTree(ctx, m3, m4); err != nil || rp.Conflict != "" || !rp.Empty {
+	if rp, err = r.RevertTree(ctx, []string{m3}, m4); err != nil || rp.Conflict != "" || !rp.Empty {
 		t.Errorf("out already: %+v %v", rp, err)
 	}
 	for _, c := range []struct {
@@ -84,7 +84,7 @@ func TestAConflictOfADeletedFileNamesIt(t *testing.T) {
 	r, _ := newRepo(t, map[string]string{"units/a/a.st": "a1\n"})
 	m1 := landed(t, r, id1, map[string]string{"units/a/new.st": "n1\n"})
 	m2 := landed(t, r, id2, map[string]string{"units/a/new.st": "n2\n"})
-	rp, err := r.RevertTree(ctx, m1, m2)
+	rp, err := r.RevertTree(ctx, []string{m1}, m2)
 	if err != nil || rp.Conflict == "" || !slices.Equal(rp.Paths, []string{"units/a/new.st"}) {
 		t.Errorf("%+v %v", rp, err)
 	}

@@ -255,11 +255,19 @@ The approved change is a commit in the system repository: `git -C ~/cuttle-demo/
 To undo a change, press **Revert this change** on its card. It takes out only that change: later ones stay, and the card
 names them. That files a request of its own, which is checked and approved like any other. With later changes in it, that
 mix has not run on the plant before, and the card says so. When a later change overlaps with it, the change can't be taken
-out alone: the card names the later changes to the same file, and not each of them has to be in the way. Whole items that
+out alone. The card then finds what has to go with it, names that, and offers **Revert all 3 together** (or however many
+they are, up to 8): one request, one approval and one restart for all of them. It files exactly what the card named, or
+nothing if that has changed meanwhile. If a revert has to go with it, the older change that it took out comes back, and
+the card names that one. If more than 8 would have to go, the card names the newest: take them out one at a time from
+there. When nothing overlaps but later changes to the same file may need this one, the card also offers **Revert with 2
+later changes too** (or however many). That takes out **all** later changes to its files but reverts, not only those that
+need it. With no such offer, as when `main` was changed by hand, the card names the later changes to the same file,
+and not each of them has to be in the way. Whole items that
 the change added to a list in a YAML file, such as tags, can be taken out also when the items beside them changed later,
 as long as they are still there as the change left them. (Not in a list within an item of another list, nor in one
 written as `[a, b]`.) When main no
 longer has the change, the card says so, and which revert took it out, if one did.
+[Before you go back to an older version of Cuttle](#an-older-version-of-cuttle), let no revert of several changes be open.
 If only rules or tests fail on the revert, its card offers **Approve although checks failed**: a check can be newer
 than what the plant ran before the change. A failed build, and a check that didn't finish, can't be approved. The offer
 needs the `naut` of step 2, built from that commit in a clean clone: with a newer one, or one built with `-tags` or
@@ -408,7 +416,8 @@ that units on other instances can run it.
   change doesn't bring a value back by itself. (Only if the change takes out the unit's `retain:` section does a
   revert bring them back, until another version that saves values runs. The card says so.) The card of the revert lists
   the values that the change lost and that differ now, the old one and what is saved now, for as long as Cuttle has that
-  list. It says so when Cuttle can't tell what is saved now, or whether anything was lost. Tick an old value there and
+  list. (A revert of several changes lists what each of them lost. A value that two of them lost is there twice, each with
+  the change that lost it, the one from before all of them first. Only one of the two can be ticked.) It says so when Cuttle can't tell what is saved now, or whether anything was lost. Tick an old value there and
   the unit starts the revert with it; what you don't tick stays as it is now. If what is saved changes before you
   approve, the approval is refused once and that value is unticked. If it changes after, it stays, and the result says
   so. A revert that fails puts the unit back with what it had. If Cuttle dies while a revert with ticked values is being
@@ -458,6 +467,21 @@ that units on other instances can run it.
   its newest part then replaces `<unit>.log.1`, so what that file held of an earlier version is gone. A
   controller that outlives a killed Cuttle goes on writing, and nothing cuts its log until Cuttle runs again.
 - The example plant runs simulated; connecting real devices is not part of this page.
+
+## An older version of Cuttle
+
+Before you go back to an older version, finish or reject every **revert of several changes** that is still open: approve
+it and wait until its card says **applied**, or reject it. An older version can't tell what such a request is to take out.
+It never does only a part of it, but it can fail it, with words that don't say why (such as "the step failed 3 times").
+One that is applied stays applied, but an older version doesn't know which changes it took out: it offers to revert them again.
+
+To see whether one is open, look for a request in the list whose title begins with **Revert 2 changes**, **Revert 3
+changes** and so on, and that isn't **applied**, **rejected** or **failed**. In the state directory it is a file in
+`requests/` with several ids in `revert_of`:
+
+```sh manual
+grep -lE '"revert_of": "[^" ]+ ' ~/cuttle-demo/state/requests/*.json | xargs -r grep -HE '^  "state"'
+```
 
 ## More
 

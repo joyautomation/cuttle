@@ -144,7 +144,7 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 	landed, err := r.Land(ctx, spec(id2, merged, rp.Commit, rp.Tree), staged)
 	check("land", "main", merged, landed, err)
 
-	rv, err := r.Revert(ctx, id3, landed, landed)
+	rv, err := r.Revert(ctx, id3, []string{landed}, landed)
 	if rv.Conflict != "" {
 		t.Fatal(rv.Conflict)
 	}

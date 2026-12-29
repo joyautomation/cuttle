@@ -80,6 +80,13 @@ type CreateInput struct {
 	Unit string
 }
 
+// RevertBody is POST /requests/{id}/revert, which can also have no body at all.
+type RevertBody struct {
+	// Together takes out several changes in one revert: the ids of Undo.Together, as the card
+	// showed them. wrong_state, and nothing is filed, if it isn't that list any more.
+	Together []string `json:"together,omitempty"`
+}
+
 // CreateResponse is the 201 body of POST /requests and POST /requests/{id}/revert.
 type CreateResponse struct {
 	ID string `json:"id"`
@@ -132,6 +139,10 @@ type ListResponse struct {
 // renders and sends back on approve.
 type Detail struct {
 	store.Request
+	// Reverts are the requests that a revert takes out, newest first. revert_of, beside it, is the
+	// text that the request keeps, which can have several ids: read this one. nil when it is no
+	// revert, and when that text can't be read.
+	Reverts []string `json:"reverts,omitempty"`
 	// Lease shadows the request's own: the runner's name, the round and
 	// the times, never the ids.
 	Lease    *LeaseView          `json:"lease,omitempty"`
@@ -233,7 +244,9 @@ type AlsoRequest struct {
 // Undo is about main as it is at the look. What couldn't be found out in time is left out:
 // none of Clean, Overlap and Out is then set.
 type Undo struct {
-	Of UndoRef `json:"of"` // the change that is taken out
+	Of UndoRef `json:"of"` // the change that is taken out, the oldest of them
+	// With are the others that a revert of several takes out, newest first.
+	With []UndoRef `json:"with,omitempty"`
 	// Out: main no longer has the change, and nothing else is said but Gone, the revert that
 	// took it out, if a request did, and GoneState, that one's state. Only "applied" says that
 	// the plant doesn't run the change any more.
@@ -258,6 +271,19 @@ type Undo struct {
 	SameMore int       `json:"same_more,omitempty"`
 	// SameUnknown: there are later changes, and whether Same has any couldn't be found out.
 	SameUnknown bool `json:"same_unknown,omitempty"`
+	// Together is on a change that overlaps, or has a Same: all that one revert can take out
+	// instead, newest first and this change last. With an overlap it is exactly what has to go,
+	// otherwise every later change to a file of it goes too. Their ids are what RevertBody has.
+	// None when there is no such revert, or that isn't known.
+	Together []UndoRef `json:"together,omitempty"`
+	// Back are the older changes that come back with that, or with this revert of several: a
+	// revert among those that go out had taken them out.
+	Back []UndoRef `json:"back,omitempty"`
+	// First: more changes than one revert takes would have to go out together. It is the newest of
+	// them, and can go alone.
+	First *UndoRef `json:"first,omitempty"`
+	// Unsure: not everything could be found out in time. It is for the builder.
+	Unsure bool `json:"-"`
 }
 
 // UndoRef is a request by its title, which is "" when the request isn't kept any more.
@@ -907,7 +933,7 @@ type Service interface {
 	// for any other request. Same rights as a decision: the front, a
 	// person.
 	Stop(ctx context.Context, c Caller, id string, b StopBody) (Detail, error)
-	Revert(ctx context.Context, c Caller, id string) (CreateResponse, error)
+	Revert(ctx context.Context, c Caller, id string, b RevertBody) (CreateResponse, error)
 	// Pickup takes on someone else's queued request as the caller's own
 	//; Drop gives it back.
 	Pickup(ctx context.Context, c Caller, id string, b PickupBody) (Detail, error)
@@ -992,6 +1018,9 @@ type RevertedValue struct {
 	// as they are here. "" when Was can't be put back.
 	Tick  string `json:"tick,omitempty"`
 	Unfit bool   `json:"unfit,omitempty"` // the revert doesn't take Was
+	// Before is the change that lost it, by its title, when the list has more than one old value of
+	// the name. Only one of them can be put back.
+	Before string `json:"before,omitempty"`
 	// Fit stands for Was alone, and is for the builder.
 	Fit string `json:"-"`
 }

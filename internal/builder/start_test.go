@@ -111,7 +111,7 @@ func waiting(i int) store.Request {
 	return r
 }
 
-func undoes(r store.Request, id string) store.Request { r.RevertOf = id; return r }
+func undoes(r store.Request, id string) store.Request { r.RevertOf = store.Reverts(id); return r }
 
 var yes, no = true, false
 
@@ -564,7 +564,7 @@ func TestAUnitThatCantRunTheStartRunsWhatItRan(t *testing.T) {
 		"the remote lacks it":    {half(undoes(done(2, nil), "r-1"), "m1"), asked{held: "m1"}},
 		"an ordinary one pushed": {half(done(2, &yes), "m1"), asked{held: "m2"}},
 	} {
-		undone := c.rv.RevertOf
+		undone := string(c.rv.RevertOf)
 		for _, how := range []string{"error", "sick"} {
 			h := &history{t: t, n: 2, reqs: []store.Request{done(1, &yes), c.rv}, remote: c.remote}
 			for range 2 { // the second start is as the first
@@ -650,7 +650,7 @@ func TestAStartDoesNotTryAFailedChangeAgain(t *testing.T) {
 			if ua.OK || !ua.NotTried || !ua.RolledBack || ua.Commit != "m1" || rec.Ran("tank") != "m1" {
 				t.Errorf("%s: %+v", name, ua)
 			}
-			if want := []api.StartFailed{{Unit: "tank", Commit: "m1", Request: "r-2", StillHas: c.x.RevertOf, NotTried: true}}; !slices.Equal(st.StartFailed, want) {
+			if want := []api.StartFailed{{Unit: "tank", Commit: "m1", Request: "r-2", StillHas: string(c.x.RevertOf), NotTried: true}}; !slices.Equal(st.StartFailed, want) {
 				t.Errorf("%s: %+v", name, st.StartFailed)
 			}
 			if log := strings.Join(h.log, "\n"); !strings.Contains(log, "tank didn't take the change r-2 before") || !strings.Contains(log, "tank runs m1, as before the restart") {
@@ -786,6 +786,7 @@ func TestWhichUndoneChangeAUnitStillHas(t *testing.T) {
 		"and that is undone too":   {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), undoes(done(3, nil), "r-2"), half(undoes(done(4, nil), "r-3"), "m1")}, "r-1"},
 		"it has the undoing":       {[]store.Request{done(1, nil), undoes(done(2, nil), "r-1"), half(done(3, nil), "m2")}, ""},
 		"it never had the change":  {[]store.Request{done(1, nil), done(2, nil), half(undoes(done(3, nil), "r-2"), "m1")}, ""},
+		"only the older of two":    {[]store.Request{done(1, nil), done(2, nil), half(undoes(done(3, nil), "r-2 r-1"), "m1")}, "r-1"},
 		"nothing was undone":       {[]store.Request{done(1, nil), half(done(2, nil), "m1")}, ""},
 	} {
 		n := len(c.reqs)
