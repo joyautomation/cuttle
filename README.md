@@ -475,7 +475,7 @@ To see whether one is open, look for a request in the list whose title begins wi
 changes** and so on, and that isn't **applied**, **rejected** or **failed**. In the state directory it is a file in
 `requests/` with several ids in `revert_of`:
 
-```sh
+```sh manual
 grep -lE '"revert_of": "[^" ]+ ' ~/cuttle-demo/state/requests/*.json | xargs -r grep -HE '^  "state"'
 ```
 
