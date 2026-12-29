@@ -312,6 +312,16 @@ func TestTogetherWithARevertOfAnOlderChange(t *testing.T) {
 	if u := e.undo(x); !u.Clean || ids(u.Same) != z+" "+y || len(u.Together) != 0 || len(u.Back) != 0 {
 		t.Errorf("the others need the older change back: %+v", u)
 	}
+
+	// It changed the same file, and nothing overlaps: it can't need what came after its own change.
+	e = orderSetup(t)
+	a = e.onPlant(lift("1"))
+	x, y = e.onPlant(lift("2")), e.onPlant(lift("1"))
+	r = undone(e, a)
+	z = e.onPlant(lift("2"))
+	if u := e.undo(x); !u.Clean || ids(u.Later) != z+" "+r+" "+y || ids(u.Same) != z+" "+y {
+		t.Errorf("the revert %s may need it: %+v", r, u)
+	}
 }
 
 // slowSeveral has no answer in time for a list.
