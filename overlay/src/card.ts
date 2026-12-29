@@ -404,36 +404,43 @@ export function followLines(f: Follows, units: UnitStatus[] = []): { now: string
 }
 
 const short = (c?: string): string => clean(c ?? '').slice(0, 12);
-const reportedUnit = (u: ReportedUnit): { text: string; bad: boolean } => {
-	const n = clean(u.unit);
+/** then: the instance is silent, so each line is of what was, also when it is read alone. */
+const reportedUnit = (u: ReportedUnit, then: boolean): { text: string; bad: boolean } => {
+	const n = clean(u.unit), runs = then ? 'ran' : 'runs', is = then ? 'was' : 'is';
 	switch (u.state) {
-		case 'runs': return { text: `${n} runs the approved version`, bad: false };
-		case 'unhealthy': return { text: `${n} runs the approved version and is not healthy`, bad: true };
-		case 'other': return { text: `${n} runs another version, ${short(u.commit)}`, bad: false };
-		case 'refused': return { text: `${n} didn't take the approved version and ${u.commit ? `runs ${short(u.commit)}` : 'is down'}`, bad: true };
-		case 'extra': return { text: `It says that it runs ${n}, which ${u.on ? `belongs to ${clean(u.on)}` : 'isn\'t one of its units'}`, bad: true };
-		case 'down': return { text: `${n} is down`, bad: true };
+		case 'runs': return { text: `${n} ${runs} the approved version`, bad: false };
+		case 'unhealthy': return { text: `${n} ${runs} the approved version and ${is} not healthy`, bad: true };
+		case 'other': return { text: `${n} ${runs} another version, ${short(u.commit)}`, bad: false };
+		case 'refused': return { text: `${n} didn't take the approved version and ${u.commit ? `${runs} ${short(u.commit)}` : `${is} down`}`, bad: true };
+		case 'extra': return { text: `It ${then ? 'said that it ran' : 'says that it runs'} ${n}, which ${u.on ? `belongs to ${clean(u.on)}` : 'isn\'t one of its units'}`, bad: true };
+		case 'alone': return { text: `${n} ${runs} ${short(u.commit)}`, bad: false };
+		case 'alone-unhealthy': return { text: `${n} ${runs} ${short(u.commit)} and ${is} not healthy`, bad: true };
+		case 'down': return { text: `${n} ${is} down`, bad: true };
 	}
 	return { text: `${n}: unknown`, bad: true };
 };
-const REPORTED: Record<string, string> = {
-	refused: 'It doesn\'t obey the newest go-ahead that it saw: its own page says why.',
-	waiting: 'It starts no unit and waits for a person: see its own page.',
-	trouble: 'It can\'t get or apply anything newer now: its own page says why.',
+const REPORTED: Record<string, [now: string, then: string]> = {
+	refused: ['It doesn\'t obey the newest go-ahead that it saw: its own page says why.', 'It didn\'t obey the newest go-ahead that it saw: its own page says why.'],
+	waiting: ['It starts no unit and waits for a person: see its own page.', 'It started no unit and waited for a person: see its own page.'],
+	trouble: ['It can\'t get or apply anything newer now: its own page says why.', 'It couldn\'t get or apply anything newer: its own page says why.'],
 };
 /** What another instance reports, a line each. It is that instance's word: Cuttle checks none of it. bad: something for a person to look at. */
 export function reportedLines(r: ReportedInstance): { text: string; bad: boolean }[] {
 	const out: { text: string; bad: boolean }[] = [];
-	if (r.heard === 'never') out.push({ text: 'Never heard. Nothing says what it runs.', bad: false });
-	else if (r.heard !== 'now') out.push({ text: `NOT HEARD SINCE ${r.at ? when(r.at) : 'CUTTLE STARTED'}. What it reported then:`, bad: true });
+	const never = r.heard === 'never', then = r.heard !== 'now';
+	if (never) out.push({ text: 'Never heard. Nothing says what it runs.', bad: false });
+	else if (then) out.push({ text: `NOT HEARD SINCE ${r.at ? when(r.at) : 'CUTTLE STARTED'}. What it reported then:`, bad: true });
 	if (r.newer) out.push({ text: 'Its reports are in a newer form than this Cuttle can read: update the builder.', bad: true });
 	if (r.out) out.push({ text: 'The system doesn\'t name it any more, so its units should stop.', bad: false });
-	if (r.heard === 'never') return out;
-	if (!r.number) out.push({ text: 'It has no go-ahead yet.', bad: false });
-	else if (r.number !== r.newest) out.push({ text: `It is on go-ahead number ${r.number}, and the newest is ${r.newest}.`, bad: false });
-	if (REPORTED[r.state ?? '']) out.push({ text: REPORTED[r.state!], bad: true });
-	for (const u of r.units) { const l = reportedUnit(u); out.push({ text: `${l.text}.`, bad: l.bad }); }
-	if (!r.units.length) out.push({ text: 'It reports no unit.', bad: false });
+	if (r.unread) out.push({ text: `What was approved for it can't be read now${never ? '' : ', so what it reports is compared with nothing'}. Cuttle's log says why.`, bad: true });
+	if (never) return out;
+	if (!r.number) out.push({ text: then ? 'It had no go-ahead yet.' : 'It has no go-ahead yet.', bad: false });
+	else if (r.unread) out.push({ text: `It ${then ? 'was' : 'is'} on go-ahead number ${r.number}.`, bad: false });
+	else if (r.number !== r.newest) out.push({ text: `It ${then ? 'was' : 'is'} on go-ahead number ${r.number}, and the newest is ${r.newest}.`, bad: false });
+	const held = REPORTED[r.state ?? ''];
+	if (held) out.push({ text: held[then ? 1 : 0], bad: true });
+	for (const u of r.units) { const l = reportedUnit(u, then); out.push({ text: `${l.text}.`, bad: l.bad }); }
+	if (!r.units.length) out.push({ text: then ? 'It reported no unit.' : 'It reports no unit.', bad: false });
 	return out;
 }
 

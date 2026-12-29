@@ -298,12 +298,12 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	instances?: ReportedInstance[];
 }
 /** What another instance says it runs, beside what was signed for it. heard: now, once (not since `at`, or since Cuttle started) or never.
- * newer: its last report can't be read here. out: the system doesn't name it any more. number: the go-ahead that it obeys; newest: the newest one. */
+ * newer: its last report can't be read here. unread: what was signed for it can't be read, so nothing is compared. out: the system doesn't name it any more. number: the go-ahead that it obeys; newest: the newest one. */
 export interface ReportedInstance {
-	name: string; heard: 'now' | 'once' | 'never' | string; at?: string; newer?: boolean; out?: boolean; number?: number; newest: number;
+	name: string; heard: 'now' | 'once' | 'never' | string; at?: string; newer?: boolean; unread?: boolean; out?: boolean; number?: number; newest: number;
 	state?: 'ok' | 'refused' | 'waiting' | 'trouble' | string; cuttle?: string; naut?: string; units: ReportedUnit[];
 }
-export interface ReportedUnit { unit: string; state: 'runs' | 'unhealthy' | 'other' | 'refused' | 'down' | 'extra' | string; commit?: string; on?: string }
+export interface ReportedUnit { unit: string; state: 'runs' | 'unhealthy' | 'other' | 'refused' | 'down' | 'extra' | 'alone' | 'alone-unhealthy' | string; commit?: string; on?: string }
 /** number: 0 or absent before the first go-ahead. waiting: why no unit is started. refused: why the newest go-ahead isn't obeyed. */
 export interface Follows {
 	builder?: string; number?: number; made?: string; commit?: string; not_named?: boolean; heard_at?: string; without_server?: boolean;

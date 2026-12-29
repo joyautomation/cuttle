@@ -590,6 +590,8 @@ type ReportedInstance struct {
 	// Newer: its last report was in a form that this Cuttle can't read. The rest is from
 	// the one before.
 	Newer bool `json:"newer,omitempty"`
+	// Unread: what was signed for it can't be read now, so nothing is compared with it.
+	Unread bool `json:"unread,omitempty"`
 	// Out: the newest go-ahead doesn't name it any more.
 	Out    bool   `json:"out,omitempty"`
 	Number uint64 `json:"number,omitempty"` // of the go-ahead that it obeys; 0: none
@@ -609,6 +611,9 @@ const (
 	ReportedRefused   = "refused"   // it didn't take that version, and runs Commit
 	ReportedDown      = "down"      // it doesn't run
 	ReportedExtra     = "extra"     // it runs, and that version has it nowhere, or on On
+	// With Unread: it runs Commit, and is healthy or not.
+	ReportedAlone          = "alone"
+	ReportedAloneUnhealthy = "alone-unhealthy"
 )
 
 // ReportedUnit is one unit of ReportedInstance.

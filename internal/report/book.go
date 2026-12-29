@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -64,7 +65,8 @@ type Book struct {
 	mu    sync.Mutex
 	last  map[string]entry
 	tried map[string]time.Time // when each token's last call came
-	told  map[string]time.Time // when a refusal of an instance's was logged last
+	told  map[string]time.Time // when each kind of line was logged last
+	known Signed               // the last one that could be read, for when none can be
 
 	saving sync.Mutex
 }
@@ -112,7 +114,10 @@ func (b *Book) Open(state string) {
 			err = e.Report.check()
 		}
 	}
-	if err != nil || in.V != Form {
+	if err == nil && in.V != Form {
+		err = fmt.Errorf("it has form %d, and this Cuttle reads %d", in.V, Form)
+	}
+	if err != nil {
 		b.Logf("WARNING: %s can't be used, so no instance counts as heard until it reports again: %v", b.path, err)
 		return
 	}
@@ -126,23 +131,23 @@ func (b *Book) Take(ctx context.Context, from string, body io.Reader) error {
 	err := b.take(ctx, from, body)
 	var no *Refusal
 	if errors.As(err, &no) && no.Status != http.StatusTooManyRequests {
-		b.tell(from, no.Why)
+		b.tell("refused "+from, "a report of %s is refused: %s", from, no.Why)
 	}
 	return err
 }
 
-// tell logs a refusal, at most once a minute for each instance.
-func (b *Book) tell(from, why string) {
+// tell logs a line, at most once a minute for each kind.
+func (b *Book) tell(kind, format string, a ...any) {
 	b.mu.Lock()
 	now := b.now()
-	was, ok := b.told[from]
+	was, ok := b.told[kind]
 	quiet := ok && now.Sub(was) < time.Minute
 	if !quiet {
-		b.told[from] = now
+		b.told[kind] = now
 	}
 	b.mu.Unlock()
 	if !quiet {
-		b.Logf("a report of %s is refused: %s", from, why)
+		b.Logf(format, a...)
 	}
 }
 
@@ -235,7 +240,7 @@ func (b *Book) save() {
 		err = replace(b.path, data)
 	}
 	if err != nil {
-		b.Logf("what the instances reported can't be saved: %v", err)
+		b.tell("save", "what the instances reported can't be saved: %v", err)
 	}
 }
 
@@ -259,12 +264,31 @@ func replace(path string, data []byte) error {
 // back hides no silence, and the other one stands still while the machine sleeps.
 func gap(now, t time.Time) time.Duration { return max(now.Sub(t), now.Round(0).Sub(t.Round(0))) }
 
-// News is each instance beside what was signed for it, by name. None when nothing is signed.
-func (b *Book) News(ctx context.Context) []api.ReportedInstance {
-	sg, err := b.Signed(ctx)
-	if err != nil {
-		return nil
+// heardAt is t, a time of this run of Cuttle, by the wall clock as it is now: one that was set
+// back since would put it in the future.
+func heardAt(now, t time.Time) time.Time {
+	if !t.Round(0).After(now.Round(0)) {
+		return t
 	}
+	return now.Round(0).Add(-gap(now, t))
+}
+
+// signed is the newest go-ahead, or the last one that could be read and false.
+func (b *Book) signed(ctx context.Context) (Signed, bool) {
+	sg, err := b.Signed(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil {
+		return b.known, false
+	}
+	b.known = sg
+	return sg, true
+}
+
+// News is each instance beside what was signed for it, by name. When that can't be read, it is
+// what each says by itself. None while nothing was ever signed or reported.
+func (b *Book) News(ctx context.Context) []api.ReportedInstance {
+	sg, ok := b.signed(ctx)
 	b.mu.Lock()
 	now, last := b.now(), maps.Clone(b.last)
 	b.mu.Unlock()
@@ -281,35 +305,75 @@ func (b *Book) News(ctx context.Context) []api.ReportedInstance {
 		if n == sg.Builder || !named && !b.Known(n) {
 			continue
 		}
+		named = named || !ok // nobody can say that it is out
 		e, had := last[n]
-		r := api.ReportedInstance{Name: n, Heard: api.HeardNever, Out: !named, Newest: sg.Number, Newer: e.newer, Units: []api.ReportedUnit{}}
+		r := api.ReportedInstance{Name: n, Heard: api.HeardNever, Out: !named, Newest: sg.Number, Newer: e.newer, Unread: !ok, Units: []api.ReportedUnit{}}
 		if had && e.Report.V != 0 {
 			r.Heard, r.Number, r.State, r.Cuttle, r.Naut = api.HeardOnce, e.Report.Obeys.Number, e.Report.State, e.Report.Cuttle, e.Report.Naut
-			if at := e.At.Round(0).UTC().Truncate(time.Second); !at.After(now) {
+			at := e.At
+			if e.fresh {
+				at = heardAt(now, at)
+			}
+			if at = at.Round(0).UTC().Truncate(time.Second); !at.After(now) {
 				r.At = &at
 			}
 			if e.fresh && gap(now, e.At) < silentAfter {
 				r.Heard = api.HeardNow
 			}
-			r.Units = b.units(ctx, n, commit, sg, e.Report.Units)
+			var homes map[string]string
+			if ok {
+				homes = b.homes(ctx, commit, sg)
+			}
+			if r.Unread = homes == nil; r.Unread {
+				r.Units = alone(e.Report.Units)
+			} else {
+				r.Units = units(n, commit, homes, e.Report.Units)
+			}
 		}
 		out = append(out, r)
 	}
 	return out
 }
 
+// homes gives the instance that each unit is on in commit, the version signed for an instance.
+// nil: it can't be read.
+func (b *Book) homes(ctx context.Context, commit string, sg Signed) map[string]string {
+	if commit == "" { // it is out: the version that the others run says whose a unit is
+		commit = sg.Commits[sg.Builder]
+	}
+	homes, err := b.Homes(ctx, commit)
+	switch {
+	case err != nil:
+		b.tell("units", "the units of the version %s can't be read: %v", commit, err)
+		return nil
+	case homes == nil:
+		return map[string]string{}
+	}
+	return homes
+}
+
+// alone is what an instance says of its units, with nothing to compare it with.
+func alone(said []Unit) []api.ReportedUnit {
+	out := []api.ReportedUnit{}
+	for _, u := range said {
+		x := api.ReportedUnit{Unit: u.Unit, Commit: u.Commit, State: api.ReportedAlone}
+		switch {
+		case u.Commit == "":
+			x.State = api.ReportedDown
+		case !u.Healthy:
+			x.State = api.ReportedAloneUnhealthy
+		}
+		out = append(out, x)
+	}
+	slices.SortFunc(out, byUnit)
+	return out
+}
+
+func byUnit(a, b api.ReportedUnit) int { return strings.Compare(a.Unit, b.Unit) }
+
 // units puts what the instance name says of its units beside the version that was signed for
 // it. A unit is only ever shown as that instance's, whoever's it is.
-func (b *Book) units(ctx context.Context, name, commit string, sg Signed, said []Unit) []api.ReportedUnit {
-	at := commit
-	if at == "" { // it is out: the version that the others run says whose a unit is
-		at = sg.Commits[sg.Builder]
-	}
-	homes, err := b.Homes(ctx, at)
-	if err != nil {
-		b.tell(name, "the units of the version "+at+" can't be read: "+err.Error())
-		return []api.ReportedUnit{}
-	}
+func units(name, commit string, homes map[string]string, said []Unit) []api.ReportedUnit {
 	out := []api.ReportedUnit{}
 	seen := map[string]bool{}
 	for _, u := range said {
@@ -339,6 +403,6 @@ func (b *Book) units(ctx context.Context, name, commit string, sg Signed, said [
 			out = append(out, api.ReportedUnit{Unit: u, State: api.ReportedDown})
 		}
 	}
-	slices.SortFunc(out, func(a, b api.ReportedUnit) int { return strings.Compare(a.Unit, b.Unit) })
+	slices.SortFunc(out, byUnit)
 	return out
 }

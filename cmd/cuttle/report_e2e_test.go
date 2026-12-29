@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/report"
 )
 
 // b tells the builder what it runs: after an approval, one that its unit doesn't take, a stop
@@ -76,9 +78,25 @@ func TestAnInstanceReports(t *testing.T) {
 		}
 	}
 
+	// With --runner-addr the front takes no report, not even with the right token.
+	own, _ := os.ReadFile(token)
+	req, err := http.NewRequest("POST", p.origin+report.Path, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(own)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(said), "--runner-addr") {
+		t.Errorf("a report to the front: %d %s", resp.StatusCode, said)
+	}
+
 	// The token of another instance, which b has by mistake: b's page says it, and the builder
 	// takes nothing from it, for either.
-	own, _ := os.ReadFile(token)
 	other := filepath.Join(p.tmp, "c.token")
 	p.run(true, "instance-token", "add", "--state", p.e2e.state, "--name", "c", "--out", other)
 	if err := os.Rename(other, token); err != nil {

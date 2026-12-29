@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -242,23 +243,47 @@ func TestWhoMayReport(t *testing.T) {
 func TestRoutesAreInTheLists(t *testing.T) {
 	mux := regexp.MustCompile(`NewServeMux\(|\.HandleFunc\(|\.Handle\(|http\.DefaultServeMux`)
 	n := 0
-	for _, dir := range []string{".", "../proxy", "../report", "../instance", "../follow", "../../cmd/cuttle"} {
-		fs, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		for _, p := range fs {
-			if strings.HasSuffix(p, "_test.go") {
-				continue
-			}
-			n++
-			b, err := os.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if m := mux.Find(b); m != nil && p != "routes.go" {
-				t.Errorf("%s has %s: put the route into a list (routes.go)", p, m)
-			}
+	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && (d.Name() == "node_modules" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") && p != "../.."):
+			return filepath.SkipDir
+		case d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go"):
+			return nil
+		}
+		n++
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if m := mux.Find(b); m != nil && p != filepath.Join("..", "..", "internal", "front", "routes.go") {
+			t.Errorf("%s has %s: put the route into a list (routes.go)", p, m)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 200 {
+		t.Errorf("only %d files", n)
+	}
+}
+
+// An error of ours is logged once a minute, and each report gets its answer.
+func TestInstanceErrorsLoggedOnce(t *testing.T) {
+	n := 0
+	h := (&Instances{Reports: &fakeReports{err: errors.New("no go-ahead yet")}, Lookup: func(string) (string, error) { return "b", nil },
+		Logf: func(string, ...any) { n++ }}).Handler()
+	for range 3 {
+		r := httptest.NewRequest("POST", report.Path, strings.NewReader("{}"))
+		r.Header.Set("Authorization", "Bearer "+runnertoken.InstancePrefix+"x")
+		w := httptest.NewRecorder()
+		if h.ServeHTTP(w, r); w.Code != 500 {
+			t.Error(w.Code)
 		}
 	}
-	if n < 30 {
-		t.Errorf("only %d files", n)
+	if n != 1 {
+		t.Errorf("%d lines", n)
 	}
 }

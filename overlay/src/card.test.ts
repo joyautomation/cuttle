@@ -1037,6 +1037,21 @@ describe('what another instance reports', () => {
 		expect(said({ heard: 'once' })[0]).toContain('SINCE CUTTLE STARTED');
 		expect(said({ heard: 'something new' })[0]).toContain('NOT HEARD');
 	});
+	it('silent: each line alone says that it was so then', () => {
+		const once = { heard: 'once', at: '2026-12-09T18:12:40Z' };
+		expect(said(once).slice(1)).toEqual(['well ran the approved version.']);
+		for (const state of ['runs', 'unhealthy', 'other', 'refused', 'extra', 'down', 'alone', 'alone-unhealthy'])
+			for (const x of [{}, { state: 'refused' }, { state: 'waiting' }, { state: 'trouble' }, { number: 0 }, { number: 41 }, { unread: true }])
+				for (const l of said({ ...once, ...x, units: [{ unit: 'well', state, commit: c }] }).slice(1).filter((l) => !/What was approved|its own page/.test(l)))
+					expect(l).not.toMatch(/\b(runs|is on|is down|is not|has|says)\b/);
+		expect(said({ ...once, units: [] })[1]).toBe('It reported no unit.');
+	});
+	it('what was approved can\'t be read: said, and nothing is compared', () => {
+		expect(said({ unread: true, newest: 0, units: [{ unit: 'pump', state: 'alone-unhealthy', commit: c }, { unit: 'well', state: 'alone', commit: c }] })).toEqual([
+			"! What was approved for it can't be read now, so what it reports is compared with nothing. Cuttle's log says why.",
+			'It is on go-ahead number 42.', '! pump runs 5d0f3c2a9e1b and is not healthy.', 'well runs 5d0f3c2a9e1b.']);
+		expect(said({ heard: 'never', unread: true, number: 0, units: [] })[1]).toBe("! What was approved for it can't be read now. Cuttle's log says why.");
+	});
 	it('each state of a unit', () => {
 		const u = (state: string, more = {}) => said({ units: [{ unit: 'well', state, commit: c, ...more }] })[0];
 		expect(u('unhealthy')).toBe('! well runs the approved version and is not healthy.');

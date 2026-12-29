@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,7 @@ type far struct {
 	mu     sync.Mutex
 	status int
 	err    error
+	hang   bool // no answer until the caller gives up
 	got    []Report
 	tokens []string
 	at     []time.Time
@@ -31,6 +33,10 @@ func (f *far) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	f.got, f.tokens, f.at = append(f.got, p), append(f.tokens, r.Header.Get("Authorization")), append(f.at, time.Now())
+	if f.hang {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -139,6 +145,48 @@ func TestSender(t *testing.T) {
 			t.Errorf("log: %q", log)
 		}
 		mu.Unlock()
+		cancel()
+		<-done
+	})
+}
+
+// A builder that takes the connection and never answers holds up no more than one call, and an
+// error that differs each time fills no log.
+func TestSenderGivesUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		b := &far{status: 204, hang: true}
+		var mu sync.Mutex
+		var lines, n int
+		s := &Sender{Server: "https://b", HTTP: &http.Client{Transport: b}, Logf: func(string, ...any) { mu.Lock(); lines++; mu.Unlock() },
+			Token: func() (string, error) { return "one", nil },
+			Words: func(err error) error { n++; return fmt.Errorf("port %d: %w", n, err) }}
+		done := make(chan struct{})
+		go func() { defer close(done); s.Run(ctx) }()
+		s.Tell(good(1))
+		time.Sleep(callTime + time.Second)
+		if n := s.News(); !strings.Contains(n.Trouble, "port 1") {
+			t.Errorf("it waits on: %+v", n)
+		}
+		b.mu.Lock()
+		b.hang, b.err = false, errors.New("reset")
+		b.mu.Unlock()
+		for range 60 { // 5 minutes
+			s.Tell(good(1))
+			time.Sleep(5 * time.Second)
+		}
+		mu.Lock()
+		if lines < 4 || lines > 6 {
+			t.Errorf("%d lines in 5 minutes", lines)
+		}
+		mu.Unlock()
+		b.set(204, nil)
+		time.Sleep(Every)
+		s.Tell(good(1))
+		synctest.Wait()
+		if n := s.News(); n.Trouble != "" {
+			t.Errorf("%+v", n)
+		}
 		cancel()
 		<-done
 	})

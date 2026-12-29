@@ -270,7 +270,7 @@ them without a gap, and the files are exactly the signed ones, at every start of
 ### Let the builder show what it runs
 
 Without this the builder's front page lists the instance as "Never heard". With it, the instance tells the builder every 15
-seconds, and at a change, which version each of its units runs and whether it is healthy.
+to 20 seconds, and at a change, which version each of its units runs and whether it is healthy.
 
 1. The builder needs an address for other machines: the one for runners, `--runner-addr` and `--runner-origin` with a proxy
    that ends https. [A runner on another machine](Remote-runner.md#1-give-the-runners-an-address-on-the-cuttle-host) says how.
