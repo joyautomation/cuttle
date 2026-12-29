@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUnmarshalIsBounded(t *testing.T) {
@@ -25,6 +26,7 @@ func TestUnmarshalIsBounded(t *testing.T) {
 		"a long value many times":  {"n: &n !!binary " + long + "\nl: [" + strings.Repeat("*n,", 5000) + "]\n", -1},
 		"a long key many times":    {"n: &n " + long + "\nm: [" + strings.Repeat("{ *n : 1 },", 5000) + "]\n", -1},
 		"a long tag many times":    {"n: &n !<" + strings.Repeat("t", 100000) + "> x\nl: [" + strings.Repeat("*n,", 5000) + "]\n", -1},
+		"a key's long alias name":  {"a: &" + strings.Repeat("t", 100000) + " x\nm: &m { ? *" + strings.Repeat("t", 100000) + " : 1 }\nn: [" + strings.Repeat("*m,", 5000) + "]\n", -1},
 		"a long tag on a key":      {"n: &n !<" + strings.Repeat("t", 100000) + "> x\nm: [" + strings.Repeat("{ *n : 1 },", 5000) + "]\n", -1},
 		"a long tag in short":      {longTag, -1},
 		"the same in UTF-16":       {utf16(longTag), -1},
@@ -65,6 +67,36 @@ func TestUnmarshalIsBounded(t *testing.T) {
 	var v any
 	if err := Unmarshal([]byte("a: ["), &v); err == nil || errors.Is(err, ErrTooLarge) {
 		t.Errorf("a broken file: %v", err)
+	}
+}
+
+// The look for %TAG lines takes time by the size of the file, however often the word is in it. The
+// measure is a comment of the same size without the word: a look to the line's end each time took
+// thousands of times as long.
+func TestDecoderIsLinear(t *testing.T) {
+	file := func(word string, size int) []byte {
+		return []byte("name: lift\n# " + strings.Repeat(word, size/len(word)) + "\n")
+	}
+	best := func(data []byte) time.Duration {
+		b := time.Hour
+		for range 3 {
+			start := time.Now()
+			if err := Check(data); err != nil {
+				t.Fatal(err)
+			}
+			if b = min(b, time.Since(start)); b > 5*time.Second {
+				break
+			}
+		}
+		return b
+	}
+	for _, word := range []string{"%TAG", "%TAGx"} {
+		if with, without := best(file(word, 1<<20)), best(file("%TUGx", 1<<20)); with > 100*without {
+			t.Fatalf("%s: %v, and %v without the word", word, with, without)
+		}
+		if err := Check(file(word, 8<<20)); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

@@ -12,8 +12,8 @@ import (
 // ErrTooLarge is the error for a file that says too much, or is too deep.
 var ErrTooLarge = errors.New("too large or too deep, counting what its aliases repeat")
 
-// ErrSameKey is the error for a mapping that has one key twice. yaml.v3 refuses to decode it too,
-// but it makes a text for every pair of them first.
+// ErrSameKey is the error for a mapping that has one key twice. Where yaml.v3
+// decodes one, it refuses it too, but it makes a text for every pair of the keys first.
 var ErrSameKey = errors.New("the same key twice in one mapping")
 
 const (
@@ -41,9 +41,11 @@ func Decoder(data []byte) (*yaml.Decoder, error) {
 		if !ok {
 			return yaml.NewDecoder(bytes.NewReader(data)), nil
 		}
-		end := bytes.IndexAny(rest, "\r\n")
+		// No further than the limit: one line can have the word very many times.
+		near := rest[:min(len(rest), maxDirective+1)]
+		end := bytes.IndexAny(near, "\r\n")
 		if end < 0 {
-			end = len(rest)
+			end = len(near)
 		}
 		if end > maxDirective && (rest[0] == ' ' || rest[0] == '\t') {
 			return nil, ErrTooLarge
@@ -106,6 +108,9 @@ func within(n *yaml.Node, left *int, depth int) error {
 		if n.Kind == yaml.MappingNode && i%2 == 0 {
 			k := c
 			if k.Kind == yaml.AliasNode {
+				if err := spend(left, 0, k); err != nil { // its own name, which sameKey reads
+					return err
+				}
 				k = k.Alias
 			}
 			if k != nil && k.Kind == yaml.ScalarNode {
