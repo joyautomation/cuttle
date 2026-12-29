@@ -243,7 +243,7 @@ key in, and how to start the runner. From then on the runner starts with the vir
 
 ## In a virtual machine on Windows
 
-**Not ready yet:** `hyperv/cuttle-hyperv.ps1` makes the virtual machine, starts it when Windows is restarted and watches it, but so far it ran only on a PC that was a virtual machine itself. Nobody has run it on a real PC, with a real key, or with a real agent. Don't rely on it before these lines are gone.
+**Not ready yet:** `hyperv/cuttle-hyperv.ps1` makes the virtual machine, starts it when Windows is restarted and watches it. A real agent has worked on six small requests in it, with a Claude subscription, on a PC that was a virtual machine itself: four came to review, two came back with questions. Nobody has run it on a real PC or with an API key. Don't rely on it before these lines are gone.
 Nobody has tried it with **fast startup, sleep or hibernation** either. With fast startup, which is usual, "Shut down" in Windows's menu isn't a full one: when the PC is turned on again, the runner's machine may stay off, or run on without the look at every setting that `-Start` takes first. "Restart" is a full one.
 
 ### Make the machine
@@ -252,7 +252,7 @@ You need Windows 11 with Hyper-V on an Intel or AMD PC. So far `-Install`, `-Ver
 memory for as long as the machine is on, and 40 GB of disk, later up to 64. The script refuses a PC where it can't close every way that it knows of: with Windows Firewall
 off or taken over by another product, with a VPN on that takes most of the internet, or with a NAT there already, as Docker can make one. Nothing in it leaves a part out.
 
-1. On Cuttle's machine make a token, as for every runner. Put it in a file, and the Anthropic key in another, each alone and as plain text.
+1. On Cuttle's machine make a token, as for every runner. Put it in a file, and your Anthropic API key in another, each alone and as plain text. For your own Claude subscription make the token with `--auth subscription`, and put what `claude setup-token` prints into the other file.
 2. Get `ubuntu-24.04.5-live-server-amd64.iso` from <https://releases.ubuntu.com/24.04/>, and from Cuttle's release the `linux_amd64` archive and `SHA256SUMS`. The script downloads nothing.
 3. Put `cuttle-hyperv.ps1` and `autoinstall.yaml` in one folder, and read the script. Then open Windows PowerShell as administrator, **in a window on the PC itself, not over ssh**, where Windows's own ssh hangs with big files:
 
@@ -261,8 +261,10 @@ powershell -ExecutionPolicy Bypass -File .\cuttle-hyperv.ps1 -Install -Server ht
   -Iso ubuntu-24.04.5-live-server-amd64.iso -Archive cuttle_<version>_linux_amd64.tar.gz -Sums SHA256SUMS -TokenFile token.txt -KeyFile key.txt
 ```
 
+   With a subscription add `-Mode subscription`.
+
 4. When the machine's window asks `Continue with autoinstall?`, type `yes` there. The rest needs nobody.
-5. Delete the two files with the token and the key.
+5. Delete these two files, `token.txt` and `key.txt`.
 
 - **`-Resolver`** is the one DNS server that the machine asks. A public one keeps it off your network. With the PC's own, that server is one machine of your network that it can talk to.
 - **`-Deny 203.0.113.0/24`** closes a network to the machine. Private ones are closed anyway, and so is all that the PC has a route to at that time. **A plant that uses public addresses behind its
@@ -289,10 +291,10 @@ powershell -ExecutionPolicy Bypass -File C:\ProgramData\Cuttle\cuttle-hyperv.ps1
   One that you stopped yourself with `Stop-VM cuttle` stays off in the same way. If you asked it to shut down and it doesn't, restart Windows: until then Windows can't turn it off either.
 - **`-Update -Archive <new archive> -Sums <its SHA256SUMS>`** brings another release of Cuttle into the machine, which it starts if it is off, and restarts the runner, which ends a request that it works on. Use the script of that release for it: it takes the
   old one's place. Ubuntu's own updates come by themselves, with a restart at 04:00 when one needs it.
-- **Never export, checkpoint or copy the machine.** Its disk holds the token and the key, and an export of a machine that is on holds its memory too. If a copy got away, revoke the token and make a new key.
+- **Never export, checkpoint or copy the machine.** Its disk holds the runner's token and the API key or Claude token, and an export of a machine that is on holds its memory too. If a copy got away, [revoke the runner's token](#stop-a-runner), and at Anthropic delete the key or revoke the Claude token.
 - **Never delete `C:\ProgramData\Cuttle` by hand.** The two tasks would stay, and then any account on the PC could make that folder again, with a script in it that Windows runs with all rights. Use `-Remove`.
 - **Only administrators may write to the folders in the system's `PSModulePath`.** That is so unless a program changed it. Windows runs the two tasks with all rights, and they load PowerShell's modules from there.
-- **`-Remove`** takes away all that `-Install` made, after it has shown the list and asked. The disk is deleted, not overwritten: so [revoke the token](#stop-a-runner), and delete the key at Anthropic.
+- **`-Remove`** takes away all that `-Install` made, after it has shown the list and asked. The disk is deleted, not overwritten, so what was on it can stay on the PC's drive. Only this ends its use: [revoke the runner's token](#stop-a-runner), and at Anthropic delete the API key or revoke the Claude token.
   After it the PC may answer slowly for some minutes. We saw that with any big delete on our test PC, and don't know the cause.
 - **If you think that something got out of the sandbox,** do that at once, and put no new token or key into the old machine.
 
@@ -387,4 +389,4 @@ To renew a token, revoke it, make a new one, and start the runner with the new f
 Two virtual machines with Ubuntu 24.04.5, Cuttle behind Ubuntu's Caddy 2.6.2 on one, as in 1b, and `cuttle runner` on the other, with a
 script in place of Claude: without `--server-ca` the runner was refused; and an upload of 42 MB over a slow link that was cut for
 12 seconds was sent again and accepted, and its request got to its review. The `bind` line was tried afterwards, with the same Caddy but without
-a runner. Not tested: `tailscale serve`, a plant's own CA, nginx, `ufw` in use, and a runner with Claude on another machine.
+a runner. Not tested: `tailscale serve`, a plant's own CA, nginx, and `ufw` in use. A runner with Claude on another machine was tried only [in a virtual machine on Windows](#in-a-virtual-machine-on-windows).
