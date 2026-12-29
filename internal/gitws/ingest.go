@@ -272,7 +272,11 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			// ManifestKeys can't compare it. The why is
 			// fixed: the parse error holds the agent's text.
 			if _, err := sensitive(f.data); err != nil {
-				refused = append(refused, builder.Refusal{Path: p, Why: "a unit YAML file that doesn't parse"})
+				why := "a unit YAML file that doesn't parse"
+				if errors.Is(err, errYAML) {
+					why = "a unit YAML file that is too large or too deep to check, counting what its aliases repeat"
+				}
+				refused = append(refused, builder.Refusal{Path: p, Why: why})
 				continue
 			}
 		}

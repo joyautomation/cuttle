@@ -13,8 +13,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/contract"
-
-	"gopkg.in/yaml.v3"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // ranges are a version's ranges by tag, in capitals: naut's names are the same in any case. nil is
@@ -91,7 +90,7 @@ func readYAML(root *os.Root, name string, into any) error {
 		err = fmt.Errorf("%s is %w: more than %d bytes", name, errTooBig, maxRegular)
 	}
 	if err == nil {
-		err = yaml.Unmarshal(b, into)
+		err = yamlfile.Unmarshal(b, into)
 	}
 	return err
 }

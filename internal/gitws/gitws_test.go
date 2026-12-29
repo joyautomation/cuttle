@@ -561,7 +561,7 @@ func TestManifestKeys(t *testing.T) {
 	}
 	sameMap(t, "seeded keys", got, map[string]string{
 		"units/d/nautilus.yaml": "the manifest doesn't parse",
-		"units/h/nautilus.yaml": "the manifest doesn't parse",
+		"units/h/nautilus.yaml": "the manifest is too large or too deep to check, counting what its aliases repeat",
 	})
 	// A deleted manifest drops its keys: that's a change too.
 	dir = export(t, r, main)

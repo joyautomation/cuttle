@@ -118,7 +118,11 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		// Ingest refuses a changed unit YAML that doesn't parse, so this
 		// is one seeded on main, or a rebase.
 		if ea != nil || eb != nil {
-			out = append(out, builder.KeyChange{Path: p, Why: "the manifest doesn't parse"})
+			why := "the manifest doesn't parse"
+			if errors.Is(ea, errYAML) || errors.Is(eb, errYAML) {
+				why = "the manifest is too large or too deep to check, counting what its aliases repeat"
+			}
+			out = append(out, builder.KeyChange{Path: p, Why: why})
 			continue
 		}
 		seen := map[string]bool{}
@@ -259,7 +263,7 @@ type val struct{ key, text string }
 type pointer struct{ key, value string }
 
 // sensitive reads one YAML file's sensitive keys. Aliases and merge keys
-// are resolved, with a budget so a YAML bomb is an error, not a hang.
+// are resolved, with a budget so a YAML bomb is an error (errYAML), not a hang.
 // These are errors, since naut would read the file one way and this check
 // another: a duplicate key (in normKey's form), a key that isn't a scalar,
 // a key or a file name that doesn't decode (!!binary that isn't base64),
@@ -270,7 +274,7 @@ func sensitive(data []byte) (keys, error) {
 		return out, nil
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	budget := 2000000 // nodes visited, aliases expanded: a big tag file passes, a bomb doesn't
+	budget := 2000000 // see spend: a big tag file passes, a bomb doesn't
 	for i := 0; ; i++ {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); err == io.EOF {
@@ -286,6 +290,25 @@ func sensitive(data []byte) (keys, error) {
 			return keys{}, err
 		}
 	}
+}
+
+// spend takes n and what it costs to copy each of texts from the budget. It is called each time
+// that a node, a key or a path is reached, also through an alias: a long text that a small file
+// repeats costs as much as one that is written out. False: the budget is used up.
+func spend(budget *int, n int, texts ...string) bool {
+	*budget -= n
+	for _, t := range texts {
+		*budget -= len(t) / 64
+	}
+	return *budget >= 0
+}
+
+// keyText is a mapping key's text as it is written, through an alias.
+func keyText(k *yaml.Node) string {
+	if k = deref(k); k == nil {
+		return ""
+	}
+	return k.Value
 }
 
 // deref resolves an alias to its anchor.
@@ -348,8 +371,8 @@ func (out *keys) put(p string, v val) error {
 }
 
 func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
-	*budget--
-	if *budget < 0 || depth > 200 {
+	// at has the keys above n, so this pays for them too.
+	if !spend(budget, 1, n.Value, at) || depth > 200 {
 		return errYAML
 	}
 	switch n.Kind {
@@ -409,7 +432,7 @@ func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
 					return err
 				}
 			} else if fileListKeys[name] {
-				if err := fileList(v, name, p, out); err != nil {
+				if err := fileList(v, name, p, out, budget); err != nil {
 					return err
 				}
 			}
@@ -423,7 +446,7 @@ func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
 
 // fileList takes a file-list key's entries (one scalar or a list of them)
 // that aren't unit YAML: they count as a sensitive key, and name files.
-func fileList(v *yaml.Node, name, p string, out *keys) error {
+func fileList(v *yaml.Node, name, p string, out *keys, budget *int) error {
 	v = deref(v)
 	ents := []*yaml.Node{v}
 	if v.Kind == yaml.SequenceNode {
@@ -434,6 +457,9 @@ func fileList(v *yaml.Node, name, p string, out *keys) error {
 		e = deref(e)
 		if e == nil || e.Kind != yaml.ScalarNode {
 			return errors.New("a file list entry that isn't a scalar")
+		}
+		if !spend(budget, 1, e.Value) || b.Len() > 1<<20 {
+			return errYAML
 		}
 		s, err := scalar(e)
 		if err != nil {
@@ -455,8 +481,7 @@ func fileList(v *yaml.Node, name, p string, out *keys) error {
 // file names in it: every scalar under a key that names a path, as naut
 // would read it (!!binary decoded, whatever the tag).
 func text(n *yaml.Node, k string, b *strings.Builder, ptrs *[]pointer, budget *int, depth int) error {
-	*budget--
-	if *budget < 0 || depth > 200 || b.Len() > 1<<20 {
+	if !spend(budget, 1, n.Value) || depth > 200 || b.Len() > 1<<20 {
 		return errYAML
 	}
 	switch n.Kind {
@@ -476,6 +501,9 @@ func text(n *yaml.Node, k string, b *strings.Builder, ptrs *[]pointer, budget *i
 	case yaml.MappingNode:
 		b.WriteString("{")
 		for i := 0; i+1 < len(n.Content); i += 2 {
+			if !spend(budget, 0, keyText(n.Content[i])) {
+				return errYAML
+			}
 			name, err := key(n.Content[i])
 			if err != nil {
 				return err

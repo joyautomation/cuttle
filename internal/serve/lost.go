@@ -30,6 +30,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 
 	"gopkg.in/yaml.v3"
 )
@@ -316,7 +317,7 @@ func saves(dir string) savesAnswer {
 		return savesUnknown
 	}
 	var m map[string]yaml.Node
-	if yaml.Unmarshal(b, &m) != nil || len(m) == 0 {
+	if yamlfile.Unmarshal(b, &m) != nil || len(m) == 0 {
 		return savesUnknown
 	}
 	if r, ok := m["retain"]; !ok || r.Tag == "!!null" {

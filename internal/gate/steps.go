@@ -14,7 +14,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
-	"gopkg.in/yaml.v3"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // checkSystem is system.CheckChange, a variable so a test can force a panic.
@@ -222,7 +222,7 @@ func readScreenKeys(udir string) (m screenKeys, err error) {
 	if err != nil {
 		return m, err
 	}
-	err = yaml.Unmarshal(data, &m)
+	err = yamlfile.Unmarshal(data, &m)
 	return m, err
 }
 

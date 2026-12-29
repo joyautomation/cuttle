@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // What an instance needs that follows another one's go-aheads. Its repo is filled by git
@@ -126,7 +126,7 @@ func (r *Repo) Homes(ctx context.Context, commit string) (map[string]map[string]
 		var v struct {
 			Assign []struct{ Unit, On string }
 		}
-		if yaml.Unmarshal(data, &v) != nil {
+		if yamlfile.Unmarshal(data, &v) != nil {
 			return nil
 		}
 		for _, a := range v.Assign {
