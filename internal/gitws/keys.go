@@ -258,6 +258,9 @@ type keys struct {
 	vals  map[string]val // each sensitive key's path in the file → its value
 	ptrs  []pointer      // the file and dir names inside sensitive values
 	spent int            // of the budget: the work of reading the file
+	// The keys of the largest mapping, and the squares of all mappings' key counts, added: what
+	// decoding the file costs, which yamlfile bounds.
+	largest, pairs int
 }
 
 // val is one sensitive key's value, as text, and the key's name: one of
@@ -401,6 +404,11 @@ func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
 			}
 		}
 	case yaml.MappingNode:
+		keys := len(n.Content) / 2
+		out.largest = max(out.largest, keys)
+		if keys > 1 {
+			out.pairs += keys * keys
+		}
 		seen := map[string]bool{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			name, err := key(n.Content[i])

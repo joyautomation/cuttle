@@ -38,7 +38,7 @@ func TestCheckChangeIsBounded(t *testing.T) {
 	for name, c := range map[string]struct{ file, want string }{
 		"a long tag many times": {"version: 1\ninstances: [&n !<" + long + "> x" + strings.Repeat(", *n", 2000) + "]\n", yamlfile.ErrTooLarge.Error()},
 		"a long tag in short":   {"%TAG !e! tag:" + strings.Repeat(long, 5) + "\n---\ninstances: [" + strings.Repeat("!e!x a,", 2000) + "]\n", yamlfile.ErrTooLarge.Error()},
-		"too many keys":         {"version: 1\nx:\n" + manyKeys(2001), yamlfile.ErrTooManyKeys.Error()},
+		"too many keys":         {"version: 1\nx:\n" + manyKeys(10001), yamlfile.ErrTooManyKeys.Error()},
 		"merges of nothing":     {strings.Repeat("<<: {}\n", 5000) + "version: 1\n", yamlfile.ErrSameKey.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {

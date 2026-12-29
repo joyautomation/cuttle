@@ -4,6 +4,7 @@ package yamlfile
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 
 	"gopkg.in/yaml.v3"
@@ -16,9 +17,15 @@ var ErrTooLarge = errors.New("too large or too deep, counting what its aliases r
 // decodes one, it refuses it too, but it makes a text for every pair of the keys first.
 var ErrSameKey = errors.New("the same key twice in one mapping")
 
-// ErrTooManyKeys is the error for a mapping with more than 10,000 keys, or mappings that are as
+// ErrTooManyKeys is the error for a mapping with more than MaxKeys keys, or mappings that are as
 // much work together: yaml.v3 compares every two keys of a mapping that it decodes.
-var ErrTooManyKeys = errors.New("too many keys: more than 2,000 in one mapping, or in several large ones as much work")
+var ErrTooManyKeys = errors.New("too many keys: more than 10,000 in one mapping, or in several large ones as much work")
+
+// ErrTagLines is the error for %TAG lines past their bounds. It is also ErrTooLarge.
+var ErrTagLines = fmt.Errorf("more than 100 %%TAG lines, or one over 100 bytes: %w", ErrTooLarge)
+
+// ErrTooMuch is the error for a file past what an Allowance has left.
+var ErrTooMuch = errors.New("too much to read in one go, with the files read before it")
 
 const (
 	// budget bounds one file: every node counts each time that it is reached, also through an
@@ -34,11 +41,14 @@ const (
 	// maxDirectives is how many of them a file may have. The parser looks through all of them
 	// for each new one, and for each tag that uses one.
 	maxDirectives = 100
+	// failedNodes is the least that a file which doesn't read takes of an Allowance.
+	failedNodes = 1000000
 
-	// maxKeys is how many keys one mapping may have. maxPairs bounds them over a file: the square
-	// of the number of keys of each mapping, also each time that an alias reaches it, all added.
-	maxKeys  = 2000
-	maxPairs = 200000000
+	// MaxKeys is how many keys one mapping may have: naut keys some by tag name. MaxPairs bounds
+	// them over a file: the square of the number of keys of each mapping, also each time that an
+	// alias reaches it, all added. It is room for three mappings of MaxKeys.
+	MaxKeys  = 10000
+	MaxPairs = 3 * MaxKeys * MaxKeys
 )
 
 // Decoder is yaml.NewDecoder, for who reads nodes and counts them. A file with a long %TAG line,
@@ -62,7 +72,7 @@ func Decoder(data []byte) (*yaml.Decoder, error) {
 		}
 		if len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
 			if lines++; lines > maxDirectives || end > maxDirective {
-				return nil, ErrTooLarge
+				return nil, ErrTagLines
 			}
 		}
 		plain = rest
@@ -79,18 +89,54 @@ func Unmarshal(data []byte, into any) error {
 
 // Check says whether data's first document parses, is within the bound and has no key twice.
 func Check(data []byte) error {
+	_, _, err := check(data)
+	return err
+}
+
+// check is Check, and says what of the two bounds the file used.
+func check(data []byte) (nodes, pairs int, err error) {
 	dec, err := Decoder(data)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err == io.EOF {
-		return nil // an empty file, as yaml.Unmarshal takes it
+		return 0, 0, nil // an empty file, as yaml.Unmarshal takes it
 	} else if err != nil {
+		return 0, 0, err
+	}
+	left, room := budget, MaxPairs
+	err = within(&doc, &left, &room, 0)
+	return budget - left, MaxPairs - room, err
+}
+
+// Allowance bounds all the files of one reading together, whatever they are called: each file is
+// within Check's bounds, and many of them would still hold their reader for minutes.
+type Allowance struct{ nodes, pairs int }
+
+// NewAllowance is room for a large site: some millions of nodes, a billion pairs of keys.
+func NewAllowance() *Allowance { return &Allowance{nodes: 8000000, pairs: 1000000000} }
+
+// Unmarshal is the package's Unmarshal, out of a. A file past what is left is ErrTooMuch, and so
+// is each one after it.
+func (a *Allowance) Unmarshal(data []byte, into any) error {
+	if a.nodes < 0 || a.pairs < 0 {
+		return ErrTooMuch
+	}
+	nodes, pairs, err := check(data)
+	if err != nil {
+		// It may have been read nearly to its end.
+		nodes = max(nodes, failedNodes)
+	}
+	a.nodes -= nodes + len(data)/16
+	a.pairs -= pairs
+	if err != nil {
 		return err
 	}
-	left, pairs := budget, maxPairs
-	return within(&doc, &left, &pairs, 0)
+	if a.nodes < 0 || a.pairs < 0 {
+		return ErrTooMuch
+	}
+	return yaml.Unmarshal(data, into)
 }
 
 // spend takes the cost of n's texts, and n nodes, from left.
@@ -120,7 +166,7 @@ func within(n *yaml.Node, left, pairs *int, depth int) error {
 		}
 		keys := len(n.Content) / 2
 		if keys > 1 { // one key is compared with none
-			if keys > maxKeys || keys*keys > *pairs {
+			if keys > MaxKeys || keys*keys > *pairs {
 				return ErrTooManyKeys
 			}
 			*pairs -= keys * keys

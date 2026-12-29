@@ -40,7 +40,7 @@ import (
 const (
 	DefaultMaxFile      = 8 << 20   // a file over this is refused
 	DefaultMaxTotal     = 256 << 20 // a tree over this fails the ingest
-	DefaultMaxYAML      = 16 << 20  // the units' YAML files together, see weight: each is parsed, some twice
+	DefaultMaxYAML      = 32 << 20  // the units' YAML files together, see weight: each is parsed, some twice
 	DefaultMaxFiles     = 20000     // a tree with more entries fails the ingest
 	DefaultMaxDepth     = 32        // a directory deeper than this is refused
 	DefaultMaxQuestions = 64 << 10  // QUESTIONS.md over this is refused

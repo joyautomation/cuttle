@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,6 +251,62 @@ func TestATagFileNamedAgainIsReadOnce(t *testing.T) {
 	}
 	ts, err := readTags(dir)
 	if err != nil || len(ts) != 3 || *ts[0].Max != 2 || *ts[1].Max != 1 || *ts[2].Max != 3 {
+		t.Errorf("%v, %d tags", err, len(ts))
+	}
+}
+
+// One reading has one allowance, and no more tag files than system takes, whatever they are called.
+func TestTheTagFilesOfOneReadingAreBounded(t *testing.T) {
+	var keys strings.Builder
+	for i := range 10000 {
+		fmt.Fprintf(&keys, "    k%d: 1\n", i)
+	}
+	big := "- name: a\n  init: &a\n" + keys.String() + "- {name: b, init: *a}\n"
+	for name, c := range map[string]struct {
+		n    int
+		text string
+		want string // in the error, "" for none
+	}{
+		"fifty small ones": {50, "- {name: a}\n", ""},
+		"fifty-one":        {51, "- {name: a}\n", "nautilus.yaml: tag-files names 51 files, and 50 is the most"},
+		"large ones":       {10, big, "t4.tags: too much to read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			list := "tag-files:\n"
+			for i := range c.n {
+				list += fmt.Sprintf("- t%d.tags\n", i)
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("t%d.tags", i)), []byte(c.text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(list), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readTags(dir)
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("%v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// What naut keys by tag name is read, at a real site's size.
+func TestRangesOfAManifestKeyedByTag(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("tags: [{ name: Own, max: 1 }]\ntag-meta:\n")
+	for i := range 2500 {
+		fmt.Fprintf(&b, "  k%d: { description: a pump }\n", i)
+	}
+	b.WriteString("target:\n  logix:\n    definitions:\n      tags:\n")
+	for i := range 5000 {
+		fmt.Fprintf(&b, "        k%d: a\n", i)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ts, err := readTags(dir); err != nil || len(ts) != 1 {
 		t.Errorf("%v, %d tags", err, len(ts))
 	}
 }

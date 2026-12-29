@@ -81,9 +81,9 @@ const (
 )
 
 const (
-	maxFile      = 1 << 20 // per YAML file
-	maxFindings  = 100
-	maxTagsFiles = 50
+	maxFile     = 1 << 20 // per YAML file
+	maxFindings = 100
+	MaxTagFiles = 50
 )
 
 // simDrivers are the driver types a sim manifest (nautilus.yaml) may name:
@@ -544,8 +544,8 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 			}
 		}
 		if tf := get(m, "tag-files"); tf != nil {
-			if tf.Kind != yaml.SequenceNode || len(tf.Content) > maxTagsFiles {
-				c.add(u, file, IDManifest, "tag-files is not a list of at most %d files", maxTagsFiles)
+			if tf.Kind != yaml.SequenceNode || len(tf.Content) > MaxTagFiles {
+				c.add(u, file, IDManifest, "tag-files is not a list of at most %d files", MaxTagFiles)
 			} else {
 				read := map[string]bool{} // a file that the list names again is read once
 				for _, f := range tf.Content {

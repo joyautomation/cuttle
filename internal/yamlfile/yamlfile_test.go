@@ -55,10 +55,10 @@ func TestUnmarshalIsBounded(t *testing.T) {
 		"100 lines for tags":       {tagLines(100), 1},
 		"101 lines for tags":       {tagLines(101), -1},
 		"101 in UTF-16":            {utf16(tagLines(101)), -1},
-		"the most keys":            {"l: [a]\n" + keys("m", 2000), 1},
-		"one key more":             {"l: [a]\n" + keys("m", 2001), -3},
-		"large ones, under":        {"a: &a\n" + keys(" m", 2000) + "m: [" + strings.Repeat("*a,", 48) + "]\nl: [a]\n", 1},
-		"a large one, many times":  {"a: &a\n" + keys(" m", 2000) + "l: [" + strings.Repeat("*a,", 60) + "]\n", -3},
+		"the most keys":            {"l: [a]\n" + keys("m", 10000), 1},
+		"one key more":             {"l: [a]\n" + keys("m", 10001), -3},
+		"large ones, under":        {"a: &a\n" + keys(" m", 10000) + "m: [*a]\nl: [a]\n", 1},
+		"a large one, many times":  {"a: &a\n" + keys(" m", 10000) + "m: [*a, *a, *a]\nl: [a]\n", -3},
 		"many small mappings":      {"l: [a]\nm:\n" + strings.Repeat("  - { a: 1, b: 2, c: 3 }\n", 100000), 1},
 		"many merges of nothing":   {strings.Repeat("<<: {}\n", 5000) + "l: [a]\n", -2},
 		"a key twice, far down":    {"l: [a]\nm: [{ a: 1, b: 2, a: 3 }]\n", -2},
@@ -176,5 +176,52 @@ func TestWhoImportsTheLibrary(t *testing.T) {
 	}
 	if n < 100 {
 		t.Errorf("looked at only %d files", n)
+	}
+}
+
+// Files that are each within the bounds use one allowance up together.
+func TestAllowance(t *testing.T) {
+	file := []byte("a: &a\n" + keys(" m", 10000) + "m: [*a]\n")
+	a := NewAllowance()
+	var v any
+	n := 0
+	for ; n < 100; n++ {
+		if err := a.Unmarshal(file, &v); err != nil {
+			if !errors.Is(err, ErrTooMuch) {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if n != 4 { // each file has 200 million pairs, and a few, of the billion
+		t.Errorf("%d files read", n)
+	}
+	if err := a.Unmarshal([]byte("a: 1\n"), &v); !errors.Is(err, ErrTooMuch) {
+		t.Errorf("after it is used up: %v", err)
+	}
+	// Nodes count too, where no mapping is large.
+	list := []byte("[" + strings.Repeat("a,", 1500000) + "]\n")
+	a = NewAllowance()
+	for n = 0; n < 100; n++ {
+		if a.Unmarshal(list, &v) != nil {
+			break
+		}
+	}
+	if n != 4 {
+		t.Errorf("%d lists read", n)
+	}
+	// One that doesn't read may have been read to its end.
+	a = NewAllowance()
+	for n = 0; n < 100; n++ {
+		if errors.Is(a.Unmarshal([]byte("x: ["), &v), ErrTooMuch) {
+			break
+		}
+	}
+	if n != 9 { // eight of a million nodes each, and the one that goes past
+		t.Errorf("%d broken files read", n)
+	}
+	err := Check([]byte(tagLines(101)))
+	if !errors.Is(err, ErrTagLines) || !errors.Is(err, ErrTooLarge) {
+		t.Errorf("%%TAG lines: %v", err)
 	}
 }

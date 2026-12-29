@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/system"
 	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
@@ -45,7 +46,9 @@ func readTags(dir string) ([]writtenTag, error) {
 		Tags     []writtenTag `yaml:"tags"`
 		TagFiles []string     `yaml:"tag-files"`
 	}
-	if err := readYAML(root, "nautilus.yaml", &m); err != nil {
+	// All the files of one reading share one allowance.
+	alw := yamlfile.NewAllowance()
+	if err := readYAML(root, alw, "nautilus.yaml", &m); err != nil {
 		return nil, err
 	}
 	// A file that the list names again is read once, at its last place: of two tags with one name
@@ -58,9 +61,12 @@ func readTags(dir string) ([]writtenTag, error) {
 			files = append(files, f)
 		}
 	}
+	if len(files) > system.MaxTagFiles {
+		return nil, fmt.Errorf("nautilus.yaml: tag-files names %d files, and %d is the most", len(files), system.MaxTagFiles)
+	}
 	for _, f := range slices.Backward(files) {
 		var ts []writtenTag // a bare list
-		if err := readYAML(root, f, &ts); err != nil {
+		if err := readYAML(root, alw, f, &ts); err != nil {
 			return nil, err
 		}
 		m.Tags = append(m.Tags, ts...)
@@ -83,7 +89,7 @@ func readRanges(dir string) (*ranges, error) {
 }
 
 // readYAML reads a regular file of root, never through a link, capped.
-func readYAML(root *os.Root, name string, into any) error {
+func readYAML(root *os.Root, alw *yamlfile.Allowance, name string, into any) error {
 	fi, err := root.Lstat(name)
 	if err != nil {
 		return err
@@ -101,7 +107,9 @@ func readYAML(root *os.Root, name string, into any) error {
 		err = fmt.Errorf("%s is %w: more than %d bytes", name, errTooBig, maxRegular)
 	}
 	if err == nil {
-		err = yamlfile.Unmarshal(b, into)
+		if err = alw.Unmarshal(b, into); err != nil {
+			err = fmt.Errorf("%s: %w", name, err)
+		}
 	}
 	return err
 }
