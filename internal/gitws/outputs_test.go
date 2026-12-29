@@ -1,7 +1,10 @@
 package gitws
 
 import (
+	"fmt"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -67,5 +70,59 @@ func TestDeclaredTagFiles(t *testing.T) {
 	}
 	if want := []string{"broken", "brokenyaml", "gone", "manifest", "outside", "shape"}; !slices.Equal(got.Unclear, want) {
 		t.Errorf("unclear %v, want %v", got.Unclear, want)
+	}
+}
+
+// Aliases make a small file long: what is taken of it, and the work, stay small. The unit is
+// unclear, never one without outputs. Without the bounds the first one takes many gigabytes.
+func TestDeclaredIsBounded(t *testing.T) {
+	names := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "f%d,", i)
+		}
+		return "[" + b.String() + "]"
+	}
+	nest := "a0: &a0 { x: 1 }\n"
+	for i := 1; i < 12; i++ {
+		nest += fmt.Sprintf("a%d: &a%d [%s]\n", i, i, strings.Repeat(fmt.Sprintf("*a%d,", i-1), 10))
+	}
+	for name, c := range map[string]struct {
+		file    string
+		unclear bool
+	}{
+		"a list many times":       {"l: &l " + names(10000) + "\n" + strings.Repeat("tag-files: *l\n", 10000), true},
+		"a short list many times": {"l: &l " + names(900) + "\n" + strings.Repeat("tag-files: *l\n", 10000), true},
+		"a long name many times":  {"n: &n " + strings.Repeat("n", 200000) + "\ntag-files: [" + strings.Repeat("*n,", 50000) + "]\n", true},
+		"a long value many times": {"n: &n " + strings.Repeat("N", 200000) + "\nm:\n" + strings.Repeat("  - role: *n\n", 50000), true},
+		"nested":                  {nest, true},
+		"merged":                  {"m: &m { l: " + names(10000) + " }\nx:\n" + strings.Repeat("  - { <<: *m }\n", 10000), true},
+		"too many names":          {"tag-files: " + names(maxTagFiles+1) + "\n", true},
+		"a big file, and no bomb": {strings.Repeat("- { name: P, role: state, type: BOOL }\n", 20000), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, main := newRepo(t, map[string]string{"units/lift/nautilus.yaml": "tag-files: [t.txt]\n", "units/lift/t.txt": c.file})
+			var a, b runtime.MemStats
+			runtime.ReadMemStats(&a)
+			got, err := r.Declared(ctx, main)
+			runtime.ReadMemStats(&b)
+			if err != nil || slices.Equal(got.Unclear, []string{"lift"}) != c.unclear || got.Outputs != nil {
+				t.Errorf("%+v %v", got, err)
+			}
+			mb := (b.TotalAlloc - a.TotalAlloc) >> 20
+			t.Logf("%d MB allocated in all", mb)
+			if mb > 1024 {
+				t.Errorf("%d MB allocated for a file of %d KB", mb, len(c.file)>>10)
+			}
+		})
+	}
+}
+
+// A manifest that is a link isn't read.
+func TestDeclaredLink(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"units/lift/real.txt": "name: lift\n", "units/well/nautilus.yaml": "name: well\n"})
+	main = seed(t, r, main, nil, map[string]entry{"units/lift/nautilus.yaml": {mode: "120000", oid: writeBlobT(t, r, "real.txt")}})
+	if got, err := r.Declared(ctx, main); err != nil || !slices.Equal(got.Unclear, []string{"lift"}) {
+		t.Errorf("%+v %v", got, err)
 	}
 }
