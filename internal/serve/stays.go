@@ -26,8 +26,6 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
-
-	"gopkg.in/yaml.v3"
 )
 
 // keepInits is how many versions of a unit have their initial values kept.
@@ -86,9 +84,13 @@ func (h *NautHost) readInits(unit, dir string) (inits, bool) {
 	return in, true
 }
 
-// writeInits keeps in as those of the version in dir, and drops the ones unused for longest.
-func (h *NautHost) writeInits(unit, dir string, in inits) {
+// writeInits keeps in as those of the version in dir, and drops the ones unused for longest. It
+// gives that folder's key, "" when it has none.
+func (h *NautHost) writeInits(unit, dir string, in inits) (key string) {
 	key, err := folderKey(dir)
+	if err != nil {
+		key = ""
+	}
 	var b []byte
 	if err == nil {
 		b, err = json.Marshal(in)
@@ -98,7 +100,7 @@ func (h *NautHost) writeInits(unit, dir string, in inits) {
 	}
 	if err != nil {
 		log.Printf("cuttle: %s: the initial values of a version could not be kept: %v", unit, err)
-		return
+		return key
 	}
 	type kept struct {
 		path string
@@ -115,6 +117,7 @@ func (h *NautHost) writeInits(unit, dir string, in inits) {
 	for _, k := range all[min(len(all), keepInits):] {
 		os.Remove(k.path)
 	}
+	return key
 }
 
 // sameValue compares two scalars as naut does: numbers by value.
@@ -171,6 +174,7 @@ func (s staying) params(old inits, known bool) (vs []LostValue) {
 			continue // an earlier change brought it
 		}
 		v := lostValue(contract.StaysValue, key, was)
+		v.Place, v.Type = places[key].path, places[key].typ
 		if known && based && sameValue(was, base) {
 			v.Kind = contract.StaysInit
 		}
@@ -217,22 +221,15 @@ func isWritten(v json.RawMessage, init any) bool {
 	return reflect.DeepEqual(x, init)
 }
 
-// writtenInits are the `init` of the setpoints in the manifest in dir, a unit's folder, as JSON
-// has them.
+// writtenInits are the `init` of the setpoints in the manifest in dir, a unit's folder, and in its
+// tag files, as JSON has them.
 func writtenInits(dir string) (map[string]any, bool) {
-	b, err := readRegular(filepath.Join(dir, "nautilus.yaml"))
-	var m struct {
-		Tags []struct {
-			Name string `yaml:"name"`
-			Role string `yaml:"role"`
-			Init any    `yaml:"init"`
-		} `yaml:"tags"`
-	}
-	if err != nil || yaml.Unmarshal(b, &m) != nil {
+	tags, err := readTags(dir)
+	if err != nil {
 		return nil, false
 	}
 	out := map[string]any{}
-	for _, t := range m.Tags {
+	for _, t := range tags {
 		if t.Role != "setpoint" || t.Init == nil {
 			continue
 		}
@@ -260,9 +257,7 @@ func (s staying) stays(dir, before string, old func() (inits, bool)) (vs []LostV
 			vs = append(vs, s.others(now, was)...)
 		}
 	}
-	slices.SortFunc(vs, func(a, b LostValue) int {
-		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name))
-	})
+	slices.SortFunc(vs, byKind)
 	return vs, known
 }
 
@@ -289,7 +284,7 @@ func (h *NautHost) AddStays(ctx context.Context, a *DryAnswer, unit, exportDir s
 		return
 	}
 	s, dir := *a.loaded, filepath.Join(exportDir, "units", unit)
-	h.writeInits(unit, dir, s.inits)
+	a.Folder = h.writeInits(unit, dir, s.inits)
 	_, commit, _ := h.RunOf(unit)
 	before, runs := "", ""
 	if commit != "" {
@@ -316,6 +311,61 @@ func (h *NautHost) AddStays(ctx context.Context, a *DryAnswer, unit, exportDir s
 		return in, true
 	})
 	a.Stays = stayLines(a.StayValues)
+}
+
+// Stays are the saved values that a unit goes on with under a version, as one load of that found
+// them, and the version by its folderKey.
+type Stays struct {
+	Folder string
+	Values []LostValue
+}
+
+// Lines are the names, as in DryAnswer.Stays.
+func (s Stays) Lines() []contract.UndoneLine { return stayLines(s.Values) }
+
+// StaysNow is s with what unit has saved now in the place of what it had at the load: the program
+// and people go on writing. One that has the new initial value by now, or nothing, is left out. A
+// value that is known to be behind a new initial value gets a Tick, by which a person has the unit
+// start with that. When what is saved can't be read, s stays as it is, without one.
+func (h *NautHost) StaysNow(unit string, s Stays) Stays {
+	if len(s.Values) == 0 {
+		return s
+	}
+	b, err := h.readSaved(unit)
+	if err != nil {
+		return s
+	}
+	file, err := openSaved(b)
+	if err != nil {
+		return s
+	}
+	out := Stays{Folder: s.Folder}
+	for _, v := range s.Values {
+		if v.Kind != contract.StaysInit && v.Kind != contract.StaysValue || !validPlace(v.Place) {
+			out.Values = append(out.Values, v)
+			continue
+		}
+		put := PutValue{Set: true, Name: v.Name, Place: v.Place, Type: v.Type, Was: v.Started}
+		is, there := file.has(put)
+		if is == nil || there || sameValue(is, v.Started) {
+			continue
+		}
+		if !sameValue(is, v.Was) {
+			v.Kind = contract.StaysValue
+		}
+		v.Was, put.Seen = is, is
+		if typ, _ := savedMember(file.at(v.Place)); s.Folder != "" && (v.Place[0] != "members" || typ == v.Type) {
+			v.put = put
+			v.Tick = digest(append([]string{unit, "init", v.Type, string(compact(v.Started)), string(compact(is))}, v.Place...)...)
+		}
+		out.Values = append(out.Values, v)
+	}
+	slices.SortFunc(out.Values, byKind)
+	return out
+}
+
+func byKind(a, b LostValue) int {
+	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name))
 }
 
 // staysAfter is the same after unit's start on commit, from what earlier loads left: nil when they

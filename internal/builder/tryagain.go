@@ -149,7 +149,7 @@ func (b *Builder) mayTryAgain(ctx context.Context, r store.Request) (*api.AgainO
 		return nil, no("every unit runs it")
 	}
 	return &api.AgainOffer{Result: r.Results, Units: units,
-		Ticked: slices.ContainsFunc(r.Apply.Units, func(u contract.UnitApply) bool { return len(u.PutBack) > 0 })}, nil
+		Ticked: slices.ContainsFunc(r.Apply.Units, func(u contract.UnitApply) bool { return len(u.PutBack)+len(u.SetInit) > 0 })}, nil
 }
 
 // AgainOffer is what the card shows a person before they have r put on the plant once more

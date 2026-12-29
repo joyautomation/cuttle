@@ -709,7 +709,7 @@ func TestOneTickForAName(t *testing.T) {
 	if len(vs) != 2 || vs[0].Was != "71.0" || vs[1].Was != "71.1" || vs[0].Tick != "t10" || vs[0].Before == "" {
 		t.Fatalf("%+v", vs)
 	}
-	if err := e.approves(id, vs[0].Tick, vs[1].Tick); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "only one can be put back") || len(e.f.kept) != 0 {
+	if err := e.approves(id, vs[0].Tick, vs[1].Tick); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "can start with only one") || len(e.f.kept) != 0 {
 		t.Errorf("both: %v, kept %v", err, e.f.kept)
 	}
 	e.f.tick = vs[1].Tick

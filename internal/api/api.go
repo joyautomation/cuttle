@@ -217,7 +217,7 @@ type ApplyOffer struct {
 type AgainOffer struct {
 	Result int         `json:"result"`
 	Units  []AgainUnit `json:"units"` // what each unit runs now, sorted; empty when that isn't known
-	// Ticked: its first apply was to put old values back. This one doesn't.
+	// Ticked: its first apply was to put old values back, or to set new initial ones. This one doesn't.
 	Ticked bool `json:"ticked,omitempty"`
 }
 
@@ -469,8 +469,9 @@ type ApproveBody struct {
 	// Override approves a revert although its checks failed: Detail.Override.Hash, which
 	// names the result that the person saw. Another result is stale_round too.
 	Override string `json:"override,omitempty"`
-	// PutBack approves a revert and has it start with these old values of a unit: the Ticks of
-	// LostResponse.Reverted. wrong_state, and nothing is approved, if one doesn't hold any more.
+	// PutBack has the units start with these values: old ones on a revert, the Ticks of
+	// LostResponse.Reverted, and new initial ones, those of LostResponse.Units. wrong_state, and
+	// nothing is approved, if one doesn't hold any more.
 	PutBack []string `json:"put_back,omitempty"`
 }
 
@@ -1038,6 +1039,8 @@ type LostResponse struct {
 	// Chosen is only for a revert on its way to the plant: by unit, the names of the old values
 	// that its approval has put back.
 	Chosen map[string][]string `json:"chosen,omitempty"`
+	// ChosenInit is the same, for any request, of the new initial values that the units start with.
+	ChosenInit map[string][]string `json:"chosen_init,omitempty"`
 }
 
 // RevertedUnit is what one unit lost by the change that a revert is about. With a Why the values
@@ -1104,6 +1107,10 @@ type LostValue struct {
 	Name    string `json:"name"`
 	Was     string `json:"was,omitempty"`
 	Started string `json:"started,omitempty"`
+	What    string `json:"what,omitempty"` // "tag", "variable" or "member", when that is known
+	// Tick, sent in ApproveBody.PutBack, has the unit start with Started, a new initial value, and not
+	// with Was, the saved one. It stands for both as they are here. "" when that can't be had.
+	Tick string `json:"tick,omitempty"`
 }
 
 // UnitsV1 is the units of cuttle.instance/v1, from GET /instance's.

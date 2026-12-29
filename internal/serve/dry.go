@@ -30,6 +30,7 @@ type DryAnswer struct {
 	// initial value (AddStays).
 	Stays      []contract.UndoneLine
 	StayValues []LostValue
+	Folder     string // the folderKey of the change's version of the unit, with StayValues
 
 	loaded *staying // nil when nothing was loaded
 }

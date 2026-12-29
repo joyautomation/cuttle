@@ -203,7 +203,7 @@ func TestWhatATickStandsForInAPutBack(t *testing.T) {
 	if l, _, err := s.h.LostAt(s.h.Ctx, "u", by3); err != nil || len(l.Values) != 1 || l.Values[0].Tick != "" {
 		t.Fatalf("this shows nothing: %+v %v", l, err)
 	}
-	if err := s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, []string{""}); err != ErrPutChanged {
+	if err := s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, Stays{}, []string{""}); err != ErrPutChanged {
 		t.Errorf("an empty tick: %v", err)
 	}
 }
@@ -240,7 +240,7 @@ func (s *savedHost) chooses(names ...string) error {
 	if len(ticks) != len(names) {
 		s.t.Fatalf("not all of %v can be ticked: %+v", names, l.Values)
 	}
-	return s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, ticks)
+	return s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, Stays{}, ticks)
 }
 
 // reverts applies commit, whose controller saves once what it was started with, as naut does.
@@ -260,7 +260,7 @@ func (s *savedHost) reverts(commit, prev string, back map[string]string) contrac
 }
 
 func (s *savedHost) became() string {
-	by, ok := s.h.PutBackDone("u", "r-1", approvedAt)
+	by, _, ok := s.h.PutBackDone("u", "r-1", approvedAt)
 	if !ok {
 		return "no choice"
 	}
@@ -296,7 +296,7 @@ func TestAChosenValueIsInWhatTheRevertStartsOn(t *testing.T) {
 	if got := s.became(); got != contract.PutDone+" Pulses SP" {
 		t.Errorf("became: %s", got)
 	}
-	if _, ok := s.h.PutBackDone("u", "r-1", approvedAt.Add(time.Nanosecond)); ok {
+	if _, _, ok := s.h.PutBackDone("u", "r-1", approvedAt.Add(time.Nanosecond)); ok {
 		t.Error("another approval has a choice")
 	}
 	if err := s.h.DropPutBack("u", "r-1"); err != nil || s.h.hasPutIn("u", "c4") || len(s.h.PutBacks()) != 0 || s.became() != "no choice" {
@@ -328,10 +328,10 @@ func TestATickThatNoLongerHoldsKeepsNothing(t *testing.T) {
 	l, _, _ := s.h.LostAt(s.h.Ctx, "u", by3)
 	ticks := []string{l.Values[0].Tick, l.Values[1].Tick}
 	s.keeps(`{"tags":{"SP":44}}`)
-	if err := s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, ticks); !errors.Is(err, ErrPutChanged) || len(s.h.PutBacks()) != 0 {
+	if err := s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, Stays{}, ticks); !errors.Is(err, ErrPutChanged) || len(s.h.PutBacks()) != 0 {
 		t.Errorf("%v, %+v", err, s.h.PutBacks())
 	}
-	if err := s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, []string{""}); !errors.Is(err, ErrPutChanged) {
+	if err := s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){by3}, Stays{}, []string{""}); !errors.Is(err, ErrPutChanged) {
 		t.Errorf("an empty tick: %v", err)
 	}
 	testHookWrite = func(p string) error {
@@ -775,7 +775,7 @@ func TestTicksFromTwoListsAreKeptTogether(t *testing.T) {
 			}
 			ts = append(ts, ticks[n])
 		}
-		return s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){newer, older}, ts)
+		return s.h.KeepPutBack(s.h.Ctx, "u", "r-1", approvedAt, []func([]contract.LostList) (int, error){newer, older}, Stays{}, ts)
 	}
 	if err := keep("SP 66", "SP 71.5"); !errors.Is(err, ErrPutChanged) || len(s.h.PutBacks()) != 0 {
 		t.Errorf("two for one place: %v %+v", err, s.h.PutBacks())

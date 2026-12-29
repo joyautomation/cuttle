@@ -162,7 +162,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-losing', review, { saved: [{ unit: 'lift-station', at, lines: lost.lines.slice(0, 2) }, { unit: 'overview', at }, { unit: 'pump-house', at, why: 'moved' }, { unit: 'spare', at, why: 'down' }, { unit: 'tank-farm', at, why: 'along' }] });
 	// Saved values that win over the change's new initial ones: before the approval, in the result, and with no result yet.
 	const stay = [{ kind: 'stays-init', names: ['MinSpeedHz', 'AVeryLongInstanceName.WithAMember.AndAnotherOne'] }, { kind: 'stays', names: ['LevelHigh'], more: 2 }, { kind: 'stays-other', names: ['StartDelay'] }];
-	state.lostAnswer.units['lift-station'].values.push({ kind: 'stays-init', name: 'MinSpeedHz', was: '25', started: '30' }, { kind: 'stays-init', name: 'AVeryLongInstanceName.WithAMember.AndAnotherOne', was: '50', started: '58' }, { kind: 'stays', name: 'LevelHigh', was: '61.5', started: '55' }, { kind: 'stays-unsure', name: 'LevelHigh', was: '61.5', started: '55' });
+	state.lostAnswer.units['lift-station'].values.push({ kind: 'stays-init', what: 'tag', name: 'MinSpeedHz', was: '25', started: '30', tick: 't-30' }, { kind: 'stays-init', name: 'AVeryLongInstanceName.WithAMember.AndAnotherOne', was: '50', started: '58' }, { kind: 'stays', name: 'LevelHigh', was: '61.5', started: '55' }, { kind: 'stays-unsure', name: 'LevelHigh', was: '61.5', started: '55' });
 	const { stays: _, ...applied } = fixture('detail_applied'), result = (x) => ({ ...applied.apply, units: [{ unit: 'lift-station', action: 'restart', ok: true, error: '', commit: 'c', rolled_back: false, at: '', ...x }] });
 	add('r-stays', review, { saved: [{ unit: 'lift-station', at, stays: stay }] });
 	add('r-unsure', review, { saved: [{ unit: 'lift-station', at, stays: [{ kind: 'stays-unsure', names: ['LevelHigh'] }] }] });
@@ -300,7 +300,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
-			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : state.lostAnswer)); return; }
+			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : m[1] === 'r-stays' && state.staysAnswer || state.lostAnswer)); return; }
 			if (m[2] === 'revert' && state.refuseRevert) { Object.assign(details[m[1]], state.refuseRevert); res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'wrong_state', message: "store: request is applied: it can't be taken out alone: a later change overlaps with it" } })); return; }
 			if (m[2] === 'revert') { const chunks = []; for await (const c of req) chunks.push(c); const body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); state.decisions.push({ id: m[1], action: 'revert', origin, ...(body.together ? { together: body.together } : {}) }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
 			if (m[1] === 'r-revlost' && m[2] === 'approve') { // it knows the ticks of now only
@@ -308,9 +308,21 @@ export function start(frontPort, unitPort, opts = {}) {
 				const body = JSON.parse(Buffer.concat(chunks).toString());
 				state.decisions.push({ id: m[1], action: m[2], origin, body: JSON.stringify(body) });
 				const vs = state.revertedAnswer.reverted['lift-station'].values, picked = vs.filter((v) => v.tick && body.put_back?.includes(v.tick));
-				if (picked.length !== (body.put_back?.length ?? 0)) { res.writeHead(409, { 'content-type': 'application/json' }).end('{"error":{"code":"wrong_state","message":"a value that you ticked to be put back, or what is saved instead, has changed since. Nothing was approved"}}'); return; }
+				if (picked.length !== (body.put_back?.length ?? 0)) { res.writeHead(409, { 'content-type': 'application/json' }).end('{"error":{"code":"wrong_state","message":"a value that you ticked, or what is saved instead, has changed since. Nothing was approved"}}'); return; }
 				Object.assign(details[m[1]], { state: 'approved', can: undefined });
 				state.revertedAnswer = { units: {}, chosen: picked.length ? { 'lift-station': picked.map((v) => v.name) } : undefined };
+				state.tell(m[1]);
+				res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(details[m[1]])); return;
+			}
+			if (m[1] === 'r-stays' && m[2] === 'approve') {
+				const chunks = []; for await (const c of req) chunks.push(c);
+				const body = JSON.parse(Buffer.concat(chunks).toString());
+				state.decisions.push({ id: m[1], action: m[2], origin, body: JSON.stringify(body) });
+				const vs = state.lostAnswer.units['lift-station'].values, picked = vs.filter((v) => v.tick && body.put_back?.includes(v.tick));
+				if (picked.length !== (body.put_back?.length ?? 0)) { res.writeHead(409, { 'content-type': 'application/json' }).end('{"error":{"code":"wrong_state","message":"a value that you ticked, or what is saved instead, has changed since. Nothing was approved"}}'); return; }
+				const { saved, ...rest } = details[m[1]];
+				details[m[1]] = { ...rest, state: 'approved', can: undefined, stays: saved.map((c) => ({ unit: c.unit, at: c.at, lines: c.stays })) };
+				state.staysAnswer = { units: {}, chosen_init: { 'lift-station': picked.map((v) => v.name) } };
 				state.tell(m[1]);
 				res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(details[m[1]])); return;
 			}

@@ -1,9 +1,10 @@
 package builder
 
-// Old values that a person has a revert start with. They choose on the card, from what the change
-// that it reverts lost (reverted.go). The choice stays on the plant's side, with the values: the
+// Values that a person has a unit start with: old ones on a revert, from what the change that it
+// reverts lost (reverted.go), and on any request new initial ones, which the saved values would win
+// over (savedcheck.go). They choose on the card. The choice stays on the plant's side, with the values: the
 // request, its record and main never get either. It belongs to one approval, by its time, and it
-// goes when the revert has a result, or that approval is gone.
+// goes when the request has a result, or that approval is gone.
 
 import (
 	"context"
@@ -25,13 +26,14 @@ type PutBacker interface {
 	Fits(ctx context.Context, id, unit, dir string, pick func([]contract.LostList) (int, error)) map[string]contract.PutFit
 	// KeepPutBack keeps the values with these ticks for the approval of id at approved, or
 	// nothing: ErrPutChanged when one of them isn't as it was.
-	// The values are in the lists that the picks choose.
-	KeepPutBack(ctx context.Context, unit, id string, approved time.Time, picks []func([]contract.LostList) (int, error), ticks []string) error
+	// The values are in the lists that the picks choose, and in stays, which can be nil.
+	KeepPutBack(ctx context.Context, unit, id string, approved time.Time, picks []func([]contract.LostList) (int, error), stays Stays, ticks []string) error
 	PutBacks() []PutBack
 	// UsePutBack has the next start of unit on commit follow the choice.
 	UsePutBack(unit, id, commit string, approved time.Time)
-	// PutBackDone is what became of it: contract.Put* and the names. false: there is none.
-	PutBackDone(unit, id string, approved time.Time) (map[string][]string, bool)
+	// PutBackDone is what became of it: contract.Put* and the names, the new initial values apart.
+	// false: there is none.
+	PutBackDone(unit, id string, approved time.Time) (back, inits map[string][]string, ok bool)
 	PutBackLines(by map[string][]string) []contract.UndoneLine
 	DropPutBack(unit, id string) error
 }
@@ -41,16 +43,17 @@ type PutBack struct {
 	Request  string
 	Approved time.Time // zero when it can't be read
 	Unit     string
-	Names    []string
+	Names    []string // of old values
+	Inits    []string // of new initial values
 }
 
 // ErrPutChanged: a value to be put back, or the one that the unit has instead, isn't what it was.
 var ErrPutChanged = errors.New("a value to be put back has changed")
 
 const (
-	whyPutChanged = "a value that you ticked to be put back, or what is saved instead, has changed since. Nothing was approved. Look at the values again, then approve"
+	whyPutChanged = "a value that you ticked, or what is saved instead, has changed since. Nothing was approved. Look at the values again, then approve"
 	whyPutUnknown = "Cuttle can't say right now whether this revert takes the old values that you ticked. Nothing was approved. The card says why. Approving without a tick works"
-	whyNotKept    = "the old values to be put back could not be kept, so nothing was approved. Approving without a tick works"
+	whyNotKept    = "the values that you ticked could not be kept, so nothing was approved. Approving without a tick works"
 )
 
 // keepsChoice: r is approved, as its state says, and has no result yet, so what was chosen at its approval holds.
@@ -121,12 +124,17 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 		return nil, err
 	}
 	refused := func(why string) error { return &store.WrongStateError{State: r.Shown(), Why: why} }
-	if r.RevertOf == "" {
-		return nil, refused("only a revert puts old values back")
-	}
 	ticks, missing := map[string][]string{}, whyPutChanged
 	type place struct{ unit, what, name string }
 	ticked := map[place]bool{}
+	for u, l := range b.savedValues(ctx, r) {
+		for _, v := range l.Values {
+			if v.Tick != "" && slices.Contains(a.PutBack, v.Tick) {
+				ticked[place{u, v.What, v.Name}] = true
+				ticks[u] = append(ticks[u], v.Tick)
+			}
+		}
+	}
 	for u, l := range b.revertedLost(ctx, r) {
 		if l.PutWhy != "" {
 			missing = whyPutUnknown // no value of this unit has a tick now, changed or not
@@ -137,7 +145,7 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 			}
 			if v.Tick != "" && slices.Contains(a.PutBack, v.Tick) {
 				if p := (place{u, v.What, v.Name}); ticked[p] {
-					return nil, refused("two old values of " + cleanText(v.Name, 200, false) + " are ticked, and only one can be put back. Nothing was approved")
+					return nil, refused("two values of " + cleanText(v.Name, 200, false) + " are ticked, and the unit can start with only one. Nothing was approved")
 				} else {
 					ticked[p] = true
 				}
@@ -156,14 +164,11 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 		for _, l := range b.whichLists(ctx, r, u) {
 			picks = append(picks, l.pick)
 		}
-		if len(picks) == 0 {
-			return nil, refused(whyPutChanged)
-		}
 		units = append(units, u)
-		if err := b.Saved.KeepPutBack(ctx, u, id, at, picks, ticks[u]); errors.Is(err, ErrPutChanged) {
+		if err := b.Saved.KeepPutBack(ctx, u, id, at, picks, b.staysIn(ctx, r, u), ticks[u]); errors.Is(err, ErrPutChanged) {
 			return nil, refused(whyPutChanged)
 		} else if err != nil {
-			b.Logf("builder: %s: keeping the old values of %s to be put back: %v", id, u, err)
+			b.Logf("builder: %s: keeping the values that %s is to start with: %v", id, u, err)
 			return nil, refused(whyNotKept)
 		}
 	}
@@ -173,18 +178,18 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 func (b *Builder) dropPutBack(unit, id string) error {
 	err := b.Saved.DropPutBack(unit, id)
 	if err != nil && !b.putLogged {
-		b.Logf("builder: %s: removing the old values of %s that were to be put back: %v", id, unit, err)
+		b.Logf("builder: %s: removing the values that %s was to start with: %v", id, unit, err)
 	}
 	b.putLogged = err != nil
 	return err
 }
 
-// notPutBack says in the activity of r that what was chosen for unit isn't put back.
+// notPutBack says in the activity of r that what was chosen for unit didn't go in.
 func (b *Builder) notPutBack(r store.Request, unit string) {
-	b.say(r, "The old values that were to be put back into "+unit+" are not: it wasn't started")
+	b.say(r, "The values that were ticked for "+unit+" are not in it: it wasn't started")
 }
 
-// sweepPutBacks removes every choice whose approval is gone, or whose revert has its result. It
+// sweepPutBacks removes every choice whose approval is gone, or whose request has its result. It
 // looks at what is kept and not at how a request ended, so no way out of an approval can miss it.
 func (b *Builder) sweepPutBacks() {
 	if b.Saved == nil || len(b.Saved.PutBacks()) == 0 {
@@ -200,7 +205,7 @@ func (b *Builder) sweepPutBacks() {
 		if err == nil && holdsChoice(r, p.Approved) {
 			continue
 		}
-		if b.dropPutBack(p.Unit, p.Request) == nil && err == nil && len(p.Names) > 0 && neverStarted(r, p.Approved) {
+		if b.dropPutBack(p.Unit, p.Request) == nil && err == nil && len(p.Names)+len(p.Inits) > 0 && neverStarted(r, p.Approved) {
 			b.notPutBack(r, p.Unit) // a try of it later doesn't either
 		}
 	}
@@ -219,24 +224,31 @@ func (b *Builder) UsePutBack(request, commit string, approved time.Time) {
 	}
 }
 
-// chosen are the names of the old values that r's approval has put back, while it is on its way.
-func (b *Builder) chosen(r store.Request) map[string][]string {
+// chosen are the names of the old values that r's approval has put back, and of the new initial
+// ones that it has the units start with, while it is on its way.
+func (b *Builder) chosen(r store.Request) (old, inits map[string][]string) {
 	if b.Saved == nil || !keepsChoice(r) {
-		return nil
+		return nil, nil
 	}
-	var out map[string][]string
+	add := func(m *map[string][]string, unit string, names []string) {
+		if len(names) == 0 {
+			return
+		}
+		if *m == nil {
+			*m = map[string][]string{}
+		}
+		(*m)[unit] = names
+	}
 	for _, p := range b.Saved.PutBacks() {
-		if p.Request == r.ID && holdsChoice(r, p.Approved) && len(p.Names) > 0 {
-			if out == nil {
-				out = map[string][]string{}
-			}
-			out[p.Unit] = p.Names
+		if p.Request == r.ID && holdsChoice(r, p.Approved) {
+			add(&old, p.Unit, p.Names)
+			add(&inits, p.Unit, p.Inits)
 		}
 	}
-	return out
+	return old, inits
 }
 
-// tellPutBack says in res, the result of r, what became of each value that was to be put back.
+// tellPutBack says in res, the result of r, what became of each value that was chosen.
 func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
 	if b.Saved == nil {
 		return
@@ -246,7 +258,7 @@ func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
 		for i := range res.Units {
 			u := &res.Units[i]
 			if j := slices.IndexFunc(r.Apply.Units, func(x contract.UnitApply) bool { return x.Unit == u.Unit }); j >= 0 {
-				u.PutBack = r.Apply.Units[j].PutBack
+				u.PutBack, u.SetInit = r.Apply.Units[j].PutBack, r.Apply.Units[j].SetInit
 			}
 		}
 		return
@@ -254,27 +266,37 @@ func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
 	if !keepsChoice(r) {
 		return
 	}
-	for u := range b.chosen(r) {
+	old, inits := b.chosen(r)
+	units := maps.Clone(old)
+	if units == nil {
+		units = map[string][]string{}
+	}
+	maps.Copy(units, inits)
+	for _, u := range slices.Sorted(maps.Keys(units)) {
 		if !slices.ContainsFunc(res.Units, func(x contract.UnitApply) bool { return x.Unit == u }) {
 			b.notPutBack(r, u)
 		}
 	}
 	for i := range res.Units {
 		u := &res.Units[i]
-		by, ok := b.Saved.PutBackDone(u.Unit, r.ID, r.Decision.At)
+		back, set, ok := b.Saved.PutBackDone(u.Unit, r.ID, r.Decision.At)
 		if !ok {
 			continue
 		}
 		move := func(to string, which func(name string) bool) {
-			var stay []string
-			for _, n := range by[contract.PutDone] {
-				if which(n) {
-					by[to] = append(by[to], n)
-				} else {
-					stay = append(stay, n)
+			for _, by := range []map[string][]string{back, set} {
+				var stay []string
+				for _, n := range by[contract.PutDone] {
+					if which(n) {
+						by[to] = append(by[to], n)
+					} else {
+						stay = append(stay, n)
+					}
+				}
+				if by != nil {
+					by[contract.PutDone] = stay
 				}
 			}
-			by[contract.PutDone] = stay
 		}
 		if u.RolledBack {
 			to := contract.PutUndone
@@ -293,6 +315,6 @@ func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
 				})
 			})
 		}
-		u.PutBack = b.Saved.PutBackLines(by)
+		u.PutBack, u.SetInit = b.Saved.PutBackLines(back), b.Saved.PutBackLines(set)
 	}
 }

@@ -4,6 +4,9 @@ package serve
 // list). They go into the unit's saved file before the revert starts from it, never into a unit
 // that runs, and only where the unit still has the value that the person saw.
 //
+// A new initial value that a person chose over the saved one (stays.go) goes the same way, with one
+// rule more: only into the version of the unit that they saw.
+//
 // The choice is in retain/<unit>.before/<request>.back, with the values, and nowhere else. It holds
 // for one approval, by its time: a file that is left over can't pass for another one's.
 
@@ -26,8 +29,9 @@ import (
 	"github.com/joyautomation/cuttle/internal/contract"
 )
 
-// PutValue is one value to put back.
+// PutValue is one value to put back, or with Set a new initial value to start with: Was is that then.
 type PutValue struct {
+	Set   bool            `json:"set,omitempty"`
 	Name  string          `json:"name"`
 	Place []string        `json:"place"` // as LostValue.Place
 	Type  string          `json:"type,omitempty"`
@@ -39,6 +43,8 @@ type PutValue struct {
 type putFile struct {
 	Approved time.Time  `json:"approved"`
 	Values   []PutValue `json:"values"`
+	// Folder is the folderKey of the version that the values with Set are the initial ones of.
+	Folder string `json:"folder,omitempty"`
 	// Done is what the start did with them, once it did. Nothing is put in twice into one file; after
 	// a roll-back the unit has the file from before again, and the next try starts anew.
 	Done []putLine `json:"done,omitempty"`
@@ -60,6 +66,7 @@ type putNote struct {
 
 type putLine struct {
 	Kind  string   `json:"kind"`
+	Set   bool     `json:"set,omitempty"` // as PutValue.Set
 	Names []string `json:"names"`
 }
 
@@ -136,9 +143,9 @@ func (h *NautHost) writePut(unit, request string, f putFile) error {
 }
 
 // KeepPutBack keeps those of unit's lost values whose Ticks are given, for the approval of request
-// at approved, from the lists that the picks choose. It is ErrPutChanged, and nothing is kept, if one
-// of them isn't offered now, or two are for one place.
-func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approved time.Time, picks []func([]contract.LostList) (int, error), ticks []string) error {
+// at approved, from the lists that the picks choose, and those new initial values of stays. It is
+// ErrPutChanged, and nothing is kept, if one of them isn't offered now, or two are for one place.
+func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approved time.Time, picks []func([]contract.LostList) (int, error), stays Stays, ticks []string) error {
 	var lost []WasLost
 	for _, pick := range picks {
 		l, _, err := h.LostAt(ctx, unit, pick)
@@ -147,6 +154,9 @@ func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approv
 		}
 		lost = append(lost, l.Values...)
 	}
+	for _, v := range h.StaysNow(unit, stays).Values {
+		lost = append(lost, WasLost{Tick: v.Tick, put: v.put})
+	}
 	f := putFile{Approved: approved}
 	for _, t := range ticks {
 		i := slices.IndexFunc(lost, func(v WasLost) bool { return v.Tick != "" && v.Tick == t })
@@ -154,6 +164,9 @@ func (h *NautHost) KeepPutBack(ctx context.Context, unit, request string, approv
 			return ErrPutChanged
 		}
 		f.Values = append(f.Values, lost[i].put)
+		if lost[i].put.Set {
+			f.Folder = stays.Folder
+		}
 	}
 	return h.plain(h.writePut(unit, request, f))
 }
@@ -209,6 +222,7 @@ type PutBacks struct {
 	Approved time.Time
 	Unit     string
 	Names    []string
+	Inits    []string // those with Set
 }
 
 func (h *NautHost) PutBacks() (out []PutBacks) {
@@ -225,7 +239,11 @@ func (h *NautHost) PutBacks() (out []PutBacks) {
 		if f, ok := h.readPut(x.Unit, x.Request); ok {
 			x.Approved = f.Approved
 			for _, v := range f.Values {
-				x.Names = append(x.Names, v.Name)
+				if v.Set {
+					x.Inits = append(x.Inits, v.Name)
+				} else {
+					x.Names = append(x.Names, v.Name)
+				}
 			}
 		}
 		out = append(out, x)
@@ -314,13 +332,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 		}
 		return b
 	}
-	all := func(kind string) []putLine {
-		l := putLine{Kind: kind}
-		for _, v := range f.Values {
-			l.Names = append(l.Names, v.Name)
-		}
-		return []putLine{l}
-	}
+	all := func(kind string) []putLine { return linesOf(kind, f.Values) }
 	in := false
 	again := own && f.Undone // the version before didn't start either, so there is no new copy; the notes can undo it
 	switch {
@@ -332,10 +344,12 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 	default:
 		rs, err := readRanges(udir)
 		if err != nil { // main can have brought that since the card was made: no number goes in unseen
-			log.Printf("cuttle: WARNING: %s: the ranges of its tags can't be read, so no old value of a tag that is a number is put back: %v", unit, h.plain(err))
+			log.Printf("cuttle: WARNING: %s: the ranges of its tags can't be read, so no value of a tag that is a number is put in: %v", unit, h.plain(err))
 			rs = &ranges{unread: true}
 		}
-		out, lines, notes, err := putBack(b, f.Values, rs)
+		vs, moved := f.values(udir)
+		out, lines, notes, err := putBack(b, vs, rs)
+		lines = append(lines, linesOf(contract.PutMoved, moved)...)
 		if err == nil && len(out) > MaxSaved {
 			err = errTooBig
 		}
@@ -368,6 +382,42 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 		log.Printf("cuttle: %s: noting which values were put back: %v", unit, h.plain(err))
 	}
 	return b
+}
+
+// values are f's for a start on the version in udir, the unit's folder before its saved file is in
+// it. moved are the new initial values of another version: main has other files of the unit than the
+// ones that were approved, or that can't be told.
+func (f putFile) values(udir string) (vs, moved []PutValue) {
+	if f.Folder == "" {
+		return f.Values, nil
+	}
+	if key, err := folderKey(udir); err == nil && key == f.Folder {
+		return f.Values, nil
+	}
+	for _, v := range f.Values {
+		if v.Set {
+			moved = append(moved, v)
+		} else {
+			vs = append(vs, v)
+		}
+	}
+	return vs, moved
+}
+
+// linesOf are the lines of kind that name vs.
+func linesOf(kind string, vs []PutValue) (out []putLine) {
+	for _, set := range []bool{false, true} {
+		l := putLine{Kind: kind, Set: set}
+		for _, v := range vs {
+			if v.Set == set {
+				l.Names = append(l.Names, v.Name)
+			}
+		}
+		if len(l.Names) > 0 {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // undoPut is b, what unit has saved, without the values that Cuttle put in for another version than
@@ -478,21 +528,21 @@ func (h *NautHost) withoutPuts(unit, commit string, b []byte) []byte {
 // said already what became of it, that holds. What was there already, or was never put in, keeps its line.
 func (f putFile) undoneAs(gone, stay [][]string) (out []putLine) {
 	for _, l := range f.Done {
-		out = append(out, putLine{Kind: l.Kind, Names: slices.Clone(l.Names)})
+		out = append(out, putLine{Kind: l.Kind, Set: l.Set, Names: slices.Clone(l.Names)})
 	}
 	// Two values can have one name, so each takes only one out of the lines, and first out of the one
 	// that it goes to, then of those that a value with a note is in.
-	drop := func(name, to string) {
+	drop := func(v PutValue, to string) {
 		for _, kind := range []string{to, contract.PutUndone, contract.PutLeft, contract.PutDone, ""} {
 			for i, l := range out {
-				if at := slices.Index(l.Names, name); at >= 0 && (kind == "" || l.Kind == kind) {
+				if at := slices.Index(l.Names, v.Name); at >= 0 && l.Set == v.Set && (kind == "" || l.Kind == kind) {
 					out[i].Names = slices.Delete(l.Names, at, at+1)
 					return
 				}
 			}
 		}
 	}
-	var undone, left []string
+	var undone, left []PutValue
 	for _, v := range f.Values {
 		at := func(p []string) bool { return slices.Equal(p, v.Place) }
 		if !slices.ContainsFunc(f.Notes, func(n putNote) bool { return at(n.Place) }) {
@@ -500,21 +550,15 @@ func (f putFile) undoneAs(gone, stay [][]string) (out []putLine) {
 		}
 		switch {
 		case slices.ContainsFunc(gone, at):
-			drop(v.Name, contract.PutUndone)
-			undone = append(undone, v.Name)
+			drop(v, contract.PutUndone)
+			undone = append(undone, v)
 		case !f.Undone || slices.ContainsFunc(stay, at):
-			drop(v.Name, contract.PutLeft)
-			left = append(left, v.Name)
+			drop(v, contract.PutLeft)
+			left = append(left, v)
 		}
 	}
 	out = slices.DeleteFunc(out, func(l putLine) bool { return len(l.Names) == 0 })
-	if len(undone) > 0 {
-		out = append(out, putLine{Kind: contract.PutUndone, Names: undone})
-	}
-	if len(left) > 0 {
-		out = append(out, putLine{Kind: contract.PutLeft, Names: left})
-	}
-	return out
+	return slices.Concat(out, linesOf(contract.PutUndone, undone), linesOf(contract.PutLeft, left))
 }
 
 // withPutBack is copied, from before unit's start on commit, as that start was given it.
@@ -523,9 +567,10 @@ func (h *NautHost) withPutBack(unit, commit string, copied []byte) []byte {
 	if !ok || !slices.ContainsFunc(f.Done, func(l putLine) bool { return l.Kind == contract.PutDone }) {
 		return copied
 	}
-	vs := slices.DeleteFunc(slices.Clone(f.Values), func(v PutValue) bool { // a range is about tags alone
-		return v.Place[0] == "tags" && slices.ContainsFunc(f.Done, func(l putLine) bool {
-			return (l.Kind == contract.PutRange || l.Kind == contract.PutUnread) && slices.Contains(l.Names, v.Name)
+	vs := slices.DeleteFunc(slices.Clone(f.Values), func(v PutValue) bool {
+		return slices.ContainsFunc(f.Done, func(l putLine) bool {
+			barred := l.Kind == contract.PutRange || l.Kind == contract.PutUnread // about tags alone
+			return l.Set == v.Set && slices.Contains(l.Names, v.Name) && (barred && v.Place[0] == "tags" || l.Kind == contract.PutMoved)
 		})
 	})
 	if out, _, _, err := putBack(copied, vs, nil); err == nil {
@@ -535,8 +580,9 @@ func (h *NautHost) withPutBack(unit, commit string, copied []byte) []byte {
 }
 
 // PutBackDone is what became of the values that were chosen for unit at request's approval, by
-// kind, with all names; false when there was no choice. Those that no start came to are PutNoStart.
-func (h *NautHost) PutBackDone(unit, request string, approved time.Time) (map[string][]string, bool) {
+// kind, with all names, those with Set apart; false when there was no choice. Those that no start
+// came to are PutNoStart.
+func (h *NautHost) PutBackDone(unit, request string, approved time.Time) (back, inits map[string][]string, ok bool) {
 	f, ok := h.readPut(unit, request)
 	h.mu.Lock()
 	if u := h.puts[unit]; u != nil && u.request == request && u.approved.Equal(approved) && len(u.done) > 0 {
@@ -544,22 +590,28 @@ func (h *NautHost) PutBackDone(unit, request string, approved time.Time) (map[st
 	}
 	h.mu.Unlock()
 	if !ok || !f.Approved.Equal(approved) {
-		return nil, false
+		return nil, nil, false
 	}
-	out := map[string][]string{}
-	told := map[string]bool{}
-	for _, l := range f.Done {
-		out[l.Kind] = append(out[l.Kind], l.Names...)
-		for _, n := range l.Names {
-			told[n] = true
+	of := func(set bool) map[string][]string {
+		out := map[string][]string{}
+		told := map[string]bool{}
+		for _, l := range f.Done {
+			if l.Set != set {
+				continue
+			}
+			out[l.Kind] = append(out[l.Kind], l.Names...)
+			for _, n := range l.Names {
+				told[n] = true
+			}
 		}
-	}
-	for _, v := range f.Values {
-		if !told[v.Name] {
-			out[contract.PutNoStart] = append(out[contract.PutNoStart], v.Name)
+		for _, v := range f.Values {
+			if v.Set == set && !told[v.Name] {
+				out[contract.PutNoStart] = append(out[contract.PutNoStart], v.Name)
+			}
 		}
+		return out
 	}
-	return out, true
+	return of(false), of(true), true
 }
 
 // PutBackLines are names by kind, as an apply's result has them.
@@ -688,7 +740,7 @@ func putBack(b []byte, vs []PutValue, rs *ranges) (out []byte, done []putLine, n
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var in, left, beyond, unknown []string
+	var in, left, beyond, unknown []PutValue
 	for _, v := range vs {
 		if !validPlace(v.Place) {
 			return nil, nil, nil, errors.New("a value has no place")
@@ -699,19 +751,19 @@ func putBack(b []byte, vs []PutValue, rs *ranges) (out []byte, done []putLine, n
 		}
 		switch {
 		case there:
-			in = append(in, v.Name) // there already
+			in = append(in, v) // there already
 			continue
 		case !same(is, v.Seen):
-			left = append(left, v.Name)
+			left = append(left, v)
 			continue
 		case rs.bars(v) == contract.PutRange:
-			beyond = append(beyond, v.Name)
+			beyond = append(beyond, v)
 			continue
 		case rs.bars(v) != "":
-			unknown = append(unknown, v.Name)
+			unknown = append(unknown, v)
 			continue
 		}
-		in = append(in, v.Name)
+		in = append(in, v)
 		put := v.Was
 		if v.Place[0] == "members" {
 			if put, err = json.Marshal(map[string]any{"type": v.Type, "value": v.Was}); err != nil {
@@ -733,18 +785,7 @@ func putBack(b []byte, vs []PutValue, rs *ranges) (out []byte, done []putLine, n
 		}
 		notes = append(notes, n)
 	}
-	if len(in) > 0 {
-		done = append(done, putLine{Kind: contract.PutDone, Names: in})
-	}
-	if len(left) > 0 {
-		done = append(done, putLine{Kind: contract.PutChanged, Names: left})
-	}
-	if len(beyond) > 0 {
-		done = append(done, putLine{Kind: contract.PutRange, Names: beyond})
-	}
-	if len(unknown) > 0 {
-		done = append(done, putLine{Kind: contract.PutUnread, Names: unknown})
-	}
+	done = slices.Concat(linesOf(contract.PutDone, in), linesOf(contract.PutChanged, left), linesOf(contract.PutRange, beyond), linesOf(contract.PutUnread, unknown))
 	if len(notes) == 0 {
 		return b, done, nil, nil
 	}

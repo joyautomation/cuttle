@@ -226,3 +226,16 @@ func TestLimitsThatAreNoNumber(t *testing.T) {
 		}
 	}
 }
+
+func TestInitialValuesInTagFiles(t *testing.T) {
+	dir := rangeDir(t, "  - { name: Own, role: setpoint, init: 1 }\ntag-files: [tags.yaml]\n")
+	if _, ok := writtenInits(dir); ok {
+		t.Error("without its tag file the initial values are known")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tags.yaml"), []byte("- { name: Wait, role: setpoint, init: T#5s }\n- { name: In, role: input, init: 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := writtenInits(dir); !ok || len(got) != 2 || got["Own"] != 1.0 || got["Wait"] != "T#5s" {
+		t.Errorf("%v %v", got, ok)
+	}
+}

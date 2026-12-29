@@ -365,7 +365,7 @@ func TestANameThatTwoChangesLost(t *testing.T) {
 					t.Errorf("%d: %+v", i, v)
 				}
 			}
-			if st, b := l.ticks(id, both, c.name, c.name); st != http.StatusConflict || !strings.Contains(b, "only one can be put back") {
+			if st, b := l.ticks(id, both, c.name, c.name); st != http.StatusConflict || !strings.Contains(b, "can start with only one") {
 				t.Errorf("both ticked: %d %s", st, b)
 			}
 			if st, b := l.ticks(id, api.RevertedUnit{Values: both.Values[c.put : c.put+1]}, c.name); st != http.StatusOK {

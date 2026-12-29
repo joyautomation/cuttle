@@ -364,7 +364,7 @@ export function againOf(d: Detail): { key: string; result: number; head: string;
 			...o.units.map((u) => `${clean(u.unit)} ${u.has ? `runs this ${what}.` : u.commit ? `runs ${clean(u.commit).slice(0, 12)}, without this ${what}.` : 'is down.'}`),
 			'A unit that runs it already isn\'t touched while it is well. The others are changed over or restarted, and one that can\'t run it is put back again.',
 			'It is the same commit that was approved, so it isn\'t checked again.',
-			...(o.ticked ? ['Old values that were ticked to be put back are not put back this time.'] : []),
+			...(o.ticked ? ['Values that were ticked at the approval are not put in this time.'] : []),
 		],
 	};
 }
@@ -587,26 +587,33 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string], nam
 		mild: false, left: true,
 	};
 }
+/** A line of the card that can have a box: tick is what an approval sends for it, key the name that it is about, put and label the box's words. */
+export interface TickLine { text: string; whole?: string; cut?: boolean; key?: string; tick?: string; put?: string; label?: string }
 /** Saved values that win over the initial values of a change: before the approval, in the result, or as it was said at the
  * approval. by has the values where the server gave them. The result is from the start: a value may have moved since. */
-export function staysText(name: string, all: UndoneLine[] | undefined, said: 'before' | 'after' | 'then', by?: LostResponse['units'][string], at?: string): { head: string; lines: { text: string; whole?: string }[]; end?: string } | undefined {
+export function staysText(name: string, all: UndoneLine[] | undefined, said: 'before' | 'after' | 'then', by?: LostResponse['units'][string], at?: string): { head: string; lines: TickLine[]; end?: string } | undefined {
 	const count = (ls: UndoneLine[]) => ls.reduce((k, l) => k + (l.names?.length ?? 0) + (l.more ?? 0), 0);
 	const n = count(all ?? []), one = n === 1, after = said === 'after', unsure = count((all ?? []).filter((l) => l.kind === 'stays-unsure'));
 	if (!all || !n) return undefined;
 	const unit = clean(name), stays = after ? 'stayed' : 'stays';
-	const lines: { text: string; whole?: string }[] = [];
+	const lines: TickLine[] = [];
+	let boxes = 0;
 	for (const l of all) {
-		const old = l.kind === 'stays-init', open = l.kind === 'stays-unsure', other = l.kind === 'stays-other';
+		const open = l.kind === 'stays-unsure', other = l.kind === 'stays-other';
 		for (const x of l.names ?? []) {
-			const v = by?.values.find((y) => y.kind === l.kind && y.name === x);
-			const was = v?.was ? clean(v.was) : '', init = v?.started ? clean(v.started) : '';
-			lines.push({ text: other ? `${clean(x)} ${after ? "didn't" : "doesn't"} take its new initial value.`
+			// The values are from another moment than the names: one that a person has written since isn't the old initial one any more.
+			const v = by?.values.find((y) => (y.kind === l.kind || !open && !other && (y.kind === 'stays' || y.kind === 'stays-init')) && y.name === x);
+			const was = v?.was ? clean(v.was) : '', init = v?.started ? clean(v.started) : '', old = (v?.kind ?? l.kind) === 'stays-init';
+			const tick = said === 'before' ? v?.tick : undefined;
+			if (tick) boxes++;
+			lines.push({ ...(v?.what ? { key: backKey(name, { what: v.what, name: x }) } : {}), ...(tick ? { tick, put: init.length > 40 ? 'Start with the new initial value' : `Start with ${init}`, label: `Start ${clean(x)} with its new initial value` } : {}),
+				text: other ? `${clean(x)} ${after ? "didn't" : "doesn't"} take its new initial value.`
 				: open ? (was && init ? `${clean(x)} starts at ${clip(was, LONG)}. The initial value is ${clip(init, LONG)}.` : `${clean(x)} starts at its saved value.`)
 				: was && init ? `${clean(x)} ${stays} at ${clip(was, LONG)}${old ? ', still the old initial value' : ''}. The new initial value is ${clip(init, LONG)}.`
 				: `${clean(x)} ${stays} at ${old ? 'the old initial value' : 'its saved value'}.`,
 				...(!other && (was.length > LONG || init.length > LONG) ? { whole: `saved ${was}\n${open ? '' : 'new '}initial value ${init}` } : {}) });
 		}
-		const sole = l.more === 1;
+		const sole = l.more === 1, old = l.kind === 'stays-init';
 		if (l.more) lines.push({ text: `And ${l.more} more ${other ? `${after ? "didn't" : sole ? "doesn't" : "don't"} take ${sole ? 'its new initial value' : 'their new initial values'}`
 			: `${open ? (sole ? 'starts' : 'start') : after ? 'stayed' : sole ? 'stays' : 'stay'} at ${old ? 'the old initial value' : sole ? 'its saved value' : 'their saved values'}`}.` });
 	}
@@ -618,29 +625,32 @@ export function staysText(name: string, all: UndoneLine[] | undefined, said: 'be
 	const then = `Said before the approval${at && !at.startsWith('0001') ? `, ${when(at)}` : ''}: `;
 	return {
 		head: unsure ? (said === 'then' ? then : '') + wins
-			: said === 'before' ? `With this change, ${what} won't take effect on ${unit}: it starts with ${saved}.`
+			: said === 'before' ? `With this change, ${what} won't take effect on ${unit}: it starts with ${saved}${!boxes ? '' : one ? ', unless you tick it' : ', except what you tick'}.`
 			: after ? `With this change, ${what} did not take effect on ${unit}: it started with ${saved}.`
 			: `${then}with this change, ${what} won't take effect on ${unit}, which starts with ${saved}.`,
 		lines,
-		end: said === 'then' ? undefined : `If ${unit} should run with ${one ? `the ${unsure ? 'initial' : 'new'} value` : `${unsure ? 'an initial' : 'a new'} value`}, enter it at the unit${after ? '' : ' after the change is applied'}.`,
+		end: said === 'then' || boxes && boxes === n ? undefined : boxes ? `If ${unit} should run with a new value that has no box, enter it at the unit after the change is applied.` : `If ${unit} should run with ${one ? `the ${unsure ? 'initial' : 'new'} value` : `${unsure ? 'an initial' : 'a new'} value`}, enter it at the unit${after ? '' : ' after the change is applied'}.`,
 	};
 }
 /** What the card said at the approval, for the units whose result doesn't say it, without the names that the approval was to put
- * an old value back for: those don't stay, and the result says what became of them. */
-export function staysSaid(d: Pick<Detail, 'stays' | 'apply'>, toPut: Record<string, string[]>): NonNullable<Detail['stays']> {
+ * another value in for: those don't stay, and the result says what became of them. */
+export function staysSaid(d: Pick<Detail, 'stays' | 'apply'>, toPut: Record<string, string[]>, toSet: Record<string, string[]> = {}): NonNullable<Detail['stays']> {
 	return (d.stays ?? []).flatMap((x) => {
 		const u = d.apply?.units.find((y) => y.unit === x.unit);
 		if (u?.stays) return [];
-		const put = new Set([...(toPut[x.unit] ?? []), ...(u?.put_back ?? []).flatMap((l) => l.names ?? [])]);
+		const put = new Set([...(toPut[x.unit] ?? []), ...(toSet[x.unit] ?? []), ...[...(u?.put_back ?? []), ...(u?.set_init ?? [])].flatMap((l) => l.names ?? [])]);
 		return [{ ...x, lines: x.lines.map((l) => ({ ...l, names: (l.names ?? []).filter((n) => !put.has(n)) })).filter((l) => l.names.length || l.more) }];
 	});
 }
 /** One lost name, however its unit's list changes. It can have several old values, and at most one of them is ticked. */
 export const backKey = (unit: string, v: { what: string; name: string }): string => JSON.stringify([unit, v.what, v.name]);
 export interface Unticked { unit: string; name: string }
-/** What stays ticked once the server's list is reverted: a tick stands for the old and the present value as they were shown. */
-export function keepTicks(back: Record<string, string>, reverted: Record<string, RevertedUnit>): { back: Record<string, string>; gone: Record<string, Unticked> } {
-	const now = new Set(Object.entries(reverted).flatMap(([u, x]) => x.values.filter((v) => v.tick).map((v) => backKey(u, v) + v.tick))); // a name can have several
+/** All that the card has listed by name, of what a unit lost and of new initial values. */
+type Listed = Record<string, { values: { what?: string; name: string; tick?: string }[] }>;
+const listed = (...from: Listed[]) => from.flatMap((x) => Object.entries(x).flatMap(([u, y]) => y.values.filter((v) => v.what).map((v) => ({ key: backKey(u, { what: v.what!, name: v.name }), tick: v.tick }))));
+/** What stays ticked once the server's lists are these: a tick stands for the values as they were shown. */
+export function keepTicks(back: Record<string, string>, ...from: Listed[]): { back: Record<string, string>; gone: Record<string, Unticked> } {
+	const now = new Set(listed(...from).filter((v) => v.tick).map((v) => v.key + v.tick)); // a name can have several
 	const kept: Record<string, string> = {}, gone: Record<string, Unticked> = {};
 	for (const [k, t] of Object.entries(back)) {
 		if (now.has(k + t)) kept[k] = t;
@@ -651,8 +661,8 @@ export function keepTicks(back: Record<string, string>, reverted: Record<string,
 /** Why a box that was ticked isn't any more. */
 export const untickedText = (l: { tick?: string }): string => l.tick ? 'This changed since you ticked it, so it isn\'t ticked any more. Look at it again.' : 'This can\'t be ticked now, so it isn\'t ticked any more.';
 /** Those that were unticked and that no list shows any more. */
-export const untickedElsewhere = (gone: Record<string, Unticked>, reverted: Record<string, RevertedUnit>): string[] => {
-	const shown = new Set(Object.entries(reverted).flatMap(([u, x]) => x.values.map((v) => backKey(u, v))));
+export const untickedElsewhere = (gone: Record<string, Unticked>, ...from: Listed[]): string[] => {
+	const shown = new Set(listed(...from).map((v) => v.key));
 	return Object.entries(gone).filter(([k]) => !shown.has(k)).map(([, g]) => `${clean(g.name)} of ${clean(g.unit)} isn't listed here now, so it isn't ticked any more.`);
 };
 const PUT_BACK: Record<string, string> = {
@@ -667,14 +677,29 @@ const PUT_BACK: Record<string, string> = {
 	'put-left': 'Put back for this revert, which failed. The unit goes on with what that left, and its version may not take over',
 	'put-refused': 'Put back, but this version didn\'t take it over',
 };
+const SET_INIT: Record<string, string> = {
+	'put-back': 'Started with the new initial value, as ticked at the approval',
+	'put-changed': 'Not started with the new initial value, because the saved one changed after the approval. The saved value stays',
+	'put-moved': 'Not started with the new initial value, because another change to the unit\'s files came first. The saved value stays',
+	'put-range': 'Not started with the new initial value, because it is outside the range that this version gives it. The saved value stays',
+	'put-unread': 'Not started with the new initial value, because Cuttle couldn\'t read which range this version gives it. The saved value stays',
+	'put-no-copy': 'Not started with the new initial value, because no copy of the saved values could be made first. The saved value stays',
+	'put-failed': 'Not started with the new initial value, because the saved values couldn\'t be changed',
+	'put-no-start': 'Not started with the new initial value, because the unit wasn\'t started with this change',
+	'put-undone': 'Started with the new initial value. The saved one is back since the unit went back to what it ran before',
+	'put-left': 'Started with the new initial value for this change, which failed. The unit goes on with what that left',
+	'put-refused': 'To start with the new initial value, but this version didn\'t take it over',
+};
+const becameLines = (ls: UndoneLine[] | undefined, words: Record<string, string>, unknown: string): string[] => (ls ?? []).map((l) =>
+	`${words[l.kind] ?? unknown}: ${(l.names ?? []).map(clean).join(', ')}${l.more ? ` and ${l.more} more` : ''}.`);
+/** What became of the new initial values that an approval had a unit start with, a line for each kind. */
+export const setInitLines = (u: UnitApply): string[] => becameLines(u.set_init, SET_INIT, 'To start with the new initial value, and Cuttle can\'t say what became of it');
 /** What became of the old values that a revert's approval was to put back, a line for each kind. */
-export const putBackLines = (u: UnitApply): string[] => (u.put_back ?? []).map((l) =>
-	`${PUT_BACK[l.kind] ?? 'To be put back, and Cuttle can\'t say what became of it'}: ${(l.names ?? []).map(clean).join(', ')}${l.more ? ` and ${l.more} more` : ''}.`);
+export const putBackLines = (u: UnitApply): string[] => becameLines(u.put_back, PUT_BACK, 'To be put back, and Cuttle can\'t say what became of it');
 
 const rangeText = (r: { min?: number; max?: number; none?: boolean }): string => r.none ? 'no number is in it' : r.min === undefined ? `at most ${r.max}` : r.max === undefined ? `at least ${r.min}` : `${r.min} to ${r.max}`;
-export interface RevertedLine { text: string; whole?: string; cut?: boolean; key?: string; tick?: string; put?: string; label?: string }
 /** On a revert: what the change that it reverts lost of what a unit had saved. It only comes back if a person ticks it. */
-export function revertedText(name: string, x: RevertedUnit, many = false): { head: string; at?: string; lines: RevertedLine[]; end?: string } {
+export function revertedText(name: string, x: RevertedUnit, many = false): { head: string; at?: string; lines: TickLine[]; end?: string } {
 	const unit = clean(name), of = unit ? `saved values of ${unit}` : 'saved values';
 	const change = many ? 'the changes that this reverts' : 'the change that this reverts', Change = 'T' + change.slice(1), n = x.values.length + (x.more ?? 0);
 	if (x.why === 'trouble') return { head: `Cuttle couldn't look up which ${of} ${change} lost.`, lines: [] };
@@ -682,7 +707,7 @@ export function revertedText(name: string, x: RevertedUnit, many = false): { hea
 	if (x.why === 'gone') return { head: `${Change} lost ${of}. Cuttle doesn't have them any more, and the revert doesn't bring them back.`, lines: [] };
 	if (!n) return { head: `${Change} may have lost ${of}. Cuttle can't say which.`, lines: [] };
 	const boxes = x.values.filter((v) => v.tick).length;
-	const lines: RevertedLine[] = x.values.map((v) => {
+	const lines: TickLine[] = x.values.map((v) => {
 		const was = v.was ? clean(v.was) : '', now = v.now ? clean(v.now) : '';
 		if (!was) return { text: `${clean(v.name)}.` };
 		const unsaid = v.now_why === 'old-list' ? 'Cuttle can\'t tell what is saved now, because an older Cuttle made this list.'

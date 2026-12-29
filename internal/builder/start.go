@@ -117,7 +117,7 @@ func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 	return p, nil
 }
 
-// Follow has the start on p put back the old values that were chosen at the approval of a revert
+// Follow has the start on p put in the values that were chosen at the approval of a request
 // that it brings and that has no result yet: Cuttle ended before or in the middle of its apply.
 func (s Start) Follow(p StartPlan) {
 	if s.PutBack == nil {
@@ -129,14 +129,14 @@ func (s Start) Follow(p StartPlan) {
 	}
 	var ms []Merge
 	for _, r := range all {
-		if r.RevertOf == "" || !keepsChoice(r) {
+		if !keepsChoice(r) {
 			continue
 		}
 		merge := r.Merge
 		if merge == "" { // it can be on main already
 			if ms == nil {
 				if ms, err = s.Merges(); err != nil {
-					s.Logf("cuttle serve: main can't be read (%v): old values that were to be put back at this start are not", err)
+					s.Logf("cuttle serve: main can't be read (%v): a value that was ticked at an approval may not go in at this start", err)
 					return
 				}
 			}
@@ -647,7 +647,7 @@ func (b *Builder) keepTried(p StartPlan, res contract.ApplyResult) {
 		}
 		for _, u := range tried {
 			if j := slices.IndexFunc(x.Apply.Units, func(o contract.UnitApply) bool { return o.Unit == u.Unit }); j >= 0 {
-				u.PutBack = x.Apply.Units[j].PutBack
+				u.PutBack, u.SetInit = x.Apply.Units[j].PutBack, x.Apply.Units[j].SetInit
 				x.Apply.Units[j] = lastRan(u, p.Back)
 				names = append(names, u.Unit)
 			}

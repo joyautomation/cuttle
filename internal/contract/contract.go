@@ -67,6 +67,9 @@ type UnitApply struct {
 	// PutBack is what became of the old values that a person had chosen to be put back when they
 	// approved a revert. Every one of them is in it, by name.
 	PutBack []UndoneLine `json:"put_back,omitempty"`
+	// SetInit is the same of the new initial values that a person had chosen for the unit to start
+	// with, in the place of its saved values.
+	SetInit []UndoneLine `json:"set_init,omitempty"`
 }
 
 // Range is what a version's manifest lets an outside write set a tag to. A nil side is open.
@@ -98,7 +101,7 @@ type PutFit struct {
 	Range *Range // it would, but the value is outside this one
 }
 
-// Kinds of UndoneLine in UnitApply.PutBack.
+// Kinds of UndoneLine in UnitApply.PutBack and SetInit.
 const (
 	PutDone    = "put-back"
 	PutChanged = "put-changed"  // left: the unit had another value by then than the one that the person saw
@@ -109,6 +112,7 @@ const (
 	PutRefused = "put-refused"  // put in, and the version didn't take it over
 	PutRange   = "put-range"    // left: it is outside the range that the version gives the tag
 	PutUnread  = "put-unread"   // left: the ranges of the version's tags couldn't be read, so nobody can say whether it is in its own
+	PutMoved   = "put-moved"    // left, only in SetInit: the unit's files aren't those that were approved
 	PutLeft    = "put-left"     // the revert failed, and the unit goes on with what it left, these values among it
 )
 

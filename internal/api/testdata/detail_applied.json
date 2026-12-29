@@ -250,6 +250,15 @@
             "more": 1
           }
         ],
+        "set_init": [
+          {
+            "kind": "put-back",
+            "names": [
+              "RampTime"
+            ],
+            "more": 1
+          }
+        ],
         "stays": {"n": 3, "at": "2026-12-09T18:11:58Z", "lines": [{"kind": "stays-init", "names": ["MinSpeedHz"], "more": 1}]},
           "lost": {
           "n": 3,

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { askedBeside, besideText } from './card';
-import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
+import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
 import type { ReportedInstance, Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -399,6 +399,23 @@ describe('staysText', () => {
 		expect(names({ stays: said, apply: unit({ stays: { n: 1, at: '', lines: [] } }) })).toEqual([]);
 		expect(staysText('lift', staysSaid({ stays: said }, { lift: ['A', 'B', 'C'] })[0].lines, 'then')).toBeUndefined();
 	});
+	it('has a box only before the approval, and the word of the value for what it is now', () => {
+		const now = { values: [{ kind: 'stays', what: 'tag', name: 'MinSpeedHz', was: '26', started: '30', tick: 't1' }, { ...values[1], what: 'tag' }] };
+		const one = all.slice(0, 1), s = staysText('lift', one, 'before', now)!;
+		expect(s.lines[0]).toEqual({ key: backKey('lift', { what: 'tag', name: 'MinSpeedHz' }), tick: 't1', put: 'Start with 30', label: 'Start MinSpeedHz with its new initial value', text: 'MinSpeedHz stays at 26. The new initial value is 30.' });
+		expect([s.head, s.end]).toEqual(["With this change, 1 new initial value won't take effect on lift: it starts with the saved value, unless you tick it.", undefined]);
+		const some = staysText('lift', all, 'before', now)!;
+		expect(some.head).toMatch(/saved values, except what you tick\.$/);
+		expect(some.end).toBe('If lift should run with a new value that has no box, enter it at the unit after the change is applied.');
+		expect(some.lines.filter((l) => l.tick)).toHaveLength(1);
+		expect(staysText('lift', one, 'after', now)!.lines[0].tick).toBeUndefined();
+	});
+	it('does not say that a value stays that the unit starts anew', () => {
+		const said = [{ unit: 'lift', at: '', lines: [{ kind: 'stays', names: ['A', 'B'] }] }];
+		const apply = { units: [{ unit: 'lift', set_init: [{ kind: 'put-moved', names: ['A'] }] }] } as unknown as Detail['apply'];
+		expect(staysSaid({ stays: said }, {}, { lift: ['A'] })[0].lines[0].names).toEqual(['B']);
+		expect(staysSaid({ stays: said, apply }, {})[0].lines[0].names).toEqual(['B']);
+	});
 	it('leaves the other saved values as they were', () => expect(savedText({ unit: 'lift', stays: all }).mild).toBe(true));
 });
 
@@ -502,6 +519,20 @@ describe('what can be put back', () => {
 		expect(t.back).toEqual({ [a]: '1' });
 		expect(Object.keys(t.gone)).toEqual([b, c]);
 		expect(untickedElsewhere(t.gone, now)).toEqual(["C of lift isn't listed here now, so it isn't ticked any more."]);
+	});
+	it('keeps the ticks of both lists, and one of a name', () => {
+		const k = backKey('lift', { what: 'tag', name: 'A' });
+		const inits = { lift: { values: [{ kind: 'stays', what: 'tag', name: 'A', tick: 'i' }, { kind: 'lost-type', name: 'Old' }] } }, lost = { lift: { values: [v('A', { tick: 'o' })] } };
+		for (const tick of ['i', 'o']) expect(keepTicks({ [k]: tick }, lost, inits).back).toEqual({ [k]: tick });
+		const t = keepTicks({ [k]: 'i' }, {}, {});
+		expect([t.back, untickedElsewhere(t.gone, {}, inits)]).toEqual([{}, []]);
+		expect(untickedElsewhere(t.gone, {}, {})).toHaveLength(1);
+	});
+	it('has a line for each thing that can become of a new initial value', () => {
+		const kinds = ['put-back', 'put-changed', 'put-moved', 'put-range', 'put-unread', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
+		const ls = setInitLines({ unit: 'lift', set_init: kinds.map((kind) => ({ kind, names: ['A', 'B'], more: 1 })) } as unknown as UnitApply);
+		expect(new Set(ls).size).toBe(kinds.length);
+		for (const l of ls) { expect(l).toMatch(/: A, B and 1 more\.$/); expect(l).not.toMatch(/can't say|put back/i); }
 	});
 	it('has a line for each thing that can become of one', () => {
 		const kinds = ['put-back', 'put-changed', 'put-range', 'put-unread', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
@@ -827,7 +858,7 @@ describe('a revert that goes onto the plant before its push', () => {
 		const d = fx('detail_apply_failed'), o = againOf(d)!;
 		expect([o.result, o.head]).toEqual([1, 'Put this change on the plant once more?']);
 		expect(o.lines).toEqual(['booster is down.', 'lift-station runs 0c9e8d7f6a5b, without this change.', 'wet-well runs this change.',
-			expect.stringMatching(/^A unit that runs it already isn't touched while it is well\./), expect.stringMatching(/isn't checked again\.$/), expect.stringMatching(/^Old values that were ticked/)]);
+			expect.stringMatching(/^A unit that runs it already isn't touched while it is well\./), expect.stringMatching(/isn't checked again\.$/), expect.stringMatching(/^Values that were ticked/)]);
 		d.apply_again!.ticked = undefined; d.apply_again!.units = []; d.revert_of = 'r-1';
 		expect(againOf(d)!.head).toBe('Put this revert on the plant once more?'); expect(againOf(d)!.lines).toHaveLength(2);
 		expect(againOf(d)!.key).not.toBe(o.key); // what the units run has changed: it asks again

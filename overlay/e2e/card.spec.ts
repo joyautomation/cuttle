@@ -612,6 +612,35 @@ test('the front\'s own pages have no white edge around them', async ({ page }) =
 	}
 });
 
+test('a ticked new initial value goes with the approval of a change', async ({ page }) => {
+	const was = structuredClone(fake.details['r-stays']), values = fake.state.lostAnswer.units['lift-station'].values, v = values.find((x: { name: string }) => x.name === 'MinSpeedHz'), before = { ...v };
+	const sent = () => fake.state.decisions.filter((x: { id: string; action: string }) => x.id === 'r-stays' && x.action === 'approve').map((x: { body: string }) => JSON.parse(x.body).put_back);
+	const box = page.getByRole('checkbox', { name: 'Start MinSpeedHz with its new initial value' }), approve = page.getByRole('button', { name: 'Approve', exact: true });
+	const note = page.getByRole('note', { name: 'Saved values that lift-station keeps' });
+	await page.goto(fake.front + '/_cuttle/#/requests/r-stays');
+	await expect(box).not.toBeChecked();
+	for (const width of [390, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect((await note.locator('label.back').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+	}
+	await page.getByText('Start with 30').click();
+	Object.assign(v, { kind: 'stays', was: '26', tick: 't-26' }); // somebody writes it
+	await approve.click();
+	await expect(page.getByText('Nothing was approved')).toBeVisible();
+	await expect(note).toContainText('MinSpeedHz stays at 26. The new initial value is 30.');
+	await expect(note).toContainText("This changed since you ticked it, so it isn't ticked any more. Look at it again.");
+	await expect(box).not.toBeChecked();
+	await box.check();
+	await approve.click();
+	await expect(page.getByLabel('To start with new values: lift-station')).toContainText('lift-station starts with the new initial value of this change, not with the saved one: MinSpeedHz.');
+	await expect(note).not.toContainText('MinSpeedHz');
+	expect(sent()).toEqual([['t-30'], ['t-26']]);
+	fake.details['r-stays'] = was;
+	delete fake.state.staysAnswer;
+	Object.assign(v, before);
+});
+
 test('new initial values without effect are said before the approval and after it', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const at = async (id: string) => {
@@ -619,7 +648,8 @@ test('new initial values without effect are said before the approval and after i
 		return page.getByRole('note', { name: 'Saved values that lift-station keeps' });
 	};
 	const box = await at('r-stays');
-	await expect(box).toContainText("With this change, 6 new initial values won't take effect on lift-station: it starts with the saved values.");
+	await expect(box).toContainText("With this change, 6 new initial values won't take effect on lift-station: it starts with the saved values, except what you tick.");
+	await expect(box.getByRole('checkbox')).toHaveCount(1);
 	await expect(box).toContainText('MinSpeedHz stays at 25, still the old initial value. The new initial value is 30.');
 	await expect(box).toContainText("StartDelay doesn't take its new initial value.");
 	const unsure = await at('r-unsure');

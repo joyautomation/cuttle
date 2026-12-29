@@ -244,7 +244,11 @@ func cardText(b []byte) string {
 func cardValues(vs []serve.LostValue) []api.LostValue {
 	out := []api.LostValue{}
 	for _, v := range vs[:min(len(vs), mostCardValues)] {
-		out = append(out, api.LostValue{Kind: v.Kind, Name: v.Name, Was: cardText(v.Was), Started: cardText(v.Started)})
+		x := api.LostValue{Kind: v.Kind, What: v.What, Name: v.Name, Was: cardText(v.Was), Started: cardText(v.Started)}
+		if v.Tick != "" && !strings.HasSuffix(x.Was, "…") && !strings.HasSuffix(x.Started, "…") { // nobody chooses by the beginning of a value
+			x.Tick = v.Tick
+		}
+		out = append(out, x)
 	}
 	return out
 }
@@ -285,8 +289,9 @@ func (s savedChecks) Fits(ctx context.Context, id, unit, dir string, pick func([
 	return s.inst.Twins.CheckPutBack(ctx, s.inst.Nauts, id, unit, dir, vs)
 }
 
-func (s savedChecks) KeepPutBack(ctx context.Context, unit, id string, approved time.Time, picks []func([]contract.LostList) (int, error), ticks []string) error {
-	err := s.inst.Nauts.KeepPutBack(ctx, unit, id, approved, picks, ticks)
+func (s savedChecks) KeepPutBack(ctx context.Context, unit, id string, approved time.Time, picks []func([]contract.LostList) (int, error), stays builder.Stays, ticks []string) error {
+	of, _ := stays.(unitStays)
+	err := s.inst.Nauts.KeepPutBack(ctx, unit, id, approved, picks, of.found, ticks)
 	if errors.Is(err, serve.ErrPutChanged) {
 		return builder.ErrPutChanged
 	}
@@ -304,7 +309,7 @@ func (s savedChecks) UsePutBack(unit, id, commit string, approved time.Time) {
 	s.inst.Nauts.UsePutBack(unit, id, commit, approved)
 }
 
-func (s savedChecks) PutBackDone(unit, id string, approved time.Time) (map[string][]string, bool) {
+func (s savedChecks) PutBackDone(unit, id string, approved time.Time) (back, inits map[string][]string, ok bool) {
 	return s.inst.Nauts.PutBackDone(unit, id, approved)
 }
 
@@ -324,9 +329,25 @@ func (s savedChecks) Wants(commit string) ([]string, error) {
 
 func (s savedChecks) Has(unit string) (string, bool) { return s.inst.Nauts.HasSaved(unit) }
 
-func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, bool) {
+func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, builder.Stays, bool) {
 	a := s.inst.Twins.CheckSaved(ctx, s.inst.Nauts, id, unit, dir)
-	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines, Stays: a.Stays}, append(cardValues(a.Values), cardValues(a.StayValues)...), !a.Quiet
+	var stays builder.Stays
+	if len(a.StayValues) > 0 {
+		stays = unitStays{s.inst.Nauts, unit, serve.Stays{Folder: a.Folder, Values: a.StayValues}}
+	}
+	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines}, cardValues(a.Values), stays, !a.Quiet
+}
+
+// unitStays is a builder.Stays over what a load of unit found.
+type unitStays struct {
+	nauts *serve.NautHost
+	unit  string
+	found serve.Stays
+}
+
+func (s unitStays) Now() ([]contract.UndoneLine, []api.LostValue) {
+	now := s.nauts.StaysNow(s.unit, s.found)
+	return now.Lines(), cardValues(now.Values)
 }
 
 // liveValues is the context builder's read of a running unit's tags.

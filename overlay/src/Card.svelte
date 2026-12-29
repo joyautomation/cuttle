@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
+	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { askedBeside, besideText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -86,12 +86,13 @@
 		try { fetched = (await client.events(id)).events; } catch { /* the card still works without the log */ }
 	}
 	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
-	let old = $state<LostResponse['units']>({}), reverted = $state<NonNullable<LostResponse['reverted']>>({}), toPut = $state<Record<string, string[]>>({}), oldOf = '', lostSeq = 0;
-	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost || u.stays) || !!d?.saved?.some((c) => c.lines?.length || c.stays?.length) || !!d?.revert_of && ['review', 'approved', 'applying'].includes(d.state));
+	let old = $state<LostResponse['units']>({}), reverted = $state<NonNullable<LostResponse['reverted']>>({}), toPut = $state<Record<string, string[]>>({}), toSet = $state<Record<string, string[]>>({}), oldOf = '', lostSeq = 0;
+	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost || u.stays) || !!d?.saved?.some((c) => c.lines?.length || c.stays?.length) || !!d?.revert_of && ['review', 'approved', 'applying'].includes(d.state)
+		|| !!d?.stays?.length && ['approved', 'applying'].includes(d.state) || d?.state === 'review' && Object.keys(draft.back).length > 0); // a tick is never sent unseen
 	$effect(() => {
 		void tick;
 		void d?.state; // an approval changes what is asked for
-		if (oldOf !== id) { oldOf = id; old = {}; reverted = {}; toPut = {}; } // the same request keeps them until the answer
+		if (oldOf !== id) { oldOf = id; old = {}; reverted = {}; toPut = {}; toSet = {}; } // the same request keeps them until the answer
 		if (anyLost) void loadLost();
 	});
 	async function loadLost() {
@@ -100,10 +101,10 @@
 		try { r = await client.lost(mine); }
 		catch { r = { units: {}, reverted: untrack(() => d?.revert_of && d.state === 'review') ? { '': { values: [], why: 'trouble' } } : {} }; } // the names say enough, but a revert's list has none elsewhere
 		if (mine !== id || n !== lostSeq) return; // never let an older answer show
-		old = r.units; reverted = r.reverted ?? {}; toPut = r.chosen ?? {};
+		old = r.units; reverted = r.reverted ?? {}; toPut = r.chosen ?? {}; toSet = r.chosen_init ?? {};
 		// A tick is for the values that were shown: others are never put back unseen.
 		if (untrack(() => d?.state) !== 'review') return;
-		const t = keepTicks(kept.back, reverted);
+		const t = keepTicks(kept.back, reverted, old);
 		kept.back = t.back;
 		kept.unticked = { ...kept.unticked, ...t.gone };
 	}
@@ -234,7 +235,7 @@
 	}
 	const approveWith = (override?: string) => {
 		const kept = draft, back = Object.values(kept.back);
-		return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', ...(override ? { override } : {}), ...(d!.revert_of && back.length ? { put_back: back } : {}) })
+		return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', ...(override ? { override } : {}), ...(back.length ? { put_back: back } : {}) })
 			.then((r) => ((kept.back = {}), (kept.unticked = {}), r)));
 	};
 	const approve = () => approveWith();
@@ -254,10 +255,15 @@
 	{#if s}
 		<div class={look} role="note" aria-label="Saved values that {clean(unit)} keeps">
 			<p><b>{s.head}</b></p>
-			<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>
+			<ul>{#each s.lines as l}<li>{l.text}{#if d?.state === 'review'}{@render box(l, true)}{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>
 			{#if s.end}<p>{s.end}</p>{/if}
 		</div>
 	{/if}
+{/snippet}
+{#snippet box(l: TickLine, first: boolean)}
+	{@const k = l.key ?? ''}
+	{#if l.tick}{@const t = l.tick}<label class="back"><input type="checkbox" aria-label={l.label} checked={draft.back[k] === t} disabled={wait || settling} onchange={(e) => tickBack(k, t, e.currentTarget.checked)} />{l.put}</label>{/if}
+	{#if first && draft.unticked[k]}<p class="why" role="status">{untickedText(l)}</p>{/if}
 {/snippet}
 {#snippet undo()}
 	{#if undos.length}<div class="undo" role="note" aria-label="What a revert takes out">{#each undos as l}<p class={l.amber ? 'flag amber' : ''}>{#each l.parts as p}{#if typeof p === 'string'}{p}{:else}<a href="#/requests/{encodeURIComponent(p.id)}">{p.title}</a>{/if}{/each}</p>{/each}</div>{/if}
@@ -424,9 +430,12 @@
 		{#each Object.keys(toPut).sort() as u}
 			<p class="notice" role="note" aria-label="To be put back: {clean(u)}">{clean(u)} starts with {toPut[u].length === 1 ? 'an old value' : `${toPut[u].length} old values`} of what the reverted {(d.reverts?.length ?? 0) > 1 ? 'changes' : 'change'} lost: {toPut[u].map(clean).join(', ')}.</p>
 		{/each}
+		{#each Object.keys(toSet).sort() as u}
+			<p class="notice" role="note" aria-label="To start with new values: {clean(u)}">{clean(u)} starts with the new initial {toSet[u].length === 1 ? 'value' : 'values'} of this change, not with {toSet[u].length === 1 ? 'the saved one' : 'the saved ones'}: {toSet[u].map(clean).join(', ')}.</p>
+		{/each}
 	{/if}
 	{#if d.state !== 'review'}
-		{#each staysSaid(d, toPut) as x}
+		{#each staysSaid(d, toPut, toSet) as x}
 			{@render stays(x.unit, staysText(x.unit, x.lines, 'then', undefined, x.at), 'notice')}
 		{/each}
 	{/if}
@@ -462,6 +471,7 @@
 					{@render stays(u.unit, staysText(u.unit, u.stays?.lines, 'after', old[u.unit]), 'notice')}
 					{#if u.no_copy}<p class="notice">{NO_COPY}</p>{/if}
 					{#if u.put_back?.length}<ul class="notice" aria-label="Old values of {clean(u.unit)}">{#each putBackLines(u) as l}<li>{l}</li>{/each}</ul>{/if}
+					{#if u.set_init?.length}<ul class="notice" aria-label="New initial values of {clean(u.unit)}">{#each setInitLines(u) as l}<li>{l}</li>{/each}</ul>{/if}
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail && !head.whole}<p>{clean(d.remote.detail)}</p>{/if}
 				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}{again ? 'Try again, above, puts it on the plant once more. ' : ''}A revert files a new request.</p>{/if}
@@ -532,11 +542,11 @@
 				{@const s = revertedText(u, reverted[u], (d.reverts?.length ?? 0) > 1)}
 				<div class="flag amber saved" role="note" aria-label="Lost by the reverted change{u ? `: ${clean(u)}` : ''}">
 					<p><b>{s.head}</b>{#if s.at}{' '}{s.at}{/if}</p>
-					{#if s.lines.length}<ul>{#each s.lines as l, i}{@const k = l.key ?? ''}<li>{l.text}{#if l.tick}{@const t = l.tick}<label class="back"><input type="checkbox" aria-label={l.label} checked={draft.back[k] === t} disabled={wait || settling} onchange={(e) => tickBack(k, t, e.currentTarget.checked)} />{l.put}</label>{/if}{#if draft.unticked[k] && s.lines.findIndex((x) => x.key === k) === i}<p class="why" role="status">{untickedText(l)}</p>{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
+					{#if s.lines.length}<ul>{#each s.lines as l, i}<li>{l.text}{@render box(l, s.lines.findIndex((x) => x.key === l.key) === i)}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
 					{#if s.end}<p>{s.end}</p>{/if}
 				</div>
 			{/each}
-			{#each untickedElsewhere(draft.unticked, reverted) as l}<p class="why" role="status">{l}</p>{/each}
+			{#each untickedElsewhere(draft.unticked, reverted, old) as l}<p class="why" role="status">{l}</p>{/each}
 			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
 			{#if override}
 				<div class="flag red" role="group" aria-label="Failed checks">

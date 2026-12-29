@@ -37,7 +37,8 @@ type SavedChecker interface {
 	Run(unit string) (run, commit string, began time.Time)
 	// Check takes 20 s at the most, or twice that when it has to load what unit runs too. dir is an export of the change. ok is false when the unit has
 	// nothing saved that a change could lose.
-	Check(ctx context.Context, id, unit, dir string) (c contract.SavedCheck, values []api.LostValue, ok bool)
+	// c and values are without what stays says.
+	Check(ctx context.Context, id, unit, dir string) (c contract.SavedCheck, values []api.LostValue, stays Stays, ok bool)
 	// Wants are the units that commit wants here.
 	Wants(commit string) ([]string, error)
 	// Has says whether unit has something saved, and why no change could be checked with it, ""
@@ -50,6 +51,14 @@ type SavedChecker interface {
 	// first, and hasn't got back. found is false when pick chooses none (-1).
 	LostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) (l api.RevertedUnit, found bool, err error)
 	PutBacker
+}
+
+// Stays are the saved values that a unit goes on with although the change gives them new initial
+// ones, as one check found them.
+type Stays interface {
+	// Now is that with what the unit has saved now: people and the program go on writing. A value
+	// that it can start with instead of the saved one has a Tick.
+	Now() ([]contract.UndoneLine, []api.LostValue)
 }
 
 // savedSettles is how long after a unit's start the copy of its saved file can still be the one
@@ -74,6 +83,7 @@ type savedUnit struct {
 	say    bool
 	check  contract.SavedCheck
 	values []api.LostValue
+	stays  Stays                      // nil: none
 	fits   map[string]contract.PutFit // of a revert: whether it takes the old values, by their Fit; nil: unknown
 }
 
@@ -208,11 +218,31 @@ func (b *Builder) SavedChecks(ctx context.Context, r store.Request) []contract.S
 		case !holds:
 			out = append(out, contract.SavedCheck{Unit: u, Why: contract.SavedChecking})
 		case x.say:
-			out = append(out, x.check)
+			out = append(out, x.now().check)
 		}
 	}
 	slices.SortFunc(out, func(x, y contract.SavedCheck) int { return cmp.Compare(x.Unit, y.Unit) })
 	return out
+}
+
+// now is x with what the unit has saved now in what stays.
+func (x savedUnit) now() savedUnit {
+	if x.stays != nil {
+		var vs []api.LostValue
+		x.check.Stays, vs = x.stays.Now()
+		x.values = slices.Concat(x.values, vs)
+	}
+	return x
+}
+
+// staysIn is what the check of r in review has of unit, nil when it doesn't hold.
+func (b *Builder) staysIn(ctx context.Context, r store.Request, unit string) Stays {
+	if head, err := b.WS.Head(ctx); err == nil {
+		if c, _, holds := b.savedOf(ctx, r, head); holds {
+			return c.units[unit].stays
+		}
+	}
+	return nil
 }
 
 // staysOf are the lines of r's card about new initial values that its units won't use, for the
@@ -230,7 +260,7 @@ func (b *Builder) staysOf(ctx context.Context, r store.Request) (out []contract.
 		return nil
 	}
 	for _, u := range sortedKeys(c.units) {
-		if x := c.units[u]; x.say && len(x.check.Stays) > 0 {
+		if x := c.units[u].now(); x.say && len(x.check.Stays) > 0 {
 			out = append(out, contract.UnitStays{Unit: u, At: x.check.At, Lines: x.check.Stays})
 		}
 	}
@@ -261,7 +291,7 @@ func (b *Builder) savedValues(ctx context.Context, r store.Request) map[string]a
 		return out
 	}
 	for u, x := range c.units {
-		if !x.say || len(x.check.Lines) == 0 && len(x.check.Stays) == 0 {
+		if x = x.now(); !x.say || len(x.check.Lines) == 0 && len(x.check.Stays) == 0 {
 			continue
 		}
 		l := api.LostUnit{Values: []api.LostValue{}, Why: b.Saved.Hidden(ctx, u)}
@@ -425,9 +455,9 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 			continue
 		}
 		wg.Go(func() {
-			got, values, ok := b.Saved.Check(ctx, r.ID, u, dir)
+			got, values, stays, ok := b.Saved.Check(ctx, r.ID, u, dir)
 			got.Unit, got.At = u, x.check.At
-			x.say, x.check, x.values = ok, got, values
+			x.say, x.check, x.values, x.stays = ok, got, values, stays
 			if r.RevertOf != "" && got.Why == "" && ctx.Err() == nil {
 				for _, l := range b.whichLists(ctx, r, u) { // one load each: two can have the same name
 					if fits := b.Saved.Fits(ctx, r.ID, u, dir, l.pick); x.fits == nil {

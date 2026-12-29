@@ -60,6 +60,11 @@ type LostValue struct {
 	// instance, name. Absent for a part of a struct. Type is a member's, as the file has it.
 	Place []string `json:"place,omitempty"`
 	Type  string   `json:"type,omitempty"`
+	// Tick stands for a new initial value over the saved one, as StaysNow gives it, and is for the
+	// approval that has the unit start with it. It is made from the values, so it goes only where
+	// those go.
+	Tick string   `json:"-"`
+	put  PutValue // for that
 }
 
 // lostFile is <n>.lost beside the copies; n is that of the copy.

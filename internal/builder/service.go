@@ -1278,7 +1278,7 @@ func (s *Service) Lost(ctx context.Context, c api.Caller, id string) (api.LostRe
 		out.Reverted = s.Builder.revertedLost(ctx, r)
 		return out, nil
 	}
-	out.Chosen = s.Builder.chosen(r)
+	out.Chosen, out.ChosenInit = s.Builder.chosen(r)
 	if r.Apply == nil || s.LostValues == nil {
 		return out, nil
 	}
