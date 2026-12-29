@@ -22,7 +22,7 @@ import (
 // fakePutBack is a plant's side of the choices.
 type fakePutBack struct {
 	tick    string // SecretName's
-	fits    map[string]bool
+	fits    map[string]contract.PutFit
 	kept    map[string]PutBack // by unit and request
 	used    []string
 	became  string // the kind of what became of it
@@ -31,7 +31,7 @@ type fakePutBack struct {
 	onKeep  func()
 }
 
-func (f *fakePutBack) Fits(context.Context, string, string, string, func([]contract.LostList) (int, error)) map[string]bool {
+func (f *fakePutBack) Fits(context.Context, string, string, string, func([]contract.LostList) (int, error)) map[string]contract.PutFit {
 	return f.fits
 }
 
@@ -85,7 +85,7 @@ func (f *fakePutBack) DropPutBack(unit, id string) error {
 // putSetup has a revert in review whose target lost SecretName, which can be put back.
 func putSetup(t *testing.T) (e *savedEnv, revert string) {
 	e = savedSetup(t)
-	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]bool{"fit": true}, became: contract.PutDone}
+	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]contract.PutFit{"fit": {Takes: true}}, became: contract.PutDone}
 	base, _ := e.ws.Head(e.ctx)
 	x := e.onPlant(lift("x"))
 	e.result(x, contract.UnitApply{})
@@ -167,13 +167,17 @@ func TestWhatRefusesAnApprovalWithTicks(t *testing.T) {
 		ticks []string
 		says  string
 	}{
-		"the value changed":        {func(e *savedEnv, r string) { e.f.tick = "t2" }, []string{"t1"}, whyPutChanged},
-		"one of two is unknown":    {func(e *savedEnv, r string) {}, []string{"t1", "t0"}, whyPutChanged},
-		"an empty one":             {func(e *savedEnv, r string) {}, []string{""}, whyPutChanged},
-		"a value without a tick":   {func(e *savedEnv, r string) { e.f.tick = "" }, []string{""}, whyPutChanged},
-		"it changes in between":    {func(e *savedEnv, r string) { e.f.keepErr = ErrPutChanged }, []string{"t1"}, whyPutChanged},
-		"a full disk":              {func(e *savedEnv, r string) { e.f.keepErr = errors.New("no space at /srv") }, []string{"t1"}, whyNotKept},
-		"it doesn't fit":           {func(e *savedEnv, r string) { e.fit(r, map[string]bool{"fit": false}) }, []string{"t1"}, whyPutChanged},
+		"the value changed":      {func(e *savedEnv, r string) { e.f.tick = "t2" }, []string{"t1"}, whyPutChanged},
+		"one of two is unknown":  {func(e *savedEnv, r string) {}, []string{"t1", "t0"}, whyPutChanged},
+		"an empty one":           {func(e *savedEnv, r string) {}, []string{""}, whyPutChanged},
+		"a value without a tick": {func(e *savedEnv, r string) { e.f.tick = "" }, []string{""}, whyPutChanged},
+		"it changes in between":  {func(e *savedEnv, r string) { e.f.keepErr = ErrPutChanged }, []string{"t1"}, whyPutChanged},
+		"a full disk":            {func(e *savedEnv, r string) { e.f.keepErr = errors.New("no space at /srv") }, []string{"t1"}, whyNotKept},
+		"it doesn't fit":         {func(e *savedEnv, r string) { e.fit(r, map[string]contract.PutFit{"fit": {}}) }, []string{"t1"}, whyPutChanged},
+		"it is outside its range": {func(e *savedEnv, r string) {
+			most := 40.0
+			e.fit(r, map[string]contract.PutFit{"fit": {Range: &contract.Range{Max: &most}}})
+		}, []string{"t1"}, "the old value of SecretName is outside the range that this revert gives it (at most 40), so it can't be put back. Nothing was approved"},
 		"nobody knows if it fits":  {func(e *savedEnv, r string) { e.fit(r, nil) }, []string{"t1"}, whyPutUnknown},
 		"the unit runs since then": {func(e *savedEnv, r string) { e.f.starts("lift", "run-3", "c") }, []string{"t1"}, whyPutUnknown},
 	} {
@@ -202,7 +206,7 @@ func TestWhatRefusesAnApprovalWithTicks(t *testing.T) {
 }
 
 // fit has the last look at r say so.
-func (e *savedEnv) fit(r string, fits map[string]bool) {
+func (e *savedEnv) fit(r string, fits map[string]contract.PutFit) {
 	e.b.mu.Lock()
 	defer e.b.mu.Unlock()
 	x := e.b.savedBy[r].units["lift"]
@@ -221,7 +225,7 @@ func TestWhichValuesHaveATick(t *testing.T) {
 	if s := card(); s != "t1 false " {
 		t.Errorf("one that fits: %q", s)
 	}
-	e.fit(r, map[string]bool{"fit": false})
+	e.fit(r, map[string]contract.PutFit{"fit": {}})
 	if s := card(); s != " true " {
 		t.Errorf("one that doesn't: %q", s)
 	}
@@ -229,9 +233,20 @@ func TestWhichValuesHaveATick(t *testing.T) {
 	if s := card(); s != " false "+api.PutUnchecked {
 		t.Errorf("nobody knows: %q", s)
 	}
-	e.fit(r, map[string]bool{"another": true})
+	e.fit(r, map[string]contract.PutFit{"another": {Takes: true}})
 	if s := card(); s != " false "+api.PutUnchecked {
 		t.Errorf("nobody knows about this one: %q", s)
+	}
+	most := 40.0
+	outside := map[string]contract.PutFit{"fit": {Range: &contract.Range{Max: &most}}}
+	e.fit(r, outside)
+	res, err := e.s.Lost(e.ctx, front, r)
+	e.ok(err)
+	if v := res.Reverted["lift"].Values[0]; v.Tick != "" || v.Unfit || v.Range == nil || v.Range.String() != "at most 40" || res.Reverted["lift"].PutWhy != "" {
+		t.Errorf("one outside its range: %+v", v)
+	}
+	if b, _ := json.Marshal(res); strings.Contains(string(b), `"t1"`) {
+		t.Errorf("its tick is on the card: %s", b)
 	}
 	e.f.starts("lift", "run-3", "c")
 	if s := card(); s != " false "+api.PutChecking {

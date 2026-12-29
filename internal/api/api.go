@@ -1018,6 +1018,10 @@ type RevertedValue struct {
 	// as they are here. "" when Was can't be put back.
 	Tick  string `json:"tick,omitempty"`
 	Unfit bool   `json:"unfit,omitempty"` // the revert doesn't take Was
+	// Range is the one that the revert gives the tag, when Was is outside it. Held is the Tick that it
+	// would have, for the builder: sent anyway, it is refused with that reason.
+	Range *contract.Range `json:"range,omitempty"`
+	Held  string          `json:"-"`
 	// Before is the change that lost it, by its title, when the list has more than one old value of
 	// the name. Only one of them can be put back.
 	Before string `json:"before,omitempty"`

@@ -426,6 +426,15 @@ describe('what can be put back', () => {
 		expect(keepTicks({ [k]: '3' }, two).back).toEqual({});
 		expect(revertedText('lift', { values: [two.lift.values[0], v('A', { was: '70', unfit: true, before: 'Out with it' })] }).lines).toHaveLength(2);
 	});
+	it('gives the range that a value is outside of, and doesn\'t say to enter it again', () => {
+		const one = (range: object) => revertedText('lift', { values: [v('A', { range })] });
+		expect(one({ min: 0, max: 40 }).lines[0].text).toBe("A: 62 saved now, was 71.5. The old value is outside the range that this revert gives it (0 to 40), so it can't be put back, or entered again after the revert.");
+		expect(one({ max: 0 }).lines[0].text).toContain('(at most 0)');
+		expect(one({ min: 80 }).lines[0].text).toContain('(at least 80)');
+		expect([one({ max: 0 }).lines[0].tick, one({ max: 0 }).end]).toEqual([undefined, undefined]);
+		expect(revertedText('lift', { values: [v('A', { range: { max: 0 } }), v('B', { tick: 't' })] }).end).toBeUndefined();
+		expect(revertedText('lift', { values: [v('A', { range: { max: 0 } }), v('B', { unfit: true })] }).end).toBe('Write the other old value down before you approve if it still matters, and enter it again after the revert.');
+	});
 	it('says why no value has one', () => {
 		expect(revertedText('lift', { values: [v('A')], put_why: 'checking' }).lines.at(-1)!.text).toContain('still checking');
 		expect(revertedText('lift', { values: [v('A')], put_why: 'unchecked' }).lines.at(-1)!.text).toContain("couldn't check");
@@ -439,7 +448,7 @@ describe('what can be put back', () => {
 		expect(untickedElsewhere(t.gone, now)).toEqual(["C of lift isn't listed here now, so it isn't ticked any more."]);
 	});
 	it('has a line for each thing that can become of one', () => {
-		const kinds = ['put-back', 'put-changed', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
+		const kinds = ['put-back', 'put-changed', 'put-range', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
 		const ls = putBackLines({ unit: 'lift', put_back: kinds.map((kind) => ({ kind, names: ['A', 'B'], more: 1 })) } as unknown as UnitApply);
 		expect(new Set(ls).size).toBe(kinds.length);
 		for (const l of ls) { expect(l).toMatch(/: A, B and 1 more\.$/); expect(l).not.toContain("can't say"); }

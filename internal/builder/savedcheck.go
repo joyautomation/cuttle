@@ -74,7 +74,7 @@ type savedUnit struct {
 	say    bool
 	check  contract.SavedCheck
 	values []api.LostValue
-	fits   map[string]bool // of a revert: whether it takes the old values, by their Fit; nil: unknown
+	fits   map[string]contract.PutFit // of a revert: whether it takes the old values, by their Fit; nil: unknown
 }
 
 // restarts says whether paths, brought to unit, give it another version: the reconciler's own

@@ -432,6 +432,9 @@ that units on other instances can run it.
   doesn't fit. The result says so. Some values have no box: one that the revert doesn't take,
   one too long to show in full, a member from a list that an older Cuttle made, and all of them when the unit doesn't run
   or the sandbox couldn't check. Enter those again.
+  Nor has an old value a box that is outside the `min` and `max` that the revert gives its tag. The card gives the range,
+  and naut refuses such a value when you enter it too. If the range only gets smaller after you approve, because another
+  change came first, the value stays out and the result says so.
   The card also says it before you approve: Cuttle loads the change once in a sandbox, with a copy of what the unit has
   saved, and lists what would be lost, or says that it couldn't check. That is a few seconds after the checks have passed,
   and again when the unit was started anew. It can't check while the unit doesn't run what `main` has, or runs another

@@ -110,7 +110,7 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 // oneOfLost is what the changes that go out together lost, from what each lost, newest first. Of a
 // name that several lost it has every old value, each with its change. The one that the oldest
 // change lost stands first: it is from the version that the revert goes back to, so its type is the
-// one that comes back. What the revert doesn't take stands last.
+// one that comes back. What can't be put back with this revert stands last.
 func oneOfLost(ls []api.RevertedUnit) api.RevertedUnit {
 	out := api.RevertedUnit{Values: []api.RevertedValue{}}
 	if len(ls) == 0 {
@@ -145,9 +145,9 @@ func oneOfLost(ls []api.RevertedUnit) api.RevertedUnit {
 		}
 		slices.SortStableFunc(vs, func(x, y api.RevertedValue) int {
 			switch {
-			case x.Unfit == y.Unfit:
+			case barred(x) == barred(y):
 				return 0
-			case x.Unfit:
+			case barred(x):
 				return 1
 			}
 			return -1
@@ -159,6 +159,9 @@ func oneOfLost(ls []api.RevertedUnit) api.RevertedUnit {
 	}
 	return out
 }
+
+// barred: the revert doesn't take the old value, or it is outside its range there.
+func barred(v api.RevertedValue) bool { return v.Unfit || v.Range != nil }
 
 // sameOld says whether two old values of one name are the same one.
 func sameOld(x, y api.RevertedValue) bool {

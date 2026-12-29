@@ -58,7 +58,7 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 		{"one of two", []PutValue{tagPut("SP", "1", "62"), tagPut("Wide", "2", "3")}, map[string]string{"tags.SP": "1", "paramBases.SP": "", "paramEdits.SP": ""}, "SP", "Wide"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out, lines, notes, err := putBack([]byte(saved), c.v)
+			out, lines, notes, err := putBack([]byte(saved), c.v, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +87,7 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 		})
 	}
 	for _, bad := range []string{``, `null`, `[]`, `{"tags":[]}`, `{"tags":{"SP":62}`, `{"tags":{"SP":62},"members":{"P1":3}}`} {
-		if _, _, _, err := putBack([]byte(bad), []PutValue{tagPut("SP", "1", "62")}); err == nil {
+		if _, _, _, err := putBack([]byte(bad), []PutValue{tagPut("SP", "1", "62")}, nil); err == nil {
 			t.Errorf("%q is taken", bad)
 		}
 	}
@@ -689,15 +689,19 @@ func TestAPutBackThatNautRefuses(t *testing.T) {
 func TestWhatFitsByTheDryLoad(t *testing.T) {
 	vs := []PutValue{tagPut("SP", "71.5", "62"), tagPut("Cfg", `{"A":1}`, ""), tagPut("Gone", "1", ""), tagPut("Moved", "1", "2"),
 		{Name: "SP2.x", Place: []string{"members", "SP2", "x"}, Type: "REAL", Was: raw("1")}}
-	b, fits, err := DryPutBack([]byte(`{"tags":{"SP":62,"Moved":3}}`), vs)
+	b, fits, err := DryPutBack([]byte(`{"tags":{"SP":62,"Moved":3}}`), vs, rangeDir(t, "  - { name: sp, max: 71 }\n  - { name: Gone, max: 0 }\n"))
 	if err != nil || !strings.Contains(string(b), "71.5") {
 		t.Fatalf("%s %v", b, err)
 	}
 	got := fits(DryAnswer{Lines: []contract.UndoneLine{{Kind: contract.LostType}, {Kind: contract.LostGone}},
 		Values: []LostValue{{What: "tag", Name: "Cfg.A"}, {What: "tag", Name: "Gone"}, {What: "tag", Name: "SP2.x"}, {What: "tag", Name: "SPx"}}})
-	want := map[string]bool{vs[0].fit(): true, vs[1].fit(): false, vs[2].fit(): false, vs[3].fit(): false, vs[4].fit(): true}
+	most := 71.0
+	want := map[string]contract.PutFit{vs[0].fit(): {Range: &contract.Range{Max: &most}}, vs[1].fit(): {}, vs[2].fit(): {}, vs[3].fit(): {}, vs[4].fit(): {Takes: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, want %v", got, want)
+	}
+	if _, _, err := DryPutBack([]byte(`{}`), vs, t.TempDir()); err == nil {
+		t.Error("without a manifest it says what fits")
 	}
 	for _, a := range []DryAnswer{{Why: contract.SavedNoSave}, {Quiet: true}, {Lines: []contract.UndoneLine{{Kind: contract.LostSome}}}} {
 		if fits(a) != nil {

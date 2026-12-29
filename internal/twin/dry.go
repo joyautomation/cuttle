@@ -77,10 +77,10 @@ func (m *Manager) CheckSaved(ctx context.Context, h *serve.NautHost, id, unit, e
 
 // CheckPutBack is CheckSaved with vs, old values of the unit, in the copy: which of them the change
 // in exportDir takes, by their Fit. nil: that couldn't be found out.
-func (m *Manager) CheckPutBack(ctx context.Context, h *serve.NautHost, id, unit, exportDir string, vs []serve.PutValue) map[string]bool {
-	var fits func(serve.DryAnswer) map[string]bool
+func (m *Manager) CheckPutBack(ctx context.Context, h *serve.NautHost, id, unit, exportDir string, vs []serve.PutValue) map[string]contract.PutFit {
+	var fits func(serve.DryAnswer) map[string]contract.PutFit
 	a := m.loadSaved(ctx, h, id, unit, exportDir, func(saved []byte) (b []byte, err error) {
-		b, fits, err = serve.DryPutBack(saved, vs)
+		b, fits, err = serve.DryPutBack(saved, vs, filepath.Join(exportDir, "units", unit))
 		return b, err
 	})
 	if fits == nil {
