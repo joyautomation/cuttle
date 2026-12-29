@@ -234,12 +234,23 @@ starts() {
   [ "$f" = "inactive no" ] || die "$(id -un) runs it: $f"
   rm -r ~/.config/cuttle
 
-  step "with its keys the runner starts, and its checks pass: it stays, and asks Cuttle for a request"
+  step "with its keys the runner starts, and refuses to work: a Mac's guest isn't ready"
+  user start cuttle-runner
+  until_true 30 "exit code 5" sh -c "sudo systemctl --user -M cuttle@ show -p ExecMainStatus --value cuttle-runner | grep -qx 5"
+  log | tail -n 2
+  log | grep -qF -- "--guest=lima isn't ready: " || die "it ended for another reason"
+  user stop cuttle-runner
+  user reset-failed cuttle-runner 2>/dev/null || true
+
+  step "with the switch for this test its checks pass: it stays, and asks Cuttle for a request"
+  sed -n 's/ --guest=lima/& --guest-untried/; /^ExecStart=/{s/^/[Service]\nExecStart=\n/;p}' $unit | dropin
+  grep -qF -- " --guest-untried " $unit.d/ci.conf || die "the switch isn't there"
   cat /proc/self/mountinfo
   user start cuttle-runner
   until_true 60 "the runner is taking" taking
   sleep 15 # the checks come after that line, and take a second or two
   log | tail -n 3
+  log | grep -qF "WARNING: --guest-untried: " || die "it doesn't say that it is untried"
   ! log | grep -F -- "--guest=lima: " || die "a check fails"
   [ "$(prop ActiveState) $(prop NRestarts)" = "active 0" ] || die "it doesn't stay: $(prop ActiveState) $(prop NRestarts)"
 

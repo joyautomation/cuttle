@@ -3,8 +3,9 @@
 # Ubuntu 24.04. guest-vm.sh CUTTLE NAUT GUEST_TEST
 #
 # The machine starts twice from one disk. First it has the names of a virtual
-# machine on a Mac, so the script takes it for one, and so does the runner, whose
-# checks pass. Then it is what it is, KVM, and the runner takes a request.
+# machine on a Mac, so the script takes it for one, and so does the runner, which
+# refuses to work in one, and passes its checks with a switch for tests. Then it is
+# what it is, KVM, and the runner takes a request.
 set -euo pipefail
 [ "${CI:-}" = true ] || { echo "for CI only" >&2; exit 1; }
 cuttle=$1 naut=$2 guest_test=$3
@@ -77,6 +78,7 @@ for _ in $(seq 30); do [ -s "$root" ] && break; sleep 1; done
 echo sk-ant-api03-not-a-key-only-for-ci >anthropic-key
 
 step "the keys, by the script's own line"
+vm sudo sh guest-setup.sh lima $url api-key own-ca | grep -F "NOT READY: " || die "the script doesn't say that a Mac's guest isn't ready"
 line=$(vm sudo sh guest-setup.sh lima $url api-key own-ca | sed -n 's/^  limactl shell <guest> //p')
 [ -n "$line" ] || die "the script prints no line for the keys"
 for f in runner-token=runner-token anthropic-key=anthropic-key root.crt=$root; do

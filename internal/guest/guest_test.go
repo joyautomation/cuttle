@@ -159,7 +159,10 @@ func TestUndeclared(t *testing.T) {
 			t.Errorf("%s: %v", c.what, err)
 		}
 		if c.refuses {
-			refused(t, c.what, err, "--guest=lima")
+			refused(t, c.what, err, "this is a virtual machine on a Mac, and runners aren't ready for one")
+			if strings.Contains(err.Error(), "--guest") {
+				t.Errorf("%s: it names a flag that refuses too: %v", c.what, err)
+			}
 		}
 	}
 }

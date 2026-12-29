@@ -34,6 +34,10 @@ type Kind struct {
 	// SharedMark: other machines have the mark too, so a runner without
 	// --guest goes on there.
 	SharedMark bool
+	// Untried says why no runner may work in such a guest yet, or is empty. Only
+	// Host.AllowUntried lifts that. When it goes, look at what tells people so:
+	// Undeclared, the help of --guest, guest-setup and docs/Remote-runner.md.
+	Untried string
 	// Types are the filesystems that may be mounted, from a capture of a
 	// real guest. Never one that shows a folder of the host.
 	Types []string
@@ -55,7 +59,7 @@ type Listed struct {
 // Kinds are the guests that --guest names. A kind without a mount list
 // refuses every guest: its list comes from a real one, not from a guess.
 var Kinds = []Kind{
-	{Name: "lima", VM: "apple", Types: limaTypes, Paths: limaPaths},
+	{Name: "lima", VM: "apple", Untried: "no runner has worked on a real Mac yet", Types: limaTypes, Paths: limaPaths, marks: limaMarks, checks: limaChecks},
 	{Name: "hyperv", VM: "microsoft", SharedMark: true, Types: hypervTypes, Paths: hypervPaths, marks: hypervMarks, checks: hypervChecks},
 }
 
@@ -83,6 +87,8 @@ type Host struct {
 	Dial     func(path string) error                  // connects to a unix socket
 	StateFS  func(dir string) (FS, error)
 	Now      func() time.Time
+
+	AllowUntried bool // --guest-untried: a kind that is Untried passes that one refusal
 
 	// For a kind with checks of its own.
 	Container func(context.Context) (string, error) // systemd-detect-virt --container
@@ -175,7 +181,7 @@ func (h *Host) Undeclared(ctx context.Context) error {
 	}
 	for _, k := range h.kinds {
 		if k.VM == vm && !k.SharedMark {
-			return fmt.Errorf("this is a virtual machine on a Mac: start the runner with --guest=%s, which checks that it can't reach the Mac's files (docs/Remote-runner.md says how to set one up)", k.Name)
+			return errors.New("this is a virtual machine on a Mac, and runners aren't ready for one: use a Linux machine that isn't on a Mac (docs/Remote-runner.md)")
 		}
 	}
 	return nil
@@ -218,6 +224,9 @@ func (h *Host) Declare(ctx context.Context, name string) (*Guest, error) {
 		if err := k.marks(ctx, h); err != nil {
 			return nil, fmt.Errorf("--guest=%s: %w", name, err)
 		}
+	}
+	if k.Untried != "" && !h.AllowUntried {
+		return nil, fmt.Errorf("--guest=%s isn't ready: %s, so none starts in this version. Use a Linux machine that isn't on a Mac (docs/Remote-runner.md)", name, k.Untried)
 	}
 	return &Guest{Kernel: plain(kernel), host: h, kind: k}, nil
 }
@@ -273,6 +282,7 @@ type mount struct {
 	path     string
 	fstype   string
 	readOnly bool
+	super    []string // the filesystem's own options
 }
 
 // parseMounts reads mountinfo (proc_pid_mountinfo(5)). A line it can't read
@@ -290,7 +300,7 @@ func parseMounts(text string) ([]mount, error) {
 			return nil, fmt.Errorf("%s has a line that can't be read: %q", mountinfo, l)
 		}
 		ro := func(opts string) bool { return slices.Contains(strings.Split(opts, ","), "ro") }
-		ms = append(ms, mount{id: id, path: unescape(f[4]), fstype: f[sep+1], readOnly: ro(f[5]) || ro(f[sep+3])})
+		ms = append(ms, mount{id: id, path: unescape(f[4]), fstype: f[sep+1], readOnly: ro(f[5]) || ro(f[sep+3]), super: strings.Split(f[sep+3], ",")})
 	}
 	return ms, nil
 }
@@ -348,7 +358,7 @@ func (k Kind) checkMounts(ms []mount) error {
 	if len(bad) > 1 {
 		more = fmt.Sprintf(" and %d more", len(bad)-1)
 	}
-	return fmt.Errorf("%s%s is mounted here, which this guest shouldn't have: it may be a folder of the host. Take it out of the guest's settings and start the guest again", bad[0], more)
+	return fmt.Errorf("%s%s is mounted here, which this guest shouldn't have. If it is a folder of the host, take it out of the guest's settings and start the guest again. If something that was installed in the guest brought it, such as a snap, take that out", bad[0], more)
 }
 
 func (g *Guest) checkState(state string, ms []mount) error {

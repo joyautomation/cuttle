@@ -42,6 +42,7 @@ func runOnHost(t *testing.T, change func(*guest.Host), kernel, vm string, args .
 		h := guest.ThisHost()
 		h.Root = filepath.Join(dir, "root")
 		h.VM = func(context.Context) (string, error) { return vm, nil }
+		h.Container = func(context.Context) (string, error) { return "none", nil }
 		if change != nil {
 			change(h)
 		}
@@ -90,7 +91,12 @@ func TestRunnerInAGuest(t *testing.T) {
 		{"an ordinary Linux", "6.8.0-49-generic", "none", nil, exitStopTaken, true, "taking from", "guest"},
 		{"a cloud VM", "6.17.0-1010-azure", "microsoft", nil, exitStopTaken, true, "taking from", "guest"},
 		{"WSL", wsl, "microsoft", nil, exitStopTaken, true, "WARNING: this is WSL", "--guest"},
-		{"a Mac's VM", "6.8.0-49-generic", "apple", nil, exitGuest, false, "--guest=lima", "taking from"},
+		{"a Mac's VM", "6.8.0-49-generic", "apple", nil, exitGuest, false, "this is a virtual machine on a Mac", "taking from"},
+		{"a Mac's VM, declared", "6.8.0-49-generic", "apple", []string{"--guest=lima"}, exitGuest, false, "--guest=lima isn't ready: ", "taking from"},
+		{"a Mac's VM, declared, with the switch", "6.8.0-49-generic", "apple", []string{"--guest=lima", "--guest-untried"}, exitGuest, false, "WARNING: --guest-untried: ", "isn't ready: "},
+		{"the switch, and not a Mac's", "6.8.0-49-generic", "none", []string{"--guest=lima", "--guest-untried"}, exitGuest, false, `"none"`, "taking from"},
+		{"the switch without a guest", "6.8.0-49-generic", "none", []string{"--guest-untried"}, 2, false, "--guest-untried is for a runner with --guest only", "taking from"},
+		{"the switch on Hyper-V", "6.8.0-49-generic", "microsoft", []string{"--guest=hyperv", "--guest-untried"}, 2, false, "and hyperv isn't one", "taking from"},
 		{"declared, and not one", "6.8.0-49-generic", "none", []string{"--guest=lima"}, exitGuest, false, `"none"`, "taking from"},
 		{"WSL, declared as a kind", wsl, "microsoft", []string{"--guest=wsl"}, 2, false, "no such kind", "taking from"},
 		{"WSL, declared as a Mac's", wsl, "apple", []string{"--guest=lima"}, exitGuest, false, "--guest=lima: this is WSL", "taking from"},
@@ -122,7 +128,7 @@ func TestRunnerInAGuestWithAFolder(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(h.Root, "proc/self/mountinfo"), []byte("22 1 254:1 / / rw - ext4 /dev/vda1 rw\n23 22 0:44 / /Users/x ro - virtiofs m ro\n"), 0o644); err != nil {
 			t.Error(err)
 		}
-	}, "6.8.0-49-generic", "apple", "--guest=lima")
+	}, "6.8.0-49-generic", "apple", "--guest=lima", "--guest-untried")
 	if code != exitGuest || len(takes) != 0 || !strings.Contains(said, `"/Users/x" (virtiofs) is mounted here`) {
 		t.Errorf("exit %d after %d takes:\n%s", code, len(takes), said)
 	}
