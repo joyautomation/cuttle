@@ -17,7 +17,7 @@ import (
 // it. A bearer isn't one of them, since "bearer" is a word of its own.
 var splitPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{20}`),
-	regexp.MustCompile(`cuttle_(?:rt|svc|pat)_[A-Za-z0-9_-]{16}`),
+	regexp.MustCompile(`cuttle_(?:rt|svc|pat|inst)_[A-Za-z0-9_-]{16}`),
 	regexp.MustCompile(`(?:AKIA|ASIA)[A-Z2-7]{16}`),
 	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36}`),
 	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{36}`),

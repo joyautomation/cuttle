@@ -39,16 +39,7 @@ type Runner struct {
 
 // Handler returns the runner API's handler tree.
 func (h *Runner) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc(runnerapi.PatternTake, h.take)
-	mux.HandleFunc(runnerapi.PatternHeartbeat, h.heartbeat)
-	mux.HandleFunc(runnerapi.PatternRelease, h.release)
-	mux.HandleFunc(runnerapi.PatternContext, h.context)
-	mux.HandleFunc(runnerapi.PatternEvents, h.events)
-	mux.HandleFunc(runnerapi.PatternUpload, h.upload)
-	mux.HandleFunc(runnerapi.Prefix, func(w http.ResponseWriter, r *http.Request) {
-		runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeValidation, Message: "no such runner route"}, nil)
-	})
+	mux := muxOf(h.routes())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if browser(r) {
 			runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeForbidden, Message: "the runner API isn't for browsers"}, nil)
@@ -56,6 +47,20 @@ func (h *Runner) Handler() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (h *Runner) routes() []route {
+	return []route{
+		{runnerapi.PatternTake, http.HandlerFunc(h.take)},
+		{runnerapi.PatternHeartbeat, http.HandlerFunc(h.heartbeat)},
+		{runnerapi.PatternRelease, http.HandlerFunc(h.release)},
+		{runnerapi.PatternContext, http.HandlerFunc(h.context)},
+		{runnerapi.PatternEvents, http.HandlerFunc(h.events)},
+		{runnerapi.PatternUpload, http.HandlerFunc(h.upload)},
+		{runnerapi.Prefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeValidation, Message: "no such runner route"}, nil)
+		})},
+	}
 }
 
 // browser reports a request a browser made: browsers always send Origin

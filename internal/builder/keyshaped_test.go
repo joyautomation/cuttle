@@ -17,6 +17,7 @@ var fakeKeys = map[string]string{
 	"anthropic": "sk-ant-api03-" + "FAKEFAKEFAKEFAKEFAKE0123",
 	"runner":    "cuttle_rt_" + "FAKEFAKEFAKEFAKE0123",
 	"service":   "cuttle_svc_" + "FAKEFAKEFAKEFAKE0123",
+	"instance":  "cuttle_inst_" + "FAKEFAKEFAKEFAKE0123",
 	"personal":  "cuttle_pat_" + "FAKEFAKEFAKEFAKE0123",
 	"bearer":    "Authorization: Bearer " + "fakefakefake0123456789.fake",
 	"pem":       "-----BEGIN OPENSSH PRIVATE KEY-----",

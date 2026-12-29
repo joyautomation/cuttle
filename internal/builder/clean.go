@@ -172,10 +172,10 @@ func attachName(name, id string) string {
 	return name
 }
 
-var keyPattern = regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{8,}|cuttle_(?:rt|svc|pat)_[A-Za-z0-9_\-]{8,}|(?i)(x-api-key|authorization|api[_-]?key)(["':=\s]+)(bearer\s+)?[A-Za-z0-9_\-.]{12,}`)
+var keyPattern = regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{8,}|cuttle_(?:rt|svc|pat|inst)_[A-Za-z0-9_\-]{8,}|(?i)(x-api-key|authorization|api[_-]?key)(["':=\s]+)(bearer\s+)?[A-Za-z0-9_\-.]{12,}`)
 
 // cuttleToken is the prefix of one of Cuttle's own tokens.
-var cuttleToken = regexp.MustCompile(`^cuttle_(?:rt|svc|pat)_`)
+var cuttleToken = regexp.MustCompile(`^cuttle_(?:rt|svc|pat|inst)_`)
 
 // redact hides anything that looks like a key in agent text before it
 // reaches a browser. The agent never holds the real key (the model proxy

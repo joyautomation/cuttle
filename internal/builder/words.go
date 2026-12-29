@@ -81,7 +81,7 @@ func hiddenTitle(r store.Request) (string, bool) {
 // tokenRedacted is what redact leaves of a token too short for keyPatterns. What
 // it hides after a word such as "authorization" doesn't count in a person's
 // list: that is mostly the next word of a sentence.
-var tokenRedacted = regexp.MustCompile(`(?:sk-ant-|cuttle_(?:rt|svc|pat)_)\[redacted\]`)
+var tokenRedacted = regexp.MustCompile(`(?:sk-ant-|cuttle_(?:rt|svc|pat|inst)_)\[redacted\]`)
 
 // visible is s as valid UTF-8 without the characters that show nothing:
 // controls but newline and tab, bidi and other format characters, variation

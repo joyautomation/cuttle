@@ -61,6 +61,9 @@ type Front struct {
 	// Runner serves the runner API under /_cuttle/runner/v1/ (Runner's
 	// Handler). Nil: those routes are 404.
 	Runner http.Handler
+	// Instances serves the instance API under /_cuttle/instance/v1/ (Instances' Handler), as
+	// Runner is served. Nil: those routes are 404.
+	Instances http.Handler
 	// ServiceAPI serves the service API under /_cuttle/service/v1/
 	// (ServiceAPI's Handler). Nil: those routes are 404.
 	ServiceAPI http.Handler
@@ -128,35 +131,28 @@ const shell = `<!doctype html><meta charset=utf-8><meta name=viewport content="w
 // Handler returns the handler for the front's listener.
 func (f *Front) Handler() http.Handler {
 	f.init()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/_cuttle/login", noBearer(f.login))
-	mux.HandleFunc("/_cuttle/logout", noBearer(f.logout))
-	mux.HandleFunc("GET /_cuttle/files/{rid}/{aid}/{token}", f.attachment)
-	mux.HandleFunc("/_cuttle/api/requests", noBearer(f.requests))
-	mux.HandleFunc("/_cuttle/api/requests/{id}", noBearer(f.request))
-	mux.HandleFunc("/_cuttle/api/requests/{id}/{op}", noBearer(f.requestOp))
-	mux.HandleFunc("/_cuttle/api/instance", noBearer(f.instance))
-	mux.HandleFunc("/_cuttle/api/logic/diagram", noBearer(f.logicDiagram))
-	mux.HandleFunc("/_cuttle/api/stream", noBearer(f.stream))
-	mux.HandleFunc("/_cuttle/api/", noBearer(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
-	if f.Runner != nil {
-		mux.Handle("/_cuttle/runner/", f.Runner)
-	} else {
-		mux.HandleFunc("/_cuttle/runner/", http.NotFound)
+	return muxOf(f.routes())
+}
+
+func (f *Front) routes() []route {
+	return []route{
+		{"/_cuttle/login", noBearer(f.login)},
+		{"/_cuttle/logout", noBearer(f.logout)},
+		{"GET /_cuttle/files/{rid}/{aid}/{token}", http.HandlerFunc(f.attachment)},
+		{"/_cuttle/api/requests", noBearer(f.requests)},
+		{"/_cuttle/api/requests/{id}", noBearer(f.request)},
+		{"/_cuttle/api/requests/{id}/{op}", noBearer(f.requestOp)},
+		{"/_cuttle/api/instance", noBearer(f.instance)},
+		{"/_cuttle/api/logic/diagram", noBearer(f.logicDiagram)},
+		{"/_cuttle/api/stream", noBearer(f.stream)},
+		{"/_cuttle/api/", noBearer(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })},
+		{"/_cuttle/runner/", orNone(f.Runner)},
+		{"/_cuttle/instance/", orNone(f.Instances)},
+		{"/_cuttle/service/", orNone(f.ServiceAPI)},
+		{AgentPath, orNone(f.Agent)},
+		{AgentPath + "/", http.HandlerFunc(http.NotFound)},
+		{"/_cuttle/", http.HandlerFunc(f.assets)},
 	}
-	if f.ServiceAPI != nil {
-		mux.Handle("/_cuttle/service/", f.ServiceAPI)
-	} else {
-		mux.HandleFunc("/_cuttle/service/", http.NotFound)
-	}
-	if f.Agent != nil {
-		mux.Handle(AgentPath, f.Agent)
-	} else {
-		mux.HandleFunc(AgentPath, http.NotFound)
-	}
-	mux.HandleFunc(AgentPath+"/", http.NotFound)
-	mux.HandleFunc("/_cuttle/", f.assets)
-	return mux
 }
 
 // noBearer refuses a call that carries Authorization, before any check

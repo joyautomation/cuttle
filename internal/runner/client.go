@@ -211,7 +211,7 @@ func (r *waitingReader) Read(p []byte) (int, error) {
 // NewClient returns a client with the runner's HTTP rules. Over https it
 // trusts the CAs in roots, or the system's when roots is nil.
 func NewClient(server *url.URL, token string, roots *x509.CertPool) *Client {
-	return &Client{Server: server, Token: token, HTTP: newHTTPClient(roots)}
+	return &Client{Server: server, Token: token, HTTP: NewHTTPClient(roots)}
 }
 
 func (c *Client) url(path string) string {

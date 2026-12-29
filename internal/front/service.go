@@ -41,11 +41,7 @@ type ServiceAPI struct {
 // Handler returns the service API's handler tree.
 func (h *ServiceAPI) Handler() http.Handler {
 	h.once.Do(func() { h.creates = make(chan struct{}, maxCreates) })
-	mux := http.NewServeMux()
-	mux.HandleFunc(ServicePrefix+"requests", h.create)
-	mux.HandleFunc(ServicePrefix+"requests/{id}", h.request)
-	mux.HandleFunc(ServicePrefix+"requests/{id}/events", h.events)
-	mux.HandleFunc(ServicePrefix+"instance", h.instance)
+	mux := muxOf(h.routes())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		secure(w)
 		if browser(r) {
@@ -64,6 +60,15 @@ func (h *ServiceAPI) Handler() http.Handler {
 		}
 		mux.ServeHTTP(w, r.WithContext(withService(r.Context(), name)))
 	})
+}
+
+func (h *ServiceAPI) routes() []route {
+	return []route{
+		{ServicePrefix + "requests", http.HandlerFunc(h.create)},
+		{ServicePrefix + "requests/{id}", http.HandlerFunc(h.request)},
+		{ServicePrefix + "requests/{id}/events", http.HandlerFunc(h.events)},
+		{ServicePrefix + "instance", http.HandlerFunc(h.instance)},
+	}
 }
 
 // name checks the bearer. Failures say nothing more.

@@ -270,6 +270,33 @@ func TestWithoutAKeyThePushIsTodays(t *testing.T) {
 	}
 }
 
+// What landed is the server's, not what is on its way there.
+func TestLanded(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	if _, err := g.r.Landed(ctx); err == nil {
+		t.Error("one landed before any push")
+	}
+	first := g.main
+	g.ok(g.r.PushMain(ctx, first))
+	g.merge("a", "two")
+	r, err := g.r.Landed(ctx)
+	if err != nil || r.Number != 1 || len(r.Instances) != 2 || r.Instances[1].Commit != first {
+		t.Fatalf("%+v %v", r, err)
+	}
+	g.open() // known after a restart, without the server
+	if again, err := g.r.Landed(ctx); err != nil || again.Number != 1 {
+		t.Errorf("after a restart: %+v %v", again, err)
+	}
+	g.ok(g.r.PushMain(ctx, g.main))
+	if r, err := g.r.Landed(ctx); err != nil || r.Number != 2 || r.Instances[1].Commit != g.main {
+		t.Errorf("%+v %v", r, err)
+	}
+	if _, err := newFixture(t, nil).r.Landed(ctx); err == nil {
+		t.Error("one landed where nothing is signed")
+	}
+}
+
 // Cuttle ends after any step of a push, starts again, and pushes the same version or,
 // after a change of mind, another one.
 func TestACrashAtEachStep(t *testing.T) {

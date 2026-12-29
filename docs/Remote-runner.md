@@ -25,7 +25,8 @@ Start `cuttle serve` with two more options:
 cuttle serve ... --addr 127.0.0.1:8080 --runner-addr 127.0.0.1:8081 --runner-origin https://<name>:8443
 ```
 
-- `--runner-addr` opens a second address on this machine that serves runners and nothing else: no sign-in page, no
+- `--runner-addr` opens a second address on this machine that serves runners, and the
+  [reports of other instances](Git-server.md#let-the-builder-show-what-it-runs), and nothing else: no sign-in page, no
   plant screens, no API for agents. The proxy passes on to this one. The front page's address then no longer takes
   runners, so a runner on the Cuttle host itself uses `http://127.0.0.1:8081` from now on.
 - `--runner-origin` is the address that runners on other machines use, exactly as they will type it.

@@ -284,11 +284,20 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	ahead?: AheadRevert[];
 	/** there on an instance that runs what the builder has signed for it, and has no requests of its own */
 	follows?: Follows;
+	/** the instances that follow this builder, as they report themselves; the front's own page only */
+	instances?: ReportedInstance[];
 }
+/** What another instance says it runs, beside what was signed for it. heard: now, once (not since `at`, or since Cuttle started) or never.
+ * newer: its last report can't be read here. out: the system doesn't name it any more. number: the go-ahead that it obeys; newest: the newest one. */
+export interface ReportedInstance {
+	name: string; heard: 'now' | 'once' | 'never' | string; at?: string; newer?: boolean; out?: boolean; number?: number; newest: number;
+	state?: 'ok' | 'refused' | 'waiting' | 'trouble' | string; cuttle?: string; naut?: string; units: ReportedUnit[];
+}
+export interface ReportedUnit { unit: string; state: 'runs' | 'unhealthy' | 'other' | 'refused' | 'down' | 'extra' | string; commit?: string; on?: string }
 /** number: 0 or absent before the first go-ahead. waiting: why no unit is started. refused: why the newest go-ahead isn't obeyed. */
 export interface Follows {
 	builder?: string; number?: number; made?: string; commit?: string; not_named?: boolean; heard_at?: string; without_server?: boolean;
-	waiting?: string; refused?: string; trouble?: string;
+	waiting?: string; refused?: string; trouble?: string; reports?: { taken_at?: string; trouble?: string };
 }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }

@@ -15,7 +15,7 @@ import (
 func TestRunnerOnly(t *testing.T) {
 	hit := ""
 	runner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = r.URL.Path; w.WriteHeader(http.StatusNoContent) })
-	h := RunnerOnly(runner, "127.0.0.1:8080", "")
+	h := RunnerOnly(runner, nil, "127.0.0.1:8080", "")
 	do := func(path, host string, hdr map[string]string) int {
 		hit = ""
 		r := httptest.NewRequest(http.MethodPost, "http://"+host+path, nil)
@@ -94,12 +94,14 @@ func TestRunnerOnlyOrigin(t *testing.T) {
 		{"https://[fd7a:115c:a1e0::1]", "[fd7a:115c:a1e0::1]", true},
 		{"http://cuttle.example:8443", "cuttle.example:8443", false},
 	} {
-		st, reached, why := hostCall(t, func(h http.Handler) http.Handler { return RunnerOnly(h, "127.0.0.1:8080", c.origin) }, c.host, nil)
+		st, reached, why := hostCall(t, func(h http.Handler) http.Handler { return RunnerOnly(h, nil, "127.0.0.1:8080", c.origin) }, c.host, nil)
 		if reached != c.ok || c.ok != (st == 204) || !c.ok && (st != 421 || !strings.Contains(why, "--runner-origin")) {
 			t.Errorf("%s, Host %q: %d, reached %v, %q", c.origin, c.host, st, reached, why)
 		}
 	}
-	st, reached, _ := hostCall(t, func(h http.Handler) http.Handler { return RunnerOnly(h, "127.0.0.1:8080", "https://cuttle.example") },
+	st, reached, _ := hostCall(t, func(h http.Handler) http.Handler {
+		return RunnerOnly(h, nil, "127.0.0.1:8080", "https://cuttle.example")
+	},
 		"cuttle.example", map[string]string{"Origin": "https://cuttle.example"})
 	if st != 403 || reached {
 		t.Errorf("a browser on the origin: %d, reached %v", st, reached)

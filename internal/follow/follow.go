@@ -129,6 +129,26 @@ func (f *Follower) News() api.Follows {
 	return f.news
 }
 
+// Obeys is the go-ahead that this instance obeys, zero for none, and the version that each unit
+// refused, for the report to the builder.
+func (f *Follower) Obeys() (seen goahead.State, refused map[string]string) {
+	f.fmu.Lock()
+	defer f.fmu.Unlock()
+	refused = map[string]string{}
+	for n, u := range f.st.Units {
+		if u.Refused != "" {
+			refused[n] = u.Refused
+		}
+	}
+	if !f.st.obeys() {
+		return goahead.State{}, refused
+	}
+	return goahead.State{Term: f.st.Seen.Term, Number: f.st.Seen.Number, Hash: f.st.Seen.Hash}, refused
+}
+
+// System is the id of the system, once Open has run.
+func (f *Follower) System() string { return f.id.system }
+
 func (f *Follower) tell(change func(n *api.Follows)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

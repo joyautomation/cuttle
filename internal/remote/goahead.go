@@ -940,3 +940,21 @@ func realPath(p string) string {
 	}
 	return p
 }
+
+// Landed gives the go-ahead that the git server took last, as it is saved here. It asks no
+// server, and waits for no push. An error when there is none, or this Cuttle signs nothing.
+func (r *Remote) Landed(ctx context.Context) (goahead.Record, error) {
+	s := r.sign
+	if s == nil {
+		return goahead.Record{}, errors.New("remote: nothing is signed here")
+	}
+	refs, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return goahead.Record{}, err
+	}
+	if refs["go"] == "" {
+		return goahead.Record{}, errors.New("remote: no go-ahead yet")
+	}
+	k, err := s.mine(ctx, refs["go"])
+	return k.rec, err
+}

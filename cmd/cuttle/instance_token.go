@@ -1,0 +1,95 @@
+package main
+
+// cuttle instance-token add|list|revoke: the only writer of <state>/instances.json, on the
+// builder. serve reads it, and never writes it. With an instance token an instance tells the
+// builder what it runs, and does nothing else.
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"text/tabwriter"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/runnertoken"
+)
+
+func init() {
+	register("instance-token", "issue, list or revoke the tokens that instances report to this builder with (add, list, revoke)", func(args []string) int {
+		return instanceToken(args, os.Stdout, os.Stderr)
+	})
+}
+
+func instanceToken(args []string, stdout, stderr io.Writer) int {
+	usage := func() int {
+		fmt.Fprintln(stderr, "usage: cuttle instance-token add --state <the builder's dir> --name <instance> --out <file>")
+		fmt.Fprintln(stderr, "       cuttle instance-token list --state <the builder's dir>")
+		fmt.Fprintln(stderr, "       cuttle instance-token revoke --state <the builder's dir> --name <instance>")
+		return 2
+	}
+	if len(args) == 0 {
+		return usage()
+	}
+	fs := flag.NewFlagSet("instance-token "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	state := fs.String("state", "", "the builder's cuttle serve state directory")
+	name := fs.String("name", "", "the instance's name, as in system.yaml")
+	out := fs.String("out", "", "add: the file to write the token to (created, mode 0600; never printed)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if *state == "" || fs.NArg() != 0 {
+		return usage()
+	}
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, "cuttle instance-token %s: %v\n", args[0], err)
+		return 1
+	}
+	if fi, err := os.Stat(*state); err != nil || !fi.IsDir() {
+		fmt.Fprintf(stderr, "cuttle instance-token: --state %s is not a directory\n", *state)
+		return 2
+	}
+	// An instance that follows has no use for one: it is made where it is checked.
+	if _, err := os.Lstat(*state + "/follow"); err == nil {
+		fmt.Fprintf(stderr, "cuttle instance-token: %s is the state of an instance that follows: run this on the builder\n", *state)
+		return 2
+	}
+	switch args[0] {
+	case "add":
+		if *name == "" || *out == "" {
+			return usage()
+		}
+		t, err := runnertoken.AddInstance(*state, *name, *out, time.Now())
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(stdout, "instance %s: token written to %s\nIt is secret. Carry it to %s, mode 0600, and give it to cuttle serve --follow there with --report and --report-token-file.\n", t.Name, *out, t.Name)
+	case "list":
+		ts, err := runnertoken.ListInstances(*state)
+		if err != nil {
+			return fail(err)
+		}
+		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "INSTANCE\tCREATED\tREVOKED")
+		for _, t := range ts {
+			rev := "-"
+			if t.RevokedAt != nil {
+				rev = t.RevokedAt.Format(time.RFC3339)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\n", t.Name, t.CreatedAt.Format(time.RFC3339), rev)
+		}
+		w.Flush()
+	case "revoke":
+		if *name == "" {
+			return usage()
+		}
+		if err := runnertoken.RevokeInstance(*state, *name, time.Now()); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(stdout, "instance %s: token revoked\n", *name)
+	default:
+		return usage()
+	}
+	return 0
+}

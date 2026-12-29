@@ -54,10 +54,10 @@ func LocalDialer() *net.Dialer {
 		}}
 }
 
-// newHTTPClient trusts the CAs in roots for https, or the system's when it is
+// NewHTTPClient trusts the CAs in roots for https, or the system's when it is
 // nil. Whatever URL a call has, plain http reaches loopback only and https
 // gets its certificate checked: both are decided where the connection is made.
-func newHTTPClient(roots *x509.CertPool) *http.Client {
+func NewHTTPClient(roots *x509.CertPool) *http.Client {
 	secure := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	plain := LocalDialer()
 	tr := &http.Transport{

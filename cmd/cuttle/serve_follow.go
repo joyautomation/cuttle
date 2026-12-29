@@ -37,6 +37,7 @@ import (
 type followFlags struct {
 	url, tokenFile *string
 	poll           *time.Duration
+	report         reportFlags
 }
 
 func addFollowFlags(fs *flag.FlagSet) *followFlags {
@@ -44,13 +45,14 @@ func addFollowFlags(fs *flag.FlagSet) *followFlags {
 		url:       fs.String("follow", "", "run what another instance, the builder, has signed for this one (cuttle instance join): the git server that it pushes to, https://... or file:///..."),
 		tokenFile: fs.String("follow-token-file", "", "the git server's token (ours, mode 0600), one that can only read"),
 		poll:      fs.Duration("follow-poll", 10*time.Second, "how often the git server is asked"),
+		report:    addReportFlags(fs),
 	}
 }
 
 // alone refuses the other flags without --follow.
 func (f *followFlags) alone(fs *flag.FlagSet) (err error) {
 	fs.Visit(func(x *flag.Flag) {
-		if strings.HasPrefix(x.Name, "follow-") {
+		if strings.HasPrefix(x.Name, "follow-") || isReportFlag(x.Name) {
 			err = fmt.Errorf("--%s set without --follow", x.Name)
 		}
 	})
@@ -59,7 +61,7 @@ func (f *followFlags) alone(fs *flag.FlagSet) (err error) {
 
 // withFollow are the flags that a following instance has. Any other one is for a builder.
 var withFollow = map[string]bool{"follow": true, "follow-token-file": true, "follow-poll": true, "state": true, "addr": true,
-	"front-origin": true, "naut": true, "port-lo": true, "port-hi": true, "unit-sign-in": true}
+	"report": true, "report-token-file": true, "report-ca": true, "front-origin": true, "naut": true, "port-lo": true, "port-hi": true, "unit-sign-in": true}
 
 type followOpts struct {
 	state, addr, origin, naut, unitSignIn string
@@ -86,6 +88,11 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	if *f.poll < 200*time.Millisecond || *f.poll > time.Minute {
 		return fail(2, errors.New("--follow-poll must be 200ms to 1m"))
 	}
+	logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
+	reports, err := f.report.sender(fs, logf)
+	if err != nil {
+		return fail(2, err)
+	}
 	token := os.Getenv("CUTTLE_TOKEN")
 	if err := front.CheckToken(token); err != nil {
 		return fail(2, fmt.Errorf("%w (cuttle instance join prints one)", err))
@@ -102,7 +109,6 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		return fail(1, err)
 	}
 	defer lock.Close()
-	logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
 	dir := follow.OpenDir(state)
 	fo := &follow.Follower{Dir: dir, Poll: *f.poll, Logf: logf}
 	if err := fo.Open(); err != nil {
@@ -147,6 +153,9 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	// The page comes before the units: it says why none starts.
 	status := func(ctx context.Context) api.InstanceStatus {
 		st, n := inst.Status(ctx), fo.News()
+		if reports != nil {
+			n.Reports = reports.News()
+		}
 		st.Follows, st.Runners = &n, []api.RunnerStatus{}
 		return st
 	}
@@ -170,7 +179,14 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		fo.Start(ctx)
 		fo.Run(ctx)
 	})
+	if reports != nil {
+		all.Go(func() { reports.Run(ctx) })
+	}
 	all.Go(func() {
+		nautVer := ""
+		if reports != nil { // a naut that doesn't say it is no reason not to report
+			nautVer, _ = nautVersion(ctx, naut)
+		}
 		var last []byte
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
@@ -181,6 +197,9 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 			case <-t.C:
 				inst.Refresh()
 				st := status(ctx)
+				if reports != nil && ctx.Err() == nil {
+					reports.Tell(reportOf(fo, st, nautVer))
+				}
 				if b, err := json.Marshal(st); err == nil && !bytes.Equal(b, last) {
 					last = b
 					svc.Publish(st)

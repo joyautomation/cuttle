@@ -415,6 +415,9 @@ func TestAUnitThatDoesNotTakeAVersion(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	c1 := b.main
+	if s, r := b.open().Obeys(); s.Number != 0 || s.Hash != "" || len(r) != 0 {
+		t.Errorf("before the first go-ahead it obeys %+v, refused %v", s, r)
+	}
 	f := b.start()
 	c2 := b.version(map[string]string{"units/tank/x.st": "bad"})
 	b.plant.bad[c2] = true
@@ -423,6 +426,9 @@ func TestAUnitThatDoesNotTakeAVersion(t *testing.T) {
 	b.runs("tank=" + c1)
 	if u := b.saved().Units["tank"]; u != (unit{Good: c1, Refused: c2}) {
 		t.Errorf("saved: %+v", u)
+	}
+	if s, r := f.Obeys(); s.Number != 2 || s.Hash != b.saved().Seen.Hash || s.Hash == "" || len(r) != 1 || r["tank"] != c2 {
+		t.Errorf("obeys %+v, refused %v", s, r)
 	}
 	// The next start doesn't try it again.
 	b.plant.runs = map[string]string{}

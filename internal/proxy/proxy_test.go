@@ -328,14 +328,15 @@ func TestRunnerRoutesNotProxied(t *testing.T) {
 			// an encoded slash is not cleaned by a browser or the mux
 			"/_cuttle%2frunner/v1/take", "/x%2f..%2f_cuttle/runner/v1/take", "/_cuttle/%2e/runner/v1/take", "/_cuttle/runner%2fv1/take",
 			"/_cuttle/mcp", "/_cuttle/mcp/", "/_cuttle/mcp/x", "/x/../_cuttle/mcp", "//_cuttle/mcp", "/_cuttle%2fmcp", "/_cuttle/%2e/mcp", "/_cuttle/./mcp",
-			"/%2e%2e/_cuttle/service/v1/instance", "/_cuttle%2fservice%2fv1%2finstance", "/_cuttle/./service/v1/requests", "/_cuttle/service/./v1/instance"} {
+			"/%2e%2e/_cuttle/service/v1/instance", "/_cuttle%2fservice%2fv1%2finstance", "/_cuttle/./service/v1/requests", "/_cuttle/service/./v1/instance",
+			"/_cuttle/instance", "/_cuttle/instance/v1/report", "//_cuttle/instance/v1/report", "/x/../_cuttle/instance/v1/report", "/_cuttle%2finstance/v1/report", "/_cuttle/%2e/instance/v1/report"} {
 			_, resp := get(t, p.URL+path, map[string]string{"Authorization": "Bearer cuttle_rt_secret"})
 			if resp.StatusCode != http.StatusNotFound {
 				t.Errorf("twin=%v %s: %d", twin, path, resp.StatusCode)
 			}
 		}
 		if reached {
-			t.Errorf("twin=%v: a runner, service or MCP path reached the unit", twin)
+			t.Errorf("twin=%v: a runner, instance, service or MCP path reached the unit", twin)
 		}
 		if get(t, p.URL+"/_cuttle/mcpx", nil); !reached {
 			t.Errorf("twin=%v: the unit's own path didn't reach it", twin)

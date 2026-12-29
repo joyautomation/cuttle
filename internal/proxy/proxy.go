@@ -251,13 +251,13 @@ func overlayTag(c Config) string {
 	return fmt.Sprintf(`<script type="module" src="%s"></script>`, src)
 }
 
-// runnerless answers 404 for the paths of the runner API, the service API
+// runnerless answers 404 for the paths of the runner API, the instance API, the service API
 // and the MCP server: all are served on the front listener only, and neither a bearer nor a request body or
 // answer of theirs may pass between a caller and a unit's naut.
 func runnerless(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := path.Clean("/" + r.URL.Path)
-		if frontOnly(p, "/_cuttle/runner") || frontOnly(p, "/_cuttle/service") || frontOnly(p, "/_cuttle/mcp") {
+		if frontOnly(p, "/_cuttle/runner") || frontOnly(p, "/_cuttle/instance") || frontOnly(p, "/_cuttle/service") || frontOnly(p, "/_cuttle/mcp") {
 			http.NotFound(w, r)
 			return
 		}
