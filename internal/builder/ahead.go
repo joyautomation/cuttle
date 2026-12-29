@@ -235,7 +235,7 @@ func whyNow(t store.Trouble) string {
 	case store.TroubleCIRunning:
 		return "CI not finished"
 	}
-	return "not pushed yet"
+	return "not known to be pushed"
 }
 
 // goes is what reaches the plant with a revert.
@@ -577,16 +577,20 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	return r, nil
 }
 
+// unasked is all that can be said of a push when Cuttle runs without a remote now: a try from
+// before can have arrived.
+const unasked = "not known to be on the git server: Cuttle runs without one now"
+
 // neverPushed ends a revert that is on the plant when Cuttle runs without a remote now.
 func (b *Builder) neverPushed(r store.Request) error {
 	_, err := b.Store.Transition(r.ID, endState(r.Apply), store.From(store.Applying, func(x *store.Request) error {
 		noTrouble(x)
-		x.Remote.Detail = "applied here, never pushed: Cuttle runs without a git server"
+		x.Remote.Detail = "applied here, " + unasked
 		if x.Apply != nil && len(x.Apply.Elsewhere) > 0 {
-			x.Remote.Detail = "never pushed: Cuttle runs without a git server"
+			x.Remote.Detail = unasked
 		}
 		if !allRunIt(x.Apply) {
-			x.Remote.Detail = "not on every unit, and never pushed: Cuttle runs without a git server"
+			x.Remote.Detail = "not on every unit, and " + unasked
 		}
 		return nil
 	}))

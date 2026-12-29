@@ -413,7 +413,7 @@ func TestARevertAheadWithoutTheRemote(t *testing.T) {
 				}
 			}
 			r := e.want(e.rv, store.Applied)
-			if r.Remote == nil || r.Remote.MainPushed || !strings.Contains(r.Remote.Detail, "never pushed") || !r.Apply.OK || e.b.errs[e.rv] != 0 {
+			if r.Remote == nil || r.Remote.MainPushed || !strings.Contains(r.Remote.Detail, "not known to be on the git server") || !r.Apply.OK || e.b.errs[e.rv] != 0 {
 				t.Fatalf("%s, cut at %d: %+v", where, at, r.Remote)
 			}
 			if e.p.swaps[r.Merge] > 1 {
@@ -439,7 +439,7 @@ func TestARevertAheadWithoutTheRemote(t *testing.T) {
 
 // The word goes into the commit and the record, whichever way the revert waited.
 func TestTheCommitSaysThatItWasAppliedFirst(t *testing.T) {
-	for where, why := range map[string]string{"nothing tried": "not pushed yet", "checkmain": "remote down", "refused": "remote refused",
+	for where, why := range map[string]string{"nothing tried": "not known to be pushed", "checkmain": "remote down", "refused": "remote refused",
 		"out for CI": "remote down", "red CI": "CI failed"} {
 		e := aheadCase(t, where)
 		e.ok(e.click(e.rv))
@@ -739,7 +739,7 @@ func TestApplyNowWithTheGreenAnswer(t *testing.T) {
 	}
 	e.one()
 	r := e.want(rv, store.Applied)
-	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Sent-Before-Push"); got != "ana (at the click: not pushed yet)" {
+	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Sent-Before-Push"); got != "ana (at the click: not known to be pushed)" {
 		t.Errorf("%q", got)
 	}
 }

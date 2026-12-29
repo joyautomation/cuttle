@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -129,6 +130,7 @@ func New(cfg Config) (*Remote, error) {
 	if err := os.MkdirAll(filepath.Join(cfg.Scratch, "home"), 0o700); err != nil {
 		return nil, err
 	}
+	sweepLooks(cfg.Scratch)
 	if r.cfg.Exe == "" {
 		if r.cfg.Exe, err = os.Executable(); err != nil {
 			return nil, err
@@ -141,6 +143,31 @@ func New(cfg Config) (*Remote, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+var lookRe = regexp.MustCompile(`^look-[0-9]+$`) // as scratchRepo names them
+
+// sweepLooks removes what looks left in scratch that a kill of Cuttle cut off. Its caller holds
+// the lock on the state folder, and no look has begun. Only folders right in scratch go, and no link is
+// followed. What can't be removed is left for the next start: it is in nobody's way.
+func sweepLooks(scratch string) {
+	if fi, err := os.Lstat(scratch); err != nil || !fi.IsDir() {
+		return
+	}
+	root, err := os.OpenRoot(scratch)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	ents, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if e.IsDir() && lookRe.MatchString(e.Name()) {
+			root.RemoveAll(e.Name())
+		}
+	}
 }
 
 // setCI takes the CI settings from the configuration, u being the remote's URL.
@@ -399,10 +426,14 @@ func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
 		return f[0], nil
 	}
 	if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
-		return "", &builder.RefusedError{Diverged: true, Why: "the remote's main (" + f[0][:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand",
-			Theirs: f[0]}
+		return "", diverged(f[0])
 	}
 	return "", err
+}
+
+func diverged(theirs string) *builder.RefusedError {
+	return &builder.RefusedError{Diverged: true, Theirs: theirs,
+		Why: "the remote's main (" + theirs[:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand"}
 }
 
 // MainHolds implements builder.Remote. A remote with no main holds nothing, and one whose
