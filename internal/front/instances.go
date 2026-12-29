@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/report"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
@@ -28,6 +30,20 @@ type Instances struct {
 	// an unknown or revoked token, or ErrTokenFile.
 	Lookup func(bearer string) (string, error)
 	Logf   func(format string, args ...any)
+
+	mu     sync.Mutex
+	logged time.Time // when an error of ours was logged last
+}
+
+// logs says whether to log an error of ours now: once a minute. Every report meets the same one.
+func (h *Instances) logs() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.Logf == nil || !h.logged.IsZero() && time.Since(h.logged) < time.Minute {
+		return false
+	}
+	h.logged = time.Now()
+	return true
 }
 
 // Handler returns the instance API's handler tree.
@@ -72,7 +88,7 @@ func (h *Instances) report(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &no):
 		instanceErr(w, no.Status, runnerapi.CodeValidation, no.Why)
 	case err != nil:
-		if h.Logf != nil {
+		if h.logs() {
 			h.Logf("cuttle instance api: %v", err)
 		}
 		instanceErr(w, http.StatusInternalServerError, runnerapi.CodeInternal, "internal error")

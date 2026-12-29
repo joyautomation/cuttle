@@ -30,15 +30,19 @@ func (b *Builder) systems(base, commit string) (prev, next *system.System, err e
 	return prev, next, err
 }
 
-// movesUnit is why the change from base to commit must not reach main: it gives an instance a
-// unit that another one had. "" for no reason, or while no other instance can follow.
-func (b *Builder) movesUnit(ctx context.Context, base, commit string) (string, error) {
+// cantFollow is why the change from base to commit must not reach main: it gives an instance a
+// unit that another one had, or has a system.yaml that an instance may be too old for. "" for no
+// reason, or while no other instance can follow.
+func (b *Builder) cantFollow(ctx context.Context, base, commit string) (string, error) {
 	if b.System == nil || !b.signs() || base == commit {
 		return "", nil
 	}
 	prev, next, err := b.systems(base, commit)
 	if err != nil {
 		return "", err
+	}
+	if why, err := b.tooNew(ctx, prev, next); err != nil || why != "" {
+		return why, err
 	}
 	homes, err := b.WS.Homes(ctx, commit)
 	if err != nil {
@@ -55,6 +59,37 @@ func (b *Builder) movesUnit(ctx context.Context, base, commit string) (string, e
 		why += fmt.Sprintf(" (the same for %d more)", len(ms)-1)
 	}
 	return why, nil
+}
+
+// tooNew is why a change to a newer version of system.yaml must wait: an instance that can't read
+// it would run on without any later change. Only the step to the version is held back, not what
+// comes after it: an instance that is added then can't have reported yet, and runs nothing that
+// it could miss a change of.
+func (b *Builder) tooNew(ctx context.Context, prev, next *system.System) (string, error) {
+	was := 1
+	if prev != nil {
+		was = prev.Version
+	}
+	if next.Version <= was {
+		return "", nil
+	}
+	var old []string
+	for _, i := range next.Instances {
+		if i.Name != b.Instance {
+			old = append(old, i.Name)
+		}
+	}
+	if b.TooOld != nil {
+		var err error
+		if old, err = b.TooOld(ctx, next.Version, old); err != nil {
+			return "", err
+		}
+	}
+	if len(old) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("system.yaml goes to version %d, and it isn't known that Cuttle on %s can read that: it would take no change any more. "+
+		"Update Cuttle there and let it report to this builder, or take the instance out of the system first, in a change of its own", next.Version, strings.Join(old, " and ")), nil
 }
 
 // topology is what the change from base to commit does to the units of the instances, for
@@ -78,7 +113,7 @@ func (b *Builder) topology(ctx context.Context, base, commit string, changed []s
 			say[0] += fmt.Sprintf(" and %d more", len(stops)-20)
 		}
 	}
-	why, err := b.movesUnit(ctx, base, commit)
+	why, err := b.cantFollow(ctx, base, commit)
 	if err != nil {
 		return "", err
 	}

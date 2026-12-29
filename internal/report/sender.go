@@ -41,7 +41,8 @@ type Sender struct {
 
 	mu   sync.Mutex
 	news api.Reports
-	said string
+	said string    // the trouble that was logged last, "" once a report is taken
+	when time.Time // it was
 }
 
 func (s *Sender) init() { s.once.Do(func() { s.next = make(chan Report, 1) }) }
@@ -133,10 +134,13 @@ func (s *Sender) Run(ctx context.Context) {
 func (s *Sender) trouble(why string) {
 	s.mu.Lock()
 	s.news.Trouble = why
-	again := s.said == why
-	s.said = why
+	// A network error can name another port each time, so another text isn't enough for a line.
+	log := s.said != why && (s.when.IsZero() || time.Since(s.when) >= time.Minute)
+	if log {
+		s.said, s.when = why, time.Now()
+	}
 	s.mu.Unlock()
-	if !again {
+	if log {
 		s.Logf("cuttle serve: this instance's report didn't reach the builder, and the units run on: %s", why)
 	}
 }
@@ -172,7 +176,7 @@ func words(status int) string {
 	case http.StatusForbidden:
 		return "the builder refuses the token for this instance: it was made for another one, or the system doesn't name this one"
 	case http.StatusNotFound, http.StatusMisdirectedRequest, http.StatusMethodNotAllowed:
-		return "no builder that takes reports answers at that address: give the one that runners use, cuttle serve's --runner-origin, and mind that the builder needs a --signing-key"
+		return "no builder that takes reports answers at that address: give the one that runners use, cuttle serve's --runner-origin. The builder needs a --signing-key, and a Cuttle that is not older than this one"
 	case http.StatusUnprocessableEntity:
 		return "the builder is an older Cuttle and can't read this one's reports: update it"
 	case http.StatusConflict:

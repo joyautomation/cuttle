@@ -5,7 +5,7 @@
 	import Card from './Card.svelte';
 	import Composer from './Composer.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
-	import { aheadNotice, followLines, reportedLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
+	import { aheadNotice, reportedState, followLines, reportedLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
@@ -110,7 +110,7 @@
 				<p>No unit runs on {clean(name)} yet. Start with one thing, such as a tank and its level. Send the next request when the first is applied: each starts from the plant as it is then.</p></div>
 		{/if}
 		{#each rows as r (r.id)}
-			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>
+			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[reportedState(r, r.state), ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>
 		{:else}<p class="now">{follows ? 'Requests are made and approved on the builder.' : 'No requests yet'}</p>{/each}
 	</nav>
 	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} {heard} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else if !follows && !writing && rows.length}<p class="hint">Pick a request.</p>{/if}

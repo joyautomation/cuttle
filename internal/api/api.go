@@ -126,6 +126,9 @@ type Summary struct {
 	RemoteNoCI bool `json:"remote_no_ci,omitempty"`
 	// Elsewhere are the units of the change that another instance runs.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
+	// ReportedOn are the instances of Elsewhere, when each says now that it runs all of the
+	// change and is well, and no merged revert names the change. For a person at the front.
+	ReportedOn []string `json:"reported_on,omitempty"`
 }
 
 // ListResponse is GET /requests. NextCursor is empty on the last page.
@@ -182,6 +185,10 @@ type Detail struct {
 	// ApplyRuns is what each unit runs now, for a person, when some unit didn't take the
 	// merge, whether or not it can be tried again. Sorted. Absent when that isn't known.
 	ApplyRuns []AgainUnit `json:"apply_runs,omitempty"`
+	// Reported is what the instances of apply.elsewhere say of the change, for a person at the
+	// front, and ReportedOn as in Summary. Their word, on which no state rests.
+	Reported   []ReportedChange `json:"reported,omitempty"`
+	ReportedOn []string         `json:"reported_on,omitempty"`
 	// AlsoPuts is set in review, for a person: the units that didn't take a change or revert that
 	// main has, and that approving this one brings to all of main, so that the change goes onto
 	// them again. It is read from what the units run now, and only what is known is in it.
@@ -590,6 +597,14 @@ type ReportedInstance struct {
 	// Newer: its last report was in a form that this Cuttle can't read. The rest is from
 	// the one before.
 	Newer bool `json:"newer,omitempty"`
+	// Twice: two programs reported as this instance in the last minutes.
+	Twice bool `json:"twice,omitempty"`
+	// Back: it obeys an older go-ahead than it did before, or did so in the last minutes.
+	Back bool `json:"back,omitempty"`
+	// ClockOff is how many minutes its clock is ahead of the builder's, when that is much.
+	ClockOff int `json:"clock_off,omitempty"`
+	// Unread: what was signed for it can't be read now, so nothing is compared with it.
+	Unread bool `json:"unread,omitempty"`
 	// Out: the newest go-ahead doesn't name it any more.
 	Out    bool   `json:"out,omitempty"`
 	Number uint64 `json:"number,omitempty"` // of the go-ahead that it obeys; 0: none
@@ -609,6 +624,9 @@ const (
 	ReportedRefused   = "refused"   // it didn't take that version, and runs Commit
 	ReportedDown      = "down"      // it doesn't run
 	ReportedExtra     = "extra"     // it runs, and that version has it nowhere, or on On
+	// With Unread: it runs Commit, and is healthy or not.
+	ReportedAlone          = "alone"
+	ReportedAloneUnhealthy = "alone-unhealthy"
 )
 
 // ReportedUnit is one unit of ReportedInstance.
@@ -617,7 +635,39 @@ type ReportedUnit struct {
 	State  string `json:"state"`
 	Commit string `json:"commit,omitempty"`
 	On     string `json:"on,omitempty"`
+	// Unknown: the builder doesn't have Commit.
+	Unknown bool `json:"unknown,omitempty"`
 }
+
+// ReportedChange is what the instance On says of a change to its unit Unit.
+type ReportedChange struct {
+	Unit    string `json:"unit"`
+	On      string `json:"on"`
+	Removed bool   `json:"removed,omitempty"` // the change takes the unit off On
+	State   string `json:"state,omitempty"`   // "" with HeardNever or Newer
+	Commit  string `json:"commit,omitempty"`  // what the unit runs
+	Heard   string `json:"heard"`             // HeardNow and the like
+	// At is when the report came, by the builder's clock.
+	At *time.Time `json:"at,omitempty"`
+	// Held is report.Refused and the like: why the instance may run nothing newer.
+	Held string `json:"held,omitempty"`
+	// Twice: two programs report as On, so this may be of another machine.
+	Twice bool `json:"twice,omitempty"`
+	// Newer: On's last report was in a form that this Cuttle can't read. There is no State then.
+	Newer bool `json:"newer,omitempty"`
+}
+
+// The values of ReportedChange.State.
+const (
+	ChangeRuns      = "runs"      // it runs the change or a version after it, and is healthy
+	ChangeUnhealthy = "unhealthy" // it runs that and isn't healthy
+	ChangeRefused   = "refused"   // it didn't take a version that has the change, and runs Commit
+	ChangeWithout   = "without"   // it runs a version without the change, or nothing yet
+	ChangeUnknown   = "unknown"   // it runs a version that the builder can't compare
+	ChangeDown      = "down"      // it doesn't run
+	ChangeStill     = "still"     // it was to be taken off and runs
+	ChangeGone      = "gone"      // the instance has no such unit any more, and doesn't run it
+)
 
 // Follows is what a following instance obeys, and whether it hears of anything newer.
 type Follows struct {

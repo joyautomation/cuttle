@@ -270,7 +270,7 @@ them without a gap, and the files are exactly the signed ones, at every start of
 ### Let the builder show what it runs
 
 Without this the builder's front page lists the instance as "Never heard". With it, the instance tells the builder every 15
-seconds, and at a change, which version each of its units runs and whether it is healthy.
+to 20 seconds, and at a change, which version each of its units runs and whether it is healthy.
 
 1. The builder needs an address for other machines: the one for runners, `--runner-addr` and `--runner-origin` with a proxy
    that ends https. [A runner on another machine](Remote-runner.md#1-give-the-runners-an-address-on-the-cuttle-host) says how.
@@ -289,8 +289,17 @@ cuttle instance-token add --state ~/state --name plc-2 --out plc-2.token
 ```
 
 **What the page shows is the instance's word.** The builder compares it with what it signed, and checks none of it. No request
-changes its state by a report: a change to a unit of another instance still ends as "not confirmed".
+changes its state by a report, and nothing on the plant is done for one.
 
+- **A change to a unit of another instance** ends as "not confirmed". While every instance that it reaches reports that it runs
+  the change, or a newer version, and is healthy, the page says "Reported running on plc-2" in its place. When one falls silent
+  it reads "not confirmed" again, with what was reported last. A change that takes a unit off an instance stays "not confirmed",
+  and so does one that was reverted, or whose unit the instance has no more. The page can't tell that a later change took
+  something back by hand: "or a newer version" is meant so.
+- **What needs a look is said beside the instance:** two programs that report under one name, an instance that went back to an
+  older go-ahead (a machine put back from a copy), a clock that is minutes off, and a version that the builder doesn't have.
+- **A newer version of `system.yaml`** can't be approved before each other instance has reported that its Cuttle can read it.
+  Update Cuttle there first. An instance that doesn't report has to be set up to do so, or taken out of the system.
 - **An instance that says nothing for a minute** reads "NOT HEARD SINCE", with what it reported last. So does every instance
   after a restart of the builder, until it reports again.
 - **The builder is gone, or refuses the reports:** the units run on, nothing waits for a report, and the instance's own page says why.

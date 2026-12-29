@@ -55,6 +55,9 @@ type Service struct {
 	// Status answers GET /instance (the runtime). Nil answers an
 	// empty instance.
 	Status func(ctx context.Context) (api.InstanceStatus, error)
+	// Changes, when there is one, reads what the other instances report now, and gives what they
+	// say of one change (report.Book). Only a person at the front is told it.
+	Changes func(ctx context.Context) func(merge string, away []contract.Elsewhere) (said []api.ReportedChange, on []string)
 	// LostValues are the values behind u.Lost and u.Stays (the runtime). Nil: there are none.
 	LostValues func(ctx context.Context, u contract.UnitApply) api.LostUnit
 
@@ -531,7 +534,8 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 		}
 	}
 	out := api.ListResponse{Requests: []api.Summary{}}
-	var view *waitView // read once, for the first queued request
+	var view *waitView                                                           // read once, for the first queued request
+	var said func(string, []contract.Elsewhere) ([]api.ReportedChange, []string) // the same
 	for i := start; i < len(all) && len(out.Requests) < limit; i++ {
 		x := summary(all[i])
 		x.Title = listTitle(all[i])
@@ -539,6 +543,14 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 		x.RemoteNoCI = x.RemoteWait != "" && !s.Builder.Remote.HasCI()
 		if c.From == authz.Agent {
 			x.Title = AgentTitle(all[i])
+		}
+		if s.Changes != nil && c.From == authz.Front && person(c) == nil && onOthers(all[i]) {
+			if said == nil {
+				said = s.Changes(ctx)
+			}
+			if !takenOut(all, all[i].ID) {
+				_, x.ReportedOn = said(all[i].Merge, all[i].Apply.Elsewhere)
+			}
 		}
 		if all[i].State == store.Queued && needsAgent(all[i]) {
 			if view == nil {
@@ -558,6 +570,17 @@ func (s *Service) List(ctx context.Context, c api.Caller, q api.ListQuery) (api.
 		out.NextCursor = out.Requests[len(out.Requests)-1].ID
 	}
 	return out, nil
+}
+
+// onOthers: r is merged, and another instance has a unit of it.
+func onOthers(r store.Request) bool {
+	return r.Merge != "" && r.Apply != nil && len(r.Apply.Elsewhere) > 0
+}
+
+// takenOut: main has a revert of the change id. A version after the change needn't have it then.
+// It stays so when that revert is reverted itself: a unit may run a version from between the two.
+func takenOut(all []store.Request, id string) bool {
+	return slices.ContainsFunc(all, func(r store.Request) bool { return r.Merge != "" && r.RevertOf.Names(id) })
 }
 
 func summary(r store.Request) api.Summary {
@@ -623,6 +646,15 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		if d.Again == nil {
 			if d.ApplyRuns, err = s.Builder.ApplyRuns(ctx, r); err != nil {
 				s.Logf("service: %s: what its units run is unread: %v", r.ID, err)
+			}
+		}
+		if s.Changes != nil && onOthers(r) {
+			var on []string
+			d.Reported, on = s.Changes(ctx)(r.Merge, r.Apply.Elsewhere)
+			if all, err := s.Store.List(); err != nil {
+				s.Logf("service: %s: whether it was reverted is unread: %v", r.ID, err)
+			} else if !takenOut(all, r.ID) {
+				d.ReportedOn = on
 			}
 		}
 		if d.GitFix, err = s.Builder.gitFix(ctx, r); err != nil {
@@ -1018,7 +1050,7 @@ func (s *Service) keepsBuilder(ctx context.Context, id, commit string) error {
 	if l := r.Latest(); l == nil || l.Commit != commit {
 		return nil // a stale round, which the approval itself says
 	}
-	if why, err := s.Builder.movesUnit(ctx, r.Base, commit); err != nil {
+	if why, err := s.Builder.cantFollow(ctx, r.Base, commit); err != nil {
 		return err
 	} else if why != "" {
 		return &store.WrongStateError{State: r.Shown(), Why: why}

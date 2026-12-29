@@ -49,7 +49,7 @@ func newDesk(t *testing.T) *desk {
 
 // open starts the builder's Cuttle, for the first time or again.
 func (d *desk) open() {
-	d.Book = &Book{now: func() time.Time { return d.at }, Known: func(string) bool { return d.token },
+	d.Book = &Book{now: func() time.Time { return d.at }, Known: func(string) bool { return d.token }, After: history,
 		Signed: func(context.Context) (Signed, error) { return d.signed, d.err },
 		Homes:  func(context.Context, string) (map[string]string, error) { return d.homes, nil },
 		Logf:   func(f string, a ...any) { d.log = append(d.log, fmt.Sprintf(f, a...)) }}
@@ -111,6 +111,8 @@ func TestReportForm(t *testing.T) {
 	}{
 		"good":                 {func(p *Report) {}, 204},
 		"no go-ahead":          {func(p *Report) { p.Obeys = Obeys{} }, 204},
+		"reads less than none": {func(p *Report) { p.Reads = -1 }, 400},
+		"reads too much":       {func(p *Report) { p.Reads = 1<<20 + 1 }, 400},
 		"no naut version":      {func(p *Report) { p.Naut = "" }, 204},
 		"as many units as fit": {func(p *Report) { p.Units = long[:maxUnits] }, 204},
 		"no form":              {func(p *Report) { p.V = 0 }, 400},
@@ -216,8 +218,12 @@ func TestWhoReports(t *testing.T) {
 		t.Errorf("after a restart: %+v", got)
 	}
 	d.err = errors.New("nothing is signed")
-	if d.News(context.Background()) != nil || d.send("c", good(1)) != 500 {
-		t.Error("without a go-ahead")
+	if d.send("c", good(1)) != 500 {
+		t.Error("taken without a go-ahead")
+	}
+	d.open()
+	if got := d.News(context.Background()); got != nil {
+		t.Errorf("nothing signed and nothing reported: %+v", got)
 	}
 }
 
@@ -343,7 +349,40 @@ func TestSilence(t *testing.T) {
 	}
 }
 
-// gap takes the larger of the two clocks.
+// While what was approved can't be read, each instance is still there, with what it says by
+// itself, and nobody is said to be out.
+func TestNothingToCompareWith(t *testing.T) {
+	d := newDesk(t)
+	p := good(1)
+	p.Units = append(p.Units, Unit{Unit: "tank", Commit: old}, Unit{Unit: "zero"})
+	d.send("b", p)
+	d.see("c") // so that c is known
+	want := []api.ReportedUnit{{Unit: "pump", State: api.ReportedAlone, Commit: cur}, {Unit: "tank", State: api.ReportedAloneUnhealthy, Commit: old},
+		{Unit: "well", State: api.ReportedAlone, Commit: cur}, {Unit: "zero", State: api.ReportedDown}}
+	d.err = errors.New("git: no")
+	if got := d.see("b"); !got.Unread || got.Out || got.Heard != api.HeardNow || !reflect.DeepEqual(got.Units, want) {
+		t.Errorf("no go-ahead can be read: %+v", got)
+	}
+	if got := d.see("c"); !got.Unread || got.Out || got.Heard != api.HeardNever {
+		t.Errorf("c: %+v", got)
+	}
+	d.open()
+	if got := d.see("b"); !got.Unread || got.Out || !reflect.DeepEqual(got.Units, want) {
+		t.Errorf("after a restart: %+v", got)
+	}
+	d.err, d.log = nil, nil
+	d.Homes = func(context.Context, string) (map[string]string, error) { return nil, errors.New("bad yaml") }
+	for range 3 {
+		if got := d.see("b"); !got.Unread || !reflect.DeepEqual(got.Units, want) {
+			t.Errorf("system.yaml can't be read: %+v", got)
+		}
+	}
+	if len(d.log) != 1 || !strings.Contains(d.log[0], "bad yaml") {
+		t.Errorf("%q", d.log)
+	}
+}
+
+// gap takes the larger of the two clocks, and heardAt never gives a time to come.
 func TestGap(t *testing.T) {
 	now := time.Now()
 	then := now.Add(-time.Hour)
@@ -361,6 +400,9 @@ func TestGap(t *testing.T) {
 		}
 		if g := gap(now, then); g != max(c.wall, c.mono) {
 			t.Errorf("%s: %s", name, g)
+		}
+		if g := now.Round(0).Sub(heardAt(now, then).Round(0)); g != max(c.wall, c.mono) {
+			t.Errorf("%s: heard %s ago", name, g)
 		}
 	}
 }
@@ -400,7 +442,7 @@ func TestBookFile(t *testing.T) {
 		os.WriteFile(path, []byte(s), 0o600)
 		d.log = nil
 		d.open()
-		if got := d.see("b"); got.Heard != api.HeardNever || len(d.log) != 1 || !strings.Contains(d.log[0], "WARNING") {
+		if got := d.see("b"); got.Heard != api.HeardNever || len(d.log) != 1 || !strings.Contains(d.log[0], "WARNING") || strings.Contains(d.log[0], "nil") {
 			t.Errorf("%s: %+v %q", name, got, d.log)
 		}
 	}
@@ -411,8 +453,16 @@ func TestBookFile(t *testing.T) {
 	}
 	// No room to save is no reason to refuse.
 	d.path = filepath.Join(d.state, "none", bookFile)
-	if got := d.send("b", good(9)); got != 204 || d.see("b").Heard != api.HeardNow {
-		t.Error(got)
+	d.log = nil
+	for i := range uint64(5) {
+		p := good(9 + i)
+		p.Units[0].Healthy = i%2 == 0 // each is to be saved
+		if got := d.send("b", p); got != 204 || d.see("b").Heard != api.HeardNow {
+			t.Error(got)
+		}
+	}
+	if len(d.log) != 1 {
+		t.Errorf("a full disk is logged each time: %q", d.log)
 	}
 }
 

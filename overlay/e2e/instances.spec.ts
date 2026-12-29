@@ -33,3 +33,38 @@ test('a system of one instance has no such list', async ({ page }) => {
 	await open(page, undefined);
 	await expect(page.getByText('Other instances')).toHaveCount(0);
 });
+
+// The label is only as good as the last report: when the instance falls silent, nobody has to reload.
+test('a change on another instance: reported running, and not confirmed again once it is silent', async ({ page }) => {
+	const d = JSON.parse(JSON.stringify(fake.details['r-applied']));
+	const away = [{ unit: 'well', on: 'plc-2' }];
+	const said = { unit: 'well', on: 'plc-2', state: 'runs', commit, heard: 'now', at: '2026-12-09T18:12:40Z' };
+	Object.assign(d, { id: 'r-away', state: 'unconfirmed', apply: { commit, ok: true, units: [], elsewhere: away, none_here: true }, reported: [said], reported_on: ['plc-2'] });
+	const row = { id: 'r-away', title: d.title, state: 'unconfirmed', round: 1, cost_usd: 0, by: 'admin', created_at: '', updated_at: '', unit: 'well', flags_count: 0, elsewhere: away, reported_on: ['plc-2'] as string[] | undefined };
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.route('**/_cuttle/api/requests', (r) => r.fulfill({ json: { requests: [row] } }));
+	await page.route('**/_cuttle/api/requests/r-away', (r) => r.fulfill({ json: d }));
+	await page.goto(fake.front + '/_cuttle/');
+	const link = page.locator('nav a[href="#/requests/r-away"]');
+	await expect(link).toContainText('Reported running on plc-2 · round 1');
+	await expect(link).not.toContainText('confirmed');
+	await link.click();
+	const card = page.locator('article.card'), res = card.getByRole('region', { name: 'Result' });
+	await expect(card.locator('p.meta').first()).toContainText('Reported running on plc-2');
+	const head = res.getByText('Merged; reported running on plc-2.');
+	await expect(head).toHaveClass(/notice/);
+	await expect(res).toContainText(/plc-2 reports \(.*\): well runs this change or a newer version\./);
+	await expect(res.locator('.ok')).toHaveCount(0); // nothing green
+	await expect(card).not.toContainText('Applied');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+	Object.assign(d, { reported: [{ ...said, heard: 'once' }], reported_on: undefined });
+	row.reported_on = undefined;
+	fake.state.saved(undefined); // only the instance event
+	await expect(res).toContainText('Merged; well on plc-2 not confirmed.');
+	await expect(res).toContainText(/Not heard from plc-2 since .* It reported then: well ran this change or a newer version\./);
+	await expect(card.locator('p.meta').first()).toContainText('unconfirmed');
+	await expect(card).not.toContainText('Reported running');
+	await page.getByRole('link', { name: 'All requests' }).first().click();
+	await expect(link).toContainText('unconfirmed · well on plc-2 not confirmed');
+});

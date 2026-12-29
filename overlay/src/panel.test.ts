@@ -239,3 +239,24 @@ describe('a list read that fails after the page was shown again', () => {
 		f.stop();
 	});
 });
+
+describe('a change on other instances', () => {
+	const away: Summary = { ...row('a', 'unconfirmed'), elsewhere: [{ unit: 'well', on: 'plc-2' }] };
+	it('the row says what is not confirmed, or what is reported', () => {
+		expect(rowNotes(away)).toEqual(['well on plc-2 not confirmed']);
+		expect(rowNotes({ ...away, reported_on: ['plc-2'] })).toEqual([]); // the state says it
+		expect(rowNotes({ ...away, state: 'applied-here', reported_on: ['plc-2'] })).toEqual(['reported running on plc-2']);
+	});
+	it('the list is read again when an instance has news, and only for such a row', async () => {
+		for (const [r, reads] of [[away, 2], [row('a'), 1]] as const) {
+			let n = 0;
+			FakeES.all = [];
+			const stop = startFeed({ base: 'http://front', list: async () => { n++; return { requests: [r] }; }, onRows: () => {}, onDown: () => {}, onInstance: () => {}, ES: FakeES as never, schedule: () => () => {} });
+			await new Promise((f) => setTimeout(f, 0));
+			FakeES.all.at(-1)!.fire('instance', { data: '{"instance":"a"}' });
+			await new Promise((f) => setTimeout(f, 0));
+			expect(n).toBe(reads);
+			stop();
+		}
+	});
+});

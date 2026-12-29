@@ -14,6 +14,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Reads is the newest version of system.yaml that this Cuttle can read. An instance reports it,
+// and no change to a newer version is merged before every instance can read that.
+const Reads = 1
+
 // System is the phase 1 schema of system.yaml. Unknown keys are refused.
 type System struct {
 	Version   int        `yaml:"version"`
@@ -84,13 +88,20 @@ func (r Refused) Error() string { return r.Err.Error() }
 // Unwrap gives what the file was refused for.
 func (r Refused) Unwrap() error { return r.Err }
 
-// Validate checks the schema: version 1, unique instance names, assignments
+// Validate checks the schema: a version that this Cuttle reads, unique instance names, assignments
 // and roles that name declared instances, each unit assigned to at most one
 // instance, and unit names that are safe path components. At most one
 // instance is the builder, and a system of several instances names it.
-func (s *System) Validate() error {
-	if s.Version != 1 {
-		return fmt.Errorf("system.yaml: version must be 1, got %d", s.Version)
+func (s *System) Validate() error { return s.validate(Reads) }
+
+// validate is Validate for a Cuttle that reads the versions 1 to reads.
+func (s *System) validate(reads int) error {
+	if s.Version < 1 || s.Version > reads {
+		most := ""
+		if reads > 1 {
+			most = fmt.Sprintf(" to %d", reads)
+		}
+		return fmt.Errorf("system.yaml: version must be 1%s, got %d", most, s.Version)
 	}
 	if len(s.Instances) == 0 {
 		return errors.New("system.yaml: instances: at least one is required")
