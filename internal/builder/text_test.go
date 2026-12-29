@@ -128,7 +128,7 @@ func TestUnits(t *testing.T) {
 // starts the CLI by this Argv, with an API key as with a subscription.
 func TestBriefNamesTheAllowedCommands(t *testing.T) {
 	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
-	brief := Brief(r, r.Rounds[0], "", "")
+	brief := Brief(r, r.Rounds[0], "", "", false)
 	var named []string
 	for _, m := range regexp.MustCompile("(?m)^- `(naut [a-z]+) units/<unit>`$").FindAllStringSubmatch(brief, -1) {
 		named = append(named, m[1])
@@ -164,7 +164,7 @@ func TestBriefCarriesQuestionsBesideAChange(t *testing.T) {
 		Rounds: []store.Round{{N: 1, Kind: store.RoundFirst, Commit: "c1", Questions: []string{"How wide?", "How deep?"}, QuestionsBackground: "About the tank."},
 			{N: 2, Kind: store.RoundComment, Commit: "c2"}, {N: 3, Kind: store.RoundComment}},
 		Comments: []store.Comment{{Round: 1, Text: "2: five metres"}, {Round: 1, Text: "and blue"}, {Round: 2, Text: "darker"}}}
-	b := Brief(r, r.Rounds[2], "", "")
+	b := Brief(r, r.Rounds[2], "", "", false)
 	at := -1
 	for _, s := range []string{"## Review comments", "What you asked in round 1 beside your change", "About the tank.", "Question 1: How wide?", "Question 2: How deep?", "(on round 1) 2: five metres", "(on round 1) and blue", "(on round 2) darker"} {
 		i := strings.Index(b, s)
@@ -175,7 +175,7 @@ func TestBriefCarriesQuestionsBesideAChange(t *testing.T) {
 	}
 	// Questions that were answered stand with their answers, and not here too.
 	r.Answers = []store.Answer{{Round: 1, Q: "How wide?", A: "8 m"}}
-	if b := Brief(r, r.Rounds[2], "", ""); strings.Contains(b, "beside your change") {
+	if b := Brief(r, r.Rounds[2], "", "", false); strings.Contains(b, "beside your change") {
 		t.Errorf("answered questions are repeated as open:\n%s", b)
 	}
 }
@@ -199,7 +199,7 @@ func TestBriefKeepsQuestionsOfAnEarlierRound(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: append([]store.Round{ask}, c.after...), Comments: c.comments}
-			b := Brief(r, r.Rounds[len(r.Rounds)-1], "", "")
+			b := Brief(r, r.Rounds[len(r.Rounds)-1], "", "", false)
 			if !strings.Contains(b, fmt.Sprintf(again, c.want)) {
 				t.Errorf("the agent isn't told to ask again:\n%s", b)
 			}
@@ -220,7 +220,7 @@ func TestBriefKeepsQuestionsOfAnEarlierRound(t *testing.T) {
 	// A comment written on an older card means that card's numbers.
 	r := store.Request{ID: "r-20261209-0001", Rounds: []store.Round{ask, {N: 2, Kind: store.RoundGate, Commit: "c2", Questions: []string{"Which pump?"}}, {N: 3, Kind: store.RoundComment}},
 		Comments: []store.Comment{{Round: 1, Text: "2: five metres"}}}
-	b := Brief(r, r.Rounds[2], "", "")
+	b := Brief(r, r.Rounds[2], "", "", false)
 	if i, j, k := strings.Index(b, "Question 2: How deep?"), strings.Index(b, "2: five metres"), strings.Index(b, "Question 1: Which pump?"); i < 0 || j < i || k < j {
 		t.Errorf("questions at %d, the comment at %d, the newer question at %d:\n%s", i, j, k, b)
 	}
@@ -232,7 +232,7 @@ func TestBriefCarriesHistory(t *testing.T) {
 			Diagnostics: []store.Diagnostic{{Severity: store.SevError, File: "t.st", Line: 3, Message: "boom"}}}}}, {N: 2, Kind: store.RoundComment}},
 		Answers:  []store.Answer{{Round: 1, Q: "q?", A: "yes"}},
 		Comments: []store.Comment{{Round: 1, Text: "use 85"}}}
-	b := Brief(r, r.Rounds[1], "CONFLICT x", "--- diff")
+	b := Brief(r, r.Rounds[1], "CONFLICT x", "--- diff", false)
 	for _, s := range []string{"round 2 (comment)", "do it", "element pump-1", "/cuttle/context.md", "boom", "A: yes", "use 85", "CONFLICT x", "--- diff", "QUESTIONS.md", "## Units changed"} {
 		if !strings.Contains(b, s) {
 			t.Errorf("brief lacks %q", s)
@@ -243,10 +243,66 @@ func TestBriefCarriesHistory(t *testing.T) {
 		t.Error("the sentence about a page's words without any")
 	}
 	r.Rounds[0].Gate = append(r.Rounds[0].Gate, store.GateStep{Unit: "lift", Step: store.StepScreens, Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "hmi/render-error", Message: `"x"`}}})
-	if b := Brief(r, r.Rounds[1], "", ""); strings.Count(b, data) != 1 || strings.Index(b, data) < strings.Index(b, `hmi/render-error "x"`) {
+	if b := Brief(r, r.Rounds[1], "", "", false); strings.Count(b, data) != 1 || strings.Index(b, data) < strings.Index(b, `hmi/render-error "x"`) {
 		t.Errorf("a page's words aren't marked:\n%s", b)
 	}
-	if strings.Contains(Brief(r, r.Rounds[0], "", ""), "boom") {
+	if strings.Contains(Brief(r, r.Rounds[0], "", "", false), "boom") {
 		t.Error("round 1's brief shows its own gate")
+	}
+}
+
+// The brief speaks of naut's guide only in a round that has it, and says then what of it
+// doesn't hold here. The rules for a new unit don't need the guide.
+func TestBriefOnNautsGuide(t *testing.T) {
+	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
+	with, without := Brief(r, r.Rounds[0], "", "", true), Brief(r, r.Rounds[0], "", "", false)
+	for _, s := range []string{GuideFile + " (read-only)", "## naut's guide", "the guide says not to stop", "never in QUESTIONS.md", "is the folder of one unit"} {
+		if !strings.Contains(with, s) {
+			t.Errorf("the brief with the guide lacks %q", s)
+		}
+	}
+	if strings.Contains(without, "guide") || strings.Contains(with, "%!") {
+		t.Errorf("without the guide:\n%s\nwith it:\n%s", without, with)
+	}
+	for _, s := range []string{"## A new unit", "{ unit: <name>, on: <instance> }", "- Simulate it:", "- Test it:", "about 400 changed lines, not counting tests"} {
+		if !strings.Contains(with, s) || !strings.Contains(without, s) {
+			t.Errorf("a brief lacks %q", s)
+		}
+	}
+	// The two commands stand below the sentence that points to them.
+	if i, j := strings.Index(with, "only the two below"), strings.Index(with, "- `"+AgentCommands[0]); i < 0 || j < i {
+		t.Errorf("the guide's rules at %d, the commands at %d", i, j)
+	}
+}
+
+// Each round gets the guide beside context.md, in the archive that any runner fetches, and
+// nothing of it gets into the change.
+func TestEachRoundGetsNautsGuide(t *testing.T) {
+	for _, guide := range []string{"how to build a unit\n", ""} {
+		e := setup(t, `if [ -e "$CUTTLE_CONTEXT/naut-guide.md" ]; then echo "guide: $(cat "$CUTTLE_CONTEXT/naut-guide.md")"; else echo "no guide"; fi
+echo "$BRIEF" | grep -c "naut-guide.md (read-only)" | sed 's/^/named: /'
+`+editLift)
+		e.b.Guide = guide
+		id := e.create("trip the pump", "lift")
+		e.step()
+		r := e.want(id, store.Review)
+		want := []string{"no guide", "named: 0"}
+		if guide != "" {
+			want = []string{"guide: how to build a unit", "named: 1"}
+		}
+		var said []string
+		for _, ev := range e.sink.events {
+			said = append(said, ev.Text)
+		}
+		for _, w := range want {
+			if !strings.Contains(strings.Join(said, "\n"), w) {
+				t.Errorf("guide %q: the agent said %q, want %q", guide, said, w)
+			}
+		}
+		for p := range e.ws.commits[r.Latest().Commit].files {
+			if strings.Contains(p, "guide") {
+				t.Errorf("%s is in the change", p)
+			}
+		}
 	}
 }

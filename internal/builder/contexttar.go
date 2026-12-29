@@ -9,7 +9,7 @@ import (
 )
 
 // writeContextTar builds <round>/context.tar from the round dir:
-// job.json, brief.md, cuttle/context.md, cuttle/attachments/…, and the
+// job.json, brief.md, cuttle/context.md, cuttle/naut-guide.md, cuttle/attachments/…, and the
 // export as tree/…, regular files only at 0644 or 0755. Everything in it
 // was written by Cuttle. It is written to a temp file, fsynced and
 // renamed, so that context.tar existing means it is complete; a retried

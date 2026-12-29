@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/gitws"
 )
 
@@ -364,7 +365,10 @@ func TestRunnerKilledMidRound(t *testing.T) {
 	// A says it runs, then outlives the lease (bounded, so a leak ends).
 	scriptA := e.script("agent-a", "#!/bin/sh\necho agent-a-running\nexec "+sleepA+"\n")
 	scriptB := e.script("agent-b", agentEdits)
-	e.serve(nil)
+	// This naut has no guide: serve says so, and the rounds below go on without it.
+	if srv := e.serve(nil); !strings.Contains(srv.out.String(), "WARNING: naut gave no guide for the agents (naut agents ended with exit 2; stderr: fake naut: agents .)") {
+		t.Error("serve doesn't say that naut gave no guide")
+	}
 
 	// Two runner tokens, two state dirs: no token-in-use wait, no lock.
 	tokens := map[string]string{}
@@ -434,10 +438,23 @@ func TestRunnerKilledMidRound(t *testing.T) {
 // state under <state>/dev-runner.
 func TestServeDevRunner(t *testing.T) {
 	e := newE2E(t)
-	script := e.script("agent", agentEdits)
-	e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", script)
+	// This naut has a guide, and the agent looks for it where the brief says it is.
+	e.naut = e.script("naut-guide", strings.Replace(fakeNaut, "run) ", "agents) echo 'how to build a unit' >AGENTS.md ;;\nrun) ", 1))
+	script := e.script("agent", strings.Replace(agentEdits, "echo agent-running\n",
+		"grep -q "+builder.GuideFile+" && echo \"the guide says: $(cat "+builder.GuideFile+")\"\n", 1))
+	srv := e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", script)
 	c, id := e.fileRequest()
 	d := acceptedBy(t, c, id, "dev-runner")
+	seen := false
+	for _, ev := range c.events(id).Events {
+		seen = seen || strings.Contains(ev.Text, "the guide says: how to build a unit")
+	}
+	if !seen {
+		t.Errorf("the agent didn't see naut's guide: %+v", c.events(id).Events)
+	}
+	if strings.Contains(srv.out.String(), "gave no guide") {
+		t.Error("serve says that there is no guide")
+	}
 	if d.Interrupted != 0 || d.LastCut != nil {
 		t.Errorf("cuts: %d %+v", d.Interrupted, d.LastCut)
 	}

@@ -313,6 +313,12 @@ func runServe(args []string) int {
 		if browser != nil {
 			browser.lookWith(g)
 		}
+		// Before the first round, so that each has it. The units run already, and it takes
+		// a naut that hangs to make this long.
+		guide, why := g.Guide(ctx)
+		if svc.Builder.Guide = guide; guide == "" && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "cuttle serve: WARNING: "+noGuide(why))
+		}
 	}
 	loop.Add(1)
 	go func() {

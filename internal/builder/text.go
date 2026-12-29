@@ -18,6 +18,7 @@ import (
 const (
 	ContextMount     = "/cuttle"
 	ContextFile      = "/cuttle/context.md"
+	GuideFile        = "/cuttle/naut-guide.md"
 	AttachmentsMount = "/cuttle/attachments"
 )
 
@@ -27,8 +28,8 @@ const (
 var AgentCommands = []string{"naut check units/<unit>", "naut test units/<unit>"}
 
 // Brief is the fixed template Everything in it is for the agent;
-// none of it goes into a commit.
-func Brief(r store.Request, round store.Round, conflict, prevDiff string) string {
+// none of it goes into a commit. guide: the round has naut's guide (GuideFile).
+func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide bool) string {
 	r = forRound(r)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Request %s, round %d (%s)\n\n", r.ID, round.N, round.Kind)
@@ -50,6 +51,9 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 		}
 	}
 	fmt.Fprintf(&b, "Context: see %s (read-only).\n", ContextFile)
+	if guide {
+		fmt.Fprintf(&b, "naut's guide: see %s (read-only). Read it before you write anything in a unit.\n", GuideFile)
+	}
 
 	var prev []store.Round
 	for _, x := range r.Rounds {
@@ -132,12 +136,24 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string) string
 ## Rules
 
 Follow AGENTS.md at the root of the tree. In short:
-- When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop. Write one numbered item per question, with its options and your proposal inside that item.
+- When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop. Write one numbered item per question, with its options and your proposal inside that item. Ask everything that you need at once.
 - Before changing a unit the request didn't name, say so.
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
+- Keep the change small enough to review: about 400 changed lines, not counting tests. When the request needs more, build the first part that works by itself, and say in the summary what is left.
 - End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed.
 
+## A new unit
+
+When the request needs a unit that isn't there yet:
+- Assign it: in system.yaml, add { unit: <name>, on: <instance> } under assign. A unit that no instance has never runs, and the checks refuse it.
+- Simulate it: no real driver, device or address in nautilus.yaml. A program with a task of its own plays the equipment and moves the values, so that a person can watch the unit work. Give a tag that this program writes the role state: with no driver, nothing feeds an input.
+- Test it: a file <something>_test.yaml in the unit, with a test for each thing that the request says the unit does.
+`)
+	if guide {
+		fmt.Fprintf(&b, guideRules, GuideFile)
+	}
+	b.WriteString(`
 ## Check your work
 
 You may run these two in the shell, and naut is installed. Run them for each unit that you changed:
@@ -152,6 +168,17 @@ Say that you couldn't run them only after you tried them in exactly this way, an
 `)
 	return b.String()
 }
+
+// guideRules says where naut's guide doesn't hold: it is written for a project that stands
+// alone, and for an agent that nobody answers.
+const guideRules = `
+## naut's guide
+
+%s comes from the naut that checks your work. Go by it for how programs, tags, tests and screens are written. This brief and the AGENTS.md of the tree win over it, above all here:
+- Questions: the guide says not to stop, and to write what you assumed in QUESTIONS.md. Don't. When a decision is needed, ask in QUESTIONS.md and stop. What you assumed without asking goes under ## Assumptions in the final message, never in QUESTIONS.md.
+- What it calls the project is the folder of one unit, units/<unit>. Only QUESTIONS.md is at the root of the tree.
+- Of the commands that it names you can run only the two below, only as they stand there.
+`
 
 // askedBeside is the round whose questions stand beside the change of round n:
 // the newest one up to n that asked any, whatever ran after it. Nil when there

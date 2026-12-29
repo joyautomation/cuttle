@@ -58,5 +58,6 @@
 3 internal/serve *
 4 cmd/cuttle *
 4 internal/gate TestRealNautScreensInTheSandbox
+4 internal/gate TestRealNautGuide
 4 internal/gate TestLiveGate
 5 * *

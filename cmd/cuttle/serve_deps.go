@@ -347,3 +347,8 @@ func liveValues(port func(unit string) int) func(context.Context, string) (conte
 		return contextb.Live{State: st, QualityKnown: err == nil && meta.Quality}, nil
 	}
 }
+
+// noGuide is what serve says when naut gave no guide for the agents, and why.
+func noGuide(why string) string {
+	return "naut gave no guide for the agents (" + why + "), so they work without it. Everything else runs as always. What to do: check that `naut agents` works on this machine, and restart cuttle serve."
+}
