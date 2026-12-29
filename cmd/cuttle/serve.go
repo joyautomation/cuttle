@@ -237,6 +237,11 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 1
 	}
+	// Before the builder's loop, which asks it before a merge.
+	book, instanceAPI := newBook(rem, deps.Repo, *state, tokens.Logf)
+	if book != nil {
+		svc.Changes, svc.Builder.TooOld = book.Changes, book.TooOld
+	}
 	var dev devRunner
 	if fake {
 		// Its token lives in memory only, apart from runners.json.
@@ -352,7 +357,6 @@ func runServe(args []string) int {
 
 	runnerAPI := (&front.Runner{Server: svc.Builder, Lookup: lookup(tokens), Logf: tokens.Logf}).Handler()
 	onFront := front.RunnerLocal(runnerAPI)
-	book, instanceAPI := newBook(rem, deps.Repo, *state, tokens.Logf)
 	var instancesOnFront http.Handler
 	if instanceAPI != nil {
 		instancesOnFront = front.RunnerLocal(instanceAPI)

@@ -53,6 +53,9 @@ type Builder struct {
 	// result names the units that run elsewhere. Nil System: none is named.
 	Instance string
 	System   func(commit string) (*system.System, error)
+	// TooOld are the instances, of names and of those that follow this builder now, that aren't
+	// known to read this version of system.yaml (report.Book). Nil: it is known of none.
+	TooOld func(ctx context.Context, version int, names []string) ([]string, error)
 	// Runs is what each unit runs, of those that commit wants or that run now: its commit,
 	// or "" (reconcile.Reconciler.Runs). Nil: nobody knows.
 	Runs func(commit string) (map[string]string, error)

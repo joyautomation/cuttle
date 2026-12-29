@@ -34,14 +34,14 @@ func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(strin
 	}
 	reg := runnertoken.OpenInstanceRegistry(state)
 	reg.Logf = logf
-	b := &report.Book{Logf: logf, Homes: homes(repo),
+	b := &report.Book{Logf: logf, Homes: homes(repo), After: repo.After,
 		Known: knownTo(reg),
 		Signed: func(ctx context.Context) (report.Signed, error) {
 			rec, err := r.Landed(ctx)
 			if err != nil {
 				return report.Signed{}, err
 			}
-			s := report.Signed{System: rec.System, Builder: rec.Builder, Number: rec.Number, Commits: map[string]string{}}
+			s := report.Signed{System: rec.System, Builder: rec.Builder, Term: rec.Term, Number: rec.Number, Commits: map[string]string{}}
 			for _, i := range rec.Instances {
 				s.Commits[i.Name] = i.Commit
 			}
@@ -147,7 +147,7 @@ func (f reportFlags) sender(fs *flag.FlagSet, logf func(string, ...any)) (*repor
 // reportOf is what the instance says of itself: st is its status as it is now.
 func reportOf(fo *follow.Follower, st api.InstanceStatus, naut string) report.Report {
 	obeys, refused := fo.Obeys()
-	p := report.Report{System: fo.System(), Instance: fo.Name(), Cuttle: cuttleVersion(), Naut: naut, State: report.OK,
+	p := report.Report{System: fo.System(), Instance: fo.Name(), Cuttle: cuttleVersion(), Naut: naut, Reads: system.Reads, State: report.OK,
 		Obeys: report.Obeys{Term: obeys.Term, Number: obeys.Number, Hash: obeys.Hash}, Units: []report.Unit{}}
 	switch n := st.Follows; {
 	case n.Waiting != "":

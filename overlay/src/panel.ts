@@ -1,4 +1,4 @@
-import { awayText } from './card';
+import { awayText, reportedText } from './card';
 import { ApiError } from './api';
 import { clean } from './safe';
 import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
@@ -35,7 +35,7 @@ export function rowNotes(r: Summary): string[] {
 	if (r.picked_by) out.push(`picked up by ${clean(r.picked_by)}`);
 	if (r.state === 'queued' && r.waiting) out.push(WAITS[r.waiting] ?? 'waiting for a runner');
 	if (r.remote_wait) out.push(r.remote_no_ci && r.remote_wait === 'ci' ? 'waiting for the remote' : REMOTE[r.remote_wait] ?? 'waiting for the remote');
-	if (r.elsewhere?.length) out.push(awayText(r.elsewhere));
+	if (r.elsewhere?.length && !(r.state === 'unconfirmed' && r.reported_on?.length)) out.push(r.reported_on?.length ? reportedText(r.reported_on) : awayText(r.elsewhere));
 	return out;
 }
 
@@ -112,6 +112,8 @@ export function startFeed(o: FeedOpts): () => void {
 		on: {
 			...(o.onInstance && { instance: (m: MessageEvent) => {
 				try { o.onInstance!(JSON.parse(m.data) as InstanceEvent); } catch { /* ignore a bad frame */ }
+				// What another instance runs, or that it fell silent, changes what the row of its change says.
+				if (rows.some((r) => r.elsewhere?.length)) void load();
 			} }),
 			...(o.onEvent && { 'request.event': (m: MessageEvent) => {
 				try { o.onEvent!(JSON.parse(m.data) as AgentEvent); } catch { /* ignore a bad frame */ }

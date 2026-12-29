@@ -49,7 +49,7 @@ func newDesk(t *testing.T) *desk {
 
 // open starts the builder's Cuttle, for the first time or again.
 func (d *desk) open() {
-	d.Book = &Book{now: func() time.Time { return d.at }, Known: func(string) bool { return d.token },
+	d.Book = &Book{now: func() time.Time { return d.at }, Known: func(string) bool { return d.token }, After: history,
 		Signed: func(context.Context) (Signed, error) { return d.signed, d.err },
 		Homes:  func(context.Context, string) (map[string]string, error) { return d.homes, nil },
 		Logf:   func(f string, a ...any) { d.log = append(d.log, fmt.Sprintf(f, a...)) }}
@@ -111,6 +111,8 @@ func TestReportForm(t *testing.T) {
 	}{
 		"good":                 {func(p *Report) {}, 204},
 		"no go-ahead":          {func(p *Report) { p.Obeys = Obeys{} }, 204},
+		"reads less than none": {func(p *Report) { p.Reads = -1 }, 400},
+		"reads too much":       {func(p *Report) { p.Reads = 1<<20 + 1 }, 400},
 		"no naut version":      {func(p *Report) { p.Naut = "" }, 204},
 		"as many units as fit": {func(p *Report) { p.Units = long[:maxUnits] }, 204},
 		"no form":              {func(p *Report) { p.V = 0 }, 400},

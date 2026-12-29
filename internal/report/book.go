@@ -36,6 +36,7 @@ const (
 type Signed struct {
 	System  string
 	Builder string
+	Term    uint64
 	Number  uint64
 	Commits map[string]string // by instance, the builder's own too
 }
@@ -55,6 +56,9 @@ type Book struct {
 	Signed func(ctx context.Context) (Signed, error)
 	// Homes gives the instance that each unit is on in a version.
 	Homes func(ctx context.Context, commit string) (map[string]string, error)
+	// After says whether a commit is old or comes after it, with an error for one that the
+	// builder's repo doesn't have.
+	After func(ctx context.Context, commit, old string) (bool, error)
 	// Known says whether the instance has a token.
 	Known func(instance string) bool
 	Logf  func(format string, a ...any)
@@ -62,11 +66,12 @@ type Book struct {
 	path string
 	now  func() time.Time
 
-	mu    sync.Mutex
-	last  map[string]entry
-	tried map[string]time.Time // when each token's last call came
-	told  map[string]time.Time // when each kind of line was logged last
-	known Signed               // the last one that could be read, for when none can be
+	mu      sync.Mutex
+	last    map[string]entry
+	tried   map[string]time.Time // when each token's last call came
+	told    map[string]time.Time // when each kind of line was logged last
+	afterOf map[[2]string]bool   // answers of After
+	known   Signed               // the last one that could be read, for when none can be
 
 	saving sync.Mutex
 }
@@ -75,6 +80,15 @@ type Book struct {
 type entry struct {
 	Report Report    `json:"report"`
 	At     time.Time `json:"at"`
+
+	// Skew is how far the instance's clock was ahead of ours then.
+	Skew time.Duration `json:"skew,omitempty"`
+	// High is the newest go-ahead that it said it obeys, of those that were signed.
+	High Obeys `json:"high"`
+
+	prev  run       // the run of its serve before the one of Report
+	twice time.Time // when prev was heard again
+	back  time.Time // when it last obeyed an older one than High
 
 	fresh bool      // taken since this Cuttle started, so At can be compared with now
 	saved time.Time // when it was saved, zero: not yet
@@ -195,14 +209,14 @@ func (b *Book) take(ctx context.Context, from string, body io.Reader) error {
 
 	b.mu.Lock()
 	e, had := b.last[from]
-	if had && e.Report.Boot == p.Boot && p.Seq <= e.Report.Seq {
+	if had && e.late(p) {
 		b.mu.Unlock()
 		return &Refusal{http.StatusConflict, "it is late or was here before"}
 	}
 	at := b.now()
 	news := !had || !same(e.Report, p) || !e.fresh
 	due := news || at.Sub(e.saved) >= saveEvery || at.Before(e.saved)
-	b.last[from] = entry{Report: p, At: at, fresh: true, saved: e.saved}
+	b.last[from] = e.next(p, at, sg)
 	if !named && len(p.Units) == 0 {
 		delete(b.last, from) // it is out and has stopped: nothing more to say of it
 		due = true
@@ -309,17 +323,9 @@ func (b *Book) News(ctx context.Context) []api.ReportedInstance {
 		e, had := last[n]
 		r := api.ReportedInstance{Name: n, Heard: api.HeardNever, Out: !named, Newest: sg.Number, Newer: e.newer, Unread: !ok, Units: []api.ReportedUnit{}}
 		if had && e.Report.V != 0 {
-			r.Heard, r.Number, r.State, r.Cuttle, r.Naut = api.HeardOnce, e.Report.Obeys.Number, e.Report.State, e.Report.Cuttle, e.Report.Naut
-			at := e.At
-			if e.fresh {
-				at = heardAt(now, at)
-			}
-			if at = at.Round(0).UTC().Truncate(time.Second); !at.After(now) {
-				r.At = &at
-			}
-			if e.fresh && gap(now, e.At) < silentAfter {
-				r.Heard = api.HeardNow
-			}
+			r.Number, r.State, r.Cuttle, r.Naut = e.Report.Obeys.Number, e.Report.State, e.Report.Cuttle, e.Report.Naut
+			r.Heard, r.At = e.heard(now)
+			r.Twice, r.Back, r.ClockOff = e.isTwice(now), e.isBack(now), e.clockOff()
 			var homes map[string]string
 			if ok {
 				homes = b.homes(ctx, commit, sg)
@@ -329,6 +335,7 @@ func (b *Book) News(ctx context.Context) []api.ReportedInstance {
 			} else {
 				r.Units = units(n, commit, homes, e.Report.Units)
 			}
+			b.unknownTo(ctx, commit, r.Units)
 		}
 		out = append(out, r)
 	}

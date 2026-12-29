@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { askedBeside, besideText } from './card';
+import { changeLines, reportedState } from './card';
+import type { ReportedChange } from './types';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
 import type { ReportedInstance, Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
 
@@ -1069,9 +1071,65 @@ describe('what another instance reports', () => {
 		for (const state of ['refused', 'waiting', 'trouble']) expect(said({ state })[0]).toMatch(/^! .*its own page/);
 		expect(said({ newer: true, out: true }).slice(0, 2)).toEqual(['! Its reports are in a newer form than this Cuttle can read: update the builder.', "The system doesn't name it any more, so its units should stop."]);
 	});
+	it('what a person has to look into', () => {
+		expect(said({ twice: true })[0]).toBe('! Two programs report as plc-2, so this may be of either: is there a second machine with its token?');
+		expect(said({ back: true, number: 41 })[1]).toBe('! It went back to an older go-ahead than it had: was the machine put back from a copy?');
+		expect(said({ units: [{ unit: 'well', state: 'other', commit: c, unknown: true }] })).toEqual(["! well runs another version, 5d0f3c2a9e1b, which this builder doesn't have."]);
+		for (const [m, text] of [[7, "7 minutes ahead of"], [-7, '7 minutes behind'], [180, '3 hours ahead of'], [-4320, '3 days behind']] as const)
+			expect(said({ clock_off: m })[0]).toBe(`! Its clock is ${text} the builder's.`);
+	});
 	it('on its own page: that the builder takes none', () => {
 		expect(followLines({ number: 1, reports: { taken_at: '2026-12-09T18:12:30Z' } }).bad).toEqual([]);
 		expect(followLines({ number: 1, reports: { trouble: 'T' } }).bad).toEqual(["The builder hasn't taken a report of this instance since Cuttle started. The units run on. T"]);
+	});
+});
+
+describe('what other instances report of a change', () => {
+	const at = '2026-12-09T18:12:40Z', commit = '5d0f3c2a9e1b7c4d8f6a';
+	const lines = (x: Partial<ReportedChange>, d: Partial<Detail> = {}) => changeLines({ ...d, reported: [{ unit: 'well', on: 'plc-2', heard: 'now', state: 'runs', commit, ...x }] } as Detail).map((l) => (l.bad ? '! ' : '') + l.text);
+	it('each thing it can say', () => {
+		expect(lines({ at })[0]).toMatch(/^plc-2 reports \(.*\d.*\): well runs this change or a newer version\.$/);
+		expect(lines({}, { revert_of: 'r-1' })).toEqual(['plc-2 reports: well runs this revert or a newer version.']);
+		expect(lines({ state: 'unhealthy' })).toEqual(['! plc-2 reports: well runs this change or a newer version and is not healthy.']);
+		expect(lines({ state: 'refused' })).toEqual(["! plc-2 reports: well didn't take this change, or a newer version with it, and runs 5d0f3c2a9e1b. The reason is on plc-2's own page."]);
+		expect(lines({ state: 'refused', commit: undefined })[0]).toContain('and is down.');
+		expect(lines({ state: 'without' })).toEqual(['plc-2 reports: well runs 5d0f3c2a9e1b, without this change.']);
+		expect(lines({ state: 'without', commit: undefined })).toEqual(["plc-2 reports: well doesn't run, and plc-2 isn't on the newest go-ahead."]);
+		expect(lines({ state: 'unknown' })).toEqual(["! plc-2 reports: well runs 5d0f3c2a9e1b, and this builder can't tell whether that has this change."]);
+		expect(lines({ state: 'down' })).toEqual(['! plc-2 reports: well is down.']);
+		expect(lines({ state: 'still', removed: true })).toEqual(['plc-2 reports: well still runs, which this change takes off plc-2.']);
+		expect(lines({ state: 'gone' })).toEqual(["plc-2 reports: well isn't there any more."]);
+		expect(lines({ state: 'made up' })[0]).toMatch(/^! /);
+		expect(changeLines({} as Detail)).toEqual([]);
+	});
+	it('silence is said first, and nothing then is of now', () => {
+		expect(lines({ heard: 'never', state: undefined, commit: undefined })).toEqual(['plc-2 has never reported, so nothing says what well runs.']);
+		for (const state of ['runs', 'unhealthy', 'refused', 'without', 'unknown', 'down', 'still', 'gone'])
+			for (const c of [commit, undefined]) {
+				const l = lines({ heard: 'once', at, state, commit: c })[0];
+				expect(l).toMatch(/^! Not heard from plc-2 since .*\. It reported then: well /);
+				expect(l).not.toMatch(/\b(runs|is down|is not|isn't)\b/);
+			}
+		expect(lines({ heard: 'once' })[0]).toContain('since Cuttle started.');
+	});
+	it('what may make it untrue', () => {
+		expect(lines({ held: 'refused' })[0]).toBe("! plc-2 reports: well runs this change or a newer version. It doesn't obey the newest go-ahead that it saw: see plc-2's own page.");
+		expect(lines({ held: 'trouble' })[0]).not.toMatch(/^!/);
+		expect(lines({ twice: true })[0]).toMatch(/^! .*Two programs report as plc-2/);
+	});
+	it('the label: only of what is not confirmed, and never "applied"', () => {
+		const s = (state: string, reported_on?: string[]) => reportedState({ state, reported_on }, 'as before');
+		expect(s('unconfirmed', ['plc-2'])).toBe('Reported running on plc-2');
+		expect(s('unconfirmed', ['plc-2', 'plc-3'])).toBe('Reported running on plc-2 and plc-3');
+		expect(s('unconfirmed', ['a', 'b', 'c'])).toBe('Reported running on 3 instances');
+		for (const x of [s('unconfirmed'), s('unconfirmed', []), s('applied-here', ['plc-2']), s('apply-failed', ['plc-2'])]) expect(x).toBe('as before');
+	});
+	it('the first line of the result', () => {
+		const a = { commit: 'c', ok: true, units: [], elsewhere: [{ unit: 'well', on: 'plc-2' }] };
+		expect(resultHead({ ...a, none_here: true }, 'unconfirmed', undefined, ['plc-2'])).toEqual({ tone: 'notice', text: 'Merged; reported running on plc-2.' });
+		expect(resultHead(a, 'applied-here', undefined, ['plc-2'])).toEqual({ tone: 'notice', text: 'Applied here; reported running on plc-2.' });
+		expect(resultHead({ ...a, ok: false }, 'apply-failed', undefined, ['plc-2']).tone).toBe('bad');
+		expect(resultHead(a, 'applied-here', undefined, []).text).toContain('not confirmed');
 	});
 });
 

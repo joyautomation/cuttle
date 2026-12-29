@@ -4,6 +4,7 @@
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { askedBeside, besideText } from './card';
+	import { changeLines, reportedState } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -125,13 +126,15 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix; d.reported = r.reported; d.reported_on = r.reported_on;
 	}
 	// What a unit runs after a change that it didn't take also moves with another request's apply, or by
 	// itself, and no event of this request tells of it.
 	const failedOn = $derived(!!d?.apply && !d.apply.ok);
-	$effect(() => { void heard; if (untrack(() => failedOn)) void untrack(refresh); });
-	const watching = $derived(failedOn || !!d?.undo?.overlap || !!d?.undo?.out || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	$effect(() => { void heard; if (untrack(() => failedOn || away)) void untrack(refresh); });
+	// So does what another instance says it runs. Read again while it shows, or its silence wouldn't.
+	const away = $derived(!!d?.reported?.length);
+	const watching = $derived(failedOn || away || !!d?.undo?.overlap || !!d?.undo?.out || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
 		const t = setInterval(() => { void refresh(); if (failedOn && ended) void loadInst(); }, 20_000);
@@ -278,7 +281,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions: delegation for the summaries inside; a key press on a summary is a click too -->
 <article class="card" class:fresh={settling} onclick={tapped}>
 	<h2>{clean(d.title)}{#if cut}…{/if}</h2>
-	<p class="meta">{clean(d.state)} · round {d.round} · ${d.cost_usd.toFixed(2)} · {clean(d.where.unit || d.where.page)}{d.timed_out ? ' · timed out' : ''}</p>
+	<p class="meta">{clean(reportedState(d, d.state))} · round {d.round} · ${d.cost_usd.toFixed(2)} · {clean(d.where.unit || d.where.page)}{d.timed_out ? ' · timed out' : ''}</p>
 	{#if msg}<p class="err" role="alert">{msg}</p>{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if naut}<p class="notice" role="status" aria-label="naut">{NAUT_MOVED[naut]}</p>{/if}
@@ -461,8 +464,9 @@
 			<h3>Result</h3>
 			{#if d.merge}<p>Merged into main as <code>{clean(d.merge).slice(0, 12)}</code>.</p>{/if}
 			{#if d.apply}
-				{@const head = resultHead(d.apply, d.state, d.remote)}
+				{@const head = resultHead(d.apply, d.state, d.remote, d.reported_on)}
 				<p class={head.tone}>{head.text}</p>
+				{#each changeLines(d) as l}<p class="unit {l.bad ? 'bad' : ''}">{l.text}</p>{/each}
 				{#if d.apply.error}<p class="bad">The last try didn't get to any unit: {clean(d.apply.error)}{#if d.apply.units.length}. What each unit runs is from the try before:{/if}</p>{/if}
 				{#if d.apply.at_start}<p class="notice">{atStartText(d.apply)}</p>{/if}
 				{#each d.apply.units.filter((u) => !(d?.apply?.none_here && u.ok && u.action === 'none')) as u}

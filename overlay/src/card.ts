@@ -410,7 +410,7 @@ const reportedUnit = (u: ReportedUnit, then: boolean): { text: string; bad: bool
 	switch (u.state) {
 		case 'runs': return { text: `${n} ${runs} the approved version`, bad: false };
 		case 'unhealthy': return { text: `${n} ${runs} the approved version and ${is} not healthy`, bad: true };
-		case 'other': return { text: `${n} ${runs} another version, ${short(u.commit)}`, bad: false };
+		case 'other': return { text: `${n} ${runs} another version, ${short(u.commit)}${u.unknown ? ', which this builder doesn\'t have' : ''}`, bad: !!u.unknown };
 		case 'refused': return { text: `${n} didn't take the approved version and ${u.commit ? `${runs} ${short(u.commit)}` : `${is} down`}`, bad: true };
 		case 'extra': return { text: `It ${then ? 'said that it ran' : 'says that it runs'} ${n}, which ${u.on ? `belongs to ${clean(u.on)}` : 'isn\'t one of its units'}`, bad: true };
 		case 'alone': return { text: `${n} ${runs} ${short(u.commit)}`, bad: false };
@@ -424,12 +424,18 @@ const REPORTED: Record<string, [now: string, then: string]> = {
 	waiting: ['It starts no unit and waits for a person: see its own page.', 'It started no unit and waited for a person: see its own page.'],
 	trouble: ['It can\'t get or apply anything newer now: its own page says why.', 'It couldn\'t get or apply anything newer: its own page says why.'],
 };
+/** Minutes, in the unit that says enough. */
+const span = (m: number): string => {
+	const [n, what] = m < 120 ? [m, 'minute'] : m < 2880 ? [Math.round(m / 60), 'hour'] : [Math.round(m / 1440), 'day'];
+	return `${n} ${what}${n === 1 ? '' : 's'}`;
+};
 /** What another instance reports, a line each. It is that instance's word: Cuttle checks none of it. bad: something for a person to look at. */
 export function reportedLines(r: ReportedInstance): { text: string; bad: boolean }[] {
 	const out: { text: string; bad: boolean }[] = [];
 	const never = r.heard === 'never', then = r.heard !== 'now';
 	if (never) out.push({ text: 'Never heard. Nothing says what it runs.', bad: false });
 	else if (then) out.push({ text: `NOT HEARD SINCE ${r.at ? when(r.at) : 'CUTTLE STARTED'}. What it reported then:`, bad: true });
+	if (r.twice) out.push({ text: `Two programs ${then ? 'reported' : 'report'} as ${clean(r.name)}, so this may be of either: is there a second machine with its token?`, bad: true });
 	if (r.newer) out.push({ text: 'Its reports are in a newer form than this Cuttle can read: update the builder.', bad: true });
 	if (r.out) out.push({ text: 'The system doesn\'t name it any more, so its units should stop.', bad: false });
 	if (r.unread) out.push({ text: `What was approved for it can't be read now${never ? '' : ', so what it reports is compared with nothing'}. Cuttle's log says why.`, bad: true });
@@ -437,6 +443,8 @@ export function reportedLines(r: ReportedInstance): { text: string; bad: boolean
 	if (!r.number) out.push({ text: then ? 'It had no go-ahead yet.' : 'It has no go-ahead yet.', bad: false });
 	else if (r.unread) out.push({ text: `It ${then ? 'was' : 'is'} on go-ahead number ${r.number}.`, bad: false });
 	else if (r.number !== r.newest) out.push({ text: `It ${then ? 'was' : 'is'} on go-ahead number ${r.number}, and the newest is ${r.newest}.`, bad: false });
+	if (r.back) out.push({ text: 'It went back to an older go-ahead than it had: was the machine put back from a copy?', bad: true });
+	if (r.clock_off) out.push({ text: `Its clock ${then ? 'was' : 'is'} ${span(Math.abs(r.clock_off))} ${r.clock_off > 0 ? 'ahead of' : 'behind'} the builder's.`, bad: true });
 	const held = REPORTED[r.state ?? ''];
 	if (held) out.push({ text: held[then ? 1 : 0], bad: true });
 	for (const u of r.units) { const l = reportedUnit(u, then); out.push({ text: `${l.text}.`, bad: l.bad }); }
@@ -789,18 +797,53 @@ export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ?
 export const awayText = (e: Elsewhere[]): string =>
 	`${e.map((x) => (x.removed ? `${clean(x.unit)} (removed from ${clean(x.on)})` : `${clean(x.unit)} on ${clean(x.on)}`)).join(', ')} not confirmed`;
 
+/** In place of "not confirmed", while each instance says now that it runs the change and is well. Its word: never "applied". */
+export const reportedText = (on: string[]): string => `reported running on ${on.length < 3 ? on.map(clean).join(' and ') : `${on.length} instances`}`;
+/** A request's state in the list and on its card, given the words for it. */
+export const reportedState = (r: { state: string; reported_on?: string[] }, words: string): string =>
+	r.state === 'unconfirmed' && r.reported_on?.length ? reportedText(r.reported_on).replace(/^r/, 'R') : words;
+
+const HELD: Record<string, string> = {
+	refused: 'It doesn\'t obey the newest go-ahead that it saw', waiting: 'It waits for a person', trouble: 'It can\'t get or apply anything newer now',
+};
+/** What each instance says of the change to its units, a line each. "Or a newer version": what came later may have changed it again. */
+export function changeLines(d: Detail): { text: string; bad: boolean }[] {
+	const what = d.revert_of ? 'revert' : 'change';
+	return (d.reported ?? []).map((r) => {
+		const u = clean(r.unit), on = clean(r.on), c = clean(r.commit ?? '').slice(0, 12);
+		if (r.heard === 'never') return { text: `${on} has never reported, so nothing says what ${u} runs.`, bad: false };
+		const then = r.heard !== 'now', runs = then ? 'ran' : 'runs', is = then ? 'was' : 'is';
+		const [say, bad] = ((): [string, boolean] => {
+			switch (r.state) {
+				case 'runs': return [`${u} ${runs} this ${what} or a newer version`, false];
+				case 'unhealthy': return [`${u} ${runs} this ${what} or a newer version and ${is} not healthy`, true];
+				case 'refused': return [`${u} didn't take this ${what}, or a newer version with it, and ${c ? `${runs} ${c}` : `${is} down`}. The reason is on ${on}'s own page`, true];
+				case 'without': return [c ? `${u} ${runs} ${c}, without this ${what}` : `${u} ${then ? 'didn\'t' : 'doesn\'t'} run, and ${on} ${then ? 'wasn\'t' : 'isn\'t'} on the newest go-ahead`, false];
+				case 'unknown': return [`${u} ${runs} ${c}, and this builder can't tell whether that has this ${what}`, true];
+				case 'down': return [`${u} ${is} down`, true];
+				case 'still': return [`${u} still ${runs}, which this ${what} takes off ${on}`, false];
+				case 'gone': return [`${u} ${then ? 'wasn\'t' : 'isn\'t'} there any more`, false];
+			}
+			return [`nothing that this page can read of ${u}`, true];
+		})();
+		const more = (HELD[r.held ?? ''] && !then ? ` ${HELD[r.held!]}: see ${on}'s own page.` : '') + (r.twice ? ` Two programs report as ${on}, so this may be of either.` : '');
+		return then ? { text: `Not heard from ${on} since ${r.at ? when(r.at) : 'Cuttle started'}. It reported then: ${say}.${more}`, bad: true }
+			: { text: `${on} reports${r.at ? ` (${when(r.at)})` : ''}: ${say}.${more}`, bad: bad || !!r.twice || r.held === 'refused' || r.held === 'waiting' };
+	});
+}
+
 /** The first line of the result. "Applied" is said only of what runs here, and "every unit" only if the change has none that nothing runs.
  * With shown "unconfirmed" and nothing tried here, the push ended after other instances were told of the change: until main is there too,
  * the server's words are the first line. */
-export function resultHead(a: Apply, shown?: string, g?: RemoteGate): { tone: 'ok' | 'bad' | 'notice'; text: string; whole?: boolean } {
+export function resultHead(a: Apply, shown?: string, g?: RemoteGate, on?: string[]): { tone: 'ok' | 'bad' | 'notice'; text: string; whole?: boolean } {
 	const idle = a.unassigned?.length ? `No instance runs ${a.unassigned.map(clean).join(', ')}.` : '';
 	const and = (t: string) => (idle ? `${t} ${idle}` : t);
+	const away = a.elsewhere?.length ? (on?.length ? reportedText(on) : awayText(a.elsewhere)) : '';
 	if (shown === 'unconfirmed' && !a.ok && a.elsewhere?.length) {
-		return g?.detail && !g.main_pushed ? { tone: 'notice', text: and(sentence(g.detail)), whole: true } : { tone: 'notice', text: and(`Merged; ${awayText(a.elsewhere)}.`) };
+		return g?.detail && !g.main_pushed ? { tone: 'notice', text: and(sentence(g.detail)), whole: true } : { tone: 'notice', text: and(`Merged; ${away}.`) };
 	}
 	const failed = a.units.length ? 'Applying failed on at least one unit.' : 'Not applied to any unit.';
 	if (a.elsewhere?.length) {
-		const away = awayText(a.elsewhere);
 		if (!a.ok) return { tone: 'bad', text: and(`${failed} ${away}.`) };
 		return { tone: 'notice', text: and(a.none_here ? `Merged; ${away}.` : `Applied here; ${away}.`) };
 	}

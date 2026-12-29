@@ -56,9 +56,11 @@ type Report struct {
 	Sent   time.Time `json:"sent"`
 	Cuttle string    `json:"cuttle"`
 	Naut   string    `json:"naut,omitempty"`
-	Obeys  Obeys     `json:"obeys"`
-	State  string    `json:"state"`
-	Units  []Unit    `json:"units"`
+	// Reads is the newest version of system.yaml that it can read. Absent: 1.
+	Reads int    `json:"reads,omitempty"`
+	Obeys Obeys  `json:"obeys"`
+	State string `json:"state"`
+	Units []Unit `json:"units"`
 }
 
 // Obeys is the go-ahead that the instance obeys. The zero value is none.
@@ -132,6 +134,8 @@ func (p Report) check() error {
 		return bad("naut")
 	case p.State != OK && p.State != Refused && p.State != Waiting && p.State != Trouble:
 		return bad("state")
+	case p.Reads < 0 || p.Reads > 1<<20:
+		return bad("reads")
 	case len(p.Units) > maxUnits:
 		return bad("units: too many")
 	}
