@@ -30,6 +30,14 @@ func ReadServiceTokenFile(path string) (string, error) {
 	return readTokenFile(path, serviceTokenRE, "service token (cuttle_svc_…)")
 }
 
+// instanceTokenRE is an instance token's shape.
+var instanceTokenRE = regexp.MustCompile(`^cuttle_inst_[A-Za-z0-9_-]{43}$`)
+
+// ReadInstanceTokenFile reads --report-token-file, with ReadTokenFile's checks.
+func ReadInstanceTokenFile(path string) (string, error) {
+	return readTokenFile(path, instanceTokenRE, "instance token (cuttle_inst_…)")
+}
+
 func readTokenFile(path string, shape *regexp.Regexp, what string) (string, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -60,7 +68,7 @@ func readTokenFile(path string, shape *regexp.Regexp, what string) (string, erro
 
 // secretRE is every secret shape the runner redacts from what it sends or
 // logs: Anthropic keys, runner and access tokens, bearers.
-var secretRE = regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{8,}|cuttle_(?:rt|svc|pat)_[A-Za-z0-9_\-]{8,}|(?i:bearer)\s+[A-Za-z0-9._~+/=\-]{8,}`)
+var secretRE = regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{8,}|cuttle_(?:rt|svc|pat|inst)_[A-Za-z0-9_\-]{8,}|(?i:bearer)\s+[A-Za-z0-9._~+/=\-]{8,}`)
 
 // redactor hides the runner's own secrets by value, then any secret by
 // shape.

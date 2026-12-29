@@ -177,6 +177,7 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	fmt.Fprintf(stdout, "%s is for %s, and for one machine only: two that join with it would both run its units.\n", out, name)
 	fmt.Fprintln(stdout, "Nothing in it is secret, but whoever can change it chooses whom the instance obeys. Carry it yourself,\nthen run on that machine: cuttle instance join", filepath.Base(out), "--state <dir>")
 	printJoin(stdout, j)
+	fmt.Fprintf(stdout, "\nTo see on the builder's page what %s runs, make a token for it too:\n  cuttle instance-token add --state <the builder's state folder> --name %s --out %s.token\n", name, name, name)
 	return nil
 }
 

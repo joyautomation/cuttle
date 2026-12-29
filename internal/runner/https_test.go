@@ -83,7 +83,7 @@ func TestCheckServers(t *testing.T) {
 // Plain http goes to this machine only, looked at when it connects: localhost
 // is only a name, and 192.0.2.7 stands for where a hosts file may send it.
 func TestPlainHTTPStaysHere(t *testing.T) {
-	tr := newHTTPClient(nil).Transport.(*http.Transport)
+	tr := NewHTTPClient(nil).Transport.(*http.Transport)
 	dial := func(f func(context.Context, string, string) (net.Conn, error), addr string) error {
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()

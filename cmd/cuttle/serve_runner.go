@@ -143,7 +143,7 @@ func agentHandler(ip net.IP, reg *runnertoken.Registry, c mcpserver.Cuttle, u mc
 }
 
 // unticked is st without what moves on every heartbeat (each runner's
-// seen_at), for deciding whether the instance event goes out.
+// seen_at) or report, for deciding whether the instance event goes out.
 func unticked(st api.InstanceStatus) api.InstanceStatus {
 	rs := make([]api.RunnerStatus, len(st.Runners))
 	for i, r := range st.Runners {
@@ -151,5 +151,11 @@ func unticked(st api.InstanceStatus) api.InstanceStatus {
 		rs[i] = r
 	}
 	st.Runners = rs
+	st.Instances = slices.Clone(st.Instances)
+	for i, x := range st.Instances {
+		if x.Heard == api.HeardNow {
+			st.Instances[i].At = nil
+		}
+	}
 	return st
 }

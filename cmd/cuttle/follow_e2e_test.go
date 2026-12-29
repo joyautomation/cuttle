@@ -35,10 +35,12 @@ type pair struct {
 	builder            *proc
 	bOrigin            string // b's address, once it has started
 	jar                http.CookieJar
+	build, tell        []string // the builder's flags, and more of b's
 }
 
-// newPair has a run and its agent edit well, which is b's. b hasn't joined yet.
-func newPair(t *testing.T) *pair {
+// newPair has a run and its agent edit well, which is b's. b hasn't joined yet. more are
+// flags of the builder's.
+func newPair(t *testing.T, more ...string) *pair {
 	t.Helper()
 	e := newE2ESystem(t, followedSystem, map[string]string{
 		"units/well/nautilus.yaml": "name: well\n", "units/well/programs/main.st": "PROGRAM main\nEND_PROGRAM\n"})
@@ -57,8 +59,9 @@ func newPair(t *testing.T) *pair {
 	}
 	p.run(true, "builder-key", "new", "--name", "a", "--out", p.key)
 	agent := e.script("agent", "#!/bin/sh\ncat >/dev/null\necho '(* edited *)' >> units/well/programs/main.st\necho '@cost 0.01'\n")
-	p.builder = e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", agent, "--remote", "file://"+p.server,
-		"--remote-token-file", p.tokenFile, "--remote-no-ci", "--signing-key", p.key)
+	p.build = append([]string{"--fake-agent", agent, "--remote", "file://" + p.server,
+		"--remote-token-file", p.tokenFile, "--remote-no-ci", "--signing-key", p.key}, more...)
+	p.startBuilder()
 
 	// Every git of b's says what it was asked for.
 	git, err := exec.LookPath("git")
@@ -70,6 +73,8 @@ func newPair(t *testing.T) *pair {
 	p.jar, _ = cookiejar.New(nil) // one browser for both, as a person has
 	return p
 }
+
+func (p *pair) startBuilder() { p.builder = p.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, p.build...) }
 
 // run is a cuttle command that must end well, or must not.
 func (p *pair) run(ok bool, args ...string) string {
@@ -105,9 +110,9 @@ func (p *pair) follow() (*proc, *client) {
 	addr := net.JoinHostPort("127.0.0.1", fmt.Sprint(freePort(p.t)))
 	p.bOrigin = "http://" + addr
 	lo := unitPorts()
-	f := start(p.t, "follower", []string{"CUTTLE_TOKEN=" + p.token, "PATH=" + filepath.Join(p.tmp, "gitbin") + ":" + os.Getenv("PATH")}, p.cuttle, "serve",
-		"--follow", "file://"+p.server, "--follow-token-file", p.tokenFile, "--follow-poll", "200ms", "--state", p.state, "--addr", addr,
-		"--naut", p.naut, "--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo+20))
+	f := start(p.t, "follower", []string{"CUTTLE_TOKEN=" + p.token, "PATH=" + filepath.Join(p.tmp, "gitbin") + ":" + os.Getenv("PATH")}, p.cuttle, append([]string{"serve",
+		"--follow", "file://" + p.server, "--follow-token-file", p.tokenFile, "--follow-poll", "200ms", "--state", p.state, "--addr", addr,
+		"--naut", p.naut, "--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo + 20)}, p.tell...)...)
 	waitFor(p.t, "the follower to listen", 30*time.Second, func() bool {
 		select {
 		case <-f.done:
@@ -337,18 +342,20 @@ func TestAnInstanceFollowsTheBuilder(t *testing.T) {
 }
 
 // runningIn counts the fake nauts that run in state.
-func runningIn(t *testing.T, state string) int {
+func runningIn(t *testing.T, state string) int { t.Helper(); return len(pidsIn(t, state)) }
+
+// pidsIn are the processes of the fake nauts that run in state.
+func pidsIn(t *testing.T, state string) (pids []string) {
 	t.Helper()
 	dirs, _ := filepath.Glob("/proc/[0-9]*/cwd")
-	n := 0
 	for _, d := range dirs {
 		cwd, err := os.Readlink(d)
 		cmd, _ := os.ReadFile(filepath.Join(filepath.Dir(d), "cmdline"))
 		if err == nil && strings.HasPrefix(cwd, state+"/") && strings.Contains(string(cmd), "TestFakeNautProcess") {
-			n++
+			pids = append(pids, filepath.Base(filepath.Dir(d)))
 		}
 	}
-	return n
+	return pids
 }
 
 func TestFollowFlags(t *testing.T) {
@@ -368,6 +375,12 @@ func TestFollowFlags(t *testing.T) {
 		{[]string{"--follow", "file:///x", "--state", state, "--remote", "file:///x", "--signing-key", "k", "--fake-agent", "x", "--runner-addr", "x"},
 			"--fake-agent, --remote, --runner-addr, --signing-key: for a builder"},
 		{[]string{"--follow", "file:///x"}, "--state is required"},
+		{[]string{"--report", "https://b", "--repo", "x", "--state", state}, "--report set without --follow"},
+		{[]string{"--follow", "file:///x", "--state", state, "--report", "https://b"}, "--report needs --report-token-file"},
+		{[]string{"--follow", "file:///x", "--state", state, "--report-token-file", token}, "need --report"},
+		{[]string{"--follow", "file:///x", "--state", state, "--report", "http://10.0.0.5", "--report-token-file", token}, "--report: plain http is only for this machine"},
+		{[]string{"--follow", "file:///x", "--state", state, "--report", "http://127.0.0.1:1", "--report-token-file", token, "--report-ca", token}, "--report-ca is for an https --report only"},
+		{[]string{"--follow", "file:///x", "--state", state, "--report", "", "--report-token-file", token}, "--report must be https://"},
 		{[]string{"--follow", "file:///x", "--state", state, "--follow-poll", "1ms"}, "--follow-poll must be"},
 		{[]string{"--follow", "file:///x", "--state", state, "--follow-token-file", token}, "hasn't joined yet"},
 		{[]string{"--follow", "file:///x", "--state", filepath.Join(state, "none")}, "cuttle instance join makes it"},

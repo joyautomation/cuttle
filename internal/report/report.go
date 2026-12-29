@@ -1,0 +1,150 @@
+// Package report is how an instance that follows the builder tells it what it runs.
+//
+// The instance posts a small report with a token that opens this one route (Sender). The
+// builder checks its form, keeps the last one and shows it beside what it signed (Book).
+//
+// A report is an instance's word. Nothing in Cuttle takes it as proof: no request changes its
+// state by one, and the answer to it is a status code, on which the instance does nothing.
+// Reports have no free text: what an instance says can come from code that an agent wrote.
+package report
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/runnerapi"
+)
+
+const (
+	// Prefix is where the instance API is, on the listener that runners use.
+	Prefix = "/_cuttle/instance/v1/"
+	// Path is its one route, and Pattern that for a net/http ServeMux.
+	Path    = Prefix + "report"
+	Pattern = "POST " + Path
+
+	// Form is the version of the report that this package writes and reads. Fields can be
+	// added to a form: a reader ignores those that it doesn't know.
+	Form = 1
+	// MaxBody is the most bytes of a report, and maxUnits the most units in one.
+	MaxBody  = 64 << 10
+	maxUnits = 256
+
+	maxCount = 1 << 53 // what every JSON reader holds exactly
+)
+
+// The values of Report.State.
+const (
+	OK      = "ok"
+	Refused = "refused" // it doesn't obey the newest go-ahead that it saw
+	Waiting = "waiting" // it starts no unit before a person has done something
+	Trouble = "trouble" // it can't get or apply anything newer now
+)
+
+// Report is what an instance says of itself.
+type Report struct {
+	V        int    `json:"v"`
+	System   string `json:"system"`
+	Instance string `json:"instance"`
+	// Boot is new at each start of its cuttle serve, and Seq goes up with each report.
+	Boot string `json:"boot"`
+	Seq  uint64 `json:"seq"`
+	// Sent is the instance's own clock: nothing rests on it.
+	Sent   time.Time `json:"sent"`
+	Cuttle string    `json:"cuttle"`
+	Naut   string    `json:"naut,omitempty"`
+	Obeys  Obeys     `json:"obeys"`
+	State  string    `json:"state"`
+	Units  []Unit    `json:"units"`
+}
+
+// Obeys is the go-ahead that the instance obeys. The zero value is none.
+type Obeys struct {
+	Term   uint64 `json:"term"`
+	Number uint64 `json:"number"`
+	Hash   string `json:"hash,omitempty"`
+}
+
+// Unit is one unit on the instance.
+type Unit struct {
+	Unit    string `json:"unit"`
+	Commit  string `json:"commit,omitempty"` // the version that it runs, "" when it is down
+	Healthy bool   `json:"healthy"`
+	Refused string `json:"refused,omitempty"` // the version that it didn't take
+}
+
+var (
+	bootRE   = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	hashRE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	commitRE = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	nameRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	systemRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+)
+
+// errNewer is a report in a form that this Cuttle doesn't know.
+var errNewer = errors.New("a newer form of report")
+
+// read decodes one report. Unknown fields are let through and dropped.
+func read(r io.Reader) (Report, error) {
+	b, err := io.ReadAll(io.LimitReader(r, MaxBody+1))
+	if err != nil {
+		return Report{}, err
+	}
+	if len(b) > MaxBody {
+		return Report{}, runnerapi.ErrBodyTooLarge
+	}
+	var form struct {
+		V int `json:"v"`
+	}
+	if err := json.Unmarshal(b, &form); err != nil {
+		return Report{}, errors.New("it isn't a report")
+	}
+	if form.V > Form {
+		return Report{}, errNewer
+	}
+	var p Report
+	if err := json.Unmarshal(b, &p); err != nil {
+		return Report{}, errors.New("it isn't a report")
+	}
+	return p, p.check()
+}
+
+// check says what is wrong with p's form. No error quotes p.
+func (p Report) check() error {
+	bad := func(what string) error { return fmt.Errorf("bad %s", what) }
+	switch {
+	case p.V != Form:
+		return bad("v")
+	case !systemRE.MatchString(p.System):
+		return bad("system")
+	case !nameRE.MatchString(p.Instance):
+		return bad("instance")
+	case !bootRE.MatchString(p.Boot):
+		return bad("boot")
+	case p.Seq < 1 || p.Seq > maxCount:
+		return bad("seq")
+	case !runnerapi.ValidVersion(p.Cuttle):
+		return bad("cuttle")
+	case p.Naut != "" && !runnerapi.ValidVersion(p.Naut):
+		return bad("naut")
+	case p.State != OK && p.State != Refused && p.State != Waiting && p.State != Trouble:
+		return bad("state")
+	case len(p.Units) > maxUnits:
+		return bad("units: too many")
+	}
+	if o := p.Obeys; o != (Obeys{}) && (o.Term < 1 || o.Term > maxCount || o.Number < 1 || o.Number > maxCount || !hashRE.MatchString(o.Hash)) {
+		return bad("obeys")
+	}
+	seen := map[string]bool{}
+	for _, u := range p.Units {
+		if !nameRE.MatchString(u.Unit) || seen[u.Unit] || u.Commit != "" && !commitRE.MatchString(u.Commit) ||
+			u.Refused != "" && !commitRE.MatchString(u.Refused) || u.Commit == "" && u.Healthy {
+			return bad("unit")
+		}
+		seen[u.Unit] = true
+	}
+	return nil
+}

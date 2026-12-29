@@ -207,7 +207,8 @@ is the builder now, and it goes on refusing.
 
 A second machine runs its own units with `cuttle serve --follow <the git server>`. It asks the server for a new go-ahead every
 10 seconds, checks it with keys that you carried there, and brings its units to the version that it names. It never pushes,
-and it needs no way to the builder. Requests are made and approved on the builder.
+and it needs no way to the builder, unless you want the builder to
+[show what it runs](#let-the-builder-show-what-it-runs). Requests are made and approved on the builder.
 
 ### Set one up
 
@@ -265,6 +266,40 @@ them without a gap, and the files are exactly the signed ones, at every start of
   and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. Give the unit a
   new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
   mistake. What the old one had saved doesn't come along.
+
+### Let the builder show what it runs
+
+Without this the builder's front page lists the instance as "Never heard". With it, the instance tells the builder every 15
+seconds, and at a change, which version each of its units runs and whether it is healthy.
+
+1. The builder needs an address for other machines: the one for runners, `--runner-addr` and `--runner-origin` with a proxy
+   that ends https. [A runner on another machine](Remote-runner.md#1-give-the-runners-an-address-on-the-cuttle-host) says how.
+2. On the builder, make a token for the instance, under its name in `system.yaml`:
+
+```sh
+cuttle instance-token add --state ~/state --name plc-2 --out plc-2.token
+```
+
+3. Carry the file to the instance, mode 0600. **This one is secret**, other than the join file.
+4. Start the instance's `cuttle serve --follow ...` with two more options, and `--report-ca <file>` if the proxy's certificate is
+   from a CA of your own:
+
+```sh
+--report https://<name>:8443 --report-token-file ~/plc-2.token
+```
+
+**What the page shows is the instance's word.** The builder compares it with what it signed, and checks none of it. No request
+changes its state by a report: a change to a unit of another instance still ends as "not confirmed".
+
+- **An instance that says nothing for a minute** reads "NOT HEARD SINCE", with what it reported last. So does every instance
+  after a restart of the builder, until it reports again.
+- **The builder is gone, or refuses the reports:** the units run on, nothing waits for a report, and the instance's own page says why.
+- **What the token opens:** the one call that takes reports, for that one instance. Whoever steals it can make the builder's page
+  wrong about that instance, and nothing else.
+- **Replace a token:** `cuttle instance-token revoke`, then `add`, and put the new file in the place of the old one on the
+  instance. It is used within seconds, without a restart. `cuttle instance-token list` shows them all.
+- **An instance that you took out of the system** is listed until it reports that its units have stopped, or until you
+  revoke its token.
 
 ### Join again
 

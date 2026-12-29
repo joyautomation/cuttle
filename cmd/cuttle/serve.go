@@ -352,18 +352,33 @@ func runServe(args []string) int {
 
 	runnerAPI := (&front.Runner{Server: svc.Builder, Lookup: lookup(tokens), Logf: tokens.Logf}).Handler()
 	onFront := front.RunnerLocal(runnerAPI)
+	book, instanceAPI := newBook(rem, deps.Repo, *state, tokens.Logf)
+	var instancesOnFront http.Handler
+	if instanceAPI != nil {
+		instancesOnFront = front.RunnerLocal(instanceAPI)
+	}
 	if runnerAddr != "" {
 		onFront = front.RunnerElsewhere()
+		if instanceAPI != nil {
+			instancesOnFront = front.RunnerElsewhere()
+		}
+	}
+	others := func(ctx context.Context) []api.ReportedInstance {
+		if book == nil {
+			return nil
+		}
+		return book.News(ctx)
 	}
 	f := &front.Front{
 		Service: svc, Token: token, Name: name, User: "admin",
 		Origins: inst.Origins, Instance: func(ctx context.Context) api.InstanceStatus {
 			st := inst.Status(ctx)
 			st.Stub = fake // the fake agent is a stand-in
+			st.Instances = others(ctx)
 			return svc.WithRunners(st)
 		}, Assets: front.AssetHandler(overlay.Dist()),
 		SpoolDir: filepath.Join(*state, "spool"), Secure: strings.HasPrefix(frontOrigin, "https://"),
-		Runner: onFront, Logf: tokens.Logf,
+		Runner: onFront, Instances: instancesOnFront, Logf: tokens.Logf,
 		ServiceAPI: (&front.ServiceAPI{Intake: svc, Lookup: serviceLookup(svcTokens),
 			SpoolDir: filepath.Join(*state, "spool")}).Handler(),
 	}
@@ -388,7 +403,7 @@ func runServe(args []string) int {
 			fmt.Fprintf(os.Stderr, "cuttle serve: the runners' address %s: %v (give another with --runner-addr)\n", runnerAddr, err)
 			return 1
 		}
-		rsrv = &http.Server{Handler: front.RunnerOnly(runnerAPI, runnerAddr, runnerOrigin), ReadHeaderTimeout: 10 * time.Second,
+		rsrv = &http.Server{Handler: front.RunnerOnly(runnerAPI, instanceAPI, runnerAddr, runnerOrigin), ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
 		go func() { <-ctx.Done(); rsrv.Close() }()
 		go func() {
@@ -420,6 +435,7 @@ func runServe(args []string) int {
 				// is left out of the comparison; the rest of runners[]
 				// (polling, blocked, lease, budget) goes out when it moves.
 				st := svc.WithRunners(inst.Status(ctx))
+				st.Instances = others(ctx)
 				if b, err := json.Marshal(unticked(st)); err == nil && !bytes.Equal(b, lastStatus) {
 					lastStatus = b
 					svc.PublishInstance(st)

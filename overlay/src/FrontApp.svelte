@@ -5,11 +5,11 @@
 	import Card from './Card.svelte';
 	import Composer from './Composer.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
-	import { aheadNotice, followLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
+	import { aheadNotice, followLines, reportedLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
-	import type { AgentEvent, AheadRevert, Summary, UnitStatus, InstanceEvent, StartFailed, Follows } from './types';
+	import type { AgentEvent, AheadRevert, Summary, UnitStatus, InstanceEvent, StartFailed, Follows, ReportedInstance } from './types';
 
 	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
@@ -38,6 +38,7 @@
 	let naut = $state<InstanceEvent['naut_moved']>();
 	let name = $state(''); // this instance's; '' until it is read
 	let follows = $state<Follows>(); // this instance has no requests: they are on the builder
+	let others = $state<ReportedInstance[]>([]); // what the instances that follow this one say of themselves
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
 	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'apply-failed'];
 	let asks = 0;
@@ -46,14 +47,14 @@
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
 		clearTimeout(instRetry);
-		client.instance().then((i) => { if (mine === asks) { instStale = false; name = i.instance; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
+		client.instance().then((i) => { if (mine === asks) { instStale = false; name = i.instance; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
 	let heard = $state(0); // instance events
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -98,6 +99,11 @@
 				{#each units as u (u.unit)}<a href={safeHref(u.url)}>{u.unit}{u.healthy ? '' : ' (not running)'}</a>{/each}
 			</div>
 		{/if}
+		{#if others.length}
+			<div class="others" role="group" aria-label="Other instances"><b>Other instances, as they report</b>
+				{#each others as o (o.name)}<div class:gone={o.heard !== 'now'}><b>{clean(o.name)}</b>{#each reportedLines(o) as l (l.text)}<p class:bad={l.bad}>{l.text}</p>{/each}</div>{/each}
+			</div>
+		{/if}
 		{#if !follows}<a class="new" class:cur={writing} href={NEW}><Icon name="plus" size={16} /> Request</a>{/if}
 		{#if empty}
 			<div class="now" role="note" aria-label="Empty plant"><p><b>This plant is empty. What should it be?</b></p>
@@ -122,6 +128,7 @@
 		.back { display: flex; gap: 8px; align-items: center; padding: 12px 16px; color: #9ecbff; text-decoration: none; min-height: 48px; box-sizing: border-box; border-bottom: 1px solid #262624; } .back.end { border-top: 1px solid #262624; border-bottom: 0; margin-top: 12px; }
 		nav a { padding: 16px; }
 	}
+	.others { padding: 12px 16px; border-bottom: 1px solid #333; display: grid; gap: 8px; overflow-wrap: anywhere; } .others p { margin: 0; } .others .bad { color: #f0b45a; } .others .gone { color: #a3a19a; }
 	.screens { padding: 12px 16px; border-bottom: 1px solid #333; display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; } .screens a { border: 0; padding: 0; min-height: 44px; display: inline-flex; align-items: center; }
 	.ahead { margin: 0; padding: 12px 16px; border-left: 4px solid #ff5252; border-bottom: 1px solid #333; background: #232321; overflow-wrap: anywhere; } .ahead a { display: inline; padding: 0; border: 0; text-decoration: underline; }
 	.now { margin: 0; padding: 12px 16px; border-bottom: 1px solid #262624; overflow-wrap: anywhere; }

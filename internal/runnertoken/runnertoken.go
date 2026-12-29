@@ -11,6 +11,9 @@
 // <state>/pats.json, written by `cuttle pat` alone. Each has an owner, who
 // its holder's agent acts as, and always an expiry.
 //
+// And the instance tokens, in <state>/instances.json, written by
+// `cuttle instance-token` alone. Each is named after the instance that reports with it.
+//
 // The file holds each token's SHA-256, never the token. It is mode 0600,
 // written atomically (temp file, fsync, rename, fsync of the directory)
 // under a lock file of its own. A revoked entry is kept, so an id is never
@@ -52,6 +55,12 @@ const PATFileName = "pats.json"
 // PATPrefix starts every personal access token.
 const PATPrefix = "cuttle_pat_"
 
+// InstanceFileName is the instance token file's name in the state dir.
+const InstanceFileName = "instances.json"
+
+// InstancePrefix starts every instance token.
+const InstancePrefix = "cuttle_inst_"
+
 // How long a personal access token lives, in days. There is no token
 // without an expiry.
 const (
@@ -70,6 +79,7 @@ var (
 	runners  = kind{FileName, runnerapi.TokenPrefix, "rt-", "runner", runnerEntry}
 	services = kind{ServiceFileName, ServiceTokenPrefix, "st-", "service", serviceEntry}
 	pats     = kind{PATFileName, PATPrefix, "pt-", "personal access", patEntry}
+	insts    = kind{InstanceFileName, InstancePrefix, "it-", "instance", serviceEntry} // as bare as a service's
 )
 
 // runnerEntry: a runner token has a login mode, an owner, and a scope its
@@ -360,6 +370,12 @@ func AddPAT(state, name, owner string, days int, out string, now time.Time) (Tok
 	return add(pats, state, Token{Name: name, Owner: owner, ExpiresAt: &exp}, out, now)
 }
 
+// AddInstance issues the token that the instance name reports with, as Add does a runner's:
+// written to out (O_EXCL, 0600), printed nowhere, its hash in instances.json.
+func AddInstance(state, name, out string, now time.Time) (Token, error) {
+	return add(insts, state, Token{Name: name}, out, now)
+}
+
 // add issues a token of kind k as t says, which has no id, hash or time
 // yet.
 func add(k kind, state string, t Token, out string, now time.Time) (Token, error) {
@@ -439,6 +455,9 @@ func RevokeService(state, name string, now time.Time) error {
 // RevokePAT revokes the unrevoked personal access token named name.
 func RevokePAT(state, name string, now time.Time) error { return revoke(pats, state, name, now) }
 
+// RevokeInstance revokes the unrevoked token of the instance name.
+func RevokeInstance(state, name string, now time.Time) error { return revoke(insts, state, name, now) }
+
 func revoke(k kind, state, name string, now time.Time) error {
 	return locked(k, state, func(f *file) (bool, error) {
 		for i := range f.Tokens {
@@ -468,6 +487,12 @@ func ListServices(state string) ([]Token, error) {
 // ones included.
 func ListPATs(state string) ([]Token, error) {
 	f, _, err := read(pats, filepath.Join(state, PATFileName))
+	return f.Tokens, err
+}
+
+// ListInstances returns every instance token entry, revoked ones included.
+func ListInstances(state string) ([]Token, error) {
+	f, _, err := read(insts, filepath.Join(state, InstanceFileName))
 	return f.Tokens, err
 }
 
@@ -515,6 +540,10 @@ func OpenServiceRegistry(state string) *Registry { return openRegistry(services,
 // runners.json. Its Lookup accepts only a personal access token that hasn't
 // expired and whose owner Cuttle knows.
 func OpenPATRegistry(state string) *Registry { return openRegistry(pats, state) }
+
+// OpenInstanceRegistry opens serve's view of instances.json, as OpenRegistry does
+// runners.json. Its Lookup accepts only an instance token.
+func OpenInstanceRegistry(state string) *Registry { return openRegistry(insts, state) }
 
 func openRegistry(k kind, state string) *Registry {
 	r := &Registry{path: filepath.Join(state, k.file), k: k, now: time.Now, mem: map[string]Token{}}
@@ -661,4 +690,17 @@ func (r *Registry) Live(id string) bool {
 	}
 	t, ok := r.byID[id]
 	return ok && !t.Revoked() && r.good(t)
+}
+
+// Named reports whether the name has a good token. The caller runs Check first when it wants a
+// fresh read. With a broken file nobody has one.
+func (r *Registry) Named(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range r.byHash {
+		if t.Name == name && r.good(t) {
+			return true
+		}
+	}
+	return false
 }

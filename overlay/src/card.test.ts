@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { askedBeside, besideText } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
-import type { Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
+import type { ReportedInstance, Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
 
@@ -992,6 +992,40 @@ describe('a following instance', () => {
 	it('says each thing that is wrong', () => {
 		expect(followLines({ ...f, waiting: 'W', not_named: true, without_server: true, refused: 'R', trouble: 'T' }).bad.map((x) => x.slice(0, 14)))
 			.toEqual(['No unit is sta', 'The system doe', 'Started withou', 'The newest go-', 'Nothing newer ']);
+	});
+});
+
+describe('what another instance reports', () => {
+	const c = '5d0f3c2a9e1b7c4d8f6a';
+	const r = (x: Partial<ReportedInstance> = {}): ReportedInstance => ({ name: 'plc-2', heard: 'now', number: 42, newest: 42, state: 'ok', units: [{ unit: 'well', state: 'runs', commit: c }], ...x });
+	const said = (x?: Partial<ReportedInstance>) => reportedLines(r(x)).map((l) => (l.bad ? '! ' : '') + l.text);
+	it('all is well', () => expect(said()).toEqual(['well runs the approved version.']));
+	it('never heard: nothing is said of its units', () => expect(said({ heard: 'never', number: 0, units: [] })).toEqual(['Never heard. Nothing says what it runs.']));
+	it('silence comes first, and is never healthy', () => {
+		expect(said({ heard: 'once', at: '2026-12-09T18:12:40Z' })[0]).toMatch(/^! NOT HEARD SINCE .*What it reported then:$/);
+		expect(said({ heard: 'once' })[0]).toContain('SINCE CUTTLE STARTED');
+		expect(said({ heard: 'something new' })[0]).toContain('NOT HEARD');
+	});
+	it('each state of a unit', () => {
+		const u = (state: string, more = {}) => said({ units: [{ unit: 'well', state, commit: c, ...more }] })[0];
+		expect(u('unhealthy')).toBe('! well runs the approved version and is not healthy.');
+		expect(u('other')).toBe('well runs another version, 5d0f3c2a9e1b.');
+		expect(u('refused')).toBe("! well didn't take the approved version and runs 5d0f3c2a9e1b.");
+		expect(u('refused', { commit: undefined })).toBe("! well didn't take the approved version and is down.");
+		expect(u('down', { commit: undefined })).toBe('! well is down.');
+		expect(u('extra')).toBe("! It says that it runs well, which isn't one of its units.");
+		expect(u('extra', { on: 'plc-3' })).toBe('! It says that it runs well, which belongs to plc-3.');
+		expect(u('made up')).toBe('! well: unknown.');
+	});
+	it('the go-ahead, and what holds it up', () => {
+		expect(said({ number: 41 })[0]).toBe('It is on go-ahead number 41, and the newest is 42.');
+		expect(said({ number: 0, units: [] })).toEqual(['It has no go-ahead yet.', 'It reports no unit.']);
+		for (const state of ['refused', 'waiting', 'trouble']) expect(said({ state })[0]).toMatch(/^! .*its own page/);
+		expect(said({ newer: true, out: true }).slice(0, 2)).toEqual(['! Its reports are in a newer form than this Cuttle can read: update the builder.', "The system doesn't name it any more, so its units should stop."]);
+	});
+	it('on its own page: that the builder takes none', () => {
+		expect(followLines({ number: 1, reports: { taken_at: '2026-12-09T18:12:30Z' } }).bad).toEqual([]);
+		expect(followLines({ number: 1, reports: { trouble: 'T' } }).bad).toEqual(["The builder hasn't taken a report of this instance since Cuttle started. The units run on. T"]);
 	});
 });
 

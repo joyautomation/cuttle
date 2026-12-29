@@ -23,7 +23,7 @@ var keyPatterns = []*regexp.Regexp{
 	// Anthropic.
 	regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{20,}`),
 	// Cuttle: a runner's, a service's and a personal token.
-	regexp.MustCompile(`cuttle_(?:rt|svc|pat)_[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`cuttle_(?:rt|svc|pat|inst)_[A-Za-z0-9_-]{16,}`),
 	// An OAuth bearer, in a header, or as a name and its value. After a colon or
 	// a quote it starts with a letter or digit, which in the code
 	// `"Bearer "+a.systemAccessToken` it doesn't.

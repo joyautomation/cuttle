@@ -564,6 +564,55 @@ type InstanceStatus struct {
 	// Follows is there on an instance that runs what another one, the builder, has signed.
 	// Requests are made and approved on the builder then, and not here.
 	Follows *Follows `json:"follows,omitempty"`
+	// Instances are the ones that follow this builder, by name, as they report themselves.
+	// They are on GET /instance and its event only, which no unit's page can read.
+	Instances []ReportedInstance `json:"instances,omitempty"`
+}
+
+// The values of ReportedInstance.Heard.
+const (
+	HeardNow   = "now"   // within the last minute
+	HeardOnce  = "once"  // not since At, or since Cuttle started when there is no At
+	HeardNever = "never" // no report was ever taken
+)
+
+// ReportedInstance is what another instance says it runs, beside what the builder signed for
+// it. It is that instance's word and proves nothing: no state and no decision rests on it.
+type ReportedInstance struct {
+	Name  string `json:"name"`
+	Heard string `json:"heard"`
+	// At is when the last report was taken, by the builder's clock.
+	At *time.Time `json:"at,omitempty"`
+	// Newer: its last report was in a form that this Cuttle can't read. The rest is from
+	// the one before.
+	Newer bool `json:"newer,omitempty"`
+	// Out: the newest go-ahead doesn't name it any more.
+	Out    bool   `json:"out,omitempty"`
+	Number uint64 `json:"number,omitempty"` // of the go-ahead that it obeys; 0: none
+	Newest uint64 `json:"newest"`           // of the go-ahead that the git server took last
+	State  string `json:"state,omitempty"`  // report.OK and the like
+	Cuttle string `json:"cuttle,omitempty"`
+	Naut   string `json:"naut,omitempty"`
+	// Units are those that it should run and those that it says it does.
+	Units []ReportedUnit `json:"units"`
+}
+
+// The values of ReportedUnit.State, against the version that was signed last for the instance.
+const (
+	ReportedRuns      = "runs"      // it runs that version and is healthy
+	ReportedUnhealthy = "unhealthy" // it runs that version and isn't healthy
+	ReportedOther     = "other"     // it runs another version, Commit
+	ReportedRefused   = "refused"   // it didn't take that version, and runs Commit
+	ReportedDown      = "down"      // it doesn't run
+	ReportedExtra     = "extra"     // it runs, and that version has it nowhere, or on On
+)
+
+// ReportedUnit is one unit of ReportedInstance.
+type ReportedUnit struct {
+	Unit   string `json:"unit"`
+	State  string `json:"state"`
+	Commit string `json:"commit,omitempty"`
+	On     string `json:"on,omitempty"`
 }
 
 // Follows is what a following instance obeys, and whether it hears of anything newer.
@@ -582,6 +631,14 @@ type Follows struct {
 	Waiting       string `json:"waiting,omitempty"` // why no unit is started, and what to do
 	Refused       string `json:"refused,omitempty"` // why the server's newest go-ahead is not obeyed
 	Trouble       string `json:"trouble,omitempty"` // why it can't be had now
+	// Reports is there when this instance tells the builder what it runs.
+	Reports *Reports `json:"reports,omitempty"`
+}
+
+// Reports is how a following instance's reports to the builder go.
+type Reports struct {
+	TakenAt *time.Time `json:"taken_at,omitempty"` // the last one that the builder took, since Cuttle started
+	Trouble string     `json:"trouble,omitempty"`  // why the last try failed
 }
 
 // The values of InstanceStatus.NautMoved.

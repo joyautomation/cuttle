@@ -715,7 +715,7 @@ func TestCleanText(t *testing.T) {
 	if got := redact(`key: "sk-ant-api03-AAAAAAAAAAAA" x-api-key: abcdefghijklmnopq`); strings.Contains(got, "AAAA") || strings.Contains(got, "abcdefghijk") {
 		t.Errorf("redact %q", got)
 	}
-	for _, pre := range []string{"cuttle_rt_", "cuttle_svc_", "cuttle_pat_"} {
+	for _, pre := range []string{"cuttle_rt_", "cuttle_svc_", "cuttle_pat_", "cuttle_inst_"} {
 		if got := redact("the token is " + pre + "FAKEFAKEFAKE0123, kept"); got != "the token is "+pre+"[redacted], kept" {
 			t.Errorf("redact %s: %q", pre, got)
 		}

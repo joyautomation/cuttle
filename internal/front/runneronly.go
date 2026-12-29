@@ -7,18 +7,18 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/joyautomation/cuttle/internal/report"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 )
 
-// RunnerOnly is the handler of the runners' own loopback listener: the runner API routes and
-// nothing else. No front, login, session, MCP, service API or unit; every other path is 404.
+// RunnerOnly is the handler of the runners' own loopback listener: the runner API routes,
+// those of the instance API if instances isn't nil, and nothing else. No front, login, session, MCP, service API or unit; every other path is 404.
 // Host must be hostport, or the host of origin (https://host[:port], "" for none), which is
 // what a proxy in front of the listener passes on, or localhost with hostport's port, as a
 // runner on this machine may say: a DNS name that merely points here is refused. A request
 // with an Origin header is refused, besides the checks the runner API has.
-func RunnerOnly(runner http.Handler, hostport, origin string) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle(runnerapi.Prefix, runner)
+func RunnerOnly(runner, instances http.Handler, hostport, origin string) http.Handler {
+	mux := muxOf(runnerOnlyRoutes(runner, instances))
 	outside := ""
 	if u, err := url.Parse(origin); err == nil && u.Scheme == "https" && u.Host != "" {
 		outside = httpsHost(u.Host)
@@ -38,6 +38,14 @@ func RunnerOnly(runner http.Handler, hostport, origin string) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func runnerOnlyRoutes(runner, instances http.Handler) []route {
+	rs := []route{{runnerapi.Prefix, runner}}
+	if instances != nil {
+		rs = append(rs, route{report.Prefix, instances})
+	}
+	return rs
 }
 
 // httpsHost is an https URL's host in one form, to compare as text: lower
@@ -105,7 +113,12 @@ func RunnerElsewhere() http.Handler {
 
 // wrongPlace is a refusal in the runner API's shape, so a runner prints why.
 func wrongPlace(w http.ResponseWriter, status int, why string) {
-	b, _ := json.Marshal(runnerapi.ErrorBody{Error: runnerapi.Error{Code: runnerapi.CodeForbidden, Message: why}})
+	instanceErr(w, status, runnerapi.CodeForbidden, why)
+}
+
+// instanceErr answers with an error in the runner API's shape and a status of its own.
+func instanceErr(w http.ResponseWriter, status int, code, why string) {
+	b, _ := json.Marshal(runnerapi.ErrorBody{Error: runnerapi.Error{Code: code, Message: why}})
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
