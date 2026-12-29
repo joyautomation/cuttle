@@ -891,3 +891,26 @@ func TestViewOfAUnitOnAnotherInstance(t *testing.T) {
 		t.Errorf("not pushed, and out: applied %v, not confirmed %v", v.Applied, v.NotConfirmed)
 	}
 }
+
+// An agent that reads a request gets the same list as the card: what was said, as the
+// agent's words, and the cases without an answer by Cuttle's names.
+func TestViewOfWhatMoves(t *testing.T) {
+	d := api.Detail{Request: store.Request{ID: "r-1", Rounds: []store.Round{{N: 1}}}}
+	if v := viewRequest(d); v.WhatMoves != nil {
+		t.Errorf("a list for a change that touches no control: %+v", v.WhatMoves)
+	}
+	d.Moves = &api.Moves{Lines: []store.MoveAnswer{{Case: store.MoveSignalLost, How: store.MoveAssumed, Answer: "it stops"}, {Case: store.MovePowerBack}}, Other: []string{"more"}}
+	m := viewRequest(d).WhatMoves
+	b, _ := json.Marshal(m)
+	if m == nil || len(m.Said) != 2 || len(m.NotSaid) != 1 || m.NotSaid[0] != store.MovePowerBack || !strings.Contains(string(b), "signal lost | assumed | it stops") || !strings.Contains(m.Note, "not whether an answer is right") {
+		t.Errorf("%s", b)
+	}
+	d.Moves = &api.Moves{Unknown: true}
+	if m := viewRequest(d).WhatMoves; !strings.Contains(m.Note, "didn't say whether something moves") {
+		t.Errorf("%+v", m)
+	}
+	d.Moves.Nothing = "a comment only"
+	if m := viewRequest(d).WhatMoves; m.Nothing == nil || strings.Contains(m.Note, "didn't say") {
+		t.Errorf("%+v", m)
+	}
+}

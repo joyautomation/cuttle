@@ -89,6 +89,7 @@ type requestView struct {
 	Summary      *words       `json:"summary,omitempty"`
 	Assumptions  []words      `json:"assumptions"`
 	Overrides    []words      `json:"overrides"`
+	WhatMoves    *movesView   `json:"what_moves,omitempty"`
 	Flags        []flagView   `json:"flags"`
 	Gate         []gateView   `json:"gate"`
 	Files        []fileView   `json:"files"`
@@ -323,6 +324,15 @@ func notConfirmed(e []contract.Elsewhere) []contract.Elsewhere {
 	return out
 }
 
+// movesView is what the agent says about what moves (api.Moves). NotSaid are the cases
+// without an answer.
+type movesView struct {
+	Said    []words  `json:"said"`
+	NotSaid []string `json:"not_said"`
+	Nothing *words   `json:"nothing_moves,omitempty"`
+	Note    string   `json:"note"`
+}
+
 // viewRequest fills the card's view, the most telling part first: what
 // doesn't fit is the oldest comments and answers.
 func viewRequest(d api.Detail) requestView {
@@ -391,6 +401,28 @@ func viewRequest(d api.Detail) requestView {
 			v.Summary = rm.fit(rm.quote(byAgent, f.Summary, 3000))
 			v.Assumptions = quotes(byAgent, f.Assumptions, 500)
 			v.Overrides = quotes(byAgent, f.Overrides, 500)
+		}
+		if m := d.Moves; m != nil {
+			x := &movesView{NotSaid: []string{}, Note: "Cuttle checks only that each case has an answer, not whether an answer is right."}
+			said := []string{}
+			for _, a := range m.Lines {
+				if a.How == "" {
+					x.NotSaid = append(x.NotSaid, a.Case)
+					continue
+				}
+				said = append(said, a.Case+" | "+a.How+" | "+a.Answer)
+			}
+			x.Said = quotes(byAgent, append(said, m.Other...), 500)
+			if m.Nothing != "" {
+				x.Nothing = rm.fit(rm.quote(byAgent, m.Nothing, 500))
+			}
+			if m.Unknown {
+				x.Note = "Cuttle can't tell whether something moves here."
+				if m.Nothing == "" {
+					x.Note = "The agent didn't say whether something moves, and Cuttle can't tell."
+				}
+			}
+			v.WhatMoves = x
 		}
 		var gate []gateView
 		for _, g := range l.Gate {

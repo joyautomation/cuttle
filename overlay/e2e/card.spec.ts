@@ -362,6 +362,45 @@ test('no text without a break puts words off a phone\'s screen', async ({ page }
 	} finally { fake.state.listed = () => true; }
 });
 
+test('what moves: each case with where its answer is from, a missing one in amber, and no word that it is right', async ({ page }) => {
+	const at = async (id: string) => {
+		await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+		await expect(page.locator('article.card').getByRole('heading', { name: 'Trip P-2' })).toBeVisible();
+		return page.getByLabel('What moves', { exact: true });
+	};
+	for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+		await page.setViewportSize(size);
+		let s = await at('r-moves');
+		await expect(s.getByRole('heading')).toHaveText('What the agent says about what moves');
+		await expect(s.locator('.move').first()).toHaveText(/When a signal is lost\s+assumed by the agent\s*P-2 stops, and the trip stays latched\./);
+		await expect(s).toContainText('said by the person, the agent says');
+		await expect(s.locator('.flag')).toHaveCount(1);
+		await expect(s.locator('.flag.amber')).toHaveText('When more is needed than one machine can give: not said');
+		await expect(s).toContainText('Cuttle checks only that each line is there, not whether an answer is right.');
+		expect(await s.innerText()).not.toMatch(/✓|safe|\d of \d|complete/i);
+		await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+		// It stands with the agent's words, before what Cuttle found.
+		const order = await page.locator('article.card section').evaluateAll((x) => x.map((e) => e.getAttribute('aria-label')));
+		expect(order.indexOf('What moves')).toBe(order.indexOf('What the agent says') + 1);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-${size.width}.png` });
+		s = await at('r-moves-none');
+		await expect(s.locator('.flag.amber')).toHaveCount(5);
+		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-none-${size.width}.png` });
+		s = await at('r-moves-nothing');
+		await expect(s).toContainText('Only the text of a comment in the program changed.');
+		await expect(s).toContainText("Cuttle can't tell whether something moves here.");
+		await expect(s.locator('.flag')).toHaveCount(0);
+		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-nothing-${size.width}.png` });
+		s = await at('r-moves-mute');
+		await expect(s.locator('.flag.amber')).toHaveText("The agent didn't say whether something moves here, and Cuttle can't tell.");
+		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-mute-${size.width}.png` });
+	}
+	// a change that touches nothing that controls has none of it
+	await expect(await at('r-20261209-0007')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
+});
+
 test('an applied request can be reverted; a review request cannot', async ({ page }) => {
 	await page.goto(fake.front + '/_cuttle/#/requests/r-applied');
 	await expect(page.locator('section[aria-label="Result"]')).toContainText('Applied to every unit');

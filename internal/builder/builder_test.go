@@ -883,11 +883,11 @@ else `+strings.ReplaceAll(editLift, "\n", "; ")+` fi
 
 // The same after a restart cut a round off.
 func TestParentAfterRestart(t *testing.T) {
-	e := setup(t, `if echo "$BRIEF" | grep -q "again"; then echo y > units/lift/programs/c.st; else `+strings.ReplaceAll(editLift, "\n", "; ")+` fi
+	e := setup(t, `if echo "$BRIEF" | grep -q "a second file, please"; then echo y > units/lift/programs/c.st; else `+strings.ReplaceAll(editLift, "\n", "; ")+` fi
 `)
 	id := e.create("x", "lift")
 	e.step()
-	e.comment(id, "again")
+	e.comment(id, "a second file, please")
 	e.st.Transition(id, store.Working, store.From(store.Queued, func(r *store.Request) error {
 		r.Rounds = append(r.Rounds, store.Round{N: 2, Kind: store.RoundComment})
 		return nil

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { askedBeside, besideText } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
 import type { ReportedInstance, Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
@@ -1130,5 +1130,18 @@ describe('what a revert takes out', () => {
 		expect(said({ ...f, undo: { of, later: [y], clean: true } })).toEqual(['[X] can be taken out alone now. Revert it again on its card.']);
 		expect(said({ ...f, undo: { of, later: [y] } })).toEqual([]);
 		expect(said({ ...f, undo: { of, later: [], out: true, gone: y, gone_state: 'applied' } })).toEqual(['[X] was already taken out by [Y].']);
+	});
+});
+
+describe('movesOf', () => {
+	it('says of a case only what the agent said, and names one without an answer', () => {
+		const m = movesOf(fx('detail_moves').moves!);
+		expect(m.lines.map((l) => l.how)).toEqual(['assumed by the agent', 'said by the person, the agent says', 'the agent asked', '', 'assumed by the agent']);
+		expect(m.lines[3]).toEqual({ name: 'When more is needed than one machine can give', how: '', answer: '' });
+		expect(m.amber).toBeUndefined();
+	});
+	it('is amber when nobody can tell and the agent says nothing', () => {
+		expect(movesOf({ lines: [], unknown: true }).amber).toContain("Cuttle can't tell");
+		expect(movesOf(fx('detail_moves_nothing').moves!)).toMatchObject({ amber: undefined, note: "Cuttle can't tell whether something moves here." });
 	});
 });

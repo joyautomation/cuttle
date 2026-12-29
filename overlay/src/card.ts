@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
+import type { Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -911,4 +911,21 @@ export function fileLine(kind: string, f: { path: string; change: string; unifie
 export function titleCut(title: string, text: string): boolean {
 	const t = clean(title), first = clean(text).split('\n').map((l) => l.trim()).find((l) => l) ?? '';
 	return first.length > t.length && first.startsWith(t);
+}
+
+const MOVE_CASE: Record<string, string> = {
+	'signal lost': 'When a signal is lost', 'power back': 'When power or the controller comes back', 'limit by hand': 'At a high or low limit, run by hand',
+	'more demand': 'When more is needed than one machine can give', 'two at once': 'When two run at once',
+};
+const MOVE_HOW: Record<string, string> = { asked: 'the agent asked', said: 'said by the person, the agent says', assumed: 'assumed by the agent' };
+
+export interface MoveLine { name: string; how: string; answer: string }
+/** What the card shows about what moves. It never says that an answer is right, or how many there are. */
+export function movesOf(m: Moves): { lines: MoveLine[]; amber?: string; nothing?: string; other: string[]; note: string } {
+	const lines = m.lines.map((l) => ({ name: MOVE_CASE[l.case] ?? l.case, how: l.how ? MOVE_HOW[l.how] ?? l.how : '', answer: l.how ? l.answer ?? '' : '' }));
+	return {
+		lines, nothing: m.nothing, other: m.other ?? [],
+		amber: m.unknown && !m.nothing ? "The agent didn't say whether something moves here, and Cuttle can't tell." : undefined,
+		note: m.unknown ? (m.nothing ? "Cuttle can't tell whether something moves here." : '') : 'Cuttle checks only that each line is there, not whether an answer is right.',
+	};
 }

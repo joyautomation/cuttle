@@ -915,6 +915,11 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 		if err != nil {
 			return err
 		}
+		if l.Kind != store.RoundRevert { // Cuttle made that one
+			if l.Moves, err = b.movesIn(ctx, x.Base, ing.Commit, changed); err != nil {
+				return err
+			}
+		}
 		x.Flags = withTopology(Flags(*x, changed, ing, *l, keys), topo)
 		if f := TestsChanged(diffs); f != nil {
 			x.Flags = append(x.Flags, *f)

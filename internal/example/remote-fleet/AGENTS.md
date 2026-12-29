@@ -12,4 +12,4 @@ This is a Cuttle system repo: units live under units/<name>/ and each is its own
 - On a screen, equipment that carries flow is connected by pipes at its ports.
 - Look at the drawn screen when the job allows it: a pipe can go round a pump
   and every check but `cuttle check` stays quiet.
-- End with a final message in this shape: `## Summary`, `## Assumptions`, `## Overrides`, `## Units changed`.
+- End with a final message in this shape: `## Summary`, `## Assumptions`, `## Overrides`, `## Units changed`, `## What moves`.

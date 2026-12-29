@@ -474,6 +474,17 @@ func (w *memWS) File(ctx context.Context, commit, p string, max int64) ([]byte, 
 	return []byte(s), nil
 }
 
+// Outputs: a unit has one when a file of it says so in these words.
+func (w *memWS) Outputs(ctx context.Context, commit string) ([]string, error) {
+	var out []string
+	for p, v := range w.commits[commit].files {
+		if u := UnitOf(p); strings.Contains(v, "role: output") && !slices.Contains(out, u) {
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
 func (w *memWS) ManifestKeys(ctx context.Context, from, to string) ([]KeyChange, error) {
 	return append([]KeyChange{}, w.keys...), nil
 }
