@@ -404,6 +404,10 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			refused = append(refused, builder.Refusal{Path: p, Why: "replaces an entry the agent wasn't given"})
 			continue
 		}
+		if savedValues(p) {
+			refused = append(refused, builder.Refusal{Path: p, Why: "a name that a Mac or Windows disk takes for retain.json, a unit's saved values"})
+			continue
+		}
 		if builder.Protected(p) || inCuttle(p) {
 			refused = append(refused, builder.Refusal{Path: p, Why: "a protected path"})
 			continue

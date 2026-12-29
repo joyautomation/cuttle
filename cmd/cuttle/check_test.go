@@ -35,3 +35,13 @@ func TestCuttleCheckWarningExitsZero(t *testing.T) {
 		t.Fatalf("warning only: %d", c)
 	}
 }
+
+func TestCuttleCheckOnlyWarnsOfAValueThatNothingKeeps(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "units", "u"), 0o755)
+	os.WriteFile(filepath.Join(d, "units", "u", "nautilus.yaml"), []byte("name: u\ntags: [{ name: A, role: state, init: 1, retain: true }]\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "system.yaml"), []byte("version: 1\ninstances: [{name: a}]\nassign: [{unit: u, on: a}]\n"), 0o644)
+	if c := runCheck([]string{d}); c != 0 {
+		t.Fatalf("exit %d", c)
+	}
+}

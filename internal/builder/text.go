@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 // Paths the agent sees.
@@ -140,6 +141,7 @@ Follow AGENTS.md at the root of the tree. In short:
 - Before changing a unit the request didn't name, say so.
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
+- A value that has to be there after a restart (a mode, a count of hours) is kept only when it is a setpoint, a tag with retain: true, in a VAR RETAIN block of the PROGRAM itself, or in a VAR_GLOBAL RETAIN block of a file without a PROGRAM (RETAIN anywhere else, as in a function block, keeps nothing), and the unit's nautilus.yaml has the line ` + "`" + system.RetainLines + "`" + ` at its top level. The checks refuse such a mark without that line.
 - Keep the change small enough to review: about 400 changed lines, not counting tests. When the request needs more, build the first part that works by itself, and say in the summary what is left.
 - End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed, ## What moves.
 
@@ -153,11 +155,12 @@ When the request needs a unit that isn't there yet:
 ## What moves
 
 When you change a program, a manifest, a tag file or anything else that controls, and something in the unit can move or act (a pump, a valve, a heater), simulated or not, say under ## What moves what happens in each of these cases. Write one line for each, with these names:
-- signal lost | <from> | <what happens when a signal that it goes by is lost or bad>
+- signal lost | <from> | <the input, and what happens when its wire breaks or its signal is bad>
 - power back | <from> | <what happens when power or the controller comes back>
 - limit by hand | <from> | <what happens at a high or low limit while it is run by hand>
 - more demand | <from> | <what happens when more is needed than one machine can give>
 - two at once | <from> | <what happens when two run, or are called for, at the same time>
+signal lost gets a line for each input that can stop something, a contact as much as a level. Say what a broken wire does there, and for a contact whether it opens or closes on a fault: one that closes reads "no fault" when its wire breaks, and what it should stop runs on.
 <from> is one word: asked (you asked it), said (the person said it) or assumed (neither). A case that can't come up here gets its line too: assumed, and why it can't. When the person has to decide a case, ask it like any other question.
 Answer all five in every round, for the change as a whole, and look again at what an earlier request assumed: what did no harm can be wrong once something is controlled by it.
 When nothing moves, write one line instead: - nothing moves | <why>. The reviewer sees each case without a line as not said.
@@ -594,6 +597,12 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 	if len(interlock) > 0 {
 		add(store.FlagInterlock, store.Amber, "an interlock or alarm file changed", interlock)
 	}
+	keys = slices.DeleteFunc(slices.Clone(keys), func(k KeyChange) bool {
+		if k.Keeps != "" {
+			add(store.FlagKeepsValues, store.Info, k.Keeps, []string{k.Path})
+		}
+		return k.Keeps != ""
+	})
 	if len(keys) > 0 {
 		paths := len(prot)
 		var why []string
@@ -752,4 +761,15 @@ func oneLine(s string) string {
 		}
 	}
 	return s
+}
+
+// warningFlags counts the flags that warn of something: not those that only say what is so.
+func warningFlags(fs []store.Flag) int {
+	n := 0
+	for _, f := range fs {
+		if f.Severity != store.Info {
+			n++
+		}
+	}
+	return n
 }

@@ -48,7 +48,7 @@ func TestCheckChangeIsBounded(t *testing.T) {
 			}
 			var a, b runtime.MemStats
 			runtime.ReadMemStats(&a)
-			got, err := CheckChange(dir, nil)
+			got, err := CheckChange(dir, Change{})
 			runtime.ReadMemStats(&b)
 			if mb := (b.TotalAlloc - a.TotalAlloc) >> 20; mb > 256 {
 				t.Errorf("%d MB allocated", mb)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 // Workspace is the builder's git: the system repo, written only by the
@@ -94,6 +95,9 @@ var ErrNotFile = errors.New("not a regular file within the size limit")
 type KeyChange struct {
 	Path string
 	Why  string
+	// Keeps is the card's line for a unit that the change only has keep more over a restart: no
+	// protected key of Path changed otherwise, or another KeyChange says so. Why is empty then.
+	Keeps string
 }
 
 // CaseCollision is two or more names in one tree that differ only in case, in
@@ -156,6 +160,9 @@ type GateSpec struct {
 	Units     []string // the units the change touches
 	Changed   []string // every path the change touches; empty for an empty change
 	Added     []string // the units that the change adds
+	// Unkept is what the units marked to be kept over a restart before the change, and nothing
+	// kept (system.Unkept). Nil: not known.
+	Unkept map[string]system.Marks
 	// Revert: a person asked to take a change out. Its units are checked
 	// as always, but their screens aren't opened: that could take long.
 	Revert bool
