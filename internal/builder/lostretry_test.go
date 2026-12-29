@@ -33,11 +33,11 @@ func (h *forgetful) StartBack(ctx context.Context, unit, c string, _ reconcile.K
 	return nil, h.Start(ctx, unit, c)
 }
 func (h *forgetful) Well(string) {}
-func (h *forgetful) Lost(_ context.Context, unit, _ string, _ reconcile.Kept) (*contract.Lost, error) {
+func (h *forgetful) Lost(_ context.Context, unit, _ string, _ reconcile.Kept) (lost, stays *contract.Lost, err error) {
 	if unit != "lift" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return &contract.Lost{N: 1}, nil
+	return &contract.Lost{N: 1}, nil, nil
 }
 
 // Cuttle ends in the middle of an apply, and at the next start one unit is down, so the start's

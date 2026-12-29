@@ -26,6 +26,12 @@ type DryAnswer struct {
 	Why    string // why it couldn't be checked, one of contract.Saved*; "" when it was
 	Lines  []contract.UndoneLine
 	Values []LostValue
+	// Stays are the saved values that the unit goes on with although the change gives them a new
+	// initial value (AddStays).
+	Stays      []contract.UndoneLine
+	StayValues []LostValue
+
+	loaded *staying // nil when nothing was loaded
 }
 
 func dryFailed(why string) *DryAnswer { return &DryAnswer{Why: why} }
@@ -143,10 +149,15 @@ func DryAfter(saved, first, said []byte) *DryAnswer {
 	}
 	before.Subst.Entries = nil
 	l, vs := lost(before, &after, s, "", false, time.Now())
-	if l == nil {
-		return &DryAnswer{}
+	in := inits(after.ParamBases)
+	if in == nil {
+		in = inits{}
 	}
-	return &DryAnswer{Lines: l.Lines, Values: vs}
+	a := &DryAnswer{Values: vs, loaded: &staying{before: before, after: after, gone: vs, inits: in}}
+	if l != nil {
+		a.Lines = l.Lines
+	}
+	return a
 }
 
 // IsSaved says whether b is a whole saved file.

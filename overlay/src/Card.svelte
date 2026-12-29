@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
+	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -84,7 +84,7 @@
 	}
 	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
 	let old = $state<LostResponse['units']>({}), reverted = $state<NonNullable<LostResponse['reverted']>>({}), toPut = $state<Record<string, string[]>>({}), oldOf = '', lostSeq = 0;
-	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost) || !!d?.saved?.some((c) => c.lines?.length) || !!d?.revert_of && ['review', 'approved', 'applying'].includes(d.state));
+	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost || u.stays) || !!d?.saved?.some((c) => c.lines?.length || c.stays?.length) || !!d?.revert_of && ['review', 'approved', 'applying'].includes(d.state));
 	$effect(() => {
 		void tick;
 		void d?.state; // an approval changes what is asked for
@@ -246,6 +246,15 @@
 	</details>
 {/snippet}
 
+{#snippet stays(unit: string, s: ReturnType<typeof staysText>, look: string)}
+	{#if s}
+		<div class={look} role="note" aria-label="Saved values that {clean(unit)} keeps">
+			<p><b>{s.head}</b></p>
+			<ul>{#each s.lines as l}<li>{l.text}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>
+			{#if s.end}<p>{s.end}</p>{/if}
+		</div>
+	{/if}
+{/snippet}
 {#snippet undo()}
 	{#if undos.length}<div class="undo" role="note" aria-label="What a revert takes out">{#each undos as l}<p class={l.amber ? 'flag amber' : ''}>{#each l.parts as p}{#if typeof p === 'string'}{p}{:else}<a href="#/requests/{encodeURIComponent(p.id)}">{p.title}</a>{/if}{/each}</p>{/each}</div>{/if}
 {/snippet}
@@ -403,6 +412,11 @@
 			<p class="notice" role="note" aria-label="To be put back: {clean(u)}">{clean(u)} starts with {toPut[u].length === 1 ? 'an old value' : `${toPut[u].length} old values`} of what the reverted {(d.reverts?.length ?? 0) > 1 ? 'changes' : 'change'} lost: {toPut[u].map(clean).join(', ')}.</p>
 		{/each}
 	{/if}
+	{#if d.state !== 'review'}
+		{#each staysSaid(d, toPut) as x}
+			{@render stays(x.unit, staysText(x.unit, x.lines, 'then', undefined, x.at), 'notice')}
+		{/each}
+	{/if}
 	{#if d.merge || d.apply}
 		<section aria-label="Result">
 			<h3>Result</h3>
@@ -432,6 +446,7 @@
 							{#if lost.end}<p>{lost.end}</p>{/if}
 						</div>
 					{/if}
+					{@render stays(u.unit, staysText(u.unit, u.stays?.lines, 'after', old[u.unit]), 'notice')}
 					{#if u.no_copy}<p class="notice">{NO_COPY}</p>{/if}
 					{#if u.put_back?.length}<ul class="notice" aria-label="Old values of {clean(u.unit)}">{#each putBackLines(u) as l}<li>{l}</li>{/each}</ul>{/if}
 				{/each}
@@ -498,6 +513,7 @@
 					{#if s.end}<p>{s.end}</p>{/if}
 					{#if s.left}<details><summary><Icon name="chevron-right" size={18} />What isn't checked</summary><p>{SAVED_LEFT_OUT}</p></details>{/if}
 				</div>
+				{@render stays(c.unit, staysText(c.unit, c.stays, 'before', old[c.unit]), 'flag amber saved')}
 			{/each}
 			{#each d.revert_of ? Object.keys(reverted).sort() : [] as u}
 				{@const s = revertedText(u, reverted[u], (d.reverts?.length ?? 0) > 1)}

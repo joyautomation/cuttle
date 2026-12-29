@@ -5,6 +5,7 @@ package main
 // instance exists, the builder and its api.Service.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -221,7 +222,8 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 // lostValues is what the card asks for the values behind the names in an apply's result.
 func lostValues(h *serve.NautHost) func(context.Context, contract.UnitApply) api.LostUnit {
 	return func(ctx context.Context, u contract.UnitApply) api.LostUnit {
-		vs, why := h.LostValues(ctx, u.Unit, u.Commit, *u.Lost)
+		l := cmp.Or(u.Lost, u.Stays) // of one start
+		vs, why := h.LostValues(ctx, u.Unit, u.Commit, *l)
 		return api.LostUnit{Values: cardValues(vs), Why: why}
 	}
 }
@@ -324,7 +326,7 @@ func (s savedChecks) Has(unit string) (string, bool) { return s.inst.Nauts.HasSa
 
 func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, bool) {
 	a := s.inst.Twins.CheckSaved(ctx, s.inst.Nauts, id, unit, dir)
-	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines}, cardValues(a.Values), !a.Quiet
+	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines, Stays: a.Stays}, append(cardValues(a.Values), cardValues(a.StayValues)...), !a.Quiet
 }
 
 // liveValues is the context builder's read of a running unit's tags.

@@ -226,7 +226,7 @@ func TestAfterADeathTheNextStartSaysWhatWasLost(t *testing.T) {
 	// naut names one of two.
 	os.WriteFile(s.h.logPath("u"), []byte(refusedLine(strings.Replace(spRefused, "refused=1", "refused=2", 1))), 0o600)
 	stop()
-	if l, err := s.h.Lost(s.h.Ctx, "u", "c3", k); l != nil || !errors.Is(err, contract.ErrCutOff) {
+	if l, _, err := s.h.Lost(s.h.Ctx, "u", "c3", k); l != nil || !errors.Is(err, contract.ErrCutOff) {
 		t.Fatalf("cut short: %+v %v", l, err)
 	}
 	s.leftover(`{"tags":{"SP":86420,"Pulses":9007199254740993}}`)
@@ -240,7 +240,7 @@ func TestAfterADeathTheNextStartSaysWhatWasLost(t *testing.T) {
 	// This start's naut has no trouble with the saved values: that says nothing of the first load.
 	want := map[string]string{contract.LostType: "SP", contract.LostSome: ""}
 	for range 2 { // and the same again from the file, whatever became of the log
-		if l, err := s.h.Lost(s.h.Ctx, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), want) {
+		if l, _, err := s.h.Lost(s.h.Ctx, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), want) {
 			t.Fatalf("lost %+v %v", l, err)
 		}
 		os.WriteFile(s.h.logPath("u"), nil, 0o600)
@@ -268,7 +268,7 @@ func TestALogThatWasCutIsSaid(t *testing.T) {
 		os.WriteFile(s.h.logPath("u"), make([]byte, 4*maxLog+1), 0o600)
 		s.h.TrimLogs()
 		s.saves(after + " ")
-		if l, err := s.h.Lost(s.h.Ctx, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), want) {
+		if l, _, err := s.h.Lost(s.h.Ctx, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), want) {
 			t.Errorf("%s: %+v %v, want %v", after, l, err, want)
 		}
 	}
@@ -364,7 +364,7 @@ func TestALookThatWasCutShortIsNotKept(t *testing.T) {
 	}
 	over, cancel := context.WithCancel(s.h.Ctx)
 	cancel()
-	if l, err := s.h.Lost(over, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), map[string]string{contract.LostNotCompared: ""}) {
+	if l, _, err := s.h.Lost(over, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), map[string]string{contract.LostNotCompared: ""}) {
 		t.Errorf("the apply was cancelled: %+v %v", l, err)
 	}
 	// The save is there, the unit doesn't answer, and Cuttle ends right after the save was read.
@@ -374,7 +374,7 @@ func TestALookThatWasCutShortIsNotKept(t *testing.T) {
 	s.h.mu.Unlock()
 	ctx := s.h.Ctx
 	s.h.Ctx = &endsAt{ctx, 2}
-	l, err := s.h.Lost(ctx, "u", "c3", k)
+	l, _, err := s.h.Lost(ctx, "u", "c3", k)
 	s.h.Ctx = ctx
 	if l != nil || !errors.Is(err, contract.ErrCutOff) {
 		t.Errorf("Cuttle ended: %+v %v", l, err)

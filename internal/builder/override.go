@@ -153,7 +153,7 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 		if err := stillApproved(*x, r); err != nil {
 			return err
 		}
-		x.Decision = nil
+		x.Decision, x.Stays = nil, nil
 		noTrouble(x)
 		x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "not merged: " + why})
 		return nil

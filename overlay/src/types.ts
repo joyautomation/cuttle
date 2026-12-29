@@ -95,6 +95,8 @@ export interface UnitApply {
 	no_copy?: boolean;
 	undone?: Undone;
 	lost?: Lost;
+	/** what it goes on with although the change gave it a new initial value; nothing is lost */
+	stays?: Lost;
 	/** on a revert: what became of each old value that its approval was to put back */
 	put_back?: UndoneLine[];
 }
@@ -112,7 +114,10 @@ export interface Undo { of: UndoRef; with?: UndoRef[]; together?: UndoRef[]; out
 /** What the version that runs now didn't take over of what the unit had saved; names only. client.lost has the values. */
 export interface Lost { n: number; at: string; lines: UndoneLine[] }
 /** Without why and lines, every saved value fits. unit is empty while it isn't known which units it is about. */
-export interface SavedCheck { unit: string; at?: string; why?: string; lines?: UndoneLine[] }
+export interface SavedCheck { unit: string; at?: string; why?: string; lines?: UndoneLine[];
+	/** saved values that the unit goes on with although the change gives them a new initial value */
+	stays?: UndoneLine[] }
+/** started: what the new version started with instead; of a value that stays, the new initial value */
 export interface LostValue { kind: string; name: string; was?: string; started?: string }
 /** why there are no values: 'sign-in', the unit asks for one of its own; 'no-word', it can't be asked. */
 export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }>; reverted?: Record<string, RevertedUnit>; chosen?: Record<string, string[]> }
@@ -157,6 +162,8 @@ export interface Detail {
 	diff: Diff; twins: Twin[];
 	/** in review: what approving it would do to the saved values of each unit that it restarts; client.lost has the values */
 	saved?: SavedCheck[];
+	/** what the card said at the approval of saved values that win over new initial ones; names only */
+	stays?: { unit: string; at: string; lines: UndoneLine[] }[];
 	/** in review: the units that didn't take changes that main has, which approving this puts on them, newest first. client reads it live; empty when nothing is known. */
 	also_puts?: AlsoPut[];
 	/** on a change that can be reverted, and on a revert in review or one that failed for an overlap */

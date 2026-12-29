@@ -698,7 +698,7 @@ func (b *Builder) backToReview(ctx context.Context, r store.Request, kind store.
 
 func sendBack(id string, kind store.FlagKind, flagText, detail, url string) func(*store.Request) error {
 	return func(x *store.Request) error {
-		x.Decision = nil
+		x.Decision, x.Stays = nil, nil
 		clearRemoteFlags(x)
 		x.Flags = addFlag(x.Flags, store.Flag{Kind: kind, Severity: store.Red, Detail: flagText})
 		x.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Branch: remoteBranch(id), Detail: detail, URL: safeURL(url)}

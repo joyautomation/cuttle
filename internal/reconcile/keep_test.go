@@ -13,13 +13,14 @@ import (
 // keepHost is a fakeHost that keeps copies.
 type keepHost struct {
 	*fakeHost
-	tryErr   error
-	kept     Kept
-	got      []Kept // what each roll-back was given
-	well     int
-	lost     []string // each ask for what wasn't taken over
-	cut      bool     // Cuttle ends while it is asked
-	lostNone bool     // the version that starts takes all of it over
+	tryErr    error
+	kept      Kept
+	got       []Kept // what each roll-back was given
+	well      int
+	lost      []string // each ask for what wasn't taken over
+	cut       bool     // Cuttle ends while it is asked
+	staysOnly bool     // it takes all of it over, and a saved value wins over a new initial one
+	lostNone  bool     // the version that starts takes all of it over
 }
 
 func (k *keepHost) TryKeep(u string) error {
@@ -39,15 +40,18 @@ func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contrac
 	return &contract.Undone{Back: true}, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
-func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (*contract.Lost, error) {
+func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (lost, stays *contract.Lost, err error) {
 	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
 	if k.cut {
-		return nil, contract.ErrCutOff
+		return nil, nil, contract.ErrCutOff
+	}
+	if k.staysOnly {
+		return nil, &contract.Lost{N: 2, Lines: []contract.UndoneLine{{Kind: contract.StaysInit}}}, nil
 	}
 	if k.lostNone {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return &contract.Lost{N: 1, Lines: []contract.UndoneLine{{Kind: contract.UndoneSubstituteEnded}}}, nil
+	return &contract.Lost{N: 1, Lines: []contract.UndoneLine{{Kind: contract.UndoneSubstituteEnded}}}, &contract.Lost{N: 2}, nil
 }
 func (k *keepHost) Ending() bool { return k.cut && len(k.lost) > 0 }
 
@@ -175,8 +179,23 @@ func TestWhoIsAskedWhatWasLost(t *testing.T) {
 		t.Fatalf("after a roll-back: %+v, asked %q", res.Units[0], h.lost)
 	}
 	res, _ = r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
-	if ua := res.Units[0]; !ua.OK || ua.Lost == nil || !reflect.DeepEqual(h.lost, []string{"u b 7"}) {
+	if ua := res.Units[0]; !ua.OK || ua.Lost == nil || ua.Stays == nil || ua.Stays.N != 2 || !reflect.DeepEqual(h.lost, []string{"u b 7"}) {
 		t.Fatalf("%+v, asked %q", ua, h.lost)
+	}
+}
+
+// Nothing is lost, and a saved value stays: a second apply that finds the unit there says it again.
+func TestWhatStaysIsSaidAgain(t *testing.T) {
+	h, r := keepRig("a")
+	h.staysOnly = true
+	first, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
+	again, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
+	for _, res := range []contract.ApplyResult{again, first} {
+		ua := res.Units[0]
+		if !ua.OK || ua.Lost != nil || ua.Stays == nil || len(ua.Stays.Lines) != 1 || ua.Stays.Lines[0].Kind != contract.StaysInit || len(h.lost) != 1 {
+			t.Fatalf("%+v, asked %q", ua, h.lost)
+		}
+		ua.Stays.Lines[0].Kind = "" // each result has its own
 	}
 }
 

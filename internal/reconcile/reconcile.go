@@ -79,7 +79,8 @@ type Keeper interface {
 	// Lost is what unit, which runs commit well since the start that k is from, didn't take
 	// over of what it had saved: nil for nothing. It never takes long. The one error is
 	// contract.ErrCutOff: Cuttle ended before the answer was there, and the next start gives it.
-	Lost(ctx context.Context, unit, commit string, k Kept) (*contract.Lost, error)
+	// stays is what it goes on with although commit has a new initial value for it.
+	Lost(ctx context.Context, unit, commit string, k Kept) (lost, stays *contract.Lost, err error)
 }
 
 // Kept is what a start did about the unit's saved state. The zero value: it ended before
@@ -334,11 +335,15 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	case cur == req.Commit:
 		// Already there. An apply can follow the start that brought it there, as after a
 		// Cuttle that ended in the middle of one. What that start found the version didn't
-		// take over belongs to the change, so what was said of it stands.
-		if last, ok := r.LastApply(unit); ok && last.OK && !last.RolledBack && last.Commit == cur && last.Lost != nil {
-			l := *last.Lost
-			l.Lines = slices.Clone(l.Lines)
-			last.Lost = &l
+		// take over, and what it kept, belongs to the change, so what was said of it stands.
+		if last, ok := r.LastApply(unit); ok && last.OK && !last.RolledBack && last.Commit == cur && (last.Lost != nil || last.Stays != nil) {
+			for _, p := range []**contract.Lost{&last.Lost, &last.Stays} {
+				if *p != nil {
+					l := **p
+					l.Lines = slices.Clone(l.Lines)
+					*p = &l
+				}
+			}
 			return last
 		}
 		return ua // idempotent
@@ -441,7 +446,7 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 			kp.Well(ua.Unit)
 			if k != nil {
 				var cut error
-				if ua.Lost, cut = kp.Lost(ctx, ua.Unit, commit, *k); cut != nil {
+				if ua.Lost, ua.Stays, cut = kp.Lost(ctx, ua.Unit, commit, *k); cut != nil {
 					// The version is well. But a result without the list would stay for good.
 					ua.OK, ua.Error = false, cut.Error()
 				}

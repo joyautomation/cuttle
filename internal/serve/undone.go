@@ -23,8 +23,10 @@ type savedState struct {
 	ParamEdits map[string]struct {
 		AtMs int64 `json:"atMs"`
 	} `json:"paramEdits"`
-	Alarms map[string]savedAlarm `json:"alarms"`
-	Subst  struct {
+	// ParamBases are the initial values that the parameters' values were saved over.
+	ParamBases map[string]json.RawMessage `json:"paramBases"`
+	Alarms     map[string]savedAlarm      `json:"alarms"`
+	Subst      struct {
 		Entries []savedSubstitute `json:"entries"`
 	} `json:"substitutes"`
 	Push struct {

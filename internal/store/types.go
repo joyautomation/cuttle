@@ -37,6 +37,9 @@ type Request struct {
 	Comments    []Comment    `json:"comments"`
 	Flags       []Flag       `json:"flags"`
 	Decision    *Decision    `json:"decision,omitempty"`
+	// Stays is what the card said at the approval of the units' saved values that win over new
+	// initial values of the change: names only.
+	Stays []contract.UnitStays `json:"stays,omitempty"`
 	// Merge is main's HEAD after the approved round was rebased (if main
 	// had moved) and merged: the commit that was applied.
 	Merge string                `json:"merge,omitempty"`
