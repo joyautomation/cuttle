@@ -96,6 +96,7 @@ type walked struct {
 	path string
 	mode string
 	data []byte
+	size int // of the file, also when data isn't kept
 	oid  string
 }
 
@@ -236,7 +237,7 @@ func (w *walker) dir(fd int, rel string, depth int) error {
 			if st.Mode&0o111 != 0 {
 				mode = modeExec
 			}
-			x := walked{path: p, mode: mode, data: data}
+			x := walked{path: p, mode: mode, data: data, size: len(data)}
 			if top {
 				w.questions = append(w.questions, x)
 				continue

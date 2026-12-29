@@ -40,6 +40,7 @@ import (
 const (
 	DefaultMaxFile      = 8 << 20   // a file over this is refused
 	DefaultMaxTotal     = 256 << 20 // a tree over this fails the ingest
+	DefaultMaxYAML      = 32 << 20  // the units' YAML files together, see weight: each is parsed, some twice
 	DefaultMaxFiles     = 20000     // a tree with more entries fails the ingest
 	DefaultMaxDepth     = 32        // a directory deeper than this is refused
 	DefaultMaxQuestions = 64 << 10  // QUESTIONS.md over this is refused
@@ -82,6 +83,7 @@ type Repo struct {
 
 	MaxFile      int64
 	MaxTotal     int64
+	MaxYAML      int64
 	MaxFiles     int
 	MaxDepth     int
 	MaxQuestions int64
@@ -193,7 +195,7 @@ func OpenToRead(ctx context.Context, dir, scratch string) (*Repo, error) {
 		return nil, err
 	}
 	r := &Repo{git: git, dir: dir, scratch: scratch,
-		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxFiles: DefaultMaxFiles,
+		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxYAML: DefaultMaxYAML, MaxFiles: DefaultMaxFiles,
 		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, sync: syncPath,
 		durable: map[string]bool{}, synced: map[string]time.Time{}}
 	if err := r.prepScratch(); err != nil {
