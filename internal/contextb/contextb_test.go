@@ -212,3 +212,14 @@ func TestContextOfAUnitOnAnotherInstance(t *testing.T) {
 		}
 	}
 }
+
+func TestATagFileNamedAgainIsReadOnce(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "system.yaml", "version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n")
+	write(t, root, "units/u/nautilus.yaml", "tag-files: [a.yaml, ./a.yaml, gone.yaml, x/../gone.yaml]\n")
+	write(t, root, "units/u/a.yaml", "- { name: OnlyOnce, role: state }\n")
+	f := (&rd{root: root}).readUnit(root, "u")
+	if len(f.tags) != 1 || len(f.partial) != 1 {
+		t.Errorf("tags %v, not read %v", f.tags, f.partial)
+	}
+}

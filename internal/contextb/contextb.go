@@ -248,8 +248,10 @@ func (x *rd) readUnit(tree, unit string) *unitFacts {
 	}
 	f.tags = append(f.tags, tagsOf(man["tags"], "")...)
 	if tf, ok := man["tag-files"].([]any); ok {
+		seen := map[string]bool{} // a file that the list names again is read once
 		for _, p := range tf {
-			if s, ok := p.(string); ok {
+			if s, ok := p.(string); ok && !seen[safeJoin(root, s)] {
+				seen[safeJoin(root, s)] = true
 				if b, err := x.readFile(safeJoin(root, s)); err != nil {
 					f.partial = append(f.partial, clean(s, 100))
 				} else {

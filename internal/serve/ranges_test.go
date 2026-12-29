@@ -239,3 +239,17 @@ func TestInitialValuesInTagFiles(t *testing.T) {
 		t.Errorf("%v %v", got, ok)
 	}
 }
+
+// A file that the list names again, however it is written, is read once, at its last place.
+func TestATagFileNamedAgainIsReadOnce(t *testing.T) {
+	dir := rangeDir(t, "  []\ntag-files: [a.yaml, b.yaml"+strings.Repeat(", ./a.yaml", 50)+", c.yaml]\n")
+	for name, text := range map[string]string{"a.yaml": "- { name: One, max: 1 }\n", "b.yaml": "- { name: One, max: 2 }\n", "c.yaml": "- { name: One, max: 3 }\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts, err := readTags(dir)
+	if err != nil || len(ts) != 3 || *ts[0].Max != 2 || *ts[1].Max != 1 || *ts[2].Max != 3 {
+		t.Errorf("%v, %d tags", err, len(ts))
+	}
+}

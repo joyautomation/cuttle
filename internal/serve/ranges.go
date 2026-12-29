@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -47,9 +48,19 @@ func readTags(dir string) ([]writtenTag, error) {
 	if err := readYAML(root, "nautilus.yaml", &m); err != nil {
 		return nil, err
 	}
-	for _, f := range m.TagFiles {
+	// A file that the list names again is read once, at its last place: of two tags with one name
+	// the later counts.
+	seen := map[string]bool{}
+	var files []string
+	for _, f := range slices.Backward(m.TagFiles) {
+		if f = path.Clean(f); !seen[f] {
+			seen[f] = true
+			files = append(files, f)
+		}
+	}
+	for _, f := range slices.Backward(files) {
 		var ts []writtenTag // a bare list
-		if err := readYAML(root, path.Clean(f), &ts); err != nil {
+		if err := readYAML(root, f, &ts); err != nil {
 			return nil, err
 		}
 		m.Tags = append(m.Tags, ts...)

@@ -219,8 +219,13 @@ func (r *Repo) unitYAML(ctx context.Context, commit string) (map[string][]byte, 
 // the unit's root and its ancestors (units/ and the repo root): "state-dir:
 // ." must not freeze the whole unit. The key's change itself is flagged.
 func pointedFiles(m string, data []byte) map[string]string {
-	out := map[string]string{}
 	k, err := sensitive(data)
+	return pointedBy(m, k, err)
+}
+
+// pointedBy is pointedFiles for who has read the file.
+func pointedBy(m string, k keys, err error) map[string]string {
+	out := map[string]string{}
 	if err != nil {
 		return out
 	}
@@ -250,8 +255,9 @@ var errYAML = errors.New("manifest too large or too deep")
 
 // keys is what sensitive finds in one YAML file.
 type keys struct {
-	vals map[string]val // each sensitive key's path in the file → its value
-	ptrs []pointer      // the file and dir names inside sensitive values
+	vals  map[string]val // each sensitive key's path in the file → its value
+	ptrs  []pointer      // the file and dir names inside sensitive values
+	spent int            // of the budget: the work of reading the file
 }
 
 // val is one sensitive key's value, as text, and the key's name: one of
@@ -281,6 +287,7 @@ func sensitive(data []byte) (keys, error) {
 	for i := 0; ; i++ {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); err == io.EOF {
+			out.spent = 2000000 - budget
 			return out, nil
 		} else if err != nil {
 			return keys{}, err

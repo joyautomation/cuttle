@@ -203,6 +203,80 @@ func checkID(id string) error {
 	return nil
 }
 
+const (
+	// nodeWeight is what a node of a YAML file counts in MaxYAML, when that is more than the
+	// file's bytes: aliases let a small file be as much work as a large one.
+	nodeWeight = 4
+	// refusedWeight is the least that a changed file which is refused counts: it may have been
+	// read nearly to its end, however small it is.
+	refusedWeight = 1 << 20
+)
+
+// weight is what a unit YAML file counts in MaxYAML; k is what sensitive found in it.
+func weight(data []byte, k keys) int {
+	return max(len(data), nodeWeight*k.spent)
+}
+
+// readUnitYAML reads the agent's changed unit YAML files and says why each that doesn't read
+// doesn't. Every one is parsed again by ManifestKeys, so the tree that would result may not weigh
+// more than MaxYAML: tooMuch, and no more of them are read then. A tree that weighs no more
+// than main does passes, if main is past it already.
+func (r *Repo) readUnitYAML(w *walker, base map[string]entry, named map[string]string, onMain map[string]int) (map[string]error, bool) {
+	had, has := 0, 0
+	var paths []string
+	for p, n := range onMain {
+		had += n
+		if f, ok := w.files[p]; ok && f.data == nil {
+			has += n // unchanged
+		} else if _, is := under(named, p); !ok && (is || builder.Protected(p) || w.keptAt(p) || Skip(p)) {
+			has += n // main's stays
+		}
+	}
+	for p, f := range w.files {
+		if isUnitYAML(p) && f.data != nil {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	errs := map[string]error{}
+	for _, p := range paths {
+		old, was := base[p]
+		if _, is := under(named, p); is || builder.Protected(p) || was && !exported(p, old) {
+			has += onMain[p] // refused whatever it says
+			continue
+		}
+		data := w.files[p].data
+		// What reads the file later goes by yamlfile's rule, so it must hold here.
+		err := yamlfile.Check(data)
+		var k keys
+		if err == nil {
+			k, err = sensitive(data)
+		}
+		n := weight(data, k)
+		if err != nil {
+			errs[p], n = err, max(n, refusedWeight, onMain[p]) // main's stays
+		}
+		has += n
+		if int64(has) > r.MaxYAML && has > had {
+			return errs, true
+		}
+	}
+	return errs, int64(has) > r.MaxYAML && has > had
+}
+
+// whyUnitYAML is the refusal's words for a unit YAML file that doesn't read.
+func whyUnitYAML(err error) string {
+	switch {
+	case errors.Is(err, yamlfile.ErrSameKey):
+		return "a unit YAML file that has the same key twice in one mapping"
+	case errors.Is(err, yamlfile.ErrTooManyKeys):
+		return "a unit YAML file that has too many keys in one mapping, or in several large ones (2,000 in one is the most)"
+	case errors.Is(err, errYAML), errors.Is(err, yamlfile.ErrTooLarge):
+		return "a unit YAML file that is too large or too deep to check, counting what its aliases repeat"
+	}
+	return "a unit YAML file that doesn't parse"
+}
+
 // Ingest implements builder.Workspace. It reads the agent's tree at dir
 // with no-follow opens and builds a commit on req/<id> whose parent is
 // parent,:
@@ -240,12 +314,15 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if err != nil {
 		return builder.Ingested{}, err
 	}
-	named := map[string]string{}
+	named, onMain := map[string]string{}, map[string]int{}
 	for m, data := range yml {
-		for p, why := range pointedFiles(m, data) {
+		k, err := sensitive(data)
+		onMain[m] = weight(data, k)
+		for p, why := range pointedBy(m, k, err) {
 			named[p] = why
 		}
 	}
+	read, tooMuch := r.readUnitYAML(w, base, named, onMain)
 	refused = w.refused
 	changes := map[string]entry{}
 	var changed []string
@@ -272,19 +349,12 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			// One that doesn't parse protects nothing it names, and
 			// ManifestKeys can't compare it. The why is
 			// fixed: the parse error holds the agent's text.
-			// What reads the file later goes by yamlfile's rule, so it must hold here.
-			err := yamlfile.Check(f.data)
-			if err == nil {
-				_, err = sensitive(f.data)
+			if err := read[p]; err != nil {
+				refused = append(refused, builder.Refusal{Path: p, Why: whyUnitYAML(err)})
+				continue
 			}
-			if err != nil {
-				why := "a unit YAML file that doesn't parse"
-				if errors.Is(err, yamlfile.ErrSameKey) {
-					why = "a unit YAML file that has the same key twice in one mapping"
-				} else if errors.Is(err, errYAML) || errors.Is(err, yamlfile.ErrTooLarge) {
-					why = "a unit YAML file that is too large or too deep to check, counting what its aliases repeat"
-				}
-				refused = append(refused, builder.Refusal{Path: p, Why: why})
+			if tooMuch {
+				refused = append(refused, builder.Refusal{Path: p, Why: fmt.Sprintf("a unit YAML file, and they would be more than %d MiB together, counting what is slow to read", r.MaxYAML>>20)})
 				continue
 			}
 		}

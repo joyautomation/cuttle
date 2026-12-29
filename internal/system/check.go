@@ -547,7 +547,12 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 			if tf.Kind != yaml.SequenceNode || len(tf.Content) > maxTagsFiles {
 				c.add(u, file, IDManifest, "tag-files is not a list of at most %d files", maxTagsFiles)
 			} else {
+				read := map[string]bool{} // a file that the list names again is read once
 				for _, f := range tf.Content {
+					if read[path.Clean(f.Value)] {
+						continue
+					}
+					read[path.Clean(f.Value)] = true
 					c.tagFile(u, dir, f.Value, info)
 				}
 			}
