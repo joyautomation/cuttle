@@ -89,6 +89,7 @@ type requestView struct {
 	Summary      *words       `json:"summary,omitempty"`
 	Assumptions  []words      `json:"assumptions"`
 	Overrides    []words      `json:"overrides"`
+	WhatMoves    *movesView   `json:"what_moves,omitempty"`
 	Flags        []flagView   `json:"flags"`
 	Gate         []gateView   `json:"gate"`
 	Files        []fileView   `json:"files"`
@@ -323,6 +324,16 @@ func notConfirmed(e []contract.Elsewhere) []contract.Elsewhere {
 	return out
 }
 
+// movesView is what the agent says about what moves (api.Moves). NotSaid are the cases
+// without an answer, and Other is what stands there and answers none.
+type movesView struct {
+	Said    []words  `json:"said"`
+	NotSaid []string `json:"not_said"`
+	Other   []words  `json:"answers_no_case,omitempty"`
+	Nothing *words   `json:"nothing_moves,omitempty"`
+	Note    string   `json:"note"`
+}
+
 // viewRequest fills the card's view, the most telling part first: what
 // doesn't fit is the oldest comments and answers.
 func viewRequest(d api.Detail) requestView {
@@ -391,6 +402,37 @@ func viewRequest(d api.Detail) requestView {
 			v.Summary = rm.fit(rm.quote(byAgent, f.Summary, 3000))
 			v.Assumptions = quotes(byAgent, f.Assumptions, 500)
 			v.Overrides = quotes(byAgent, f.Overrides, 500)
+		}
+		if m := d.Moves; m != nil {
+			x := &movesView{NotSaid: []string{}, Note: "Cuttle checks only that each case has an answer, not whether an answer is right."}
+			said := []string{}
+			for _, a := range m.Lines {
+				if a.How == "" {
+					x.NotSaid = append(x.NotSaid, a.Case)
+					continue
+				}
+				said = append(said, a.Case+" | "+a.How+" | "+a.Answer)
+			}
+			x.Said = quotes(byAgent, said, 500)
+			if len(m.Other) > 0 {
+				x.Other = quotes(byAgent, m.Other, 500)
+			}
+			if m.Nothing != "" {
+				x.Nothing = rm.fit(rm.quote(byAgent, m.Nothing, 500))
+			}
+			if m.Unknown {
+				x.Note = "Cuttle can't tell whether something moves here."
+				if m.Nothing == "" && !m.NoReason {
+					x.Note = "The agent didn't say whether something moves, and Cuttle can't tell."
+					if len(m.Other) > 0 {
+						x.Note = "Nothing that the agent wrote there is a line that Cuttle can read, and Cuttle can't tell whether something moves."
+					}
+				}
+			}
+			if m.NoReason {
+				x.Note = "The agent says that nothing moves, and gave no reason. " + x.Note
+			}
+			v.WhatMoves = x
 		}
 		var gate []gateView
 		for _, g := range l.Gate {

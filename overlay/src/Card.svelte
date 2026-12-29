@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
+	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { askedBeside, besideText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -208,6 +208,7 @@
 	let sure = $state('');
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
 	const unseen = $derived(screenNotices(round));
+	const moves = $derived(d?.moves ? movesOf(d.moves) : undefined);
 	const beside = $derived(d ? askedBeside(d) : undefined);
 	const questions = $derived(d?.state === 'questions' ? (round?.questions ?? []) : []);
 	// Reset typed answers only when the questions themselves change, not on every reload.
@@ -308,6 +309,20 @@
 			<h3>Summary</h3><Prose text={round.final.summary} />
 			{#if round.final.assumptions.length}<h3>Assumptions</h3>{#each round.final.assumptions as a}<Prose text={'- ' + a} />{/each}{/if}
 			{#if round.final.overrides.length}<h3>Overrides</h3>{#each round.final.overrides as a}<Prose text={'- ' + a} />{/each}{/if}
+		</section>
+	{/if}
+
+	{#if moves}
+		<section aria-label="What moves">
+			<h3>What the agent says about what moves</h3>
+			{#if moves.amber}<p class="flag amber">{moves.amber}</p>{/if}
+			{#if moves.nothing}<div class="move"><b>Nothing moves</b> <small>the agent says</small><Prose text={moves.nothing} /></div>{/if}
+			{#each moves.lines as l}
+				{#if l.how}<div class="move"><b>{clean(l.name)}</b> <small>{clean(l.how)}</small><Prose text={l.answer} /></div>
+				{:else}<p class="flag amber"><b>{clean(l.name)}</b>: not said</p>{/if}
+			{/each}
+			{#if moves.other.length}<div class="move"><b>Also written there</b>{#each moves.other as o}<Prose text={'- ' + o} />{/each}</div>{/if}
+			{#if moves.note}<p class="note">{moves.note}</p>{/if}
 		</section>
 	{/if}
 
@@ -623,6 +638,7 @@
 	button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 16px; min-height: 44px; font: inherit; }
 	button.reject { color: #ff8a80; border-color: #6b3a37; background: transparent; }
 	button.primary { background: #1d4d2b; border-color: #2f7a45; } button[disabled] { opacity: 0.5; cursor: default; }
+	.move { margin: 8px 0; } .move small { opacity: .75; }
 	.notice { color: #f0b429; }
 	.unread { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; margin: 0; padding: 10px 12px; background: #232321; border: 1px solid #666; border-radius: 8px; pointer-events: none; }
 	.unread.lost { pointer-events: auto; display: flex; gap: 8px; align-items: flex-start; }

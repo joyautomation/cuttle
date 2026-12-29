@@ -324,9 +324,12 @@ type Round struct {
 	// QuestionsBackground is what QUESTIONS.md says around its questions.
 	QuestionsBackground string        `json:"questions_background,omitempty"`
 	Final               *FinalMessage `json:"final,omitempty"`
-	Commit              string        `json:"commit"` // the ingested commit on req/<id>
-	Tree                string        `json:"tree"`   // its tree hash: approving merges only this tree
-	Gate                []GateStep    `json:"gate"`
+	// Moves is what Cuttle can tell of whether the change since the base can move anything
+	// (MovesOutput, MovesUnsure). "": it touches nothing that controls, or it is a revert.
+	Moves  string     `json:"moves,omitempty"`
+	Commit string     `json:"commit"` // the ingested commit on req/<id>
+	Tree   string     `json:"tree"`   // its tree hash: approving merges only this tree
+	Gate   []GateStep `json:"gate"`
 }
 
 // FinalMessage is the agent's last message in the fixed shape
@@ -337,7 +340,41 @@ type FinalMessage struct {
 	Assumptions  []string `json:"assumptions"`
 	Overrides    []string `json:"overrides"`
 	UnitsChanged []string `json:"units_changed"`
+	// Moves are the answers to the cases that anything that moves must have one for;
+	// NothingMoves is why the agent says that nothing does, NothingNoWhy that it says so
+	// without a reason, and MovesOther what it wrote there in another shape. Left out when empty: a record from before has the same bytes.
+	Moves        []MoveAnswer `json:"moves,omitempty"`
+	NothingMoves string       `json:"nothing_moves,omitempty"`
+	NothingNoWhy bool         `json:"nothing_moves_no_reason,omitempty"`
+	MovesOther   []string     `json:"moves_other,omitempty"`
 }
+
+// Round.Moves.
+const (
+	MovesOutput = "output" // control changed, in a unit with an output before or after
+	MovesUnsure = "unsure" // control changed, and no output is declared: nobody can tell
+)
+
+// MoveAnswer is what the agent says happens in one case, and where it has that from. An empty
+// How, only in what a person is shown, is a case without an answer.
+type MoveAnswer struct {
+	Case   string `json:"case"`
+	How    string `json:"how,omitempty"`
+	Answer string `json:"answer,omitempty"`
+}
+
+// MoveAnswer.Case and How, as the brief has them and the agent writes them.
+const (
+	MoveSignalLost  = "signal lost"
+	MovePowerBack   = "power back"
+	MoveLimitByHand = "limit by hand"
+	MoveMoreDemand  = "more demand"
+	MoveTwoAtOnce   = "two at once"
+
+	MoveAsked   = "asked"
+	MoveSaid    = "said"
+	MoveAssumed = "assumed"
+)
 
 // GateStepName names a step of the gate.
 type GateStepName string

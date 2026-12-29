@@ -141,7 +141,7 @@ Follow AGENTS.md at the root of the tree. In short:
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
 - Keep the change small enough to review: about 400 changed lines, not counting tests. When the request needs more, build the first part that works by itself, and say in the summary what is left.
-- End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed.
+- End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed, ## What moves.
 
 ## A new unit
 
@@ -149,6 +149,18 @@ When the request needs a unit that isn't there yet:
 - Assign it: in system.yaml, add { unit: <name>, on: <instance> } under assign. A unit that no instance has never runs, and the checks refuse it.
 - Simulate it: no real driver, device or address in nautilus.yaml. A program with a task of its own plays the equipment and moves the values, so that a person can watch the unit work. Give a tag that this program writes the role state: with no driver, nothing feeds an input.
 - Test it: a file <something>_test.yaml in the unit, with a test for each thing that the request says the unit does.
+
+## What moves
+
+When you change a program, a manifest, a tag file or anything else that controls, and something in the unit can move or act (a pump, a valve, a heater), simulated or not, say under ## What moves what happens in each of these cases. Write one line for each, with these names:
+- signal lost | <from> | <what happens when a signal that it goes by is lost or bad>
+- power back | <from> | <what happens when power or the controller comes back>
+- limit by hand | <from> | <what happens at a high or low limit while it is run by hand>
+- more demand | <from> | <what happens when more is needed than one machine can give>
+- two at once | <from> | <what happens when two run, or are called for, at the same time>
+<from> is one word: asked (you asked it), said (the person said it) or assumed (neither). A case that can't come up here gets its line too: assumed, and why it can't. When the person has to decide a case, ask it like any other question.
+Answer all five in every round, for the change as a whole, and look again at what an earlier request assumed: what did no harm can be wrong once something is controlled by it.
+When nothing moves, write one line instead: - nothing moves | <why>. The reviewer sees each case without a line as not said.
 `)
 	if guide {
 		fmt.Fprintf(&b, guideRules, GuideFile)
@@ -284,6 +296,9 @@ func ParseFinal(text string) *store.FinalMessage {
 			case "units changed":
 				section, found = "units", true
 				continue
+			case "what moves":
+				section, found = "moves", true
+				continue
 			}
 		}
 		item := strings.TrimSpace(strings.TrimLeft(t, "-*"))
@@ -296,6 +311,8 @@ func ParseFinal(text string) *store.FinalMessage {
 			f.Overrides = appendItem(f.Overrides, item)
 		case "units":
 			f.UnitsChanged = appendItem(f.UnitsChanged, item)
+		case "moves":
+			parseMove(f, item)
 		}
 	}
 	if !found {

@@ -75,6 +75,8 @@ type Workspace interface {
 	// another whose protected keys (password-file, tls,
 	// state-dir, audit, retain) changed, or that don't parse.
 	ManifestKeys(ctx context.Context, from, to string) ([]KeyChange, error)
+	// Declared is what the units' manifests say at commit about what they drive.
+	Declared(ctx context.Context, commit string) (Declared, error)
 	// CaseCollisions lists the names that one commit or the other holds
 	// side by side, that a Mac or Windows disk takes for one, and that the
 	// change from one commit to the other touches.

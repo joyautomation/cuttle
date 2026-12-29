@@ -749,6 +749,7 @@ func (s *Service) bare(r store.Request) api.Detail {
 	d := api.Detail{Request: shown, Reverts: reverts, Lease: lease, CostUSD: spent(r), Twins: s.Builder.TwinLinks(r.ID), Diff: emptyDiff()}
 	if l := r.Latest(); l != nil {
 		d.Round, d.Commit, d.Tree, d.TimedOut = l.N, l.Commit, l.Tree, l.TimedOut
+		d.Moves = movesOf(r)
 	}
 	return d
 }

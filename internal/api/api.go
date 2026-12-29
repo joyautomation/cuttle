@@ -145,14 +145,17 @@ type Detail struct {
 	Reverts []string `json:"reverts,omitempty"`
 	// Lease shadows the request's own: the runner's name, the round and
 	// the times, never the ids.
-	Lease    *LeaseView          `json:"lease,omitempty"`
-	Round    int                 `json:"round"` // the latest round's N, 0 before the first
-	Commit   string              `json:"commit,omitempty"`
-	Tree     string              `json:"tree,omitempty"`
-	TimedOut bool                `json:"timed_out"`
-	CostUSD  float64             `json:"cost_usd"` // all rounds
-	Diff     Diff                `json:"diff"`
-	Twins    []contract.TwinLink `json:"twins"`
+	Lease    *LeaseView `json:"lease,omitempty"`
+	Round    int        `json:"round"` // the latest round's N, 0 before the first
+	Commit   string     `json:"commit,omitempty"`
+	Tree     string     `json:"tree,omitempty"`
+	TimedOut bool       `json:"timed_out"`
+	CostUSD  float64    `json:"cost_usd"` // all rounds
+	Diff     Diff       `json:"diff"`
+	// Moves is set when the latest round's change touches what controls a unit. After a clean
+	// rebase the answers are the agent's from before it.
+	Moves *Moves              `json:"moves,omitempty"`
+	Twins []contract.TwinLink `json:"twins"`
 	// Saved is what approving it would do to the units' saved values, in review, for a person.
 	// That includes units that it doesn't change: one that lacks a change that main has gets that
 	// with it, and one that is down is started. A unit that it gives another version, or starts,
@@ -1142,4 +1145,19 @@ func UnitsV1(units []UnitStatus) []UnitV1 {
 		out = append(out, v)
 	}
 	return out
+}
+
+// Moves is what the agent says about what moves, against the fixed list of cases. Cuttle says
+// only whether a case is answered, never whether an answer is right.
+type Moves struct {
+	// Lines are all the cases, in order; one without How has no answer. Empty when Unknown.
+	Lines []store.MoveAnswer `json:"lines"`
+	// Unknown: Cuttle can't tell whether something moves here, and the agent answered no case.
+	Unknown bool `json:"unknown,omitempty"`
+	// Nothing is why the agent says that nothing moves; "" when it doesn't say that.
+	Nothing string `json:"nothing,omitempty"`
+	// NoReason: the agent says that nothing moves, and not why.
+	NoReason bool `json:"no_reason,omitempty"`
+	// Other is what the agent wrote there that answers no case.
+	Other []string `json:"other,omitempty"`
 }

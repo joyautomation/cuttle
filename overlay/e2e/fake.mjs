@@ -102,6 +102,15 @@ export function start(frontPort, unitPort, opts = {}) {
 		step('rig', false, { severity: 'error', id: 'hmi/render-error', message: 'in the browser run, by naut or a page: "hmi: screen / (phone): throws: Error: boom". The gate\'s browser has no WebGL.' }));
 	details['r-screens'] = opened;
 
+	// What the agent says about what moves: with a case missing, nothing at all, and that nothing does.
+	const moves = clone(fixture('detail_moves')); moves.id = 'r-moves'; details['r-moves'] = moves;
+	const still = clone(fixture('detail_moves_nothing')); still.id = 'r-moves-nothing'; details['r-moves-nothing'] = still;
+	const mute = clone(still); mute.id = 'r-moves-mute'; mute.moves = { lines: [], unknown: true }; details['r-moves-mute'] = mute;
+	const bare = clone(fixture('detail_moves_no_reason')); bare.id = 'r-moves-bare'; details['r-moves-bare'] = bare;
+	const none = clone(moves); none.id = 'r-moves-none'; none.moves = { lines: moves.moves.lines.map((l) => ({ case: l.case })) }; details['r-moves-none'] = none;
+	details['r-words'].moves = { lines: [{ case: 'signal lost', how: 'assumed', answer: W('lostanswer') }, { case: 'power back' }], nothing: W('nothing'), other: [W('other')] };
+	hostile.moves = { lines: [{ case: HOSTILE, how: HOSTILE, answer: HOSTILE }], other: [HOSTILE] };
+
 	// The wait on the remote and pickups.
 	const add = (id, from, more) => (details[id] = Object.assign(clone(from), { id }, more));
 	// What a twin says it does differently, and a twin that was not started.

@@ -915,6 +915,11 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 		if err != nil {
 			return err
 		}
+		if l.Kind != store.RoundRevert { // Cuttle made that one
+			if l.Moves, err = b.movesIn(ctx, x.Base, ing.Commit, changed); err != nil {
+				return err
+			}
+		}
 		x.Flags = withTopology(Flags(*x, changed, ing, *l, keys), topo)
 		if f := TestsChanged(diffs); f != nil {
 			x.Flags = append(x.Flags, *f)
@@ -1442,11 +1447,17 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		if err != nil {
 			return err
 		}
+		moves := ""
+		if x := workedRound(r); x != nil && x.Kind != store.RoundRevert {
+			if moves, err = b.movesIn(ctx, head, rp.Commit, changed); err != nil {
+				return err
+			}
+		}
 		now := b.Now().UTC()
 		rebase = func(x *store.Request) {
 			x.Base = head
 			round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent,
-				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree,
+				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree, Moves: moves,
 				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
 			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, topo, round, seen)
