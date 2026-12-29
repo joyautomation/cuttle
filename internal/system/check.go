@@ -1,7 +1,6 @@
 package system
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -16,6 +15,8 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // This file is `cuttle check`: the rules across a system repo that
@@ -354,9 +355,12 @@ func (c *checker) loadNode(unit, rel string, wantMap bool) (*yaml.Node, error) {
 		c.add(unit, rel, IDManifest, "%v", err)
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
+	dec, err := yamlfile.Decoder(data)
+	if err == nil {
+		err = dec.Decode(&doc)
+	}
+	if err != nil {
 		e := fmt.Errorf("does not parse: %v", err)
 		if errors.Is(err, io.EOF) {
 			e = errors.New("is empty")

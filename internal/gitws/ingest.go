@@ -17,6 +17,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // entry is one blob in a tree.
@@ -271,9 +272,16 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			// One that doesn't parse protects nothing it names, and
 			// ManifestKeys can't compare it. The why is
 			// fixed: the parse error holds the agent's text.
-			if _, err := sensitive(f.data); err != nil {
+			// What reads the file later goes by yamlfile's rule, so it must hold here.
+			err := yamlfile.Check(f.data)
+			if err == nil {
+				_, err = sensitive(f.data)
+			}
+			if err != nil {
 				why := "a unit YAML file that doesn't parse"
-				if errors.Is(err, errYAML) {
+				if errors.Is(err, yamlfile.ErrSameKey) {
+					why = "a unit YAML file that has the same key twice in one mapping"
+				} else if errors.Is(err, errYAML) || errors.Is(err, yamlfile.ErrTooLarge) {
 					why = "a unit YAML file that is too large or too deep to check, counting what its aliases repeat"
 				}
 				refused = append(refused, builder.Refusal{Path: p, Why: why})

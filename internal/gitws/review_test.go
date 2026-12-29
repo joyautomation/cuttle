@@ -72,7 +72,7 @@ func TestReviewManifestKeys(t *testing.T) {
 	}
 	ref := refusedPaths(ing)
 	if ref["units/e/state/bdseq"] == "" || ref["units/e/pki/client.pem"] == "" || ref["units/e/programs/a.st"] != "" || ref["units/f/hmi/page.svelte"] != "" ||
-		ref["units/a/nautilus.yaml"] != "a unit YAML file that doesn't parse" {
+		ref["units/a/nautilus.yaml"] != "a unit YAML file that has the same key twice in one mapping" {
 		t.Fatalf("refused %v", ref)
 	}
 	keys, err := r.ManifestKeys(ctx, main, ing.Commit)

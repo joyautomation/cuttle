@@ -1,7 +1,6 @@
 package gitws
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"path"
@@ -10,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // Declared implements builder.Workspace. It looks for outputs in every YAML file of a unit but
@@ -119,8 +119,12 @@ type decl struct {
 }
 
 func readDecl(data []byte, budget *int) decl {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
 	d := decl{tagFiles: map[string]bool{}, whole: true, budget: budget}
+	dec, err := yamlfile.Decoder(data)
+	if err != nil {
+		d.whole = false
+		return d
+	}
 	for d.spend(nil) {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); err == io.EOF {

@@ -2,7 +2,6 @@
 package system
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -53,7 +52,10 @@ func Parse(data []byte) (*System, error) {
 		return nil, fmt.Errorf("system.yaml: %w", err)
 	}
 	var s System
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec, err := yamlfile.Decoder(data)
+	if err != nil {
+		return nil, fmt.Errorf("system.yaml: %w", err)
+	}
 	dec.KnownFields(true)
 	if err := dec.Decode(&s); err != nil {
 		if errors.Is(err, io.EOF) {

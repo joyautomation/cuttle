@@ -1,7 +1,6 @@
 package gitws
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // SensitiveKeys are the manifest keys that a request must not
@@ -273,7 +273,10 @@ func sensitive(data []byte) (keys, error) {
 	if data == nil {
 		return out, nil
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec, err := yamlfile.Decoder(data)
+	if err != nil {
+		return keys{}, errYAML
+	}
 	budget := 2000000 // see spend: a big tag file passes, a bomb doesn't
 	for i := 0; ; i++ {
 		var doc yaml.Node
