@@ -267,10 +267,13 @@ func TestOnlyWhatIsOfferedGoesIn(t *testing.T) {
 	e := savedSetup(t)
 	x := e.inReview(lift("x"))
 	var w *store.WrongStateError
-	if err := e.approves(x, "t1"); !errors.As(err, &w) || w.Why != whyPutChanged || len(e.f.kept) != 0 {
-		t.Errorf("a tick that a change doesn't offer: %v", err)
+	for _, why := range []string{whyPutUnknown, whyPutChanged} { // before its saved values are checked, and after
+		if err := e.approves(x, "t1"); !errors.As(err, &w) || w.Why != why || len(e.f.kept) != 0 {
+			t.Errorf("a tick that a change doesn't offer: %v, want %q", err, why)
+		}
+		e.want(x, store.Review)
+		e.b.Step(e.ctx)
 	}
-	e.want(x, store.Review)
 	if _, err := e.s.Approve(e.ctx, front, "../x", api.ApproveBody{PutBack: []string{"t1"}}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("%v", err)
 	}
