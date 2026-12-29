@@ -34,6 +34,8 @@ var fixtures = map[string]func() any{
 	"detail_moves.json":            func() any { return new(Detail) },
 	"detail_moves_nothing.json":    func() any { return new(Detail) },
 	"detail_moves_no_reason.json":  func() any { return new(Detail) },
+	"detail_drawing.json":          func() any { return new(Detail) },
+	"detail_drawing_dropped.json":  func() any { return new(Detail) },
 	"detail_rejected.json":         func() any { return new(Detail) },
 	"detail_gating.json":           func() any { return new(Detail) },
 	"detail_withdrawn.json":        func() any { return new(Detail) },
@@ -247,7 +249,7 @@ func TestFixturesCoverEveryField(t *testing.T) {
 			"detail_questions.json", "detail_working.json", "detail_applied.json", "detail_apply_failed.json", "detail_queued.json",
 			"detail_failed_runner.json", "detail_waiting.json", "detail_personal.json", "detail_remote.json", "detail_gating.json", "detail_withdrawn.json",
 			"detail_override.json", "detail_override_blocked.json", "detail_overrode.json", "detail_remote_down.json", "detail_ahead.json", "detail_ahead_again.json", "detail_apply_blocked.json", "detail_apply_starts.json", "detail_remote_no_ci.json",
-			"detail_undo.json", "detail_undo_overlap.json", "detail_undo_gone.json", "detail_undo_together.json", "detail_undo_several.json", "detail_undo_many.json", "detail_moves.json", "detail_moves_nothing.json", "detail_moves_no_reason.json"}},
+			"detail_undo.json", "detail_undo_overlap.json", "detail_undo_gone.json", "detail_undo_together.json", "detail_undo_several.json", "detail_undo_many.json", "detail_moves.json", "detail_moves_nothing.json", "detail_moves_no_reason.json", "detail_drawing.json", "detail_drawing_dropped.json"}},
 		{reflect.TypeOf(InstanceStatus{}), []string{"instance.json"}},
 		{reflect.TypeOf(LostResponse{}), []string{"lost.json"}},
 		{reflect.TypeOf(ListResponse{}), []string{"list.json", "list_no_ci.json"}},
@@ -276,6 +278,9 @@ func TestFixturesCoverEveryField(t *testing.T) {
 			delete(want, k)
 		}
 		for k := range want {
+			if strings.HasPrefix(k, "rounds[].drawing_back") { // the store's alone, scrubbed whole
+				continue
+			}
 			if !got[diffKinds.ReplaceAllString(k, "diff.*")] {
 				missing = append(missing, k)
 			}

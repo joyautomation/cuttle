@@ -171,11 +171,19 @@ func TestHMIBuildStep(t *testing.T) {
 	}
 }
 
-func TestNoTestOrHMIStepWhenCheckFails(t *testing.T) {
+// A unit that doesn't compile has nothing to test or build. That is said, and is no pass.
+func TestTestAndBuildAreSaidNotToRunWhenItDoesntCompile(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"u": {"check.json": dirty, "check.exit": "1", "u_test.yaml": "x", "hmi/x": ""}})
 	st := runChanged(t, g, exp, []string{"units/u/x"}, "u")
-	if steps(st, store.StepTest, "u") != nil || steps(st, store.StepHMIBuild, "u") != nil || allOK(st) {
-		t.Fatalf("%+v", st)
+	for _, n := range []store.GateStepName{store.StepTest, store.StepHMIBuild} {
+		s := steps(st, n, "u")
+		if s == nil || s.OK || s.Finished || s.OnlyRules() || len(s.Diagnostics) != 1 || s.Diagnostics[0].ID != skippedID || !strings.Contains(s.Diagnostics[0].Message, "NOT run") {
+			t.Errorf("%s: %+v", n, s)
+		}
+	}
+	g, exp = setup(t, map[string]map[string]string{"u": {"check.json": dirty, "check.exit": "1"}})
+	if st := runChanged(t, g, exp, []string{"units/u/x"}, "u"); steps(st, store.StepHMIBuild, "u") != nil {
+		t.Errorf("a step for a unit without a screen: %+v", st)
 	}
 }
 
@@ -260,11 +268,11 @@ func TestHMIDetection(t *testing.T) {
 	}
 }
 
-func TestHMISkippedAfterFailedTest(t *testing.T) {
+func TestHMIBuildsAfterFailedTest(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(map[string]string{"u_test.yaml": "x", "test.json": failEv, "test.exit": "1", "hmi/x": "", "hmi.out": "built x\n"})})
 	st := runChanged(t, g, exp, []string{"units/u/x"}, "u")
 	hs := steps(st, store.StepHMIBuild, "u")
-	if hs == nil || hs.OK || !hasID([]store.GateStep{*hs}, "cuttle/skipped") {
+	if hs == nil || !hs.OK || allOK(st) {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -321,5 +329,17 @@ func TestCheckWarningDoesNotFail(t *testing.T) {
 	cs := steps(st, store.StepCuttleCheck, "")
 	if cs == nil || !cs.OK || len(cs.Diagnostics) != 1 || cs.Diagnostics[0].Severity != store.SevWarning {
 		t.Fatalf("%+v", cs)
+	}
+}
+
+// cuttle check stops at a system.yaml that it can't read, and says what it didn't look at.
+func TestABadSystemFileSaysWhatWasNotChecked(t *testing.T) {
+	for _, revert := range []bool{false, true} {
+		g, exp := setup(t, map[string]map[string]string{"u": unitFiles(nil)})
+		os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: [1]\n"), 0o644)
+		s := steps(gateAs(t, revert, g, exp, []string{"units/u/x"}, "u"), store.StepCuttleCheck, "")
+		if s == nil || s.OK || hasID([]store.GateStep{*s}, skippedID) == revert {
+			t.Errorf("revert %v: %+v", revert, s)
+		}
 	}
 }

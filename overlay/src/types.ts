@@ -44,6 +44,8 @@ export interface Round {
 	upload_sha256?: string;
 	/** the round ended without a tree: why (plain text) */
 	runner_failed?: string;
+	/** its checks passed and warned of a drawing: what became of the round of its own for that (internal/builder/drawing.go) */
+	drawing?: { state: 'sent' | 'taken' | 'dropped' | 'no-runner' | string; why?: string; also?: string[]; more?: number };
 }
 /** source "runner": the runner says so, Cuttle can't check it */
 export interface Flag { kind: string; severity: string; detail: string; paths?: string[]; source?: string }

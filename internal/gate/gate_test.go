@@ -243,17 +243,6 @@ func allOK(st []store.GateStep) bool {
 	return len(st) > 0
 }
 
-func hasID(st []store.GateStep, id string) bool {
-	for _, s := range st {
-		for _, d := range s.Diagnostics {
-			if d.ID == id {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func TestBadUnitNameIsAFailingStepNotAFault(t *testing.T) {
 	g, exp := setup(t, nil)
 	for _, bad := range []string{"../x", "Big", "a b", ""} {

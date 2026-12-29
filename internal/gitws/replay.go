@@ -633,6 +633,19 @@ func (r *Repo) HasCommit(ctx context.Context, oid string) bool {
 	return err == nil
 }
 
+// Back implements builder.Workspace.
+func (r *Repo) Back(ctx context.Context, id, commit string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	if err := checkOID("commit", commit); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.setRef(ctx, "req/"+id, commit, "", "")
+}
+
 // DropStage implements builder.Workspace: the staged ref of a request that
 // ended is deleted. A ref that isn't there is fine. Nothing is synced: after
 // a power cut the ref can be back, on a whole commit, and Stage overwrites it.

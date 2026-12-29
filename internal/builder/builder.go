@@ -39,7 +39,8 @@ const (
 // leases it to a runner (runnerapi.Server, lease.go), takes the runner's
 // files back, and ingests, gates and twins them.
 type Builder struct {
-	inSlack func() // test hook: Take has entered its answer slack
+	inSlack     func()        // test hook: Take has entered its answer slack
+	drawingLook time.Duration // drawingLook, but for a test
 	// undoLimit is undoTime for a test
 	undoLimit time.Duration
 	// togetherOf is what goes out together, by main's head and what was asked for (Builder.findWayOut).
@@ -348,6 +349,9 @@ func (b *Builder) init() {
 		if b.Logf == nil {
 			b.Logf = log.Printf
 		}
+		if b.drawingLook == 0 {
+			b.drawingLook = drawingLook
+		}
 		if b.MaxRounds == 0 {
 			b.MaxRounds = DefaultMaxRounds
 		}
@@ -499,6 +503,9 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 			return nil // its runner's
 		}
 		tree, refused, finished := b.finishedTree(r)
+		if openDrawing(&r) != nil && (!finished || recovering && r.Interrupted+1 >= MaxInterruptions) {
+			return b.dropAndGate(ctx, r.ID, store.DrawingCut)
+		}
 		if recovering && (finished || r.Lease == nil) && r.Interrupted+1 >= MaxInterruptions {
 			_, err = b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
 				x.Interrupted++
@@ -664,6 +671,21 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		return
 	}
 	if b.keepsGoing(cur) {
+		return
+	}
+	if (cur.State == store.Working || cur.State == store.Gating) && openDrawing(&cur) != nil {
+		if gerr = b.dropDrawing(r.ID, store.DrawingNoResult); gerr != nil {
+			b.Logf("builder: %s: giving up: %v", r.ID, gerr)
+		}
+		b.mu.Lock()
+		delete(b.errs, r.ID)
+		b.mu.Unlock()
+		return
+	}
+	if cur.State == store.Gating && b.drawingKept(r.ID) {
+		b.mu.Lock()
+		delete(b.errs, r.ID)
+		b.mu.Unlock()
 		return
 	}
 	reason := fmt.Sprintf("builder error: the step failed %d times", MaxErrors)
@@ -851,6 +873,10 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if openDrawing(&r) != nil {
+			b.Logf("builder: %s: ingest of the round for the drawing: %v", r.ID, err)
+			return b.dropAndGate(ctx, r.ID, store.DrawingNoResult)
+		}
 		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
 			x.FailedReason = "ingest failed"
 			return nil
@@ -859,6 +885,15 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 	}
 	questions, background := SplitQuestions(ing.Questions)
 	if len(questions) > 0 && len(ing.Changed) == 0 && !l.TimedOut && !l.OverBudget {
+		if openDrawing(&r) != nil { // the change that passed is there to be seen: they stand beside it
+			if _, err := b.Store.Transition(r.ID, store.Gating, store.From(store.Working, func(x *store.Request) error {
+				x.Latest().Questions, x.Latest().QuestionsBackground, x.Latest().QuestionsContained = questions, background, true
+				return setAside(x, store.DrawingAsked)
+			})); err != nil {
+				return err
+			}
+			return b.gate(ctx, r.ID)
+		}
 		_, err := b.Store.Transition(r.ID, store.Questions, store.From(store.Working, func(x *store.Request) error {
 			x.Latest().Questions, x.Latest().QuestionsBackground = questions, background
 			x.Latest().QuestionsContained = len(questions) > 0
@@ -877,6 +912,10 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 // flagged runner-failed; otherwise it fails with the round's reason.
 func (b *Builder) runnerFailed(ctx context.Context, r store.Request) error {
 	why := r.Latest().RunnerFailed
+	if openDrawing(&r) != nil {
+		b.Logf("builder: %s: the runner failed in the round for the drawing: %s", r.ID, why)
+		return b.dropAndGate(ctx, r.ID, store.DrawingNoResult)
+	}
 	if builtTree(r) {
 		return b.toReviewOn(ctx, r.ID, store.Flag{Kind: store.FlagRunnerFailed, Severity: store.Red, Detail: why})
 	}
@@ -988,24 +1027,68 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	if l == nil || l.Commit == "" {
 		return errors.New("builder: gate on a round with no commit: " + id)
 	}
+	if l.Drawing != nil && l.Drawing.State == store.DrawingDropped {
+		// Here and not where the round was dropped: a crash in between comes back here.
+		if err := b.WS.Back(ctx, id, l.Commit); err != nil {
+			return err
+		}
+		// The next round gets its number: a crash at its start must not find these files.
+		if err := os.RemoveAll(b.roundDir(id, l.N+1)); err != nil {
+			return err
+		}
+	}
+	p := openDrawing(&r)
+	if p != nil {
+		if why := drawingEnded(r, *p); why != "" {
+			return b.dropAndGate(ctx, id, why)
+		}
+	}
 	g, err := b.runGate(ctx, r, r)
 	if err != nil {
 		return err
+	}
+	var also []string
+	if p != nil {
+		if why := drawingWorse(*p, g.steps, g.ok); why != "" {
+			return b.dropAndGate(ctx, id, why)
+		}
+		if also, err = b.alsoChanged(ctx, *p, *l); err != nil {
+			return err
+		}
 	}
 	flagged := false
 	for _, f := range r.Flags {
 		flagged = flagged || f.Kind == store.FlagTimedOut || f.Kind == store.FlagOverBudget || f.Kind == store.FlagRunnerFailed
 	}
-	more := !g.ok && !flagged && l.Kind != store.RoundRevert && r.RevertOf == "" && roundsSinceInput(r) < b.MaxRounds
+	// After a round for the drawing was set aside the person gets this result, whatever it is.
+	back := l.Drawing != nil && l.Drawing.State == store.DrawingDropped
+	more := !g.ok && !flagged && !back && l.Kind != store.RoundRevert && r.RevertOf == "" && roundsSinceInput(r) < b.MaxRounds
 	if more && b.capLeft(r) < float64(runnerapi.MinLeaseMicro)/1e6 {
 		more = false
 		r.Flags = append(r.Flags, store.Flag{Kind: store.FlagOverBudget, Severity: store.Red, Detail: "the request's budget is spent"})
+	}
+	unsent := false
+	if len(g.drawing) > 0 {
+		// Read again: the look at the base took its time, and a runner may have left.
+		cur, err := b.Store.Get(id)
+		if err != nil {
+			return err
+		}
+		if cur.Lease != nil {
+			if _, gone := b.lapse(cur.Lease, b.Now()); !gone {
+				if sent, err := b.gateFix(ctx, cur, g.steps, g.drawing); sent || err != nil {
+					return err
+				}
+			}
+		}
+		unsent = true // a person doesn't wait for a runner for this
 	}
 	if more {
 		now := b.Now()
 		if r.Lease != nil {
 			if _, gone := b.lapse(r.Lease, now); !gone {
-				return b.gateFix(ctx, r, g.steps)
+				_, err := b.gateFix(ctx, r, g.steps, nil)
+				return err
 			}
 		}
 		_, err = b.Store.Transition(id, store.Queued, store.From(store.Gating, func(x *store.Request) error {
@@ -1019,6 +1102,10 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	_, err = b.Store.Transition(id, store.Review, store.From(store.Gating, func(x *store.Request) error {
 		x.Latest().Gate = g.steps
 		x.Flags = r.Flags
+		takeDrawing(x, also)
+		if unsent {
+			x.Latest().Drawing = &store.Drawing{State: store.DrawingUnsent}
+		}
 		if !g.ok {
 			x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "the gate still fails"})
 		}
@@ -1085,17 +1172,22 @@ func (b *Builder) toReviewOn(ctx context.Context, id string, f store.Flag) error
 // gateFix starts a gate-fix round on the request's live lease: gating →
 // working with the round appended, the lease moved to it with a new
 // deadline, then its dir and context.tar. The runner hears next-round at
-// its next heartbeat, once context.tar is there.
-func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.GateStep) error {
+// its next heartbeat, once context.tar is there. With drawing the checks passed, and the
+// round is for these warnings: it isn't queued when the lease is gone, and sent is false.
+func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.GateStep, drawing []store.DrawingWarning) (sent bool, err error) {
 	parent := r.Latest().Commit
 	now := b.Now().UTC()
 	lease := r.Lease.ID
-	r, err := b.Store.Transition(r.ID, store.Working, store.From(store.Gating, func(x *store.Request) error {
+	id := r.ID
+	r, err = b.Store.Transition(id, store.Working, store.From(store.Gating, func(x *store.Request) error {
 		if x.Lease == nil || x.Lease.ID != lease {
 			return errNoChange
 		}
 		prev := x.Latest()
 		prev.Gate = steps
+		if len(drawing) > 0 {
+			sendDrawing(prev, drawing, x.Flags)
+		}
 		n := len(x.Rounds) + 1
 		x.Rounds = append(x.Rounds, store.Round{N: n, Kind: store.RoundGate, Agent: prev.Agent, Model: prev.Model,
 			Runner: x.Lease.Runner, StartedAt: now, Lease: lease})
@@ -1104,26 +1196,29 @@ func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.Ga
 		x.Lease.Deadline = now.Add(b.Timeout + b.Times.Slack)
 		return nil
 	}))
+	if errors.Is(err, errNoChange) && len(drawing) > 0 {
+		return false, nil
+	}
 	if errors.Is(err, errNoChange) {
 		// The lease went meanwhile: queue it for any runner.
-		_, err = b.Store.Transition(r.ID, store.Queued, store.From(store.Gating, func(x *store.Request) error {
+		_, err = b.Store.Transition(id, store.Queued, store.From(store.Gating, func(x *store.Request) error {
 			x.Latest().Gate = steps
 			x.NextRound = store.RoundGate
 			return nil
 		}))
-		return err
+		return true, err
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	l := b.leaseAnswer(r, r.Lease, store.RoundGate)
 	if err := b.writeRound(ctx, r, parent, "", "", l); err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return true, ctx.Err()
 		}
-		return b.failRound(r.ID, err)
+		return true, b.failRound(r.ID, err)
 	}
-	return nil
+	return true, nil
 }
 
 // roundsSinceInput counts the rounds since the last person input: the
@@ -1631,6 +1726,8 @@ type gateRun struct {
 	steps []store.GateStep
 	ok    bool
 	twin  contract.TwinSpec // to start the twin on this export
+	// drawing are the new warnings about a drawing that are worth a round of their own.
+	drawing []store.DrawingWarning
 }
 
 // runGate gates the latest round's commit on a fresh export, with no state
@@ -1695,6 +1792,11 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 	g.ok = len(g.steps) > 0
 	for _, s := range g.steps {
 		g.ok = g.ok && s.OK
+	}
+	if g.ok && b.mayDraw(r) {
+		if g.drawing, err = b.freshDrawing(ctx, r, was, g.steps); err != nil {
+			return gateRun{}, err
+		}
 	}
 	return g, nil
 }

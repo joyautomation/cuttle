@@ -327,3 +327,23 @@ func TestApproveAlthoughChecksFailed(t *testing.T) {
 		t.Errorf("%s", b)
 	}
 }
+
+// A step that wasn't run is one that didn't pass: nothing lands with it, and nobody can take
+// it upon themselves, whatever else passed.
+func TestAStepThatWasNotRunNeverHolds(t *testing.T) {
+	for _, step := range []GateStepName{StepCheck, StepTest, StepHMIBuild, StepScreens, StepCuttleCheck} {
+		for _, finished := range []bool{false, true} {
+			s := GateStep{Unit: "lift", Step: step, Naut: NautPin, Finished: finished, Diagnostics: []Diagnostic{{Severity: SevInfo, ID: "cuttle/skipped", Message: "NOT run"}}}
+			for _, revertOf := range []string{"", "r-20261209-0001"} {
+				r := &Request{State: Review, Rounds: []Round{{N: 1, Commit: "c", Tree: "t", Gate: []GateStep{{Unit: "lift", Step: StepCheck, OK: true}, s}}}}
+				if revertOf != "" {
+					r.RevertOf = Reverts(revertOf)
+				}
+				o, _ := r.Override()
+				if r.GateHolds() || o != nil || s.CanOverride() || s.OnlyRules() {
+					t.Errorf("%s, finished %v, revert of %q: holds %v, override %+v", step, finished, revertOf, r.GateHolds(), o)
+				}
+			}
+		}
+	}
+}

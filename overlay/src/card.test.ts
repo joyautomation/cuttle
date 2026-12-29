@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
-import { askedBeside, besideText } from './card';
+import { askedBeside, besideText, drawingLine } from './card';
 import { changeLines, reportedState } from './card';
 import type { ReportedChange } from './types';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
@@ -176,6 +176,9 @@ describe('the step that opens screens', () => {
 	it('stands beside the build', () => {
 		expect(step('hmi-build', true)).toEqual(['screens build: passed', false]);
 		expect(step('hmi-build', false)).toEqual(['screens build: FAILED', false]);
+		const skipped = { severity: 'info' as const, id: 'cuttle/skipped', message: 'naut hmi build was NOT run' };
+		expect(step('hmi-build', false, skipped)).toEqual(['screens build: NOT run', false]);
+		expect(step('cuttle-check', false, skipped, { severity: 'info', id: 'x', message: 'y' })).toEqual(['cuttle-check: FAILED', false]);
 		expect(step('check', true)).toEqual(['check: passed', false]);
 	});
 	it('brings what the gate did not see to where the person approves', () => {
@@ -1228,5 +1231,34 @@ describe('movesOf', () => {
 		expect(m).toMatchObject({ amber: "The agent says that nothing moves, and gave no reason. Cuttle can't tell whether something moves here.", nothing: undefined, note: '' });
 		expect(movesOf({ lines: [{ case: 'signal lost' }], no_reason: true }).amber).toBe('The agent says that nothing moves, and gave no reason.');
 		expect(movesOf({ lines: [], unknown: true, other: ['the pump'] }).amber).toContain('a line that Cuttle can read');
+	});
+});
+
+describe('the round for the drawing', () => {
+	it('says what it was for, and names what else it changed', () => {
+		const d = fx('detail_drawing');
+		const line = 'The checks of round 2 passed and warned of the drawing. Round 3 was for that. It also changed units/lift-station/programs/interlocks.st and 2 more.';
+		expect(drawingLine(d)).toBe(line);
+		d.rounds.push({ ...d.rounds[2], n: 4, kind: 'rebase', agent: 'cuttle' });
+		expect(drawingLine(d), 'after a clean rebase').toBe(line);
+		d.rounds[3] = { ...d.rounds[3], kind: 'comment', agent: 'claude' };
+		expect(drawingLine(d), 'after a comment').toBeUndefined();
+	});
+	it('says that it runs', () => {
+		const d = fx('detail_drawing');
+		d.rounds[1].drawing = { state: 'sent' };
+		expect(drawingLine(d)).toBe('The checks of round 2 passed and warned of the drawing. Round 3 is for that.');
+	});
+	it('says why it is not shown, whatever the reason', () => {
+		const d = fx('detail_drawing_dropped'), all = ['failed', 'more', 'unseen', 'short', 'no-result', 'cut', 'nothing', 'undone', 'asked', 'new-one'];
+		const said = all.map((why) => { d.rounds[1].drawing = { state: 'dropped', why }; return drawingLine(d)!; });
+		expect(new Set(said).size).toBe(all.length);
+		for (const s of said) expect(s).toMatch(/one more round for it\. .+\. This is the change from before that round\.$/);
+	});
+	it('says when nobody was there to get the warnings, and nothing without any', () => {
+		const d = fx('detail_drawing_dropped');
+		d.rounds[1].drawing = { state: 'no-runner' };
+		expect(drawingLine(d)).toContain('no runner was waiting');
+		expect(drawingLine(fx('detail_review'))).toBeUndefined();
 	});
 });

@@ -29,6 +29,7 @@ type memWS struct {
 	merges  int
 	stages  int
 	drops   []string
+	back    []string // the calls of Back
 	// rebaseAdds is written into the next rebased tree: a merge that
 	// carried a change to a path the reviewer never saw.
 	rebaseAdds map[string]string
@@ -425,6 +426,13 @@ func (w *memWS) Stage(ctx context.Context, m MergeSpec) (string, error) {
 }
 
 // DropStage counts the drop.
+func (w *memWS) Back(ctx context.Context, id, commit string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.back = append(w.back, id+" "+commit)
+	return nil
+}
+
 func (w *memWS) DropStage(ctx context.Context, id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

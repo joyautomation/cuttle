@@ -723,3 +723,17 @@ test('new initial values without effect are said before the approval and after i
 	await expect(said).toContainText('MinSpeedHz stays at the old initial value.');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('a round for the drawing: why there was one, and why it is not shown', async ({ page }) => {
+	for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+		await page.setViewportSize(size);
+		for (const [id, text] of [['r-drawn', 'Round 3 was for that. It also changed units/lift-station/programs/interlocks.st and 2 more.'], ['r-undrawn', 'Its checks failed. This is the change from before that round.']]) {
+			await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+			const s = page.getByLabel('Round for the drawing', { exact: true });
+			await expect(s).toContainText(text);
+			await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${id}-${size.width}.png` });
+		}
+	}
+});

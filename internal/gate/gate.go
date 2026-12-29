@@ -40,10 +40,12 @@ const (
 // Gate is the gate It implements
 // builder.Gate.
 //
-// Per touched unit: naut check, then (if it passed) naut test, then (if the
-// test passed and the unit has an operator screen) naut hmi build. A revert goes on
-// after a failure that a person could override (store.CanOverride), so that they know
-// whether the unit still builds. A change
+// Per touched unit: naut check, then naut test, then (if the unit has an operator
+// screen) naut hmi build. The agent gets all that is wrong in one go: the tests run
+// too when the check failed by rules alone (compiled), and the build whatever the tests
+// said. A step that can't run is there as one that didn't pass and wasn't run (notRun).
+// A revert goes on only after a failure that a person could override
+// (store.CanOverride), so that they know whether the unit still builds. A change
 // to system.yaml runs all of these on every assigned unit. Then the screens of
 // the units that passed are opened in the browser (open.go). Then cuttle check
 // on the whole system, in this process. An empty change gets one passing step
@@ -223,18 +225,27 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		checked[u] = true
 		steps = append(steps, step)
 		at := len(steps) - 1
-		if !goesOn(step, spec.Revert) {
+		if !goesOn(step, spec.Revert) && (spec.Revert || !said.compiled) {
+			if !spec.Revert { // a person overrides exactly the steps that a revert has
+				const why = "naut check has to get through the unit first"
+				steps = append(steps, notRun(u, store.StepTest, "naut test", why))
+				if hasHMI(udir) {
+					steps = append(steps, notRun(u, store.StepHMIBuild, "naut hmi build", why))
+				}
+			}
 			continue // test and hmi build on a unit that does not check say nothing new
 		}
-		ts, err := g.testStep(ctx, u, udir, spec.Dir, spec.Changed, spec.Revert)
-		if err != nil {
-			return nil, err
+		ts := store.GateStep{OK: true}
+		if !spec.Look {
+			if ts, err = g.testStep(ctx, u, udir, spec.Dir, spec.Changed, spec.Revert); err != nil {
+				return nil, err
+			}
+			steps = append(steps, ts)
 		}
-		steps = append(steps, ts)
 		if hasHMI(udir) && !said.prebuilt() { // naut hmi build refuses a screen built elsewhere
-			if !goesOn(ts, spec.Revert) {
+			if spec.Revert && !goesOn(ts, true) {
 				steps = append(steps, store.GateStep{Unit: u, Step: store.StepHMIBuild, OK: false, ReqIDs: []string{},
-					Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/skipped", Message: "naut hmi build was skipped because naut test failed"}}})
+					Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: skippedID, Message: "naut hmi build was skipped because naut test failed"}}})
 				continue
 			}
 			hs, built, err := g.hmiStep(ctx, u, udir)
@@ -298,6 +309,10 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		if err != nil {
 			return nil, err
 		}
+		if !spec.Revert && hasID([]store.GateStep{cs}, system.IDSchema) { // cuttle check ends there
+			cs.Diagnostics = append(cs.Diagnostics, store.Diagnostic{Severity: store.SevInfo, ID: skippedID,
+				Message: "cuttle check couldn't read system.yaml, so it didn't look at any unit: its rules for units were NOT checked"})
+		}
 		steps = append(steps, cs)
 	}
 	var unchecked []string
@@ -342,6 +357,22 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 // goesOn says whether the unit's next step runs after this one. It is no question here
 // whether naut is the pinned one: what the next step finds is worth knowing anyway.
 func goesOn(s store.GateStep, revert bool) bool { return s.OK || revert && s.OnlyRules() }
+
+// skippedID is the finding of a step, or a part of one, that wasn't run.
+const skippedID = "cuttle/skipped"
+
+// notRun is a step that couldn't run because of what failed before it. It isn't OK, so
+// nobody takes it for one that passed.
+func notRun(unit string, name store.GateStepName, what, why string) store.GateStep {
+	return store.GateStep{Unit: unit, Step: name, ReqIDs: []string{},
+		Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: skippedID, Message: what + " was NOT run: " + why + ". Nothing is known of what it would say"}}}
+}
+
+func hasID(steps []store.GateStep, id string) bool {
+	return slices.ContainsFunc(steps, func(s store.GateStep) bool {
+		return slices.ContainsFunc(s.Diagnostics, func(d store.Diagnostic) bool { return d.ID == id })
+	})
+}
 
 func unitPresent(export, u string) bool {
 	_, err := os.Lstat(filepath.Join(export, "units", u))
@@ -453,11 +484,15 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 	return o, nil, nil
 }
 
-// checkSaid is what a check without errors said about the unit's screens.
+// checkSaid is what a check said besides its findings, most of it about the unit's
+// screens.
 type checkSaid struct {
-	render string    // naut's word
-	left   []skipped // as naut gave it
-	second bool      // not complete for a second project alone (incomplete.go)
+	// compiled: the check got through the unit, and nothing but rules failed in it, or a
+	// screen. The tests and the build have something to say then.
+	compiled bool
+	render   string    // naut's word
+	left     []skipped // as naut gave it
+	second   bool      // not complete for a second project alone (incomplete.go)
 }
 
 // prebuilt says that the unit's screen was built elsewhere, so there is nothing
@@ -539,10 +574,12 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 		step.Finished = step.OnlyRules()
 	}
 	// With errors the step fails as it is, and naut may have stopped before the screens.
-	// It didn't if a revert goes on: what is wrong with its screens must be said then,
-	// or an override of the errors would take it along unseen.
+	// It didn't if only rules failed: what is wrong with the screens must be said then.
+	// The agent gets it in one go, and an override of a revert's errors would take it along
+	// unseen.
+	said.compiled = step.OnlyRules() || !hasErr && o.code == 0 && (res.OK == nil || *res.OK) && (!incomplete || excused)
 	notice := ""
-	if !hasErr || goesOn(step, revert) {
+	if !hasErr || step.OnlyRules() {
 		var problem string
 		notice, problem, err = g.screens(ctx, udir, &res, browser)
 		if err != nil {

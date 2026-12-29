@@ -36,7 +36,8 @@ func gateAs(t *testing.T, revert bool, g *Gate, exp string, changed []string, un
 
 // A revert's tests and its screens build run after a check that failed by a rule, and
 // the build after failed tests: the person who may take that upon themselves has to
-// know whether the unit still builds. Nothing goes on after a failed build.
+// know whether the unit still builds. Nothing goes on after a failed build. For the agent
+// the build runs after any tests, and what can't run is said.
 func TestARevertGoesOnAfterAFailedRule(t *testing.T) {
 	type m = map[string]string
 	for _, c := range []struct {
@@ -46,13 +47,23 @@ func TestARevertGoesOnAfterAFailedRule(t *testing.T) {
 		want   string // the steps, "!" after one that failed, "?" after one skipped
 	}{
 		{"a rule", m{"check.json": fails1("done", aRule), "check.exit": "1"}, true, "check! test hmi-build"},
-		{"a rule, no revert", m{"check.json": fails1("done", aRule), "check.exit": "1"}, false, "check!"},
+		{"a rule, no revert", m{"check.json": fails1("done", aRule), "check.exit": "1"}, false, "check! test hmi-build"},
+		{"it doesn't compile, no revert", m{"check.json": fails1("done", "st/compile"), "check.exit": "1"}, false, "check! test? hmi-build?"},
+		{"a rule and it doesn't compile, no revert", m{"check.json": fails1("done", aRule, "st/compile"), "check.exit": "1"}, false, "check! test? hmi-build?"},
+		{"the check crashed, no revert", m{"check.json": fails1("done", aRule), "check.exit": "2"}, false, "check! test? hmi-build?"},
+		{"a crash without errors, no revert", m{"check.exit": "2"}, false, "check! test? hmi-build?"},
+		{"it isn't complete, no revert", m{"check.json": `{"schema":1,"complete":false,"render":"done","files":1,"errors":0,"diagnostics":[]}`}, false, "check! test? hmi-build?"},
+		{"it says it isn't ok, no revert", m{"check.json": `{"schema":1,"ok":false,"render":"done","files":1,"errors":0,"diagnostics":[]}`}, false, "check! test? hmi-build?"},
+		{"only the screens fail, no revert", m{"check.json": fails1("no-hmi")}, false, "check! test hmi-build"},
+		{"a rule and the screens, no revert", m{"check.json": fails1("no-hmi", aRule), "check.exit": "1"}, false, "check! test hmi-build"},
+		{"everything, no revert", m{"check.json": fails1("done", aRule), "check.exit": "1", "test.json": failEv, "test.exit": "1", "hmi.exit": "1", "hmi.out": "p.svelte:1:1: no\n"}, false, "check! test! hmi-build!"},
+		{"the tests crashed, no revert", m{"test.json": passEv + failEv, "test.exit": "2"}, false, "check test! hmi-build"},
 		{"it doesn't compile", m{"check.json": fails1("done", "st/compile"), "check.exit": "1"}, true, "check!"},
 		{"a rule and it doesn't compile", m{"check.json": fails1("done", aRule, "st/compile"), "check.exit": "1"}, true, "check!"},
 		{"an ID nobody knows", m{"check.json": fails1("done", "driver/new"), "check.exit": "1"}, true, "check!"},
 		{"the check crashed", m{"check.json": fails1("done", aRule), "check.exit": "2"}, true, "check!"},
 		{"failed tests", m{"test.json": passEv + failEv, "test.exit": "1"}, true, "check test! hmi-build"},
-		{"failed tests, no revert", m{"test.json": passEv + failEv, "test.exit": "1"}, false, "check test! hmi-build?"},
+		{"failed tests, no revert", m{"test.json": passEv + failEv, "test.exit": "1"}, false, "check test! hmi-build"},
 		{"the tests crashed", m{"test.json": passEv + failEv, "test.exit": "2"}, true, "check test! hmi-build?"},
 		{"a rule and failed tests", m{"check.json": fails1("done", aRule), "check.exit": "1", "test.json": failEv, "test.exit": "1"}, true, "check! test! hmi-build"},
 		{"a rule, and the build fails", m{"check.json": fails1("done", aRule), "check.exit": "1", "hmi.exit": "1", "hmi.out": "p.svelte:1:1: no\n"}, true, "check! test hmi-build!"},
@@ -92,7 +103,7 @@ func TestARevertsScreensAreJudgedBesideAFailedRule(t *testing.T) {
 		said, override bool
 	}{
 		{"a rule", aRule, true, true, false},
-		{"a rule, no revert", aRule, false, false, true},
+		{"a rule, no revert", aRule, false, true, false},
 		{"it doesn't compile", "st/compile", true, false, false},
 	} {
 		// naut says that there is no screen, and the unit has a file of one.
@@ -336,5 +347,17 @@ func TestAValueThatNothingKeeps(t *testing.T) {
 		if err != nil || allOK(st) != c.ok || !hasID(st, system.IDRetain) {
 			t.Errorf("%s: %v %+v", c.what, err, st)
 		}
+	}
+}
+
+// A look at a tree that isn't the change's: all that warns of a drawing, and no tests.
+func TestALookRunsNoTests(t *testing.T) {
+	g, exp := setup(t, map[string]map[string]string{"u": {"check.json": rendered(`"done"`, ""), "u_test.yaml": "x", "test.json": failEv, "test.exit": "1", "hmi/x": "", "hmi.out": "built hmi/: 1 pages\n"}})
+	st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"u"}, Look: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steps(st, store.StepTest, "u") != nil || steps(st, store.StepCheck, "u") == nil || steps(st, store.StepHMIBuild, "u") == nil || steps(st, store.StepCuttleCheck, "") == nil {
+		t.Errorf("%+v", st)
 	}
 }
