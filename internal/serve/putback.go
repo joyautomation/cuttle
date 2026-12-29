@@ -331,7 +331,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 		f.Done = all(contract.PutNoCopy)
 	default:
 		rs, err := readRanges(udir)
-		if err != nil { // naut can't read it either, so the revert fails and all this is undone
+		if err != nil { // no range is known, so the values go in: when the card was made it could be read
 			log.Printf("cuttle: %s: the ranges of its tags can't be read: %v", unit, h.plain(err))
 		}
 		out, lines, notes, err := putBack(b, f.Values, rs)
