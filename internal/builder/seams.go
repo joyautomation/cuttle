@@ -95,9 +95,9 @@ var ErrNotFile = errors.New("not a regular file within the size limit")
 type KeyChange struct {
 	Path string
 	Why  string
-	// Keeps: the change only gives the unit an empty retain:, so it keeps values over a
-	// restart from here on. Nothing protected changed, and Why is empty.
-	Keeps bool
+	// Keeps is the card's line for a unit that the change only has keep more over a restart: no
+	// protected key of Path changed otherwise, or another KeyChange says so. Why is empty then.
+	Keeps string
 }
 
 // CaseCollision is two or more names in one tree that differ only in case, in

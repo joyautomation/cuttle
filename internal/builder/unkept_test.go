@@ -145,9 +145,9 @@ func TestAPanicOverWhatWasBeforeBlocksNothing(t *testing.T) {
 func TestAUnitThatStartsToKeepIsSaid(t *testing.T) {
 	const p = "units/lift/nautilus.yaml"
 	r := store.Request{Where: store.Where{Unit: "lift"}}
-	keeps := KeyChange{Path: p, Keeps: true}
+	keeps := KeyChange{Path: p, Keeps: "it keeps Mode"}
 	fl := Flags(r, []string{p}, Ingested{}, store.Round{}, []KeyChange{keeps})
-	if len(fl) != 1 || fl[0].Kind != store.FlagKeepsValues || fl[0].Severity != store.Info || !reflect.DeepEqual(fl[0].Paths, []string{p}) || warningFlags(fl) != 0 {
+	if len(fl) != 1 || fl[0].Kind != store.FlagKeepsValues || fl[0].Severity != store.Info || fl[0].Detail != keeps.Keeps || !reflect.DeepEqual(fl[0].Paths, []string{p}) || warningFlags(fl) != 0 {
 		t.Errorf("alone: %+v", fl)
 	}
 	fl = Flags(r, []string{p}, Ingested{}, store.Round{}, []KeyChange{keeps, {Path: p, Why: "changed: tls"}})
@@ -158,7 +158,7 @@ func TestAUnitThatStartsToKeepIsSaid(t *testing.T) {
 
 // The list of requests counts what warns, and not the line of a unit that begins to keep values.
 func TestTheListCountsWhatWarns(t *testing.T) {
-	for want, keys := range [][]KeyChange{{{Path: "units/lift/nautilus.yaml", Keeps: true}}, {{Path: "units/lift/nautilus.yaml", Keeps: true}, {Path: "units/lift/nautilus.yaml", Why: "changed: tls"}}} {
+	for want, keys := range [][]KeyChange{{{Path: "units/lift/nautilus.yaml", Keeps: "it keeps Mode"}}, {{Path: "units/lift/nautilus.yaml", Keeps: "it keeps Mode"}, {Path: "units/lift/nautilus.yaml", Why: "changed: tls"}}} {
 		e, _ := svcSetup(t, editLift)
 		e.ws.keys = keys
 		id := e.create("x", "lift")
@@ -166,6 +166,19 @@ func TestTheListCountsWhatWarns(t *testing.T) {
 		r := e.want(id, store.Review)
 		if got := summary(r).FlagsCount; got != want || !flagged(r.Flags, store.FlagKeepsValues) {
 			t.Errorf("%d flags, want %d: %+v", got, want, r.Flags)
+		}
+	}
+}
+
+// Other tags than the reviewer saw after a rebase: look again.
+func TestARebaseThatKeepsOtherTagsIsLookedAtAgain(t *testing.T) {
+	const p = "units/lift/nautilus.yaml"
+	round := store.Round{Kind: store.RoundRebase}
+	x := store.Request{Where: store.Where{Unit: "lift"}, Rounds: []store.Round{round}, Flags: []store.Flag{{Kind: store.FlagKeepsValues, Severity: store.Info, Detail: "it keeps Mode", Paths: []string{p}}}}
+	for line, moved := range map[string]bool{"it keeps Mode": false, "it keeps Mode, Pump": true} {
+		fl := rebaseFlags(x, []string{p}, nil, []KeyChange{{Path: p, Keeps: line}}, nil, nil, "", round, []string{p})
+		if flagged(fl, store.FlagRebaseMoved) != moved {
+			t.Errorf("%s: %+v", line, fl)
 		}
 	}
 }

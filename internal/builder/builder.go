@@ -1168,6 +1168,9 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 			if f.Kind == store.FlagSystem {
 				part += ":" + f.Detail // which units stop
 			}
+			if f.Kind == store.FlagKeepsValues {
+				part += ":" + f.Detail // which tags
+			}
 			if f.Kind == store.FlagCaseCollision {
 				part += ":" + f.Detail // what it deletes, and how many names aren't in Paths
 			}

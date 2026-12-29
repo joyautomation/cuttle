@@ -597,16 +597,12 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 	if len(interlock) > 0 {
 		add(store.FlagInterlock, store.Amber, "an interlock or alarm file changed", interlock)
 	}
-	var keeps []string
 	keys = slices.DeleteFunc(slices.Clone(keys), func(k KeyChange) bool {
-		if k.Keeps {
-			keeps = append(keeps, k.Path)
+		if k.Keeps != "" {
+			add(store.FlagKeepsValues, store.Info, k.Keeps, []string{k.Path})
 		}
-		return k.Keeps
+		return k.Keeps != ""
 	})
-	if len(keeps) > 0 {
-		add(store.FlagKeepsValues, store.Info, "from this change on, the unit keeps its setpoints and the values marked to be kept over a restart", keeps)
-	}
 	if len(keys) > 0 {
 		paths := len(prot)
 		var why []string

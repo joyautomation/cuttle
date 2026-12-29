@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -112,6 +114,7 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		}
 	}
 	sort.Strings(paths)
+	keeping := map[string]keepsNow{} // by the unit's folder
 	for _, p := range paths {
 		ka, ea := sensitive(a[p])
 		kb, eb := sensitive(b[p])
@@ -125,19 +128,31 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 			out = append(out, builder.KeyChange{Path: p, Why: why})
 			continue
 		}
-		keeps := startsToKeep(p, a[p], b[p], ka, kb)
-		if keeps {
-			// Unless the repo has values there that the unit would start with.
-			has, err := r.hasSavedValues(ctx, to, path.Dir(p))
+		unit := unitDir(p)
+		k, ok := keeping[unit]
+		if !ok {
+			has, err := r.hasSavedValues(ctx, to, unit)
 			if err != nil {
 				return nil, err
 			}
-			keeps = !has
+			if !has { // else naut would start with values that are in the repo
+				k = keepsMore(unit, a, b, changed)
+			}
+			keeping[unit] = k
+			if k.line != "" {
+				at := unit + "/nautilus.yaml"
+				if !changed[at] {
+					at = p
+				}
+				out = append(out, builder.KeyChange{Path: at, Keeps: k.line})
+			}
 		}
-		if keeps {
-			delete(kb.vals, topRetain)
-			delete(ka.vals, topRetain)
-			out = append(out, builder.KeyChange{Path: p, Keeps: true})
+		if k.only[p] {
+			for _, v := range []keys{ka, kb} {
+				maps.DeleteFunc(v.vals, func(at string, _ val) bool {
+					return tagRetain.MatchString(at) || k.top && at == topRetain && path.Base(p) == "nautilus.yaml" && path.Dir(p) == unit
+				})
+			}
 		}
 		seen := map[string]bool{}
 		// Only the sensitive key's own name reaches the card: the path to
@@ -151,6 +166,9 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 			if _, ok := ka.vals[k]; !ok {
 				seen[w.key] = true
 			}
+		}
+		if !k.only[p] && marksDiffer(a[p], b[p], ka, kb) {
+			seen["retain"] = true
 		}
 		var keys []string
 		for k := range seen {
@@ -186,39 +204,309 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 // topRetain is the path in keys.vals of a manifest's retain: section.
 var topRetain = component("", "retain")
 
-// startsToKeep reports whether the change of the file p from a to b, with the sensitive keys ka
-// and kb, only makes the unit keep values: its nautilus.yaml had no retain: section, or nothing
-// after the key, and has an empty one now. Only what is written out plainly counts, so that the
-// card's short line for it never stands for anything else: no anchor, alias, tag or merge.
-func startsToKeep(p string, a, b []byte, ka, kb keys) bool {
-	if len(strings.Split(p, "/")) != 3 || path.Base(p) != "nautilus.yaml" {
-		return false
-	}
-	plain := func(n *yaml.Node) bool { return n.Anchor == "" && n.Style&yaml.TaggedStyle == 0 }
-	if _, had := ka.vals[topRetain]; had {
-		n := topLevel(a, "retain")
-		if n == nil || !plain(n) || n.Kind != yaml.ScalarNode || n.ShortTag() != "!!null" || n.Value != "" {
-			return false
-		}
-	}
-	n := topLevel(b, "retain")
-	return n != nil && plain(n) && n.Kind == yaml.MappingNode && len(n.Content) == 0
+// tagRetain matches the paths in keys.vals of the retain: directly on a tag, in a manifest or
+// in a tag file.
+var tagRetain = regexp.MustCompile(`^("tags")?\[[0-9]+\]\."retain"$`)
+
+// tagName is what a tag may be called to be named on the card.
+var tagName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+
+const maxNamedTags = 12 // on the card's line
+
+// keepsNow is what keepsMore says of a unit.
+type keepsNow struct {
+	line string          // for the card; "" when nothing more is kept
+	top  bool            // the manifest's own retain: is new
+	only map[string]bool // files whose retain: on tags, and the manifest's own, changed in this way alone
 }
 
-// topLevel is the value that is written after the key at the top of a YAML file of one document,
-// nil when there is none.
-func topLevel(data []byte, key string) *yaml.Node {
+// keepsMore looks at what the change from a to b does to the values that the unit in the folder
+// dir keeps over a restart. When all it does is keep more, nothing is lost, and the card names
+// the tags in place of the red flag. That is so only for:
+//
+//   - an empty retain: in nautilus.yaml, where there was none, or nothing after the key;
+//   - retain: true on a tag, under tags: or in a tag file that the manifest names, where the
+//     tag is new or had no such key, and where the unit has a place to save it in.
+//
+// It goes for the unit as a whole. One mark that is anything else, or something that can't be
+// told, and there is no exemption: the zero keepsNow. Only what is written out plainly counts,
+// so that the line never stands for anything else: no anchor, alias, tag, merge or quotes.
+func keepsMore(dir string, a, b map[string][]byte, changed map[string]bool) keepsNow {
+	none := keepsNow{}
+	mf := dir + "/nautilus.yaml"
+	was, is := topLevel(a[mf], "retain"), topLevel(b[mf], "retain")
+	if !savesHere(is) {
+		return none
+	}
+	ka, err := sensitive(a[mf]) // what a merge brings is in here too
+	if err != nil {
+		return none
+	}
+	_, had := ka.vals[topRetain]
+	top := !had || was != nil && isPlain(was) && was.Kind == yaml.ScalarNode && was.ShortTag() == "!!null" && was.Value == ""
+	if top && len(is.Content) > 0 || !top && !(savesHere(was) && len(was.Content) == len(is.Content)) {
+		return none
+	}
+	before, ok := unitTags(dir, a)
+	if !ok {
+		return none
+	}
+	after, ok := unitTags(dir, b)
+	if !ok {
+		return none
+	}
+	where := func(files map[string]map[string]mark, name string) (in []string) {
+		for f, ts := range files {
+			if _, ok := ts[name]; ok {
+				in = append(in, f)
+			}
+		}
+		return in
+	}
+	k := keepsNow{top: top, only: map[string]bool{mf: true}}
+	for f, now := range after {
+		k.only[f] = true
+		if !changed[f] {
+			continue
+		}
+		old, ok := before[f]
+		if !ok { // new, or the manifest didn't name it
+			if old, ok = tagsOf(a[f]); !ok {
+				return none
+			}
+		}
+		for name, m := range old {
+			if m.text != "" && now[name].text != m.text {
+				return none // taken away, or another value
+			}
+		}
+		for name, m := range now {
+			if m.text == "" || m.text == old[name].text {
+				continue
+			}
+			in := where(before, name)
+			if m.text != plainTrue || len(in) > 1 || len(in) == 1 && in[0] != f {
+				return none
+			}
+		}
+	}
+	kept := map[string]bool{}
+	for _, ts := range before {
+		for name, m := range ts {
+			if m.on && !top {
+				kept[name] = true
+			}
+		}
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, ts := range after {
+		for name, m := range ts {
+			if seen[name] {
+				return none // two tags of one name: naut's business which one counts
+			}
+			seen[name] = true
+			if !m.on {
+				continue
+			}
+			if !kept[name] {
+				if !tagName.MatchString(m.name) {
+					return none
+				}
+				names = append(names, m.name)
+			}
+			delete(kept, name)
+		}
+	}
+	if len(kept) > 0 {
+		return none // a file that the manifest doesn't name any more, say
+	}
+	sort.Strings(names)
+	list := ""
+	if n := len(names); n > maxNamedTags {
+		list = strings.Join(names[:maxNamedTags], ", ") + " and " + strconv.Itoa(n-maxNamedTags) + " more"
+	} else {
+		list = strings.Join(names, ", ")
+	}
+	switch {
+	case top && list == "":
+		k.line = "from this change on, the unit keeps over a restart its setpoints and what its programs mark RETAIN; no tag is marked"
+	case top:
+		k.line = "from this change on, the unit keeps over a restart its setpoints, what its programs mark RETAIN, and these tags: " + list
+	case list != "":
+		k.line = "from this change on, the unit also keeps these tags over a restart: " + list
+	}
+	return k
+}
+
+func isPlain(n *yaml.Node) bool { return n.Anchor == "" && n.Style&yaml.TaggedStyle == 0 }
+
+// savesHere reports whether n, a manifest's retain:, plainly has naut save in retain.json, the
+// file that Cuttle takes from one run to the next.
+func savesHere(n *yaml.Node) bool {
+	if n == nil || !isPlain(n) || n.Kind != yaml.MappingNode {
+		return false
+	}
+	if len(n.Content) == 0 {
+		return true
+	}
+	k, v := n.Content[0], n.Content[1]
+	return len(n.Content) == 2 && isPlain(k) && k.Value == "file" && isPlain(v) && v.Kind == yaml.ScalarNode && path.Clean(v.Value) == "retain.json"
+}
+
+// mark is the retain: of one tag.
+type mark struct {
+	name string // as it is spelled
+	text string // as it is written, "" without the key
+	on   bool
+}
+
+const plainTrue = `"true"`
+
+// unitTags gives the tags of the unit in the folder dir by the file they are in and by their
+// name in lower case: those of its manifest and of the tag files that it names. False: that
+// can't be told for sure.
+func unitTags(dir string, files map[string][]byte) (map[string]map[string]mark, bool) {
+	mf := dir + "/nautilus.yaml"
+	out := map[string]map[string]mark{}
+	list := []string{mf}
+	if n := topLevel(files[mf], "tag-files"); n != nil {
+		if !isPlain(n) || n.Kind != yaml.SequenceNode {
+			return nil, false
+		}
+		for _, e := range n.Content {
+			f := path.Join(dir, e.Value)
+			if !isPlain(e) || e.Kind != yaml.ScalarNode || !listedYAML(e.Value) || files[f] == nil {
+				return nil, false
+			}
+			list = append(list, f)
+		}
+	}
+	for _, f := range list {
+		if out[f] != nil {
+			return nil, false
+		}
+		ts, ok := tagsOf(files[f])
+		if !ok {
+			return nil, false
+		}
+		out[f] = ts
+	}
+	return out, true
+}
+
+// tagsOf gives the tags of a manifest or a tag file. False: they can't be told for sure, since
+// it doesn't parse, has more documents, or has a tag that isn't written out plainly.
+func tagsOf(data []byte) (map[string]mark, bool) {
+	out := map[string]mark{}
+	if data == nil {
+		return out, true
+	}
+	list := oneDocument(data)
+	if list == nil {
+		return nil, false
+	}
+	if list.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(list.Content); i += 2 {
+			if k := list.Content[i]; isMerge(k) || normKey(k.Value) == "tags" && k.Value != "tags" {
+				return nil, false
+			}
+		}
+		if list = topLevel(data, "tags"); list == nil {
+			return out, true
+		}
+	}
+	if list.Kind == yaml.ScalarNode && list.ShortTag() == "!!null" && isPlain(list) {
+		return out, true
+	}
+	if list.Kind != yaml.SequenceNode || !isPlain(list) {
+		return nil, false
+	}
+	for _, t := range list.Content {
+		if t.Kind != yaml.MappingNode || !isPlain(t) {
+			return nil, false
+		}
+		var m mark
+		for i := 0; i+1 < len(t.Content); i += 2 {
+			k, v := t.Content[i], t.Content[i+1]
+			if k.Kind != yaml.ScalarNode || !isPlain(k) || isMerge(k) {
+				return nil, false
+			}
+			switch normKey(k.Value) {
+			case "name":
+				if k.Value != "name" || v.Kind != yaml.ScalarNode || !isPlain(v) {
+					return nil, false
+				}
+				m.name = v.Value
+			case "retain":
+				if k.Value != "retain" || v.Kind != yaml.ScalarNode || !isPlain(v) || v.Decode(&m.on) != nil {
+					return nil, false
+				}
+				m.text = strconv.Quote(v.Value) // a text in quotes that is "true" is no bool
+			}
+		}
+		at := strings.ToLower(m.name)
+		if _, twice := out[at]; twice {
+			return nil, false
+		}
+		out[at] = m
+	}
+	return out, true
+}
+
+// marksDiffer reports whether the tags of a file have other marks in b than in a, by name: by
+// their place in the list, as ka and kb have them, a marked tag that gives way to another one
+// is no change. When the tags can't be told, any mark at all counts as one.
+func marksDiffer(a, b []byte, ka, kb keys) bool {
+	was, ok := tagsOf(a)
+	is, ok2 := tagsOf(b)
+	if ok && ok2 {
+		written := func(ts map[string]mark) map[string]string {
+			out := map[string]string{}
+			for name, m := range ts {
+				if m.text != "" {
+					out[name] = m.text
+				}
+			}
+			return out
+		}
+		return !maps.Equal(written(was), written(is))
+	}
+	for _, k := range []keys{ka, kb} {
+		for at := range k.vals {
+			if tagRetain.MatchString(at) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// unitDir is the folder of the unit that the path p under units/ is in.
+func unitDir(p string) string { return strings.Join(strings.Split(p, "/")[:2], "/") }
+
+// oneDocument is the content of a YAML file, nil unless it parses and is one document.
+func oneDocument(data []byte) *yaml.Node {
 	dec, err := yamlfile.Decoder(data)
 	if err != nil {
 		return nil
 	}
 	var doc, more yaml.Node
-	if dec.Decode(&doc) != nil || dec.Decode(&more) != io.EOF || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+	if dec.Decode(&doc) != nil || dec.Decode(&more) != io.EOF || len(doc.Content) != 1 {
 		return nil
 	}
-	m := doc.Content[0]
+	return doc.Content[0]
+}
+
+// topLevel is the value that is written after the key at the top of a YAML file of one document,
+// nil when there is none.
+func topLevel(data []byte, key string) *yaml.Node {
+	m := oneDocument(data)
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
 	for i := 0; i+1 < len(m.Content); i += 2 {
-		if k := m.Content[i]; k.Kind == yaml.ScalarNode && k.Value == key && k.Anchor == "" && k.Style&yaml.TaggedStyle == 0 {
+		if k := m.Content[i]; k.Kind == yaml.ScalarNode && k.Value == key && isPlain(k) {
 			return m.Content[i+1]
 		}
 	}
