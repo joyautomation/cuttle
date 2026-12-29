@@ -277,19 +277,19 @@ func TestSystemStepFinished(t *testing.T) {
 		{[]string{system.IDRemote, system.IDUnitMissing}, true, false},
 		{nil, false, false},
 	} {
-		checkSystem = func(string, []string) (fs []system.Finding, err error) {
+		checkSystem = func(string, system.Change) (fs []system.Finding, err error) {
 			for _, id := range c.ids {
 				fs = append(fs, system.Finding{ID: id, Message: "m"})
 			}
 			return fs, nil
 		}
-		s, err := systemStep(t.TempDir(), nil)
+		s, err := systemStep(t.TempDir(), system.Change{})
 		if err != nil || s.Finished != c.finished || s.OnlyRules() != c.override {
 			t.Errorf("%v: %+v, %v", c.ids, s, err)
 		}
 	}
-	checkSystem = func(string, []string) ([]system.Finding, error) { panic("boom") }
-	if s, _ := systemStep(t.TempDir(), nil); s.Finished || s.OK {
+	checkSystem = func(string, system.Change) ([]system.Finding, error) { panic("boom") }
+	if s, _ := systemStep(t.TempDir(), system.Change{}); s.Finished || s.OK {
 		t.Errorf("a panic: %+v", s)
 	}
 }
@@ -312,6 +312,28 @@ func TestAnAddedUnitMustBeAssigned(t *testing.T) {
 	} {
 		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"b"}, Changed: []string{"units/b/nautilus.yaml"}, Added: c.added, Revert: c.revert})
 		if err != nil || allOK(st) != c.ok || hasID(st, system.IDUnassigned) == c.ok {
+			t.Errorf("%s: %v %+v", c.what, err, st)
+		}
+	}
+}
+
+// What the change marks to be kept and nothing keeps fails; what was so before, and what a
+// revert brings back, only warns.
+func TestAValueThatNothingKeeps(t *testing.T) {
+	g, exp := setup(t, map[string]map[string]string{"a": unitFiles(map[string]string{"nautilus.yaml": "name: a\ntags: [{ name: Mode, role: state, init: 1, retain: true }]\n"})})
+	for _, c := range []struct {
+		what   string
+		was    map[string]system.Marks
+		revert bool
+		ok     bool
+	}{
+		{"brought", map[string]system.Marks{}, false, false},
+		{"there before", map[string]system.Marks{"a": {Names: []string{"Mode"}}}, false, true},
+		{"nobody knows what was before", nil, false, true},
+		{"a revert", map[string]system.Marks{}, true, true},
+	} {
+		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"a"}, Changed: []string{"units/a/nautilus.yaml"}, Unkept: c.was, Revert: c.revert})
+		if err != nil || allOK(st) != c.ok || !hasID(st, system.IDRetain) {
 			t.Errorf("%s: %v %+v", c.what, err, st)
 		}
 	}

@@ -446,7 +446,7 @@ func TestAnAddedUnitIsAssigned(t *testing.T) {
 		{[]string{"spare", "cons"}, 1},
 		{[]string{"gone"}, 0},
 	} {
-		fs, err := CheckChange(dir, c.added)
+		fs, err := CheckChange(dir, Change{Added: c.added})
 		if err != nil || Errors(fs) != c.want || len(fs) != c.want {
 			t.Errorf("%v: %v %v", c.added, fs, err)
 		}

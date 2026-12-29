@@ -1168,6 +1168,9 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 			if f.Kind == store.FlagSystem {
 				part += ":" + f.Detail // which units stop
 			}
+			if f.Kind == store.FlagKeepsValues {
+				part += ":" + f.Detail // which tags
+			}
 			if f.Kind == store.FlagCaseCollision {
 				part += ":" + f.Detail // what it deletes, and how many names aren't in Paths
 			}
@@ -1676,8 +1679,12 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 	if err := b.WS.Export(ctx, l.Commit, dir); err != nil {
 		return gateRun{}, err
 	}
+	unkept, err := b.unkeptBefore(ctx, r.Base, dir, filepath.Join(b.State, "export", r.ID, "base"))
+	if err != nil {
+		return gateRun{}, err
+	}
 	g := gateRun{twin: contract.TwinSpec{RequestID: r.ID, Commit: l.Commit, ExportDir: dir, Units: units}}
-	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed, Added: AddedUnits(diffs),
+	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed, Added: AddedUnits(diffs), Unkept: unkept,
 		Revert: r.RevertOf != ""}) // only /revert sets that, and a rebase of the request keeps it
 	if err != nil {
 		// The gate couldn't run: a fault, not a verdict. It is a step
@@ -1690,6 +1697,34 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 		g.ok = g.ok && s.OK
 	}
 	return g, nil
+}
+
+// unkeptBefore is system.Unkept of base, which it exports to tmp for that. Most changes leave
+// nothing unkept in after, their own export: then base isn't looked at. A panic on a file that
+// the agent shaped is the gate's to report, which reads the same files: here it means that
+// what was before isn't known.
+func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (was map[string]system.Marks, err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			log.Printf("cuttle: looking for values that nothing keeps: %v", x)
+			was, err = nil, nil
+		}
+	}()
+	now, err := system.Unkept(after)
+	if err != nil {
+		return nil, err
+	}
+	if len(now) == 0 {
+		return now, nil
+	}
+	defer os.RemoveAll(tmp)
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return nil, err
+	}
+	if err := b.WS.Export(ctx, base, tmp); err != nil {
+		return nil, err
+	}
+	return system.Unkept(tmp)
 }
 
 func (b *Builder) toApplying(ctx context.Context, id, merge string) error {

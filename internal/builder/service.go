@@ -589,7 +589,7 @@ func summary(r store.Request) api.Summary {
 		away = r.Apply.Elsewhere
 	}
 	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: len(r.Flags), PickedBy: r.PickedBy}
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy}
 }
 
 // mayRead is the right to read a request's card: Get's check, and
