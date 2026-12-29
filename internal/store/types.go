@@ -138,6 +138,9 @@ type RemoteGate struct {
 	// Announced: the git server took the go-ahead for the merge, and not main. So the other
 	// instances can run it, whatever comes of its push.
 	Announced bool `json:"announced,omitempty"`
+	// NotKnown: the push of main ended while the git server couldn't be asked what it has. It,
+	// and the other instances, can have the merge.
+	NotKnown bool `json:"not_known,omitempty"`
 	// Trouble is why an approved or merged revert waits for the remote, as its last try
 	// found it, "" when that got an answer. Detail has the words.
 	Trouble Trouble `json:"trouble,omitempty"`

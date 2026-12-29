@@ -36,6 +36,7 @@ type pair struct {
 	bOrigin            string // b's address, once it has started
 	jar                http.CookieJar
 	build, tell        []string // the builder's flags, and more of b's
+	env                []string // more of the builder's environment
 }
 
 // newPair has a run and its agent edit well, which is b's. b hasn't joined yet. more are
@@ -74,7 +75,9 @@ func newPair(t *testing.T, more ...string) *pair {
 	return p
 }
 
-func (p *pair) startBuilder() { p.builder = p.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, p.build...) }
+func (p *pair) startBuilder() {
+	p.builder = p.serve(append([]string{"CUTTLE_DEV_UNSAFE=1"}, p.env...), p.build...)
+}
 
 // run is a cuttle command that must end well, or must not.
 func (p *pair) run(ok bool, args ...string) string {
@@ -185,10 +188,12 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 	p := newPair(t)
 	p.add(true, "b", "b.join")
 	p.join()
-	_, c := p.follow()
+	f, c := p.follow()
 	waitFor(t, "well to run what is signed first", 60*time.Second, func() bool { return p.edits(c) == 0 })
 	b := p.login(p.origin, p.frontToken)
 	main := func() string { return gitOut(t, p.server, "rev-parse", "refs/heads/main") }
+	tip := func() string { return gitOut(t, p.server, "rev-parse", "refs/cuttle/go") }
+	obeyed := func() int { return strings.Count(f.out.String(), "obeying the go-ahead number") }
 	refuse := func() string { gitOut(t, p.server, "config", "receive.hideRefs", "refs/heads/main"); return main() }
 	allow := func() { gitOut(t, p.server, "config", "--unset", "receive.hideRefs") }
 	tries := func() int { return strings.Count(p.builder.out.String(), "took the go-ahead and not main") }
@@ -196,6 +201,7 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 	was := refuse()
 	id, _ := p.approve(b)
 	waitFor(t, "well to run the change without main", 90*time.Second, func() bool { return p.edits(c) == 1 })
+	landed, obeys, runs := tip(), obeyed(), pidsIn(t, p.state)
 	waitFor(t, "the builder to try once more", 60*time.Second, func() bool { return tries() >= 2 })
 	if d := b.detail(id); d.State != "applying" || !d.Remote.Announced || d.Remote.MainPushed || !strings.Contains(d.Remote.Detail, "push pending") {
 		t.Errorf("the card while main is refused: %s %+v", d.State, d.Remote)
@@ -210,6 +216,13 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 	}
 	if got := p.edits(c); got != 1 {
 		t.Errorf("well runs a program with %d edits", got)
+	}
+	// The tries were with the go-ahead that b obeyed, so b had nothing to do. It has looked at
+	// the server since main got there.
+	heard := p.status(c).Follows.HeardAt
+	waitFor(t, "b to look again", 30*time.Second, func() bool { h := p.status(c).Follows.HeardAt; return h != nil && heard != nil && h.After(*heard) })
+	if tip() != landed || obeyed() != obeys || !slices.Equal(pidsIn(t, p.state), runs) || len(runs) == 0 {
+		t.Errorf("after the tries: go-ahead %s, was %s; obeyed %d times, was %d; b runs %v, was %v", tip(), landed, obeyed(), obeys, pidsIn(t, p.state), runs)
 	}
 
 	was = refuse()
@@ -229,6 +242,85 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 		t.Errorf("after the next approval: %s, main %s", d.State, main())
 	}
 	waitFor(t, "well to run all three", 60*time.Second, func() bool { return p.edits(c) == 3 })
+}
+
+// The push arrives, its answer doesn't, and the server is gone for the builder, which is killed
+// then. A stop after its start doesn't say what nobody knows. With the server back, a stop of a
+// push that had arrived is refused.
+func TestAStopAfterAnAnswerThatNeverCame(t *testing.T) {
+	p := newPair(t)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With "lose" there, the builder's next push loses its answer, and "gone" is there from then on.
+	dir := filepath.Join(p.tmp, "losing")
+	os.Mkdir(dir, 0o755)
+	lose, gone := filepath.Join(dir, "lose"), filepath.Join(dir, "gone")
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(fmt.Sprintf(`#!/bin/sh
+case "$*" in *" file://"*) [ -e %[1]q ] && { echo "no route to host" >&2; exit 128; };; esac
+if [ -e %[2]q ]; then case "$*" in *--dry-run*) ;; *" push "*refs/heads/main*)
+	%[3]q "$@" >/dev/null 2>&1; : > %[1]q; rm -f %[2]q; echo "the remote end hung up" >&2; exit 128;;
+esac; fi
+exec %[3]q "$@"
+`, gone, lose, git)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restart := func() *client {
+		t.Helper()
+		syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
+		<-p.builder.done
+		p.session = nil
+		p.startBuilder()
+		return p.login(p.origin, p.frontToken)
+	}
+	p.env = []string{"PATH=" + dir + ":" + os.Getenv("PATH")}
+	b := restart()
+	p.add(true, "b", "b.join")
+	p.join()
+	_, c := p.follow()
+	waitFor(t, "well to run what is signed first", 60*time.Second, func() bool { return p.edits(c) == 0 })
+	lost := func(edits int) string {
+		t.Helper()
+		if err := os.WriteFile(lose, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		id, _ := p.approve(b)
+		waitFor(t, "well to run the change", 90*time.Second, func() bool { return p.edits(c) == edits })
+		waitFor(t, "the push to end", 30*time.Second, func() bool { _, err := os.Stat(gone); return err == nil })
+		b = restart()
+		return id
+	}
+	stop := func(id string) (int, string) {
+		t.Helper()
+		st, out := b.do("POST", "/_cuttle/api/requests/"+id+"/stop", "application/json", strings.NewReader(`{"phase":"push"}`))
+		return st, string(out)
+	}
+
+	id := lost(1)
+	if st, out := stop(id); st != http.StatusOK {
+		t.Fatalf("stop: %d %s", st, out)
+	}
+	d := b.detail(id)
+	if d.State != "unconfirmed" || !d.Remote.NotKnown || d.Remote.MainPushed || !strings.HasPrefix(d.Remote.Detail, "It isn't known whether the git server has this change") ||
+		!strings.Contains(d.Remote.Detail, "well on b") || strings.Contains(d.Remote.Detail, "not pushed") {
+		t.Errorf("the card after the stop: %s %+v", d.State, d.Remote)
+	}
+	os.Remove(gone)
+	next, _ := p.approve(b)
+	waitFor(t, "the next approval to settle it", 2*time.Minute, func() bool { return b.detail(id).Remote.MainPushed && b.detail(next).State == "unconfirmed" })
+	waitFor(t, "well to run both", 60*time.Second, func() bool { return p.edits(c) == 2 })
+
+	id = lost(3)
+	tip := gitOut(t, p.server, "rev-parse", "refs/cuttle/go")
+	os.Remove(gone)
+	if st, out := stop(id); st != http.StatusConflict {
+		t.Errorf("a stop of a push that has arrived: %d %s", st, out)
+	}
+	waitFor(t, "the change to go on", 2*time.Minute, func() bool { return b.detail(id).State == "unconfirmed" })
+	if d := b.detail(id); !d.Remote.MainPushed || gitOut(t, p.server, "rev-parse", "refs/cuttle/go") != tip {
+		t.Errorf("after it went on: %+v", d.Remote)
+	}
 }
 
 // A change that is approved on the builder runs on b, which only ever reads the server: what

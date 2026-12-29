@@ -58,10 +58,10 @@ func (r *Request) SetResult(res contract.ApplyResult) {
 
 // Shown is the state as a person or a program is told it: a request is "applied" only
 // if nothing that it changes runs on another instance, and "apply-failed" only if no other
-// instance was told to run it.
+// instance was told to run it, as far as that is known.
 func (r Request) Shown() State {
 	switch {
-	case r.State == ApplyFailed && r.Remote != nil && r.Remote.Announced && r.Apply != nil && r.Apply.Error == "" &&
+	case r.State == ApplyFailed && r.Remote != nil && (r.Remote.Announced || r.Remote.NotKnown) && r.Apply != nil && r.Apply.Error == "" &&
 		len(r.Apply.Units) == 0 && len(r.Apply.Elsewhere) > 0:
 		return Unconfirmed
 	case r.State != Applied || r.Apply == nil || len(r.Apply.Elsewhere) == 0:

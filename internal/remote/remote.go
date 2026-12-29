@@ -399,10 +399,14 @@ func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
 		return f[0], nil
 	}
 	if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
-		return "", &builder.RefusedError{Diverged: true, Why: "the remote's main (" + f[0][:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand",
-			Theirs: f[0]}
+		return "", diverged(f[0])
 	}
 	return "", err
+}
+
+func diverged(theirs string) *builder.RefusedError {
+	return &builder.RefusedError{Diverged: true, Theirs: theirs,
+		Why: "the remote's main (" + theirs[:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand"}
 }
 
 // MainHolds implements builder.Remote. A remote with no main holds nothing, and one whose

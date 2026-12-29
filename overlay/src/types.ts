@@ -224,6 +224,8 @@ export interface RemoteGate {
 	url?: string; detail?: string; pushed_at?: string; checked_at?: string; main_pushed?: boolean;
 	/** the git server took the go-ahead and not main: other instances can run the change */
 	announced?: boolean;
+	/** the push ended while the git server couldn't be asked what it has: it, and other instances, can have the change */
+	not_known?: boolean;
 	/** why a revert waits for the remote; detail has the words */
 	trouble?: 'down' | 'diverged' | 'refused' | 'ci-red' | 'ci-none' | 'ci-running' | string;
 	/** the commit that Cuttle put on branch there; absent when none got through */

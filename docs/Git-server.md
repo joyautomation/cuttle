@@ -66,9 +66,10 @@ Until the push is through:
 A system can have more instances than the one that builds. They need to know which version a person approved, and the git
 server alone can't tell them: whoever can push to it could name any. So the builder signs. With `--signing-key`, every
 push of `main` takes a **go-ahead** along: a small signed record at `refs/cuttle/go` that names, for each instance, the
-commit that it may run and a hash of that commit's files. `main` and the go-ahead land together or not at all, with three
-exceptions: the first go-ahead follows `main`, with one instance `main` can go alone to a server that takes no go-aheads, and
-somebody can let `main` in by hand. In the first and the last case Cuttle adds the go-ahead.
+commit that it may run and a hash of that commit's files. `main` and the go-ahead land together or not at all, with four
+exceptions: the first go-ahead follows `main`, with one instance `main` can go alone to a server that takes no go-aheads,
+somebody can let `main` in by hand, and a server can take the go-ahead and refuse `main`. In the first and the third case
+Cuttle adds the go-ahead, and in the last one it sends `main` again with the go-ahead that is there.
 
 The other instances obey it: see [An instance that follows the builder](#an-instance-that-follows-the-builder). A system that
 never had a `--signing-key` works as before.
@@ -253,9 +254,12 @@ them without a gap, and the files are exactly the signed ones, at every start of
   saved version. The page says so.
 - **`main` on the git server doesn't count:** the signature is the approval. If the server takes the go-ahead and refuses `main`,
   the instances run the change, while the builder's card says that its push is pending and the builder's own units wait.
-  Cuttle keeps trying, and it goes through by itself once the server lets `main` in, unless a person stops the push. A stop
+  Cuttle keeps trying with the same go-ahead, so an instance that obeys it already sees nothing new, and it goes through by itself once the server lets `main` in, unless a person stops the push. A stop
   doesn't take the change back from the other instances: the card then says which units there can run it, and shows the
   change as not confirmed. It gets to the server's `main` with the next approval, or a revert takes it back.
+- **A stop asks the server first what it has**, since a push can arrive though its answer is lost. If it has all of the change,
+  the push isn't stopped and the change goes on. If it gives no answer, the card says that this isn't known, and which
+  units can run the change if it did arrive. The next approval or a revert settles it once the server answers.
 - **The server names a newer go-ahead and gives the old one**, as a mirror that is behind can: the units run on, the page says
   so, and the instance asks again, at most 5 minutes apart, until it gets the one that was named.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer

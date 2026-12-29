@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -374,14 +375,25 @@ func (s *signing) landed(ctx context.Context, k known) error {
 	return nil
 }
 
-// next is the go-ahead that follows last and has every instance run commit: the one that
-// waits already, or a new one. It is saved before it is returned. The server was read
-// before (settle), so one that waits and doesn't fit hasn't landed; it is kept, since it
-// still may.
+// next is the go-ahead that has every instance run commit: last itself when it says just
+// that, else the one that waits already to follow it, or a new one. It is saved before it is
+// returned. The server was read before (settle), so one that waits and doesn't fit hasn't
+// landed; it is kept, since it still may.
 func (s *signing) next(ctx context.Context, last known, commit string, instances []string) (known, error) {
 	saved, err := s.store.GoRefs(ctx)
 	if err != nil {
 		return known{}, err
+	}
+	files, err := s.store.FilesSum(ctx, commit)
+	if err != nil {
+		return known{}, unsignable(err)
+	}
+	rec := goahead.Record{Term: max(last.rec.Term, 1), Complete: true}
+	for _, n := range instances {
+		rec.Instances = append(rec.Instances, goahead.Instance{Name: n, Commit: commit, Files: files})
+	}
+	if s.same(last, rec) {
+		return last, nil // it landed, and main didn't
 	}
 	highest := last.rec.Number
 	for name := range saved {
@@ -399,7 +411,7 @@ func (s *signing) next(ctx context.Context, last known, commit string, instances
 			return known{}, err
 		}
 		if saved[givenUp(p.rec.Number)] == "" && p.rec.Number > last.rec.Number {
-			if p.rec.Prev == last.hash && p.names(commit, instances) {
+			if p.rec.Prev == last.hash && s.same(p, rec) {
 				return p, nil
 			}
 			if err := s.store.SetGoRef(ctx, givenUp(p.rec.Number), oid); err != nil {
@@ -409,15 +421,7 @@ func (s *signing) next(ctx context.Context, last known, commit string, instances
 		}
 		highest = max(highest, p.rec.Number)
 	}
-	files, err := s.store.FilesSum(ctx, commit)
-	if err != nil {
-		return known{}, unsignable(err)
-	}
-	rec := goahead.Record{Term: max(last.rec.Term, 1), Number: highest + 1, Prev: last.hash,
-		At: s.now().UTC().Format(time.RFC3339), Complete: true}
-	for _, n := range instances {
-		rec.Instances = append(rec.Instances, goahead.Instance{Name: n, Commit: commit, Files: files})
-	}
+	rec.Number, rec.Prev, rec.At = highest+1, last.hash, s.now().UTC().Format(time.RFC3339)
 	data, sig, err := s.key.Sign(rec)
 	if err != nil {
 		return known{}, err
@@ -436,6 +440,17 @@ func (s *signing) next(ctx context.Context, last known, commit string, instances
 	}
 	s.step("pending")
 	return s.mine(ctx, oid)
+}
+
+// same reports whether k says what rec would, signed now: only its number, its time and the
+// record that it follows may differ. The bytes are compared, so that holds for every field.
+func (s *signing) same(k known, rec goahead.Record) bool {
+	if k.oid == "" {
+		return false
+	}
+	rec.Number, rec.Prev, rec.At = k.rec.Number, k.rec.Prev, k.rec.At
+	data, _, err := s.key.Sign(rec)
+	return err == nil && goahead.Hash(data) == k.hash
 }
 
 func unsignable(err error) error {
@@ -458,6 +473,10 @@ func (r *Remote) pushAlone(ctx context.Context, k, last known, several bool) err
 
 // pushGo puts k where last is on the server and, with main set, the server's main on that
 // commit: both or neither. nil: the server has them.
+//
+// k can be last, when only main is missing. Git then checks the lease against what the server
+// says at the start of the push, and sends main alone: the server doesn't check the go-ahead
+// once more as it moves main. Whatever comes of that, no instance obeys main.
 func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several bool) error {
 	s := r.sign
 	if !oidRe.MatchString(k.oid) || main != "" && (!oidRe.MatchString(main) || last.oid == "") {
@@ -491,7 +510,7 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 			return err
 		}
 		if main != "" && srv.main != main {
-			return &builder.AnnouncedError{Why: oneLine(ge.text)}
+			return r.announced(ctx, ge, srv.main, main)
 		}
 		return nil
 	case last.oid:
@@ -509,6 +528,20 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 		return err
 	}
 	return ge // an earlier one of ours arrived: the next try follows it
+}
+
+// announced is a push that left the server with the go-ahead and with another main than the
+// one pushed. When that main holds commits that this one lacks, no later try gets through.
+func (r *Remote) announced(ctx context.Context, ge *gitErr, theirs, main string) error {
+	told := &builder.AnnouncedError{Why: oneLine(tellingFirst(ge.text))}
+	if theirs == "" {
+		return told
+	}
+	var ge2 *gitErr // 128: the system repo lacks that commit
+	if below, err := r.holds(ctx, main, theirs); err == nil && !below || errors.As(err, &ge2) && ge2.code == 128 {
+		told.Refused = diverged(theirs)
+	}
+	return told
 }
 
 // goLine is what git's porcelain says of a refused goRef, "" for nothing.
@@ -722,6 +755,124 @@ func (r *Remote) Announced(ctx context.Context, commit string) (bool, error) {
 	return true, nil
 }
 
+// Reached implements builder.Remote.
+func (r *Remote) Reached(ctx context.Context, commit string) (got builder.Reached, err error) {
+	if !oidRe.MatchString(commit) {
+		return got, errors.New("remote: bad commit")
+	}
+	s := r.sign
+	if s != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
+	srv, err := r.serverRefs(ctx)
+	if err != nil {
+		return got, err
+	}
+	if got.Main, err = r.mainReached(ctx, commit, srv.main); err != nil || s == nil {
+		return got, err
+	}
+	got.GoAhead, err = r.goReached(ctx, commit, srv.goAhead)
+	return got, err
+}
+
+// mainReached reports whether main, the server's, holds commit. One that the system repo lacks
+// is fetched into a repo of its own to see: it can lie on top of commit, or beside it.
+func (r *Remote) mainReached(ctx context.Context, commit, main string) (bool, error) {
+	if main == "" {
+		return false, nil
+	}
+	if _, err := r.run(ctx, "cat-file", "-e", main+"^{commit}"); err == nil {
+		return r.holds(ctx, main, commit)
+	} else if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	dir, err := r.scratchRepo(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(dir)
+	at := "--git-dir=" + dir
+	if _, err := r.runLimited(ctx, fetchBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
+		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+mainRef+":refs/look"); err != nil {
+		return false, refusal(err.(*gitErr))
+	}
+	if _, err := r.run(ctx, at, "cat-file", "-e", commit+"^{commit}"); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, nil // all of main is there, and commit isn't
+	}
+	return r.holds(ctx, "refs/look", commit, at)
+}
+
+// goReached reports whether a go-ahead that has an instance run commit, or a version after it,
+// has landed. at is the server's: it can be one that this Cuttle doesn't know to have landed.
+func (r *Remote) goReached(ctx context.Context, commit, at string) (bool, error) {
+	s := r.sign
+	saved, err := s.store.GoRefs(ctx)
+	if err != nil {
+		return false, err
+	}
+	byHash := map[string]known{}
+	for name, oid := range saved {
+		if name == "replaced-by" {
+			continue
+		}
+		k, err := s.mine(ctx, oid)
+		if err != nil {
+			return false, err
+		}
+		byHash[k.hash] = k
+		if name == "go" || oid == at {
+			if in, err := r.tells(ctx, k.rec, commit); in || err != nil {
+				return in, err
+			}
+		}
+	}
+	if at == "" || slices.Contains(slices.Collect(maps.Values(saved)), at) {
+		return false, nil
+	}
+	// Somebody else's, which says what it follows.
+	_, rec, sig, err := r.fetchGoAhead(ctx)
+	if err != nil {
+		return false, err
+	}
+	x, err := s.keys.Open(rec, sig)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(x.Instances, func(i goahead.Instance) bool { return i.Commit == commit }) {
+		return true, nil
+	}
+	if before, ok := byHash[x.Prev]; ok {
+		return r.tells(ctx, before.rec, commit)
+	}
+	return false, errors.New("the git server's go-ahead isn't this Cuttle's, and doesn't say whether one of its own was there before")
+}
+
+// tells reports whether rec has an instance run commit, or a version after it.
+func (r *Remote) tells(ctx context.Context, rec goahead.Record, commit string) (bool, error) {
+	for _, i := range rec.Instances {
+		if in, err := r.holds(ctx, i.Commit, commit); in || err != nil {
+			return in, err
+		}
+	}
+	return false, nil
+}
+
+// holds reports whether commit is top or below it. Both are here.
+func (r *Remote) holds(ctx context.Context, top, commit string, at ...string) (bool, error) {
+	_, err := r.run(ctx, append(at, "merge-base", "--is-ancestor", commit, top)...)
+	if err == nil {
+		return true, nil
+	}
+	if ge := err.(*gitErr); ge.code == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
 // readyOr is ready, with a server that takes no go-ahead being no error for one instance.
 func (r *Remote) readyOr(ctx context.Context, head string) error {
 	err := r.ready(ctx, head)
@@ -830,27 +981,37 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 	return "the git server's go-ahead can't be looked at now, so that comes with the next change: " + err.Error(), nil
 }
 
+// scratchRepo makes an empty repo for what a stranger may have put on the server. The caller
+// removes it.
+func (r *Remote) scratchRepo(ctx context.Context) (dir string, err error) {
+	format := "sha1"
+	if out, err := r.run(ctx, "rev-parse", "--show-object-format"); err != nil {
+		return "", err
+	} else if strings.TrimSpace(out) == "sha256" {
+		format = "sha256"
+	}
+	if dir, err = os.MkdirTemp(r.cfg.Scratch, "look-"); err != nil {
+		return "", err
+	}
+	if _, err := r.run(ctx, "--git-dir="+dir, "init", "--quiet", "--bare", "--object-format="+format); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
 // fetchGoAhead reads the server's go-ahead, and nothing below it, through a repo of its
 // own: what a stranger put there never enters the system repo. commit is what the server gave,
 // also when it is no go-ahead.
 func (r *Remote) fetchGoAhead(ctx context.Context) (commit string, record, signature []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, lookTime)
 	defer cancel()
-	dir, err := os.MkdirTemp(r.cfg.Scratch, "look-")
+	dir, err := r.scratchRepo(ctx)
 	if err != nil {
 		return "", nil, nil, err
 	}
 	defer os.RemoveAll(dir)
 	at := "--git-dir=" + dir
-	format := "sha1"
-	if out, err := r.run(ctx, "rev-parse", "--show-object-format"); err != nil {
-		return "", nil, nil, err
-	} else if strings.TrimSpace(out) == "sha256" {
-		format = "sha256"
-	}
-	if _, err := r.run(ctx, at, "init", "--quiet", "--bare", "--object-format="+format); err != nil {
-		return "", nil, nil, err
-	}
 	// The shell's limit on a file's size holds for all that git starts, and the pack is one file.
 	if _, err := r.runLimited(ctx, lookBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
 		"fetch", "--quiet", "--depth=1", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+goRef+":refs/look"); err != nil {
