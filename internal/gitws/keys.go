@@ -103,7 +103,11 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 	if err != nil {
 		return nil, err
 	}
-	b, err := r.unitYAML(ctx, to)
+	ents, err := r.lsTree(ctx, to)
+	if err != nil {
+		return nil, err
+	}
+	b, err := r.yamlOf(ctx, ents)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +118,11 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		}
 	}
 	sort.Strings(paths)
-	keeping := map[string]keepsNow{} // by the unit's folder
+	units, err := r.keeping(ctx, from, paths, a, b, changed, ents)
+	if err != nil {
+		return nil, err
+	}
+	said := map[string]bool{} // units whose line is out
 	for _, p := range paths {
 		ka, ea := sensitive(a[p])
 		kb, eb := sensitive(b[p])
@@ -129,23 +137,14 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 			continue
 		}
 		unit := unitDir(p)
-		k, ok := keeping[unit]
-		if !ok {
-			has, err := r.hasSavedValues(ctx, to, unit)
-			if err != nil {
-				return nil, err
+		k := units[unit]
+		if k.line != "" && !said[unit] {
+			said[unit] = true
+			at := unit + "/nautilus.yaml"
+			if !changed[at] {
+				at = p
 			}
-			if !has { // else naut would start with values that are in the repo
-				k = keepsMore(unit, a, b, changed)
-			}
-			keeping[unit] = k
-			if k.line != "" {
-				at := unit + "/nautilus.yaml"
-				if !changed[at] {
-					at = p
-				}
-				out = append(out, builder.KeyChange{Path: at, Keeps: k.line})
-			}
+			out = append(out, builder.KeyChange{Path: at, Keeps: k.line})
 		}
 		if k.only[p] {
 			for _, v := range []keys{ka, kb} {
@@ -170,13 +169,18 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		if !k.only[p] && marksDiffer(a[p], b[p], ka, kb) {
 			seen["retain"] = true
 		}
+		why := ""
+		if p == unit+"/nautilus.yaml" && k.why != "" {
+			why = k.why
+			seen["retain"] = true // Retain: that becomes retain: reads the same above, and isn't for naut
+		}
 		var keys []string
 		for k := range seen {
 			keys = append(keys, k)
 		}
 		if len(keys) > 0 {
 			sort.Strings(keys)
-			out = append(out, builder.KeyChange{Path: p, Why: "changed: " + strings.Join(keys, ", ")})
+			out = append(out, builder.KeyChange{Path: p, Why: "changed: " + strings.Join(keys, ", ") + why})
 		}
 	}
 	// Files a sensitive key names, on either side: changing one is
@@ -216,15 +220,87 @@ const maxNamedTags = 12 // on the card's line
 // keepsNow is what keepsMore says of a unit.
 type keepsNow struct {
 	line string          // for the card; "" when nothing more is kept
+	why  string          // for the red flag of the manifest: what it means beside "changed"
 	top  bool            // the manifest's own retain: is new
 	only map[string]bool // files whose retain: on tags, and the manifest's own, changed in this way alone
+}
+
+// keeping is what the change does to the values that each unit with a changed file in paths
+// keeps. ents is what the tree of b holds.
+func (r *Repo) keeping(ctx context.Context, from string, paths []string, a, b map[string][]byte, changed map[string]bool, ents map[string]entry) (map[string]keepsNow, error) {
+	valued := map[string]bool{} // units whose saved values are in the repo
+	for p := range ents {
+		if savedValues(p) {
+			valued[fold(path.Dir(p))] = true
+		}
+	}
+	out := map[string]keepsNow{}
+	var gain []string
+	for _, p := range paths {
+		unit := unitDir(p)
+		if _, ok := out[unit]; ok {
+			continue
+		}
+		k := keepsNow{}
+		if !valued[fold(unit)] { // else naut would start with values that are in the repo
+			k = keepsMore(unit, a, b, changed)
+		}
+		out[unit] = k
+		if mf := unit + "/nautilus.yaml"; k.top || changed[mf] && gainsPlace(a[mf], b[mf]) {
+			gain = append(gain, unit)
+		}
+	}
+	was, err := r.placesBefore(ctx, from, gain)
+	if err != nil {
+		return nil, err
+	}
+	for _, unit := range gain {
+		if p := was[unit]; p != placeNever {
+			out[unit] = keepsNow{why: p.words()}
+		}
+	}
+	return out, nil
+}
+
+// noPlace reports whether a manifest gives naut no place to save values in: there is no retain:
+// at its top, however it is spelled or brought there, or nothing after the key. known is false
+// when that can't be told.
+func noPlace(data []byte) (none, known bool) {
+	if data == nil {
+		return true, true
+	}
+	k, err := sensitive(data)
+	if err != nil || oneDocument(data) == nil {
+		return false, false
+	}
+	if _, had := k.vals[topRetain]; !had {
+		return true, true
+	}
+	n := topLevel(data, "retain")
+	if v := deref(n); v == nil || v.Kind == yaml.ScalarNode && v.ShortTag() == "!!null" {
+		// In another spelling, by a merge, or a null that isn't just left out.
+		none = n != nil && isPlain(n) && n.Kind == yaml.ScalarNode && n.Value == ""
+		return none, none
+	}
+	return false, true
+}
+
+// gainsPlace reports whether the change of a manifest from a to b gives a unit a place that
+// Cuttle takes from one run to the next, or may do so.
+func gainsPlace(a, b []byte) bool {
+	if none, known := noPlace(b); none && known {
+		return false
+	}
+	none, known := noPlace(a)
+	return none || !known || !savesHere(topLevel(a, "retain")) && savesHere(topLevel(b, "retain"))
 }
 
 // keepsMore looks at what the change from a to b does to the values that the unit in the folder
 // dir keeps over a restart. When all it does is keep more, nothing is lost, and the card names
 // the tags in place of the red flag. That is so only for:
 //
-//   - an empty retain: in nautilus.yaml, where there was none, or nothing after the key;
+//   - an empty retain: in nautilus.yaml, where there was none, or nothing after the key. The
+//     caller asks the history too: a unit that kept values before may start with those;
 //   - retain: true on a tag, under tags: or in a tag file that the manifest names, where the
 //     tag is new or had no such key, and where the unit has a place to save it in.
 //
@@ -238,12 +314,10 @@ func keepsMore(dir string, a, b map[string][]byte, changed map[string]bool) keep
 	if !savesHere(is) {
 		return none
 	}
-	ka, err := sensitive(a[mf]) // what a merge brings is in here too
-	if err != nil {
+	top, known := noPlace(a[mf])
+	if !known {
 		return none
 	}
-	_, had := ka.vals[topRetain]
-	top := !had || was != nil && isPlain(was) && was.Kind == yaml.ScalarNode && was.ShortTag() == "!!null" && was.Value == ""
 	if top && len(is.Content) > 0 || !top && !(savesHere(was) && len(was.Content) == len(is.Content)) {
 		return none
 	}
@@ -257,8 +331,10 @@ func keepsMore(dir string, a, b map[string][]byte, changed map[string]bool) keep
 	}
 	where := func(files map[string]map[string]mark, name string) (in []string) {
 		for f, ts := range files {
-			if _, ok := ts[name]; ok {
-				in = append(in, f)
+			for n := range ts {
+				if strings.EqualFold(n, name) {
+					in = append(in, f)
+				}
 			}
 		}
 		return in
@@ -302,10 +378,11 @@ func keepsMore(dir string, a, b map[string][]byte, changed map[string]bool) keep
 	seen := map[string]bool{}
 	for _, ts := range after {
 		for name, m := range ts {
-			if seen[name] {
+			if low := strings.ToLower(name); seen[low] {
 				return none // two tags of one name: naut's business which one counts
+			} else {
+				seen[low] = true
 			}
-			seen[name] = true
 			if !m.on {
 				continue
 			}
@@ -364,7 +441,7 @@ type mark struct {
 const plainTrue = `"true"`
 
 // unitTags gives the tags of the unit in the folder dir by the file they are in and by their
-// name in lower case: those of its manifest and of the tag files that it names. False: that
+// name, as exactly as naut takes it: those of its manifest and of the tag files that it names. False: that
 // can't be told for sure.
 func unitTags(dir string, files map[string][]byte) (map[string]map[string]mark, bool) {
 	mf := dir + "/nautilus.yaml"
@@ -398,7 +475,7 @@ func unitTags(dir string, files map[string][]byte) (map[string]map[string]mark, 
 // tagsOf gives the tags of a manifest or a tag file. False: they can't be told for sure, since
 // it doesn't parse, has more documents, or has a tag that isn't written out plainly.
 func tagsOf(data []byte) (map[string]mark, bool) {
-	out := map[string]mark{}
+	out, lower := map[string]mark{}, map[string]bool{}
 	if data == nil {
 		return out, true
 	}
@@ -445,11 +522,12 @@ func tagsOf(data []byte) (map[string]mark, bool) {
 				m.text = strconv.Quote(v.Value) // a text in quotes that is "true" is no bool
 			}
 		}
-		at := strings.ToLower(m.name)
-		if _, twice := out[at]; twice {
-			return nil, false
+		low := strings.ToLower(m.name)
+		if lower[low] {
+			return nil, false // twice, or in two spellings
 		}
-		out[at] = m
+		lower[low] = true
+		out[m.name] = m
 	}
 	return out, true
 }
@@ -520,20 +598,6 @@ func savedValues(p string) bool {
 	return len(parts) == 3 && fold(parts[0]) == "units" && fold(parts[2]) == "retain.json"
 }
 
-// hasSavedValues reports whether commit has saved values for the unit at dir.
-func (r *Repo) hasSavedValues(ctx context.Context, commit, dir string) (bool, error) {
-	ents, err := r.lsTree(ctx, commit)
-	if err != nil {
-		return false, err
-	}
-	for p := range ents {
-		if savedValues(p) && fold(path.Dir(p)) == fold(dir) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // under reports whether p is one of named's paths or inside one (a
 // pki-dir names a directory).
 func under(named map[string]string, p string) (string, bool) {
@@ -562,6 +626,11 @@ func (r *Repo) unitYAML(ctx context.Context, commit string) (map[string][]byte, 
 	if err != nil {
 		return nil, err
 	}
+	return r.yamlOf(ctx, ents)
+}
+
+// yamlOf is unitYAML of a tree that is listed already.
+func (r *Repo) yamlOf(ctx context.Context, ents map[string]entry) (map[string][]byte, error) {
 	var keys []string
 	for p, e := range ents {
 		if isUnitYAML(p) && (e.mode == modeFile || e.mode == modeExec) {
@@ -570,7 +639,7 @@ func (r *Repo) unitYAML(ctx context.Context, commit string) (map[string][]byte, 
 	}
 	sort.Strings(keys)
 	out := map[string][]byte{}
-	err = r.catBlobs(ctx, keys, ents, func(p string, e entry, data []byte) error {
+	err := r.catBlobs(ctx, keys, ents, func(p string, e entry, data []byte) error {
 		out[p] = data
 		return nil
 	})

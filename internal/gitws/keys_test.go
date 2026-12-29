@@ -166,16 +166,16 @@ func TestAUnitStartsToKeepItsValues(t *testing.T) {
 		"nothing after the key":      {before: "name: l\nretain:\n", after: "name: l\nretain: {}\n"},
 		"a new unit":                 {after: "name: l\nretain: {}\n"},
 		"another unit has values":    {before: "name: l\n", after: "name: l\nretain: {}\n", others: map[string]string{"units/tank/retain.json": "{}"}},
-		"a null that is written":     {before: "retain: null\n", after: "retain: {}\n", why: red},
-		"an anchor before":           {before: "retain: &a\n", after: "retain: {}\n", why: red},
-		"a tag before":               {before: "retain: !!null\n", after: "retain: {}\n", why: red},
-		"a file before":              {before: "retain: { file: x }\n", after: "retain: {}\n", why: red},
-		"a path before":              {before: "retain: { path: x }\n", after: "retain: {}\n", why: red},
-		"by a merge before":          {before: "b: &b { retain: { file: x } }\n<<: *b\n", after: "b: &b { x: 1 }\n<<: *b\nretain: {}\n", why: red},
+		"a null that is written":     {before: "retain: null\n", after: "retain: {}\n", why: red + placeUnknown.words()},
+		"an anchor before":           {before: "retain: &a\n", after: "retain: {}\n", why: red + placeUnknown.words()},
+		"a tag before":               {before: "retain: !!null\n", after: "retain: {}\n", why: red + placeUnknown.words()},
+		"a file before":              {before: "retain: { file: x }\n", after: "retain: {}\n", why: red + placeBefore.words()},
+		"a path before":              {before: "retain: { path: x }\n", after: "retain: {}\n", why: red + placeBefore.words()},
+		"by a merge before":          {before: "b: &b { retain: { file: x } }\n<<: *b\n", after: "b: &b { x: 1 }\n<<: *b\nretain: {}\n", why: red + placeUnknown.words()},
 		"the section goes":           {before: "retain: {}\n", after: "name: l\n", why: red},
 		"a file after":               {before: "name: l\n", after: "retain: { file: x }\n", why: red},
 		"the default file, by name":  {before: "name: l\n", after: "retain: { file: retain.json }\n", why: red},
-		"spelled another way before": {before: "Retain: { file: x }\n", after: "retain: {}\n", why: red},
+		"spelled another way before": {before: "Retain: { file: x }\n", after: "retain: {}\n", why: red + placeUnknown.words()},
 		"nothing after it, now":      {before: "name: l\n", after: "retain:\n", why: red},
 		"an anchor after":            {before: "name: l\n", after: "retain: &a {}\n", why: red},
 		"a tag after":                {before: "name: l\n", after: "retain: !x {}\n", why: red},
@@ -193,6 +193,7 @@ func TestAUnitStartsToKeepItsValues(t *testing.T) {
 		"values on a Mac's disk":     {before: "name: l\n", after: "retain: {}\n", others: map[string]string{"units/lift/Retain.JSON": "{}"}, why: red},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			at := cmp.Or(c.path, p)
 			first := map[string]string{"system.yaml": "version: 1\n"}
 			maps.Copy(first, c.others)
@@ -307,11 +308,14 @@ func TestATagStartsToBeKept(t *testing.T) {
 		"not on a tag":                     {before: m{p: place}, after: m{p: place + "x:\n" + am}},
 		"no name":                          {before: m{p: place}, after: one("{ role: state, retain: true }")},
 		"a name for the reader":            {before: m{p: place}, after: one("{ name: \"A. Checked by James\", retain: true }")},
+		"renamed in case only":             {before: m{p: place + tags + am}, after: one("{ name: a, role: state, retain: true }")},
+		"renamed in case only, no place":   {before: m{p: "name: l\n" + tags + am}, after: m{p: "name: l\n" + tags + "  - { name: a, role: state, retain: true }\n"}},
 		"one name twice":                   {before: m{p: place + tags + a}, after: m{p: place + tags + a + am}},
 		"one name in two files":            {before: m{p: files + tags + a, more: b}, after: m{p: files + tags + a, more: b + am}},
 		"from one file to another":         {before: m{p: files + tags + "  - { name: A, retain: false }\n", more: b}, after: m{p: files, more: b + am}},
 		"no place":                         {before: m{p: "name: l\n" + tags + a}, after: m{p: "name: l\n" + tags + am}},
 		"another file as its place":        {before: m{p: "retain: { file: x.json }\n" + tags + a}, after: m{p: "retain: { file: x.json }\n" + tags + am}},
+		"the place gets a name":            {before: m{p: place + tags + a}, after: m{p: "name: l\nretain: { file: retain.json }\n" + tags + am}},
 		"a place that was elsewhere":       {before: m{p: "retain: { file: x.json }\n" + tags + a}, after: m{p: "retain: {}\n" + tags + am}},
 		"a file nobody names":              {before: m{p: place, more: a}, after: m{p: place, more: am}},
 		"a file that isn't there":          {before: m{p: "tag-files: [x.yaml]\n" + place + tags + a}, after: m{p: "tag-files: [x.yaml]\n" + place + tags + am}},
@@ -327,6 +331,7 @@ func TestATagStartsToBeKept(t *testing.T) {
 		"a file with marks is let go":      {before: m{p: files + tags + b, more: am}, after: m{p: place + tags + bm}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r, main := newRepo(t, c.before)
 			got, err := r.ManifestKeys(ctx, main, seed(t, r, main, c.after, nil))
 			if err != nil {
