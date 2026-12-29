@@ -2,6 +2,7 @@ package builder
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"reflect"
@@ -83,7 +84,7 @@ func TestSplitQuestionsShapes(t *testing.T) {
 		{"numbered options under a numbered heading", "## Q1. Mode?\n### 1. Auto\nruns\n### 2. Hand\nstops",
 			[]string{"**Q1. Mode?**\n\n### 1. Auto\nruns\n### 2. Hand\nstops"}, ""},
 		{"a number alone asks nothing", "## 1. Context\nThe tank is low.\n## 2. Question\nWhat level?",
-			[]string{"**2. Question**\n\nWhat level?"}, "## 1. Context\nThe tank is low."},
+			[]string{"**Question**\n\nWhat level?\n\n(The agent's own number for this: 2.)"}, "## 1. Context\nThe tank is low."},
 		{"a Q number is no title", "## Q1. Alarms\n### Latch?\n",
 			[]string{"**Q1. Alarms**", "**Latch?**"}, ""},
 		{"a # that is part of the title", "## Q1. Port to C#\nok", []string{"**Q1. Port to C#**\n\nok"}, ""},
@@ -99,11 +100,33 @@ func TestSplitQuestionsShapes(t *testing.T) {
 			[]string{"From the top folder:\n\nLatch?", "From units/a/QUESTIONS.md:\n\nLatch?"}, ""},
 		{"backticks that are no fence", "```x``` is the tag.\n\n1. Latch?\n2. Mode?", []string{"Latch?", "Mode?"}, "```x``` is the tag."},
 		{"a file in a folder", "1. Latch?\n\n# From units/a/QUESTIONS.md\n\n## Q1. Hand mode?\n",
-			[]string{"Latch?", "**Q1. Hand mode?**"}, ""},
+			[]string{"Latch?", "**Hand mode?**\n\n(The agent's own number for this: Q1.)"}, ""},
 	} {
 		q, bg := SplitQuestions(c.in)
 		if !reflect.DeepEqual(q, c.q) || bg != c.bg {
 			t.Errorf("%s: questions %q, background %q", c.name, q, bg)
+		}
+	}
+}
+
+// Questions go by their place in the list, so another number of the agent's
+// stands at the end, where "3: yes" can't mean it.
+func TestSplitQuestionsOwnNumbers(t *testing.T) {
+	const own = "\n\n(The agent's own number for this: %s.)"
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{"## Q3. How wide?\n8 m\n## Question 4: Latch?\n", []string{"**How wide?**\n\n8 m" + fmt.Sprintf(own, "Q3"), "**Latch?**" + fmt.Sprintf(own, "Question 4")}},
+		{"- **Q2.** How wide?\n- **Q3: Latch?** I say yes.\n", []string{"How wide?" + fmt.Sprintf(own, "Q2"), "**Latch?** I say yes." + fmt.Sprintf(own, "Q3")}},
+		// A whole file in one box keeps its list, also under its name.
+		{"Run dry?\n\n# From units/a/QUESTIONS.md\n\n1. Run dry?\n\nPump 2:\n\n2. Run dry?\n", []string{"From the top folder:\n\nRun dry?", "From units/a/QUESTIONS.md:\n\n1. Run dry?\n\nPump 2:\n\n2. Run dry?"}},
+		// The same number, or none, stays as it is.
+		{"## Q1. How wide?\n## Q2. Latch?\n", []string{"**Q1. How wide?**", "**Q2. Latch?**"}},
+		{"- 3.5 m wide?\n- 24 V supply?\n- 5 - 8 m deep?\n- Q7 valve open?\n", []string{"3.5 m wide?", "24 V supply?", "5 - 8 m deep?", "Q7 valve open?"}},
+	} {
+		if q, _ := SplitQuestions(c.text); !reflect.DeepEqual(q, c.want) {
+			t.Errorf("%q:\n got %q\nwant %q", c.text, q, c.want)
 		}
 	}
 }
@@ -141,6 +164,12 @@ func TestSplitQuestionsLongItem(t *testing.T) {
 	}
 }
 
+// movedNumber is whether l is in all with its number at the question's end.
+func movedNumber(all, l string) bool {
+	m := ownNumber.FindStringSubmatch(l)
+	return m != nil && strings.Contains(all, l[len(m[0]):]) && strings.Contains(all, "(The agent's own number for this: "+m[3]+".)")
+}
+
 // Whatever the agent writes, each line of words is in a question or in the text
 // around them, unless the card says that something was cut.
 func TestSplitQuestionsKeepsEveryLine(t *testing.T) {
@@ -174,7 +203,7 @@ func TestSplitQuestionsKeepsEveryLine(t *testing.T) {
 			if joinedFrom.MatchString(line) {
 				continue
 			}
-			if l := norm(line); !strings.Contains(all, l) {
+			if l := norm(line); !strings.Contains(all, l) && !movedNumber(all, l) {
 				t.Fatalf("lost %q of %q: questions %q, background %q", l, text, q, bg)
 			}
 		}

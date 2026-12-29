@@ -159,6 +159,19 @@ You should see:
 made the system repo
 ```
 
+### Or start with nothing
+
+Leave out `--example` for a plant with no unit in it, and describe your own. Run this in place of the command above:
+
+```sh manual
+$DEMO/bin/cuttle init --repo $DEMO/system.git
+```
+
+Steps 5 and 6 stay the same (no unit starts in step 5). Then sign in to the front page, press **+ Request** and say what the
+plant should be, one thing at a time: "A drinking water tank, 5 m high. The town draws from it. Show me the level." The agent
+may ask first, for example how wide the tank is. Look at the new unit in its twin before you approve it, and send the next
+request when it is applied. Everything runs simulated. Step 7 is about the example plant; how its card works is the same for yours.
+
 ## 5. Start Cuttle
 
 `CUTTLE_TOKEN` is the password of the front page: any string of 16 or more characters that you will paste into

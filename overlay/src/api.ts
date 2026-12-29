@@ -41,7 +41,8 @@ export interface Client {
 	lost(id: string): Promise<LostResponse>;
 	create(f: { text: string; where: Where; files: File[]; crop?: Blob }): Promise<{ id: string }>;
 	answer(id: string, answers: { q: string; a: string }[]): Promise<Detail>;
-	comment(id: string, text: string): Promise<Detail>;
+	/** round: the one that the card showed, whose questions a number in the text means. */
+	comment(id: string, text: string, round?: number): Promise<Detail>;
 	/** override: the hash in Detail.override, to approve a revert although its checks failed. put_back: the ticks of the old
 	 * values in LostResponse.reverted that it starts with. */
 	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[] }): Promise<Detail>;
@@ -107,7 +108,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 			return act('/requests', { body: fd }, files.length || crop ? UPLOAD_LIMIT : ACT_LIMIT);
 		},
 		answer: (id, answers) => act(`/requests/${enc(id)}/answer`, json({ answers })),
-		comment: (id, text) => act(`/requests/${enc(id)}/comment`, json({ text })),
+		comment: (id, text, round) => act(`/requests/${enc(id)}/comment`, json({ text, round })),
 		approve: (id, v) => act(`/requests/${enc(id)}/approve`, json(v)),
 		reject: (id, reason) => act(`/requests/${enc(id)}/reject`, json({ reason })),
 		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),

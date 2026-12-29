@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { FRONT, loginUrl, makeClient } from './api';
 	import Card from './Card.svelte';
+	import Composer from './Composer.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import { aheadNotice, followLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
@@ -12,7 +13,13 @@
 
 	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
-	const client = makeClient(FRONT, fetch, () => location.assign(loginUrl(FRONT)));
+	// Not while something typed would be lost with the page: then the page says so and stays.
+	let ended = $state(false);
+	const typed = () => (begun && holds) || [...drafts.values()].some((d) => [d.comment, d.reason, d.withdraw, d.mine, ...d.answers].some((s) => s.trim()));
+	const client = makeClient(FRONT, async (...a) => { const r = await fetch(...a); if (r.ok) ended = false; return r; },
+		() => { if (typed()) ended = true; else location.assign(loginUrl(FRONT)); });
+	// The new request's own client doesn't leave the page when the session has ended: the text would be lost. The form says so instead.
+	const filing = makeClient(FRONT);
 	let rows = $state<Summary[]>([]);
 	let hash = $state(location.hash);
 	let down = $state(false);
@@ -29,6 +36,7 @@
 	let unsaved = $state<UnitStatus[]>([]); // units whose saved values aren't copied now, or weren't when a run ended
 	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
+	let name = $state(''); // this instance's; '' until it is read
 	let follows = $state<Follows>(); // this instance has no requests: they are on the builder
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
 	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'apply-failed'];
@@ -38,7 +46,7 @@
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
 		clearTimeout(instRetry);
-		client.instance().then((i) => { if (mine === asks) { instStale = false; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
+		client.instance().then((i) => { if (mine === asks) { instStale = false; name = i.instance; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
@@ -54,10 +62,22 @@
 		} }));
 	const id = $derived(/^#\/requests\/([^/]+)$/.exec(hash)?.[1] ? decodeURIComponent(/^#\/requests\/([^/]+)$/.exec(hash)![1]) : '');
 	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return `${r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}` : ''}/${told}`; })()); // the list is capped: told counts for a request it doesn't hold too
+	const NEW = '#/new';
+	const writing = $derived(hash === NEW && !follows);
+	let begun = $state(false); // the form stays, hidden, while the list or a card is looked at: its text and an unanswered send are kept
+	let holds = $state(false); // there is something in that form
+	$effect(() => { if (writing) begun = true; });
+	function onsent(sent: string) {
+		begun = false;
+		if (location.hash === NEW) location.hash = `#/requests/${encodeURIComponent(sent)}`;
+	}
+	// Units that couldn't start count: they are there.
+	const empty = $derived(!!name && !follows && !all.length && !older.length);
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
-<main class:open={!!id}>
+{#if ended}<p class="ended" role="alert">Your session has ended. What you typed is still here. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one.</p>{/if}
+<main class:open={!!id || writing}>
 	<nav aria-label="Requests">
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
@@ -78,11 +98,17 @@
 				{#each units as u (u.unit)}<a href={safeHref(u.url)}>{u.unit}{u.healthy ? '' : ' (not running)'}</a>{/each}
 			</div>
 		{/if}
+		{#if !follows}<a class="new" class:cur={writing} href={NEW}><Icon name="plus" size={16} /> Request</a>{/if}
+		{#if empty}
+			<div class="now" role="note" aria-label="Empty plant"><p><b>This plant is empty. What should it be?</b></p>
+				<p>No unit runs on {clean(name)} yet. Start with one thing, such as a tank and its level. Send the next request when the first is applied: each starts from the plant as it is then.</p></div>
+		{/if}
 		{#each rows as r (r.id)}
 			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[r.state, ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>
 		{:else}<p class="now">{follows ? 'Requests are made and approved on the builder.' : 'No requests yet'}</p>{/each}
 	</nav>
-	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} {heard} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else if !follows}<p class="hint">Pick a request.</p>{/if}</section>
+	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} {heard} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else if !follows && !writing && rows.length}<p class="hint">Pick a request.</p>{/if}
+		{#if begun && !follows}<div hidden={!writing}><a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a><Composer client={filing} front bind:holds placeholder={empty ? 'A tank with a level, 5 m high' : undefined} {onsent} onclose={() => (location.hash = '#/')} /></div>{/if}</section>
 </main>
 
 <style>
@@ -100,6 +126,8 @@
 	.ahead { margin: 0; padding: 12px 16px; border-left: 4px solid #ff5252; border-bottom: 1px solid #333; background: #232321; overflow-wrap: anywhere; } .ahead a { display: inline; padding: 0; border: 0; text-decoration: underline; }
 	.now { margin: 0; padding: 12px 16px; border-bottom: 1px solid #262624; overflow-wrap: anywhere; }
 	nav { display: grid; align-content: start; border-right: 1px solid #333; } nav a { padding: 12px 16px; gap: 2px; color: #9ecbff; text-decoration: none; display: grid; border-bottom: 1px solid #262624; overflow-wrap: anywhere; }
+	.ended { margin: 0; padding: 12px 16px; background: #3a1f1d; color: #ffb4ab; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; } .ended a { color: inherit; font-weight: 600; }
+	nav a.new { display: flex; align-items: center; gap: 8px; min-height: 48px; box-sizing: border-box; font-weight: 600; color: #e8e6e0; background: #2a2a27; } nav a.new.cur { background: #3a3a35; } .now p { margin: 0 0 8px; }
 	nav a { transition: background-color 120ms; } nav a.cur { background: #232321; }
 	@media (prefers-reduced-motion: reduce) { nav a { transition: none; } } small { opacity: 0.7; font-size: 13px; } .err { color: #ff8a80; padding: 0 16px; } .hint { padding: 16px; opacity: 0.7; }
 </style>

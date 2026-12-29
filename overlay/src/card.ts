@@ -3,6 +3,25 @@ import type { RemoteGate, Follows, UnitStatus, Elsewhere, AgentEvent, AlsoPut, A
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
+export interface Beside { round: number; background: string; questions: string[]; /** when it asked, and what came after */ say: string }
+
+/** What the agent asked beside a change, which nobody had to answer: the reviewer must see it. It is what the newest round
+ * that asked any asked, whatever ran after it. The brief goes by the same rule (askedBeside in internal/builder/text.go).
+ * Whether a comment answered it, Cuttle can't know, and doesn't say. */
+export function askedBeside(d: Detail): Beside | undefined {
+	const r = d.rounds.findLast((x) => x.questions?.length);
+	if (!r || d.state === 'questions' || !d.rounds.some((x) => x.commit) || d.answers.some((a) => a.round === r.n)) return undefined;
+	const later = r !== latestRound(d);
+	const t = (s?: string) => Date.parse(s ?? '');
+	// A comment counts once a round that started after it has made its change.
+	const since = d.comments.some((c) => t(c.at) >= t(r.ended_at ?? r.started_at) && d.rounds.some((x) => x.n > r.n && x.commit && t(x.started_at) >= t(c.at)));
+	const say = !later ? 'The agent asked this and made the change without waiting for an answer.' : `Asked in round ${r.n}${since ? ', not asked again since your comment' : ''}.`;
+	return { round: r.n, background: r.questions_background ?? '', questions: r.questions, say };
+}
+
+/** The line beside Approve. */
+export const besideText = (b: Beside) => `The agent asked ${b.questions.length === 1 ? '1 question' : `${b.questions.length} questions`} in round ${b.round}: see above.`;
+
 /** Does the latest gate pass? A gate with no results is not a pass. */
 export function gatePassed(r: Round | undefined): boolean {
 	return !!r && r.gate.length > 0 && r.gate.every((g) => g.ok);

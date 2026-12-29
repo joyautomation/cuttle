@@ -1,11 +1,11 @@
 // Unsent text of one request's card, kept above the card so going back to the list keeps it. So is what an
 // action that got no answer left: `noAnswer` is the line to show until the next action or a dismiss, `lost`
 // counts those actions, and the card reads the request again for each. `back` are the old values that were ticked to be
-// put back, by backKey, and `unticked` those that Cuttle had to untick.
+// put back, by backKey, `on` is the round that the card showed when the comment was begun (0: none is), and `unticked` those that Cuttle had to untick.
 import type { Unticked } from './card';
-export type Draft = { comment: string; reason: string; withdraw: string; mine: string; answers: string[]; qkey: string; round: number; noAnswer: string; lost: number; back: Record<string, string>; unticked: Record<string, Unticked> };
+export type Draft = { comment: string; on: number; reason: string; withdraw: string; mine: string; answers: string[]; qkey: string; round: number; noAnswer: string; lost: number; back: Record<string, string>; unticked: Record<string, Unticked> };
 /** A reactive draft: the card's boxes bind to it. */
 export const newDraft = (): Draft => {
-	const d = $state<Draft>({ comment: '', reason: '', withdraw: '', mine: '', answers: [], qkey: '', round: 0, noAnswer: '', lost: 0, back: {}, unticked: {} });
+	const d = $state<Draft>({ comment: '', on: 0, reason: '', withdraw: '', mine: '', answers: [], qkey: '', round: 0, noAnswer: '', lost: 0, back: {}, unticked: {} });
 	return d;
 };

@@ -195,7 +195,8 @@ func SplitQuestions(text string) (questions []string, background string) {
 		chunks[len(chunks)-1] = append(chunks[len(chunks)-1], l)
 	}
 	var rest []string
-	var file []int // the chunk of each question
+	var file []int   // the chunk of each question
+	var alone []bool // it is one question, not a whole file in one box
 	in := map[string]map[int]bool{}
 	whole := textOf(all)
 	parts, around := make([][]string, len(chunks)), make([]string, len(chunks))
@@ -223,7 +224,7 @@ func SplitQuestions(text string) (questions []string, background string) {
 			q, bg = []string{t}, ""
 		}
 		for _, x := range q {
-			questions, file = append(questions, x), append(file, i)
+			questions, file, alone = append(questions, x), append(file, i), append(alone, x != strings.TrimSpace(textOf(c)))
 		}
 		// A file's words are its questions', also where it is one box.
 		for _, x := range append(slices.Clip(q), parts[i]...) {
@@ -261,6 +262,9 @@ func SplitQuestions(text string) (questions []string, background string) {
 	for i := range questions {
 		questions[i] = cutAndSay(questions[i], limit)
 	}
+	if len(alone) == len(questions) { // else all of it is in one box
+		renumber(questions, alone)
+	}
 	number(questions)
 	return questions, cutAndSay(background, maxFinal)
 }
@@ -279,6 +283,35 @@ func repeats(questions []string) bool {
 		seen[level(q)] = true
 	}
 	return false
+}
+
+// ownNumber is the number that an agent put before a question: "Q3.", "**3) ".
+var ownNumber = regexp.MustCompile(`^(From [^\n]+:\n\n)?(\*\*)?((?:[Qq]|[Qq]uestion +)([0-9]{1,9})|([0-9]{1,9}))(\*\*)?(?:[.:)]| ?[-–—])(\*\*)?[ \t]+`)
+
+// renumber moves an agent's own number to the end of its question where it is
+// not the question's place in the list: the card and the brief number questions
+// by place, and "3: yes" must have one reading. The number is kept, as other
+// text may refer to it. alone[i] is whether questions[i] is one question, and
+// not a whole file in one box.
+func renumber(questions []string, alone []bool) {
+	out := slices.Clone(questions)
+	for i, q := range questions {
+		m := ownNumber.FindStringSubmatch(q)
+		if m == nil || !alone[i] || m[4]+m[5] == fmt.Sprint(i+1) || m[4] == "" && !strings.ContainsAny(m[0][len(m[1]):], ".)") {
+			continue
+		}
+		rest := q[len(m[0]):]
+		if rest == "" {
+			continue
+		}
+		if m[2] != "" && m[6] == "" && m[7] == "" {
+			rest = "**" + rest // the bold goes on behind the number
+		}
+		out[i] = fmt.Sprintf("%s%s\n\n(The agent's own number for this: %s.)", m[1], rest, m[3])
+	}
+	if !repeats(out) || repeats(questions) {
+		copy(questions, out)
+	}
 }
 
 // number puts before each question that still reads like another its number

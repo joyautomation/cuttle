@@ -921,7 +921,11 @@ func (s *Service) Comment(ctx context.Context, c api.Caller, id string, b api.Co
 		if err := startsRound(c, r); err != nil {
 			return err
 		}
-		r.Comments = append(r.Comments, store.Comment{Round: latestN(*r), By: c.User, Via: c.Token, At: s.Now().UTC(), Text: text})
+		on := latestN(*r)
+		if b.Round > 0 && b.Round < on {
+			on = b.Round // written on an older card
+		}
+		r.Comments = append(r.Comments, store.Comment{Round: on, By: c.User, Via: c.Token, At: s.Now().UTC(), Text: text})
 		r.NextRound = store.RoundComment
 		return nil
 	}))

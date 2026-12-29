@@ -1,10 +1,55 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { askedBeside, besideText } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
-import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
+import type { Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
+
+describe('questions beside a change', () => {
+	const at = (m: number) => `2026-12-09T18:${String(m).padStart(2, '0')}:00Z`;
+	/** Round 1 asked beside its change, 18:00 to 18:05; `more` are rounds of 5 min that start 10 min apart. */
+	const with_ = (more: Partial<Round>[] = [], f: (d: Detail) => void = () => {}) => {
+		const d = fx('detail_review'), one = d.rounds.at(-1)!;
+		const round = (n: number, x: Partial<Round>): Round => ({ ...one, n, commit: `c${n}`, questions: [], questions_background: '', started_at: at((n - 1) * 10), ended_at: at((n - 1) * 10 + 5), ...x });
+		d.rounds = [round(1, { questions: ['How wide?', 'How deep?'], questions_background: 'About the tank.' }), ...more.map((x, i) => round(i + 2, x))];
+		d.answers = []; d.comments = []; d.round = d.rounds.length; f(d);
+		return d;
+	};
+	const comment = (round: number, m: number) => (d: Detail) => void d.comments.push({ round, by: 'admin', at: at(m), text: 'make it blue' });
+	const ONE = { round: 1, background: 'About the tank.', questions: ['How wide?', 'How deep?'] };
+
+	it('are shown with the change, before and after the approval', () => {
+		for (const state of ['review', 'applied', 'rejected'] as const) expect(askedBeside(with_([], (d) => (d.state = state)))).toEqual({ ...ONE, say: 'The agent asked this and made the change without waiting for an answer.' });
+	});
+	it('stay after a gate fix, a clean rebase and a restart, with their round', () => {
+		for (const kind of ['gate', 'rebase', 'restart']) expect(askedBeside(with_([{ kind }]))).toEqual({ ...ONE, say: 'Asked in round 1.' });
+		expect(askedBeside(with_([{ kind: 'gate' }, { kind: 'rebase', agent: 'cuttle' }]))).toEqual({ ...ONE, say: 'Asked in round 1.' });
+	});
+	it('stay after a comment that does not answer them, once its round has run', () => {
+		expect(askedBeside(with_([{ kind: 'comment' }], comment(1, 7)))).toEqual({ ...ONE, say: 'Asked in round 1, not asked again since your comment.' });
+		expect(askedBeside(with_([{ kind: 'gate' }, { kind: 'comment' }], comment(2, 17)))!.say).toContain('not asked again');
+		// Its round still runs, or waits: nothing is known yet.
+		expect(askedBeside(with_([{ kind: 'comment', commit: '', ended_at: undefined }], comment(1, 7)))!.say).toBe('Asked in round 1.');
+		expect(askedBeside(with_([{ kind: 'gate' }], comment(2, 17)))!.say).toBe('Asked in round 1.');
+	});
+	it('give way to those of a newer round', () => {
+		expect(askedBeside(with_([{ questions: ['Which pump?'] }], comment(1, 7)))).toMatchObject({ round: 2, questions: ['Which pump?'], say: expect.stringContaining('without waiting') });
+	});
+	it('are not those that wait for an answer or were answered', () => {
+		expect(askedBeside(fx('detail_questions'))).toBeUndefined();
+		expect(askedBeside(with_([], (d) => (d.state = 'questions')))).toBeUndefined();
+		expect(askedBeside(with_([{}], (d) => d.answers.push({ round: 1, q: 'How wide?', a: '8 m' })))).toBeUndefined();
+		expect(askedBeside(fx('detail_applied'))).toBeUndefined();
+	});
+	it('need a change', () => expect(askedBeside(with_([], (d) => (d.rounds[0].commit = '')))).toBeUndefined());
+	it('are counted beside Approve', () => {
+		const b = askedBeside(with_([{ kind: 'gate' }]))!;
+		expect(besideText(b)).toBe('The agent asked 2 questions in round 1: see above.');
+		expect(besideText({ ...b, questions: ['One?'] })).toBe('The agent asked 1 question in round 1: see above.');
+	});
+});
 
 describe('canApprove', () => {
 	it('is ok for the review fixture', () => expect(canApprove(fx('detail_review')).ok).toBe(true));

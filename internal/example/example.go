@@ -10,5 +10,11 @@ import "embed"
 //go:embed all:remote-fleet
 var Plants embed.FS
 
+// EmptyAgents is the AGENTS.md of a system repo made without an example. It names
+// nothing of remote-fleet: an agent takes what stands here for the plant it works on.
+//
+//go:embed empty/AGENTS.md
+var EmptyAgents []byte
+
 // Names lists the examples.
 var Names = []string{"remote-fleet"}

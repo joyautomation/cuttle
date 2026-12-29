@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/cuttle/internal/example"
 	"github.com/joyautomation/cuttle/internal/gitws"
 )
 
@@ -83,6 +84,24 @@ func TestInitWithoutAnExample(t *testing.T) {
 	out, _ := exec.Command("git", "--git-dir", dir, "ls-tree", "-r", "--name-only", "main").Output()
 	if string(out) != "AGENTS.md\nsystem.yaml\n" {
 		t.Fatalf("files: %q", out)
+	}
+	// An agent takes AGENTS.md for the plant it works on: nothing in it is of the example's plant.
+	agents, err := exec.Command("git", "--git-dir", dir, "show", "main:AGENTS.md").Output()
+	if err != nil || !strings.Contains(string(agents), "QUESTIONS.md") {
+		t.Fatalf("AGENTS.md: %v: %s", err, agents)
+	}
+	units, err := example.Plants.ReadDir("remote-fleet/units")
+	if err != nil || len(units) == 0 {
+		t.Fatalf("the example's units: %v %v", units, err)
+	}
+	words := []string{"remote-fleet", "scada", "sim.st"}
+	for _, u := range units {
+		words = append(words, u.Name())
+	}
+	for _, w := range words {
+		if strings.Contains(strings.ToLower(string(agents)), w) {
+			t.Errorf("the AGENTS.md of an empty plant speaks of the example's %q:\n%s", w, agents)
+		}
 	}
 	if rc := runInit([]string{"--repo", filepath.Join(t.TempDir(), "x.git"), "--example", "nope"}); rc != 2 {
 		t.Errorf("unknown example: exit %d", rc)
