@@ -481,7 +481,7 @@ func fileList(v *yaml.Node, name, p string, out *keys, budget *int) error {
 // file names in it: every scalar under a key that names a path, as naut
 // would read it (!!binary decoded, whatever the tag).
 func text(n *yaml.Node, k string, b *strings.Builder, ptrs *[]pointer, budget *int, depth int) error {
-	if !spend(budget, 1, n.Value) || depth > 200 || b.Len() > 1<<20 {
+	if !spend(budget, 1, n.Value, n.Tag) || depth > 200 || b.Len() > 1<<20 {
 		return errYAML
 	}
 	switch n.Kind {

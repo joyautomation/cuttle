@@ -50,8 +50,12 @@ func TestUnmarshalIsBounded(t *testing.T) {
 	}
 }
 
-// Every other package decodes through this one.
+// Every other package decodes through this one. The files in own read nodes, or call Check first.
 func TestNoUnboundedUnmarshal(t *testing.T) {
+	own := map[string]bool{
+		"gitws/keys.go": true, "gitws/listitems.go": true, "gitws/outputs.go": true,
+		"system/check.go": true, "system/labels.go": true, "system/system.go": true,
+	}
 	n := 0
 	for _, dir := range []string{"..", "../../cmd"} {
 		root := os.DirFS(dir)
@@ -62,6 +66,9 @@ func TestNoUnboundedUnmarshal(t *testing.T) {
 			b, err := fs.ReadFile(root, p)
 			if bytes.Contains(b, []byte("yaml.Unmarshal(")) {
 				t.Errorf("%s/%s calls yaml.Unmarshal: use yamlfile.Unmarshal", dir, p)
+			}
+			if bytes.Contains(b, []byte("yaml.NewDecoder(")) && (dir != ".." || !own[p]) {
+				t.Errorf("%s/%s has a yaml.Decoder of its own: use yamlfile, or say here why it is bounded", dir, p)
 			}
 			n++
 			return err

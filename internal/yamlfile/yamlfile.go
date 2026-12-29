@@ -11,8 +11,9 @@ import (
 var ErrTooLarge = errors.New("too large or too deep, counting what its aliases repeat")
 
 const (
-	// budget bounds one file: every node and key counts each time that it is reached, also
-	// through an alias, and a long one for more. yaml.v3 has a bound of its own on aliases, but
+	// budget bounds one file: every node counts each time that it is reached, also through an
+	// alias, and a long one for more. A key counts for its length only, as when a change is read
+	// in (gitws), so that a file which passed there isn't too large here. yaml.v3 has a bound of its own on aliases, but
 	// it doesn't look at how long a value is, and it can copy the value each time.
 	budget   = 2000000
 	maxDepth = 200
@@ -49,7 +50,19 @@ func within(n *yaml.Node, left *int, depth int) bool {
 	if n.Kind == yaml.AliasNode {
 		return within(n.Alias, left, depth+1)
 	}
-	for _, c := range n.Content {
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			k := c
+			if k.Kind == yaml.AliasNode {
+				k = k.Alias
+			}
+			if k != nil && k.Kind == yaml.ScalarNode {
+				if *left -= len(k.Value) / 64; *left < 0 {
+					return false
+				}
+				continue
+			}
+		}
 		if !within(c, left, depth+1) {
 			return false
 		}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // Aliases make a small manifest long, and a long key is in the path of all that is below it. Past
@@ -31,6 +32,7 @@ func TestIngestIsBounded(t *testing.T) {
 	for name, c := range map[string]struct{ file, why string }{
 		"a long file name many times": {"n: &n " + long + "\ntag-files: [" + strings.Repeat("*n,", 5000) + "]\n", tooLarge},
 		"a long secret many times":    {"n: &n " + long + "\nm:\n" + strings.Repeat("  - password-file: *n\n", 5000), tooLarge},
+		"a long tag many times":       {"n: &n !" + long + " x\nm:\n" + strings.Repeat("  - password-file: *n\n", 5000), tooLarge},
 		"a long value many times":     {"n: &n " + long + "\nm: [" + strings.Repeat("*n,", 5000) + "]\n", tooLarge},
 		"a long key many times":       {"n: &n " + long + "\nm:\n" + strings.Repeat("  - { *n : 1 }\n", 5000), tooLarge},
 		"a long key in a secret":      {"n: &n " + long + "\nauth:\n" + strings.Repeat("  - { *n : 1 }\n", 5000), tooLarge},
@@ -41,6 +43,7 @@ func TestIngestIsBounded(t *testing.T) {
 		"too deep":                    {"x: " + deep + "\n", tooLarge},
 		"broken":                      {"x: [\n", "a unit YAML file that doesn't parse"},
 		"a big file, and no bomb":     {"tags:\n" + strings.Repeat("  - { name: P, role: state, type: BOOL }\n", 150000), ""},
+		"many small rows":             {"m:\n" + strings.Repeat("  - {a: 1, b: 2, c: 3}\n", 320000), ""},
 		"a few aliases": {"p: &p { scan: 1, deadband: 2 }\nl: &l [a.yaml, b.txt]\ntag-files: *l\ntags:\n" +
 			strings.Repeat("  - { <<: *p, name: P }\n", 5000), ""},
 	} {
@@ -64,6 +67,10 @@ func TestIngestIsBounded(t *testing.T) {
 				t.Errorf("%d MB allocated for a file of %d KB", mb, len(c.file)>>10)
 			}
 			if c.why == "" {
+				// What reads the file later mustn't take it for a broken one.
+				if err := yamlfile.Check([]byte(c.file)); err != nil {
+					t.Errorf("the other readers: %v", err)
+				}
 				if len(got.Refused) != 0 || !slices.Equal(got.Changed, []string{p}) {
 					t.Errorf("changed %v, refused %v", got.Changed, got.Refused)
 				}
