@@ -243,4 +243,21 @@ func TestUndoneOfTwoWithOneName(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
+	// The old one was there already, so it has no note, and its line comes first.
+	f.Notes = f.Notes[1:]
+	got = f.undoneAs([][]string{set.Place}, nil)
+	want = []putLine{{Kind: contract.PutDone, Names: []string{"A.B"}}, {Kind: contract.PutUndone, Set: true, Names: []string{"A.B"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A file that doesn't say for which version its new initial values are has none to put in.
+func TestAChoiceThatNamesNoVersion(t *testing.T) {
+	old, set := tagPut("Old", "8.5", ""), tagPut("SP", "75", "71.25")
+	set.Set = true
+	vs, moved := putFile{Values: []PutValue{old, set}}.values(t.TempDir())
+	if !reflect.DeepEqual(vs, []PutValue{old}) || !reflect.DeepEqual(moved, []PutValue{set}) {
+		t.Errorf("in %+v, moved %+v", vs, moved)
+	}
 }

@@ -252,7 +252,7 @@
         ],
         "set_init": [
           {
-            "kind": "put-back",
+            "kind": "put-init",
             "names": [
               "RampTime"
             ],

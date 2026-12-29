@@ -529,7 +529,7 @@ describe('what can be put back', () => {
 		expect(untickedElsewhere(t.gone, {}, {})).toHaveLength(1);
 	});
 	it('has a line for each thing that can become of a new initial value', () => {
-		const kinds = ['put-back', 'put-changed', 'put-moved', 'put-range', 'put-unread', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
+		const kinds = ['put-init', 'put-changed', 'put-moved', 'put-range', 'put-unread', 'put-no-copy', 'put-failed', 'put-no-start', 'put-undone', 'put-left', 'put-refused'];
 		const ls = setInitLines({ unit: 'lift', set_init: kinds.map((kind) => ({ kind, names: ['A', 'B'], more: 1 })) } as unknown as UnitApply);
 		expect(new Set(ls).size).toBe(kinds.length);
 		for (const l of ls) { expect(l).toMatch(/: A, B and 1 more\.$/); expect(l).not.toMatch(/can't say|put back/i); }

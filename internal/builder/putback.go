@@ -52,7 +52,7 @@ var ErrPutChanged = errors.New("a value to be put back has changed")
 
 const (
 	whyPutChanged = "a value that you ticked, or what is saved instead, has changed since. Nothing was approved. Look at the values again, then approve"
-	whyPutUnknown = "Cuttle can't say right now whether this revert takes the old values that you ticked. Nothing was approved. The card says why. Approving without a tick works"
+	whyPutUnknown = "Cuttle can't say right now whether the unit can start with what you ticked. Nothing was approved. The card says why. Approving without a tick works"
 	whyNotKept    = "the values that you ticked could not be kept, so nothing was approved. Approving without a tick works"
 )
 
@@ -152,6 +152,11 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 				ticks[u] = append(ticks[u], v.Tick)
 			}
 		}
+	}
+	if head, err := b.WS.Head(ctx); err != nil {
+		missing = whyPutUnknown
+	} else if _, _, holds := b.savedOf(ctx, r, head); !holds {
+		missing = whyPutUnknown // Cuttle looks again, and no new initial value has a tick until then
 	}
 	found := slices.Concat(slices.Collect(maps.Values(ticks))...)
 	for _, t := range a.PutBack {
@@ -314,6 +319,10 @@ func (b *Builder) tellPutBack(r store.Request, res *contract.ApplyResult) {
 						})
 				})
 			})
+		}
+		if in := set[contract.PutDone]; len(in) > 0 { // nothing is put back there
+			set[contract.PutInit] = in
+			delete(set, contract.PutDone)
 		}
 		u.PutBack, u.SetInit = b.Saved.PutBackLines(back), b.Saved.PutBackLines(set)
 	}

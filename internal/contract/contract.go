@@ -103,7 +103,8 @@ type PutFit struct {
 
 // Kinds of UndoneLine in UnitApply.PutBack and SetInit.
 const (
-	PutDone    = "put-back"
+	PutDone    = "put-back"     // only in PutBack
+	PutInit    = "put-init"     // only in SetInit: the unit started with it
 	PutChanged = "put-changed"  // left: the unit had another value by then than the one that the person saw
 	PutNoCopy  = "put-no-copy"  // left: no copy of what the unit had could be made before
 	PutFailed  = "put-failed"   // left: the saved file couldn't be written, or there was none

@@ -23,8 +23,9 @@ import (
 
 // fakeSaved is a plant whose units run what runs says.
 type fakeSaved struct {
-	stays  bool // the change loses nothing, and gives a saved value a new initial one
-	inStep bool // the unit has got that one since
+	stays  bool             // the change loses nothing, and gives a saved value a new initial one
+	inStep bool             // the unit has got that one since
+	loads  func(dir string) // hears of each version that is loaded
 	mu     sync.Mutex
 	runs   map[string][2]string // unit: its run, its commit
 	began  map[string]time.Time // when that was, long ago without one
@@ -83,6 +84,9 @@ func (f *fakeSaved) Check(ctx context.Context, id, unit, dir string) (contract.S
 	}
 	if f.during != nil {
 		f.during()
+	}
+	if f.loads != nil {
+		f.loads(dir)
 	}
 	if entered != nil {
 		entered <- id

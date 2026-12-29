@@ -641,6 +641,21 @@ test('a ticked new initial value goes with the approval of a change', async ({ p
 	Object.assign(v, before);
 });
 
+test('a place in both lists of a revert says once why it is unticked', async ({ page }) => {
+	const was = structuredClone(fake.details['r-revlost']), before = structuredClone(fake.state.revertedAnswer);
+	Object.assign(fake.details['r-revlost'].saved[0], { stays: [{ kind: 'stays', names: ['LevelSP'] }] });
+	fake.state.revertedAnswer.units = { 'lift-station': { values: [{ kind: 'stays', what: 'tag', name: 'LevelSP', was: '62', started: '50', tick: 't-50' }] } };
+	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	await page.getByRole('checkbox', { name: 'Start LevelSP with its new initial value' }).check();
+	Object.assign(fake.state.revertedAnswer.units['lift-station'].values[0], { was: '63', tick: 't-51' });
+	Object.assign(fake.state.revertedAnswer.reverted['lift-station'].values.find((x: { name: string }) => x.name === 'LevelSP'), { now: '63', tick: 't-63' });
+	await page.getByRole('button', { name: 'Approve', exact: true }).click();
+	await expect(page.getByText('Nothing was approved')).toBeVisible();
+	await expect(page.getByText("so it isn't ticked any more")).toHaveCount(1);
+	fake.details['r-revlost'] = was;
+	fake.state.revertedAnswer = before;
+});
+
 test('new initial values without effect are said before the approval and after it', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const at = async (id: string) => {

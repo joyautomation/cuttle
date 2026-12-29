@@ -678,7 +678,7 @@ const PUT_BACK: Record<string, string> = {
 	'put-refused': 'Put back, but this version didn\'t take it over',
 };
 const SET_INIT: Record<string, string> = {
-	'put-back': 'Started with the new initial value, as ticked at the approval',
+	'put-init': 'Started with the new initial value, as ticked at the approval',
 	'put-changed': 'Not started with the new initial value, because the saved one changed after the approval. The saved value stays',
 	'put-moved': 'Not started with the new initial value, because another change to the unit\'s files came first. The saved value stays',
 	'put-range': 'Not started with the new initial value, because it is outside the range that this version gives it. The saved value stays',

@@ -65,6 +65,9 @@ func wantSet(t *testing.T, d api.Detail, kind, names string) {
 	}
 }
 
+// agentNotes makes the change of agentMovesInits, or adds a note to the lift's folder when it is asked to.
+var agentNotes = "#!/bin/sh\np=$(cat)\ncase \"$p\" in\n*\"write a note\"*) echo note >> units/lift/NOTES.md; echo '@cost 0.01'; exit 0;;\nesac\n" + strings.TrimPrefix(agentMovesInits, "#!/bin/sh\n")
+
 func TestTickedInitialValuesThereAndBack(t *testing.T) {
 	t.Parallel()
 	l := realLiftWithProgram(t, agentMovesInits, staysManifest, staysProgram)
@@ -81,7 +84,7 @@ func TestTickedInitialValuesThereAndBack(t *testing.T) {
 	}
 	l.starts(change, vs, "Still", "Setpoint", "P101.SpeedSP", "Flag")
 	d := l.until(change, store.Applied)
-	wantSet(t, d, contract.PutDone, "Flag P101.SpeedSP Setpoint Still")
+	wantSet(t, d, contract.PutInit, "Flag P101.SpeedSP Setpoint Still")
 	stay := ""
 	if u := d.Apply.Units[0]; u.Lost != nil || u.Stays == nil {
 		t.Errorf("lost %+v, stays %+v", u.Lost, u.Stays)
@@ -160,7 +163,7 @@ func TestTickedInitialValuesThereAndBack(t *testing.T) {
 		t.Errorf("the revert offers %v: %+v", names, vs)
 	}
 	l.starts(made.ID, vs, "Still")
-	wantSet(t, l.until(made.ID, store.Applied), contract.PutDone, "Still")
+	wantSet(t, l.until(made.ID, store.Applied), contract.PutInit, "Still")
 	if a, b := l.tag("tags", "Still"), l.tag("tags", "Setpoint"); a != "70" || b != "55" {
 		t.Errorf("after the revert Still is %s and Setpoint %s", a, b)
 	}
@@ -179,7 +182,7 @@ func TestATickedInitialValueSurvivesAKill(t *testing.T) {
 	<-l.srv.done
 	l.up()
 	l.login()
-	wantSet(t, l.until(change, store.Applied), contract.PutDone, "Setpoint")
+	wantSet(t, l.until(change, store.Applied), contract.PutInit, "Setpoint")
 	if v := l.tag("tags", "Setpoint"); v != "55" {
 		t.Errorf("the setpoint is %s, want 55", v)
 	}
@@ -206,6 +209,113 @@ func TestAChangeThatFailsTakesTheTickedInitialValueWithIt(t *testing.T) {
 	wantSet(t, d, contract.PutUndone, "Old")
 	if v := l.tag("tags", "Old"); v != "8.5" {
 		t.Errorf("Old is %s, want 8.5", v)
+	}
+	l.noChoiceLeft()
+}
+
+// Killed in the apply, before the unit has the change: the next start is the one that puts the value in.
+func TestAKillInTheApplyOfATickedInitialValue(t *testing.T) {
+	t.Parallel()
+	l := realLiftWithProgram(t, agentMovesInits, staysManifest, staysProgram)
+	defer func() { l.down() }()
+	l.saved("61.5")
+	l.login()
+	_, change := l.fileRequestText("make the lift faster")
+	l.starts(change, l.kept(change), "Setpoint")
+	put := filepath.Join(l.state, "retain", "lift.before", change+".back")
+	for end := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
+		b, _ := os.ReadFile(filepath.Join(l.state, "requests", change+".json"))
+		if strings.Contains(string(b), `"state": "applying"`) || strings.Contains(string(b), `"state":"applying"`) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no apply: %.300s", b)
+		}
+	}
+	l.srv.cmd.Process.Kill()
+	<-l.srv.done
+	if b, err := os.ReadFile(put); err != nil {
+		t.Fatal(err)
+	} else if strings.Contains(string(b), `"in"`) {
+		t.Log("the value was in before the kill, so this run shows less")
+	}
+	l.up()
+	l.login()
+	wantSet(t, l.until(change, store.Applied), contract.PutInit, "Setpoint")
+	if v := l.tag("tags", "Setpoint"); v != "55" {
+		t.Errorf("the setpoint is %s, want 55", v)
+	}
+	l.noChoiceLeft()
+}
+
+// Another change to the lift's folder is on main before the tick: the box is for what the two make.
+func TestATickWithANoteOnMain(t *testing.T) {
+	t.Parallel()
+	l := realLiftWithProgram(t, agentNotes, staysManifest, staysProgram)
+	defer func() { l.down() }()
+	l.saved("61.5")
+	l.login()
+	_, change := l.fileRequestText("make the lift faster")
+	l.kept(change)
+	_, note := l.fileRequestText("please write a note")
+	l.until(note, store.Review)
+	l.approve(note)
+	l.until(note, store.Applied)
+	l.starts(change, l.kept(change), "Setpoint")
+	d := l.until(change, store.Applied)
+	wantSet(t, d, contract.PutInit, "Setpoint")
+	if u := d.Apply.Units[0]; u.Stays == nil {
+		t.Error("the result doesn't say what stays")
+	}
+	if v := l.tag("tags", "Setpoint"); v != "55" {
+		t.Errorf("the setpoint is %s, want 55", v)
+	}
+	l.noChoiceLeft()
+}
+
+// It gets onto main between the approval and the start.
+func TestFilesThatChangeAfterTheTick(t *testing.T) {
+	t.Parallel()
+	l := realLiftWithProgram(t, agentNotes, staysManifest, staysProgram)
+	defer func() { l.down() }()
+	l.saved("61.5")
+	l.login()
+	_, change := l.fileRequestText("make the lift faster")
+	l.kept(change)
+	_, note := l.fileRequestText("please write a note")
+	l.until(note, store.Review)
+	vs := l.kept(change)
+	l.approve(note)
+	l.starts(change, vs, "Setpoint")
+	l.until(note, store.Applied)
+	wantSet(t, l.until(change, store.Applied), contract.PutMoved, "Setpoint")
+	if v := l.tag("tags", "Setpoint"); v != "61.5" {
+		t.Errorf("the setpoint is %s, want 61.5", v)
+	}
+	l.noChoiceLeft()
+}
+
+// Somebody writes at the lift between the approval and the start, while Cuttle is down.
+func TestAValueThatChangesAfterTheTick(t *testing.T) {
+	t.Parallel()
+	l := realLiftWithProgram(t, agentMovesInits, staysManifest, staysProgram)
+	defer func() { l.down() }()
+	l.saved("61.5")
+	l.login()
+	_, change := l.fileRequestText("make the lift faster")
+	l.starts(change, l.kept(change), "Setpoint", "Still")
+	l.srv.cmd.Process.Kill()
+	<-l.srv.done
+	l.write(`{"name":"Setpoint","value":63.5}`)
+	time.Sleep(5 * time.Second) // naut saves every 2 s
+	l.up()
+	l.login()
+	d := l.until(change, store.Applied)
+	if got := staysIn(d.Apply.Units[0].SetInit); got != "put-changed: Setpoint; put-init: Still" {
+		t.Errorf("the result says %q", got)
+	}
+	if a, b := l.tag("tags", "Setpoint"), l.tag("tags", "Still"); a != "63.5" || b != "75" {
+		t.Errorf("the setpoint is %s, want 63.5, and Still %s, want 75", a, b)
 	}
 	l.noChoiceLeft()
 }

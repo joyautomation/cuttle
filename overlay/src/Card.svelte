@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { alsoText, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
+	import { alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { askedBeside, besideText } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -87,6 +87,7 @@
 	}
 	// The result has the names of the values that a unit didn't take over; the values are asked for apart.
 	let old = $state<LostResponse['units']>({}), reverted = $state<NonNullable<LostResponse['reverted']>>({}), toPut = $state<Record<string, string[]>>({}), toSet = $state<Record<string, string[]>>({}), oldOf = '', lostSeq = 0;
+	const lostKeys = $derived(new Set(Object.entries(reverted).flatMap(([u, x]) => x.values.map((v) => backKey(u, v)))));
 	const anyLost = $derived(!!d?.apply?.units.some((u) => u.lost || u.stays) || !!d?.saved?.some((c) => c.lines?.length || c.stays?.length) || !!d?.revert_of && ['review', 'approved', 'applying'].includes(d.state)
 		|| !!d?.stays?.length && ['approved', 'applying'].includes(d.state) || d?.state === 'review' && Object.keys(draft.back).length > 0); // a tick is never sent unseen
 	$effect(() => {
@@ -251,11 +252,12 @@
 	</details>
 {/snippet}
 
+<!-- A place can be in both lists of a revert: one note says why it is unticked. -->
 {#snippet stays(unit: string, s: ReturnType<typeof staysText>, look: string)}
 	{#if s}
 		<div class={look} role="note" aria-label="Saved values that {clean(unit)} keeps">
 			<p><b>{s.head}</b></p>
-			<ul>{#each s.lines as l}<li>{l.text}{#if d?.state === 'review'}{@render box(l, true)}{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>
+			<ul>{#each s.lines as l}<li>{l.text}{#if d?.state === 'review'}{@render box(l, !d.revert_of || !lostKeys.has(l.key ?? ''))}{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />The whole value</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>
 			{#if s.end}<p>{s.end}</p>{/if}
 		</div>
 	{/if}

@@ -327,7 +327,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 		if f.In != commit && len(f.Notes) > 0 { // they are this commit's now
 			f.In = commit
 			if err := h.writePut(unit, u.request, f); err != nil {
-				log.Printf("cuttle: %s: noting which version has the values that were put back: %v", unit, h.plain(err))
+				log.Printf("cuttle: %s: noting which version has the values that were chosen for it: %v", unit, h.plain(err))
 			}
 		}
 		return b
@@ -365,7 +365,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 			}
 		}
 		if err != nil {
-			log.Printf("cuttle: WARNING: %s: the values that were to be put back are not: %v", unit, h.plain(err))
+			log.Printf("cuttle: WARNING: %s: the values that it was to start with are not in what it has saved: %v", unit, h.plain(err))
 			f.Done, in = all(contract.PutFailed), false
 			break
 		}
@@ -379,20 +379,19 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 	}
 	h.mu.Unlock()
 	if err := h.writePut(unit, u.request, f); err != nil {
-		log.Printf("cuttle: %s: noting which values were put back: %v", unit, h.plain(err))
+		log.Printf("cuttle: %s: noting which of the chosen values are in what it has saved: %v", unit, h.plain(err))
 	}
 	return b
 }
 
 // values are f's for a start on the version in udir, the unit's folder before its saved file is in
 // it. moved are the new initial values of another version: main has other files of the unit than the
-// ones that were approved, or that can't be told.
+// ones that were approved, or that can't be told, as when the file doesn't say which those were.
 func (f putFile) values(udir string) (vs, moved []PutValue) {
-	if f.Folder == "" {
-		return f.Values, nil
-	}
-	if key, err := folderKey(udir); err == nil && key == f.Folder {
-		return f.Values, nil
+	if f.Folder != "" {
+		if key, err := folderKey(udir); err == nil && key == f.Folder {
+			return f.Values, nil
+		}
 	}
 	for _, v := range f.Values {
 		if v.Set {
@@ -434,7 +433,7 @@ func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 		}
 		out, gone, theirs, err := takeOut(b, f)
 		if err != nil {
-			log.Printf("cuttle: WARNING: %s: the values that were put back for a version that doesn't run now stay: %v", unit, h.plain(err))
+			log.Printf("cuttle: WARNING: %s: the values that were chosen for a version that doesn't run now stay: %v", unit, h.plain(err))
 			continue
 		}
 		h.mu.Lock()
@@ -465,14 +464,14 @@ func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 				if err = writeSynced(h.retainPath(unit), out); err != nil {
 					says(left)
 					if err := h.writePut(unit, request, f); err != nil {
-						log.Printf("cuttle: %s: noting that values which were put back stay: %v", unit, h.plain(err))
+						log.Printf("cuttle: %s: noting that values which were chosen for that version stay: %v", unit, h.plain(err))
 					}
 				}
 			} else {
 				says(left)
 			}
 			if err != nil {
-				log.Printf("cuttle: WARNING: %s: the values that were put back for a version that doesn't run now stay: %v", unit, h.plain(err))
+				log.Printf("cuttle: WARNING: %s: the values that were chosen for a version that doesn't run now stay: %v", unit, h.plain(err))
 				continue
 			}
 			b = out
@@ -488,7 +487,7 @@ func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 func (h *NautHost) endNotes(unit, request string, f putFile) {
 	f.Notes = nil
 	if err := h.writePut(unit, request, f); err != nil {
-		log.Printf("cuttle: %s: ending the notes on values that were put back: %v", unit, h.plain(err))
+		log.Printf("cuttle: %s: ending the notes on values that were chosen for a version: %v", unit, h.plain(err))
 	}
 }
 

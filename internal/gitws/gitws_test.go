@@ -303,9 +303,15 @@ func TestRebaseRevertMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Both rounds replay onto the new main.
+	was, _ := r.line(ctx, "rev-parse", "refs/heads/req/"+id1)
+	look, err := r.RebaseTree(ctx, r2.Commit, m2)
+	if now, _ := r.line(ctx, "rev-parse", "refs/heads/req/"+id1); err != nil || look.Conflict != "" || look.Commit != "" || was == "" || now != was {
+		t.Fatalf("a look: %+v %v, and req/ was at %q and is at %q", look, err, was, now)
+	}
+	export(t, r, look.Tree) // it takes a tree
 	rb, err := r.Rebase(ctx, id1, r2.Commit, m2)
-	if err != nil || rb.Conflict != "" {
-		t.Fatalf("rebase %+v %v", rb, err)
+	if err != nil || rb.Conflict != "" || rb.Tree != look.Tree {
+		t.Fatalf("rebase %+v %v, and the look gave %s", rb, err, look.Tree)
 	}
 	sameMap(t, "rebased", treeFiles(t, r, rb.Commit), map[string]string{
 		"units/a/a.st": "a2\n", "units/a/new.st": "new\n", "units/b/b.st": "b2\n",

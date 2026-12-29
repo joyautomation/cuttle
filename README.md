@@ -460,8 +460,10 @@ that units on other instances can run it.
   approve, with both values, and so does the result: which values stay, and whether one is still the old initial value.
   Tick a value there and the unit starts with the new initial one instead. No box is ticked for you. The tick is for the
   two values that the card shows: if the saved one changes before you approve, the approval is refused once and that value
-  is unticked. If it changes after, or if another change to any file of the unit gets onto `main` first, the saved value
-  stays, and the result says so. A change that fails puts the unit back with what it had, as with the old values above.
+  is unticked. The new initial value is that of the version that the approval makes of your change and what `main` has. If
+  another change to any file of the unit gets onto `main` before you approve, also to a note or a test, Cuttle checks again
+  and has no box until that is done. If one does after you approve, or if the saved value changes then, the saved value stays, and
+  the result says so. A change that fails puts the unit back with what it had, as with the old values above.
   Without a tick, enter the new value at the unit after the change is applied. There is no box, and only the name is
   given, for a TIME, a text, an enumeration or a struct, and for a value that the program has changed since the start. If Cuttle couldn't load
   the version that runs, the card says that it doesn't know whether the initial value is new. A new initial value of a program's own variable isn't noticed. The result says
