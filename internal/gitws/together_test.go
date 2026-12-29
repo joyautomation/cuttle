@@ -173,3 +173,67 @@ func TestALongChainIsFoundInTime(t *testing.T) {
 		t.Errorf("%s, then %s: %v", before, count(), err)
 	}
 }
+
+// A person had git remove what nothing names, and with it what a look had kept: the next look
+// makes it again.
+func TestALookAfterAPrune(t *testing.T) {
+	const f = "units/a/a.st"
+	r, _ := newRepo(t, map[string]string{f: "a1\n"})
+	m1 := landed(t, r, id1, map[string]string{f: "a2\n"})
+	m2 := landed(t, r, id2, map[string]string{f: "a3\n"})
+	m3 := landed(t, r, id3, map[string]string{f: "a4\n"})
+	l := []string{m3, m2, m1}
+	first, err := r.RevertTree(ctx, l, m3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.run(ctx, nil, nil, "gc", "--prune=now", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := r.RevertTree(ctx, l, m3); err != nil || again.Tree != first.Tree {
+		t.Errorf("%+v %v", again, err)
+	}
+}
+
+// A revert of an older change in the same file stays: nobody has to have that change back.
+func TestARevertOfAnOlderChangeIsNotOffered(t *testing.T) {
+	const f = "units/a/a.st"
+	lines := func(l ...string) string { return strings.Join(l, "\n\n\n\n\n\n") + "\n" }
+	r, _ := newRepo(t, map[string]string{f: lines("one", "two", "three")})
+	p := newUndoer(t, r)
+	p.applied(id1, map[string]string{f: lines("ONE", "two", "three")})
+	p.applied(id2, map[string]string{f: lines("ONE", "two", "THREE")})
+	p.reverted(id3, id1)
+	if u := p.undo(id2); !u.Clean || len(u.Same) != 0 || len(u.Together) != 0 || len(u.Later) != 1 {
+		t.Errorf("%+v", u)
+	}
+	p.applied(id4, map[string]string{f: lines("one", "TWO", "THREE")})
+	if u := p.undo(id2); together(u) != id4+" "+id2 || len(u.Back) != 0 {
+		t.Errorf("with a change after it: %+v", u)
+	}
+}
+
+// reverted has a revert of the request of on main and on the plant.
+func (p *undoer) reverted(id, of string) {
+	p.t.Helper()
+	head, _ := p.r.Head(ctx)
+	x, err := p.st.Get(of)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	rp, err := p.r.Revert(ctx, id, []string{x.Merge}, head)
+	if err != nil || rp.Conflict != "" {
+		p.t.Fatalf("%+v %v", rp, err)
+	}
+	m, err := p.r.Merge(ctx, builder.MergeSpec{ID: id, Onto: head, Commit: rp.Commit, Tree: rp.Tree, Record: []byte("rec\n"),
+		Message: "m", Trailers: [][2]string{{"Cuttle-Request", id}, {"Cuttle-Approved-By", "admin"}}})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	q := store.Request{ID: id, Title: id, State: store.Applied, Base: head, Merge: m, RevertOf: store.Reverts(of), Rounds: []store.Round{{N: 1, Commit: rp.Commit}}}
+	q.Normalize()
+	data, _ := json.Marshal(q)
+	if err := os.WriteFile(filepath.Join(p.dir, id+".json"), data, 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+}

@@ -123,12 +123,19 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 		return nil, refused("only a revert puts old values back")
 	}
 	ticks, missing := map[string][]string{}, whyPutChanged
+	type place struct{ unit, what, name string }
+	ticked := map[place]bool{}
 	for u, l := range b.revertedLost(ctx, r) {
 		if l.PutWhy != "" {
 			missing = whyPutUnknown // no value of this unit has a tick now, changed or not
 		}
 		for _, v := range l.Values {
 			if v.Tick != "" && slices.Contains(a.PutBack, v.Tick) {
+				if p := (place{u, v.What, v.Name}); ticked[p] {
+					return nil, refused("two old values of " + cleanText(v.Name, 200, false) + " are ticked, and only one can be put back. Nothing was approved")
+				} else {
+					ticked[p] = true
+				}
 				ticks[u] = append(ticks[u], v.Tick)
 			}
 		}

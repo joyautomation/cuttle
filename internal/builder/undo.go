@@ -19,6 +19,7 @@ const (
 	undoNamed = 3               // the requests that a line names; the rest is a number
 	undoPaths = 1000            // the most files that git is asked about in one call
 	undoMost  = 8               // the most changes that are offered to go out together
+	undoLook  = 2 * undoMost    // the most that are looked at to say that it would be more
 )
 
 // overlaps begins the reason of a revert that failed because later changes are in its way.
@@ -67,9 +68,16 @@ func (b *Builder) Undo(ctx context.Context, r store.Request) *api.Undo {
 	by := byID(all)
 	u, same, err := b.undo(short, targets, by)
 	if err == nil && u != nil && targets[0].ID == r.ID && (u.Overlap || len(same) > 0) {
-		var ids []string
-		ids, err = b.together(short, r, same, by)
-		u.Together = undoRefs(ids, by, len(ids))
+		var w wayOut
+		w, err = b.together(short, r, same, by)
+		u.Together, u.Back = undoRefs(w.ids, by, len(w.ids)), comesBack(w.ids, by)
+		if w.first != "" {
+			x := undoRef(w.first, by)
+			u.First = &x
+		}
+	}
+	if u != nil {
+		u.Unsure = err != nil
 	}
 	if err != nil && ctx.Err() == nil {
 		b.Logf("builder: %s: whether it can be taken out alone, and what stays, isn't fully known: %v", r.ID, err)
@@ -107,7 +115,7 @@ func (b *Builder) undo(ctx context.Context, targets []store.Request, by map[stri
 	}
 	u = &api.Undo{Of: undoRef(target.ID, by), Later: []api.UndoRef{}}
 	if n := len(ids) - 1; n > 0 {
-		u.With = undoRefs(ids[:n], by, n)
+		u.With, u.Back = undoRefs(ids[:n], by, n), comesBack(ids, by)
 	}
 	stay, gone := stays(ms, ids, by)
 	if len(ids) > 1 {
@@ -174,6 +182,8 @@ func (b *Builder) undo(ctx context.Context, targets []store.Request, by map[stri
 			return u, nil, nil
 		}
 		same, err = b.touching(ctx, target.Merge, own, stay)
+		// A revert that stays took out something from before the target, and that can't need it.
+		same = slices.DeleteFunc(same, func(id string) bool { return isRevert(by[id]) })
 		u.Same, u.SameMore = undoRefs(same, by, undoNamed), max(0, len(same)-undoNamed)
 		u.SameUnknown = err != nil
 		return u, same, err
@@ -184,54 +194,86 @@ func (b *Builder) undo(ctx context.Context, targets []store.Request, by map[stri
 	return u, nil, err
 }
 
-// together are the changes that a person can take out with x in one revert, newest first and x
-// last: x, those in also, and what is in their way. nil when there is no such revert, or it would
-// be of too many. It is everything that has to go, or nothing: never as far as the time was enough.
-func (b *Builder) together(ctx context.Context, x store.Request, also []string, by map[string]*store.Request) ([]string, error) {
-	if len(also) >= undoMost {
-		return nil, nil
-	}
-	head, err := b.WS.Head(ctx)
-	if err != nil {
-		return nil, err
-	}
-	key := strings.Join(append([]string{head, x.ID, x.Merge}, also...), " ")
-	b.mu.Lock()
-	ids, ok := b.togetherOf[key] // an open card asks again and again
-	b.mu.Unlock()
-	if !ok {
-		if ids, err = b.wayOut(ctx, x, also, head, by); err != nil {
-			return nil, err
-		}
-		b.mu.Lock()
-		if b.togetherOf == nil || len(b.togetherOf) >= 64 {
-			b.togetherOf = map[string][]string{}
-		}
-		b.togetherOf[key] = ids
-		b.mu.Unlock()
-	}
+func isRevert(r *store.Request) bool { return r != nil && r.RevertOf != "" }
+
+// comesBack are the changes that are on main again once ids are out: those that a revert among ids
+// had taken out.
+func comesBack(ids []string, by map[string]*store.Request) (out []api.UndoRef) {
 	for _, id := range ids {
-		if y := by[id]; y == nil || !canRevert(*y) {
-			return nil, nil
-		}
-		for _, r := range by {
-			if r.RevertOf.Names(id) && !r.State.Terminal() {
-				return nil, nil
+		if x := by[id]; isRevert(x) {
+			for _, old := range x.RevertOf.Words() {
+				if !slices.Contains(ids, old) && !slices.ContainsFunc(out, func(r api.UndoRef) bool { return r.ID == old }) {
+					out = append(out, undoRef(old, by))
+				}
 			}
 		}
 	}
-	return ids, nil
+	return out
 }
 
-// wayOut is together on main as it is at head, whatever the requests' states are.
-func (b *Builder) wayOut(ctx context.Context, x store.Request, also []string, head string, by map[string]*store.Request) ([]string, error) {
+// wayOut is how a change can be taken out that can't be, or shouldn't be, taken out alone.
+type wayOut struct {
+	ids   []string // together, newest first and the change itself last; nil: not so
+	first string   // that would be too many: the newest of them, which can go alone
+}
+
+// together is how a person can take out x with others in one revert: with those in also, and with
+// what is in their way. There is none when there is no such revert, or it would be of too many. It
+// is everything that has to go, or nothing: never as far as the time was enough.
+func (b *Builder) together(ctx context.Context, x store.Request, also []string, by map[string]*store.Request) (w wayOut, err error) {
+	if len(also) >= undoMost {
+		return w, nil
+	}
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return w, err
+	}
+	key := strings.Join(append([]string{head, x.ID, x.Merge}, also...), " ")
+	b.mu.Lock()
+	w, ok := b.togetherOf[key] // an open card asks again and again
+	b.mu.Unlock()
+	if !ok {
+		if w, err = b.findWayOut(ctx, x, also, head, by); err != nil {
+			return wayOut{}, err
+		}
+		b.mu.Lock()
+		if b.togetherOf == nil || len(b.togetherOf) >= 64 {
+			b.togetherOf = map[string]wayOut{}
+		}
+		b.togetherOf[key] = w
+		b.mu.Unlock()
+	}
+	can := func(id string) bool {
+		if y := by[id]; y == nil || !canRevert(*y) {
+			return false
+		}
+		for _, r := range by {
+			if r.RevertOf.Names(id) && !r.State.Terminal() {
+				return false
+			}
+		}
+		return true
+	}
+	for _, id := range w.ids {
+		if !can(id) {
+			return wayOut{}, nil
+		}
+	}
+	if w.first != "" && !can(w.first) {
+		return wayOut{}, nil
+	}
+	return w, nil
+}
+
+// findWayOut is together on main as it is at head, whatever the requests' states are.
+func (b *Builder) findWayOut(ctx context.Context, x store.Request, also []string, head string, by map[string]*store.Request) (w wayOut, err error) {
 	ms, err := b.WS.Merges(ctx, "")
 	if err != nil {
-		return nil, err
+		return w, err
 	}
 	at := slices.Index(ms, Merge{ID: x.ID, Commit: x.Merge})
 	if at < 0 {
-		return nil, nil
+		return w, nil
 	}
 	ms = ms[:at+1]
 	stay, _ := stays(ms[:at], []string{x.ID}, by)
@@ -247,15 +289,19 @@ func (b *Builder) wayOut(ctx context.Context, x store.Request, also []string, he
 	}
 	in := append([]string{x.ID}, also...)
 	fixed := len(in)
+	most := undoMost
+	if len(also) == 0 {
+		most = undoLook // whether it is too many is known only once all of them are
+	}
 	var ids []string
 	for {
 		var rp Replayed
 		if ids, rp, err = try(in); err != nil {
-			return nil, err
+			return w, err
 		}
 		if rp.Conflict == "" {
 			if rp.Empty {
-				return nil, nil
+				return w, nil
 			}
 			break
 		}
@@ -263,18 +309,18 @@ func (b *Builder) wayOut(ctx context.Context, x store.Request, also []string, he
 		since := ms[slices.IndexFunc(ms, func(m Merge) bool { return m.ID == ids[rp.At] })].Commit
 		way, err := b.touching(ctx, since, rp.Paths, stay)
 		if err != nil {
-			return nil, err
+			return w, err
 		}
 		way = slices.DeleteFunc(way, func(id string) bool { return slices.Contains(in, id) })
-		if len(way) == 0 || len(in) == undoMost {
-			return nil, nil // changed by hand, or too many
+		if len(way) == 0 || len(in) == most {
+			return w, nil // changed by hand, or too many
 		}
 		in = append(in, way[0])
 	}
 	for i := fixed; i < len(in); {
 		less, rp, err := try(slices.Delete(slices.Clone(in), i, i+1))
 		if err != nil {
-			return nil, err
+			return w, err
 		}
 		if rp.Conflict != "" || rp.Empty {
 			i++
@@ -283,10 +329,16 @@ func (b *Builder) wayOut(ctx context.Context, x store.Request, also []string, he
 		in, ids = slices.Delete(in, i, i+1), less
 		i = fixed // one that was needed only for this one isn't any more
 	}
-	if len(ids) < 2 {
-		return nil, nil
+	switch {
+	case len(ids) < 2:
+	case len(also) > 0 && slices.ContainsFunc(ids, func(id string) bool { return isRevert(by[id]) }):
+		// x can go alone. Nobody has to have an older change back for that.
+	case len(ids) <= undoMost:
+		w.ids = ids
+	case !isRevert(by[ids[0]]):
+		w.first = ids[0] // the revert of all of them begins with it, and nothing overlaps there
 	}
-	return ids, nil
+	return w, nil
 }
 
 // canRevert says whether a person can file a revert of r, as far as r goes.

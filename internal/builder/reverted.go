@@ -64,8 +64,27 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 			continue
 		}
 		var ls []api.RevertedUnit
+		of := map[int]int{} // by the number of a list: where it is in ls
 		for _, x := range b.whichLists(ctx, r, u) {
-			l, found, err := b.Saved.LostAt(ctx, u, x.pick)
+			n := -1
+			l, found, err := b.Saved.LostAt(ctx, u, func(lists []contract.LostList) (int, error) {
+				i, err := x.pick(lists)
+				if err == nil && i >= 0 {
+					n = lists[i].N
+				}
+				return i, err
+			})
+			for i := range l.Values {
+				l.Values[i].Before = x.title
+			}
+			if i, twice := of[n]; twice && found && err == nil {
+				ls[i] = l // one start brought both changes: it lost these once, before the older one
+				offerPutBack(&ls[i], checked.units[u].fits, holds)
+				continue
+			}
+			if found && err == nil {
+				of[n] = len(ls)
+			}
 			switch {
 			case err != nil:
 				if ctx.Err() == nil {
@@ -89,17 +108,20 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 }
 
 // oneOfLost is what the changes that go out together lost, from what each lost, newest first. Of a
-// name that several lost it has the newest old value that the revert takes.
+// name that several lost it has every old value, each with its change. The one that the oldest
+// change lost stands first: it is from the version that the revert goes back to, so its type is the
+// one that comes back. What the revert doesn't take stands last.
 func oneOfLost(ls []api.RevertedUnit) api.RevertedUnit {
 	out := api.RevertedUnit{Values: []api.RevertedValue{}}
 	if len(ls) == 0 {
 		return out
 	}
 	out.At = ls[0].At
-	at := map[[2]string]int{}
-	settled := map[[2]string]bool{} // no older value takes its place
+	var names [][2]string
+	of := map[[2]string][]api.RevertedValue{}
+	first := false // a list with values was there
 	for _, l := range ls {
-		if len(l.Values) > 0 && len(out.Values) == 0 {
+		if len(l.Values) > 0 && !first {
 			out.At = l.At
 		}
 		out.More += l.More
@@ -108,17 +130,29 @@ func oneOfLost(ls []api.RevertedUnit) api.RevertedUnit {
 		out.PutWhy = cmp.Or(out.PutWhy, l.PutWhy)
 		for _, v := range l.Values {
 			k := [2]string{v.What, v.Name}
-			i, twice := at[k]
-			switch {
-			case !twice:
-				at[k] = len(out.Values)
-				out.Values = append(out.Values, v)
-			case !settled[k] && v.Tick != "":
-				out.Values[i] = v
+			if of[k] == nil {
+				names = append(names, k)
 			}
-			// One that could be put back, and has neither a Tick nor a no, is still unknown.
-			settled[k] = settled[k] || v.Tick != "" || v.Fit != "" && !v.Unfit
+			of[k] = slices.DeleteFunc(of[k], func(x api.RevertedValue) bool { return sameOld(x, v) })
+			of[k] = append([]api.RevertedValue{v}, of[k]...)
 		}
+		first = first || len(l.Values) > 0
+	}
+	for _, k := range names {
+		vs := of[k]
+		if len(vs) == 1 {
+			vs[0].Before = ""
+		}
+		slices.SortStableFunc(vs, func(x, y api.RevertedValue) int {
+			switch {
+			case x.Unfit == y.Unfit:
+				return 0
+			case x.Unfit:
+				return 1
+			}
+			return -1
+		})
+		out.Values = append(out.Values, vs...)
 	}
 	if len(out.Values) > 0 && slices.Contains([]string{api.RevertedGone, api.RevertedTrouble}, out.Why) {
 		out.Why, out.Some = "", true // of one of them; the values of another are here
@@ -126,10 +160,19 @@ func oneOfLost(ls []api.RevertedUnit) api.RevertedUnit {
 	return out
 }
 
+// sameOld says whether two old values of one name are the same one.
+func sameOld(x, y api.RevertedValue) bool {
+	if x.Fit != "" || y.Fit != "" {
+		return x.Fit == y.Fit
+	}
+	return x.Was == y.Was && !x.Cut && !y.Cut
+}
+
 // lostList is where to find what one change lost.
 type lostList struct {
-	pick func([]contract.LostList) (int, error)
-	own  *contract.Lost // what the change's own result says of it
+	title string // the change's
+	pick  func([]contract.LostList) (int, error)
+	own   *contract.Lost // what the change's own result says of it
 }
 
 // whichLists picks the lists of unit's starts that have what the changes that r reverts lost, the
@@ -144,7 +187,7 @@ func (b *Builder) whichLists(ctx context.Context, r store.Request, unit string) 
 		if well && own == nil {
 			continue
 		}
-		out = append(out, lostList{func(lists []contract.LostList) (int, error) {
+		out = append(out, lostList{cmp.Or(listTitle(target), target.ID), func(lists []contract.LostList) (int, error) {
 			if well {
 				return ownList(lists, *own)
 			}

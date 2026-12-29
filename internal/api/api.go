@@ -276,6 +276,14 @@ type Undo struct {
 	// otherwise every later change to a file of it goes too. Their ids are what RevertBody has.
 	// None when there is no such revert, or that isn't known.
 	Together []UndoRef `json:"together,omitempty"`
+	// Back are the older changes that come back with that, or with this revert of several: a
+	// revert among those that go out had taken them out.
+	Back []UndoRef `json:"back,omitempty"`
+	// First: more changes than one revert takes would have to go out together. It is the newest of
+	// them, and can go alone.
+	First *UndoRef `json:"first,omitempty"`
+	// Unsure: not everything could be found out in time. It is for the builder.
+	Unsure bool `json:"-"`
 }
 
 // UndoRef is a request by its title, which is "" when the request isn't kept any more.
@@ -1010,6 +1018,9 @@ type RevertedValue struct {
 	// as they are here. "" when Was can't be put back.
 	Tick  string `json:"tick,omitempty"`
 	Unfit bool   `json:"unfit,omitempty"` // the revert doesn't take Was
+	// Before is the change that lost it, by its title, when the list has more than one old value of
+	// the name. Only one of them can be put back.
+	Before string `json:"before,omitempty"`
 	// Fit stands for Was alone, and is for the builder.
 	Fit string `json:"-"`
 }

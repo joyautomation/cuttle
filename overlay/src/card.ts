@@ -131,6 +131,8 @@ export function mergeEvents(have: AgentEvent[], more: AgentEvent[], max = 200): 
 /** Can the reviewer file a revert? After a merge, whatever the apply result. */
 export const canRevert = (d: Detail): boolean => ['applied', 'applied-here', 'unconfirmed', 'apply-failed'].includes(d.state) && !!d.merge;
 
+/** As undoMost in the server: how many changes one revert takes at the most. */
+const MOST_TOGETHER = 8;
 /** A sentence with links to requests in it: words, then either plain words or a request. */
 export type UndoPart = string | { id: string; title: string };
 const refs = (rs: UndoRef[], more = 0): UndoPart[] => rs.flatMap((r, i): UndoPart[] =>
@@ -140,8 +142,13 @@ const alsoOut = (u: Undo): UndoRef[] => (u.together ?? []).slice(0, -1);
 /** The button that takes out several changes in one revert, and the ids that it sends, as the card shows them. undefined: no such offer. */
 export function togetherOf(d: Detail): { label: string; ids: string[] } | undefined {
 	const ids = canRevert(d) && !d.undo?.out ? (d.undo?.together ?? []).map((r) => r.id) : [];
-	return ids.length > 1 ? { label: ids.length === 2 ? 'Revert both together' : `Revert all ${ids.length} together`, ids } : undefined;
+	if (ids.length < 2) return undefined;
+	// This change can go alone when nothing overlaps, so the button says that it takes more.
+	if (!d.undo?.overlap) return { label: ids.length === 2 ? 'Revert with 1 later change too' : `Revert with ${ids.length - 1} later changes too`, ids };
+	return { label: ids.length === 2 ? 'Revert both together' : `Revert all ${ids.length} together`, ids };
 }
+/** The older changes that are back once a revert among those that go out is gone. */
+const comeBack = (u: Undo, first: string): UndoPart[] => (u.back?.length ? [first, ...refs(u.back), `, which ${u.back.length === 1 ? 'was' : 'were'} taken out earlier.`] : []);
 export const NOT_RUN_BEFORE = 'This mix has not run before.';
 /** What reverting takes out, what stays, and what is in the way: beside the button on a change, above Approve on its revert, and on a
  * revert that failed for an overlap. What isn't known isn't said. */
@@ -159,11 +166,13 @@ export function undoLines(d: Detail): { amber?: boolean; parts: UndoPart[] }[] {
 	if (u.overlap) {
 		const way = u.way ?? [], also = alsoOut(u);
 		if (!its && also.length) return [{ amber: true, parts: ["Can't be taken out alone: what ", ...refs(also), ' changed since is in the way. ',
-			`Revert ${also.length > 1 ? 'them all' : 'both'} together, or file a request that says what to take out and what to keep.`] }];
+			`Revert ${also.length > 1 ? 'them all' : 'both'} together, or file a request that says what to take out and what to keep.`, ...comeBack(u, ` Reverting ${also.length > 1 ? 'them all' : 'both'} brings back `)] }];
+		if (!its && u.first) return [{ amber: true, parts: [`Can't be taken out alone, and more than ${MOST_TOGETHER} changes would have to go out together, which is more than one revert takes. Take them out one at a time, the newest first: begin with `,
+			...refs([u.first]), ', then look here again. Or file a request that says what to take out and what to keep.'] }];
 		return [{ amber: true, parts: [...(its ? [...one, ` can't be taken out ${many ? 'together' : 'alone'}: `] : ['Can\'t be taken out alone: ']),
 			...(way.length ? ['it overlaps with what changed later. ', ...refs(way), ' changed the same file since, and may be in the way. '] : ['main has changed since, and it overlaps. ']),
 			'File a request that says what to take out and what to keep.',
-			...(its ? [' Or look at the card of ', ...refs([u.of]), ': when they can go out together, it offers that.'] : [])] }];
+			...(its && d.state === 'failed' ? [' Or look at the card of ', ...refs([u.of]), ': when they can go out together, it offers that.'] : [])] }];
 	}
 	if (d.state === 'failed') return u.clean ? [{ parts: many ? [...one, ' can be taken out now. Revert them again on the card of ', ...refs([u.of]), '.'] : [...one, ' can be taken out alone now. Revert it again on its card.'] }] : [];
 	const n = u.later.length + (u.later_more ?? 0), stay = refs(u.later, u.later_more);
@@ -177,6 +186,7 @@ export function undoLines(d: Detail): { amber?: boolean; parts: UndoPart[] }[] {
 	const same = u.same ?? [];
 	return [
 		{ parts: ['Takes out ', ...one, ...(n ? [n === 1 ? '. This stays: ' : '. These stay: ', ...stay] : u.mixed ? ['. What changed on main since stays'] : []), '.', ...(u.mixed ? [' ' + NOT_RUN_BEFORE] : [])] },
+		...(u.back?.length ? [{ amber: true, parts: comeBack(u, 'This brings back ') }] : []),
 		...(same.length ? [{ amber: true, parts: ['A later change may need what this takes out: ', ...refs(same, u.same_more), ' changed the same file since.'] }] : []),
 		...(u.same_unknown ? [{ amber: true, parts: ["Whether a later change needs what this takes out couldn't be looked up."] }] : []),
 	];
@@ -523,15 +533,15 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string], nam
 		mild: false, left: true,
 	};
 }
-/** One lost value, however its unit's list changes. */
+/** One lost name, however its unit's list changes. It can have several old values, and at most one of them is ticked. */
 export const backKey = (unit: string, v: { what: string; name: string }): string => JSON.stringify([unit, v.what, v.name]);
 export interface Unticked { unit: string; name: string }
 /** What stays ticked once the server's list is reverted: a tick stands for the old and the present value as they were shown. */
 export function keepTicks(back: Record<string, string>, reverted: Record<string, RevertedUnit>): { back: Record<string, string>; gone: Record<string, Unticked> } {
-	const now = new Map(Object.entries(reverted).flatMap(([u, x]) => x.values.map((v) => [backKey(u, v), v.tick] as const)));
+	const now = new Set(Object.entries(reverted).flatMap(([u, x]) => x.values.filter((v) => v.tick).map((v) => backKey(u, v) + v.tick))); // a name can have several
 	const kept: Record<string, string> = {}, gone: Record<string, Unticked> = {};
 	for (const [k, t] of Object.entries(back)) {
-		if (now.get(k) === t) kept[k] = t;
+		if (now.has(k + t)) kept[k] = t;
 		else { const [unit, , name] = JSON.parse(k) as string[]; gone[k] = { unit, name }; }
 	}
 	return { back: kept, gone };
@@ -572,10 +582,13 @@ export function revertedText(name: string, x: RevertedUnit, many = false): { hea
 		if (!was) return { text: `${clean(v.name)}.` };
 		const unsaid = v.now_why === 'old-list' ? 'Cuttle can\'t tell what is saved now, because an older Cuttle made this list.'
 			: v.now_why ? `What is saved now isn't shown while ${unit} doesn't answer.` : '';
-		return { text: unsaid ? `${clean(v.name)}: was ${clip(was, LONG)}. ${unsaid}` : `${clean(v.name)}: ${now ? `${clip(now, LONG)} saved now` : 'nothing saved now'}, was ${clip(was, LONG)}.${v.unfit ? ' This revert doesn\'t take the old value.' : ''}`,
-			key: backKey(name, v), ...(v.tick ? { tick: v.tick, put: was.length > 40 ? 'Put the old value back' : `Put ${was} back`, label: `Put the old value of ${clean(v.name)} back` } : {}),
+		const before = v.before ? ` before “${clip(clean(v.before), 80)}”` : '';
+		return { text: unsaid ? `${clean(v.name)}: was ${clip(was, LONG)}${before}. ${unsaid}` : `${clean(v.name)}: ${now ? `${clip(now, LONG)} saved now` : 'nothing saved now'}, was ${clip(was, LONG)}${before}.${v.unfit ? ' This revert doesn\'t take the old value.' : ''}`,
+			key: backKey(name, v), ...(v.tick ? { tick: v.tick, put: was.length > 40 ? 'Put the old value back' : `Put ${was} back`, label: `Put the old value of ${clean(v.name)}${before} back` } : {}),
 			...(was.length > LONG || now.length > LONG ? { whole: `was ${was}${unsaid ? '' : `\n${now ? `now ${now}` : 'nothing saved now'}`}`, ...(v.cut ? { cut: true } : {}) } : {}) };
 	});
+	const boxed = x.values.filter((v) => v.tick).map((v) => backKey(name, v));
+	if (new Set(boxed).size < boxed.length) lines.push({ text: 'Of a name with several old values only one can be put back: ticking one unticks the other.' });
 	if (x.more) lines.push({ text: `And ${x.more} more, not shown here.` });
 	if (x.some) lines.push({ text: 'It may have lost others. Cuttle can\'t say which.' });
 	if (x.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });

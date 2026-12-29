@@ -42,8 +42,8 @@ type Builder struct {
 	inSlack func() // test hook: Take has entered its answer slack
 	// undoLimit is undoTime for a test
 	undoLimit time.Duration
-	// togetherOf is what goes out together, by main's head and what was asked for (Builder.wayOut).
-	togetherOf map[string][]string
+	// togetherOf is what goes out together, by main's head and what was asked for (Builder.findWayOut).
+	togetherOf map[string]wayOut
 	Store      store.Store
 	WS         Workspace
 	Gate       Gate

@@ -440,7 +440,7 @@
 				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}
-			{#if canRevert(d)}{@render undo()}<button disabled={wait || !!d.undo?.overlap || !!d.undo?.out} onclick={() => revert()}>Revert this change</button>{#if together}{' '}<button disabled={wait} onclick={() => revert(together.ids)}>{together.label}</button>{/if}{/if}
+			{#if canRevert(d)}{@render undo()}<div class="reverts"><button disabled={wait || !!d.undo?.overlap || !!d.undo?.out} onclick={() => revert()}>Revert this change</button>{#if together}<button disabled={wait} onclick={() => revert(together.ids)}>{together.label}</button>{/if}</div>{/if}
 		</section>
 	{/if}
 
@@ -503,7 +503,7 @@
 				{@const s = revertedText(u, reverted[u], (d.reverts?.length ?? 0) > 1)}
 				<div class="flag amber saved" role="note" aria-label="Lost by the reverted change{u ? `: ${clean(u)}` : ''}">
 					<p><b>{s.head}</b>{#if s.at}{' '}{s.at}{/if}</p>
-					{#if s.lines.length}<ul>{#each s.lines as l}{@const k = l.key ?? ''}<li>{l.text}{#if l.tick}{@const t = l.tick}<label class="back"><input type="checkbox" aria-label={l.label} checked={draft.back[k] === t} disabled={wait || settling} onchange={(e) => tickBack(k, t, e.currentTarget.checked)} />{l.put}</label>{/if}{#if draft.unticked[k]}<p class="why" role="status">{untickedText(l)}</p>{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
+					{#if s.lines.length}<ul>{#each s.lines as l, i}{@const k = l.key ?? ''}<li>{l.text}{#if l.tick}{@const t = l.tick}<label class="back"><input type="checkbox" aria-label={l.label} checked={draft.back[k] === t} disabled={wait || settling} onchange={(e) => tickBack(k, t, e.currentTarget.checked)} />{l.put}</label>{/if}{#if draft.unticked[k] && s.lines.findIndex((x) => x.key === k) === i}<p class="why" role="status">{untickedText(l)}</p>{/if}{#if l.whole}<details><summary><Icon name="chevron-right" size={18} />{l.cut ? 'The beginning of the value' : 'The whole value'}</summary><pre class="commands">{l.whole}</pre></details>{/if}</li>{/each}</ul>{/if}
 					{#if s.end}<p>{s.end}</p>{/if}
 				</div>
 			{/each}
@@ -570,6 +570,7 @@
 	.req b { flex-basis: 100%; }
 	.req span { display: inline-flex; gap: 4px; align-items: center; }
 	.diag { flex-basis: 100%; margin: 0; font-size: 13px; } .ok { color: #7ee787; } .bad { color: #ff8a80; }
+	.reverts { display: flex; flex-wrap: wrap; gap: 12px; }
 	.back { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; } .back input { width: 22px; height: 22px; flex: none; margin: 0; }
 	.actions { display: grid; gap: 12px; margin-top: 24px; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 10px; font: inherit; }

@@ -358,7 +358,11 @@ func (r *Repo) undone(ctx context.Context, commit, onto string) (string, error) 
 
 // RevertTree implements builder.Workspace.
 func (r *Repo) RevertTree(ctx context.Context, commits []string, onto string) (builder.Replayed, error) {
-	rp, err := r.revertAll(ctx, commits, onto, len(commits) > 1)
+	look := len(commits) > 1
+	rp, err := r.revertAll(ctx, commits, onto, look)
+	if err != nil && look && ctx.Err() == nil { // what the kept steps are about can be gone; now none is kept
+		rp, err = r.revertAll(ctx, commits, onto, look)
+	}
 	if err != nil || rp.Conflict != "" {
 		return rp, err
 	}

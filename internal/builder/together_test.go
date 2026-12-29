@@ -1,7 +1,9 @@
 package builder
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -230,6 +232,106 @@ func TestWhenNothingIsOfferedTogether(t *testing.T) {
 		e.onPlant(lift(strings.Repeat("i", i+1)))
 	}
 	has("too many", "")
+	if u := e.undo(x); u.First == nil || u.First.ID != e.newest() {
+		t.Errorf("nine: %+v", u.First)
+	}
+	rv = e.revert(e.newest())
+	if u := e.undo(x); u.First != nil {
+		t.Errorf("that one is being reverted: %+v", u.First)
+	}
+	_, err = e.service().Reject(e.ctx, front, e.inReviewNow(rv), api.RejectBody{})
+	e.ok(err)
+	for i := range undoLook {
+		e.onPlant(lift(strings.Repeat("j", i+1)))
+	}
+	if u := e.undo(x); u.First != nil || !u.Overlap || len(u.Together) != 0 {
+		t.Errorf("more than were looked at: %+v", u)
+	}
+	e = orderSetup(t)
+	x = e.onPlant(lift("0"))
+	for range undoMost {
+		e.onPlant(lift("1"))
+		e.onPlant(lift("0"))
+	}
+	if u := e.undo(x); !u.Clean || u.First != nil || len(u.Together) != 0 {
+		t.Errorf("many later changes, and nothing is in the way: %+v", u)
+	}
+}
+
+func (e *orderEnv) newest() string {
+	ms, err := e.ws.Merges(e.ctx, "")
+	e.ok(err)
+	return ms[0].ID
+}
+
+func (e *orderEnv) inReviewNow(id string) string {
+	e.one()
+	return e.want(id, store.Review).ID
+}
+
+func bothOf(ms ...map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, m := range ms {
+		maps.Copy(out, m)
+	}
+	return out
+}
+
+// A revert of an older change stays, unless it is in the way. Then the card says what comes back.
+func TestTogetherWithARevertOfAnOlderChange(t *testing.T) {
+	undone := func(e *orderEnv, id string) string {
+		rv := e.revert(id)
+		e.ok(e.approve(e.inReviewNow(rv)))
+		e.one()
+		return e.want(rv, store.Applied).ID
+	}
+	e := orderSetup(t)
+	a := e.onPlant(lift("1"))
+	x, _ := e.onPlant(lift("2")), e.onPlant(lift("1"))
+	r := undone(e, a)
+	u := e.undo(x)
+	if !u.Overlap || ids(u.Together) != r+" "+x || ids(u.Back) != a || u.Back[0].Title == "" {
+		t.Fatalf("in the way: %+v", u)
+	}
+	rv, err := e.together(x, r, x)
+	e.ok(err)
+	if u := e.undo(e.inReviewNow(rv)); ids(u.Back) != a {
+		t.Errorf("in review: %+v", u)
+	}
+
+	// It changed another file of the same change, and nothing overlaps.
+	e = orderSetup(t)
+	a = e.onPlant(lift("5"))
+	x = e.onPlant(bothOf(lift("5"), tank("1")))
+	y := e.onPlant(bothOf(lift("6"), tank("2")))
+	z := e.onPlant(bothOf(lift("5"), tank("1")))
+	if u := e.undo(x); !u.Clean || ids(u.Together) != z+" "+y+" "+x || len(u.Back) != 0 {
+		t.Fatalf("before: %+v", u)
+	}
+	undone(e, a)
+	if u := e.undo(x); !u.Clean || ids(u.Same) != z+" "+y || len(u.Together) != 0 || len(u.Back) != 0 {
+		t.Errorf("the others need the older change back: %+v", u)
+	}
+}
+
+// slowSeveral has no answer in time for a list.
+type slowSeveral struct{ Workspace }
+
+func (w slowSeveral) RevertTree(ctx context.Context, commits []string, onto string) (Replayed, error) {
+	if len(commits) == 1 {
+		return w.Workspace.RevertTree(ctx, commits, onto)
+	}
+	<-ctx.Done()
+	return Replayed{}, ctx.Err()
+}
+
+func TestALookThatRanOutOfTimeIsNoOtherList(t *testing.T) {
+	e := orderSetup(t)
+	x, y, _, z := three(e)
+	e.b.WS, e.b.undoLimit = slowSeveral{e.b.WS}, 50*time.Millisecond
+	if _, err := e.together(x, z, y, x); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "can't say right now") {
+		t.Errorf("%v", err)
+	}
 }
 
 // A later change to the same file can need this one, though nothing overlaps: both can go.
@@ -472,10 +574,11 @@ func TestWhatStaysAfterARevertOfSeveral(t *testing.T) {
 	}
 }
 
-// Of a name that two changes lost, the newest old value that the revert takes is offered.
+// Of a name that two changes lost, both old values are there, the older change's first, and what the
+// revert doesn't take last.
 func TestTheOldValuesOfSeveral(t *testing.T) {
 	v := func(name, was, tick string, unfit bool) api.RevertedValue {
-		x := api.RevertedValue{What: "tag", Name: name, Was: was, Tick: tick, Unfit: unfit}
+		x := api.RevertedValue{What: "tag", Name: name, Was: was, Tick: tick, Unfit: unfit, Before: "the change that lost " + was}
 		if tick != "" || unfit {
 			x.Fit = was
 		}
@@ -488,17 +591,23 @@ func TestTheOldValuesOfSeveral(t *testing.T) {
 		ls   []api.RevertedUnit // newest first
 		want string
 	}{
-		"the newer":                    {[]api.RevertedUnit{l(v("SP", "7", "t7", false)), l(v("SP", "5", "t5", false))}, "7 t7"},
-		"the newer doesn't fit":        {[]api.RevertedUnit{l(v("SP", "7", "", true)), l(v("SP", "5", "t5", false))}, "5 t5"},
-		"neither does":                 {[]api.RevertedUnit{l(v("SP", "7", "", true)), l(v("SP", "5", "", true))}, "7 "},
-		"nobody knows of the newer":    {[]api.RevertedUnit{l(unknown), l(v("SP", "5", "t5", false))}, "7 "},
-		"the newer can't be put back":  {[]api.RevertedUnit{l(v("SP", "7", "", false)), l(v("SP", "5", "t5", false))}, "5 t5"},
+		"both fit":                     {[]api.RevertedUnit{l(v("SP", "7", "t7", false)), l(v("SP", "5", "t5", false))}, "5 t5, 7 t7"},
+		"the older doesn't fit":        {[]api.RevertedUnit{l(v("SP", "7", "t7", false)), l(v("SP", "5", "", true))}, "7 t7, 5 "},
+		"the same value":               {[]api.RevertedUnit{l(v("SP", "5", "t5", false)), l(v("SP", "5", "t5", false))}, "5 t5"},
+		"three":                        {[]api.RevertedUnit{l(v("SP", "7", "t7", false)), l(v("PV", "1", "t1", false), v("SP", "6", "", true)), l(v("SP", "5", "t5", false))}, "5 t5, 7 t7, 6 , 1 t1"},
+		"the newer doesn't fit":        {[]api.RevertedUnit{l(v("SP", "7", "", true)), l(v("SP", "5", "t5", false))}, "5 t5, 7 "},
+		"neither does":                 {[]api.RevertedUnit{l(v("SP", "7", "", true)), l(v("SP", "5", "", true))}, "5 , 7 "},
+		"nobody knows of the newer":    {[]api.RevertedUnit{l(unknown), l(v("SP", "5", "t5", false))}, "5 t5, 7 "},
+		"the newer can't be put back":  {[]api.RevertedUnit{l(v("SP", "7", "", false)), l(v("SP", "5", "t5", false))}, "5 t5, 7 "},
 		"another name":                 {[]api.RevertedUnit{l(v("SP", "7", "t7", false)), l(v("PV", "5", "t5", false))}, "7 t7, 5 t5"},
 		"only the older lost anything": {[]api.RevertedUnit{l(), l(v("SP", "5", "t5", false))}, "5 t5"},
 	} {
 		var got []string
 		for _, x := range oneOfLost(c.ls).Values {
 			got = append(got, x.Was+" "+x.Tick)
+			if several := len(slices.DeleteFunc(slices.Clone(oneOfLost(c.ls).Values), func(y api.RevertedValue) bool { return y.Name != x.Name })) > 1; (x.Before != "") != several {
+				t.Errorf("%s: %s is from before %q", what, x.Was, x.Before)
+			}
 		}
 		if strings.Join(got, ", ") != c.want {
 			t.Errorf("%s: %q, want %q", what, got, c.want)
@@ -512,6 +621,7 @@ func TestTheOldValuesOfSeveral(t *testing.T) {
 		t.Errorf("and the other lost nothing: %+v", gone)
 	}
 	one := api.RevertedUnit{At: time.Now(), Values: []api.RevertedValue{unknown}, More: 2, Some: true, PutWhy: api.PutChecking}
+	one.Values[0].Before = ""
 	if got := oneOfLost([]api.RevertedUnit{one}); !reflect.DeepEqual(got, one) {
 		t.Errorf("one alone: %+v", got)
 	}
@@ -540,4 +650,56 @@ func TestTheListsOfSeveral(t *testing.T) {
 	if ls := e.b.whichLists(e.ctx, r, "lift"); len(ls) != 1 {
 		t.Errorf("%d", len(ls))
 	}
+}
+
+// Two changes that one start brought to the unit lost what they lost once.
+func TestAListOfTwoChangesCountsOnce(t *testing.T) {
+	e := savedSetup(t)
+	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]bool{"fit": true}, became: contract.PutDone}
+	head, _ := e.ws.Head(e.ctx)
+	x, y := e.onPlant(lift("y1")), e.onPlant(lift("y2"))
+	e.result(x, contract.UnitApply{})
+	e.result(y, contract.UnitApply{})
+	e.f.lists, e.f.more = []contract.LostList{{N: 4, From: head, To: e.get(y).Merge}}, 3
+	r := e.get(e.revertOf(y, x))
+	if l := e.b.revertedLost(e.ctx, r)["lift"]; l.More != 3 || len(l.Values) != 1 || l.Values[0].Before != "" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// revertOf is a revert in review of the ids.
+func (e *savedEnv) revertOf(ids ...string) string {
+	r, err := e.st.CreateNew(store.Request{Title: "Revert", Text: "Revert", By: "ana", State: store.Queued, RevertOf: store.Reverts(ids...), Where: store.Where{Unit: "lift"}})
+	e.ok(err)
+	for range 4 { // its round, its checks and its saved values
+		e.b.Step(e.ctx)
+	}
+	e.want(r.ID, store.Review)
+	return r.ID
+}
+
+// Of a name that two changes lost, one value can be put back.
+func TestOneTickForAName(t *testing.T) {
+	e := savedSetup(t)
+	e.f.fakePutBack = fakePutBack{tick: "t1", fits: map[string]bool{"fit": true}, became: contract.PutDone}
+	base, _ := e.ws.Head(e.ctx)
+	x, y := e.onPlant(lift("y1")), e.onPlant(lift("y2"))
+	e.result(x, contract.UnitApply{})
+	e.result(y, contract.UnitApply{})
+	at := func(id string) string { return e.get(id).Merge }
+	e.f.each, e.f.fits = true, map[string]bool{"fit0": true, "fit1": true}
+	e.f.lists = []contract.LostList{{N: 1, From: base, To: at(x)}, {N: 2, From: at(x), To: at(y)}}
+	e.f.starts("lift", "run-9", at(y))
+	id := e.revertOf(y, x)
+	vs := e.b.revertedLost(e.ctx, e.get(id))["lift"].Values
+	if len(vs) != 2 || vs[0].Was != "71.0" || vs[1].Was != "71.1" || vs[0].Tick != "t10" || vs[0].Before == "" {
+		t.Fatalf("%+v", vs)
+	}
+	if err := e.approves(id, vs[0].Tick, vs[1].Tick); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "only one can be put back") || len(e.f.kept) != 0 {
+		t.Errorf("both: %v, kept %v", err, e.f.kept)
+	}
+	e.f.tick = vs[1].Tick
+	e.f.each = false
+	e.f.pickTick = map[int]string{0: vs[0].Tick, 1: vs[1].Tick}
+	e.ok(e.approves(id, vs[1].Tick))
 }

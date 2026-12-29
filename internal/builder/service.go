@@ -1153,7 +1153,7 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string, b api.Rev
 		}
 		why := ""
 		switch {
-		case u != nil && !u.Clean && !u.Overlap, u == nil:
+		case u == nil, u.Unsure && len(u.Together) == 0, !u.Clean && !u.Overlap:
 			why = "Cuttle can't say right now what goes out together, so nothing was filed. Try again"
 		case !slices.Equal(ids, b.Together):
 			why = "what goes out together isn't what the card showed, so nothing was filed. Look at it again"

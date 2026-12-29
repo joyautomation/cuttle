@@ -50,6 +50,15 @@ const (
 	agentLosesOneAtATime = "#!/bin/sh\ncd units/lift || exit 1\n" +
 		"if grep -q 'name: Old,' nautilus.yaml; then sed -i '/name: Old,/d' nautilus.yaml\n" +
 		"else sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/' nautilus.yaml; fi\necho '@cost 0.01'\n"
+	// Its first change makes the setpoint a whole number, its second one takes it out.
+	agentRetypesThenRemoves = "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"if grep -q 'name: Setpoint, role: setpoint, type: REAL' nautilus.yaml; then sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/' nautilus.yaml\n" +
+		"else sed -i '/name: Setpoint,/d' nautilus.yaml; fi\necho '@cost 0.01'\n"
+	// It takes Old out, puts it in again, and takes it out again.
+	agentOutInOut = "#!/bin/sh\ncd units/lift || exit 1\n" +
+		"if ! grep -q '# s1' nautilus.yaml; then sed -i '/name: Old,/d' nautilus.yaml; echo '# s1' >> nautilus.yaml\n" +
+		"elif ! grep -q '# s2' nautilus.yaml; then sed -i 's/^  - { name: Other,/  - { name: Old, role: setpoint, type: REAL, init: 5.0 }\\n&/' nautilus.yaml; echo '# s2' >> nautilus.yaml\n" +
+		"else sed -i '/name: Old,/d' nautilus.yaml; echo '# s3' >> nautilus.yaml; fi\necho '@cost 0.01'\n"
 	agentLosesInItsProgram = "#!/bin/sh\ncd units/lift || exit 1\n" + retypeKept + "echo '@cost 0.01'\n"
 	agentLosesSetpoint     = "#!/bin/sh\ncd units/lift || exit 1\n" +
 		"sed -i 's/^Out := .*/Out := Trip;/' main.st\nsed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/' nautilus.yaml\necho '@cost 0.01'\n"
@@ -303,6 +312,72 @@ func TestTickedValuesOfTwoChangesRevertedTogether(t *testing.T) {
 		t.Errorf("Setpoint is %s and Old %s, want 61.5 and 8.5", sp, old)
 	}
 	l.noChoiceLeft()
+}
+
+// Two changes lost the same name, each with a value of its own. The card of their revert has both,
+// that of the older one first, and one of them can be put back.
+func TestANameThatTwoChangesLost(t *testing.T) {
+	for what, c := range map[string]struct {
+		agent, name, entered string
+		between              int // changes that lose nothing
+		was                  []string
+		put                  int
+	}{
+		"another type between": {agentRetypesThenRemoves, "Setpoint", "70", 0, []string{"61.5", "70"}, 0},
+		"one type":             {agentOutInOut, "Old", "6.5", 1, []string{"8.5", "6.5"}, 1},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			l, first := putLift(t, c.agent)
+			defer func() { l.down() }()
+			for range c.between {
+				l.until(l.approved(), store.Applied)
+			}
+			l.write(fmt.Sprintf(`{"name":%q,"value":%s}`, c.name, c.entered))
+			l.saved(c.entered)
+			if d := l.until(l.approved(), store.Applied); d.Apply.Units[0].Lost == nil {
+				t.Fatalf("the last change lost nothing: %+v", d.Apply)
+			}
+			l.login()
+			u := l.c.detail(first).Undo
+			if u == nil || len(u.Together) != 2+c.between {
+				t.Fatalf("the card offers %+v", u)
+			}
+			var ids []string
+			for _, x := range u.Together {
+				ids = append(ids, x.ID)
+			}
+			body, _ := json.Marshal(api.RevertBody{Together: ids})
+			st, b := l.c.do("POST", "/_cuttle/api/requests/"+first+"/revert", "application/json", strings.NewReader(string(body)))
+			var made api.CreateResponse
+			if st != http.StatusCreated || json.Unmarshal(b, &made) != nil {
+				t.Fatalf("revert: %d %s", st, b)
+			}
+			id := made.ID
+			l.until(id, store.Review)
+			var both api.RevertedUnit
+			waitFor(t, "the check of the saved values", 60*time.Second, func() bool {
+				both = l.lost(id)
+				return len(both.Values) == 2 && both.PutWhy == "" && both.Values[0].Tick != "" && both.Values[1].Tick != ""
+			})
+			for i, v := range both.Values {
+				if v.Name != c.name || v.Was != c.was[i] || v.Before == "" {
+					t.Errorf("%d: %+v", i, v)
+				}
+			}
+			if st, b := l.ticks(id, both, c.name, c.name); st != http.StatusConflict || !strings.Contains(b, "only one can be put back") {
+				t.Errorf("both ticked: %d %s", st, b)
+			}
+			if st, b := l.ticks(id, api.RevertedUnit{Values: both.Values[c.put : c.put+1]}, c.name); st != http.StatusOK {
+				t.Fatalf("approve: %d %s", st, b)
+			}
+			l.until(id, store.Applied)
+			if got := l.tag("tags", c.name); got != c.was[c.put] {
+				t.Errorf("%s is %s, want %s", c.name, got, c.was[c.put])
+			}
+			l.noChoiceLeft()
+		})
+	}
 }
 
 // A revert of programs alone restarts the unit too, so what was ticked goes in. Cuttle is killed

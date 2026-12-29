@@ -137,6 +137,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-undotogether', fixture('detail_undo_together'));
 	add('r-undomay', fixture('detail_applied'), { undo: { of: undo.of, later: undo.later, later_more: 3, mixed: true, clean: true, same: [undo.later[0]], together: [refW('new'), undo.later[0], undo.of] } });
 	add('r-undoseveral', fixture('detail_undo_several'));
+	add('r-undomany', fixture('detail_undo_many'));
+	add('r-undoback', fixture('detail_undo_together'), { undo: { ...fixture('detail_undo_together').undo, back: [refW('old')] } });
 	add('r-undofailed', fixture('detail_failed'), { title: 'Revert: Seal-in rung', revert_of: 'r-undo', failed_reason: "the revert doesn't apply to main as it is now: it overlaps with what changed later in units/lift-station/programs/main.st", undo: { ...fixture('detail_undo_overlap').undo, of: undo.of } });
 	add('r-undowords', fixture('detail_undo'), { title: 'Long words', undo: { of: refW('of'), later: [refW('later')], mixed: true, clean: true, same: [refW('same')] } });
 	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });

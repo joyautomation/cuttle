@@ -365,6 +365,17 @@ describe('what can be put back', () => {
 		const all = revertedText('lift', { values: [v('A', { tick: 't' })] });
 		expect([all.head, all.end]).toEqual(['The change that this reverts lost 1 saved value of lift. It stays as it is now unless you tick it.', undefined]);
 	});
+	it('has each old value of a name with the change that lost it, and one tick for all', () => {
+		const two = { lift: { values: [v('A', { tick: '1', before: 'Whole numbers' }), v('A', { tick: '2', was: '70', before: 'Out with it' })] } };
+		const t = revertedText('lift', two.lift, true);
+		expect(t.lines.map((l) => l.text)).toEqual(['A: 62 saved now, was 71.5 before “Whole numbers”.', 'A: 62 saved now, was 70 before “Out with it”.', 'Of a name with several old values only one can be put back: ticking one unticks the other.']);
+		expect(t.lines[0].key).toBe(t.lines[1].key);
+		expect(t.lines[0].label).not.toBe(t.lines[1].label);
+		const k = t.lines[0].key!;
+		for (const tick of ['1', '2']) expect(keepTicks({ [k]: tick }, two).back).toEqual({ [k]: tick });
+		expect(keepTicks({ [k]: '3' }, two).back).toEqual({});
+		expect(revertedText('lift', { values: [two.lift.values[0], v('A', { was: '70', unfit: true, before: 'Out with it' })] }).lines).toHaveLength(2);
+	});
 	it('says why no value has one', () => {
 		expect(revertedText('lift', { values: [v('A')], put_why: 'checking' }).lines.at(-1)!.text).toContain('still checking');
 		expect(revertedText('lift', { values: [v('A')], put_why: 'unchecked' }).lines.at(-1)!.text).toContain("couldn't check");
@@ -897,7 +908,7 @@ describe('what a revert takes out', () => {
 	it('on the revert, also when the change was a revert itself', () => {
 		expect(said({ ...rev, undo: { of, later: [], clean: true } })).toEqual(['Takes out [X].']);
 		expect(said({ ...rev, undo: { of, later: [y], mixed: true, clean: true, same: [y] } })).toEqual(['Takes out [X]. This stays: [Y]. This mix has not run before.', '! A later change may need what this takes out: [Y] changed the same file since.']);
-		expect(said({ ...rev, undo: { of, later: [y], overlap: true, way: [y, z] } })[0]).toMatch(/^! \[X\] can't be taken out alone: .* \[Y\] and \[z\] changed the same file since, and may be in the way\. File a request .* keep\. Or look at the card of \[X\]: when they can go out together, it offers that\.$/);
+		expect(said({ ...rev, undo: { of, later: [y], overlap: true, way: [y, z] } })[0]).toMatch(/^! \[X\] can't be taken out alone: .* \[Y\] and \[z\] changed the same file since, and may be in the way\. File a request .* keep\.$/);
 		const unknown = { of, later: [y], mixed: true, same_unknown: true };
 		expect(said({ ...rev, undo: unknown })).toEqual(['Takes out [X]. This stays: [Y]. This mix has not run before.', "! Whether a later change needs what this takes out couldn't be looked up."]);
 		expect(said({ ...on, undo: unknown })).toEqual(['Takes out only this change. A later change stays: [Y].']);
@@ -910,7 +921,13 @@ describe('what a revert takes out', () => {
 		const all = { ...on, undo: { of, later: [y, z], mixed: true, clean: true, same: [y], together: [z, y, of] } };
 		expect(said(all)).toEqual(['Takes out only this change. Later changes stay: [Y] and [z].',
 			'! A later change may need this one: [Y] changed the same file since. Reverting them all together takes out [z] and [Y] too.']);
-		expect(togetherOf(all)).toEqual({ label: 'Revert all 3 together', ids: ['z', 'y', 'x'] });
+		expect(togetherOf(all)).toEqual({ label: 'Revert with 2 later changes too', ids: ['z', 'y', 'x'] });
+		expect(togetherOf({ ...all, undo: { ...all.undo, together: [y, of] } })!.label).toBe('Revert with 1 later change too');
+		expect(togetherOf({ ...over, undo: { ...over.undo, together: [z, y, of] } })!.label).toBe('Revert all 3 together');
+		expect(said({ ...over, undo: { ...over.undo, back: [z] } })[0]).toMatch(/what to keep\. Reverting both brings back \[z\], which was taken out earlier\.$/);
+		const many = { ...on, undo: { of, later: [y, z], overlap: true, way: [y, z], first: y } };
+		expect(said(many)).toEqual(["! Can't be taken out alone, and more than 8 changes would have to go out together, which is more than one revert takes. Take them out one at a time, the newest first: begin with [Y], then look here again. Or file a request that says what to take out and what to keep."]);
+		expect(togetherOf(many)).toBeUndefined();
 		expect(togetherOf({ ...on, undo: { of, later: [y], overlap: true, way: [y] } })).toBeUndefined();
 		expect(togetherOf({ ...rev, undo: all.undo })).toBeUndefined();
 		expect(togetherOf(on)).toBeUndefined();
@@ -918,7 +935,9 @@ describe('what a revert takes out', () => {
 	it('on a revert of several', () => {
 		const w = [z, y];
 		expect(said({ ...rev, undo: { of, with: w, later: [], clean: true } })).toEqual(['Takes out [z], [Y] and [X].']);
-		expect(said({ ...rev, undo: { of, with: w, later: [], overlap: true } })[0]).toMatch(/^! \[z\], \[Y\] and \[X\] can't be taken out together: .* Or look at the card of \[X\]:/);
+		expect(said({ ...rev, undo: { of, with: w, later: [], overlap: true } })[0]).toMatch(/^! \[z\], \[Y\] and \[X\] can't be taken out together: .* keep\.$/); // while it is open, that card has no offer
+		expect(said({ ...rev, state: 'failed', undo: { of, with: w, later: [], overlap: true } })[0]).toMatch(/ Or look at the card of \[X\]: when they can go out together, it offers that\.$/);
+		expect(said({ ...rev, undo: { of, with: [y], later: [], clean: true, back: [z] } })).toEqual(['Takes out [Y] and [X].', '! This brings back [z], which was taken out earlier.']);
 		expect(said({ ...rev, undo: { of, with: w, later: [], out: true } })).toEqual(['Main no longer has [z], [Y] and [X].']);
 		expect(said({ ...rev, state: 'failed', undo: { of, with: w, later: [], clean: true } })).toEqual(['[z], [Y] and [X] can be taken out now. Revert them again on the card of [X].']);
 		const d = fx('detail_ahead'); d.reverts = ['r-3', 'r-2', 'r-1'];

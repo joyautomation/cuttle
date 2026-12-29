@@ -82,10 +82,32 @@ test('several changes go out together, with one click', async ({ page }) => {
 	card = await open(page, 'r-undomay');
 	await expect(card.getByLabel(NOTE)).toContainText('A later change may need this one: Add a low level alarm changed the same file since. Reverting them all together takes out ');
 	await expect(card.getByRole('button', { name: 'Revert this change' })).toBeEnabled();
-	await expect(card.getByRole('button', { name: 'Revert all 3 together' })).toBeEnabled();
+	const alone = await card.getByRole('button', { name: 'Revert this change' }).boundingBox(), more = await card.getByRole('button', { name: 'Revert with 2 later changes too' }).boundingBox();
+	expect(more!.x >= alone!.x + alone!.width + 8 || more!.y >= alone!.y + alone!.height + 8).toBe(true); // no slip of a finger
 	await fits(page);
 
 	card = await open(page, 'r-undoseveral');
 	await expect(card.getByLabel('Decide').getByLabel(NOTE)).toContainText('Takes out Add a low level alarm, Rename the booster pump and Trip P-2 on high discharge pressure.');
+	await expect(card.getByLabel('Decide').getByLabel(NOTE)).toContainText('This brings back Start P-2 with P-1, which was taken out earlier.');
+	await fits(page);
+	card = await open(page, 'r-undoback');
+	await expect(card.getByLabel(NOTE)).toContainText('Reverting them all brings back old');
+	await expect(card.getByRole('button', { name: 'Revert all 3 together' })).toBeEnabled();
+	await fits(page);
+	card = await open(page, 'r-undomany');
+	await expect(card.getByLabel(NOTE)).toContainText('begin with Add a low level alarm, then look here again.');
+	await expect(card.getByRole('button', { name: /^Revert (all|with)/ })).toHaveCount(0);
+	await fits(page);
+});
+
+test('of two old values of one name, one can be ticked', async ({ page }) => {
+	const v = { kind: 'lost-type', what: 'tag', name: 'LevelSP', now: '62' };
+	fake.state.revertedAnswer = { units: {}, reverted: { 'lift-station': { values: [{ ...v, was: '61.5', tick: 't1', before: 'Whole numbers' }, { ...v, was: '70', tick: 't2', before: 'Out with it' }] } } };
+	const card = await open(page, 'r-revlost'), box = (b: string) => card.getByRole('checkbox', { name: `Put the old value of LevelSP before “${b}” back` });
+	await expect(box('Whole numbers')).not.toBeChecked();
+	await expect(box('Out with it')).not.toBeChecked();
+	await box('Whole numbers').check();
+	await box('Out with it').check();
+	await expect(box('Whole numbers')).not.toBeChecked();
 	await fits(page);
 });
