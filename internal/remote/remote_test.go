@@ -74,6 +74,9 @@ func newFixture(t *testing.T, mod func(*Config)) *fixture {
 	dir := t.TempDir()
 	f := &fixture{sys: filepath.Join(dir, "sys.git"), remote: filepath.Join(dir, "remote.git"), token: filepath.Join(dir, "token")}
 	git(t, dir, "init", "-q", "--bare", "-b", "main", f.sys)
+	// Or the push in commit leaves git tidying up here, with a lock file that comes and goes. git 2.43
+	// doesn't follow maintenance.auto there.
+	git(t, f.sys, "config", "receive.autogc", "false")
 	git(t, dir, "init", "-q", "--bare", "-b", "main", f.remote)
 	if err := os.WriteFile(f.token, []byte(secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
