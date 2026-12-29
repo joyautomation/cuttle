@@ -1,9 +1,11 @@
 package gitws
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -147,5 +149,99 @@ func TestSensitiveIsBounded(t *testing.T) {
 				t.Errorf("%v, %d MB allocated for a file of %d KB", err, mb, len(file)>>10)
 			}
 		})
+	}
+}
+
+// A unit that gets an empty retain: keeps its values from then on, and loses none: a line of its
+// own and no red flag. Anything else about the key has the flag.
+func TestAUnitStartsToKeepItsValues(t *testing.T) {
+	const p, red = "units/lift/nautilus.yaml", "changed: retain"
+	for name, c := range map[string]struct {
+		path, before, after string // before "": the unit is new
+		others              map[string]string
+		why                 string // "": the line
+	}{
+		"no key before":            {before: "name: l\n", after: "name: l\nretain: {}\n"},
+		"nothing after the key":    {before: "name: l\nretain:\n", after: "name: l\nretain: {}\n"},
+		"a new unit":               {after: "name: l\nretain: {}\n"},
+		"another unit has values":  {before: "name: l\n", after: "name: l\nretain: {}\n", others: map[string]string{"units/tank/retain.json": "{}"}},
+		"a null that is written":   {before: "retain: null\n", after: "retain: {}\n", why: red},
+		"an anchor before":         {before: "retain: &a\n", after: "retain: {}\n", why: red},
+		"a tag before":             {before: "retain: !!null\n", after: "retain: {}\n", why: red},
+		"a file before":            {before: "retain: { file: x }\n", after: "retain: {}\n", why: red},
+		"a path before":            {before: "retain: { path: x }\n", after: "retain: {}\n", why: red},
+		"by a merge before":        {before: "b: &b { retain: { file: x } }\n<<: *b\n", after: "b: &b { x: 1 }\n<<: *b\nretain: {}\n", why: red},
+		"the section goes":         {before: "retain: {}\n", after: "name: l\n", why: red},
+		"a file after":             {before: "name: l\n", after: "retain: { file: x }\n", why: red},
+		"nothing after it, now":    {before: "name: l\n", after: "retain:\n", why: red},
+		"an anchor after":          {before: "name: l\n", after: "retain: &a {}\n", why: red},
+		"a tag after":              {before: "name: l\n", after: "retain: !x {}\n", why: red},
+		"an alias after":           {before: "x: &a {}\n", after: "x: &a {}\nretain: *a\n", why: red},
+		"by a merge after":         {before: "b: &b { x: 1 }\n<<: *b\n", after: "b: &b { retain: {} }\n<<: *b\n", why: red},
+		"a merge inside it":        {before: "x: &a {}\n", after: "x: &a {}\nretain: { <<: *a }\n", why: red},
+		"a list":                   {before: "name: l\n", after: "retain: []\n", why: red},
+		"spelled another way":      {before: "name: l\n", after: "Retain: {}\n", why: red},
+		"further down":             {before: "name: l\n", after: "server: { retain: {} }\n", why: red},
+		"in a second document":     {before: "name: l\n", after: "name: l\n---\nretain: {}\n", why: red},
+		"before a second document": {before: "name: l\n", after: "retain: {}\n---\nname: l\n", why: red},
+		"another file":             {path: "units/lift/field.yaml", before: "name: l\n", after: "retain: {}\n", why: red},
+		"a folder of the unit":     {path: "units/lift/old/nautilus.yaml", before: "name: l\n", after: "retain: {}\n", why: red},
+		"values in the repo":       {before: "name: l\n", after: "retain: {}\n", others: map[string]string{"units/lift/retain.json": "{}"}, why: red},
+		"values on a Mac's disk":   {before: "name: l\n", after: "retain: {}\n", others: map[string]string{"units/lift/Retain.JSON": "{}"}, why: red},
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := cmp.Or(c.path, p)
+			first := map[string]string{"system.yaml": "version: 1\n"}
+			maps.Copy(first, c.others)
+			if c.before != "" {
+				first[at] = c.before
+			}
+			r, main := newRepo(t, first)
+			got, err := r.ManifestKeys(ctx, main, seed(t, r, main, map[string]string{at: c.after}, nil))
+			want := []builder.KeyChange{{Path: at, Why: c.why, Keeps: c.why == ""}}
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("%v %+v, want %+v", err, got, want)
+			}
+		})
+	}
+	// What else changed keeps its flag.
+	r, main := newRepo(t, map[string]string{p: "name: l\n"})
+	got, err := r.ManifestKeys(ctx, main, seed(t, r, main, map[string]string{p: "retain: {}\nstate-dir: x\n"}, nil))
+	if want := []builder.KeyChange{{Path: p, Keeps: true}, {Path: p, Why: "changed: state-dir"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v %+v", err, got)
+	}
+}
+
+// A change can't bring the values that naut would start with, not under a name either that only
+// a Mac or a Windows disk takes for theirs.
+func TestAChangeBringsNoSavedValues(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"units/lift/nautilus.yaml": "name: lift\nretain: {}\n", "units/tank/retain.json": "{}\n", "units/tank/nautilus.yaml": "name: tank\n"})
+	dir := export(t, r, main)
+	const values = "{\"tags\":{\"SP\":99}}\n"
+	refused := []string{"units/lift/Retain.json", "units/lift/retain.JSON", "units/lift/retain.j\u017fon", "units/new/Retain.json"}
+	taken := []string{"units/lift/lib/Retain.json", "units/lift/retain.json.md"}
+	for _, p := range append(append([]string{"units/lift/retain.json", "units/tank/retain.json"}, refused...), taken...) {
+		write(t, dir, p, values)
+	}
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	why := refusedPaths(ing)
+	for _, p := range refused {
+		if !strings.Contains(why[p], "a unit's saved values") {
+			t.Errorf("%s: %q", p, why[p])
+		}
+	}
+	slices.Sort(ing.Changed)
+	if len(why) != len(refused) || !slices.Equal(ing.Changed, taken) {
+		t.Errorf("changed %v, refused %v", ing.Changed, why)
+	}
+	after := export(t, r, ing.Commit)
+	if b, err := os.ReadFile(filepath.Join(after, "units/tank/retain.json")); err != nil || string(b) != "{}\n" {
+		t.Errorf("main's own: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(after, "units/lift/retain.json")); !os.IsNotExist(err) {
+		t.Errorf("the change's own is there: %v", err)
 	}
 }

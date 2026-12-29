@@ -469,6 +469,7 @@ const (
 	FlagRemoteDiverged FlagKind = "remote-diverged" // the remote's main holds commits Cuttle's doesn't
 	FlagRemoteStopped  FlagKind = "remote-stopped"  // no CI there: a person ended the wait, or its main couldn't be read for too long
 	FlagUnchecked      FlagKind = "no-server-check" // staged while the git server had CI, and went on without it
+	FlagKeepsValues    FlagKind = "keeps-values"    // a unit gets an empty retain: and saves values from here on. Info, no warning
 	FlagRunnerFailed   FlagKind = "runner-failed"   // the latest round ended without a tree; the card shows the last gated commit
 )
 

@@ -141,7 +141,7 @@ Follow AGENTS.md at the root of the tree. In short:
 - Before changing a unit the request didn't name, say so.
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
-- A value that has to be there after a restart (a mode, a count of hours) is kept only when it is a setpoint, or marked retain: true or RETAIN, and the unit's nautilus.yaml has the line ` + "`" + system.RetainLines + "`" + ` at its top level. The checks refuse such a mark without that line.
+- A value that has to be there after a restart (a mode, a count of hours) is kept only when it is a setpoint, a tag with retain: true, in a VAR RETAIN block of the PROGRAM itself, or in a VAR_GLOBAL RETAIN block of a file without a PROGRAM (RETAIN anywhere else, as in a function block, keeps nothing), and the unit's nautilus.yaml has the line ` + "`" + system.RetainLines + "`" + ` at its top level. The checks refuse such a mark without that line.
 - Keep the change small enough to review: about 400 changed lines, not counting tests. When the request needs more, build the first part that works by itself, and say in the summary what is left.
 - End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed, ## What moves.
 
@@ -597,6 +597,16 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 	if len(interlock) > 0 {
 		add(store.FlagInterlock, store.Amber, "an interlock or alarm file changed", interlock)
 	}
+	var keeps []string
+	keys = slices.DeleteFunc(slices.Clone(keys), func(k KeyChange) bool {
+		if k.Keeps {
+			keeps = append(keeps, k.Path)
+		}
+		return k.Keeps
+	})
+	if len(keeps) > 0 {
+		add(store.FlagKeepsValues, store.Info, "from this change on, the unit keeps its setpoints and the values marked to be kept over a restart", keeps)
+	}
 	if len(keys) > 0 {
 		paths := len(prot)
 		var why []string
@@ -755,4 +765,15 @@ func oneLine(s string) string {
 		}
 	}
 	return s
+}
+
+// warningFlags counts the flags that warn of something: not those that only say what is so.
+func warningFlags(fs []store.Flag) int {
+	n := 0
+	for _, f := range fs {
+		if f.Severity != store.Info {
+			n++
+		}
+	}
+	return n
 }

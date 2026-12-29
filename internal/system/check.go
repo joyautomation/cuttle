@@ -106,9 +106,9 @@ var pathKeys = map[string]bool{
 }
 
 type checker struct {
-	root       *os.Root
-	findings   []Finding
-	sourceRead int // bytes of programs and libraries
+	root     *os.Root
+	findings []Finding
+	warnings int // of findings
 }
 
 func open(dir string) (*checker, error) {
@@ -120,22 +120,31 @@ func open(dir string) (*checker, error) {
 }
 
 func (c *checker) add(unit, file, id, format string, a ...any) {
-	if len(c.findings) == maxFindings {
-		c.findings = append(c.findings, Finding{Unit: unit, ID: "cuttle/truncated", Message: "more findings not shown"})
-	}
-	if len(c.findings) > maxFindings {
-		return
-	}
-	c.findings = append(c.findings, Finding{Unit: unit, File: file, ID: id, Message: clipText(fmt.Sprintf(format, a...), 400)})
+	c.put(Finding{Unit: unit, File: file, ID: id, Message: clipText(fmt.Sprintf(format, a...), 400)})
 }
 
 // warn is add for advice that does not fail the check.
 func (c *checker) warn(unit, file, id, format string, a ...any) {
-	n := len(c.findings)
-	c.add(unit, file, id, format, a...)
-	if len(c.findings) > n {
-		c.findings[n].Warning = true
+	c.put(Finding{Warning: true, Unit: unit, File: file, ID: id, Message: clipText(fmt.Sprintf(format, a...), 400)})
+}
+
+// put keeps the first maxFindings errors and as many warnings, and one of each more to say that
+// there were others. So no number of warnings takes the place of an error.
+func (c *checker) put(f Finding) {
+	n := len(c.findings) - c.warnings
+	if f.Warning {
+		n = c.warnings
 	}
+	if n > maxFindings {
+		return
+	}
+	if n == maxFindings {
+		f = Finding{Warning: f.Warning, Unit: f.Unit, ID: "cuttle/truncated", Message: "more findings not shown"}
+	}
+	if f.Warning {
+		c.warnings++
+	}
+	c.findings = append(c.findings, f)
 }
 
 // onlyMemory says whether nautilus.yaml names no driver but the memory
@@ -195,7 +204,7 @@ type Change struct {
 	Added []string
 	// Unkept is what Unkept says of the repo before the change. What is unkept after it and
 	// isn't in here fails the check. Nil: not known, and none of it fails.
-	Unkept map[string][]string
+	Unkept map[string]Marks
 }
 
 // CheckChange is Check on the repo as a change leaves it.
@@ -257,7 +266,6 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 		c.unkept(u, units[u], ch.Unkept, false)
 	}
 	c.resolve(order, units)
-	// Last: advice must not take the place of an error under maxFindings.
 	for _, u := range names {
 		if units[u] != nil {
 			c.unkept(u, units[u], ch.Unkept, true)
@@ -295,9 +303,13 @@ type unitInfo struct {
 	pubFile   string // the manifest the sparkplug identity came from
 	imports   []importRef
 	inputs    []inputTag // tags declared role: input, with where
-	marked    []string   // what is marked to be kept over a restart (retain.go)
-	place     string     // why nothing of that is kept; "" when it is
-	unread    []string   // the sources that couldn't be read, with why
+	marked    []string   // what is marked to be kept over a restart (retain.go), at most maxMarks
+	isMarked  map[string]bool
+	tooMany   bool     // more is marked, or there is more source than is read
+	place     string   // why nothing of that is kept; "" when it is
+	unread    []string // the sources that couldn't be read, with why
+	// tagsUnread: a tag file couldn't be read, which is a finding of its own.
+	tagsUnread bool
 }
 
 type inputTag struct{ name, file string }
@@ -628,6 +640,7 @@ func (c *checker) tagFile(u, dir, rel string, info *unitInfo) {
 	}
 	root, err := c.loadNode(u, p, false)
 	if err != nil {
+		info.tagsUnread = true
 		return // loadNode named the problem
 	}
 	list := root
@@ -635,6 +648,7 @@ func (c *checker) tagFile(u, dir, rel string, info *unitInfo) {
 		list = get(root, "tags")
 	}
 	if list == nil || list.Kind != yaml.SequenceNode {
+		info.tagsUnread = true
 		c.add(u, p, IDManifest, "tag file: no list of tags")
 		return
 	}

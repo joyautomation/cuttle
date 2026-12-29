@@ -143,6 +143,16 @@ func TestWhatItRefuses(t *testing.T) {
 	}
 }
 
+// What the builder let through with a warning isn't refused here.
+func TestAVersionThatKeepsNothingIsObeyed(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c := b.version(map[string]string{"units/tank/nautilus.yaml": "name: tank\ntags: [{ name: Mode, role: state, init: 1, retain: true }]\n"})
+	b.sign(nil)
+	b.start()
+	b.runs("tank=" + c)
+}
+
 func TestAnOlderGoAheadIsNotObeyed(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)

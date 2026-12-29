@@ -110,6 +110,7 @@ func TestWhoImportsTheLibrary(t *testing.T) {
 		"../serve/lost.go":      "yaml.Node as the type of a field",
 		"../system/check.go":    "nodes only, and refuses aliases",
 		"../system/labels.go":   "refuses unknown fields, after Check",
+		"../system/retain.go":   "parses nothing: looks at the nodes that check.go read",
 		"../system/system.go":   "refuses unknown fields, after Check",
 	}
 	n := 0

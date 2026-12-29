@@ -125,6 +125,20 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 			out = append(out, builder.KeyChange{Path: p, Why: why})
 			continue
 		}
+		keeps := startsToKeep(p, a[p], b[p], ka, kb)
+		if keeps {
+			// Unless the repo has values there that the unit would start with.
+			has, err := r.hasSavedValues(ctx, to, path.Dir(p))
+			if err != nil {
+				return nil, err
+			}
+			keeps = !has
+		}
+		if keeps {
+			delete(kb.vals, topRetain)
+			delete(ka.vals, topRetain)
+			out = append(out, builder.KeyChange{Path: p, Keeps: true})
+		}
 		seen := map[string]bool{}
 		// Only the sensitive key's own name reaches the card: the path to
 		// it is the agent's text.
@@ -167,6 +181,69 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		out = append(out, builder.KeyChange{Path: c, Why: hits[c]})
 	}
 	return out, nil
+}
+
+// topRetain is the path in keys.vals of a manifest's retain: section.
+var topRetain = component("", "retain")
+
+// startsToKeep reports whether the change of the file p from a to b, with the sensitive keys ka
+// and kb, only makes the unit keep values: its nautilus.yaml had no retain: section, or nothing
+// after the key, and has an empty one now. Only what is written out plainly counts, so that the
+// card's short line for it never stands for anything else: no anchor, alias, tag or merge.
+func startsToKeep(p string, a, b []byte, ka, kb keys) bool {
+	if len(strings.Split(p, "/")) != 3 || path.Base(p) != "nautilus.yaml" {
+		return false
+	}
+	plain := func(n *yaml.Node) bool { return n.Anchor == "" && n.Style&yaml.TaggedStyle == 0 }
+	if _, had := ka.vals[topRetain]; had {
+		n := topLevel(a, "retain")
+		if n == nil || !plain(n) || n.Kind != yaml.ScalarNode || n.ShortTag() != "!!null" || n.Value != "" {
+			return false
+		}
+	}
+	n := topLevel(b, "retain")
+	return n != nil && plain(n) && n.Kind == yaml.MappingNode && len(n.Content) == 0
+}
+
+// topLevel is the value that is written after the key at the top of a YAML file of one document,
+// nil when there is none.
+func topLevel(data []byte, key string) *yaml.Node {
+	dec, err := yamlfile.Decoder(data)
+	if err != nil {
+		return nil
+	}
+	var doc, more yaml.Node
+	if dec.Decode(&doc) != nil || dec.Decode(&more) != io.EOF || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	m := doc.Content[0]
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if k := m.Content[i]; k.Kind == yaml.ScalarNode && k.Value == key && k.Anchor == "" && k.Style&yaml.TaggedStyle == 0 {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// savedValues reports whether p is where naut looks for a unit's saved values, on any disk. A
+// change can't bring one: naut would start with values, and even programs, that nobody approved.
+func savedValues(p string) bool {
+	parts := strings.Split(p, "/")
+	return len(parts) == 3 && fold(parts[0]) == "units" && fold(parts[2]) == "retain.json"
+}
+
+// hasSavedValues reports whether commit has saved values for the unit at dir.
+func (r *Repo) hasSavedValues(ctx context.Context, commit, dir string) (bool, error) {
+	ents, err := r.lsTree(ctx, commit)
+	if err != nil {
+		return false, err
+	}
+	for p := range ents {
+		if savedValues(p) && fold(path.Dir(p)) == fold(dir) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // under reports whether p is one of named's paths or inside one (a

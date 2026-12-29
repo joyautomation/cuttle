@@ -161,3 +161,43 @@ func TestWhatARealNautKeepsOverAStopAndAPowerCut(t *testing.T) {
 		})
 	}
 }
+
+// With an empty retain:, naut starts with the values of a retain.json that is in the repo. That
+// is why no change can bring one (gitws), and why the red flag stays when the repo has one.
+func TestARealNautStartsWithTheValuesInTheRepo(t *testing.T) {
+	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	if naut == "" {
+		skipUnlessLocal(t, "CUTTLE_TEST_NAUT is not set")
+	}
+	for file, want := range map[string]float64{"retain.json": 42, "Retain.json": 1} { // this disk tells the two apart
+		t.Run(file, func(t *testing.T) {
+			e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
+			files := keptUnit(system.RetainLines + "\n")
+			files["units/lift/"+file] = `{"tags":{"Level":42}}`
+			seedRepo(t, e.repo, files)
+			e.naut = naut
+			t.Cleanup(func() {
+				for _, pid := range controllers(t, e.state) {
+					syscall.Kill(pid, syscall.SIGKILL)
+				}
+			})
+			e.serve(nil)
+			pids := controllers(t, e.state)
+			if len(pids) != 1 {
+				t.Fatalf("controllers %v, want one", pids)
+			}
+			resp, err := http.Get("http://" + nautAddr(t, pids[0]) + "/api/state")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var s struct{ Tags map[string]any }
+			if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
+				t.Fatal(err)
+			}
+			if s.Tags["Level"] != want {
+				t.Errorf("Level is %v, want %v", s.Tags["Level"], want)
+			}
+		})
+	}
+}

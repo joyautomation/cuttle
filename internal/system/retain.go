@@ -1,7 +1,6 @@
 package system
 
 import (
-	"errors"
 	"io/fs"
 	"path"
 	"slices"
@@ -28,24 +27,36 @@ const RetainLines = "retain: {}"
 const keptFile = "retain.json"
 
 const (
-	maxSource     = 32 << 20 // of all programs and libraries that one check reads
+	maxSource     = 32 << 20 // of a unit's programs and libraries
+	maxMarks      = 1000     // of a unit: past it they are not told apart
 	maxNamedMarks = 8        // names in one finding
 )
 
-// Unkept lists, by unit, what the units of the repo at dir mark to be kept and nothing keeps.
-// What can't be read has none: CheckChange says what is wrong with it.
-func Unkept(dir string) (map[string][]string, error) {
+// Marks is what one unit marks to be kept and nothing keeps.
+type Marks struct {
+	Names []string
+	// Unknown: there may be more than Names, since something of the unit couldn't be read or
+	// the marks are too many. Then no mark is known to be new.
+	Unknown bool
+}
+
+// Unkept says, by unit, what the units of the repo at dir mark to be kept and nothing keeps.
+// A unit without any isn't in it.
+func Unkept(dir string) (map[string]Marks, error) {
 	c, err := open(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer c.root.Close()
-	out := map[string][]string{}
+	out := map[string]Marks{}
 	for _, u := range c.unitDirs() {
-		if nameRe.MatchString(u) {
-			if info := c.loadUnit(u); info.place != "" {
-				out[u] = info.marked
-			}
+		if !nameRe.MatchString(u) {
+			continue
+		}
+		info := c.loadUnit(u)
+		m := Marks{Names: info.marked, Unknown: !info.ok || info.place != "" && (info.tooMany || info.tagsUnread || len(info.unread) > 0)}
+		if m.Unknown || info.place != "" && len(m.Names) > 0 {
+			out[u] = m
 		}
 	}
 	return out, nil
@@ -79,9 +90,18 @@ func (info *unitInfo) marks(t *yaml.Node) {
 }
 
 func (info *unitInfo) mark(name string) {
-	if name != "" && !slices.Contains(info.marked, name) {
-		info.marked = append(info.marked, name)
+	if name == "" || info.isMarked[name] {
+		return
 	}
+	if len(info.marked) == maxMarks {
+		info.tooMany = true
+		return
+	}
+	if info.isMarked == nil {
+		info.isMarked = map[string]bool{}
+	}
+	info.isMarked[name] = true
+	info.marked = append(info.marked, name)
 }
 
 // sources notes what the programs and libraries of a unit mark: those that naut loads, which
@@ -121,12 +141,15 @@ func (c *checker) sources(u, dir string, m *yaml.Node, info *unitInfo) {
 		}
 		return nil
 	})
+	size := 0
 	for _, p := range files {
+		if info.tooMany {
+			return // no more is told from more of them
+		}
 		b, err := c.read(p)
-		if err == nil {
-			if c.sourceRead += len(b); c.sourceRead > maxSource {
-				err = errors.New("the programs and libraries are too many to read them all")
-			}
+		if size += len(b); size > maxSource {
+			info.tooMany = true
+			return
 		}
 		if err != nil {
 			info.unread = append(info.unread, err.Error())
@@ -160,28 +183,59 @@ func retained(src string) (globals, locals []string, hasProgram bool) {
 		case "END_FUNCTION", "END_FUNCTION_BLOCK":
 			block = max(0, block-1)
 		case "VAR", "VAR_GLOBAL":
-			global := strings.EqualFold(w, "VAR_GLOBAL")
 			keep, constant := false, false
-			w = l.next()
-			for ; strings.EqualFold(w, "RETAIN") || strings.EqualFold(w, "CONSTANT"); w = l.next() {
-				keep, constant = keep || strings.EqualFold(w, "RETAIN"), constant || strings.EqualFold(w, "CONSTANT")
+			at := l.i
+			for q := l.next(); strings.EqualFold(q, "RETAIN") || strings.EqualFold(q, "CONSTANT"); q = l.next() {
+				keep, constant = keep || strings.EqualFold(q, "RETAIN"), constant || strings.EqualFold(q, "CONSTANT")
+				at = l.i
 			}
-			names := true // up to the colon of a declaration
-			for ; w != "" && !strings.EqualFold(w, "END_VAR"); w = l.next() {
-				switch {
-				case w == ":":
-					names = false
-				case w == ";":
-					names = true
-				case names && w != "," && keep && !constant && global:
-					globals = append(globals, w)
-				case names && w != "," && keep && !constant && block == 0:
-					locals = append(locals, w)
-				}
+			l.i = at
+			names := l.declared()
+			switch {
+			case !keep || constant:
+			case strings.EqualFold(w, "VAR_GLOBAL"):
+				globals = append(globals, names...)
+			case block == 0:
+				locals = append(locals, names...)
 			}
 		}
 	}
 	return globals, locals, hasProgram
+}
+
+// declared reads up to END_VAR and lists what is declared until there: the words before each
+// colon, with a comma between them. The semicolon after a declaration can be left out in naut,
+// so it doesn't count here. The members of a struct and what is in brackets are no variables.
+func (l *words) declared() (names []string) {
+	var list []string // the words with commas between them that were read last
+	comma, inner := false, 0
+	for w := l.next(); w != "" && !strings.EqualFold(w, "END_VAR"); w = l.next() {
+		switch up := strings.ToUpper(w); {
+		case up == "(" || up == "[" || up == "STRUCT":
+			inner++
+		case up == ")" || up == "]" || up == "END_STRUCT":
+			inner = max(0, inner-1)
+		case inner > 0:
+		case w == ",":
+			comma = true
+			continue
+		case w == ":":
+			names, list = append(names, list...), nil
+		case isWord(w[0]) && (w[0] < '0' || w[0] > '9'): // not the 12 of TOD#12:30:00
+			if !comma {
+				list = nil
+			}
+			list = append(list, w)
+		default:
+			list = nil
+		}
+		comma = false
+	}
+	return names
+}
+
+func isWord(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
 // words gives the words and the other signs of an IEC source, without comments and strings.
@@ -191,9 +245,6 @@ type words struct {
 }
 
 func (l *words) next() string {
-	letter := func(c byte) bool {
-		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
-	}
 	for l.i < len(l.s) {
 		c, two := l.s[l.i], l.s[l.i:min(l.i+2, len(l.s))]
 		switch {
@@ -232,12 +283,15 @@ func (l *words) next() string {
 				}
 			}
 			l.i = min(l.i+1, len(l.s))
-		case letter(c):
+		case isWord(c):
 			from := l.i
-			for l.i < len(l.s) && letter(l.s[l.i]) {
+			for l.i < len(l.s) && isWord(l.s[l.i]) {
 				l.i++
 			}
 			return l.s[from:l.i]
+		case two == ":=":
+			l.i += 2
+			return two
 		default:
 			l.i++
 			return l.s[l.i-1 : l.i]
@@ -247,8 +301,8 @@ func (l *words) next() string {
 }
 
 // unkept reports what unit u marks and nothing keeps: an error for what the change brings,
-// a warning for what was so before it, and for all of it when there is no change to go by.
-func (c *checker) unkept(u string, info *unitInfo, was map[string][]string, warnings bool) {
+// a warning for what was so before it, and for all of it when what was before isn't known.
+func (c *checker) unkept(u string, info *unitInfo, before map[string]Marks, warnings bool) {
 	mf := "units/" + u + "/nautilus.yaml"
 	if warnings {
 		for _, why := range info.unread {
@@ -258,9 +312,25 @@ func (c *checker) unkept(u string, info *unitInfo, was map[string][]string, warn
 	if info.place == "" {
 		return
 	}
+	say := c.add
+	if warnings {
+		say = c.warn
+	}
+	was := before[u]
+	known := before != nil && !was.Unknown
+	if info.tooMany {
+		if known != warnings {
+			say(u, mf, IDRetain, "nautilus.yaml needs this line at its top level: %s (%s). Which values are marked to be kept over a restart can't be checked: there are more than %d, or more than %d MiB of programs and libraries", RetainLines, info.place, maxMarks, maxSource>>20)
+		}
+		return
+	}
+	had := map[string]bool{}
+	for _, n := range was.Names {
+		had[n] = true
+	}
 	var names []string
 	for _, n := range info.marked {
-		if brought := was != nil && !slices.Contains(was[u], n); brought != warnings {
+		if brought := known && !had[n]; brought != warnings {
 			names = append(names, clipText(n, 40))
 		}
 	}
@@ -268,16 +338,12 @@ func (c *checker) unkept(u string, info *unitInfo, was map[string][]string, warn
 		return
 	}
 	more := ""
-	if n := len(names) - maxNamedMarks; n > 0 {
+	if len(names) > maxNamedMarks {
 		names, more = names[:maxNamedMarks], " and more"
 	}
 	// The line to add comes first: a long message is cut at its end.
-	const text = "nautilus.yaml needs this line at its top level: %s (%s). These are marked to be kept over a restart, and now start from their first value each time: %s%s"
-	if warnings {
-		c.warn(u, mf, IDRetain, text, RetainLines, info.place, strings.Join(names, ", "), more)
-	} else {
-		c.add(u, mf, IDRetain, text, RetainLines, info.place, strings.Join(names, ", "), more)
-	}
+	say(u, mf, IDRetain, "nautilus.yaml needs this line at its top level: %s (%s). These are marked to be kept over a restart, and now start from their first value each time: %s%s",
+		RetainLines, info.place, strings.Join(names, ", "), more)
 }
 
 func sortedKeys(m map[string]bool) []string {

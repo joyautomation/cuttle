@@ -1698,20 +1698,21 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 
 // unkeptBefore is system.Unkept of base, which it exports to tmp for that. Most changes leave
 // nothing unkept in after, their own export: then base isn't looked at. A panic on a file that
-// the agent shaped is the gate's to report, which reads the same files: here it means none.
-func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (was map[string][]string, err error) {
+// the agent shaped is the gate's to report, which reads the same files: here it means that
+// what was before isn't known.
+func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (was map[string]system.Marks, err error) {
 	defer func() {
 		if x := recover(); x != nil {
 			log.Printf("cuttle: looking for values that nothing keeps: %v", x)
-			was, err = map[string][]string{}, nil
+			was, err = nil, nil
 		}
 	}()
 	now, err := system.Unkept(after)
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(slices.Collect(maps.Values(now)), func(l []string) bool { return len(l) > 0 }) {
-		return map[string][]string{}, nil
+	if len(now) == 0 {
+		return now, nil
 	}
 	defer os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o700); err != nil {

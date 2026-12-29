@@ -323,13 +323,14 @@ func TestAValueThatNothingKeeps(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"a": unitFiles(map[string]string{"nautilus.yaml": "name: a\ntags: [{ name: Mode, role: state, init: 1, retain: true }]\n"})})
 	for _, c := range []struct {
 		what   string
-		was    map[string][]string
+		was    map[string]system.Marks
 		revert bool
 		ok     bool
 	}{
-		{"brought", map[string][]string{}, false, false},
-		{"there before", map[string][]string{"a": {"Mode"}}, false, true},
-		{"a revert", map[string][]string{}, true, true},
+		{"brought", map[string]system.Marks{}, false, false},
+		{"there before", map[string]system.Marks{"a": {Names: []string{"Mode"}}}, false, true},
+		{"nobody knows what was before", nil, false, true},
+		{"a revert", map[string]system.Marks{}, true, true},
 	} {
 		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"a"}, Changed: []string{"units/a/nautilus.yaml"}, Unkept: c.was, Revert: c.revert})
 		if err != nil || allOK(st) != c.ok || !hasID(st, system.IDRetain) {
