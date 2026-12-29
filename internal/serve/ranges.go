@@ -24,37 +24,47 @@ type ranges struct {
 	unread bool // what the version has can't be read
 }
 
-// rangedTag is what counts here of a tag, in the manifest and in a tag file.
-type rangedTag struct {
+// writtenTag is what counts here of a tag, in the manifest and in a tag file.
+type writtenTag struct {
 	Name string   `yaml:"name"`
+	Role string   `yaml:"role"`
+	Init any      `yaml:"init"`
 	Min  *float64 `yaml:"min"`
 	Max  *float64 `yaml:"max"`
 }
 
-// readRanges are those of the version in dir, a unit's folder: of the tags in its manifest and in
-// the tag files that this names. naut takes a range from nowhere else.
-func readRanges(dir string) (*ranges, error) {
+// readTags are the tags of the version in dir, a unit's folder: those in its manifest and in the tag
+// files that this names. naut takes a tag's range and initial value from nowhere else.
+func readTags(dir string) ([]writtenTag, error) {
 	root, err := os.OpenRoot(dir) // no name leads out of it
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	var m struct {
-		Tags     []rangedTag `yaml:"tags"`
-		TagFiles []string    `yaml:"tag-files"`
+		Tags     []writtenTag `yaml:"tags"`
+		TagFiles []string     `yaml:"tag-files"`
 	}
 	if err := readYAML(root, "nautilus.yaml", &m); err != nil {
 		return nil, err
 	}
 	for _, f := range m.TagFiles {
-		var ts []rangedTag // a bare list
+		var ts []writtenTag // a bare list
 		if err := readYAML(root, path.Clean(f), &ts); err != nil {
 			return nil, err
 		}
 		m.Tags = append(m.Tags, ts...)
 	}
+	return m.Tags, nil
+}
+
+func readRanges(dir string) (*ranges, error) {
+	tags, err := readTags(dir)
+	if err != nil {
+		return nil, err
+	}
 	out := &ranges{of: map[string]contract.Range{}}
-	for _, t := range m.Tags {
+	for _, t := range tags {
 		if r, ok := t.limits(); ok {
 			out.of[strings.ToUpper(t.Name)] = r
 		}
@@ -88,7 +98,7 @@ func readYAML(root *os.Root, name string, into any) error {
 
 // limits are t's as naut goes by them, which only asks whether a number is below the one or above
 // the other: a limit that is no number, or is infinitely far out, is none.
-func (t rangedTag) limits() (r contract.Range, ok bool) {
+func (t writtenTag) limits() (r contract.Range, ok bool) {
 	if t.Min != nil && !math.IsNaN(*t.Min) && !math.IsInf(*t.Min, -1) {
 		r.Min = t.Min
 	}

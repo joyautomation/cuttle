@@ -142,7 +142,7 @@ test('a change that a unit did not take goes there once more, and the card says 
 	await expect(warn).toContainText('Put this change on the plant once more?');
 	await expect(warn).toContainText('booster is down.');
 	await expect(warn).toContainText('wet-well runs this change.');
-	await expect(warn).toContainText('Old values that were ticked to be put back are not put back this time.');
+	await expect(warn).toContainText('Values that were ticked at the approval are not put in this time.');
 	await fits(page);
 	await box.getByRole('button', { name: 'Put it on the plant' }).click();
 	await expect.poll(() => fake.state.decisions.length).toBe(1);

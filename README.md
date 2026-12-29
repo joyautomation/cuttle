@@ -458,8 +458,14 @@ that units on other instances can run it.
   **A saved value also wins over a new initial value.** If a change gives a setpoint another `init`, a unit with
   `retain:` goes on with the value that it has saved, even when nobody ever changed that. The card says so before you
   approve, with both values, and so does the result: which values stay, and whether one is still the old initial value.
-  To have the new value, enter it at the unit after the change is applied. For a TIME, a text, an enumeration or a
-  struct, and for a value that the program has changed since the start, only the name is given. If Cuttle couldn't load
+  Tick a value there and the unit starts with the new initial one instead. No box is ticked for you. The tick is for the
+  two values that the card shows: if the saved one changes before you approve, the approval is refused once and that value
+  is unticked. The new initial value is that of the version that the approval makes of your change and what `main` has. If
+  another change to any file of the unit gets onto `main` before you approve, also to a note or a test, Cuttle checks again
+  and has no box until that is done. If one does after you approve, or if the saved value changes then, the saved value stays, and
+  the result says so. A change that fails puts the unit back with what it had, as with the old values above.
+  Without a tick, enter the new value at the unit after the change is applied. There is no box, and only the name is
+  given, for a TIME, a text, an enumeration or a struct, and for a value that the program has changed since the start. If Cuttle couldn't load
   the version that runs, the card says that it doesn't know whether the initial value is new. A new initial value of a program's own variable isn't noticed. The result says
   nothing if Cuttle couldn't find out before which initial values the two versions have.
   While it checks, what else is due waits: another request's approval, a new request's checks, a twin. That is 2 seconds as a rule, 4 when it also has to load the version that runs, and about 46 at the most. It doesn't cover substitutes, alarms that are shelved or acknowledged, edits

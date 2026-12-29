@@ -1,7 +1,8 @@
 {"units": {
   "lift-station": {"values": [
     {"kind": "lost-gone", "name": "OldName", "was": "8.5"},
-    {"kind": "lost-type", "name": "LevelSP", "was": "71.5", "started": "62"}
+    {"kind": "lost-type", "name": "LevelSP", "was": "71.5", "started": "62"},
+    {"kind": "stays-init", "what": "tag", "name": "MinSpeedHz", "was": "25", "started": "30", "tick": "c07e"}
   ]},
   "overview": {"values": [], "why": "sign-in"}
 }, "reverted": {
@@ -14,4 +15,4 @@
   ], "more": 1, "some": true},
   "overview": {"values": [], "why": "gone"},
   "pump-house": {"values": [{"kind": "lost-type", "what": "tag", "name": "Rate", "was": "2", "now": "1"}], "put_why": "checking"}
-}, "chosen": {"lift-station": ["LevelSP"]}}
+}, "chosen": {"lift-station": ["LevelSP"]}, "chosen_init": {"lift-station": ["MinSpeedHz"]}}

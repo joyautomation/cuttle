@@ -239,14 +239,7 @@ func (w *memWS) replay(base, change, onto map[string]string) (map[string]string,
 func (w *memWS) Rebase(ctx context.Context, id, commit, onto string) (Replayed, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	c := w.commits[commit]
-	// The request's change is against its base: walk to the first commit
-	// that isn't a round of this request (the fake has one parent).
-	base := c.parent
-	for w.commits[base].message == "round" {
-		base = w.commits[base].parent
-	}
-	files, conflict := w.replay(w.commits[base].files, c.files, w.commits[onto].files)
+	files, conflict := w.rebased(commit, onto)
 	if conflict != "" {
 		return Replayed{Conflict: conflict}, nil
 	}
@@ -256,6 +249,34 @@ func (w *memWS) Rebase(ctx context.Context, id, commit, onto string) (Replayed, 
 	w.rebaseAdds = nil
 	n := w.put(onto, files, "round", nil)
 	return Replayed{Commit: n, Tree: treeOf(files)}, nil
+}
+
+// RebaseTree gives a tree that Export takes, as git's does.
+func (w *memWS) RebaseTree(ctx context.Context, commit, onto string) (Replayed, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	files, conflict := w.rebased(commit, onto)
+	if conflict != "" {
+		return Replayed{Conflict: conflict}, nil
+	}
+	return Replayed{Tree: w.tree(files)}, nil
+}
+
+func (w *memWS) tree(files map[string]string) string {
+	id := treeOf(files)
+	w.commits[id] = &memCommit{files: files}
+	return id
+}
+
+func (w *memWS) rebased(commit, onto string) (map[string]string, string) {
+	c := w.commits[commit]
+	// The request's change is against its base: walk to the first commit
+	// that isn't a round of this request (the fake has one parent).
+	base := c.parent
+	for w.commits[base].message == "round" {
+		base = w.commits[base].parent
+	}
+	return w.replay(w.commits[base].files, c.files, w.commits[onto].files)
 }
 
 func (w *memWS) Revert(ctx context.Context, id string, commits []string, onto string) (Replayed, error) {
@@ -270,7 +291,12 @@ func (w *memWS) Revert(ctx context.Context, id string, commits []string, onto st
 }
 
 func (w *memWS) RevertTree(ctx context.Context, commits []string, onto string) (Replayed, error) {
-	rp, _ := w.undo(commits, onto)
+	rp, files := w.undo(commits, onto)
+	if rp.Conflict == "" {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.tree(files)
+	}
 	return rp, nil
 }
 

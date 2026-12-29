@@ -8,7 +8,8 @@ package builder
 // approval, and again whenever it no longer holds: after a restart of Cuttle, when a unit was
 // started anew since, and when main has other files of the unit since. An approval puts the change
 // on what main has, so there is an answer only while the unit runs what main has, and the change
-// was made on that.
+// was made on that. Files that restart nothing (a note, a test) may differ. What is loaded then is
+// what the approval would make: a new initial value goes into that version of the unit alone.
 //
 // An approval also reaches units that the change isn't about: one that doesn't run what main has
 // gets that with it, and one that is down is started. Their lines need no load, so they aren't
@@ -17,6 +18,7 @@ package builder
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -37,7 +39,8 @@ type SavedChecker interface {
 	Run(unit string) (run, commit string, began time.Time)
 	// Check takes 20 s at the most, or twice that when it has to load what unit runs too. dir is an export of the change. ok is false when the unit has
 	// nothing saved that a change could lose.
-	Check(ctx context.Context, id, unit, dir string) (c contract.SavedCheck, values []api.LostValue, ok bool)
+	// c and values are without what stays says.
+	Check(ctx context.Context, id, unit, dir string) (c contract.SavedCheck, values []api.LostValue, stays Stays, ok bool)
 	// Wants are the units that commit wants here.
 	Wants(commit string) ([]string, error)
 	// Has says whether unit has something saved, and why no change could be checked with it, ""
@@ -50,6 +53,14 @@ type SavedChecker interface {
 	// first, and hasn't got back. found is false when pick chooses none (-1).
 	LostAt(ctx context.Context, unit string, pick func([]contract.LostList) (int, error)) (l api.RevertedUnit, found bool, err error)
 	PutBacker
+}
+
+// Stays are the saved values that a unit goes on with although the change gives them new initial
+// ones, as one check found them.
+type Stays interface {
+	// Now is that with what the unit has saved now: people and the program go on writing. A value
+	// that it can start with instead of the saved one has a Tick.
+	Now() ([]contract.UndoneLine, []api.LostValue)
 }
 
 // savedSettles is how long after a unit's start the copy of its saved file can still be the one
@@ -74,7 +85,17 @@ type savedUnit struct {
 	say    bool
 	check  contract.SavedCheck
 	values []api.LostValue
+	stays  Stays                      // nil: none
 	fits   map[string]contract.PutFit // of a revert: whether it takes the old values, by their Fit; nil: unknown
+	clash  bool                       // the change doesn't go onto main as it is
+}
+
+// ofFolder: the answer is about each file of the unit, also one that restarts nothing.
+func (x savedUnit) ofFolder() bool { return x.stays != nil || x.clash }
+
+// inFolder says whether one of paths is in unit's folder.
+func inFolder(unit string, paths []string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool { return UnitOf(p) == unit })
 }
 
 // restarts says whether paths, brought to unit, give it another version: the reconciler's own
@@ -169,7 +190,7 @@ func (b *Builder) savedOf(ctx context.Context, r store.Request, head string) (c 
 	}
 	for u, x := range c.units {
 		run, on, _ := b.Saved.Run(u)
-		if run != x.run || restarts(u, since) {
+		if run != x.run || restarts(u, since) || x.ofFolder() && inFolder(u, since) {
 			return c, true, false
 		}
 		// A swap of its programs is no new run.
@@ -208,11 +229,31 @@ func (b *Builder) SavedChecks(ctx context.Context, r store.Request) []contract.S
 		case !holds:
 			out = append(out, contract.SavedCheck{Unit: u, Why: contract.SavedChecking})
 		case x.say:
-			out = append(out, x.check)
+			out = append(out, x.now().check)
 		}
 	}
 	slices.SortFunc(out, func(x, y contract.SavedCheck) int { return cmp.Compare(x.Unit, y.Unit) })
 	return out
+}
+
+// now is x with what the unit has saved now in what stays.
+func (x savedUnit) now() savedUnit {
+	if x.stays != nil {
+		var vs []api.LostValue
+		x.check.Stays, vs = x.stays.Now()
+		x.values = slices.Concat(x.values, vs)
+	}
+	return x
+}
+
+// staysIn is what the check of r in review has of unit, nil when it doesn't hold.
+func (b *Builder) staysIn(ctx context.Context, r store.Request, unit string) Stays {
+	if head, err := b.WS.Head(ctx); err == nil {
+		if c, _, holds := b.savedOf(ctx, r, head); holds {
+			return c.units[unit].stays
+		}
+	}
+	return nil
 }
 
 // staysOf are the lines of r's card about new initial values that its units won't use, for the
@@ -230,7 +271,7 @@ func (b *Builder) staysOf(ctx context.Context, r store.Request) (out []contract.
 		return nil
 	}
 	for _, u := range sortedKeys(c.units) {
-		if x := c.units[u]; x.say && len(x.check.Stays) > 0 {
+		if x := c.units[u].now(); x.say && len(x.check.Stays) > 0 {
 			out = append(out, contract.UnitStays{Unit: u, At: x.check.At, Lines: x.check.Stays})
 		}
 	}
@@ -261,7 +302,7 @@ func (b *Builder) savedValues(ctx context.Context, r store.Request) map[string]a
 		return out
 	}
 	for u, x := range c.units {
-		if !x.say || len(x.check.Lines) == 0 && len(x.check.Stays) == 0 {
+		if x = x.now(); !x.say || len(x.check.Lines) == 0 && len(x.check.Stays) == 0 {
 			continue
 		}
 		l := api.LostUnit{Values: []api.LostValue{}, Why: b.Saved.Hidden(ctx, u)}
@@ -356,6 +397,26 @@ func (b *Builder) checkSaved(ctx context.Context, r store.Request, head string) 
 	return true
 }
 
+// wouldMake is the tree that an approval of r makes of main at head, and moves nothing. clash: none,
+// as the two don't go together.
+func (b *Builder) wouldMake(ctx context.Context, r store.Request, head string) (tree string, clash bool, err error) {
+	var rp Replayed
+	if r.RevertOf == "" {
+		rp, err = b.WS.RebaseTree(ctx, lastCommit(r), head)
+	} else {
+		var commits []string
+		_, commits, err = b.undoes(ctx, r)
+		var no *cantUndo
+		if errors.As(err, &no) {
+			return "", true, nil
+		}
+		if err == nil {
+			rp, err = b.WS.RevertTree(ctx, commits, head)
+		}
+	}
+	return rp.Tree, err == nil && rp.Conflict != "", err
+}
+
 // lookAtSaved makes the answer for r with main at head. early is when to look again, if a unit was
 // started too short a time ago: what is known to be saved can still be from before that start.
 func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string) (c savedCheck, early time.Time) {
@@ -405,9 +466,28 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 	if !early.IsZero() || len(load) == 0 {
 		return c, early
 	}
+	version := c.commit
+	if slices.ContainsFunc(load, func(u string) bool { return inFolder(u, onMain) }) {
+		var clash bool
+		if version, clash, err = b.wouldMake(ctx, r, head); clash {
+			version = c.commit // for the units that main has nothing new of
+			load = slices.DeleteFunc(load, func(u string) bool {
+				if !inFolder(u, onMain) {
+					return false
+				}
+				x := c.units[u]
+				x.say, x.clash, x.check.Why = true, true, contract.SavedMoved
+				c.units[u] = x
+				return true
+			})
+		}
+	}
 	defer os.RemoveAll(dir)
-	if err = os.RemoveAll(dir); err == nil {
-		err = b.WS.Export(ctx, c.commit, dir)
+	if err == nil {
+		err = os.RemoveAll(dir)
+	}
+	if err == nil {
+		err = b.WS.Export(ctx, version, dir)
 	}
 	if err != nil && ctx.Err() == nil {
 		b.Logf("builder: %s: its saved values: %v", r.ID, err)
@@ -425,9 +505,9 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 			continue
 		}
 		wg.Go(func() {
-			got, values, ok := b.Saved.Check(ctx, r.ID, u, dir)
+			got, values, stays, ok := b.Saved.Check(ctx, r.ID, u, dir)
 			got.Unit, got.At = u, x.check.At
-			x.say, x.check, x.values = ok, got, values
+			x.say, x.check, x.values, x.stays = ok, got, values, stays
 			if r.RevertOf != "" && got.Why == "" && ctx.Err() == nil {
 				for _, l := range b.whichLists(ctx, r, u) { // one load each: two can have the same name
 					if fits := b.Saved.Fits(ctx, r.ID, u, dir, l.pick); x.fits == nil {

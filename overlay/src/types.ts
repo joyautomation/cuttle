@@ -99,6 +99,8 @@ export interface UnitApply {
 	stays?: Lost;
 	/** on a revert: what became of each old value that its approval was to put back */
 	put_back?: UndoneLine[];
+	/** the same of each new initial value that the unit was to start with */
+	set_init?: UndoneLine[];
 }
 /** A unit that approving a request also puts changes on, which it didn't take. */
 export interface AlsoPut { unit: string; requests: { id: string; revert?: boolean }[] }
@@ -117,10 +119,10 @@ export interface Lost { n: number; at: string; lines: UndoneLine[] }
 export interface SavedCheck { unit: string; at?: string; why?: string; lines?: UndoneLine[];
 	/** saved values that the unit goes on with although the change gives them a new initial value */
 	stays?: UndoneLine[] }
-/** started: what the new version started with instead; of a value that stays, the new initial value */
-export interface LostValue { kind: string; name: string; was?: string; started?: string }
+/** started: what the new version started with instead; of a value that stays, the new initial value. tick, sent with the approval, has the unit start with that one and not with was; it is another one when either changes */
+export interface LostValue { kind: string; what?: string; name: string; was?: string; started?: string; tick?: string }
 /** why there are no values: 'sign-in', the unit asks for one of its own; 'no-word', it can't be asked. */
-export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }>; reverted?: Record<string, RevertedUnit>; chosen?: Record<string, string[]> }
+export interface LostResponse { units: Record<string, { values: LostValue[]; why?: string }>; reverted?: Record<string, RevertedUnit>; chosen?: Record<string, string[]>; chosen_init?: Record<string, string[]> }
 /** On a revert in review: what the change it reverts made a unit lose, and the unit hasn't got back. now is absent when nothing is saved under the name, or when now_why says why it isn't given: 'old-list' or 'no-word'. tick, sent with the approval,
  * has the revert start with was; it is another one when was or now changes. unfit: the revert doesn't take was. range: the one that the revert gives the tag, when was is outside it. before: the change that lost it, when the list has several old values of the name. put_why: 'checking' or 'unchecked', why no value has a tick. */
 export interface RevertedUnit { at?: string; values: { kind: string; what: string; name: string; was?: string; now?: string; now_why?: string; cut?: boolean; tick?: string; unfit?: boolean; range?: { min?: number; max?: number; none?: boolean }; before?: string }[]; more?: number; some?: boolean; why?: string; put_why?: string }

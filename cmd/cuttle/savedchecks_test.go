@@ -42,7 +42,7 @@ func TestSavedChecksSaysWhatItIsAbout(t *testing.T) {
 	if _, ok := s.Has("lift"); ok {
 		t.Error("nothing saved, and it says that something is")
 	}
-	if c, vs, ok := s.Check(ctx, "r-1", "lift", change); ok {
+	if c, vs, _, ok := s.Check(ctx, "r-1", "lift", change); ok {
 		t.Errorf("nothing saved: %+v %v", c, vs)
 	}
 	os.MkdirAll(filepath.Join(h.StateDir, "retain"), 0o700)
@@ -51,17 +51,17 @@ func TestSavedChecksSaysWhatItIsAbout(t *testing.T) {
 		t.Errorf("something saved: %q %v", why, ok)
 	}
 	none := func([]contract.LostList) (int, error) { return -1, nil }
-	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), []func([]contract.LostList) (int, error){none}, []string{"x"}); err != builder.ErrPutChanged {
+	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), []func([]contract.LostList) (int, error){none}, nil, []string{"x"}); err != builder.ErrPutChanged {
 		t.Errorf("a tick that isn't offered: %v", err)
 	}
 	fails := func([]contract.LostList) (int, error) { return 0, errors.New("git") }
-	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), []func([]contract.LostList) (int, error){fails}, []string{"x"}); err == nil || err == builder.ErrPutChanged {
+	if err := s.KeepPutBack(ctx, "lift", "r-1", time.Now(), []func([]contract.LostList) (int, error){fails}, nil, []string{"x"}); err == nil || err == builder.ErrPutChanged {
 		t.Errorf("git's trouble: %v", err)
 	}
 	if fits := s.Fits(ctx, "r-1", "lift", change, fails); fits != nil {
 		t.Errorf("git's trouble, and it knows what fits: %v", fits)
 	}
-	if c, _, ok := s.Check(ctx, "r-1", "lift", change); !ok || c.Unit != "lift" || c.Why != contract.SavedNotLoaded {
+	if c, _, _, ok := s.Check(ctx, "r-1", "lift", change); !ok || c.Unit != "lift" || c.Why != contract.SavedNotLoaded {
 		t.Errorf("something saved: %+v %v", c, ok)
 	}
 }
@@ -82,6 +82,20 @@ func TestSavedChecksGivesACutValueNoTick(t *testing.T) {
 		v.Was = c.was
 		if x := revertedValue(v); (x.Tick == "t") != c.tick || (x.Fit == "f") != c.tick || x.Cut == c.tick {
 			t.Errorf("%s: tick %q, fit %q, cut %v", name, x.Tick, x.Fit, x.Cut)
+		}
+	}
+}
+
+// The same of a new initial value: the tick is there only when both values are shown in full.
+func TestACutValueCannotBeSetToItsInitialValue(t *testing.T) {
+	long := []byte(`"` + strings.Repeat("x", 4000) + `"`)
+	for name, c := range map[string]struct {
+		was, init []byte
+		tick      bool
+	}{"both whole": {[]byte("70"), []byte("75"), true}, "the saved one cut": {long, []byte("75"), false}, "the new one cut": {[]byte("70"), long, false}} {
+		v := cardValues([]serve.LostValue{{Kind: contract.StaysValue, What: "tag", Name: "SP", Was: c.was, Started: c.init, Tick: "t"}})[0]
+		if (v.Tick != "") != c.tick || v.What != "tag" {
+			t.Errorf("%s: %q %q", name, v.What, v.Tick)
 		}
 	}
 }

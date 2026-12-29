@@ -21,25 +21,27 @@ import (
 
 // fakePutBack is a plant's side of the choices.
 type fakePutBack struct {
-	tick    string // SecretName's
-	fits    map[string]contract.PutFit
-	kept    map[string]PutBack // by unit and request
-	used    []string
-	became  string // the kind of what became of it
-	keepErr error
-	dropErr error
-	onKeep  func()
+	tick     string // SecretName's
+	fits     map[string]contract.PutFit
+	kept     map[string]PutBack // by unit and request
+	used     []string
+	became   string // the kind of what became of it
+	keepErr  error
+	dropErr  error
+	onKeep   func()
+	initTick string // SecretName's, for its new initial value
 }
 
 func (f *fakePutBack) Fits(context.Context, string, string, string, func([]contract.LostList) (int, error)) map[string]contract.PutFit {
 	return f.fits
 }
 
-func (f *fakePutBack) KeepPutBack(_ context.Context, unit, id string, at time.Time, _ []func([]contract.LostList) (int, error), ticks []string) error {
+func (f *fakePutBack) KeepPutBack(_ context.Context, unit, id string, at time.Time, _ []func([]contract.LostList) (int, error), stays Stays, ticks []string) error {
 	if f.keepErr != nil {
 		return f.keepErr
 	}
-	if !reflect.DeepEqual(ticks, []string{f.tick}) {
+	set := f.initTick != "" && stays != nil && reflect.DeepEqual(ticks, []string{f.initTick})
+	if !set && !reflect.DeepEqual(ticks, []string{f.tick}) {
 		return ErrPutChanged
 	}
 	if f.kept == nil {
@@ -49,6 +51,9 @@ func (f *fakePutBack) KeepPutBack(_ context.Context, unit, id string, at time.Ti
 		f.onKeep()
 	}
 	f.kept[unit+" "+id] = PutBack{Request: id, Approved: at, Unit: unit, Names: []string{"SecretName"}}
+	if set {
+		f.kept[unit+" "+id] = PutBack{Request: id, Approved: at, Unit: unit, Inits: []string{"SecretName"}}
+	}
 	return nil
 }
 
@@ -58,12 +63,12 @@ func (f *fakePutBack) UsePutBack(unit, id, commit string, _ time.Time) {
 	f.used = append(f.used, unit+" "+id+" "+commit)
 }
 
-func (f *fakePutBack) PutBackDone(unit, id string, at time.Time) (map[string][]string, bool) {
+func (f *fakePutBack) PutBackDone(unit, id string, at time.Time) (back, inits map[string][]string, ok bool) {
 	p, ok := f.kept[unit+" "+id]
 	if !ok || !p.Approved.Equal(at) {
-		return nil, false
+		return nil, nil, false
 	}
-	return map[string][]string{f.became: slices.Clone(p.Names)}, true
+	return map[string][]string{f.became: slices.Clone(p.Names)}, map[string][]string{f.became: slices.Clone(p.Inits)}, true
 }
 
 func (f *fakePutBack) PutBackLines(by map[string][]string) (out []contract.UndoneLine) {
@@ -258,14 +263,17 @@ func TestWhichValuesHaveATick(t *testing.T) {
 	}
 }
 
-func TestOnlyARevertPutsBack(t *testing.T) {
+func TestOnlyWhatIsOfferedGoesIn(t *testing.T) {
 	e := savedSetup(t)
 	x := e.inReview(lift("x"))
 	var w *store.WrongStateError
-	if err := e.approves(x, "t1"); !errors.As(err, &w) || !strings.Contains(w.Why, "only a revert") {
-		t.Errorf("%v", err)
+	for _, why := range []string{whyPutUnknown, whyPutChanged} { // before its saved values are checked, and after
+		if err := e.approves(x, "t1"); !errors.As(err, &w) || w.Why != why || len(e.f.kept) != 0 {
+			t.Errorf("a tick that a change doesn't offer: %v, want %q", err, why)
+		}
+		e.want(x, store.Review)
+		e.b.Step(e.ctx)
 	}
-	e.want(x, store.Review)
 	if _, err := e.s.Approve(e.ctx, front, "../x", api.ApproveBody{PutBack: []string{"t1"}}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("%v", err)
 	}
@@ -309,7 +317,7 @@ func TestAPutBackOfAUnitWithoutAResult(t *testing.T) {
 	said := ""
 	e.b.Sink = sinkFunc(func(_ string, _ int, ev Event) { said += ev.Text })
 	e.b.tellPutBack(e.get(r), &contract.ApplyResult{})
-	if !strings.Contains(said, "back into lift are not") || strings.Contains(said, "71.0") {
+	if !strings.Contains(said, "ticked for lift are not in it") || strings.Contains(said, "71.0") {
 		t.Errorf("it says %q", said)
 	}
 }
@@ -329,7 +337,7 @@ func TestAPutBackOfARevertThatGaveUp(t *testing.T) {
 		e.ok(err)
 		said := 0
 		e.b.Sink = sinkFunc(func(id string, _ int, ev Event) {
-			if id == r && strings.Contains(ev.Text, "back into lift are not") {
+			if id == r && strings.Contains(ev.Text, "ticked for lift are not in it") {
 				said++
 			}
 		})
@@ -463,7 +471,7 @@ func TestCuttlesOwnStartFollowsTheChoice(t *testing.T) {
 	}
 	done := r("done", store.Applying, "m2")
 	done.Apply = &contract.ApplyResult{}
-	plain := r("plain", store.Applying, "m2")
+	plain := r("plain", store.Applying, "m2") // a new initial value can go in with it
 	plain.RevertOf = ""
 	var got []string
 	s := Start{
@@ -477,7 +485,7 @@ func TestCuttlesOwnStartFollowsTheChoice(t *testing.T) {
 		Logf:    func(string, ...any) {},
 	}
 	s.Follow(StartPlan{Commit: "m3"})
-	if want := []string{"same m3 true", "within m3 true", "main m3 true"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"same m3 true", "within m3 true", "main m3 true", "plain m3 true"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}
 	s.PutBack = nil

@@ -23,7 +23,9 @@ import (
 
 // fakeSaved is a plant whose units run what runs says.
 type fakeSaved struct {
-	stays  bool // the change loses nothing, and gives a saved value a new initial one
+	stays  bool             // the change loses nothing, and gives a saved value a new initial one
+	inStep bool             // the unit has got that one since
+	loads  func(dir string) // hears of each version that is loaded
 	mu     sync.Mutex
 	runs   map[string][2]string // unit: its run, its commit
 	began  map[string]time.Time // when that was, long ago without one
@@ -72,35 +74,42 @@ func (f *fakeSaved) Run(unit string) (string, string, time.Time) {
 
 func (f *fakeSaved) Hidden(context.Context, string) string { return f.hidden }
 
-func (f *fakeSaved) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, bool) {
+func (f *fakeSaved) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, Stays, bool) {
 	f.mu.Lock()
 	f.asked = append(f.asked, id+" "+unit)
 	entered, run := f.entered, f.runs[unit][0]
 	f.mu.Unlock()
 	if run == "" {
-		return contract.SavedCheck{Why: contract.SavedDown}, nil, !f.quiet
+		return contract.SavedCheck{Why: contract.SavedDown}, nil, nil, !f.quiet
 	}
 	if f.during != nil {
 		f.during()
+	}
+	if f.loads != nil {
+		f.loads(dir)
 	}
 	if entered != nil {
 		entered <- id
 		<-ctx.Done()
 	}
 	if _, err := os.Stat(filepath.Join(dir, "units", unit)); err != nil {
-		return contract.SavedCheck{Why: contract.SavedTrouble}, nil, true
+		return contract.SavedCheck{Why: contract.SavedTrouble}, nil, nil, true
 	}
-	c, vs := f.staying(contract.SavedCheck{Lines: []contract.UndoneLine{{Kind: contract.LostType, Names: []string{"SecretName"}}}},
-		[]api.LostValue{{Kind: contract.LostType, Name: "SecretName", Was: "71.5"}})
-	return c, vs, !f.quiet
+	if f.stays {
+		return contract.SavedCheck{}, nil, fakeStays{f}, !f.quiet
+	}
+	return contract.SavedCheck{Lines: []contract.UndoneLine{{Kind: contract.LostType, Names: []string{"SecretName"}}}},
+		[]api.LostValue{{Kind: contract.LostType, Name: "SecretName", Was: "71.5"}}, nil, !f.quiet
 }
 
-func (f *fakeSaved) staying(c contract.SavedCheck, vs []api.LostValue) (contract.SavedCheck, []api.LostValue) {
-	if f.stays {
-		c.Lines, c.Stays = nil, []contract.UndoneLine{{Kind: contract.StaysInit, Names: []string{"SecretName"}}}
-		vs = []api.LostValue{{Kind: contract.StaysInit, Name: "SecretName", Was: "71.5", Started: "75"}}
+type fakeStays struct{ f *fakeSaved }
+
+func (s fakeStays) Now() ([]contract.UndoneLine, []api.LostValue) {
+	if s.f.inStep {
+		return nil, nil
 	}
-	return c, vs
+	return []contract.UndoneLine{{Kind: contract.StaysInit, Names: []string{"SecretName"}}},
+		[]api.LostValue{{Kind: contract.StaysInit, What: "tag", Name: "SecretName", Was: "71.5", Started: "75", Tick: s.f.initTick}}
 }
 
 func (f *fakeSaved) starts(unit, run, commit string) {

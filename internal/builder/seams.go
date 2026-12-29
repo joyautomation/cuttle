@@ -33,11 +33,13 @@ type Workspace interface {
 	// Rebase replays the request's change onto onto: everything from where
 	// its rounds left main (the merge base of commit and onto) to commit.
 	Rebase(ctx context.Context, id, commit, onto string) (Replayed, error)
+	// RebaseTree is the tree that Rebase makes, or the conflict, with nothing kept. Export takes it.
+	RebaseTree(ctx context.Context, commit, onto string) (Replayed, error)
 	// Revert makes the inverse of the commits' changes, one after the other in the order
 	// given, as one commit on top of onto. It keeps onto's .cuttle/, so the records of the
 	// reverted requests stay.
 	Revert(ctx context.Context, id string, commits []string, onto string) (Replayed, error)
-	// RevertTree is the tree that Revert makes, or the conflict, with nothing kept.
+	// RevertTree is the tree that Revert makes, or the conflict, with nothing kept. Export takes it.
 	RevertTree(ctx context.Context, commits []string, onto string) (Replayed, error)
 	// Merged returns the commit on main that carries the trailer
 	// Cuttle-Request: <id>, if there is one.

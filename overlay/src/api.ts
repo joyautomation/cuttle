@@ -43,8 +43,8 @@ export interface Client {
 	answer(id: string, answers: { q: string; a: string }[]): Promise<Detail>;
 	/** round: the one that the card showed, whose questions a number in the text means. */
 	comment(id: string, text: string, round?: number): Promise<Detail>;
-	/** override: the hash in Detail.override, to approve a revert although its checks failed. put_back: the ticks of the old
-	 * values in LostResponse.reverted that it starts with. */
+	/** override: the hash in Detail.override, to approve a revert although its checks failed. put_back: the ticks in LostResponse
+	 * of the old and the new initial values that the units start with. */
 	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[] }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
 	/** together: Detail.undo.together as the card showed it, to take all of them out in one revert. */

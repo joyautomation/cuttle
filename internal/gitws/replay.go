@@ -261,6 +261,15 @@ func (r *Repo) Rebase(ctx context.Context, id, commit, onto string) (builder.Rep
 	if err := checkID(id); err != nil {
 		return builder.Replayed{}, err
 	}
+	rp, err := r.RebaseTree(ctx, commit, onto)
+	if err != nil {
+		return builder.Replayed{}, err
+	}
+	return r.keepReplay(ctx, id, onto, "Rebase of request "+id+" onto "+onto[:12]+"\n", rp, err)
+}
+
+// RebaseTree implements builder.Workspace: what Rebase would make, and no ref moves.
+func (r *Repo) RebaseTree(ctx context.Context, commit, onto string) (builder.Replayed, error) {
 	if err := checkOID("commit", commit); err != nil {
 		return builder.Replayed{}, err
 	}
@@ -271,8 +280,7 @@ func (r *Repo) Rebase(ctx context.Context, id, commit, onto string) (builder.Rep
 	if err != nil {
 		return builder.Replayed{}, err
 	}
-	rp, err := r.replayTree(ctx, base, onto, commit)
-	return r.keepReplay(ctx, id, onto, "Rebase of request "+id+" onto "+onto[:12]+"\n", rp, err)
+	return r.replayTree(ctx, base, onto, commit)
 }
 
 // Revert implements builder.Workspace: the commits' changes undone, on onto, as one commit.
