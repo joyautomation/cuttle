@@ -33,6 +33,9 @@ esac
 		if s.Revert || s.Unkept == nil {
 			t.Errorf("%+v", s)
 		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(s.Dir), "base")); !os.IsNotExist(err) {
+			t.Errorf("the export of main is left: %v", err)
+		}
 		fs, err := system.CheckChange(s.Dir, system.Change{Unkept: s.Unkept})
 		if err != nil {
 			t.Error(err)
@@ -63,9 +66,6 @@ esac
 	}
 	if flagged(r.Flags, store.FlagGateFailed) {
 		t.Errorf("%+v", r.Flags)
-	}
-	if _, err := os.Stat(filepath.Join(e.b.State, "export", id, "base")); !os.IsNotExist(err) {
-		t.Errorf("the export of main is left: %v", err)
 	}
 }
 
@@ -153,5 +153,19 @@ func TestAUnitThatStartsToKeepIsSaid(t *testing.T) {
 	fl = Flags(r, []string{p}, Ingested{}, store.Round{}, []KeyChange{keeps, {Path: p, Why: "changed: tls"}})
 	if len(fl) != 2 || !flagged(fl, store.FlagKeepsValues) || !flagged(fl, store.FlagProtected) || warningFlags(fl) != 1 {
 		t.Errorf("with another key: %+v", fl)
+	}
+}
+
+// The list of requests counts what warns, and not the line of a unit that begins to keep values.
+func TestTheListCountsWhatWarns(t *testing.T) {
+	for want, keys := range [][]KeyChange{{{Path: "units/lift/nautilus.yaml", Keeps: true}}, {{Path: "units/lift/nautilus.yaml", Keeps: true}, {Path: "units/lift/nautilus.yaml", Why: "changed: tls"}}} {
+		e, _ := svcSetup(t, editLift)
+		e.ws.keys = keys
+		id := e.create("x", "lift")
+		e.step()
+		r := e.want(id, store.Review)
+		if got := summary(r).FlagsCount; got != want || !flagged(r.Flags, store.FlagKeepsValues) {
+			t.Errorf("%d flags, want %d: %+v", got, want, r.Flags)
+		}
 	}
 }

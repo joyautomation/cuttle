@@ -205,15 +205,15 @@ func retained(src string) (globals, locals []string, hasProgram bool) {
 
 // declared reads up to END_VAR and lists what is declared until there: the words before each
 // colon, with a comma between them. The semicolon after a declaration can be left out in naut,
-// so it doesn't count here. The members of a struct and what is in brackets are no variables.
+// so it doesn't count here. The members of a struct are no variables of their own.
 func (l *words) declared() (names []string) {
 	var list []string // the words with commas between them that were read last
 	comma, inner := false, 0
 	for w := l.next(); w != "" && !strings.EqualFold(w, "END_VAR"); w = l.next() {
 		switch up := strings.ToUpper(w); {
-		case up == "(" || up == "[" || up == "STRUCT":
+		case up == "STRUCT":
 			inner++
-		case up == ")" || up == "]" || up == "END_STRUCT":
+		case up == "END_STRUCT":
 			inner = max(0, inner-1)
 		case inner > 0:
 		case w == ",":

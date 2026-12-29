@@ -37,6 +37,7 @@ func TestWhatIsMarkedToBeKept(t *testing.T) {
 		"a text that ends early":  {"prog/main.st", "PROGRAM P VAR RETAIN a : INT", "a (prog/main.st)"},
 		// naut takes a declaration without its semicolon.
 		"without semicolons": {"gvl.st", "VAR_GLOBAL RETAIN\n a : INT\n b, c : REAL := 1.5\n d : ARRAY[1..2, 0..3] OF INT := [1, 2]\n e : INT := x\n f : INT\nEND_VAR", "a b c d e f"},
+		"one name twice":     {"gvl.st", "VAR_GLOBAL RETAIN a : INT; a : INT; END_VAR VAR_GLOBAL RETAIN a : INT; b : INT; END_VAR", "a b"},
 		"what has colons":    {"gvl.st", "VAR_GLOBAL RETAIN\n a : TOD := TOD#12:30:00\n b : TON := (PT := T#1s, Q := x)\n c : (Red, Green) := Red\n d : STRUCT x : INT; y : INT; END_STRUCT\n e : BOOL\nEND_VAR", "a b c d e"},
 	} {
 		t.Run(name, func(t *testing.T) {
