@@ -438,7 +438,14 @@ that units on other instances can run it.
   version than the change was made on. An approval also applies what `main` has and a unit doesn't run (a change that failed
   and was put back), even to a unit that your change isn't about, and it starts a unit that is down. The card has a line
   for such a unit too, if it has something saved: that Cuttle couldn't check.
-  While it checks, what else is due waits: another request's approval, a new request's checks, a twin. That is 2 seconds as a rule and about 23 at the most. It doesn't cover substitutes, alarms that are shelved or acknowledged, edits
+  **A saved value also wins over a new initial value.** If a change gives a setpoint another `init`, a unit with
+  `retain:` goes on with the value that it has saved, even when nobody ever changed that. The card says so before you
+  approve, with both values, and so does the result: which values stay, and whether one is still the old initial value.
+  To have the new value, enter it at the unit after the change is applied. For a TIME, a text or a struct setpoint only the
+  name is given. A new initial value of a program's own variable, or of an instance's member that is a TIME, a text or an
+  enumeration, isn't noticed. The result says nothing if Cuttle couldn't find out before which initial values the two
+  versions have.
+  While it checks, what else is due waits: another request's approval, a new request's checks, a twin. That is 2 seconds as a rule, 4 when it also has to load the version that runs, and about 46 at the most. It doesn't cover substitutes, alarms that are shelved or acknowledged, edits
   made on the running unit, and I/O settings, and a value can still change before you approve.
   The card can't tell when a value fits the new version and means something else there (a level that is now in %, say).
   A change that fails is another matter: Cuttle then starts the old version on a copy of everything

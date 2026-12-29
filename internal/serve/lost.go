@@ -68,6 +68,10 @@ type lostFile struct {
 	From   string         `json:"from,omitempty"` // the commit whose controller had saved the values
 	Lost   *contract.Lost `json:"lost,omitempty"` // nil: all was taken over
 	Values []LostValue    `json:"values,omitempty"`
+	// Stays are the saved values that the version goes on with although its initial value is a
+	// new one, and StayValues what is behind the names.
+	Stays      *contract.Lost `json:"stays,omitempty"`
+	StayValues []LostValue    `json:"stay_values,omitempty"`
 	// Open: the unit showed its live values without a sign-in of its own.
 	Open bool `json:"open"`
 }
@@ -149,40 +153,41 @@ func trimLog(path string, most int64) error {
 
 // Lost implements reconcile.Keeper. What can't be found out is said, and the unit runs on. It is
 // contract.ErrCutOff only when Cuttle ends before the answer is there.
-func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Kept) (out *contract.Lost, err error) {
+func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Kept) (out, stays *contract.Lost, err error) {
 	notCompared := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostNotCompared}}}
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("cuttle: %s: what it didn't take over of its saved values: %v", unit, r)
-			out, err = notCompared, nil
+			out, stays, err = notCompared, nil, nil
 		}
 	}()
 	defer h.logRead(unit)
 	if k.Unread {
-		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil
+		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil, nil
 	}
 	cs := h.copies(unit)
 	if len(cs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	c := cs[len(cs)-1]
 	if c.to != label(commit) || c.kind != kindStart || c.size == 0 || !(k.Own || k.Copy == c.name) {
-		return nil, nil // no copy, or nothing was saved
+		return nil, nil, nil // no copy, or nothing was saved
 	}
 	if f, ok := h.readLost(unit, c.n); ok && f.Commit == c.to {
-		return f.Lost, nil // found at an earlier start
+		return f.Lost, f.Stays, nil // found at an earlier start
 	}
 	notCompared.N, notCompared.At = c.n, c.at
 	copied, err := readSavedFile(filepath.Join(h.beforeDir(unit), c.name))
 	if err != nil {
-		return notCompared, nil
+		return notCompared, nil, nil
 	}
 	// The list is of what the version started with, so with what was put back.
+	had := copied
 	copied = h.withPutBack(unit, commit, copied)
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
 	if !unparsed && len(flat(before)) == 0 && len(before.Subst.Entries) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	none := h.savesNothing(unit)
 	wait, cancel := context.WithTimeout(ctx, lostWait)
@@ -191,7 +196,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if none {
 		switch h.savedBefore(wait, unit, c.from) {
 		case savesNot:
-			return nil, nil // the version before took nothing over either, and its revert brings nothing back
+			return nil, nil, nil // the version before took nothing over either, and its revert brings nothing back
 		case savesUnknown:
 			noStore = contract.LostNoStoreUnsure
 		}
@@ -203,10 +208,10 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		after = h.firstSave(wait, unit)
 	}
 	if (after == nil || state == stateNone) && h.Ending() {
-		return nil, contract.ErrCutOff // the next start looks again
+		return nil, nil, contract.ErrCutOff // the next start looks again
 	}
 	if after == nil && (!none || noStore == contract.LostNoStoreUnsure) && ctx.Err() != nil {
-		return notCompared, nil // not kept: a later start looks again
+		return notCompared, nil, nil // not kept: a later start looks again
 	}
 	said := readLoad(h.logPath(unit))
 	f := lostFile{Commit: c.to, From: c.from, Open: state == stateOpen}
@@ -220,6 +225,12 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		}
 	} else {
 		f.Lost, f.Values = lost(before, after, said, lastErr, known, time.Now())
+		if after != nil {
+			f.StayValues = h.staysAfter(ctx, unit, commit, c.from, staying{before: notPutBack(had, before), after: *after, gone: f.Values})
+		}
+	}
+	if len(f.StayValues) > 0 {
+		f.Stays = &contract.Lost{N: c.n, At: c.at, Lines: stayLines(f.StayValues)}
 	}
 	if f.Lost != nil {
 		f.Lost.N, f.Lost.At = c.n, c.at
@@ -232,7 +243,32 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		log.Printf("cuttle: %s: the old values that it didn't take over could not be kept apart: %v. They are in the copy %s", unit, err, c.name)
 	}
 	h.pruneLost(unit)
-	return f.Lost, nil
+	return f.Lost, f.Stays, nil
+}
+
+// notPutBack is now, what a version started with, without the values that a person had put back
+// into had: that these aren't the new initial values is their word.
+func notPutBack(had []byte, now savedState) savedState {
+	var was savedState
+	if parseSaved(had, &was) != nil {
+		return savedState{}
+	}
+	old := saved(was)
+	out := savedState{Tags: map[string]json.RawMessage{}, Members: map[string]map[string]json.RawMessage{}, ParamBases: now.ParamBases}
+	for n, v := range now.Tags {
+		if same(old["tag "+n], v) {
+			out.Tags[n] = v
+		}
+	}
+	for inst, m := range now.Members {
+		out.Members[inst] = map[string]json.RawMessage{}
+		for n, v := range m {
+			if _, value := savedMember(v); same(old["member "+memberName(inst, n)], value) {
+				out.Members[inst][n] = v
+			}
+		}
+	}
+	return out
 }
 
 // allGone is the list for a version that saves nothing, and so loads nothing: every value is
@@ -331,13 +367,24 @@ const (
 	LostNoWord = "no-word" // it can't be asked whether it does
 )
 
-// LostValues are the values behind the names in l, which unit's start on commit gave: none
+// LostValues are the values behind the names in l, which unit's start on commit gave, and behind
+// those that stayed at the same start: none
 // when they aren't kept any more. Nobody gets here what the unit itself wouldn't show them:
 // why says so then.
 func (h *NautHost) LostValues(ctx context.Context, unit, commit string, l contract.Lost) (vs []LostValue, why string) {
 	f, found := h.readLost(unit, l.N)
-	if !found || f.Commit != label(commit) || f.Lost == nil || !f.Lost.At.Equal(l.At) {
+	of := f.Lost
+	if of == nil {
+		of = f.Stays
+	}
+	if !found || f.Commit != label(commit) || of == nil || !of.At.Equal(l.At) {
 		return nil, ""
+	}
+	for _, v := range f.StayValues {
+		if v.Kind == contract.StaysOther {
+			v.Was, v.Started = nil, nil // only the name is known; the file has a null for it
+		}
+		f.Values = append(f.Values, v)
 	}
 	if h.Port(unit) == 0 {
 		if !f.Open {

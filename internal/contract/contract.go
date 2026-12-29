@@ -59,6 +59,10 @@ type UnitApply struct {
 	Undone *Undone `json:"undone,omitempty"`
 	// Lost is what the version that runs now didn't take over of what the unit had saved.
 	Lost *Lost `json:"lost,omitempty"`
+	// Stays is what the unit goes on with although the change gave it a new initial value: nothing
+	// is lost, and the new one has no effect. Its lines are of the kinds Stays*. Absent also
+	// when that isn't known.
+	Stays *Lost `json:"stays,omitempty"`
 	// PutBack is what became of the old values that a person had chosen to be put back when they
 	// approved a revert. Every one of them is in it, by name.
 	PutBack []UndoneLine `json:"put_back,omitempty"`
@@ -111,15 +115,33 @@ const (
 	LostAll           = "lost-all" // the saved file couldn't be read: nothing was taken over
 )
 
+// Kinds of a line in UnitApply.Stays and SavedCheck.Stays, in the order in which they are listed.
+// A saved value wins over the initial value of the project.
+const (
+	StaysInit  = "stays-init"  // the saved value is still the old initial value
+	StaysValue = "stays"       // the saved value stays, and no more is known of it
+	StaysOther = "stays-other" // the same of a TIME, a text or a struct, which only the manifests were compared for
+)
+
 // SavedCheck is what approving a change would do to what one unit has saved: names only, as in
-// Lost. It is for a person at the review card: it is never kept in the request, and no agent,
-// service or runner gets it.
+// Lost. It is for a person at the review card: only Stays is ever kept in the request, and no
+// agent, service or runner gets the rest.
 type SavedCheck struct {
 	Unit string    `json:"unit"` // "" when it isn't known which units it is about
 	At   time.Time `json:"at,omitzero"`
 	// Why it isn't checked, "" when it is. Without Lines then, every value fits.
 	Why   string       `json:"why,omitempty"`
 	Lines []UndoneLine `json:"lines,omitempty"` // of the kinds of Lost
+	// Stays are the saved values that the unit goes on with although the change gives them a
+	// new initial value. An approval keeps these names in the request.
+	Stays []UndoneLine `json:"stays,omitempty"`
+}
+
+// UnitStays is what the card said of one unit at the approval, as SavedCheck.Stays.
+type UnitStays struct {
+	Unit  string       `json:"unit"`
+	At    time.Time    `json:"at"` // of the check
+	Lines []UndoneLine `json:"lines"`
 }
 
 // Why there is no answer in a SavedCheck.

@@ -23,6 +23,7 @@ import (
 
 // fakeSaved is a plant whose units run what runs says.
 type fakeSaved struct {
+	stays  bool // the change loses nothing, and gives a saved value a new initial one
 	mu     sync.Mutex
 	runs   map[string][2]string // unit: its run, its commit
 	began  map[string]time.Time // when that was, long ago without one
@@ -89,8 +90,17 @@ func (f *fakeSaved) Check(ctx context.Context, id, unit, dir string) (contract.S
 	if _, err := os.Stat(filepath.Join(dir, "units", unit)); err != nil {
 		return contract.SavedCheck{Why: contract.SavedTrouble}, nil, true
 	}
-	return contract.SavedCheck{Lines: []contract.UndoneLine{{Kind: contract.LostType, Names: []string{"SecretName"}}}},
-		[]api.LostValue{{Kind: contract.LostType, Name: "SecretName", Was: "71.5"}}, !f.quiet
+	c, vs := f.staying(contract.SavedCheck{Lines: []contract.UndoneLine{{Kind: contract.LostType, Names: []string{"SecretName"}}}},
+		[]api.LostValue{{Kind: contract.LostType, Name: "SecretName", Was: "71.5"}})
+	return c, vs, !f.quiet
+}
+
+func (f *fakeSaved) staying(c contract.SavedCheck, vs []api.LostValue) (contract.SavedCheck, []api.LostValue) {
+	if f.stays {
+		c.Lines, c.Stays = nil, []contract.UndoneLine{{Kind: contract.StaysInit, Names: []string{"SecretName"}}}
+		vs = []api.LostValue{{Kind: contract.StaysInit, Name: "SecretName", Was: "71.5", Started: "75"}}
+	}
+	return c, vs
 }
 
 func (f *fakeSaved) starts(unit, run, commit string) {
@@ -219,6 +229,70 @@ func TestNobodyElseGetsWhatApprovingLoses(t *testing.T) {
 	}
 	if len(e.says(x)) != 0 || len(e.b.savedBy) != 0 {
 		t.Errorf("kept after the approval: %q, %d", e.says(x), len(e.b.savedBy))
+	}
+}
+
+// The card says it with the values in review. The names stay with the request, and no value does.
+func TestTheRequestKeepsWhichNewInitialValuesHaveNoEffect(t *testing.T) {
+	e := savedSetup(t)
+	e.f.stays = true
+	x := e.inReview(lift("x"))
+	e.one()
+	d, err := e.s.Get(e.ctx, front, x)
+	if err != nil || len(d.Saved) != 1 || len(d.Saved[0].Lines) != 0 || len(d.Saved[0].Stays) != 1 || d.Stays != nil {
+		t.Fatalf("%+v %+v %v", d.Saved, d.Stays, err)
+	}
+	if res, err := e.s.Lost(e.ctx, front, x); err != nil || len(res.Units["lift"].Values) != 1 || res.Units["lift"].Values[0].Started != "75" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if d, err := e.s.Get(e.ctx, agent, x); err != nil || d.Saved != nil || d.Stays != nil {
+		t.Errorf("an agent gets %+v %+v %v", d.Saved, d.Stays, err)
+	}
+	e.approveOnTheCard(x)
+	for e.get(x).State != store.Applied {
+		e.one()
+	}
+	d, err = e.s.Get(e.ctx, front, x)
+	if err != nil || d.Saved != nil || len(d.Stays) != 1 || d.Stays[0].Unit != "lift" || d.Stays[0].At.IsZero() || d.Stays[0].Lines[0].Names[0] != "SecretName" {
+		t.Errorf("after the approval: %+v %+v %v", d.Saved, d.Stays, err)
+	}
+	filepath.WalkDir(e.b.State, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), "71.5") {
+				t.Errorf("the value is in %s", p)
+			}
+		}
+		return nil
+	})
+	head, _ := e.ws.Head(e.ctx)
+	for p, b := range e.ws.commits[head].files {
+		if strings.Contains(b, "SecretName") {
+			t.Errorf("main has the name in %s", p)
+		}
+	}
+}
+
+// An approval of what the check no longer holds for keeps nothing of it.
+func TestAnOldAnswerIsNotKeptWithTheApproval(t *testing.T) {
+	e := savedSetup(t)
+	e.f.stays = true
+	x := e.inReview(lift("x"))
+	e.one()
+	e.f.starts("lift", "run-2", e.get(x).Base)
+	e.approveOnTheCard(x)
+	if r := e.get(x); r.Stays != nil {
+		t.Errorf("%+v", r.Stays)
+	}
+}
+
+func (e *savedEnv) approveOnTheCard(id string) {
+	e.t.Helper()
+	d, err := e.s.Get(e.ctx, front, id)
+	if err == nil {
+		_, err = e.s.Approve(e.ctx, front, id, api.ApproveBody{Round: d.Round, Commit: d.Commit, Tree: d.Tree})
+	}
+	if err != nil {
+		e.t.Fatal(err)
 	}
 }
 

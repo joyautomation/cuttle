@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, startNotice, lostText, revertedText, savedText, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, untickedElsewhere } from './card';
 import type { Detail, InstanceEvent, RemoteGate, UnitApply, UnitStatus } from './types';
 
@@ -305,6 +305,31 @@ describe('startLines', () => {
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
 	});
+});
+
+describe('staysText', () => {
+	const all = [{ kind: 'stays-init', names: ['MinSpeedHz'] }, { kind: 'stays', names: ['LevelSP'], more: 1 }, { kind: 'stays-other', names: ['Delay'] }];
+	const values = [{ kind: 'stays-init', name: 'MinSpeedHz', was: '25', started: '30' }, { kind: 'stays', name: 'LevelSP', was: '61.5', started: '55' }];
+	it('says which new initial values have no effect, and never who set a value', () => {
+		const s = staysText('lift', all, 'before', { values })!;
+		expect(s.head).toBe("With this change, 4 new initial values won't take effect on lift: it keeps the saved values.");
+		expect(s.lines.map((l) => l.text)).toEqual(['MinSpeedHz stays at 25, still the old initial value. The new initial value is 30.',
+			'LevelSP stays at 61.5. The new initial value is 55.', 'And 1 more stays at its saved value.', 'Delay stays at its saved value.']);
+		expect(s.end).toBe('If lift should run with a new value, enter it at the unit after the change is applied.');
+	});
+	it('does without the values', () => {
+		const s = staysText('lift', all.slice(0, 1), 'after', { values: [], why: 'sign-in' })!;
+		expect(s.head).toBe('With this change, 1 new initial value did not take effect on lift: it kept the saved value.');
+		expect(s.lines.map((l) => l.text)).toEqual(['MinSpeedHz stays at the old initial value.', "The values aren't shown here, because lift asks for a sign-in of its own."]);
+		expect(staysText('lift', all, 'then', undefined, '2026-12-24T14:02:00Z')!.head).toMatch(/^Said before the approval, .+: with this change, 4 new initial values won't take effect on lift, which keeps the saved values\.$/);
+		expect([staysText('lift', undefined, 'before'), staysText('lift', [], 'after')]).toEqual([undefined, undefined]);
+	});
+	it('gives a long value whole beside the line', () => {
+		const s = staysText('lift', [{ kind: 'stays', names: ['A'] }], 'before', { values: [{ kind: 'stays', name: 'A', was: '1'.repeat(300), started: '2' }] })!;
+		expect(s.lines[0].whole).toBe(`saved ${'1'.repeat(300)}\nnew initial value 2`);
+		expect(s.lines[0].text.length).toBeLessThan(300);
+	});
+	it('leaves the other saved values as they were', () => expect(savedText({ unit: 'lift', stays: all }).mild).toBe(true));
 });
 
 describe('savedText', () => {

@@ -611,3 +611,24 @@ test('the front\'s own pages have no white edge around them', async ({ page }) =
 		}
 	}
 });
+
+test('new initial values without effect are said before the approval and after it', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const at = async (id: string) => {
+		await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+		return page.getByRole('note', { name: 'Saved values that lift-station keeps' });
+	};
+	const box = await at('r-stays');
+	await expect(box).toContainText("With this change, 6 new initial values won't take effect on lift-station: it keeps the saved values.");
+	await expect(box).toContainText('MinSpeedHz stays at 25, still the old initial value. The new initial value is 30.');
+	await expect(box).toContainText('StartDelay stays at its saved value.');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	const res = await at('r-stayed');
+	await expect(res).toHaveCount(1); // not what was said before it as well
+	await expect(res).toContainText('With this change, 6 new initial values did not take effect on lift-station: it kept the saved values.');
+	await expect(res).toContainText('LevelHigh stays at 61.5. The new initial value is 55.');
+	const said = await at('r-staysaid');
+	await expect(said).toContainText(/Said before the approval, .+: with this change, 6 new initial values/);
+	await expect(said).toContainText('MinSpeedHz stays at the old initial value.');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

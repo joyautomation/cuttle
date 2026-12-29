@@ -39,15 +39,15 @@ func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contrac
 	return &contract.Undone{Back: true}, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
-func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (*contract.Lost, error) {
+func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (lost, stays *contract.Lost, err error) {
 	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
 	if k.cut {
-		return nil, contract.ErrCutOff
+		return nil, nil, contract.ErrCutOff
 	}
 	if k.lostNone {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return &contract.Lost{N: 1, Lines: []contract.UndoneLine{{Kind: contract.UndoneSubstituteEnded}}}, nil
+	return &contract.Lost{N: 1, Lines: []contract.UndoneLine{{Kind: contract.UndoneSubstituteEnded}}}, &contract.Lost{N: 2}, nil
 }
 func (k *keepHost) Ending() bool { return k.cut && len(k.lost) > 0 }
 
@@ -175,7 +175,7 @@ func TestWhoIsAskedWhatWasLost(t *testing.T) {
 		t.Fatalf("after a roll-back: %+v, asked %q", res.Units[0], h.lost)
 	}
 	res, _ = r.Apply(context.Background(), contract.ApplyRequest{Commit: "b", Prev: "a", Changed: restartFiles})
-	if ua := res.Units[0]; !ua.OK || ua.Lost == nil || !reflect.DeepEqual(h.lost, []string{"u b 7"}) {
+	if ua := res.Units[0]; !ua.OK || ua.Lost == nil || ua.Stays == nil || ua.Stays.N != 2 || !reflect.DeepEqual(h.lost, []string{"u b 7"}) {
 		t.Fatalf("%+v, asked %q", ua, h.lost)
 	}
 }

@@ -1,0 +1,238 @@
+{
+ "plant1": {
+  "tags": {
+   "Dur": 5000,
+   "Flag": false,
+   "Kick": true,
+   "Lim": {
+    "Hi": 30,
+    "On": false
+   },
+   "NoType": 21,
+   "Prog": 6,
+   "Rng": 90,
+   "Same": 33,
+   "Setpoint": 61.5,
+   "Still": 70,
+   "Txt": "one",
+   "Whole": 4
+  },
+  "members": {
+   "P101": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 71.5
+    }
+   },
+   "P102": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 50
+    }
+   }
+  },
+  "locals": {
+   "main": {
+    "Kept": 3
+   }
+  },
+  "paramBases": {
+   "Flag": false,
+   "Kick": false,
+   "NoType": 21,
+   "P101.SpeedSP": 50,
+   "P102.SpeedSP": 50,
+   "Prog": 5,
+   "Rng": 10,
+   "Same": 33,
+   "Setpoint": 50,
+   "Still": 70,
+   "Whole": 4
+  }
+ },
+ "load1": {
+  "tags": {
+   "Dur": 5000,
+   "Flag": false,
+   "Kick": true,
+   "Lim": {
+    "Hi": 30,
+    "On": false
+   },
+   "NoType": 21,
+   "Prog": 6,
+   "Rng": 90,
+   "Same": 33,
+   "Setpoint": 61.5,
+   "Still": 70,
+   "Txt": "one",
+   "Whole": 4
+  },
+  "members": {
+   "P101": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 71.5
+    }
+   },
+   "P102": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 50
+    }
+   }
+  },
+  "locals": {
+   "main": {
+    "Kept": 3
+   }
+  },
+  "paramBases": {
+   "Flag": true,
+   "Kick": false,
+   "NoType": 22,
+   "P101.SpeedSP": 58,
+   "P102.SpeedSP": 58,
+   "Prog": 8,
+   "Rng": 11,
+   "Same": 33,
+   "Setpoint": 55,
+   "Still": 75,
+   "Whole": 9
+  }
+ },
+ "plant2": {
+  "tags": {
+   "Dur": 5000,
+   "Flag": false,
+   "Kick": false,
+   "Lim": {
+    "Hi": 30,
+    "On": false
+   },
+   "NoType": 21,
+   "Prog": 6,
+   "Rng": 90,
+   "Same": 33,
+   "Setpoint": 61.5,
+   "Still": 70,
+   "Txt": "one",
+   "Whole": 4
+  },
+  "members": {
+   "P101": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 71.5
+    }
+   },
+   "P102": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 50
+    }
+   }
+  },
+  "locals": {
+   "main": {
+    "Kept": 3
+   }
+  },
+  "paramBases": {
+   "Flag": false,
+   "Kick": false,
+   "NoType": 21,
+   "P101.SpeedSP": 50,
+   "P102.SpeedSP": 50,
+   "Prog": 5,
+   "Rng": 10,
+   "Same": 33,
+   "Setpoint": 50,
+   "Still": 70,
+   "Whole": 4
+  }
+ },
+ "load2": {
+  "tags": {
+   "Dur": 5000,
+   "Flag": false,
+   "Kick": false,
+   "Lim": {
+    "Hi": 30,
+    "On": false
+   },
+   "NoType": 21,
+   "Prog": 6,
+   "Rng": 90,
+   "Same": 33,
+   "Setpoint": 61.5,
+   "Still": 70,
+   "Txt": "one",
+   "Whole": 4
+  },
+  "members": {
+   "P101": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 71.5
+    }
+   },
+   "P102": {
+    "Running": {
+     "type": "BOOL",
+     "value": false
+    },
+    "SpeedSP": {
+     "type": "REAL",
+     "value": 50
+    }
+   }
+  },
+  "locals": {
+   "main": {
+    "Kept": 3
+   }
+  },
+  "paramBases": {
+   "Flag": false,
+   "Kick": false,
+   "NoType": 21,
+   "P101.SpeedSP": 50,
+   "P102.SpeedSP": 50,
+   "Prog": 5,
+   "Rng": 10,
+   "Same": 33,
+   "Setpoint": 50,
+   "Still": 70,
+   "Whole": 4
+  }
+ }
+}

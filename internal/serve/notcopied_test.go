@@ -164,7 +164,7 @@ func TestWhatLargeSavedValuesLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.saves(sized(`{"tags":{"SP":71.5}}`, 5<<20))
-	l, err := s.h.Lost(s.h.Ctx, "u", "c3", k)
+	l, _, err := s.h.Lost(s.h.Ctx, "u", "c3", k)
 	if got := kindsOf(l); err != nil || got[contract.LostGone] != "Old" {
 		t.Errorf("%v %v", got, err)
 	}

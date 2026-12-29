@@ -55,7 +55,7 @@ type Service struct {
 	// Status answers GET /instance (the runtime). Nil answers an
 	// empty instance.
 	Status func(ctx context.Context) (api.InstanceStatus, error)
-	// LostValues are the values behind u.Lost (the runtime). Nil: there are none.
+	// LostValues are the values behind u.Lost and u.Stays (the runtime). Nil: there are none.
 	LostValues func(ctx context.Context, u contract.UnitApply) api.LostUnit
 
 	Now  func() time.Time
@@ -968,6 +968,10 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	}
 	approved := false
 	defer func() { settle(approved) }()
+	var stays []contract.UnitStays
+	if r, err := s.get(id); err == nil {
+		stays = s.Builder.staysOf(ctx, r)
+	}
 	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)
 	var overrode *store.Overrode
 	d, err := s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
@@ -977,7 +981,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		if err := approve(r); err != nil {
 			return err
 		}
-		overrode = r.Decision.Overrode
+		overrode, r.Stays = r.Decision.Overrode, stays
 		return nil
 	})
 	approved = err == nil
@@ -1230,7 +1234,7 @@ func (s *Service) Instance(ctx context.Context, c api.Caller) (api.InstanceStatu
 		for i, u := range st.Units {
 			if u.LastApply != nil {
 				a := *u.LastApply
-				a.Undone, a.Lost = nil, nil
+				a.Undone, a.Lost, a.Stays = nil, nil, nil
 				st.Units[i].LastApply = &a
 			}
 		}
@@ -1275,7 +1279,7 @@ func (s *Service) Lost(ctx context.Context, c api.Caller, id string) (api.LostRe
 		return out, nil
 	}
 	for _, u := range r.Apply.Units {
-		if u.Lost != nil {
+		if u.Lost != nil || u.Stays != nil {
 			out.Units[u.Unit] = s.LostValues(ctx, u)
 		}
 	}

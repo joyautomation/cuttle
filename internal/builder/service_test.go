@@ -525,7 +525,7 @@ func TestServiceLost(t *testing.T) {
 	e, s := svcSetup(t, editLift)
 	id := e.create("change it", "lift")
 	if _, err := e.st.Update(id, func(x *store.Request) error {
-		x.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{{Unit: "lift", Commit: "c", Lost: &contract.Lost{N: 3}}, {Unit: "tank"}}}
+		x.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{{Unit: "lift", Commit: "c", Lost: &contract.Lost{N: 3}}, {Unit: "tank"}, {Unit: "pump", Stays: &contract.Lost{N: 2}}}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -544,7 +544,7 @@ func TestServiceLost(t *testing.T) {
 		t.Error("the values were read for somebody who may not have them")
 	}
 	res, err := s.Lost(e.ctx, front, id)
-	if err != nil || asked != 1 || len(res.Units) != 1 || res.Units["lift"].Values[0].Was != "71.5" {
+	if err != nil || asked != 2 || len(res.Units) != 2 || res.Units["lift"].Values[0].Was != "71.5" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	s.LostValues = nil

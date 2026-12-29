@@ -35,7 +35,7 @@ type SavedChecker interface {
 	// Run names unit's present run, another one after each start, its commit and when it was
 	// started; "" when it doesn't run.
 	Run(unit string) (run, commit string, began time.Time)
-	// Check takes 20 s at the most. dir is an export of the change. ok is false when the unit has
+	// Check takes 20 s at the most, or twice that when it has to load what unit runs too. dir is an export of the change. ok is false when the unit has
 	// nothing saved that a change could lose.
 	Check(ctx context.Context, id, unit, dir string) (c contract.SavedCheck, values []api.LostValue, ok bool)
 	// Wants are the units that commit wants here.
@@ -215,6 +215,28 @@ func (b *Builder) SavedChecks(ctx context.Context, r store.Request) []contract.S
 	return out
 }
 
+// staysOf are the lines of r's card about new initial values that its units won't use, for the
+// request to keep: nil when the card has none, or none that hold.
+func (b *Builder) staysOf(ctx context.Context, r store.Request) (out []contract.UnitStays) {
+	if b.Saved == nil || r.State != store.Review || lastCommit(r) == "" {
+		return nil
+	}
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return nil
+	}
+	c, _, holds := b.savedOf(ctx, r, head)
+	if !holds {
+		return nil
+	}
+	for _, u := range sortedKeys(c.units) {
+		if x := c.units[u]; x.say && len(x.check.Stays) > 0 {
+			out = append(out, contract.UnitStays{Unit: u, At: x.check.At, Lines: x.check.Stays})
+		}
+	}
+	return out
+}
+
 func sortedKeys(m map[string]savedUnit) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -239,7 +261,7 @@ func (b *Builder) savedValues(ctx context.Context, r store.Request) map[string]a
 		return out
 	}
 	for u, x := range c.units {
-		if !x.say || len(x.check.Lines) == 0 {
+		if !x.say || len(x.check.Lines) == 0 && len(x.check.Stays) == 0 {
 			continue
 		}
 		l := api.LostUnit{Values: []api.LostValue{}, Why: b.Saved.Hidden(ctx, u)}
