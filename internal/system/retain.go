@@ -54,7 +54,8 @@ func Unkept(dir string) (map[string]Marks, error) {
 			continue
 		}
 		info := c.loadUnit(u)
-		m := Marks{Names: info.marked, Unknown: !info.ok || info.place != "" && (info.tooMany || info.tagsUnread || len(info.unread) > 0)}
+		// Past the allowance, a part of the units was read.
+		m := Marks{Names: info.marked, Unknown: c.alw.Spent() || !info.ok || info.place != "" && (info.tooMany || info.tagsUnread || len(info.unread) > 0)}
 		if m.Unknown || info.place != "" && len(m.Names) > 0 {
 			out[u] = m
 		}

@@ -62,3 +62,58 @@ func TestCheckChangeIsBounded(t *testing.T) {
 		t.Errorf("labels: %v", err)
 	}
 }
+
+// site writes units, each with its tag files, and returns the repo.
+func site(t *testing.T, units int, names []string, tags func(u, f int) string) string {
+	t.Helper()
+	dir := t.TempDir()
+	put := func(p, data string) {
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	system := "version: 1\ninstances:\n  - { name: a }\nroles:\n  - { role: builder, on: a }\nassign:\n"
+	for u := range units {
+		system += fmt.Sprintf("  - { unit: u%02d, on: a }\n", u)
+		put(fmt.Sprintf("units/u%02d/nautilus.yaml", u), "tag-files: ["+strings.Join(names, ", ")+"]\n")
+		for f, name := range names {
+			put(fmt.Sprintf("units/u%02d/%s", u, name), tags(u, f))
+		}
+	}
+	put("system.yaml", system)
+	return dir
+}
+
+// Many tag files, whatever their name, are one allowance together.
+func TestCheckReadsTagFilesOutOfOneAllowance(t *testing.T) {
+	many := "- [" + strings.Repeat("a,", 500000) + "a]\n"
+	dir := site(t, 4, []string{"a.tags", "b.txt", "c.yaml", "d", "e", "f"}, func(int, int) string { return many })
+	got, err := CheckChange(dir, Change{})
+	if err != nil || len(got) != 1 || got[0].ID != IDManifest || !strings.Contains(got[0].Message, "too much to check") {
+		t.Errorf("%v %d %.600v", err, len(got), got)
+	}
+	// What wasn't read isn't known to be kept.
+	unkept, err := Unkept(dir)
+	if err != nil || !unkept["u03"].Unknown {
+		t.Errorf("%v %v", err, unkept)
+	}
+}
+
+// Twenty units of 20,000 tags each are read whole.
+func TestCheckReadsALargeSite(t *testing.T) {
+	dir := site(t, 20, []string{"a.yaml", "b.yaml"}, func(u, f int) string {
+		var b strings.Builder
+		for i := range 10000 {
+			fmt.Fprintf(&b, "- { name: U%02d_%d_%05d, role: state, unit: degC, description: a pump }\n", u, f, i)
+		}
+		return b.String()
+	})
+	got, err := CheckChange(dir, Change{})
+	if err != nil || len(got) != 0 {
+		t.Errorf("%v %d %.600v", err, len(got), got)
+	}
+}

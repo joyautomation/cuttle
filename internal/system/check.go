@@ -109,6 +109,8 @@ type checker struct {
 	root     *os.Root
 	findings []Finding
 	warnings int // of findings
+	// alw is for all the manifests and tag files of one check, whatever they are called.
+	alw *yamlfile.Allowance
 }
 
 func open(dir string) (*checker, error) {
@@ -116,7 +118,7 @@ func open(dir string) (*checker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &checker{root: root}, nil
+	return &checker{root: root, alw: yamlfile.NewAllowance()}, nil
 }
 
 func (c *checker) add(unit, file, id, format string, a ...any) {
@@ -265,6 +267,9 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 		units[u] = c.loadUnit(u)
 		c.unkept(u, units[u], ch.Unkept, false)
 	}
+	if c.alw.Spent() {
+		return c.findings, nil // what was read is a part: no rule across units would hold
+	}
 	c.resolve(order, units)
 	for _, u := range names {
 		if units[u] != nil {
@@ -394,6 +399,9 @@ func (c *checker) loadYAML(unit, rel string) (*yaml.Node, error) { return c.load
 // loadNode is loadYAML for a file whose top level may also be a list (a tag
 // file) when wantMap is false.
 func (c *checker) loadNode(unit, rel string, wantMap bool) (*yaml.Node, error) {
+	if c.alw.Spent() {
+		return nil, yamlfile.ErrTooMuch // said at the file that used it up
+	}
 	data, err := c.read(rel)
 	if err != nil {
 		c.add(unit, rel, IDManifest, "%v", err)
@@ -403,6 +411,14 @@ func (c *checker) loadNode(unit, rel string, wantMap bool) (*yaml.Node, error) {
 	dec, err := yamlfile.Decoder(data)
 	if err == nil {
 		err = dec.Decode(&doc)
+	}
+	parsed := &doc
+	if err != nil && !errors.Is(err, io.EOF) {
+		parsed = nil
+	}
+	if over := c.alw.Parsed(data, parsed); over != nil {
+		c.add(unit, rel, IDManifest, "the manifests and tag files of the units are too much to check in one go: %s and what comes after it weren't checked. Make them smaller, or take some out", rel)
+		return nil, over
 	}
 	if err != nil {
 		e := fmt.Errorf("does not parse: %v", err)
