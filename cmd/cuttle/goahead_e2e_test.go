@@ -182,8 +182,7 @@ func TestServeKilledAtEachStepOfASignedPush(t *testing.T) {
 		}
 		made[r.Number] = tip
 	}
-	syscall.Kill(-srv.cmd.Process.Pid, syscall.SIGTERM)
-	<-srv.done
+	srv.stop(t, syscall.SIGTERM, true)
 	logs.WriteString(srv.out.String())
 
 	// The private key is in its file, and nowhere else.
@@ -257,8 +256,7 @@ func TestServeWithoutTheKeyItHad(t *testing.T) {
 	if !strings.Contains(before, "refs/cuttle/go") {
 		t.Fatalf("no go-ahead: %s\n%s", before, srv.out.String())
 	}
-	syscall.Kill(-srv.cmd.Process.Pid, syscall.SIGTERM)
-	<-srv.done
+	srv.stop(t, syscall.SIGTERM, true)
 
 	srv = up()
 	const says = "Start it with the key again"

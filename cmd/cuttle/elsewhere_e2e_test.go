@@ -46,8 +46,7 @@ func TestAUnitOnAnotherInstanceIsNotSaidToBeApplied(t *testing.T) {
 	serve := func() {
 		t.Helper()
 		if srv != nil {
-			srv.cmd.Process.Signal(syscall.SIGTERM)
-			<-srv.done
+			srv.stop(t, syscall.SIGTERM, false)
 		}
 		srv = e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", agent)
 	}

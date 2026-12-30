@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -281,8 +282,7 @@ echo '@cost 0.01'
 	if st, b := c.do(http.MethodPost, "/_cuttle/api/requests/"+id+"/reject", "application/json", bytes.NewReader([]byte(`{"reason":"done"}`))); st >= 300 {
 		t.Fatalf("reject: %d %s", st, b)
 	}
-	same.cmd.Process.Signal(os.Interrupt)
-	<-same.done
+	same.stop(t, syscall.SIGINT, false)
 
 	run("other", other)
 	c, id = e.fileText("once more")

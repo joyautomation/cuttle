@@ -181,13 +181,21 @@ func (b *Bwrap) explain(ctx context.Context, cause error) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, b.bwrap, "--unshare-all", "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/", "/bin/true")
-	cmd.Env = outerEnv()
-	out, err := cmd.CombinedOutput()
+	out, err := plainest(ctx, b.bwrap)
 	if err == nil || ctx.Err() != nil {
 		return cause
 	}
 	return limitError(b.bwrap, strings.TrimSpace(string(out)), cause)
+}
+
+// plainest runs /bin/true in the plainest sandbox, and returns what bubblewrap said.
+func plainest(ctx context.Context, bwrap string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, bwrap, "--unshare-all", "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/", "/bin/true")
+	cmd.Env = outerEnv()
+	// With its child, which can outlive it and hold the output: see killRest.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	return cmd.CombinedOutput()
 }
 
 // limitSigns are what bubblewrap says when Ubuntu's limit stops it: it gets

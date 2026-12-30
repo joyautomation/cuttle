@@ -151,12 +151,7 @@ func (p page) program(what, method, path, origin string, want int) {
 // leave its units running: each is in a process group of its own.
 func endServe(t *testing.T, srv *proc) {
 	t.Helper()
-	srv.cmd.Process.Signal(syscall.SIGTERM)
-	select {
-	case <-srv.done:
-	case <-time.After(60 * time.Second):
-		t.Error("serve didn't stop")
-	}
+	srv.stop(t, syscall.SIGTERM, false)
 }
 
 // noneLeft stops whatever still runs in dir when the test ends, however it

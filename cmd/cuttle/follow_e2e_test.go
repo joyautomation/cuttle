@@ -381,8 +381,7 @@ func TestAnInstanceFollowsTheBuilder(t *testing.T) {
 	}
 
 	// The server and the builder are gone, and b dies on the spot.
-	p.builder.cmd.Process.Signal(syscall.SIGTERM)
-	<-p.builder.done
+	p.builder.stop(t, syscall.SIGTERM, false)
 	if err := os.Rename(server, server+".away"); err != nil {
 		t.Fatal(err)
 	}
@@ -406,8 +405,7 @@ func TestAnInstanceFollowsTheBuilder(t *testing.T) {
 	waitFor(t, "the server to be heard again", 60*time.Second, func() bool { n := status(c).Follows; return !n.WithoutServer && n.Trouble == "" })
 
 	// A copy of the state, put back, starts nothing before a person says so.
-	f.cmd.Process.Signal(syscall.SIGTERM)
-	<-f.done
+	f.stop(t, syscall.SIGTERM, false)
 	if out, err := exec.Command("cp", "-a", state, state+".copy").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}

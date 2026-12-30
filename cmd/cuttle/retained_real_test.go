@@ -141,8 +141,7 @@ func TestWhatARealNautKeepsOverAStopAndAPowerCut(t *testing.T) {
 
 			srv := e.serve(nil)
 			enter("2")
-			srv.cmd.Process.Signal(syscall.SIGTERM)
-			<-srv.done
+			srv.stop(t, syscall.SIGTERM, false)
 			if left := controllers(t, e.state); len(left) != 0 {
 				t.Fatalf("controllers %v after the stop", left)
 			}
