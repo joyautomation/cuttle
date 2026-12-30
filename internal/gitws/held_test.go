@@ -90,6 +90,33 @@ func TestGitWhoseChildHoldsTheOutput(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
+	t.Run("stopped, with a lock", func(t *testing.T) {
+		r, started := heldRepo(t, ">/dev/null 2>&1", "")
+		lock := filepath.Join(r.dir, "x.lock")
+		script := "#!/bin/sh\ntrap 'rm " + lock + "; exit 1' TERM\necho 1 > " + lock + "\necho $$ > " + r.dir + "/pid\nwhile :; do sleep 0.02; done\n"
+		if err := os.WriteFile(r.git, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		waitDelay = time.Minute
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { started(); cancel() }()
+		if err := inTime(t, func() error { _, err := r.run(ctx, nil, nil, "x"); return err }); err == nil {
+			t.Error("no error")
+		}
+		if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the lock was left: %v", err)
+		}
+	})
+	t.Run("stopped, and deaf to it", func(t *testing.T) {
+		r, started := heldRepo(t, ">/dev/null 2>&1", "trap '' TERM; while :; do sleep 0.02; done")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { started(); cancel() }()
+		if err := inTime(t, func() error { _, err := r.run(ctx, nil, nil, "x"); return err }); err == nil {
+			t.Error("no error")
+		}
+	})
 	t.Run("whole", func(t *testing.T) {
 		r, _ := heldRepo(t, ">/dev/null 2>&1", "echo all; exit 1")
 		out, err := r.run(context.Background(), nil, nil, "x")

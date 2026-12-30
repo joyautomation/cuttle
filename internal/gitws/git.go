@@ -390,6 +390,9 @@ func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, arg
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
+	// Told to end, git takes its locks away. One of a git that was killed would stop every later
+	// write of that ref, or every removal of one. It is killed when it hasn't ended after waitDelay.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = waitDelay
 	var out, errb whole
 	cmd.Stdout, cmd.Stderr = &out, &errb

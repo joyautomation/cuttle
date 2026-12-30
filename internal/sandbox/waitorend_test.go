@@ -15,6 +15,7 @@ import (
 type timed struct {
 	ends, stop, wait time.Duration
 	stopped          chan struct{}
+	gone             bool // systemd says so, whatever Stop and Wait do
 }
 
 func (h *timed) Wait() (int, error) {
@@ -33,6 +34,11 @@ func (h *timed) Stop(time.Duration) error {
 	return nil
 }
 
+// goneRun has no process any more.
+type goneRun struct{ Handle }
+
+func (goneRun) Gone() bool { return true }
+
 func TestWaitOrEndHasALimit(t *testing.T) {
 	const grace, more, never = 10 * time.Second, 30 * time.Second, 5 * time.Hour
 	for name, c := range map[string]struct {
@@ -44,7 +50,8 @@ func TestWaitOrEndHasALimit(t *testing.T) {
 		"ends when it is stopped":         {timed{ends: never, stop: 2 * time.Second}, time.Minute + 2*time.Second, false},
 		"its word comes later":            {timed{ends: never, stop: time.Second, wait: 5 * time.Second}, time.Minute + 6*time.Second, false},
 		"never ends":                      {timed{ends: never, stop: never}, time.Minute + 40*time.Second, true},
-		"has ended, and its word is lost": {timed{ends: never, stop: time.Second, wait: never}, time.Minute + 31*time.Second, true},
+		"has ended, and its word is lost": {timed{ends: never, stop: time.Second, wait: never}, time.Minute + 40*time.Second, true},
+		"has ended, and both hang":        {timed{ends: never, stop: never, gone: true}, time.Minute + 40*time.Second, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -52,7 +59,11 @@ func TestWaitOrEndHasALimit(t *testing.T) {
 				defer cancel()
 				from := time.Now()
 				c.h.stopped = make(chan struct{})
-				code, err := WaitOrEnd(ctx, &c.h, grace, more)
+				var h Handle = &c.h
+				if c.h.gone {
+					h = goneRun{&c.h}
+				}
+				code, err := WaitOrEnd(ctx, h, grace, more)
 				if d := time.Since(from); d < c.took || d > c.took+time.Second {
 					t.Errorf("it took %v, want %v", d, c.took)
 				}
@@ -92,9 +103,13 @@ func TestTheChecksEndWhenTheyAreStopped(t *testing.T) {
 			go func() { ended <- check(b, ctx) }()
 			pid := waitPID(t, pidFile)
 			t.Cleanup(func() { exitChild(pid) })
+			from := time.Now()
 			cancel()
 			select {
 			case err := <-ended:
+				if d := time.Since(from); d >= DefaultGrace {
+					t.Errorf("it took %v: a check needs no grace", d)
+				}
 				if !errors.Is(err, ErrLeft) {
 					t.Errorf("%v", err)
 				}

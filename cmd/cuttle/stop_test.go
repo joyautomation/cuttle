@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -158,3 +161,32 @@ func TestCleanDoesNotWaitForAnothersOutput(t *testing.T) {
 
 //go:noinline
 func stuckHere() { time.Sleep(time.Hour) }
+
+// A program that has said its version, and whose child holds its output, holds no start or stop up.
+func TestAVersionWhoseChildHoldsTheOutput(t *testing.T) {
+	for what, ask := range map[string]func(context.Context, string) (string, error){"naut": nautVersion, "agent": versionOut} {
+		t.Run(what, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "bin")
+			if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 300 &\necho $! > "+dir+"/pid\necho nautilus 1.2.3\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan error, 1)
+			go func() { _, err := ask(context.Background(), bin); ended <- err }()
+			select {
+			case err := <-ended:
+				if !errors.Is(err, exec.ErrWaitDelay) {
+					t.Errorf("%v", err)
+				}
+			case <-time.After(time.Minute):
+				t.Error("it waits for the child")
+			}
+			var pid int
+			b, _ := os.ReadFile(dir + "/pid")
+			fmt.Sscan(string(b), &pid)
+			if pid > 1 {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		})
+	}
+}

@@ -57,8 +57,8 @@ func End(h Handle, grace, more time.Duration) (*Left, error) {
 // ErrLeft: a run was stopped, and something in it may still be alive.
 var ErrLeft = errors.New("was stopped, and something in it may still be alive")
 
-// WaitOrEnd is h's Wait, until ctx is done. Then it Ends h, and waits a limited time for the
-// rest. What hasn't ended by then is logged, and the error is ErrLeft: nobody may read what the
+// WaitOrEnd is h's Wait, until ctx is done. Then it Ends h, and returns after grace+more at the
+// latest. What hasn't ended by then is logged, and the error is ErrLeft: nobody may read what the
 // run prints to then, nor trust a folder that it can write to.
 func WaitOrEnd(ctx context.Context, h Handle, grace, more time.Duration) (int, error) {
 	type end struct {
@@ -72,12 +72,13 @@ func WaitOrEnd(ctx context.Context, h Handle, grace, more time.Duration) (int, e
 		return e.code, e.err
 	case <-ctx.Done():
 	}
+	late := time.After(grace + more)
 	l, _ := End(h, grace, more)
 	if l == nil { // so Wait returns, at once or when systemd has said how the scope ended
 		select {
 		case e := <-ended:
 			return e.code, e.err
-		case <-time.After(more):
+		case <-late:
 			l = &Left{h: h}
 		}
 	}
