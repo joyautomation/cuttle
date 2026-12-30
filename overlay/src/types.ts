@@ -3,7 +3,7 @@
 
 export type State =
 	| 'queued' | 'working' | 'questions' | 'gating' | 'review' | 'approved'
-	| 'applying' | 'applied' | 'applied-here' | 'unconfirmed' | 'rejected' | 'apply-failed' | 'failed';
+	| 'applying' | 'applied' | 'applied-here' | 'unconfirmed' | 'rejected' | 'apply-failed' | 'failed' | 'planned';
 
 export interface Where {
 	instance?: string; unit?: string; page: string; element?: string; file?: string;
@@ -36,6 +36,8 @@ export interface Final {
 export interface Round {
 	n: number; kind: 'first' | 'answers' | 'gate' | 'comment' | 'rebase' | 'revert' | 'restart' | string; agent: string; model: string; started_at: string; ended_at?: string;
 	cost_usd: number; turns: number; minutes: number; exit_code: number; timed_out: boolean; over_budget?: boolean;
+	/** the steps that the round proposes instead of a change, what stands above them, and why a list that came wasn't taken */
+	plan?: string[]; plan_note?: string; plan_refused?: string;
 	questions: string[]; questions_background?: string; questions_contained?: boolean; final?: Final; moves?: string; commit: string; tree: string; gate: GateResult[];
 	/** the runner token's name (Cuttle's); agent and model are runner says */
 	runner?: string;
@@ -164,7 +166,18 @@ export interface Apply { commit: string; ok: boolean; units: UnitApply[];
 	/** Cuttle ended in the middle of the apply, and this is what its next start did */
 	at_start?: boolean }
 
+/** An approved list of steps. A step's request is saved before it is made: PlanView.states says whether it is there. */
+export interface Plan { by: string; at: string; round: number; steps: { text: string; request?: string; earlier?: string[] }[] }
+export interface PlanView {
+	/** what one step's request may cost with all its rounds, as the runner counts it */
+	budget_usd: number;
+	/** of the steps' requests, '' for one that isn't filed */
+	states?: string[];
+	/** the step that can be filed now, from 1; again: once more, as it ended without it on main */
+	next?: number; again?: boolean; why?: string;
+}
 export interface Detail {
+	plan?: Plan; of_plan?: { wish: string; step: number; of: number }; plan_view?: PlanView;
 	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;
 	/** the personal access token whose agent filed it for by; absent when filed by hand */
 	via?: string;
@@ -269,6 +282,8 @@ export interface Summary {
 	/** the wait on the remote that holds main */
 	remote_wait?: 'ci' | 'push' | string;
 	remote_no_ci?: boolean;
+	/** it waits for the approval of a list of steps, not for answers */
+	plan?: boolean;
 }
 export interface ListResponse { requests: Summary[]; next_cursor?: string }
 

@@ -96,6 +96,14 @@ func (s *fakeSvc) Reject(_ context.Context, c api.Caller, _ string, _ api.Reject
 	s.rec(c, "reject")
 	return api.Detail{}, nil
 }
+func (s *fakeSvc) ApprovePlan(_ context.Context, c api.Caller, _ string, _ api.PlanBody) (api.Detail, error) {
+	s.rec(c, "plan")
+	return api.Detail{}, nil
+}
+func (s *fakeSvc) FileStep(_ context.Context, c api.Caller, _ string, _ api.PlanStepBody) (api.CreateResponse, error) {
+	s.rec(c, "plan-step")
+	return api.CreateResponse{}, nil
+}
 func (s *fakeSvc) Stop(_ context.Context, c api.Caller, _ string, b api.StopBody) (api.Detail, error) {
 	s.rec(c, "stop")
 	s.stopped = b

@@ -106,6 +106,14 @@ func (*Service) ApplyAgain(context.Context, api.Caller, string, api.ApplyAgainBo
 	return api.Detail{}, no()
 }
 
+func (*Service) ApprovePlan(context.Context, api.Caller, string, api.PlanBody) (api.Detail, error) {
+	return api.Detail{}, no()
+}
+
+func (*Service) FileStep(context.Context, api.Caller, string, api.PlanStepBody) (api.CreateResponse, error) {
+	return api.CreateResponse{}, no()
+}
+
 func (*Service) Reject(context.Context, api.Caller, string, api.RejectBody) (api.Detail, error) {
 	return api.Detail{}, no()
 }

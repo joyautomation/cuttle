@@ -151,7 +151,7 @@ func hostile(v reflect.Value, field string) {
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
 	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
-	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit"}
+	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "approved_by", "request"}
 
 // checkWords walks an answer: others' words only where they may be, and no
 // key, hidden character or name as a JSON key anywhere.
@@ -407,6 +407,29 @@ func TestGetRequest(t *testing.T) {
 	}
 	if s, bad := e.call(cs, "get_request", map[string]any{"id": "r-none"}); !bad || !strings.Contains(s, "no such request") {
 		t.Errorf("no such id: %s", s)
+	}
+}
+
+// The steps are the agent's words until a person approves them.
+func TestGetRequestSaysWhoseThePlanIs(t *testing.T) {
+	e := setup(t)
+	cs := e.connect("laptop")
+	d := aDetail()
+	d.State, d.PlanView = store.Questions, &api.PlanView{BudgetUSD: 10}
+	d.Rounds[1].Plan = []string{"Add the tank.", "Add the wells."}
+	e.f.detail = d
+	var v requestView
+	s := e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v)
+	if p := v.Plan; p == nil || p.ApprovedBy != "" || len(p.Steps) != 2 || p.Steps[1].Number != 2 || *p.Steps[1].Text != (words{By: byAgent, Text: "Add the wells."}) || !strings.Contains(p.Note, "proposes") {
+		t.Errorf("proposed: %s", s)
+	}
+	d.State, d.PlanView.States = store.Planned, []store.State{store.Applied, ""}
+	d.Plan = &store.Plan{By: "bob", Steps: []store.PlanStep{{Text: "Add a tank.", Request: "r-2"}, {Text: "Add the wells.", Request: "r-3"}}}
+	e.f.detail = d
+	v = requestView{}
+	s = e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v)
+	if p := v.Plan; p == nil || p.ApprovedBy != "bob" || *p.Steps[0].Text != (words{By: "bob", Text: "Add a tank."}) || p.Steps[0].Request != "r-2" || p.Steps[0].State != store.Applied || p.Steps[1].Request != "" {
+		t.Errorf("approved: %s", s)
 	}
 }
 

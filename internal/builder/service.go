@@ -67,6 +67,7 @@ type Service struct {
 	hub      *hub
 	createMu sync.Mutex            // one Create at a time: id, attachment dir, record
 	filers   map[filer]*filerIndex // for mayFile; under createMu
+	promised map[string]bool       // the ids of plans' steps, filed or not (newID); under createMu
 }
 
 var (
@@ -452,7 +453,7 @@ func (s *Service) create(r store.Request, st *staged, check func() error, filed 
 		}
 	}
 	for try := 0; try < 5; try++ {
-		id, err := s.Store.NewID()
+		id, err := s.newID()
 		if err != nil {
 			return "", err
 		}
@@ -589,7 +590,7 @@ func summary(r store.Request) api.Summary {
 		away = r.Apply.Elsewhere
 	}
 	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy}
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r)}
 }
 
 // mayRead is the right to read a request's card: Get's check, and
@@ -623,6 +624,9 @@ func (s *Service) Get(ctx context.Context, c api.Caller, id string) (api.Detail,
 func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (api.Detail, error) {
 	d := s.bare(c, r)
 	d.Can = s.can(c, r)
+	if err := s.planView(&d, c, r); err != nil {
+		s.Logf("service: %s: how far its plan is, is unread: %v", r.ID, err)
+	}
 	if only(c, authz.Agent) == nil {
 		d.StartsFresh = s.Builder.StartsFresh(ctx, r)
 	}

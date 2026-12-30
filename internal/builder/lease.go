@@ -1200,7 +1200,11 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check)
+	plan, err := b.offersPlan(ctx, r, conflict)
+	if err != nil {
+		return err
+	}
+	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check, plan)
 	sum := sha256.Sum256([]byte(brief))
 	job := runnerapi.Job{Lease: *l, BriefSHA256: hex.EncodeToString(sum[:])}
 	jb, err := json.MarshalIndent(job, "", "  ")

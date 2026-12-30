@@ -69,7 +69,7 @@ Did X.
 // The brief names each case and each word as parseMove takes them.
 func TestBriefAsksWhatMoves(t *testing.T) {
 	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
-	b := Brief(r, r.Rounds[0], "", "", false, false)
+	b := Brief(r, r.Rounds[0], "", "", false, false, false)
 	for _, c := range moveCases {
 		if !strings.Contains(b, "\n- "+c+" | <from> | <") {
 			t.Errorf("the brief doesn't name %q", c)

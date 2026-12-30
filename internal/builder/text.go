@@ -33,13 +33,17 @@ var AgentCommands = []string{"naut check units/<unit>", "naut test units/<unit>"
 const CheckCommand = "cuttle check"
 
 // Brief is the fixed template Everything in it is for the agent;
-// none of it goes into a commit. guide: the round has naut's guide (GuideFile).
-func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check bool) string {
+// none of it goes into a commit. guide: the round has naut's guide (GuideFile). plan: it may
+// bring a list of steps instead of a change (offersPlan).
+func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check, plan bool) string {
 	r = forRound(r)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Request %s, round %d (%s)\n\n", r.ID, round.N, round.Kind)
 	b.WriteString(r.Text)
 	b.WriteString("\n\n")
+	if p := r.OfPlan; p != nil {
+		fmt.Fprintf(&b, "This is step %d of %d of a plan that a person approved. Build this step and nothing of the others: each is a request of its own.\n\n", p.Step, p.Of)
+	}
 	w := r.Where
 	fmt.Fprintf(&b, "Where: instance %s, unit %s, page %s", orNone(w.Instance), orNone(w.Unit), orNone(w.Page))
 	if w.Element != "" {
@@ -153,8 +157,13 @@ Follow AGENTS.md at the root of the tree. In short:
 - List the existing behaviours a change overrides.
 - For a screen from a drawing, follow the drawing and list each deviation.
 - A value that has to be there after a restart (a mode, a count of hours) is kept only when it is a setpoint, a tag with retain: true, in a VAR RETAIN block of the PROGRAM itself, or in a VAR_GLOBAL RETAIN block of a file without a PROGRAM (RETAIN anywhere else, as in a function block, keeps nothing), and the unit's nautilus.yaml has the line ` + "`" + system.RetainLines + "`" + ` at its top level. The checks refuse such a mark without that line.
-- Keep the change small enough to review: about 400 changed lines, not counting tests. When the request needs more, build the first part that works by itself, and say in the summary what is left.
-- End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed, ## What moves.
+`)
+	if plan {
+		b.WriteString(planRule)
+	} else {
+		b.WriteString(smallRule)
+	}
+	b.WriteString(`- End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed, ## What moves.
 
 ## A new unit
 
@@ -176,6 +185,9 @@ signal lost gets a line for each input that can stop something, a contact as muc
 Answer all five in every round, for the change as a whole, and look again at what an earlier request assumed: what did no harm can be wrong once something is controlled by it.
 When nothing moves, write one line instead: - nothing moves | <why>. The reviewer sees each case without a line as not said.
 `)
+	if plan {
+		fmt.Fprintf(&b, planRules, PlanFile, maxPlanSteps, maxStepText)
+	}
 	if guide {
 		fmt.Fprintf(&b, guideRules, GuideFile)
 	}
@@ -679,11 +691,12 @@ func Record(r store.Request) []byte {
 		Base        string             `json:"base"`
 		RevertOf    store.RevertList   `json:"revert_of,omitempty"`
 		Refs        []store.Ref        `json:"refs,omitempty"`
+		OfPlan      *store.OfPlan      `json:"of_plan,omitempty"`
 		PickedBy    string             `json:"picked_by,omitempty"`
 		Rounds      []roundMeta        `json:"rounds"`
 		Decision    *store.Decision    `json:"decision"`
 	}{ID: r.ID, Title: r.Title, By: r.By, Via: r.Via, At: r.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), Where: r.Where,
-		Attachments: forRecord(r.Attachments), Base: r.Base, RevertOf: r.RevertOf, Refs: r.Refs, PickedBy: r.PickedBy, Decision: r.Decision}
+		Attachments: forRecord(r.Attachments), Base: r.Base, RevertOf: r.RevertOf, Refs: r.Refs, OfPlan: r.OfPlan, PickedBy: r.PickedBy, Decision: r.Decision}
 	for _, x := range r.Rounds {
 		meta.Rounds = append(meta.Rounds, roundMeta{x.N, x.Kind, x.Runner, x.Agent, x.Model, x.CostUSD, x.Minutes, x.Commit, x.Gate, x.Final})
 	}

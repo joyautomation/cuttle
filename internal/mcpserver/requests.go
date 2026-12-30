@@ -91,6 +91,7 @@ type requestView struct {
 	FailedReason *words       `json:"failed_reason,omitempty"`
 	Questions    []question   `json:"questions"`
 	Background   *words       `json:"questions_background,omitempty"`
+	Plan         *planView    `json:"plan,omitempty"`
 	Summary      *words       `json:"summary,omitempty"`
 	Assumptions  []words      `json:"assumptions"`
 	Overrides    []words      `json:"overrides"`
@@ -224,6 +225,46 @@ const (
 // (2000 bytes when there are several), and an answer should be to all of it.
 const maxQuestion = 16<<10 + 200
 
+// planView is the list of steps that a request became, or proposes. No tool approves one, changes
+// one or files a step.
+type planView struct {
+	ApprovedBy string     `json:"approved_by,omitempty"`
+	Note       string     `json:"note"`
+	Steps      []stepView `json:"steps"`
+}
+
+type stepView struct {
+	Number  int         `json:"number"`
+	Request string      `json:"request,omitempty"`
+	State   store.State `json:"state,omitempty"`
+	Text    *words      `json:"text,omitempty"`
+}
+
+func viewPlan(rm *room, d api.Detail) *planView {
+	if d.PlanView == nil {
+		return nil
+	}
+	v := &planView{Note: "The runner's agent proposes these steps instead of a change. A person edits and approves the list on the card."}
+	var rows []stepView
+	if p := d.Plan; p != nil {
+		v.ApprovedBy, v.Note = name(p.By), "A person approved this list, and files each step on the card."
+		for i, s := range p.Steps {
+			x := stepView{Number: i + 1, Text: rm.quote(p.By, s.Text, 2000)}
+			if i < len(d.PlanView.States) && d.PlanView.States[i] != "" {
+				x.Request, x.State = name(s.Request), d.PlanView.States[i]
+			}
+			rows = append(rows, x)
+		}
+	} else if l := d.Latest(); l != nil {
+		for i, s := range l.Plan {
+			rows = append(rows, stepView{Number: i + 1, Text: rm.quote(byAgent, s, 2000)})
+		}
+	}
+	rm.left -= jsonLen(v) + 40
+	v.Steps = keep(rm, rows)
+	return v
+}
+
 // startsFresh is what the card says of such a unit, without its values.
 const startsFresh = "If this is approved, these units start from their initial values: what they run with now is saved nowhere, or what is saved is from a deleted unit of the same name. " +
 	"A revert can put back old values, but only those that a person ticks. The values are on the review card on Cuttle's front page, for a person alone."
@@ -265,7 +306,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 	})
 	add(s, m, &mcp.Tool{
 		Name: "get_request",
-		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
+		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, the plan of a request that became a list of steps, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
 			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
 			"truncated means something was cut or left out: the whole card is on Cuttle's front page.",
 		Annotations: readOnly("Read a request"),
@@ -408,6 +449,7 @@ func viewRequest(d api.Detail) requestView {
 		v.Questions = askedIn(rm, l.Questions)
 		v.Background = rm.fit(rm.quote(byAgent, l.QuestionsBackground, 3000))
 	}
+	v.Plan = viewPlan(rm, d)
 	var flags []flagView
 	for _, f := range d.Flags {
 		by := byCuttle

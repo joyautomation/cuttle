@@ -129,6 +129,8 @@ type Summary struct {
 	// ReportedOn are the instances of Elsewhere, when each says now that it runs all of the
 	// change and is well, and no merged revert names the change. For a person at the front.
 	ReportedOn []string `json:"reported_on,omitempty"`
+	// Plan: it waits for a person to approve a list of steps, not for answers.
+	Plan bool `json:"plan,omitempty"`
 }
 
 // ListResponse is GET /requests. NextCursor is empty on the last page.
@@ -197,6 +199,9 @@ type Detail struct {
 	// them again. It is read from what the units run now, and only what is known is in it.
 	// Empty for an agent.
 	AlsoPuts []AlsoPut `json:"also_puts,omitempty"`
+	// PlanView is set while the request waits for the approval of a list of steps, and once it
+	// is planned. Next, Again and Why are for a person alone.
+	PlanView *PlanView `json:"plan_view,omitempty"`
 	// Undo is what reverting takes out and leaves, for a person: on a change that can be
 	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
 	Undo *Undo `json:"undo,omitempty"`
@@ -512,6 +517,36 @@ type ApplyAgainBody struct {
 // RejectBody is POST /requests/{id}/reject.
 type RejectBody struct {
 	Reason string `json:"reason"`
+}
+
+// PlanBody is POST /requests/{id}/plan: the whole list as the card showed it, after the person's
+// edits. What is sent is what is stored, and later filed. A step that Cuttle would have to
+// change is refused, not changed. It approves no change and files nothing.
+type PlanBody struct {
+	Round int      `json:"round"` // the round that proposed the list; stale_round if it isn't the latest
+	Steps []string `json:"steps"`
+}
+
+// PlanStepBody is POST /requests/{id}/plan-step: the step to file, from 1, and the request that the
+// card showed for it, "" for none. A step that is filed and still open answers with
+// its request and Already, so a click that comes twice files once.
+type PlanStepBody struct {
+	Step int    `json:"step"`
+	Last string `json:"last"`
+}
+
+// PlanView is how far a plan is, or what one that waits for its approval can cost.
+type PlanView struct {
+	// BudgetUSD is what one step's request may cost with all its rounds. The runner counts it.
+	BudgetUSD float64 `json:"budget_usd"`
+	// States are the states of the steps' requests, "" for one that isn't filed.
+	States []store.State `json:"states,omitempty"`
+	// Next is the step that can be filed now, from 1; 0 for none. Again: it was filed, and
+	// ended without the step on main.
+	Next  int  `json:"next,omitempty"`
+	Again bool `json:"again,omitempty"`
+	// Why says in Cuttle's words what the plan waits for, or that all of it is done.
+	Why string `json:"why,omitempty"`
 }
 
 // StopBody is POST /requests/{id}/stop. Phase names what the person
@@ -1044,6 +1079,11 @@ type Service interface {
 	// it, and that some unit didn't take; wrong_state for any other. Same rights as a decision.
 	ApplyAgain(ctx context.Context, c Caller, id string, b ApplyAgainBody) (Detail, error)
 	Reject(ctx context.Context, c Caller, id string, b RejectBody) (Detail, error)
+	// ApprovePlan approves the list of steps that the latest round proposed, as the person left
+	// it. FileStep files the next step of an approved one, in the name of who approved it.
+	// Same rights as a decision.
+	ApprovePlan(ctx context.Context, c Caller, id string, b PlanBody) (Detail, error)
+	FileStep(ctx context.Context, c Caller, id string, b PlanStepBody) (CreateResponse, error)
 	// Stop is a person ending a wait on the remote (CI/CD mode): an
 	// approved request waiting for CI goes back to review, and a merged one
 	// whose push of main keeps failing ends as apply-failed. wrong_state
