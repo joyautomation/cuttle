@@ -55,6 +55,10 @@ type Request struct {
 	// RevertOf is set on a request filed by /revert, and nowhere else: whatever it says, the
 	// request is a revert and no agent's.
 	RevertOf RevertList `json:"revert_of,omitempty"`
+	// Plan is the list of steps that a person approved, in Planned only. It is the truth of
+	// which request is which step; OfPlan, on a step's request, is only the check.
+	Plan   *Plan   `json:"plan,omitempty"`
+	OfPlan *OfPlan `json:"of_plan,omitempty"`
 	// Refs are the outside records a service filed the request for, such
 	// as a reef gap. Only a service sets them, at create;
 	// the merge carries one Cuttle-Ref trailer for each.
@@ -110,6 +114,30 @@ type Request struct {
 	// Remote is the request's trip through the BYO remote's CI,
 	// set only when serve runs with --remote.
 	Remote *RemoteGate `json:"remote,omitempty"`
+}
+
+// Plan is an approved list of steps. Approving it approved no change.
+type Plan struct {
+	By    string     `json:"by"` // every step is filed in this person's name
+	At    time.Time  `json:"at"`
+	Round int        `json:"round"` // the round that proposed it
+	Steps []PlanStep `json:"steps"`
+}
+
+// PlanStep is one step: Text is what the person saw and approved, and is its request's text to
+// the byte. Request is saved before that request is made, so a crash between the two files
+// it once. Earlier are those that ended without the step on main, the oldest first.
+type PlanStep struct {
+	Text    string   `json:"text"`
+	Request string   `json:"request,omitempty"`
+	Earlier []string `json:"earlier,omitempty"`
+}
+
+// OfPlan says that a request is step Step (from 1) of the Of steps of the plan on request Wish.
+type OfPlan struct {
+	Wish string `json:"wish"`
+	Step int    `json:"step"`
+	Of   int    `json:"of"`
 }
 
 // RemotePhase is where a request is on its way through the remote.
@@ -328,8 +356,13 @@ type Round struct {
 	// and indents. A round without it is written as it always was.
 	QuestionsContained bool `json:"questions_contained,omitempty"`
 	// QuestionsBackground is what QUESTIONS.md says around its questions.
-	QuestionsBackground string        `json:"questions_background,omitempty"`
-	Final               *FinalMessage `json:"final,omitempty"`
+	QuestionsBackground string `json:"questions_background,omitempty"`
+	// Plan are the steps that the round proposes instead of a change, and PlanNote what the agent
+	// wrote above them. PlanRefused is why a list that came wasn't taken: a failed check.
+	Plan        []string      `json:"plan,omitempty"`
+	PlanNote    string        `json:"plan_note,omitempty"`
+	PlanRefused string        `json:"plan_refused,omitempty"`
+	Final       *FinalMessage `json:"final,omitempty"`
 	// Moves is what Cuttle can tell of whether the change since the base can move anything
 	// (MovesOutput, MovesUnsure). "": it touches nothing that controls, or it is a revert.
 	Moves  string     `json:"moves,omitempty"`

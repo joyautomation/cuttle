@@ -189,6 +189,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-nowblocked', fixture('detail_apply_blocked'));
 	add('r-ahead', fixture('detail_ahead'), { apply: { ...fixture('detail_ahead').apply, ok: false }, can: ['apply-again'], results: 1, apply_again: { result: 1, units: [{ unit: 'lift-station', commit: '5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d' }] }, apply_runs: [{ unit: 'lift-station', commit: '5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d' }] });
 	add('r-gating', fixture('detail_gating'));
+	add('r-plan', fixture('detail_plan'));
+	add('r-planned', fixture('detail_planned'));
+	add('r-planopen', fixture('detail_planned_open'));
+	add('r-step', fixture('detail_step'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
 	add('r-withdrawn', fixture('detail_withdrawn'));
 	add('r-rejected', fixture('detail_rejected'));
@@ -198,6 +202,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	state.offer = (id, more) => { Object.assign(details[id].apply_now, more); state.tell(id); };
 	state.onPlant = (id) => { const x = fixture('detail_ahead'); Object.assign(details[id], { state: x.state, decision: x.decision, merge: x.merge, apply: x.apply, remote: x.remote }); state.tell(id); };
 	const ACTS = {
+		plan: (d, b) => Object.assign(d, { state: 'planned', plan: { by: 'admin', at: '', round: b.round, steps: b.steps.map((text) => ({ text })) }, plan_view: { budget_usd: 10, states: b.steps.map(() => ''), next: 1 } }),
 		'apply-now': (d, b) => Object.assign(d, { can: undefined, apply_now: undefined, decision: { ...d.decision, apply_now: { by: 'admin', at: '2026-12-15T16:10:00Z', why: b.why, along: b.along } } }),
 		'apply-again': (d) => Object.assign(d, { state: 'applying', can: undefined, apply_again: undefined, apply_runs: undefined, again: { by: 'admin', at: '2026-12-15T16:20:00Z' } }),
 		stop: (d, b) => withdrawn[b.phase]
@@ -307,13 +312,14 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (res.destroyed) return;
 			res.writeHead(200, { 'content-type': 'application/json' }).end(body); return;
 		}
-		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|revert|events|lost|stop|pickup|drop))?$/.exec(path);
+		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|plan-step|plan|revert|events|lost|stop|pickup|drop))?$/.exec(path);
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
 			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : m[1] === 'r-stays' && state.staysAnswer || state.lostAnswer)); return; }
 			if (m[2] === 'revert' && state.refuseRevert) { Object.assign(details[m[1]], state.refuseRevert); res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'wrong_state', message: "store: request is applied: it can't be taken out alone: a later change overlaps with it" } })); return; }
 			if (m[2] === 'revert') { const chunks = []; for await (const c of req) chunks.push(c); const body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); state.decisions.push({ id: m[1], action: 'revert', origin, ...(body.together ? { together: body.together } : {}) }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
+			if (m[2] === 'plan-step') { const chunks = []; for await (const c of req) chunks.push(c); state.decisions.push({ id: m[1], action: m[2], origin, body: Buffer.concat(chunks).toString() }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-step"}'); return; }
 			if (m[1] === 'r-revlost' && m[2] === 'approve') { // it knows the ticks of now only
 				const chunks = []; for await (const c of req) chunks.push(c);
 				const body = JSON.parse(Buffer.concat(chunks).toString());

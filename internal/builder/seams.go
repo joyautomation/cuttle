@@ -123,6 +123,7 @@ type Ingested struct {
 	Skipped    []string  // tool output and built binaries left out (gitws.Skip, ELF files), for the record
 	Unexpected []string  // the skipped that aren't known tool output (ELF files): shown amber
 	Questions  string    // QUESTIONS.md, as plain text; "" if none
+	Plan       string    // PlanFile, the same
 }
 
 // Refusal is one path ingest would not take, and why.

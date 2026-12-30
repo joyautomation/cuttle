@@ -22,6 +22,7 @@ const (
 	Rejected    State = "rejected"     // terminal
 	ApplyFailed State = "apply-failed" // terminal: main keeps the commit; the unit was rolled back. Only a person's Try again leaves it
 	Failed      State = "failed"       // terminal: a builder error left nothing to review
+	Planned     State = "planned"      // terminal: it became a list of steps that a person approved (Request.Plan). It changes nothing itself
 )
 
 // States lists every state, in lifecycle order.
@@ -32,7 +33,7 @@ const (
 	Unconfirmed State = "unconfirmed"  // merged; no unit here has it, and units elsewhere can run it
 )
 
-var States = []State{Queued, Working, Questions, Gating, Review, Approved, Applying, Applied, Rejected, ApplyFailed, Failed}
+var States = []State{Queued, Working, Questions, Gating, Review, Approved, Applying, Applied, Rejected, ApplyFailed, Failed, Planned}
 
 // transitions is the whole state machine. Anything not listed is refused.
 var transitions = map[State][]State{
@@ -55,6 +56,7 @@ var transitions = map[State][]State{
 	Questions: {
 		Queued,   // the person answered
 		Rejected, // the person gave up instead
+		Planned,  // the round brought a list of steps, and the person approved it
 	},
 	Gating: {
 		Working,  // the gate failed and round < 3, and the round's lease is live: the same runner goes on

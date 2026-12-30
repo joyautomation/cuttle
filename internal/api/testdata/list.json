@@ -7,7 +7,9 @@
     {"id": "r-20261209-0005", "title": "Label the bypass valve", "state": "queued", "round": 0, "cost_usd": 0,
      "by": "bob", "created_at": "2026-12-09T17:50:00Z", "updated_at": "2026-12-09T17:50:00Z", "unit": "overview", "flags_count": 0, "waiting": "labels", "picked_by": "admin"},
     {"id": "r-20261209-0004", "title": "Raise the level limit", "state": "approved", "round": 1, "cost_usd": 0.31,
-     "by": "admin", "created_at": "2026-12-09T17:40:00Z", "updated_at": "2026-12-09T17:48:00Z", "unit": "lift-station", "flags_count": 0, "remote_wait": "ci"}
+     "by": "admin", "created_at": "2026-12-09T17:40:00Z", "updated_at": "2026-12-09T17:48:00Z", "unit": "lift-station", "flags_count": 0, "remote_wait": "ci"},
+    {"id": "r-20261209-0010", "title": "A pumping station with two wells, a tank and a booster", "state": "questions", "round": 2, "cost_usd": 0.44,
+     "by": "admin", "created_at": "2026-12-09T17:30:00Z", "updated_at": "2026-12-09T17:35:00Z", "unit": "", "flags_count": 0, "plan": true}
   ],
-  "next_cursor": "r-20261209-0004"
+  "next_cursor": "r-20261209-0010"
 }

@@ -5,6 +5,7 @@
 	import Card from './Card.svelte';
 	import Composer from './Composer.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
+	import { stepsEdited } from './plan';
 	import { aheadNotice, reportedState, followLines, reportedLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { refused, RETRY, rowNotes, startFeed } from './panel';
@@ -15,7 +16,7 @@
 	// An expired session sends the person to sign in, then back here.
 	// Not while something typed would be lost with the page: then the page says so and stays.
 	let ended = $state(false);
-	const typed = () => (begun && holds) || [...drafts.values()].some((d) => [d.comment, d.reason, d.withdraw, d.mine, ...d.answers].some((s) => s.trim()));
+	const typed = () => (begun && holds) || [...drafts.values()].some((d) => stepsEdited(d) || [d.comment, d.reason, d.withdraw, d.mine, ...d.answers].some((s) => s.trim()));
 	const client = makeClient(FRONT, async (...a) => { const r = await fetch(...a); if (r.ok) ended = false; return r; },
 		() => { if (typed()) ended = true; else location.assign(loginUrl(FRONT)); });
 	// The new request's own client doesn't leave the page when the session has ended: the text would be lost. The form says so instead.

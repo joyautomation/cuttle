@@ -13,6 +13,7 @@ var allowed = map[[2]State]bool{
 	{Approved, Applying}: true, {Approved, Queued}: true, {Approved, Review}: true, {Approved, Failed}: true, {Approved, Rejected}: true,
 	{Applying, Applied}: true, {Applying, ApplyFailed}: true,
 	{ApplyFailed, Applying}: true,
+	{Questions, Planned}:    true,
 }
 
 func TestTransitions(t *testing.T) {
@@ -30,7 +31,7 @@ func TestTransitions(t *testing.T) {
 }
 
 func TestTerminal(t *testing.T) {
-	want := map[State]bool{Applied: true, Rejected: true, ApplyFailed: true, Failed: true}
+	want := map[State]bool{Applied: true, Rejected: true, ApplyFailed: true, Failed: true, Planned: true}
 	for _, s := range States {
 		if s.Terminal() != want[s] {
 			t.Errorf("%s.Terminal() = %v", s, s.Terminal())
@@ -42,7 +43,7 @@ func TestTerminal(t *testing.T) {
 // request files.
 func TestWireStrings(t *testing.T) {
 	want := []string{"queued", "working", "questions", "gating", "review", "approved", "applying",
-		"applied", "rejected", "apply-failed", "failed"}
+		"applied", "rejected", "apply-failed", "failed", "planned"}
 	if len(States) != len(want) {
 		t.Fatalf("%d states, want %d", len(States), len(want))
 	}

@@ -29,12 +29,12 @@ describe('fixtures match the overlay types', () => {
 		expect([d.by, d.via, d.agent_rounds]).toEqual(['admin', 'laptop', 3]);
 		expect([d.answers[0].via, d.comments[0].via]).toEqual(['laptop', 'desk']);
 		expect(d.answers[1]).not.toHaveProperty('via');
-		expect(fx<ListResponse>('list').requests.map((r) => r.via)).toEqual([undefined, 'laptop', undefined, undefined]);
+		expect(fx<ListResponse>('list').requests.map((r) => r.via)).toEqual([undefined, 'laptop', undefined, undefined, undefined]);
 	});
 	it('the list says who picked a request up and what waits for the remote; the detail what its reader may do', () => {
 		const l = fx<ListResponse>('list').requests;
-		expect(l.map((r) => r.picked_by)).toEqual([undefined, undefined, 'admin', undefined]);
-		expect(l.map((r) => r.remote_wait)).toEqual([undefined, undefined, undefined, 'ci']);
+		expect(l.map((r) => r.picked_by)).toEqual([undefined, undefined, 'admin', undefined, undefined]);
+		expect(l.map((r) => r.remote_wait)).toEqual([undefined, undefined, undefined, 'ci', undefined]);
 		expect(fx<Detail>('detail_waiting').can).toEqual(['drop']);
 		expect(fx<Detail>('detail_remote').can).toEqual(['stop-ci']);
 		expect(fx<Detail>('detail_gating').can).toEqual(['stop-checks']);

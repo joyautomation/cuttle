@@ -265,6 +265,12 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
 
 The approved change is a commit in the system repository: `git -C ~/cuttle-demo/system.git log --oneline`.
 
+When a request is too big for one change, the agent can propose a list of steps instead. The list says **a plan to approve**,
+and the card shows the steps. Reword, move or remove them, then press **Approve this list**. That approves no change and starts
+nothing: the request is then **planned**, and its card files one step at a time, the next one when the step before it is applied.
+Each step is a request of its own, with its own checks, its own approval and its own budget. When a step was rejected or failed,
+the card offers the same step again. An approved step can't be reworded or skipped yet: file what is left as ordinary requests.
+
 To undo a change, press **Revert this change** on its card. It takes out only that change: later ones stay, and the card
 names them. That files a request of its own, which is checked and approved like any other. With later changes in it, that
 mix has not run on the plant before, and the card says so. When a later change overlaps with it, the change can't be taken
@@ -519,6 +525,11 @@ that units on other instances can run it.
 Before you go back to an older version, finish or reject every **revert of several changes** that is still open: approve
 it and wait until its card says **applied**, or reject it. An older version can't tell what such a request is to take out.
 It never does only a part of it, but it can fail it, with words that don't say why (such as "the step failed 3 times").
+
+An older version doesn't know plans either. Before you go back, approve or reject every **plan to approve**: there, such a card
+shows no list and offers nothing to press. A **planned** request keeps its list, but the card there doesn't show it, and no step can be
+filed. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
+version then saves it without its list, for good. Steps that are filed already go on as ordinary requests.
 One that is applied stays applied, but an older version doesn't know which changes it took out: it offers to revert them again.
 
 To see whether one is open, look for a request in the list whose title begins with **Revert 2 changes**, **Revert 3

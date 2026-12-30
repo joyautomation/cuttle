@@ -1,0 +1,38 @@
+{
+  "id": "r-20261209-0012",
+  "title": "Add two well pumps to the unit tank. One starts at 40 %, both at 25 %, and they ",
+  "text": "Add two well pumps to the unit tank. One starts at 40 %, both at 25 %, and they stop at 85 %.\nThey change over after each start.",
+  "by": "admin",
+  "created_at": "2026-12-09T18:20:00Z",
+  "updated_at": "2026-12-09T18:22:10Z",
+  "state": "queued",
+  "refs": [],
+  "where": {
+    "instance": "dev-1",
+    "unit": "",
+    "page": "/"
+  },
+  "attachments": [],
+  "base": "",
+  "branch": "",
+  "rounds": [],
+  "answers": [],
+  "comments": [],
+  "flags": [],
+  "round": 0,
+  "timed_out": false,
+  "cost_usd": 0,
+  "diff": {
+    "screens": [],
+    "logic": [],
+    "tests": [],
+    "config": [],
+    "system": []
+  },
+  "twins": [],
+  "of_plan": {
+    "wish": "r-20261209-0010",
+    "step": 2,
+    "of": 3
+  }
+}

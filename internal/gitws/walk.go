@@ -114,6 +114,7 @@ type walker struct {
 	skipped    []string // tool output (Skip) and built binaries: neither taken nor refused, and the parent's entries there stay
 	unexpected []string // the skipped that aren't known tool output (built binaries)
 	questions  []walked // every QUESTIONS.md, at any depth: top level first, then by path
+	plan       string   // builder.PlanFile at the top, when the parent has no file of that name
 	total      int64
 	n          int
 }
@@ -225,9 +226,14 @@ func (w *walker) dir(fd int, rel string, depth int) error {
 			}
 		case syscall.S_IFREG:
 			top := name == "QUESTIONS.md" // at any depth: the agent may put it in a unit's folder
+			// A repo's own file of that name is a file like any other.
+			_, own := w.base[p]
+			plan := p == builder.PlanFile && !own
 			max := w.r.MaxFile
 			if top {
 				max = w.r.MaxQuestions
+			} else if plan {
+				max = builder.MaxPlanFile
 			}
 			data, why := w.file(fd, name, &st, max)
 			if why != "" {
@@ -245,6 +251,10 @@ func (w *walker) dir(fd int, rel string, depth int) error {
 			x := walked{path: p, mode: mode, data: data, size: len(data)}
 			if top {
 				w.questions = append(w.questions, x)
+				continue
+			}
+			if plan {
+				w.plan = strings.ToValidUTF8(string(data), "\uFFFD")
 				continue
 			}
 			if treetar.IsELF(data) {

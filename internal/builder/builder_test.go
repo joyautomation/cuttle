@@ -839,7 +839,7 @@ func TestAttachmentsReachTheAgent(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "a1"), []byte("PDF"), 0o600)
 	e.step()
 	got := e.want(r.ID, store.Review)
-	if !strings.Contains(Brief(got, got.Rounds[0], "", "", false, false), "/cuttle/attachments/") {
+	if !strings.Contains(Brief(got, got.Rounds[0], "", "", false, false, false), "/cuttle/attachments/") {
 		t.Error("brief doesn't name the attachments")
 	}
 }
