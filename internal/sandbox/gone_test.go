@@ -110,6 +110,63 @@ func TestTheSandboxEndsWhenItsPipeCloses(t *testing.T) {
 	}
 }
 
+// waitOwnSession returns once the child of bubblewrap, process pid, has a session of its own.
+func waitOwnSession(t *testing.T, pid int) {
+	t.Helper()
+	for until := time.Now().Add(10 * time.Second); ; {
+		b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", pid, pid))
+		child, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		if child > 0 {
+			if s, err := unix.Getsid(child); err == nil && s == child {
+				return
+			}
+		}
+		if time.Now().After(until) {
+			t.Fatal("the child has no session of its own")
+		}
+	}
+}
+
+// A command that runs in a sandbox whose bubblewrap is dead, and that isn't bound to it, ends
+// with the pipe too, and so does its child in a session of its own.
+func TestTheSandboxEndsWithoutBubblewrap(t *testing.T) {
+	for range 100 {
+		mark := "mark-" + randHex(8)
+		var out strings.Builder
+		h := startStubborn(t, mark, &out)
+		waitOwnSession(t, h.cmd.Process.Pid)
+		fd, err := unix.FcntlInt(h.ctl.Fd(), unix.F_DUPFD_CLOEXEC, 0) // stays open when Start's is closed
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctl := os.NewFile(uintptr(fd), "ctl")
+		h.cmd.Process.Signal(syscall.SIGKILL)
+		up := false
+		for i := 0; i < 500 && !up; i++ {
+			runs, waits := marked(mark)
+			if len(runs)+len(waits) == 0 {
+				break // it was bound to bubblewrap already
+			}
+			up = len(runs) >= 4 // process 1, the helper, the command, its child
+			time.Sleep(10 * time.Millisecond)
+		}
+		ctl.Close()
+		waitRun(t, h, "the pipe closed")
+		runs, waits := marked(mark)
+		for i := 0; i < 500 && len(runs)+len(waits) > 0; i++ {
+			time.Sleep(10 * time.Millisecond)
+			runs, waits = marked(mark)
+		}
+		if len(runs)+len(waits) > 0 {
+			t.Fatalf("left: %q %q", runs, waits)
+		}
+		if up {
+			return
+		}
+	}
+	t.Fatal("bubblewrap was never killed in time")
+}
+
 // bubblewrap killed once its child has a session of its own, so is out of its group, and mostly
 // before the child is bound to it.
 func TestBubblewrapKilledWhileItsChildLeavesTheGroup(t *testing.T) {
@@ -117,19 +174,7 @@ func TestBubblewrapKilledWhileItsChildLeavesTheGroup(t *testing.T) {
 		mark := "mark-" + randHex(8)
 		var out strings.Builder
 		h := startStubborn(t, mark, &out)
-		pid := h.cmd.Process.Pid
-		for until := time.Now().Add(10 * time.Second); ; {
-			b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", pid, pid))
-			child, _ := strconv.Atoi(strings.TrimSpace(string(b)))
-			if child > 0 {
-				if s, err := unix.Getsid(child); err == nil && s == child {
-					break
-				}
-			}
-			if time.Now().After(until) {
-				t.Fatal("the child has no session of its own")
-			}
-		}
+		waitOwnSession(t, h.cmd.Process.Pid)
 		h.cmd.Process.Signal(syscall.SIGKILL)
 		waitRun(t, h, "bubblewrap killed")
 		for i := 0; ; i++ {
