@@ -525,11 +525,6 @@ that units on other instances can run it.
 Before you go back to an older version, finish or reject every **revert of several changes** that is still open: approve
 it and wait until its card says **applied**, or reject it. An older version can't tell what such a request is to take out.
 It never does only a part of it, but it can fail it, with words that don't say why (such as "the step failed 3 times").
-
-An older version doesn't know plans either. Before you go back, approve or reject every **plan to approve**: there, such a card
-shows no list and offers nothing to press. A **planned** request keeps its list, but the card there doesn't show it, and no step can be
-filed. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
-version then saves it without its list, for good. Steps that are filed already go on as ordinary requests.
 One that is applied stays applied, but an older version doesn't know which changes it took out: it offers to revert them again.
 
 To see whether one is open, look for a request in the list whose title begins with **Revert 2 changes**, **Revert 3
@@ -539,6 +534,11 @@ changes** and so on, and that isn't **applied**, **rejected** or **failed**. In 
 ```sh manual
 grep -lE '"revert_of": "[^" ]+ ' ~/cuttle-demo/state/requests/*.json | xargs -r grep -HE '^  "state"'
 ```
+
+An older version doesn't know plans either. Before you go back, approve or reject every **plan to approve**: there, such a card
+shows no list and offers nothing to press. A **planned** request keeps its list, but the card there doesn't show it, and no step can be
+filed. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
+version then saves it without its list, for good. Steps that are filed already go on as ordinary requests.
 
 ## More
 
