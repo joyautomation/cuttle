@@ -266,15 +266,18 @@ func TestAFileThatCantBeReadStays(t *testing.T) {
 	data, id, good := looseOf(t)
 	junk := filepath.Join(t.TempDir(), "junk")
 	must(t, os.WriteFile(junk, []byte("junk"), 0o644))
-	for how, plant := range map[string]func(p string) error{
+	for how, c := range map[string]struct {
+		plant func(p string) error
+		says  string
+	}{
 		// Its reads give EIO.
-		"a read error": func(p string) error { return os.Symlink("/proc/self/mem", p) },
-		"a directory":  func(p string) error { return os.Mkdir(p, 0o755) },
-		"no permission": func(p string) error {
+		"a read error": {func(p string) error { return os.Symlink("/proc/self/mem", p) }, "can't be read"},
+		"a directory":  {func(p string) error { return os.Mkdir(p, 0o755) }, "can't be read"},
+		"no permission": {func(p string) error {
 			return os.WriteFile(p, good[:len(good)/2], 0)
-		},
+		}, "permission denied"},
 		// Read and found wrong, but no file of git's.
-		"a link to junk": func(p string) error { return os.Symlink(junk, p) },
+		"a link to junk": {func(p string) error { return os.Symlink(junk, p) }, "isn't a plain file"},
 	} {
 		t.Run(how, func(t *testing.T) {
 			if how == "no permission" && os.Geteuid() == 0 {
@@ -285,10 +288,10 @@ func TestAFileThatCantBeReadStays(t *testing.T) {
 			dir := export(t, r, main)
 			write(t, dir, "units/x/a.txt", string(data))
 			must(t, os.MkdirAll(filepath.Dir(p), 0o755))
-			must(t, plant(p))
+			must(t, c.plant(p))
 			before, err := os.Lstat(p)
 			must(t, err)
-			if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil || !strings.Contains(err.Error(), p) {
+			if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), c.says) {
 				t.Errorf("%v", err)
 			}
 			if after, err := os.Lstat(p); err != nil || !os.SameFile(before, after) {

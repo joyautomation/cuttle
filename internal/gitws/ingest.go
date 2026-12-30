@@ -896,8 +896,8 @@ func (r *Repo) catBlobs(ctx context.Context, keys []string, ents map[string]entr
 		cmd.Process.Kill()
 	}
 	werr := cmd.Wait()
-	if cut != "" { // git's own words are whole only after Wait
-		return fmt.Errorf("gitws: cat-file can't read object %s: %w %s", cut, ferr, strings.TrimSpace(errb.String()))
+	if cut != "" && ctx.Err() == nil { // git's own words are whole only after Wait
+		return fmt.Errorf("gitws: cat-file can't read object %s: %w: %s", cut, ferr, strings.TrimSpace(errb.String()))
 	}
 	if ferr != nil {
 		return ferr
