@@ -89,6 +89,7 @@
   "saved": [
     {"unit": "lift-station", "at": "2026-12-09T18:02:11Z", "lines": [{"kind": "lost-type", "names": ["LevelSP"], "more": 1}], "stays": [{"kind": "stays-init", "names": ["MinSpeedHz"], "more": 1}]},
     {"unit": "overview", "at": "2026-12-09T18:02:11Z", "why": "moved"},
-    {"unit": "booster", "at": "2026-12-09T18:02:11Z", "why": "down", "written": "2026-12-08T06:40:00Z"}
+    {"unit": "booster", "at": "2026-12-09T18:02:11Z", "why": "down", "written": "2026-12-08T06:40:00Z"},
+    {"unit": "intake", "at": "2026-12-09T18:02:11Z", "why": "remade", "runs": true}
   ]
 }
