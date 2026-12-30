@@ -432,14 +432,14 @@ func TestWhatHasNoDrawingRound(t *testing.T) {
 	})
 }
 
-// Only what is new goes back. A look at the base that gives nothing makes all of it new.
+// What main has too goes along as an old one. A look at the base that gives nothing makes all of it new.
 func TestOnlyNewWarningsGoBack(t *testing.T) {
 	for _, c := range []struct {
 		what string
 		look func(e *env)
 		want []string
 	}{
-		{"one is on main", func(*env) {}, []string{"pipe P1 runs off"}},
+		{"one is on main", func(*env) {}, []string{"pipe P1 runs off", "old*"}},
 		{"the look fails", func(e *env) {
 			e.b.Gate = lookGate{e.gate, func(ctx context.Context) error { return errors.New("no sandbox") }}
 		}, []string{"old", "pipe P1 runs off"}},
@@ -472,6 +472,9 @@ func TestOnlyNewWarningsGoBack(t *testing.T) {
 			r := e.want(id, store.Working)
 			var got []string
 			for _, w := range r.Rounds[0].DrawingBack.Warnings {
+				if w.Old {
+					w.Message += "*"
+				}
 				got = append(got, w.Message)
 			}
 			if !slices.Equal(got, c.want) {
@@ -801,7 +804,10 @@ func TestSortDrawing(t *testing.T) {
 			e.ws.commitOnMain(map[string]string{"units/lift/x": "x"})
 			id := e.create("x", "lift")
 			e.upload()
-			r := e.get(id)
+			r, err := e.b.Store.Transition(id, store.Gating, store.From(store.Working, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
 			e.gate.says = func(GateSpec) []store.GateStep { return steps(c.base) }
 			f, err := e.b.sortDrawing(e.ctx, r, r, steps(c.now), c.changed)
 			if err != nil {
@@ -828,7 +834,7 @@ func TestSortDrawing(t *testing.T) {
 
 // An old warning goes along, stays, and gets no round dropped. The brief says that it is old.
 func TestAnOldWarningThatStays(t *testing.T) {
-	for _, second := range []string{"echo old > " + warnFile, "touch units/lift/programs/x.st"} {
+	for _, second := range []string{"echo old > " + warnFile, "mkdir -p units/lift/programs; touch units/lift/programs/x.st"} {
 		e := drawEnv(t, second)
 		e.ws.commitOnMain(map[string]string{warnFile: "old\n"})
 		id, l := e.lease()
@@ -1054,7 +1060,7 @@ func TestADrawingRoundThatDeletesAScreen(t *testing.T) {
 				}
 				return
 			}
-			if len(r.Rounds) != 1 || !reflect.DeepEqual(d, &store.Drawing{State: store.DrawingDropped, Why: store.DrawingDeleted, Also: c.gone}) {
+			if len(r.Rounds) != 1 || !reflect.DeepEqual(d, &store.Drawing{State: store.DrawingDropped, Why: store.DrawingDeleted, Also: c.gone, Sent: sentPipe}) {
 				t.Fatalf("%d rounds, %+v", len(r.Rounds), d)
 			}
 			if err := e.approve(id); err != nil {
@@ -1079,8 +1085,9 @@ func TestASecondWarningInTheSameWordsIsNew(t *testing.T) {
 	id := e.create("x", "lift")
 	e.upload()
 	e.steps()
-	if r := e.want(id, store.Working); len(r.Rounds[0].DrawingBack.Warnings) != 1 {
-		t.Errorf("%+v", r.Rounds[0].DrawingBack)
+	r := e.want(id, store.Working)
+	if w := r.Rounds[0].DrawingBack.Warnings; len(w) != 2 || w[0].Old || !w[1].Old {
+		t.Errorf("%+v", w)
 	}
 }
 
