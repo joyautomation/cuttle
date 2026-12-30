@@ -20,14 +20,15 @@ const (
 	placeBefore               // one had
 )
 
-// words are what the red flag of such a unit says beside the key. Whatever Cuttle still has of
-// the unit from then is loaded, over the values that the unit runs with.
+// words are what the red flag of such a unit says beside the key. Cuttle sets the saved file aside
+// once a version without a place runs. It can still be there: that failed, or the unit was deleted and
+// made again. Then it is loaded.
 func (p place) words() string {
 	switch p {
 	case placeBefore:
-		return ". This unit kept values before. If they are still there, it starts with those old ones, over what runs now"
+		return ". This unit kept values before. If Cuttle set those aside while the unit had no place for them, it starts from its initial values. If they are still in its saved file, it starts with those old ones. Either way, what it runs with now is not kept"
 	case placeUnknown:
-		return ". It can't be told whether this unit kept values before. If it did and they are still there, it starts with those old ones, over what runs now"
+		return ". It can't be told whether this unit kept values before. If it did and they are still in its saved file, it starts with those old ones, else from its initial values. Either way, what it runs with now is not kept"
 	}
 	return ""
 }

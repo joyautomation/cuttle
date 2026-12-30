@@ -19,11 +19,16 @@ import (
 // cuttle serve ends while it waits for a changed unit that never becomes healthy: it is
 // killed, or told to stop. The next one puts the unit back on what it ran before, and ends
 // the change with that.
-func TestServeKilledInTheHealthWait(t *testing.T)  { endsInTheApply(t, syscall.SIGKILL, false) }
-func TestServeStoppedInTheHealthWait(t *testing.T) { endsInTheApply(t, syscall.SIGTERM, false) }
+func TestServeKilledInTheHealthWait(t *testing.T)  { endsInTheApply(t, syscall.SIGKILL, false, true) }
+func TestServeStoppedInTheHealthWait(t *testing.T) { endsInTheApply(t, syscall.SIGTERM, false, true) }
 
 // The same when it is told to stop before the apply touches a unit, while it reads system.yaml.
-func TestServeStoppedBeforeTheFirstUnit(t *testing.T) { endsInTheApply(t, syscall.SIGTERM, true) }
+func TestServeStoppedBeforeTheFirstUnit(t *testing.T) { endsInTheApply(t, syscall.SIGTERM, true, true) }
+
+// And with a unit that has no place to save in: it goes back the same way, and gets no file.
+func TestServeKilledWithAUnitThatSavesNothing(t *testing.T) {
+	endsInTheApply(t, syscall.SIGKILL, false, false)
+}
 
 // slowGit is a PATH whose git takes a second for a whole tree (an export) once flag is there,
 // and notes in hits which one.
@@ -44,9 +49,13 @@ exec %q "$@"
 	return dir + ":" + os.Getenv("PATH"), flag, hits
 }
 
-func endsInTheApply(t *testing.T, how syscall.Signal, early bool) {
+func endsInTheApply(t *testing.T, how syscall.Signal, early, place bool) {
+	manifest := "name: lift\n"
+	if place {
+		manifest += "retain: {}\n"
+	}
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n",
-		map[string]string{"units/lift/nautilus.yaml": "name: lift\nretain: {}\n"})
+		map[string]string{"units/lift/nautilus.yaml": manifest})
 	e.script("naut", servingNaut(t))
 	args := []string{"--fake-agent", e.script("agent", agentEdits)}
 	env := []string{"CUTTLE_DEV_UNSAFE=1"}
@@ -168,6 +177,12 @@ func endsInTheApply(t *testing.T, how syscall.Signal, early bool) {
 	}
 	if pids = controllers(t, e.state); len(pids) != 1 {
 		t.Fatalf("controllers %v", pids)
+	}
+	if !place {
+		if _, err := os.Lstat(filepath.Join("/proc", fmt.Sprint(pids[0]), "cwd", "retain.json")); !os.IsNotExist(err) {
+			t.Errorf("a unit without a place was given a file: %v", err)
+		}
+		return
 	}
 	// After a kill nothing was put back, so the next start does it: it follows at once.
 	if b, err := os.ReadFile(filepath.Join("/proc", fmt.Sprint(pids[0]), "cwd", "retain.json")); err != nil || string(b) != before {

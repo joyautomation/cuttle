@@ -149,7 +149,8 @@ func hostile(v reflect.Value, field string) {
 
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
-	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file"}
+	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
+	"starts_from_initial_values"}
 
 // checkWords walks an answer: others' words only where they may be, and no
 // key, hidden character or name as a JSON key anywhere.
@@ -288,6 +289,21 @@ func TestGetRequestTitleAndWaiting(t *testing.T) {
 	}
 	if v.Waiting == nil || v.Waiting.By != byCuttle || !strings.HasPrefix(v.Waiting.Text, "labels.yaml on main") {
 		t.Errorf("waiting: %s", s)
+	}
+}
+
+// It says which units start from their initial values, and where the old ones are.
+func TestGetRequestSaysWhatStartsFresh(t *testing.T) {
+	e := setup(t)
+	cs := e.connect("laptop")
+	for _, units := range [][]string{nil, {"lift"}} {
+		e.f.detail = aDetail()
+		e.f.detail.StartsFresh = units
+		var v requestView
+		s := e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v)
+		if !slices.Equal(v.StartsFresh, units) || strings.Contains(s, "start from their initial values") != (units != nil) || (v.SavedValues != "") != (units != nil) {
+			t.Errorf("%v: %s", units, s)
+		}
 	}
 }
 

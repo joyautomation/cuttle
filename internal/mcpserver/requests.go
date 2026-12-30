@@ -77,6 +77,9 @@ type requestView struct {
 	Waiting     *words      `json:"waiting,omitempty"`
 	RemotePhase string      `json:"remote_phase,omitempty"`
 	Applied     *bool       `json:"applied,omitempty"`
+	// StartsFresh are units, SavedValues what that means.
+	StartsFresh []string `json:"starts_from_initial_values,omitempty"`
+	SavedValues string   `json:"saved_values,omitempty"`
 	// NotConfirmed are units of the change that another instance runs.
 	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
 
@@ -219,6 +222,10 @@ const (
 // (2000 bytes when there are several), and an answer should be to all of it.
 const maxQuestion = 16<<10 + 200
 
+// startsFresh is what the card says of such a unit, without its values.
+const startsFresh = "If this is approved, these units start from their initial values: what they run with now is saved nowhere. " +
+	"A revert can put back old values, but only those that a person ticks. The values are on the review card on Cuttle's front page, for a person alone."
+
 func (a requestArgs) subject() string { return a.ID }
 func (a diffArgs) subject() string    { return a.ID }
 
@@ -342,6 +349,12 @@ func viewRequest(d api.Detail) requestView {
 		RevertOf: string(d.RevertOf), Reverts: d.Reverts, Attachments: len(d.Attachments),
 		Questions: []question{}, Assumptions: []words{}, Overrides: []words{}, Flags: []flagView{}, Gate: []gateView{}, Files: []fileView{},
 		Answers: []answerView{}, Comments: []comment{}}
+	for _, u := range d.StartsFresh {
+		v.StartsFresh = append(v.StartsFresh, name(u))
+	}
+	if len(v.StartsFresh) > 0 {
+		v.SavedValues = startsFresh
+	}
 	if d.Apply != nil {
 		v.NotConfirmed = notConfirmed(d.Apply.Elsewhere)
 		if d.State != store.Unconfirmed && (!d.Apply.NoneHere || !d.Apply.OK) {

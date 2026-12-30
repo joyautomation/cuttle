@@ -146,10 +146,13 @@ const (
 	LostSubstitute  = "lost-substitute"   // ended: the input shows its live value again
 	LostSome        = "lost-some"         // more, and nobody can say which
 	LostNotCompared = "lost-not-compared" // whether names are gone isn't known
-	LostNoStore     = "lost-no-store"     // the version saves nothing where Cuttle keeps it, the one before did: the old values stay in a copy, and a revert has them again only if a person ticks them
+	LostNoStore     = "lost-no-store"     // the version saves nothing where Cuttle keeps it, the one before did: the old values stay kept, and the card of a revert says whether it starts with them
 	// The same, but whether the version before saved can't be read: nothing is said of a revert.
 	LostNoStoreUnsure = "lost-no-store-unsure"
 	LostAll           = "lost-all" // the saved file couldn't be read: nothing was taken over
+	// The version started from its initial values: what the unit had was set aside when one without a
+	// place to save ran, and no result had said so.
+	LostAside = "lost-aside"
 )
 
 // Kinds of a line in UnitApply.Stays and SavedCheck.Stays, in the order in which they are listed.
@@ -241,6 +244,9 @@ const (
 	UndoneRest              = "rest"
 	UndoneOther             = "other"   // something else, alone: no other line says that anything differs
 	UndoneUnknown           = "unknown" // the two can't be compared
+	// First of its lines, and Back is false: the version that the unit went back to started from its
+	// initial values. The other lines are what the unit had saved, at At.
+	UndoneInitial = "from-initial"
 )
 
 // ApplyResult is the outcome of an apply. OK is true only if every unit is

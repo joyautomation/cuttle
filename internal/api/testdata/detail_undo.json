@@ -197,6 +197,9 @@
       "fresh": true
     }
   ],
+  "starts_fresh": [
+    "lift-station"
+  ],
   "override": {
     "hash": "4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f",
     "failed": [

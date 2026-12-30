@@ -526,8 +526,9 @@ export function undoneText(u: UnitApply): { head: string; lines: string[]; rest:
 	const rest = x.lines.find((l) => l.kind === 'rest');
 	return {
 		head: x.back ? `Everything that ${clean(u.unit)} had saved is back as it was on ${when(x.at)}, before this version started.`
+			: x.lines.some((l) => l.kind === 'from-initial') ? `Nothing was put back: ${clean(u.unit)} started from its initial values. Cuttle keeps a copy of what it had saved on ${when(x.at)}. In it:`
 			: `Nothing was put back: ${clean(u.unit)} goes on with what the failed version left. What differs from the copy of ${when(x.at)}:`,
-		lines: x.lines.filter((l) => l.kind !== 'rest').map((l) => {
+		lines: x.lines.filter((l) => l.kind !== 'rest' && l.kind !== 'from-initial').map((l) => {
 			const t = UNDONE[l.kind]?.[x.back ? 0 : 1] ?? 'Other changes', n = names(l);
 			return n ? `${t}: ${n}` : `${t}.`;
 		}),
@@ -545,7 +546,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 	const lines: { text: string; whole?: string }[] = [];
 	for (const l of x.lines) {
 		if (l.kind === 'lost-type' || l.kind === 'lost-gone') {
-			const why = l.kind === 'lost-type' ? 'Its type changed.' : 'This version no longer has it, or no longer saves it.';
+			const why = l.kind === 'lost-type' ? 'Its type changed.' : has('lost-aside') ? 'It started at its initial value.' : 'This version no longer has it, or no longer saves it.';
 			for (const name of l.names ?? []) {
 				const v = by?.values.find((y) => y.kind === l.kind && y.name === name);
 				const was = v?.was ? clean(v.was) : '', started = v?.started ? clean(v.started) : '';
@@ -553,8 +554,9 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 				lines.push({ text: `${clean(name)}${was ? `: was ${clip(was, LONG)}${started ? `, started at ${clip(started, LONG)}` : ''}` : ''}. ${why}`,
 					...(long ? { whole: `was ${was}${started ? `\nstarted at ${started}` : ''}` } : {}) });
 			}
-			if (l.more) lines.push({ text: `And ${l.more} more. ${why.replace('Its type', 'Their type').replaceAll(' it', ' them')}` });
-		} else if (l.kind === 'lost-substitute') {
+			if (l.more) lines.push({ text: has('lost-aside') ? `And ${l.more} more. They started at their initial values.` : `And ${l.more} more. ${why.replace('Its type', 'Their type').replaceAll(' it', ' them')}` });
+		} else if (l.kind === 'lost-aside') lines.push({ text: 'A version that saves nothing had run before this one, and no result said so. What was saved until then was set aside.' });
+		else if (l.kind === 'lost-substitute') {
 			for (const name of l.names ?? []) lines.push({ text: `The substitute on ${clean(name)} was ended; ${clean(name)} shows its live value again.` });
 			if (l.more) lines.push({ text: `${l.more} more substitutes were ended.` });
 		} else if (l.kind === 'lost-some') lines.push({ text: `Some ${n ? 'other ' : ''}values were not taken over. Cuttle can't say which.` });
@@ -570,7 +572,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : `Saved values of ${unit}`,
 		at: n && x.at && !x.at.startsWith('0001') ? `${n === 1 ? 'It was' : 'They were'} saved before this version started, ${when(x.at)}.` : undefined,
 		lines,
-		end: has('lost-no-store') ? 'Cuttle keeps a copy of what was saved. Reverting this change does not bring it back by itself: the unit then starts from its initial values, and the card of the revert offers the old ones to tick.'
+		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
 			: has('lost-no-store-unsure') ? undefined
 			: n || has('lost-some') || has('lost-all') ? n ? 'Reverting the change does not bring them back by itself: its card says which ones can be ticked to be put back. Or enter them again.' : 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
@@ -627,7 +629,7 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string], nam
 		head: n ? `Approving this loses ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}.` : `Approving this loses saved values of ${unit}.`,
 		at: at ? `Checked with what ${unit} had saved, ${at}.` : undefined,
 		lines,
-		end: has('lost-no-store') ? 'Cuttle keeps a copy of what was saved. Reverting this change does not bring it back by itself: the unit then starts from its initial values, and the card of the revert offers the old ones to tick.'
+		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
 			: has('lost-no-store-unsure') ? undefined
 			: 'A revert does not bring them back by itself: its card offers the old values to tick where it can. Write them down if they still matter.',
 		mild: false, left: true,
@@ -763,6 +765,7 @@ export function revertedText(name: string, x: RevertedUnit, many = false): { hea
 			key: backKey(name, v), ...(v.tick ? { tick: v.tick, put: was.length > 40 ? 'Put the old value back' : `Put ${was} back`, label: `Put the old value of ${clean(v.name)}${before} back` } : {}),
 			...(was.length > LONG || now.length > LONG ? { whole: `was ${was}${unsaid ? '' : `\n${now ? `now ${now}` : 'nothing saved now'}`}`, ...(v.cut ? { cut: true } : {}) } : {}) };
 	});
+	const unsaved = x.fresh || !x.why && x.values.every((v) => !v.now && !v.now_why); // nothing stays as it is then
 	const boxed = x.values.filter((v) => v.tick).map((v) => backKey(name, v));
 	if (new Set(boxed).size < boxed.length) lines.push({ text: 'Of a name with several old values only one can be put back: ticking one unticks the other.' });
 	if (x.more) lines.push({ text: `And ${x.more} more, not shown here.` });
@@ -775,7 +778,7 @@ export function revertedText(name: string, x: RevertedUnit, many = false): { hea
 	const barred = x.values.filter((v) => v.range).length, rest = n - boxes - barred, shown = rest - (x.more ?? 0), them = shown === 1 ? 'it' : 'them', matter = shown === 1 ? 'it still matters' : 'they still matter';
 	const others = `the other old ${shown === 1 ? 'value' : 'values'}`, part = !!x.more || x.values.some((v) => v.cut);
 	return {
-		head: boxes ? `${Change} lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}. ${x.fresh ? `Without a tick ${unit} starts from its initial ${n === 1 ? 'value' : 'values'}, not from ${n === 1 ? 'the old one' : 'these old ones'}.` : n === 1 ? 'It stays as it is now unless you tick it.' : 'They stay as they are now unless you tick them.'}`
+		head: boxes ? `${Change} lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}. ${unsaved ? `Without a tick ${unit} starts from its initial ${n === 1 ? 'value' : 'values'}, not from ${n === 1 ? 'the old one' : 'these old ones'}.` : n === 1 ? 'It stays as it is now unless you tick it.' : 'They stay as they are now unless you tick them.'}`
 			: `${Change} lost ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}, and the revert doesn't bring ${n === 1 ? 'it' : 'them'} back.`,
 		at: x.at && !x.at.startsWith('0001') ? `The old ${n === 1 ? 'value is' : 'values are'} from ${when(x.at)}, before ${many ? 'one of those changes' : 'that change'} started.` : undefined,
 		lines,

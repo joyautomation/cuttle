@@ -188,19 +188,30 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if err != nil {
 		return notCompared, nil, nil
 	}
+	none := h.savesNothing(unit)
+	from := c.from
 	// The list is of what the version started with, so with what was put back.
 	had := copied
 	copied = h.withPutBack(unit, commit, copied)
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
+	aside := h.untold(ctx, unit, cs)
+	if aside != nil {
+		put := saved(before) // what a person chose is there
+		b, rerr := readSavedFile(filepath.Join(h.beforeDir(unit), aside.name))
+		before = savedState{}
+		if unparsed = rerr != nil || parseSaved(b, &before) != nil; !unparsed {
+			before.without(put)
+		}
+		from, notCompared.At = aside.from, aside.at
+	}
 	if !unparsed && len(flat(before)) == 0 && len(before.Subst.Entries) == 0 {
 		return nil, nil, nil
 	}
-	none := h.savesNothing(unit)
 	wait, cancel := context.WithTimeout(ctx, lostWait)
 	defer cancel()
 	noStore := contract.LostNoStore
-	if none {
+	if none && aside == nil {
 		switch h.savedBefore(wait, unit, c.from) {
 		case savesNot:
 			return nil, nil, nil // the version before took nothing over either, and its revert brings nothing back
@@ -211,18 +222,28 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	lastErr, state := h.retainError(wait, unit)
 	known := state == stateOpen && !k.Own // after a kill this process isn't the one that loaded the copy
 	var after *savedState
-	if !unparsed && !none {
+	if !unparsed && !none && aside == nil {
 		after = h.firstSave(wait, unit)
 	}
 	if (after == nil || state == stateNone) && h.Ending() {
 		return nil, nil, contract.ErrCutOff // the next start looks again
 	}
-	if after == nil && (!none || noStore == contract.LostNoStoreUnsure) && ctx.Err() != nil {
+	if after == nil && aside == nil && (!none || noStore == contract.LostNoStoreUnsure) && ctx.Err() != nil {
 		return notCompared, nil, nil // not kept: a later start looks again
 	}
 	said := readLoad(h.logPath(unit))
-	f := lostFile{Commit: c.to, From: c.from, Open: state == stateOpen}
-	if none {
+	f := lostFile{Commit: c.to, From: from, Open: state == stateOpen}
+	if aside != nil {
+		kind := contract.LostAside
+		if none {
+			kind = contract.LostNoStore
+		}
+		if unparsed {
+			f.Lost = &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostSome}, {Kind: kind}}}
+		} else {
+			f.Lost, f.Values = allGone(before, kind)
+		}
+	} else if none {
 		f.Lost, f.Values = allGone(before, noStore)
 	} else if unparsed {
 		// naut may read what Cuttle can't.
@@ -240,7 +261,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		f.Stays = &contract.Lost{N: c.n, At: c.at, Lines: stayLines(f.StayValues)}
 	}
 	if f.Lost != nil {
-		f.Lost.N, f.Lost.At = c.n, c.at
+		f.Lost.N, f.Lost.At = c.n, notCompared.At
 	}
 	b, err := json.Marshal(f)
 	if err == nil {
@@ -251,6 +272,51 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	}
 	h.pruneLost(unit)
 	return f.Lost, f.Stays, nil
+}
+
+// untold is the copy with the values that were set aside before unit's last start, cs being its copies,
+// when no result says so: Cuttle ended before the one of the version that had them set aside. Nil
+// else, and when the start had saved values.
+func (h *NautHost) untold(ctx context.Context, unit string, cs []savedCopy) *savedCopy {
+	last := cs[len(cs)-1]
+	if last.size > 0 {
+		return nil
+	}
+	for i, c := range slices.Backward(cs[:len(cs)-1]) {
+		if _, err := os.Lstat(h.lostPath(unit, c.n)); err == nil {
+			return nil // also a later one: that start's result had it
+		}
+		if c.values() {
+			if h.savedBefore(ctx, unit, last.from) == savesSome {
+				return nil // that one had started without them already
+			}
+			return &cs[i]
+		}
+	}
+	return nil
+}
+
+// without takes out of s what is in put, by the names of saved.
+func (s *savedState) without(put map[string]json.RawMessage) {
+	for n := range s.Tags {
+		if put["tag "+n] != nil {
+			delete(s.Tags, n)
+		}
+	}
+	for inst, m := range s.Members {
+		for n := range m {
+			if put["member "+memberName(inst, n)] != nil {
+				delete(m, n)
+			}
+		}
+	}
+	for task, m := range s.Locals {
+		for n := range m {
+			if put["variable "+task+"."+n] != nil {
+				delete(m, n)
+			}
+		}
+	}
 }
 
 // notPutBack is now, what a version started with, without the values that a person had put back

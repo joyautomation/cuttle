@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -43,6 +44,17 @@ func (h *NautHost) RunOf(unit string) (run, commit string, began time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.roots[unit], h.units[unit], h.began[unit]
+}
+
+// SavedState names what unit has saved, as far as a check of a change goes by it: another run, or
+// saved values that were set aside in the same one, and it is another. "" when the unit doesn't run.
+func (h *NautHost) SavedState(unit string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.roots[unit] == "" {
+		return ""
+	}
+	return h.roots[unit] + "#" + strconv.Itoa(h.asides[unit])
 }
 
 // ShowsValues is "" when unit shows its live values without a sign-in of its own, else

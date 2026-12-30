@@ -65,6 +65,7 @@ type NautHost struct {
 	notCopied map[string]contract.NotCopied
 	read      map[string]bool      // unit -> the lines of its load in its log were read
 	began     map[string]time.Time // unit -> when its run was started
+	asides    map[string]int       // unit -> how often its saved values were set aside
 	trials    map[string]bool      // unit -> its trial copy is of the run that just ended
 	told      sync.Map             // the units of which this process gave a roll-back's list
 	puts      map[string]*putUse   // unit -> what a start on one commit puts back (putback.go)
@@ -441,7 +442,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		if kind == kindStart {
 			b = h.putIn(unit, commit, udir, nil, kept.Own, kept.Unread || none)
 		}
-		if len(b) == 0 || none {
+		if len(b) == 0 {
 			return kept, on, nil
 		}
 		return kept, on, writeSynced(filepath.Join(udir, retainFile), b) // the chosen values alone
@@ -552,6 +553,9 @@ var (
 // holds a retain file that we have no copy of.
 func (h *NautHost) saveRetain(unit, root string) error {
 	b, err := readSavedFile(filepath.Join(root, retainFile))
+	if errors.Is(err, os.ErrNotExist) && saves(root) == savesNot {
+		return nil // it has none to copy; what is still saved is an older version's
+	}
 	if err != nil {
 		if _, perr := os.Stat(h.retainPath(unit)); perr == nil && os.IsNotExist(err) {
 			log.Printf("cuttle: WARNING: %s: the run had no %s but the previous one did; its operator setpoints are not updated (the earlier copy is kept)", unit, retainFile)

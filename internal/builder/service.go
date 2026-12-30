@@ -623,6 +623,9 @@ func (s *Service) Get(ctx context.Context, c api.Caller, id string) (api.Detail,
 func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (api.Detail, error) {
 	d := s.bare(r)
 	d.Can = s.can(c, r)
+	if only(c, authz.Agent) == nil {
+		d.StartsFresh = s.Builder.StartsFresh(ctx, r)
+	}
 	if only(c, authz.Front) == nil && person(c) == nil {
 		d.Saved = s.Builder.SavedChecks(ctx, r)
 		d.AlsoPuts = s.Builder.AlsoPuts(ctx, r)
@@ -1007,6 +1010,9 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	defer func() { settle(approved) }()
 	var stays []contract.UnitStays
 	if r, err := s.get(id); err == nil {
+		if r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil && s.Builder.setAsideSince(r) {
+			return api.Detail{}, &store.WrongStateError{State: r.Shown(), Why: whySetAside}
+		}
 		stays = s.Builder.staysOf(ctx, r)
 	}
 	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)

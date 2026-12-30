@@ -191,6 +191,50 @@ func TestTheCardSaysWhatApprovingLoses(t *testing.T) {
 	}
 }
 
+// What the unit had saved was set aside in the same run: the card says what is no longer so.
+func TestAnApprovalOnACardFromBeforeASetAside(t *testing.T) {
+	e := savedSetup(t)
+	head, _ := e.ws.Head(e.ctx)
+	e.f.starts("lift", "run-1#0", head)
+	x := e.inReview(lift("x"))
+	e.one()
+	e.wants(x, secret)
+	e.f.starts("lift", "run-1#1", head)
+	var w *store.WrongStateError
+	if err := e.approves(x); !errors.As(err, &w) || w.Why != whySetAside {
+		t.Fatalf("approved: %v", err)
+	}
+	e.want(x, store.Review)
+	e.wants(x, "lift checking:")
+	n := e.f.count()
+	e.one()
+	if e.f.count() != n+1 {
+		t.Error("the check wasn't made again")
+	}
+	e.wants(x, secret)
+	e.f.starts("lift", "run-2#1", head) // a restart alone stops nobody
+	e.ok(e.approves(x))
+}
+
+// An agent gets that a unit starts from its initial values, and no name.
+func TestAnAgentHearsThatAUnitStartsFresh(t *testing.T) {
+	e := savedSetup(t)
+	x := e.inReview(lift("x"))
+	e.one()
+	for _, fresh := range []bool{false, true} {
+		e.b.mu.Lock()
+		u := e.b.savedBy[x].units["lift"]
+		u.check.Fresh = fresh
+		e.b.savedBy[x].units["lift"] = u
+		e.b.mu.Unlock()
+		d, err := e.s.Get(e.ctx, agent, x)
+		b, _ := json.Marshal(d)
+		if err != nil || slices.Equal(d.StartsFresh, []string{"lift"}) != fresh || d.Saved != nil || strings.Contains(string(b), "SecretName") {
+			t.Errorf("fresh %v: an agent gets %v, %v %v", fresh, d.StartsFresh, d.Saved, err)
+		}
+	}
+}
+
 // Names and values are for a person at the front: not in the request, and for nobody else.
 func TestNobodyElseGetsWhatApprovingLoses(t *testing.T) {
 	e := savedSetup(t)

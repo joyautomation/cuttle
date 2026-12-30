@@ -39,7 +39,7 @@ func retainFlags(d api.Detail) (line, red string) {
 }
 
 func TestAUnitThatGetsItsPlaceBackHasTheRedFlag(t *testing.T) {
-	const sayOld = "This unit kept values before. If they are still there, it starts with those old ones, over what runs now"
+	const sayOld = "This unit kept values before. If Cuttle set those aside while the unit had no place for them, it starts from its initial values."
 	marks := "sed -i '/^retain: {}$/d; s/, retain: true//' units/lift/nautilus.yaml\n"
 	back := "sed -i 's/^name: lift$/name: lift\\nretain: {}/; s/\\(name: Mode, .*init: 1\\) }/\\1, retain: true }/' units/lift/nautilus.yaml\n"
 	other := "sed -i 's/^retain: {}$/retain: {file: other.json}/; s/, retain: true//' units/lift/nautilus.yaml\n"

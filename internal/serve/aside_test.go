@@ -208,14 +208,21 @@ func TestACrashWhileTheOldValuesAreSetAside(t *testing.T) {
 					if had != "" { // the disk as it was at that step
 						s.leftover(had)
 					}
+					for _, c := range s.h.copies("u") { // its result came after that step
+						os.Remove(s.h.lostPath("u", c.n))
+					}
 				}
 				if (step == "aside") != (had == "") || !s.hasCopy(stateA) {
 					t.Fatalf("at the step %q is saved (%s)", had, s.kinds())
 				}
 				s.again()
 				s.bare("", "c3")
-				if ua := s.apply(next, "", nil); !ua.OK || !s.hasCopy(stateA) {
+				ua := s.apply(next, "", nil)
+				if !ua.OK || !s.hasCopy(stateA) {
 					t.Fatalf("%+v (%s)", ua, s.kinds())
+				}
+				if next == "c4" && step == "aside" && ua.Lost == nil {
+					t.Error("it started on nothing, and the result doesn't say so")
 				}
 				if next == "c3" {
 					s.setAsideNow()
