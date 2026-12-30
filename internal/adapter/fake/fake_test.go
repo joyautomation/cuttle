@@ -2,11 +2,13 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"github.com/joyautomation/cuttle/internal/budget"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/adapter"
@@ -154,5 +156,53 @@ func TestNilLedgerRefused(t *testing.T) {
 	f := &Fake{Runner: &sandbox.Unsafe{Allow: []sandbox.Profile{sandbox.Agent}}, Script: script(t, "true\n")}
 	if _, err := f.Run(context.Background(), adapter.Job{Dir: t.TempDir(), BudgetUSD: 2}, make(chan adapter.Event, 4)); err == nil || !strings.Contains(err.Error(), "ledger") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// endless is a Runner whose run says a line and never ends, whatever is done to it.
+type endless struct{ says string }
+
+func (e endless) Start(_ context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
+	go sp.Stdout.Write([]byte(e.says))
+	return e, nil
+}
+func (endless) Wait() (int, error)       { time.Sleep(5 * time.Hour); return 0, nil }
+func (endless) Stop(time.Duration) error { time.Sleep(5 * time.Hour); return nil }
+
+// A round ends in time when its sandbox doesn't, and it is one that failed: nobody may take the
+// tree, which the sandbox can still write to.
+func TestASandboxThatNeverEnds(t *testing.T) {
+	l, err := budget.Open(filepath.Join(t.TempDir(), "l.json"), 1000, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, c := range map[string]struct {
+		says   string
+		cancel time.Duration
+		took   time.Duration
+	}{
+		"told to stop": {"x\n", time.Minute, time.Minute},
+		"out of time":  {"x\n", 0, time.Hour},
+		"over budget":  {"@cost 3\n", 0, 0},
+	} {
+		t.Run(what, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if c.cancel > 0 {
+					time.AfterFunc(c.cancel, cancel)
+				}
+				from := time.Now()
+				f := &Fake{Ledger: l, Runner: endless{says: c.says}, Script: "/x"}
+				res, err := f.Run(ctx, adapter.Job{Dir: "/x", BudgetUSD: 2, Timeout: time.Hour}, make(chan adapter.Event, 100))
+				if d, want := time.Since(from), c.took+sandbox.DefaultGrace+sandbox.StopLimit; d < want || d > want+time.Second {
+					t.Errorf("it took %v, want %v", d, want)
+				}
+				if c.cancel > 0 && !errors.Is(err, context.Canceled) || c.cancel == 0 && !errors.Is(err, sandbox.ErrLeft) || res.TimedOut || res.OverBudget {
+					t.Errorf("%+v %v", res, err)
+				}
+				time.Sleep(20 * time.Hour)
+			})
+		})
 	}
 }

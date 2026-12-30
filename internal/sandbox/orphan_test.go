@@ -23,16 +23,20 @@ func orphans(t *testing.T, end string) (bwrap string, child func() string) {
 	if err := os.WriteFile(bwrap, []byte("#!/bin/sh\nsleep 300 &\necho $! > "+pid+".new; mv "+pid+".new "+pid+"\n"+end+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return bwrap, func() string {
-		for range 500 {
-			if b, err := os.ReadFile(pid); err == nil {
-				return strings.TrimSpace(string(b))
-			}
-			time.Sleep(10 * time.Millisecond)
+	return bwrap, func() string { return waitPID(t, pid) }
+}
+
+// waitPID reads the number that a stand-in's child has written.
+func waitPID(t *testing.T, file string) string {
+	t.Helper()
+	for range 1000 {
+		if b, err := os.ReadFile(file); err == nil {
+			return strings.TrimSpace(string(b))
 		}
-		t.Fatal("the child didn't start")
-		return ""
+		time.Sleep(10 * time.Millisecond)
 	}
+	t.Fatal("the child didn't start")
+	return ""
 }
 
 // ended says whether a process has ended, waited for or not.

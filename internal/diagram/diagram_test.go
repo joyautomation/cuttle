@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
@@ -661,4 +662,30 @@ func TestSubfolderFileSeesEachSidesLibrary(t *testing.T) {
 	if b, h := model(t, r.Base.Model), model(t, r.Head.Model); b["pins"] != "pins IN" || h["pins"] != "pins IN, OUT" {
 		t.Errorf("pins: base %v head %v", b["pins"], h["pins"])
 	}
+}
+
+// endless is a Runner whose runs print and never end, whatever is done to them.
+type endless struct{}
+
+func (endless) Start(_ context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
+	sp.Stdout.Write([]byte("{}"))
+	return endless{}, nil
+}
+func (endless) Wait() (int, error)       { time.Sleep(5 * time.Hour); return 0, nil }
+func (endless) Stop(time.Duration) error { time.Sleep(5 * time.Hour); return nil }
+
+func TestASandboxThatNeverEnds(t *testing.T) {
+	m, _, _ := setup(t, map[string]map[string]string{"base": {ld: "rung a\n"}, "head": {ld: "rung b\n"}})
+	m.Runner = endless{}
+	synctest.Test(t, func(t *testing.T) {
+		from := time.Now()
+		r := m.Diagram(t.Context(), "base", "head", ld)
+		if d, most := time.Since(from), 2*(m.Timeout+sandbox.DefaultGrace+sandbox.StopLimit)+time.Second; d > most {
+			t.Errorf("it took %v, at most %v", d, most)
+		}
+		if !strings.Contains(r.Head.Fallback, "took longer than") || r.Head.Model != nil {
+			t.Errorf("%+v", r.Head)
+		}
+		time.Sleep(20 * time.Hour)
+	})
 }

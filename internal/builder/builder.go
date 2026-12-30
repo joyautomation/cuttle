@@ -673,7 +673,11 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	if gerr != nil {
 		return
 	}
-	if b.keepsGoing(cur) {
+	// One limit for all that it asks git and the git server: the units are stopped, and their
+	// values saved, only after it.
+	ctx, cancel := anyway()
+	defer cancel()
+	if b.keepsGoing(ctx, cur) {
 		return
 	}
 	if (cur.State == store.Working || cur.State == store.Gating) && openDrawing(&cur) != nil {
@@ -722,12 +726,12 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		// Its merge may be on main already (the step that keeps failing
 		// is the move to applying): then it is apply-failed, with Merge
 		// set, never failed with its commit on main.
-		m, merged, merr := b.WS.Merged(context.Background(), r.ID)
+		m, merged, merr := b.WS.Merged(ctx, r.ID)
 		if merr != nil {
 			// Once more: failing a request whose merge is on main would
 			// hide that it changed main.
 			b.Logf("builder: %s: giving up: merged: %v (trying again)", r.ID, merr)
-			m, merged, merr = b.WS.Merged(context.Background(), r.ID)
+			m, merged, merr = b.WS.Merged(ctx, r.ID)
 		}
 		if merr != nil {
 			// Still unknown: failing it could hide a merge that is on
@@ -769,12 +773,22 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	} else {
 		b.saved(r.ID)
 		if end, e := b.Store.Get(r.ID); e == nil && end.State.Terminal() {
-			b.endRemote(context.Background(), end)
+			b.endRemote(ctx, end) // a ref that this leaves is in nobody's way
 		}
 	}
 	b.mu.Lock()
 	delete(b.errs, r.ID)
 	b.mu.Unlock()
+}
+
+// anywayLimit is how long git calls may take that a stop of Cuttle doesn't cancel. Variable for tests.
+var anywayLimit = time.Minute
+
+// anyway is the context of such calls: their answer decides what is saved about a request, so
+// that a stop must not look like an answer. Past the limit there is none, which every caller
+// takes for "not known".
+func anyway() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), anywayLimit)
 }
 
 // saveCost saves a round's running cost as the runner reports it (a cost

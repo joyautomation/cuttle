@@ -158,7 +158,9 @@ func newSandbox(ctx context.Context, state, naut string) (*sandboxSet, error) {
 func nautVersion(ctx context.Context, naut string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, naut, "--version").Output()
+	cmd := exec.CommandContext(ctx, naut, "--version")
+	cmd.WaitDelay = time.Second // for whoever else holds its output
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s --version: %w", naut, err)
 	}

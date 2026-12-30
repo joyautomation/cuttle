@@ -665,7 +665,7 @@ func (b *Builder) offerBranch(ctx context.Context, r store.Request) (up bool, ch
 // keepsGoing is giveUp for a request that a person sent onto the plant, that is on main,
 // or may be, and whose push is owed or whose result is saved: ending it would say that the
 // plant doesn't run it. It rests, longer each time, and is tried again.
-func (b *Builder) keepsGoing(cur store.Request) bool {
+func (b *Builder) keepsGoing(ctx context.Context, cur store.Request) bool {
 	if d := cur.Decision; d == nil || d.ApplyNow == nil || cur.State != store.Approved && cur.State != store.Applying {
 		return false
 	}
@@ -676,7 +676,7 @@ func (b *Builder) keepsGoing(cur store.Request) bool {
 		return false // it had ended: the old result still says what the units run
 	}
 	if cur.State == store.Approved {
-		if _, merged, err := b.WS.Merged(context.Background(), cur.ID); err == nil && !merged {
+		if _, merged, err := b.WS.Merged(ctx, cur.ID); err == nil && !merged {
 			return false
 		}
 	}

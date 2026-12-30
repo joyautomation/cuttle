@@ -594,23 +594,13 @@ func (m *Modeler) exec(cctx context.Context, p, commit, udir, scratch string, ar
 		r := fallback("naut could not be started to draw this file")
 		return nil, nil, 0, &r, false
 	}
-	type waited struct {
-		code int
-		err  error
-	}
-	ch := make(chan waited, 1)
-	go func() { c, e := h.Wait(); ch <- waited{c, e} }()
-	var w waited
-	select {
-	case w = <-ch:
-	case <-cctx.Done():
-		h.Stop(sandbox.DefaultGrace)
-		<-ch
+	code, err = sandbox.WaitOrEnd(cctx, h, sandbox.DefaultGrace, sandbox.StopLimit)
+	if cctx.Err() != nil {
 		r := took()
 		return nil, nil, 0, &r, false
 	}
-	if w.err != nil {
-		m.logf("%s at %.9s: wait naut %s: %v", p, commit, what, w.err)
+	if err != nil {
+		m.logf("%s at %.9s: wait naut %s: %v", p, commit, what, err)
 		r := fallback("naut " + what + " could not be run")
 		return nil, nil, 0, &r, false
 	}
@@ -618,11 +608,11 @@ func (m *Modeler) exec(cctx context.Context, p, commit, udir, scratch string, ar
 		r := fallback("the program is too large to check against what the controller runs")
 		return nil, nil, 0, &r, true
 	}
-	if what == "compose" && w.code >= 128 {
-		r := fallback(fmt.Sprintf("naut compose was stopped before it finished (exit %d); try again", w.code))
+	if what == "compose" && code >= 128 {
+		r := fallback(fmt.Sprintf("naut compose was stopped before it finished (exit %d); try again", code))
 		return nil, nil, 0, &r, false
 	}
-	return out, errb, w.code, nil, false
+	return out, errb, code, nil, false
 }
 
 // envelope is naut diagram model's output, schema 1. Unknown fields are

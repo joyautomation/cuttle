@@ -854,6 +854,7 @@ func (r *Repo) catBlobs(ctx context.Context, keys []string, ents map[string]entr
 		r.trace(append([]string{r.git}, argv...), cmd.Env, cmd.Dir)
 	}
 	cmd.Stdin = &in
+	cmd.WaitDelay = waitDelay // closes out too, when ctx is done
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	out, err := cmd.StdoutPipe()

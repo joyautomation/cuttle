@@ -149,8 +149,12 @@ func (f *Fake) Run(ctx context.Context, job adapter.Job, events chan<- adapter.E
 	}()
 
 	exited := make(chan int, 1)
+	var waitErr error
+	rctx, stop := context.WithCancel(ctx)
+	defer stop()
 	go func() {
-		code, _ := h.Wait()
+		code, err := sandbox.WaitOrEnd(rctx, h, grace, sandbox.StopLimit)
+		waitErr = err
 		w.Close()
 		exited <- code
 	}()
@@ -160,19 +164,23 @@ func (f *Fake) Run(ctx context.Context, job adapter.Job, events chan<- adapter.E
 	case res.ExitCode = <-exited:
 	case <-timer.C:
 		res.TimedOut = true
-		h.Stop(grace)
+		stop()
 		res.ExitCode = <-exited
 	case <-overBudget:
 		res.OverBudget = true
-		h.Stop(grace)
+		stop()
 		res.ExitCode = <-exited
 	case <-ctx.Done():
-		h.Stop(grace)
+		stop()
 		res.ExitCode = <-exited
 		<-read
 		return res, ctx.Err()
 	}
 	<-read
+	if errors.Is(waitErr, sandbox.ErrLeft) {
+		res.TimedOut, res.OverBudget = false, false // their tree counts, and this one may still be written to
+		return res, fmt.Errorf("fake: %w", waitErr)
+	}
 	if res.CostUSD >= budget || dayOver {
 		res.OverBudget = true // the script may exit before the stop above
 	}

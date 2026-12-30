@@ -492,6 +492,7 @@ func versionOut(ctx context.Context, bin string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--version")
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + os.TempDir(), "DISABLE_AUTOUPDATER=1"}
+	cmd.WaitDelay = time.Second // for whoever else holds its output
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s --version: %w", bin, err)

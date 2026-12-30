@@ -328,3 +328,51 @@ func TestRunChargesTheLedger(t *testing.T) {
 		t.Errorf("the ledger saw nothing of the call: %+v", st)
 	}
 }
+
+// endless is a Runner whose runs never end, whatever is done to them.
+type endless struct{ *fakeRunner }
+
+func (e endless) Start(ctx context.Context, sp sandbox.Spec) (sandbox.Handle, error) {
+	e.fakeRunner.Start(ctx, sp)
+	return e, nil
+}
+func (endless) Wait() (int, error)       { select {} }
+func (endless) Stop(time.Duration) error { select {} }
+
+// A round ends in time when its sandbox doesn't, and it is one that failed: nobody may take the
+// tree, which the sandbox can still write to.
+func TestASandboxThatNeverEnds(t *testing.T) {
+	for what, c := range map[string]struct {
+		calls   int
+		timeout time.Duration
+		cancel  bool
+	}{"told to stop": {0, time.Hour, true}, "out of time": {0, 50 * time.Millisecond, false}, "over budget": {3, time.Hour, false}} {
+		t.Run(what, func(t *testing.T) {
+			a := New(endless{&fakeRunner{calls: c.calls, block: true}}, proxyFor(t))
+			a.Ledger, a.Grace, a.stopLimit = testLedger(t), 10*time.Millisecond, 50*time.Millisecond
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if c.cancel {
+				cancel()
+			}
+			type end struct {
+				res adapter.Result
+				err error
+			}
+			ended := make(chan end, 1)
+			dir := t.TempDir()
+			go func() {
+				res, err := a.Run(ctx, adapter.Job{Dir: dir, BudgetUSD: 2, Timeout: c.timeout, Model: "claude-opus-5-5"}, make(chan adapter.Event, 100))
+				ended <- end{res, err}
+			}()
+			select {
+			case e := <-ended:
+				if c.cancel && !errors.Is(e.err, context.Canceled) || !c.cancel && !errors.Is(e.err, sandbox.ErrLeft) || e.res.TimedOut || e.res.OverBudget {
+					t.Errorf("%+v %v", e.res, e.err)
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("it doesn't end")
+			}
+		})
+	}
+}

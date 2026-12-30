@@ -1491,7 +1491,7 @@ func TestARevertThatWasPushedFirstEndsAsAnyOther(t *testing.T) {
 	}{{r.Decision, r.Remote, true}, {r.Decision, &pushed, true}, {&notYet, r.Remote, true}, {&notYet, &pushed, false}} {
 		x := r
 		x.Decision, x.Remote = c.d, c.g
-		if got := e.b.keepsGoing(x); got != c.keeps {
+		if got := e.b.keepsGoing(e.ctx, x); got != c.keeps {
 			t.Errorf("%+v, pushed %v: kept %v", c.d.ApplyNow, c.g.MainPushed, got)
 		}
 	}
