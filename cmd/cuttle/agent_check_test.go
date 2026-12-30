@@ -97,7 +97,7 @@ func TestCuttleCheckForAnAgent(t *testing.T) {
 	}
 	give(was)
 	nothing("a folder", "with nothing after it", "units/u")
-	if code, s := said(t); code != 0 || !strings.Contains(s, "warning: ") || !strings.Contains(s, "no error by Cuttle's own rules") || !strings.Contains(s, "naut check, naut test and Cuttle's other checks are not in this") || strings.Contains(s, ": ok") {
+	if code, s := said(t); code != 0 || !strings.Contains(s, "warning: ") || !strings.Contains(s, "no error by Cuttle's own rules") || !strings.Contains(s, "on removed tests and on files outside units/, are not in this") || strings.Contains(s, ": ok") {
 		t.Errorf("what was there before: %d %s", code, s)
 	}
 	put("units/u/nautilus.yaml", strings.Replace(kept, "}]", "}, { name: B, role: state, init: 1, retain: true }]", 1))
@@ -145,6 +145,47 @@ func TestTheToolsOfARunnersAgent(t *testing.T) {
 	}
 }
 
+// A program that lies where no sandbox gets a file from ends the start, and the words say what
+// to do. Not even the unsafe variable lets the agent run without a sandbox for it.
+func TestACuttleInTheWrongPlaceEndsTheStart(t *testing.T) {
+	made := runnerSandbox
+	defer func() { runnerSandbox = made }()
+	wrong := filepath.Join(t.TempDir(), ".git", "cuttle")
+	if err := os.Mkdir(filepath.Dir(wrong), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wrong, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	place := ""
+	runnerSandbox = func(tools map[string]string, roots, refuse []string) *sandbox.Bwrap {
+		if place != "" {
+			tools["cuttle"] = place
+		}
+		b := made(tools, roots, refuse)
+		b.Bwrap = "/bin/false" // there, and no sandbox comes of it
+		return b
+	}
+	for _, unsafe := range []string{"", "1"} {
+		t.Setenv(sandbox.UnsafeEnv, unsafe)
+		place = wrong
+		r, err := newRunner(context.Background(), fakeRunnerOpts(t))
+		if r != nil || err == nil || !strings.Contains(err.Error(), "the cuttle program has to be moved") || !strings.Contains(err.Error(), "has a .git component") || strings.Contains(err.Error(), "can't run on this host") {
+			t.Errorf("unsafe %q: %v", unsafe, err)
+		}
+	}
+	// A host that has no sandbox is another matter: there the variable still counts.
+	place = ""
+	r, err := newRunner(context.Background(), fakeRunnerOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Lock.Close()
+	if _, ok := r.Adapter.(*fake.Fake).Runner.(*sandbox.Unsafe); !ok {
+		t.Errorf("%T", r.Adapter.(*fake.Fake).Runner)
+	}
+}
+
 // Through a real serve, a real runner and its sandbox: the agent leaves a new unit that no
 // instance has, a value that nothing keeps and a pump that no pipe meets, beside what was wrong
 // on main before. `cuttle check` tells it what the gate then says, finding by finding. A runner
@@ -171,6 +212,7 @@ echo 'name: fresh' > units/fresh/nautilus.yaml
 grep -q New units/lift/nautilus.yaml || echo '  - { name: New, role: state, init: 1, retain: true }' >> units/lift/nautilus.yaml
 echo '{"equipment":[{"id":"P","component":"Pump","x":100,"y":100,"width":90}],"pipes":[{"points":[[400,400],[500,400]]}]}' > units/lift/pump.mimic.json
 cuttle check 2>&1 | sed 's/^/SAID /'
+env -u CUTTLE_CHECK cuttle check > /tmp/lost 2>&1; echo "LOST $? $(head -n 1 /tmp/lost)"
 [ -e /cuttle/check.json ] && echo "FILE $(cat /cuttle/check.json)"
 echo '@cost 0.01'
 `)
@@ -201,6 +243,10 @@ echo '@cost 0.01'
 	lines, last := result(c, id)
 	if !slices.Contains(lines, "the brief NAMES it") {
 		t.Errorf("the brief doesn't name the command: %q", lines)
+	}
+	// Without the variable the program sees for itself that it is in a sandbox.
+	if want := "LOST 2 cuttle check: NOTHING was checked: this round didn't say what to check against"; !slices.Contains(lines, want) {
+		t.Errorf("no line %q in %q", want, lines)
 	}
 	var told, gate []string
 	for _, l := range lines {

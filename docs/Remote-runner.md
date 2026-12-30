@@ -375,6 +375,8 @@ settings on Windows: the rules on the virtual switch, checkpoints, or who can co
 - **A runner with another version of `cuttle` works, with one thing less:** its agent isn't told that it may run `cuttle check`
   before it hands in, since the rules of another version may not be the ones that Cuttle goes by. Cuttle's log says so once.
   What comes back is checked as always. The same goes for a `cuttle` built from changed files or outside a clone.
+- **The `cuttle` program may not lie just anywhere,** since the agent's sandbox gets it for that command: not under `/run`, not under
+  `~/.claude`, not in a folder named `.git` or below one, and not in `/opt/cuttle/libexec`. From there the runner doesn't start, and says that the program has to be moved.
 - **A link that is down for more than 60 seconds ends the round.** Cuttle gives the request to a runner again, and the
   agent's work so far is lost. After three rounds cut like this the request fails. Shorter gaps cost nothing, and
   an upload that breaks is sent again.

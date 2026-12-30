@@ -27,6 +27,9 @@ func (b *Builder) offersCheck(l *store.Lease) bool {
 	switch {
 	case !exactVersion(b.Version):
 		why = fmt.Sprintf("this Cuttle was built without a version of its own (%s), so nobody can tell whether a runner has the same one", b.Version)
+	case l.Cuttle == "": // every take says one, so this lease is from before leases kept it
+		about = l.Runner
+		why = fmt.Sprintf("runner %s took its round before this Cuttle knew of versions", l.Runner)
 	case l.Cuttle != b.Version:
 		about = l.Runner + " " + l.Cuttle
 		why = fmt.Sprintf("runner %s has cuttle %s and this is %s; update the one that is older", l.Runner, l.Cuttle, b.Version)
@@ -50,6 +53,23 @@ func (b *Builder) offersCheck(l *store.Lease) bool {
 // from changed files, or from no commit that is known.
 func exactVersion(v string) bool {
 	return v != "" && v != "dev" && !strings.Contains(v, "dirty")
+}
+
+// giveCheck writes the file that `cuttle check` goes by to p, and says whether the brief names
+// the command. The round doesn't need it: without the file it goes on, and the command isn't named.
+func (b *Builder) giveCheck(ctx context.Context, r store.Request, parent, export, p string) bool {
+	if !b.offersCheck(r.Lease) {
+		return false
+	}
+	err := b.writeGiven(ctx, r.Base, parent, export, p)
+	if err == nil {
+		return true
+	}
+	b.Logf("builder: %s: the agent isn't told of `%s` in this round, since the file for it can't be written: %v", r.ID, CheckCommand, err)
+	if err := os.RemoveAll(p); err != nil { // half of it
+		b.Logf("builder: %s: %v", r.ID, err)
+	}
+	return false
 }
 
 // writeGiven writes what `cuttle check` has to know of base, the commit that the gate compares

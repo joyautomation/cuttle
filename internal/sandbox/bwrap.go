@@ -148,6 +148,16 @@ var (
 	ErrScopeKilled = errors.New("sandbox: killed by its scope")
 )
 
+// ToolPlaceError is a tool that lies where nothing is bound from. The host can run a sandbox:
+// the program has to be moved.
+type ToolPlaceError struct {
+	Tool string
+	Err  error
+}
+
+func (e *ToolPlaceError) Error() string { return fmt.Sprintf("sandbox: tool %s: %v", e.Tool, e.Err) }
+func (e *ToolPlaceError) Unwrap() error { return e.Err }
+
 // Limits defaults per profile.
 var defaultLimits = map[Profile]Limits{
 	Agent:  {CPUQuotaPercent: 200, MemoryBytes: 4 << 30, TasksMax: 512, TmpBytes: 512 << 20, DiskBytes: 1 << 30, DiskFiles: 100000},
@@ -345,7 +355,7 @@ func (b *Bwrap) loadConfig() error {
 			return fmt.Errorf("sandbox: tool %s: %w", name, err)
 		}
 		if err := b.alwaysRefused(r); err != nil {
-			return fmt.Errorf("sandbox: tool %s: %w", name, err)
+			return &ToolPlaceError{Tool: name, Err: err}
 		}
 		b.tools[name] = r
 		b.byPath[r] = name

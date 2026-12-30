@@ -1196,11 +1196,9 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 			return err
 		}
 	}
-	check := b.offersCheck(r.Lease)
-	if check {
-		if err := b.writeGiven(ctx, r.Base, parent, export, filepath.Join(cdir, runnerapi.CheckFile)); err != nil {
-			return err
-		}
+	check := b.giveCheck(ctx, r, parent, export, filepath.Join(cdir, runnerapi.CheckFile))
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check)
 	sum := sha256.Sum256([]byte(brief))

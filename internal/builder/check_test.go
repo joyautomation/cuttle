@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -131,5 +132,133 @@ func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
 	}
 	if got, want := g.Change(export).Added, AddedUnits(diffs); !reflect.DeepEqual(got, want) || len(want) != 1 {
 		t.Errorf("added: the command says %q, the gate %q", got, want)
+	}
+}
+
+// A base whose manifest is a folder: when a file takes its place, the unit is new to both.
+func TestAManifestThatWasAFolder(t *testing.T) {
+	e := setup(t, editLift)
+	e.b.Version = "test"
+	head, _ := e.ws.Head(e.ctx)
+	files := clone(e.ws.commits[head].files)
+	files["units/dm/nautilus.yaml/keep"] = "x"
+	base := e.ws.put(head, files, "base", nil)
+	files = clone(files)
+	delete(files, "units/dm/nautilus.yaml/keep")
+	files["units/dm/nautilus.yaml"] = "name: dm\n"
+	parent := e.ws.put(base, files, "round", nil)
+	dir := t.TempDir()
+	export := filepath.Join(dir, "export")
+	if err := os.MkdirAll(export, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ws.Export(e.ctx, parent, export); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, runnerapi.CheckFile)
+	if err := e.b.writeGiven(e.ctx, base, parent, export, p); err != nil {
+		t.Fatal(err)
+	}
+	g, err := system.ReadGiven(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs, err := e.ws.Diff(e.ctx, base, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := g.Change(export).Added, AddedUnits(diffs); !reflect.DeepEqual(got, want) || len(want) != 1 {
+		t.Errorf("added: the command says %q, the gate %q", got, want)
+	}
+}
+
+// Why not is said once for each runner and version, in words that fit.
+func TestWhyCuttleCheckIsNotOffered(t *testing.T) {
+	e := setup(t, editLift)
+	e.b.Version = "v2"
+	var log []string
+	e.b.Logf = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+	for range 2 {
+		for _, l := range []store.Lease{{Runner: "a", Cuttle: "v1"}, {Runner: "b", Cuttle: "v1"}, {Runner: "a", Cuttle: "v3"}, {Runner: "a"}} {
+			if e.b.offersCheck(&l) {
+				t.Errorf("offered to %+v", l)
+			}
+		}
+	}
+	want := []string{"runner a has cuttle v1 and this is v2;", "runner b has cuttle v1 and this is v2;", "runner a has cuttle v3 and this is v2;",
+		"runner a took its round before this Cuttle knew of versions."}
+	if len(log) != len(want) {
+		t.Fatalf("%q", log)
+	}
+	for i, w := range want {
+		if !strings.Contains(log[i], w) {
+			t.Errorf("%q has no %q", log[i], w)
+		}
+	}
+}
+
+// folderInTheWay leaves something where the file for cuttle check goes.
+type folderInTheWay struct{ ContextBuilder }
+
+func (f folderInTheWay) Build(ctx context.Context, r store.Request, tree, dir string) error {
+	if err := os.MkdirAll(filepath.Join(dir, runnerapi.CheckFile, "x"), 0o700); err != nil {
+		return err
+	}
+	return f.ContextBuilder.Build(ctx, r, tree, dir)
+}
+
+// The file for cuttle check can't be written: the round goes on without the command.
+func TestARoundGoesOnWithoutCuttleCheck(t *testing.T) {
+	const look = `case "$BRIEF" in *"` + "\\`" + CheckCommand + "\\`" + `"*) echo named;; *) echo "not named";; esac
+if [ -e "$CUTTLE_CONTEXT/check.json" ]; then echo "a file"; else echo "no file"; fi
+`
+	for _, c := range []struct {
+		what  string
+		env   func(t *testing.T) *env
+		spoil func(e *env)
+		again func(e *env, id string) // starts the round that lacks it
+		said  string
+	}{
+		{"half of it is there", func(t *testing.T) *env { return setup(t, look+editLift) },
+			func(e *env) { e.b.ContextBuilder = folderInTheWay{e.b.ContextBuilder} }, nil, "not named,no file"},
+		{"after a comment", func(t *testing.T) *env { return setup(t, look+editLift) },
+			func(e *env) { e.b.WS = &failWS{memWS: e.ws, base: true} },
+			func(e *env, id string) { e.comment(id, "once more"); e.step() }, "named,a file,not named,no file"},
+		{"the round for the drawing", func(t *testing.T) *env { return drawEnv(t, look+"rm "+warnFile) },
+			func(e *env) { e.b.WS = &failWS{memWS: e.ws, base: true} }, nil, "not named,no file"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			e := c.env(t)
+			e.b.Version = "test"
+			var log []string
+			e.b.Logf = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
+			c.spoil(e)
+			id := e.create("x", "lift")
+			e.step()
+			if c.again != nil {
+				e.want(id, store.Review)
+				c.again(e, id)
+			}
+			r := e.want(id, store.Review)
+			for _, x := range r.Rounds {
+				if x.Drawing != nil && x.Drawing.State != store.DrawingTaken {
+					t.Errorf("round %d: %+v", x.N, x.Drawing)
+				}
+			}
+			var said []string
+			for _, ev := range e.sink.events {
+				for _, l := range strings.Split(ev.Text, "\n") {
+					if strings.HasSuffix(l, "named") || strings.HasSuffix(l, " file") {
+						said = append(said, l)
+					}
+				}
+			}
+			if got := strings.Join(said, ","); got != c.said {
+				t.Errorf("the agent said %q, want %q", got, c.said)
+			}
+			if n := strings.Count(strings.Join(log, "\n"), "in this round, since the file for it can't be written: "); n != 1 {
+				t.Errorf("logged %d times: %q", n, log)
+			}
+		})
 	}
 }

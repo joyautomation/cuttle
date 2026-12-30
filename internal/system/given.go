@@ -82,12 +82,13 @@ func (g Given) Change(dir string) Change {
 	return ch
 }
 
-// withManifest are the folders in units/ of the repo at dir that have a manifest.
+// withManifest are the folders in units/ of the repo at dir that have a manifest. A folder of
+// that name is none: git, which the gate asks, lists files.
 func withManifest(dir string) []string {
 	out := []string{}
 	ents, _ := os.ReadDir(filepath.Join(dir, "units"))
 	for _, e := range ents {
-		if _, err := os.Lstat(filepath.Join(dir, "units", e.Name(), "nautilus.yaml")); err == nil {
+		if fi, err := os.Lstat(filepath.Join(dir, "units", e.Name(), "nautilus.yaml")); err == nil && !fi.IsDir() {
 			out = append(out, e.Name())
 		}
 	}

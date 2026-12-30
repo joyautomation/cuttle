@@ -721,11 +721,15 @@ func TestMayDraw(t *testing.T) {
 type failWS struct {
 	*memWS
 	export, ingest bool
+	base           bool // each time: the files of the base, for cuttle check
 }
 
 func (w *failWS) Export(ctx context.Context, commit, dst string) error {
 	if w.export && filepath.Base(dst) == "export" { // the files of a round, and not what the gate looks at
 		w.export = false
+		return errors.New("the disk is full")
+	}
+	if w.base && filepath.Base(dst) == "base" && strings.Contains(dst, "/agent/") {
 		return errors.New("the disk is full")
 	}
 	return w.memWS.Export(ctx, commit, dst)
