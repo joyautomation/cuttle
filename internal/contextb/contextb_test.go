@@ -402,6 +402,11 @@ func TestListsAreCut(t *testing.T) {
 			t.Errorf("no %q", want)
 		}
 	}
+	for _, cut := range []string{"none2999", "### `u129`"} {
+		if strings.Contains(s, cut) {
+			t.Errorf("%s is listed", cut)
+		}
+	}
 	if len(s) > 100<<10 {
 		t.Errorf("%d bytes", len(s))
 	}
