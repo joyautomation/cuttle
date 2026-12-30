@@ -294,17 +294,17 @@ func TestNothingIsSetAsideWithoutItsCopy(t *testing.T) {
 	s.leftover(stateB) // as an older Cuttle left it, or a person
 	on := true
 	full(t, &on)
-	s.h.setAside("u", "c3")
+	s.h.setAside("u", "c3", false)
 	if s.saved() != stateB {
 		t.Fatalf("no room for a copy, and the file is gone (%s)", s.kinds())
 	}
 	on = false
-	s.h.setAside("u", "c3")
+	s.h.setAside("u", "c3", false)
 	if s.saved() != "" || !s.hasCopy(stateB) || !s.hasCopy(stateA) {
 		t.Fatalf("saved %q (%s)", s.saved(), s.kinds())
 	}
 	os.Mkdir(s.h.retainPath("u"), 0o700)
-	s.h.setAside("u", "c3")
+	s.h.setAside("u", "c3", false)
 	if _, err := os.Lstat(s.h.retainPath("u")); err != nil {
 		t.Fatal("what can't be read was taken away")
 	}

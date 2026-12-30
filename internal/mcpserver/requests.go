@@ -223,7 +223,7 @@ const (
 const maxQuestion = 16<<10 + 200
 
 // startsFresh is what the card says of such a unit, without its values.
-const startsFresh = "If this is approved, these units start from their initial values: what they run with now is saved nowhere. " +
+const startsFresh = "If this is approved, these units start from their initial values: what they run with now is saved nowhere, or what is saved is from a deleted unit of the same name. " +
 	"A revert can put back old values, but only those that a person ticks. The values are on the review card on Cuttle's front page, for a person alone."
 
 func (a requestArgs) subject() string { return a.ID }

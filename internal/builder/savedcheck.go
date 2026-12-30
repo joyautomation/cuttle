@@ -48,6 +48,10 @@ type SavedChecker interface {
 	// Has says whether unit has something saved, and why no change could be checked with it, ""
 	// when one could. It is quick.
 	Has(unit string) (why string, ok bool)
+	// Down is for a unit that doesn't run and has something saved: whether it starts from its initial
+	// values all the same on version, made of main at head, as it was deleted and made again, and when
+	// what it has saved was written.
+	Down(ctx context.Context, unit, head, version string) (remade bool, written time.Time)
 	// Hidden is why unit's values aren't shown to who reads the card, "" when they are, as in
 	// api.LostUnit.
 	Hidden(ctx context.Context, unit string) string
@@ -169,11 +173,22 @@ func (b *Builder) savedAlong(ctx context.Context, r store.Request, head string) 
 				}
 			}
 			if known, ok := b.Saved.Has(u); ok {
-				out = append(out, contract.SavedCheck{Unit: u, At: b.now(), Why: cmp.Or(known, why)})
+				out = append(out, b.savedDown(ctx, contract.SavedCheck{Unit: u, At: b.now(), Why: cmp.Or(known, why)}, head, commit))
 			}
 		}
 	}
 	return out, nil
+}
+
+// savedDown is c with what is known of a unit that doesn't run, on version, made of main at head.
+func (b *Builder) savedDown(ctx context.Context, c contract.SavedCheck, head, version string) contract.SavedCheck {
+	if c.Why == contract.SavedDown {
+		var remade bool
+		if remade, c.Written = b.Saved.Down(ctx, c.Unit, head, version); remade {
+			c.Why = contract.SavedRemade
+		}
+	}
+	return c
 }
 
 // savedOf is the kept answer for r, and whether it still holds with main at head. The caller
@@ -226,7 +241,7 @@ func (b *Builder) setAsideSince(r store.Request) bool {
 // names are all that an agent gets of the saved check.
 func (b *Builder) StartsFresh(ctx context.Context, r store.Request) (units []string) {
 	for _, c := range b.SavedChecks(ctx, r) {
-		if c.Fresh {
+		if c.Fresh || c.Why == contract.SavedRemade {
 			units = append(units, c.Unit)
 		}
 	}
@@ -539,6 +554,9 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 		wg.Go(func() {
 			got, values, stays, ok := b.Saved.Check(ctx, r.ID, u, dir)
 			got.Unit, got.At = u, x.check.At
+			if _, err := os.Lstat(filepath.Join(dir, "units", u, "nautilus.yaml")); err == nil { // else the change deletes it
+				got = b.savedDown(ctx, got, head, version)
+			}
 			x.say, x.check, x.values, x.stays = ok, got, values, stays
 			if r.RevertOf != "" && got.Why == "" && ctx.Err() == nil {
 				for _, l := range b.whichLists(ctx, r, u) { // one load each: two can have the same name

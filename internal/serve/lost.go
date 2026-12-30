@@ -190,12 +190,24 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	}
 	none := h.savesNothing(unit)
 	from := c.from
+	remade := false
+	if !none && c.values() {
+		if remade, err = h.remade(ctx, unit, c.from, commit, commit); err != nil {
+			remade = false // as its start had it
+		}
+	}
+	if remade {
+		copied = nil // it was given none of it
+	}
 	// The list is of what the version started with, so with what was put back.
 	had := copied
 	copied = h.withPutBack(unit, commit, copied)
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
 	aside := h.untold(ctx, unit, cs)
+	if remade {
+		aside = &c
+	}
 	if aside != nil {
 		put := saved(before) // what a person chose is there
 		b, rerr := readSavedFile(filepath.Join(h.beforeDir(unit), aside.name))
@@ -237,6 +249,8 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		kind := contract.LostAside
 		if none {
 			kind = contract.LostNoStore
+		} else if remade {
+			kind = contract.LostRemade
 		}
 		if unparsed {
 			f.Lost = &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostSome}, {Kind: kind}}}

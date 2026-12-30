@@ -153,6 +153,8 @@ const (
 	// The version started from its initial values: what the unit had was set aside when one without a
 	// place to save ran, and no result had said so.
 	LostAside = "lost-aside"
+	// LostRemade: the values are those of a unit of the same name that was deleted.
+	LostRemade = "lost-remade"
 )
 
 // Kinds of a line in UnitApply.Stays and SavedCheck.Stays, in the order in which they are listed.
@@ -177,6 +179,8 @@ type SavedCheck struct {
 	// Why it isn't checked, "" when it is. Without Lines then, every value fits.
 	Why   string       `json:"why,omitempty"`
 	Lines []UndoneLine `json:"lines,omitempty"` // of the kinds of Lost
+	// Written is when the saved file of a unit that isn't running was written last.
+	Written time.Time `json:"written,omitzero"`
 	// Fresh: what the unit runs with now is saved nowhere, as its version has no place for that, and the
 	// change gives it one. So it starts from its initial values, but for old ones that a person ticks.
 	Fresh bool `json:"fresh,omitempty"`
@@ -198,6 +202,7 @@ const (
 	SavedMoved     = "moved"      // the unit runs something else than this change was made on, or than main has
 	SavedAlong     = "along"      // the change isn't about the unit, but main has one that it doesn't run, and that is applied with it
 	SavedDown      = "down"       // the unit isn't running, and has a saved file
+	SavedRemade    = "remade"     // the unit isn't running, was deleted and is made again as another one: it starts from its initial values
 	SavedUnread    = "unread"     // what the unit has saved can't be read
 	SavedEnded     = "ended"      // naut ended with this change before it saved
 	SavedNoSave    = "no-save"    // naut saved nothing in time

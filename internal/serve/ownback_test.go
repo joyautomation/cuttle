@@ -296,12 +296,12 @@ func TestASetAsideIsAnotherStateOfWhatIsSaved(t *testing.T) {
 	s.leftover(stateB)
 	run, _, _ := s.h.RunOf("u")
 	was := s.h.SavedState("u")
-	s.h.setAside("u", "c3")
+	s.h.setAside("u", "c3", false)
 	now := s.h.SavedState("u")
 	if again, _, _ := s.h.RunOf("u"); again != run || s.saved() != "" || now == was {
 		t.Errorf("%q, then %q, with %q saved", was, now, s.saved())
 	}
-	if s.h.setAside("u", "c3"); s.h.SavedState("u") != now {
+	if s.h.setAside("u", "c3", false); s.h.SavedState("u") != now {
 		t.Error("nothing was set aside, and it is another one")
 	}
 }
@@ -315,7 +315,7 @@ func TestACopyIsReadBackBeforeTheFileGoes(t *testing.T) {
 		cs := s.h.copies("u")
 		os.WriteFile(filepath.Join(s.h.beforeDir("u"), cs[len(cs)-1].name), []byte(`{"tags":{}}`), 0o600)
 	})
-	s.h.setAside("u", "c3")
+	s.h.setAside("u", "c3", false)
 	if s.saved() != stateB {
 		t.Fatalf("saved %q", s.saved())
 	}

@@ -53,6 +53,9 @@ type NautHost struct {
 	// Changes lists the files that differ between two commits, as Reconciler.Changes does. Wrote
 	// asks it. Nil: nobody compares.
 	Changes func(ctx context.Context, from, to string) (map[string][]string, error)
+	// Deleted says whether main was without unit between two of its versions; an error when that
+	// can't be told. Nil: nobody knows.
+	Deleted func(ctx context.Context, from, to, unit string) (bool, error)
 
 	mu      sync.Mutex
 	units   map[string]string      // unit -> commit it runs
@@ -401,7 +404,9 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		ExecFailed: func(path string) { failed = path },
 		Started: func() {
 			if saves(udir) == savesNot {
-				h.setAside(unit, commit)
+				h.setAside(unit, commit, false)
+			} else if on.remade {
+				h.setAside(unit, commit, true)
 			}
 		},
 	})
@@ -434,6 +439,13 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		}
 	}
 	b, err := readSavedFile(h.retainPath(unit))
+	if err == nil && !none && kind == kindStart && h.startsRemade(unit, commit, b) {
+		on.remade = true // from here on as a unit that never saved anything
+		if b = h.putIn(unit, commit, udir, nil, kept.Own, false); len(b) == 0 {
+			return kept, on, nil
+		}
+		return kept, on, writeSynced(filepath.Join(udir, retainFile), b)
+	}
 	if err != nil {
 		if kept.Unread = !errors.Is(err, os.ErrNotExist); kept.Unread {
 			log.Printf("cuttle: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))

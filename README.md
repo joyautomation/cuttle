@@ -429,7 +429,14 @@ that units on other instances can run it.
   change doesn't bring a value back by itself. That also holds for a change that takes out the unit's `retain:` section,
   or has it name another file than `retain.json`: once that version runs, Cuttle sets the saved values aside, in a copy.
   A later version that saves again, a revert too, starts from its initial values, not from the old ones. The card
-  says so before you approve. The card of the revert lists
+  says so before you approve.
+  A unit that was deleted and is made again under the same name with other files is another unit: it starts from its own
+  initial values, the card says so, and the old ones are set aside in the same way. A revert of the deletion brings the unit back with its
+  values, unless its files are others than when it last ran (`main` had changed them too): then it counts as another unit. If Cuttle can't
+  tell (the history of `main` is cut off or was rewritten), the unit starts with the old values, and the card has its red flag.
+  A unit that was only taken off its instance goes on with what it had saved there. The card says when that was last written, and
+  Cuttle doesn't know whether the unit has run on another instance since.
+  The card of the revert lists
   the values that the change lost and that differ now, the old one and what is saved now, for as long as Cuttle has that
   list. (A revert of several changes lists what each of them lost. A value that two of them lost is there twice, each with
   the change that lost it, the one from before all of them first. Only one of the two can be ticked.) It says so when Cuttle can't tell what is saved now, or whether anything was lost. Tick an old value there and
@@ -456,7 +463,7 @@ that units on other instances can run it.
   and again when the unit was started anew. It can't check while the unit doesn't run what `main` has, or runs another
   version than the change was made on. An approval also applies what `main` has and a unit doesn't run (a change that failed
   and was put back), even to a unit that your change isn't about, and it starts a unit that is down. The card has a line
-  for such a unit too, if it has something saved: that Cuttle couldn't check.
+  for such a unit too, if it has something saved: that Cuttle couldn't check, and for one that is down, when that was last written.
   **A saved value also wins over a new initial value.** If a change gives a setpoint another `init`, a unit with
   `retain:` goes on with the value that it has saved, even when nobody ever changed that. The card says so before you
   approve, with both values, and so does the result: which values stay, and whether one is still the old initial value.

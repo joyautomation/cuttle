@@ -406,12 +406,19 @@ func (h *NautHost) sameVersion(unit, by, commit string) bool {
 // The values stay in the copy from before the start. Without a copy that is proven to have them the
 // file stays. Every start of such a version comes here, so one that a power cut stopped is finished
 // by the next.
-func (h *NautHost) setAside(unit, commit string) {
+//
+// remade: the version does save, and the values are those of a unit that was deleted (see remade).
+// Then the file goes only while it is still the one that was copied: it can be this version's own.
+func (h *NautHost) setAside(unit, commit string, remade bool) {
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
 	if _, err := os.Lstat(h.retainPath(unit)); errors.Is(err, os.ErrNotExist) {
 		return
+	}
+	why, own := "it runs a version that doesn't use its saved values", false
+	if remade {
+		why = "it was deleted and made again as another unit"
 	}
 	err := func() error {
 		b, err := readSavedFile(h.retainPath(unit))
@@ -430,6 +437,10 @@ func (h *NautHost) setAside(unit, commit string) {
 			if last.kind == kindFailed {
 				kind = kindFailed
 			}
+		}
+		if remade && (name == "" || !has(name)) {
+			own = true
+			return nil
 		}
 		if name == "" || !has(name) {
 			name = nextCopy(cs, from, commit, kind, time.Now())
@@ -453,7 +464,10 @@ func (h *NautHost) setAside(unit, commit string) {
 	}()
 	testHookStep("aside")
 	if err != nil {
-		log.Printf("cuttle: WARNING: %s: it runs a version that doesn't use its saved values, and they could not be set aside (%v): a later version that saves starts with these old ones", unit, h.plain(err))
+		log.Printf("cuttle: WARNING: %s: %s, and the values from before could not be set aside (%v): a later version that saves can start with these old ones", unit, why, h.plain(err))
+		return
+	}
+	if own {
 		return
 	}
 	h.mu.Lock()
@@ -462,7 +476,61 @@ func (h *NautHost) setAside(unit, commit string) {
 	}
 	h.asides[unit]++
 	h.mu.Unlock()
-	log.Printf("cuttle: %s: it runs a version that doesn't use its saved values: they are set aside, in its newest copy", unit)
+	log.Printf("cuttle: %s: %s: the values from before are set aside, in its newest copy", unit, why)
+}
+
+// remade says whether version has another unit under the name of unit than the one that by saved values
+// of: main was without it since, up to head, and its files aren't the same as then. The one that comes
+// back as it was, by a revert of its deletion, goes on with its values. An error: it can't be told.
+func (h *NautHost) remade(ctx context.Context, unit, by, head, version string) (bool, error) {
+	if h.Deleted == nil || h.Changes == nil || by == "" || by == label("") || by == version {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if gone, err := h.Deleted(ctx, by, head, unit); err != nil || !gone {
+		return false, err
+	}
+	differ, err := h.Changes(ctx, by, version)
+	own, _ := reconcile.Touches(differ, unit)
+	return err == nil && own, err
+}
+
+// startsRemade says whether unit's start on commit has to leave out b, what is saved, as an earlier
+// unit's. That is only so with a copy of it from before this version's first start. A start that a
+// kill cut off comes here again, and finds the same. One whose result is kept is over: what
+// is saved is this version's, also if an older Cuttle had it start with that.
+func (h *NautHost) startsRemade(unit, commit string, b []byte) bool {
+	cs := h.copies(unit)
+	if len(cs) == 0 || !cs[len(cs)-1].values() || cs[len(cs)-1].to != label(commit) {
+		return false
+	}
+	c := cs[len(cs)-1]
+	if _, err := os.Lstat(h.lostPath(unit, c.n)); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if kept, err := readSavedFile(filepath.Join(h.beforeDir(unit), c.name)); err != nil || !bytes.Equal(kept, b) {
+		return false
+	}
+	yes, err := h.remade(h.Ctx, unit, c.from, commit, commit)
+	if err != nil {
+		log.Printf("cuttle: %s: whether it was deleted and made again since its values were saved can't be told, so it starts with them: %v", unit, err)
+	}
+	return yes
+}
+
+// DownSaved is for unit, which doesn't run and has something saved: whether it starts from its initial
+// values all the same on version, which is made of main at head, and when the saved file was written.
+func (h *NautHost) DownSaved(ctx context.Context, unit, head, version string) (remade bool, written time.Time) {
+	l := h.savedLock(unit)
+	l.Lock()
+	by := wrote(h.copies(unit))
+	if fi, err := os.Lstat(h.retainPath(unit)); err == nil {
+		written = fi.ModTime().UTC()
+	}
+	l.Unlock()
+	remade, _ = h.remade(ctx, unit, by, head, version) // as the start will say
+	return remade, written
 }
 
 // syncCopy has a copy, its folder and that one's own entry on the disk.
