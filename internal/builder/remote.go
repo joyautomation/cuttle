@@ -369,14 +369,15 @@ func (b *Builder) endRemote(ctx context.Context, r store.Request) {
 	b.clearDue(r.ID)
 	b.clearPushTries(r.ID)
 	// A request whose Remote record was dropped (main moved) may still have
-	// its staged ref: the ref goes whether or not there is a record.
+	// its staged ref: the ref goes whether or not there is a record. It goes first: a git
+	// server that gives no answer can use up the time that ctx has.
+	if err := b.WS.DropStage(ctx, r.ID); err != nil {
+		b.Logf("builder: %s: dropping the staged ref: %v", r.ID, err)
+	}
 	if r.Remote != nil && r.State != store.Applied {
 		if err := b.Remote.DeleteBranch(ctx, r.ID); err != nil {
 			b.Logf("builder: %s: deleting the remote branch: %v", r.ID, err)
 		}
-	}
-	if err := b.WS.DropStage(ctx, r.ID); err != nil {
-		b.Logf("builder: %s: dropping the staged ref: %v", r.ID, err)
 	}
 }
 

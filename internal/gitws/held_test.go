@@ -35,9 +35,7 @@ func heldRepo(t *testing.T, fds, end string) (r *Repo, started func()) {
 	t.Cleanup(func() {
 		waitDelay = was
 		if n := child(); n > 1 {
-			if args, _ := os.ReadFile("/proc/" + strconv.Itoa(n) + "/cmdline"); string(args) == "sleep\x00300\x00" {
-				syscall.Kill(n, syscall.SIGKILL)
-			}
+			syscall.Kill(n, syscall.SIGKILL)
 		}
 	})
 	return &Repo{git: git, dir: dir, scratch: dir, noWork: true}, func() {
@@ -119,6 +117,7 @@ func TestGitWhoseChildHoldsTheOutput(t *testing.T) {
 	})
 	t.Run("whole", func(t *testing.T) {
 		r, _ := heldRepo(t, ">/dev/null 2>&1", "echo all; exit 1")
+		waitDelay = time.Minute // it has nothing to wait for: only a slow machine could cut it
 		out, err := r.run(context.Background(), nil, nil, "x")
 		if string(out) != "all\n" || exitCode(err) != 1 {
 			t.Errorf("%q %v", out, err)
