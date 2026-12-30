@@ -37,7 +37,7 @@ type fakeSaved struct {
 	during   func() // happens while a check runs
 	wants    func(commit string) ([]string, error)
 	empty    map[string]bool                       // units that have nothing saved
-	remade   func(unit, head, version string) bool // of units that are down
+	remade   func(unit, head, version string) bool // what is saved is an earlier unit's
 	lists    []contract.LostList                   // the lists that are kept
 	lostErr  error
 	each     bool           // each list has a value of its own to be put back
@@ -67,7 +67,7 @@ func (f *fakeSaved) Has(unit string) (string, bool) {
 	return "", !f.quiet && !f.empty[unit]
 }
 
-func (f *fakeSaved) Down(_ context.Context, unit, head, version string) (bool, time.Time) {
+func (f *fakeSaved) Earlier(_ context.Context, unit, head, version string) (bool, time.Time) {
 	return f.remade != nil && f.remade(unit, head, version), downSince
 }
 
@@ -258,6 +258,9 @@ func TestTheCardOfAUnitThatIsDown(t *testing.T) {
 			e.f.starts(of, "", "")
 			var asked [][3]string
 			e.f.remade = func(unit, main, version string) bool {
+				if unit != of { // the other one runs, and is looked up too
+					return false
+				}
 				asked = append(asked, [3]string{unit, main, version})
 				return remade
 			}
@@ -276,6 +279,45 @@ func TestTheCardOfAUnitThatIsDown(t *testing.T) {
 			d, err := e.s.Get(e.ctx, agent, x)
 			if b, _ := json.Marshal(d); err != nil || slices.Contains(d.StartsFresh, of) != remade || strings.Contains(string(b), "2026-12-01") {
 				t.Errorf("%s, made again %v: an agent gets %v %v", of, remade, d.StartsFresh, err)
+			}
+		}
+	}
+}
+
+// A unit that runs can be an earlier one too: main was without it, and its instance skipped that. The
+// card says so instead of what it says else, for each way in which an approval reaches the unit.
+func TestTheCardOfAUnitThatRunsAndWasDeleted(t *testing.T) {
+	for _, way := range []string{"checked", "moved", "along"} {
+		for _, remade := range []bool{false, true} {
+			e := savedSetup(t)
+			before, _ := e.ws.Head(e.ctx)
+			head := e.onMain(map[string]string{"units/lift/nautilus.yaml": "name: lift\n", "units/tank/nautilus.yaml": "name: other\n"})
+			e.f.starts("lift", "run-1", head)
+			e.f.starts("tank", "run-1", head)
+			e.f.wants = func(string) ([]string, error) { return []string{"lift", "tank"}, nil }
+			of, why := "lift", ""
+			switch way {
+			case "moved":
+				e.f.starts("lift", "run-1", before)
+				why = contract.SavedMoved
+			case "along":
+				e.f.starts("tank", "run-1", before)
+				of, why = "tank", contract.SavedAlong
+			}
+			x := e.inReview(lift("x"))
+			e.f.remade = func(unit, _, _ string) bool { return remade && unit == of }
+			e.one()
+			if remade {
+				why = contract.SavedRemade
+			}
+			found := false
+			for _, c := range e.b.SavedChecks(e.ctx, e.get(x)) {
+				if c.Unit == of {
+					found = c.Why == why && c.Runs == remade && c.Written.IsZero() && (len(c.Lines) == 0 || !remade)
+				}
+			}
+			if d, err := e.s.Get(e.ctx, agent, x); !found || err != nil || slices.Contains(d.StartsFresh, of) != remade {
+				t.Errorf("%s, made again %v: %+v, an agent gets %v %v", way, remade, e.b.SavedChecks(e.ctx, e.get(x)), d.StartsFresh, err)
 			}
 		}
 	}

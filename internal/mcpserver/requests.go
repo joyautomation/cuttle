@@ -80,6 +80,8 @@ type requestView struct {
 	// StartsFresh are units, SavedValues what that means.
 	StartsFresh []string `json:"starts_from_initial_values,omitempty"`
 	SavedValues string   `json:"saved_values,omitempty"`
+	// OldUnsure are units that were started with what was saved before, which can be an earlier unit's.
+	OldUnsure []string `json:"may_run_with_values_of_a_deleted_unit,omitempty"`
 	// NotConfirmed are units of the change that another instance runs.
 	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
 
@@ -360,6 +362,11 @@ func viewRequest(d api.Detail) requestView {
 		if d.State != store.Unconfirmed && (!d.Apply.NoneHere || !d.Apply.OK) {
 			ok := d.Apply.OK && len(d.Apply.Elsewhere) == 0
 			v.Applied = &ok
+		}
+		for _, u := range d.Apply.Units {
+			if u.Lost != nil && slices.ContainsFunc(u.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.LostUntold }) {
+				v.OldUnsure = append(v.OldUnsure, name(u.Unit))
+			}
 		}
 	}
 	if d.Remote != nil {

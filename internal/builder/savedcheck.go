@@ -48,10 +48,10 @@ type SavedChecker interface {
 	// Has says whether unit has something saved, and why no change could be checked with it, ""
 	// when one could. It is quick.
 	Has(unit string) (why string, ok bool)
-	// Down is for a unit that doesn't run and has something saved: whether it starts from its initial
-	// values all the same on version, made of main at head, as it was deleted and made again, and when
-	// what it has saved was written.
-	Down(ctx context.Context, unit, head, version string) (remade bool, written time.Time)
+	// Earlier is for a unit that has something saved: whether it starts from its initial values all the
+	// same on version, made of main at head, as it was deleted and made again, and when what it has
+	// saved was written.
+	Earlier(ctx context.Context, unit, head, version string) (remade bool, written time.Time)
 	// Hidden is why unit's values aren't shown to who reads the card, "" when they are, as in
 	// api.LostUnit.
 	Hidden(ctx context.Context, unit string) string
@@ -173,22 +173,33 @@ func (b *Builder) savedAlong(ctx context.Context, r store.Request, head string) 
 				}
 			}
 			if known, ok := b.Saved.Has(u); ok {
-				out = append(out, b.savedDown(ctx, contract.SavedCheck{Unit: u, At: b.now(), Why: cmp.Or(known, why)}, head, commit))
+				c := contract.SavedCheck{Unit: u, At: b.now(), Why: cmp.Or(known, why)}
+				b.savedEarlier(ctx, &c, head, commit)
+				out = append(out, c)
 			}
 		}
 	}
 	return out, nil
 }
 
-// savedDown is c with what is known of a unit that doesn't run, on version, made of main at head.
-func (b *Builder) savedDown(ctx context.Context, c contract.SavedCheck, head, version string) contract.SavedCheck {
-	if c.Why == contract.SavedDown {
-		var remade bool
-		if remade, c.Written = b.Saved.Down(ctx, c.Unit, head, version); remade {
-			c.Why = contract.SavedRemade
-		}
+// savedEarlier says whether what the unit of c has saved is an earlier unit's to version, made of main at
+// head, and has c say so then. A unit that runs can be one too: its instance skipped the deletion. That
+// what is saved can't be read or copied stands before it.
+func (b *Builder) savedEarlier(ctx context.Context, c *contract.SavedCheck, head, version string) bool {
+	switch c.Why {
+	case "", contract.SavedDown, contract.SavedAlong, contract.SavedMoved, contract.SavedTrouble:
+	default:
+		return false
 	}
-	return c
+	remade, written := b.Saved.Earlier(ctx, c.Unit, head, version)
+	if c.Why == contract.SavedDown {
+		c.Written = written
+	}
+	if remade {
+		c.Runs = c.Why != contract.SavedDown
+		c.Why = contract.SavedRemade
+	}
+	return remade
 }
 
 // savedOf is the kept answer for r, and whether it still holds with main at head. The caller
@@ -476,7 +487,7 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 	}
 	onMain, mainErr := b.changedSince(ctx, r.Base, head)
 	dir := filepath.Join(b.State, "export", r.ID+".saved")
-	var load []string // the units to ask about
+	var load, moved []string // the units to ask about, and those that are only looked up in the history
 	for _, p := range changed {
 		u := UnitOf(p)
 		if _, seen := c.units[u]; seen || !contract.ValidUnit(u) || !restarts(u, changed) {
@@ -502,6 +513,7 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 			x.say, x.check.Why = true, contract.SavedTrouble
 		case restarts(u, since) || restarts(u, onMain):
 			x.say, x.check.Why = true, contract.SavedMoved
+			moved = append(moved, u)
 		default:
 			if t := began.Add(savedSettles); time.Now().Before(t) && t.After(early) {
 				early = t
@@ -510,15 +522,15 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 		}
 		c.units[u] = x
 	}
-	if !early.IsZero() || len(load) == 0 {
+	if !early.IsZero() || len(load)+len(moved) == 0 {
 		return c, early
 	}
 	version := c.commit
-	if slices.ContainsFunc(load, func(u string) bool { return inFolder(u, onMain) }) {
+	if slices.ContainsFunc(slices.Concat(load, moved), func(u string) bool { return inFolder(u, onMain) }) {
 		var clash bool
 		if version, clash, err = b.wouldMake(ctx, r, head); clash {
 			version = c.commit // for the units that main has nothing new of
-			load = slices.DeleteFunc(load, func(u string) bool {
+			clashes := func(u string) bool {
 				if !inFolder(u, onMain) {
 					return false
 				}
@@ -526,7 +538,8 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 				x.say, x.clash, x.check.Why = true, true, contract.SavedMoved
 				c.units[u] = x
 				return true
-			})
+			}
+			load, moved = slices.DeleteFunc(load, clashes), slices.DeleteFunc(moved, clashes)
 		}
 	}
 	defer os.RemoveAll(dir)
@@ -542,6 +555,17 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 	if err != nil {
 		c.again = time.Now().Add(savedAgain)
 	}
+	has := func(u string) bool { // it has something saved, and the change doesn't delete it
+		_, err := os.Lstat(filepath.Join(dir, "units", u, "nautilus.yaml"))
+		_, saved := b.Saved.Has(u)
+		return err == nil && saved
+	}
+	for _, u := range moved {
+		if x := c.units[u]; err == nil && has(u) {
+			b.savedEarlier(ctx, &x.check, head, version)
+			c.units[u] = x
+		}
+	}
 	var wg sync.WaitGroup
 	done := make([]savedUnit, len(load))
 	for i, u := range load {
@@ -552,10 +576,17 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 			continue
 		}
 		wg.Go(func() {
+			if has(u) {
+				x.check.Why, _ = b.Saved.Has(u)
+				if b.savedEarlier(ctx, &x.check, head, version) {
+					x.say = true
+					return // nothing of it is loaded
+				}
+			}
 			got, values, stays, ok := b.Saved.Check(ctx, r.ID, u, dir)
 			got.Unit, got.At = u, x.check.At
-			if _, err := os.Lstat(filepath.Join(dir, "units", u, "nautilus.yaml")); err == nil { // else the change deletes it
-				got = b.savedDown(ctx, got, head, version)
+			if got.Why == contract.SavedDown {
+				got.Written = x.check.Written
 			}
 			x.say, x.check, x.values, x.stays = ok, got, values, stays
 			if r.RevertOf != "" && got.Why == "" && ctx.Err() == nil {

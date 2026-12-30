@@ -6,26 +6,32 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 )
 
 // history is what the repo says of every version since c1: whether the unit was deleted in
 // between, and whether its files are others now.
 func (s *savedHost) history(gone, differ bool, err error) {
-	s.h.Deleted = func(_ context.Context, from, to, unit string) (bool, error) {
-		return gone && from == "c1" && to != "c1" && unit == "u", err
+	s.h.Gaps = func(_ context.Context, from, to, unit string) ([]reconcile.Gap, error) {
+		if gone && from == "c1" && to != "c1" && unit == "u" {
+			return []reconcile.Gap{{Before: "c1", Back: to}}, err
+		}
+		return nil, err
 	}
 	s.h.Changes = func(context.Context, string, string) (map[string][]string, error) {
 		if differ {
 			return map[string][]string{"u": {"nautilus.yaml"}}, nil
 		}
-		return map[string][]string{"u": {"README.md"}, "": {"system.yaml"}, "w": {"nautilus.yaml"}}, nil
+		return map[string][]string{"u": {"README.md"}, "": {"lib/shared.st"}, "w": {"nautilus.yaml"}}, nil
 	}
 }
 
@@ -56,7 +62,7 @@ func TestAUnitThatIsMadeAgain(t *testing.T) {
 			s := newSavedHost(t)
 			s.wasDeleted()
 			s.history(c.gone, c.differ, c.err)
-			remade, written := s.h.DownSaved(s.h.Ctx, "u", "c3", "c3")
+			remade, written := s.h.SavedByEarlier(s.h.Ctx, "u", "c3", "c3")
 			if remade != c.fresh || time.Since(written) > time.Minute {
 				t.Errorf("before the start: %v, written %v", remade, written)
 			}
@@ -115,8 +121,11 @@ func TestACrashWhileAUnitIsMadeAgain(t *testing.T) {
 				if _, err := s.h.StartKeep(s.h.Ctx, "u", "c3", false); err != nil {
 					t.Fatal(err)
 				}
-				s.setAsideNow()
+				s.asideNoted()
 				s.leftover(stateA) // the disk as it was at that step
+				if err := s.h.writeNote("u", 2, startNote{Commit: "c3", From: "c1", Remade: true}); err != nil {
+					t.Fatal(err)
+				}
 			} else {
 				func() {
 					defer func() { recover() }()
@@ -144,6 +153,7 @@ func TestAnUpdateTakesNoValuesFromAUnitThatRan(t *testing.T) {
 	if ua := s.apply("c3", "", nil); !ua.OK || s.has() != stateA {
 		t.Fatalf("%+v, started on %s", ua, s.has())
 	}
+	os.Remove(s.h.notePath("u", s.h.newest("u").n)) // that one writes none
 	s.again()
 	s.history(true, true, nil)
 	if ua := s.apply("c3", "", nil); !ua.OK || s.has() != stateA || s.saved() != stateA {
@@ -191,59 +201,312 @@ func TestARollBackFromAUnitMadeAgain(t *testing.T) {
 	}
 }
 
-// The result goes by what the start did, whatever git says by then.
+// The result goes by what the start did, whatever git says by then. The start asks twice, and when it
+// can't be told the result says so: the card may have said something else.
 func TestTheResultOfAUnitMadeAgainIsThatOfItsStart(t *testing.T) {
-	for _, fails := range []string{"at the start", "after it"} {
+	for name, c := range map[string]struct {
+		fails func(asked int) bool
+		fresh bool
+	}{
+		"at the start": {fails: func(n int) bool { return n <= 2 }},
+		"once":         {fails: func(n int) bool { return n == 1 }, fresh: true},
+		"after it":     {fails: func(n int) bool { return n > 1 }, fresh: true},
+	} {
 		s := newSavedHost(t)
 		s.wasDeleted()
 		s.history(true, true, nil)
-		deleted, asked := s.h.Deleted, 0
-		s.h.Deleted = func(ctx context.Context, from, to, unit string) (bool, error) {
-			if asked++; (asked == 1) == (fails == "at the start") {
-				return false, errors.New("too slow")
+		gaps, asked := s.h.Gaps, 0
+		s.h.Gaps = func(ctx context.Context, from, to, unit string) ([]reconcile.Gap, error) {
+			if asked++; c.fails(asked) {
+				return nil, errors.New("too slow")
 			}
-			return deleted(ctx, from, to, unit)
+			return gaps(ctx, from, to, unit)
 		}
 		ua := s.apply("c3", "", nil)
 		_, remade := kindsOf(ua.Lost)[contract.LostRemade]
-		if fresh := fails == "after it"; !ua.OK || (s.has() == freshStart) != fresh || remade != fresh {
-			t.Errorf("git fails %s: started on %s, lost %+v", fails, s.has(), ua.Lost)
+		_, untold := kindsOf(ua.Lost)[contract.LostUntold]
+		if !ua.OK || (s.has() == freshStart) != c.fresh || remade != c.fresh || untold == c.fresh {
+			t.Errorf("git fails %s: started on %s, lost %+v", name, s.has(), ua.Lost)
+		}
+		if c.fresh {
+			continue
+		}
+		// It ran with those values, so they are its own from here on, also when they are as they were and
+		// git answers again. A result that wasn't kept says it once more.
+		os.Remove(s.h.lostPath("u", s.h.newest("u").n))
+		s.again()
+		s.history(true, true, nil)
+		ua = s.apply("c3", "", nil)
+		if _, untold := kindsOf(ua.Lost)[contract.LostUntold]; !ua.OK || s.has() != stateA || !untold {
+			t.Errorf("at the next start: started on %s, lost %+v", s.has(), ua.Lost)
 		}
 	}
 }
 
-// Cuttle died before the first result, and the new unit had saved values by then: those are its own. The
-// result that comes now still says what was set aside, or that this can't be told.
+// What a start decided can't be written down, or no copy made: then nothing is left out, and it is said.
+func TestAUnitMadeAgainOnAFullDisk(t *testing.T) {
+	for _, full := range []string{".start", kindStart + ".json", ""} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.history(true, true, nil)
+		testHookWrite = func(path string) error {
+			if strings.Contains(path, "u.before") && strings.HasSuffix(path, full) && !strings.Contains(path, kindNoCopy) {
+				return errors.New("no room")
+			}
+			return nil
+		}
+		ua := s.apply("c3", "", nil)
+		testHookWrite = func(string) error { return nil }
+		if _, untold := kindsOf(ua.Lost)[contract.LostUntold]; !ua.OK || s.has() != stateA || !untold {
+			t.Errorf("no room for %q: started on %s, lost %+v (%s)", full, s.has(), ua.Lost, s.kinds())
+		}
+	}
+}
+
+// Cuttle died before the first result, and the new unit had saved values by then: those are its own, even
+// if somebody entered all the old ones again. The result that comes now still says what was set aside.
 func TestAUnitMadeAgainKeepsWhatItSavedBeforeTheResult(t *testing.T) {
-	for _, fails := range []error{nil, errors.New("too slow")} {
+	for _, saved := range []string{stateB, stateA} {
 		s := newSavedHost(t)
 		s.wasDeleted()
 		s.history(true, true, nil)
 		if _, err := s.h.StartKeep(s.h.Ctx, "u", "c3", false); err != nil {
 			t.Fatal(err)
 		}
-		s.setAsideNow()
-		s.saves(stateB)
+		s.asideNoted()
+		s.saves(saved)
 		s.h.SaveRetain()
 		s.again()
-		s.history(true, true, fails)
+		s.history(true, true, errors.New("not asked any more"))
 		ua := s.apply("c3", "", nil)
 		want := map[string]string{contract.LostGone: "Pulses SP", contract.LostRemade: ""}
-		if fails != nil {
-			want = map[string]string{contract.LostNotCompared: ""}
+		if !ua.OK || s.has() != saved || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
+			t.Errorf("%+v, started on %s, lost %+v", ua, s.has(), ua.Lost)
 		}
-		if !ua.OK || s.has() != stateB || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
-			t.Errorf("%v: %+v, started on %s, lost %+v", fails, ua, s.has(), ua.Lost)
+	}
+}
+
+// asideNoted waits until the old values are out of the way, and that is written down.
+func (s *savedHost) asideNoted() {
+	s.t.Helper()
+	s.setAsideNow()
+	for range 1000 {
+		if s.h.noteOf("u", s.h.newest("u")).Aside {
+			return
 		}
-		if fails == nil {
-			continue
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.t.Fatal("it isn't written down")
+}
+
+// revertHistory: c1 is the old unit, c2 and c3 the one that was made again, c4 the old one back.
+func (s *savedHost) revertHistory() {
+	s.h.Gaps = func(_ context.Context, from, to, _ string) ([]reconcile.Gap, error) {
+		all := []reconcile.Gap{{Before: "c1", Back: "c2"}, {Before: "c3", Back: "c4"}}
+		if from != "c1" {
+			all = all[1:]
 		}
-		// That wasn't kept: once git answers, the next start says it.
+		if to != "c4" {
+			all = all[:len(all)-1]
+		}
+		return all, nil
+	}
+	old := func(c string) bool { return c == "c1" || c == "c4" }
+	s.h.Changes = func(_ context.Context, from, to string) (map[string][]string, error) {
+		if old(from) == old(to) {
+			return nil, nil
+		}
+		return map[string][]string{"u": {"nautilus.yaml"}}, nil
+	}
+}
+
+// backToA checks that the failed unit left nothing behind: another try of it starts from its initial
+// values, and the old unit, once it is back, on what it had. The card says so before.
+func (s *savedHost) backToA(what string) {
+	s.t.Helper()
+	if s.saved() != stateA || wrote(s.h.copies("u")) != "c1" {
+		s.t.Fatalf("%s: saved %q (%s)", what, s.saved(), s.kinds())
+	}
+	for _, c := range []string{"c3", "c4"} {
+		if remade, _ := s.h.SavedByEarlier(s.h.Ctx, "u", c, c); remade != (c == "c3") {
+			s.t.Errorf("%s: the card of %s: %v", what, c, remade)
+		}
+	}
+}
+
+// startedOn sends what the unit has once it runs commit, "" when it doesn't come to that.
+func (s *savedHost) startedOn(commit string, seen chan<- string) {
+	onStep(s.t, "copied", func() {
+		h := s.h
+		go func() {
+			got := ""
+			for range 300 {
+				if h.Running()["u"] == commit {
+					if got = s.has(); got != "" {
+						break
+					}
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			seen <- got
+		}()
+	})
+}
+
+// told is what the result says of the values from before. The stand-in naut doesn't save on its own what
+// it was given, so that it couldn't compare them is left out.
+func told(l *contract.Lost) string {
+	kinds := kindsOf(l)
+	delete(kinds, contract.LostNotCompared)
+	return strings.Join(slices.Sorted(maps.Keys(kinds)), " ")
+}
+
+const toldRemade = contract.LostGone + " " + contract.LostRemade
+
+func TestAUnitMadeAgainThatFailsGivesTheValuesBack(t *testing.T) {
+	for _, saves := range []bool{false, true} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.revertHistory()
+		for i := range 2 { // the second try is found out anew
+			seen := make(chan string, 1)
+			if saves {
+				s.failedSaves()
+			} else {
+				s.startedOn("c2", seen)
+			}
+			if ua := s.apply("c2", "", nil); ua.OK || ua.RolledBack {
+				t.Fatalf("try %d: %+v", i, ua)
+			}
+			if !saves {
+				if got := <-seen; got != freshStart {
+					t.Fatalf("try %d: started on %s", i, got)
+				}
+			}
+			s.backToA("after the failure")
+			if saves && !s.hasCopy(stateB) {
+				t.Errorf("what the failed one saved is gone: %s", s.kinds())
+			}
+		}
+		if ua := s.apply("c4", "", nil); !ua.OK || s.has() != stateA || told(ua.Lost) != "" {
+			t.Errorf("the old unit is back: %+v, started on %s, lost %+v", ua, s.has(), ua.Lost)
+		}
+	}
+}
+
+// A first start whose process never came up changes nothing: the old values are still there, and the next
+// try, or the old unit once it is back, gets what the card says.
+func TestAUnitMadeAgainWhoseProcessCannotStart(t *testing.T) {
+	for next, want := range map[string][2]string{"c3": {freshStart, toldRemade}, "c4": {stateA, ""}} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.revertHistory()
+		pool := s.h.Sup.Pool
+		onStep(t, "copied", func() { s.h.Sup.Pool = nil })
+		if ua := s.apply("c3", "", nil); ua.OK || ua.RolledBack {
+			t.Fatalf("%+v", ua)
+		}
+		s.h.Sup.Pool = pool
+		s.backToA("after the start that failed")
+		if ua := s.apply(next, "", nil); !ua.OK || [2]string{s.has(), told(ua.Lost)} != want {
+			t.Errorf("%s: %+v, started on %s, lost %+v (%s)", next, ua, s.has(), ua.Lost, s.kinds())
+		}
+	}
+}
+
+// Cuttle dies while the values are put back, or before the version was found to be sick.
+func TestACrashWhileTheValuesAreGivenBack(t *testing.T) {
+	for _, step := range []string{"recorded", "aside", "noted", "set aside", "put back"} {
+		for _, next := range []string{"c2", "c4"} {
+			if next == "c4" && (step == "recorded" || step == "aside") {
+				continue // the new unit's start is the last word then
+			}
+			t.Run(step+" "+next, func(t *testing.T) {
+				s := newSavedHost(t)
+				s.wasDeleted()
+				s.revertHistory()
+				if step == "aside" {
+					if _, err := s.h.StartKeep(s.h.Ctx, "u", "c2", false); err != nil {
+						t.Fatal(err)
+					}
+					s.asideNoted()
+					s.saves(stateB)
+					s.h.SaveRetain()
+				} else {
+					func() {
+						defer func() {
+							if recover() == nil {
+								t.Fatal("it didn't die")
+							}
+						}()
+						onStep(t, step, func() { panic("died") })
+						s.apply("c2", "", nil)
+					}()
+				}
+				s.again()
+				s.revertHistory()
+				ua := s.apply(next, "", nil)
+				if next == "c4" {
+					if !ua.OK || s.has() != stateA {
+						t.Fatalf("%+v, started on %s (%s)", ua, s.has(), s.kinds())
+					}
+					return
+				}
+				if ua.OK {
+					t.Fatalf("%+v", ua)
+				}
+				s.backToA("after the next start")
+			})
+		}
+	}
+}
+
+// What people did with the new unit stays: once it was well, or when it is long since it was tried first.
+func TestAUnitMadeAgainThatRanKeepsItsValues(t *testing.T) {
+	for _, why := range []string{"it was well", "long ago"} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.revertHistory()
+		if why == "it was well" {
+			if ua := s.apply("c3", "", nil); !ua.OK {
+				t.Fatalf("%+v", ua)
+			}
+		} else if _, err := s.h.StartKeep(s.h.Ctx, "u", "c3", false); err != nil {
+			t.Fatal(err)
+		}
+		s.asideNoted()
+		s.saves(stateB)
+		s.h.SaveRetain()
+		if why == "long ago" {
+			s.copiesAge(3 * time.Hour)
+		}
 		s.again()
-		s.history(true, true, nil)
-		ua = s.apply("c3", "", nil)
-		if _, remade := kindsOf(ua.Lost)[contract.LostRemade]; !ua.OK || !remade {
-			t.Errorf("git answers again: %+v, lost %+v", ua, ua.Lost)
+		s.revertHistory()
+		s.r.Host = sickHost{s.h, map[string]bool{"c3": true}}
+		s.r.HealthWait = 700 * time.Millisecond
+		if _, err := s.r.Apply(s.h.Ctx, contract.ApplyRequest{Commit: "c3"}); err != nil {
+			t.Fatal(err)
+		}
+		if s.saved() != stateB || !s.hasCopy(stateA) {
+			t.Errorf("%s: saved %q (%s)", why, s.saved(), s.kinds())
+		}
+	}
+}
+
+// A unit that never stopped here can be another one by now: main was without it in between.
+func TestAUnitThatRunsCanBeAnEarlierOne(t *testing.T) {
+	for _, c := range []string{"c3", "c4"} {
+		s := newSavedHost(t)
+		s.runsA()
+		s.h.SaveRetain()
+		s.revertHistory()
+		fresh := c == "c3"
+		if remade, _ := s.h.SavedByEarlier(s.h.Ctx, "u", c, c); remade != fresh {
+			t.Errorf("%s: the card says %v", c, remade)
+		}
+		want := map[bool][2]string{true: {freshStart, toldRemade}, false: {stateA, ""}}[fresh]
+		if ua := s.apply(c, "c1", nil); !ua.OK || [2]string{s.has(), told(ua.Lost)} != want {
+			t.Errorf("%s: %+v, started on %s, lost %+v", c, ua, s.has(), ua.Lost)
 		}
 	}
 }

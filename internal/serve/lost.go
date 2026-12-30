@@ -172,11 +172,24 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if k.Unread {
 		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil, nil
 	}
-	cs := h.copies(unit)
+	cs, c := h.copies(unit), h.newest(unit)
+	note := h.noteOf(unit, c)
+	if k.Untold || k.Own && note.Untold {
+		defer func() { // said beside whatever else there is, and not kept in the list, which a revert goes by
+			if err != nil {
+				return
+			}
+			with := contract.Lost{N: c.n, At: c.at}
+			if out != nil {
+				with = *out
+			}
+			with.Lines = append(slices.Clone(with.Lines), contract.UndoneLine{Kind: contract.LostUntold})
+			out = &with
+		}()
+	}
 	if len(cs) == 0 {
 		return nil, nil, nil
 	}
-	c := cs[len(cs)-1]
 	if c.to != label(commit) || c.kind != kindStart || !(k.Own || k.Copy == c.name) {
 		return nil, nil, nil // no copy
 	}
@@ -190,14 +203,8 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	}
 	none := h.savesNothing(unit)
 	from := c.from
-	remade := k.Remade
-	if k.Own && !none && c.values() && !remade {
-		// Cuttle ended before the result of its first start, which this one knows nothing of.
-		if remade, err = h.remade(ctx, unit, c.from, commit, commit); err != nil {
-			log.Printf("cuttle: %s: whether it was deleted and made again since its values were saved can't be told: %v", unit, err)
-			return notCompared, nil, nil // not kept: a later start looks again
-		}
-	}
+	// With k.Own, Cuttle ended before the result of its first start.
+	remade := k.Remade || k.Own && !none && c.values() && note.Remade
 	if remade {
 		copied = nil // it was given none of it
 	}

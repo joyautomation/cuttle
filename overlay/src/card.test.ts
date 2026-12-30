@@ -462,6 +462,7 @@ describe('savedText', () => {
 		expect(s.head).toBe('lift starts from its initial values if you approve this.');
 		expect(s.lines[0].text).toMatch(/^What is saved under that name, last written .+, is from an earlier lift, which was deleted\. /);
 		expect([s.mild, s.left]).toEqual([false, false]);
+		expect(savedText({ unit: 'lift', at, why: 'remade', runs: true }).lines[0].text).toMatch(/^The lift that runs here was deleted on main, and made again there with other files\. /);
 		expect(savedText({ unit: 'lift', at, why: 'remade', written: '0001-01-01T00:00:00Z' }).lines[0].text).toMatch(/^What is saved under that name is from/);
 	});
 	it('says when a revert helps', () => {
@@ -664,6 +665,11 @@ describe('lostText', () => {
 		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP. It started at its initial value.',
 			'These are the values of an earlier lift, which was deleted. This one was made again with other files, so it starts from its own initial values.']);
 		expect(t.end).toBe('Cuttle keeps them in a copy. If this unit needs one of them after all, enter it.');
+	});
+	it('says that the values can be an earlier unit\'s', () => {
+		const t = lostText(unit([{ kind: 'lost-untold' }]))!;
+		expect(t.head).toBe('lift may run with the values of an earlier lift.');
+		expect(t.lines[0].text).toMatch(/So lift runs with what was saved before, which can be that earlier unit's\./);
 	});
 	it('is silent without a list', () => { expect(lostText({ ...both, lost: undefined })).toBeUndefined(); });
 });

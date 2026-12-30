@@ -231,3 +231,51 @@ func TestAUnitThatIsBackOnItsInstanceGoesOn(t *testing.T) {
 		t.Errorf("Setpoint is %s", got)
 	}
 }
+
+// A unit that is made again as another one, and is sick, leaves the values of the old one where they
+// were: that one goes on with them once it is back.
+func TestAUnitMadeAgainThatIsSickLosesNoValues(t *testing.T) {
+	t.Parallel()
+	const sick = "PROGRAM PSt\nVAR Few : ARRAY[0..3] OF REAL; Nth : INT := 99; END_VAR\nSetpoint := Few[Nth];\nEND_PROGRAM\n"
+	comes := func(manifest, program string) string {
+		return "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + manifest + "X\ncat > units/lift/main.st <<'X'\n" + program +
+			"X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
+	}
+	agent := "#!/bin/sh\nif [ -d units/lift ]; then\nrm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n" +
+		"elif [ -f tried.md ]; then\n" + comes(placeManifest, placeProgram) +
+		"else\necho x > tried.md\n" + comes(strings.Replace(placeManifest, "init: 50.0", "init: 55.0", 1), sick) + "fi\necho '@cost 0.01'\n"
+	l := realLiftToStart(t, agent, placeManifest, placeProgram)
+	l.up()
+	defer func() { l.down() }()
+	saved := func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	}
+	l.write(`{"name":"Setpoint","value":61.5}`)
+	waitFor(t, "the saved value", 30*time.Second, saved)
+	for _, step := range []struct {
+		text  string
+		state store.State
+		card  string
+	}{
+		{"delete it", store.Applied, ""},
+		{"make another", store.ApplyFailed, contract.SavedRemade},
+		{"delete that", store.Applied, ""},
+		{"the old one again", store.Applied, contract.SavedDown},
+	} {
+		var id string
+		l.c, id = l.fileRequestText(step.text)
+		l.until(id, store.Review)
+		if step.card != "" {
+			l.saysDown(id, step.card == contract.SavedRemade)
+		}
+		l.approve(id)
+		d := l.until(id, step.state)
+		if step.state == store.ApplyFailed && (!strings.Contains(d.Apply.Units[0].Error, "out of bounds") || !saved()) {
+			t.Fatalf("%s: %+v, the old values are there: %v", step.text, d.Apply.Units[0], saved())
+		}
+	}
+	if got := l.tag("tags", "Setpoint"); got != "61.5" {
+		t.Errorf("Setpoint is %s", got)
+	}
+}

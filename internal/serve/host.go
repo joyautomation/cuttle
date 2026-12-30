@@ -53,9 +53,9 @@ type NautHost struct {
 	// Changes lists the files that differ between two commits, as Reconciler.Changes does. Wrote
 	// asks it. Nil: nobody compares.
 	Changes func(ctx context.Context, from, to string) (map[string][]string, error)
-	// Deleted says whether main was without unit between two of its versions; an error when that
-	// can't be told. Nil: nobody knows.
-	Deleted func(ctx context.Context, from, to, unit string) (bool, error)
+	// Gaps are the times that main was without unit between two of its versions, oldest first; an error
+	// when that can't be told. Nil: nobody knows.
+	Gaps func(ctx context.Context, from, to, unit string) ([]reconcile.Gap, error)
 
 	mu      sync.Mutex
 	units   map[string]string      // unit -> commit it runs
@@ -427,18 +427,20 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
+	none := saves(udir) == savesNot
+	maybe := !none && kind == kindStart && h.decide(unit, commit)
 	if kept, err = h.keepBefore(unit, commit, kind, need); err != nil {
 		return kept, on, err
 	}
 	// A version that doesn't load the file gets none: what its folder has under that name isn't
 	// what the unit saved, and would be copied as that.
-	none := saves(udir) == savesNot
 	if none {
 		if err := os.RemoveAll(filepath.Join(udir, retainFile)); err != nil {
 			return kept, on, err
 		}
 	}
 	b, err := readSavedFile(h.retainPath(unit))
+	// Not for a version without a place to save: putIn is barred for that one, below, and wouldn't be here.
 	if err == nil && !none && kind == kindStart && h.startsRemade(unit, commit, b) {
 		kept.Remade = true // from here on as a unit that never saved anything
 		if b = h.putIn(unit, commit, udir, nil, kept.Own, false); len(b) == 0 {
@@ -446,6 +448,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		}
 		return kept, on, writeSynced(filepath.Join(udir, retainFile), b)
 	}
+	kept.Untold = maybe && err == nil
 	if err != nil {
 		if kept.Unread = !errors.Is(err, os.ErrNotExist); kept.Unread {
 			log.Printf("cuttle: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))

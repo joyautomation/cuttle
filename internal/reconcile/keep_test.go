@@ -40,6 +40,9 @@ func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contrac
 	return &contract.Undone{Back: true}, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
+func (k *keepHost) GiveBack(u, c string, _ Kept) {
+	k.calls = append(k.calls, "give back "+u+" "+c)
+}
 func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (lost, stays *contract.Lost, err error) {
 	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
 	if k.cut {
@@ -105,6 +108,40 @@ func TestARollBackGetsTheCopyOfItsOwnStart(t *testing.T) {
 		})
 	}
 }
+
+// A start that failed with nothing to go back to gives back what it took: after the stop, which brings what the
+// version saved. Not when Cuttle ends, which says nothing of the version, and not beside a roll-back.
+func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		commit string
+		fails  error
+		calls  []string
+	}{
+		"it is sick":       {commit: "bad", calls: []string{"start u bad", "stop u", "give back u bad"}},
+		"it doesn't start": {commit: "b", fails: errors.New("no port"), calls: []string{"start u b", "give back u b"}},
+		"it is well":       {commit: "b", calls: []string{"start u b"}},
+	} {
+		h, r := keepRig("")
+		h.startErr = func(string, string) error { return c.fails }
+		if _, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: c.commit}); err != nil || !reflect.DeepEqual(h.calls, c.calls) {
+			t.Errorf("%s: %v, calls %q", name, err, h.calls)
+		}
+	}
+	h, r := keepRig("")
+	over := &endingKeeper{keepHost: h}
+	h.healthy = func(string, string) error { over.over = true; return errors.New("not running") }
+	r.Host = over
+	if _, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b"}); !errors.Is(err, contract.ErrCutOff) || !reflect.DeepEqual(h.calls, []string{"start u b", "stop u"}) {
+		t.Errorf("Cuttle ends: %v, calls %q", err, h.calls)
+	}
+}
+
+type endingKeeper struct {
+	*keepHost
+	over bool
+}
+
+func (h *endingKeeper) Ending() bool { return h.over }
 
 // A warm swap has no start, so there is no copy of its own: an old one must not be used.
 func TestAFailedWarmSwapPutsNoCopyBack(t *testing.T) {
