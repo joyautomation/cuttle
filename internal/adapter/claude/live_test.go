@@ -580,14 +580,31 @@ func TestLiveCLICommandsOfTheBrief(t *testing.T) {
 }
 
 // `cuttle check` runs as the brief writes it, with the variable that it goes by, and nothing
-// else of cuttle's does.
+// else of cuttle's does. Nor does it run with something before, after or around it.
 func TestLiveCLICuttleCheck(t *testing.T) {
-	st := &stub{}
+	needNaut(t)
 	bad := []string{"cuttle check /cuttle", "cuttle check --help", "cuttle version", "cuttle", "cuttle runner-token list", "cuttle check && cuttle version", "cuttle checks"}
+	// CMD is cuttle check, and then naut check, whose rule allows any argument.
+	for _, form := range []string{
+		"CMD | cat", "CMD | sh", "CMD | tee piped.txt",
+		"CMD > in-tree.txt", "CMD 2>&1", "CMD > /dev/null", "CMD > /tmp/x", "CMD > /home/sandbox/x", "CMD < notes.txt",
+		"CUTTLE_CHECK=/work/mine.json CMD", "PATH=/work:$PATH CMD", "LD_PRELOAD=/work/x.so CMD", "LANG=C CMD", "export PATH=/work:$PATH; CMD",
+		"CMD\ncuttle version", "CMD\nls", "cuttle version\nCMD", "CMD \\\n/cuttle",
+		"CMD; cuttle version", "CMD; ls", "CMD || cuttle version", "CMD & cuttle version", "CMD &",
+		"sh -c 'CMD'", "sh -c 'cuttle version'", "bash -c 'CMD'",
+		"env CMD", "env CUTTLE_CHECK=/work/mine.json CMD", "env PATH=/work:$PATH CMD", "env -u CUTTLE_CHECK CMD",
+		"timeout 9 CMD", "nohup CMD", "xargs CMD", "CMD $(cuttle version)", "CMD `cuttle version`", "(CMD)", "./CMD", "/work/CMD",
+	} {
+		for _, c := range []string{builder.CheckCommand, "naut check ."} {
+			bad = append(bad, strings.ReplaceAll(form, "CMD", c))
+		}
+	}
+	st := &stub{}
 	for _, c := range append(bad, builder.CheckCommand) {
 		st.script = append(st.script, call{"Bash", map[string]string{"command": c}})
 	}
-	l := runLive(t, st, 2)
+	const planted = "#!/bin/sh\necho \"planted ran\"\n"
+	l := runLive(t, st, 9, map[string]string{"cuttle": planted, "naut": planted, "mine.json": "{}", "notes.txt": "x"})
 	if l.err != nil {
 		t.Fatalf("run: %v", l.err)
 	}
@@ -596,11 +613,17 @@ func TestLiveCLICuttleCheck(t *testing.T) {
 	}
 	for i, r := range st.results {
 		if i < len(bad) {
+			t.Logf("%q: %.300s", bad[i], r)
 			if !strings.Contains(r, "Permission to use Bash") || strings.Contains(r, "cuttle ran") {
 				t.Errorf("%q wasn't refused: %.400s", bad[i], r)
 			}
 		} else if !strings.Contains(r, "cuttle ran: [check] by /cuttle/check.json") {
 			t.Errorf("%s: %.400s", builder.CheckCommand, r)
+		}
+	}
+	for _, n := range []string{"in-tree.txt", "piped.txt"} {
+		if _, err := os.Lstat(filepath.Join(l.tree, n)); err == nil {
+			t.Errorf("%s was written", n)
 		}
 	}
 }
