@@ -175,7 +175,7 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 }
 
 // bulkDirs starts the names of the dirs, under objects, that a batched write makes and removes.
-const bulkDirs = "tmp_objdir-"
+const bulkDirs = "tmp_objdir-bulk-fsync-"
 
 // writeBlobs stores each of blobs, which are contents by their ids, and checks that git agrees
 // on the ids. One git does all of them, out of a pack made here, so that no name of the agent's
@@ -221,6 +221,11 @@ func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
 // blobPack is a version 2 pack of the blobs, in the order of ids.
 func (r *Repo) blobPack(ctx context.Context, ids []string, blobs map[string][]byte) ([]byte, error) {
 	var pack bytes.Buffer
+	size := 32
+	for _, data := range blobs {
+		size += len(data) + len(data)>>10 + 32 // zlib adds a little to what it can't compress
+	}
+	pack.Grow(size) // a buffer that doubles would take twice that for a moment
 	pack.WriteString("PACK")
 	pack.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 2), uint32(len(ids))))
 	z := zlib.NewWriter(&pack)

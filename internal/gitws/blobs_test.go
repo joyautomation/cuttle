@@ -124,7 +124,7 @@ func TestIngestPastItsTimeIsRefused(t *testing.T) {
 			r.trace = func(argv, _ []string, _ string) {
 				if slices.Contains(argv, at) {
 					if at == "unpack-objects" { // as a git that is killed leaves it
-						write(t, filepath.Join(r.dir, "objects", bulkDirs+"bulk-fsync-1"), "ab/cd", "half")
+						write(t, filepath.Join(r.dir, "objects", bulkDirs+"1"), "ab/cd", "half")
 					}
 					time.Sleep(3 * time.Second)
 				}
@@ -160,7 +160,7 @@ func TestIngestPastItsTimeIsRefused(t *testing.T) {
 
 func TestOpenRemovesWhatAStoppedWriteLeft(t *testing.T) {
 	r, _ := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
-	left := filepath.Join(r.dir, "objects", bulkDirs+"bulk-fsync-1")
+	left := filepath.Join(r.dir, "objects", bulkDirs+"1")
 	write(t, left, "ab/cd", "half")
 	if _, err := Open(ctx, r.dir, r.scratch, t.Logf); err != nil {
 		t.Fatal(err)

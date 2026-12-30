@@ -109,17 +109,29 @@ func TestCheckReadsTagFilesOutOfOneAllowance(t *testing.T) {
 	}
 }
 
-// Twenty units of 20,000 tags each are read whole.
+// Large sites are read whole: many large units, and more units of fewer tags.
 func TestCheckReadsALargeSite(t *testing.T) {
-	dir := site(t, 20, []string{"a.yaml", "b.yaml"}, func(u, f int) string {
-		var b strings.Builder
-		for i := range 10000 {
-			fmt.Fprintf(&b, "- { name: U%02d_%d_%05d, role: state, unit: degC, description: a pump }\n", u, f, i)
+	var meta strings.Builder
+	for i := range 2500 {
+		fmt.Fprintf(&meta, "  T%05d: { description: a pump }\n", i)
+	}
+	for _, c := range []struct{ units, rows int }{{34, 10000}, {60, 4500}} {
+		dir := site(t, c.units, []string{"a.yaml", "b.yaml"}, func(u, f int) string {
+			var b strings.Builder
+			for i := range c.rows {
+				fmt.Fprintf(&b, "- { name: U%02d_%d_%05d, role: state, unit: degC, description: the pump by the inlet }\n", u, f, i)
+			}
+			return b.String()
+		})
+		for u := range c.units {
+			man := "tag-files: [a.yaml, b.yaml]\ntag-meta:\n" + meta.String()
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("units/u%02d/nautilus.yaml", u)), []byte(man), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
-		return b.String()
-	})
-	got, err := CheckChange(dir, Change{})
-	if err != nil || len(got) != 0 {
-		t.Errorf("%v %d %.600v", err, len(got), got)
+		got, err := CheckChange(dir, Change{})
+		if err != nil || len(got) != 0 {
+			t.Errorf("%d units: %v %d %.600v", c.units, err, len(got), got)
+		}
 	}
 }

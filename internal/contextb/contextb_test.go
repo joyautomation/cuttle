@@ -407,6 +407,10 @@ func TestListsAreCut(t *testing.T) {
 			t.Errorf("%s is listed", cut)
 		}
 	}
+	named := build(t, root, store.Request{ID: "r-20261212-0017", Where: store.Where{Unit: "u125"}})
+	if !strings.Contains(named, "### `u125`\n") || !strings.Contains(named, "and 29 more units") {
+		t.Error("the request's own unit is cut")
+	}
 	if len(s) > 100<<10 {
 		t.Errorf("%d bytes", len(s))
 	}

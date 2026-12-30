@@ -156,10 +156,15 @@ func (a *Allowance) Parsed(data []byte, doc *yaml.Node) error {
 	return nil
 }
 
-// count is n and what is in it. What an alias names counts where it is written.
+// count is what within takes for n: a node for each but a mapping's scalar keys, and more for long
+// texts. What an alias names counts where it is written.
 func count(n *yaml.Node) int {
-	nodes := 1
-	for _, c := range n.Content {
+	nodes := 1 + len(n.Value)/64 + len(n.Tag)/64
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 && c.Kind == yaml.ScalarNode {
+			nodes += len(c.Value)/64 + len(c.Tag)/64
+			continue
+		}
 		nodes += count(c)
 	}
 	return nodes

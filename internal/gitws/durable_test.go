@@ -71,7 +71,7 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 		wrote := -1
 		for i, e := range before {
 			for _, w := range []string{"git hash-object -w", "git write-tree", "git commit-tree", "git merge-tree"} {
-				if strings.HasPrefix(e, w) {
+				if strings.HasPrefix(e, w) || strings.Contains(e, " unpack-objects ") {
 					wrote = i
 				}
 			}

@@ -20,7 +20,8 @@ import (
 // repo. By default git syncs no loose object and no ref: after a power cut
 // main could be on a commit whose files are empty. The index isn't here:
 // ours are temporary. The method is named, so that the repo's own config
-// can't choose a weaker one.
+// can't choose a weaker one. writeBlobs alone names another, batch, which
+// flushes once for all of a round's files. setRef syncs each of them again.
 //
 // Git never syncs a directory, and merge-tree reads no config before git
 // 2.41. So setRef syncs by itself, too.

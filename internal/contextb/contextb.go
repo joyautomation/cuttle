@@ -100,12 +100,17 @@ func (b *Builder) Build(ctx context.Context, r store.Request, tree, dir string) 
 	if len(units) == 0 {
 		w.WriteString("No units found under units/.\n\n")
 	}
-	for _, u := range units[:min(len(units), maxEntries)] {
+	told := units[:min(len(units), maxEntries)]
+	// The unit that the request names is told wherever it sorts.
+	if u := r.Where.Unit; all[u] != nil && !slices.Contains(told, u) {
+		told = append(slices.Clip(told), u)
+	}
+	for _, u := range told {
 		f := all[u]
 		fmt.Fprintf(&w, "### %s\n\n- authentication: %s\n- tasks: %s\n- screen routes: %s\n- mimic and scene files: %s\n- symbol and library entries: %s\n\n",
 			val(u), f.auth, list(f.programs), list(f.routes), list(f.mimics), list(f.libs))
 	}
-	if n := len(units) - maxEntries; n > 0 {
+	if n := len(units) - len(told); n > 0 {
 		fmt.Fprintf(&w, "and %d more units, which are under units/.\n\n", n)
 	}
 
