@@ -16,6 +16,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/reconcile"
@@ -182,11 +183,13 @@ func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) bool {
 	return h.finishRestore(unit)
 }
 
-// pruneNotes: only the newest copy's is ever read.
+// pruneNotes: one stays with its copy, or for as long as no newer copy is there.
 func (h *NautHost) pruneNotes(unit string) {
+	cs := h.copies(unit)
 	all, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.start"))
 	for _, p := range all {
-		if filepath.Base(p) < filepath.Base(h.notePath(unit, h.newest(unit).n)) {
+		of := func(c savedCopy) bool { return filepath.Base(p) == filepath.Base(h.notePath(unit, c.n)) }
+		if filepath.Base(p) < filepath.Base(h.notePath(unit, h.newest(unit).n)) && !slices.ContainsFunc(cs, of) {
 			os.Remove(p)
 		}
 	}

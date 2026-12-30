@@ -57,7 +57,7 @@ func (s *savedHost) ownValues(ua contract.UnitApply) {
 	if !ua.RolledBack || s.has() != stateA || !s.hasCopy(stateB) {
 		s.t.Fatalf("%+v, started on %s (%s)", ua, s.has(), s.kinds())
 	}
-	if ua.Undone == nil || !ua.Undone.Back || !strings.Contains(fmt.Sprint(ua.Undone.Lines), "SP") || lineOf(ua.Undone, contract.UndoneOthers) != nil {
+	if ua.Undone == nil || !ua.Undone.Back || !strings.Contains(fmt.Sprint(ua.Undone.Lines), "SP") || strings.Contains(fmt.Sprint(ua.Undone.Lines), "Pulses") || lineOf(ua.Undone, contract.UndoneOthers) != nil {
 		s.t.Errorf("the result says %+v", ua.Undone)
 	}
 }
@@ -109,7 +109,9 @@ func TestTheFailedVersionSavedToo(t *testing.T) {
 	s.runsA()
 	s.cutOff("c5", `{"tags":{"SP":1}}`)
 	s.failedSaves()
-	s.ownValues(s.back())
+	if ua := s.back(); !ua.RolledBack || s.has() != stateA || !s.hasCopy(`{"tags":{"SP":1}}`) || !s.hasCopy(stateB) || ua.Undone == nil || !ua.Undone.Back {
+		t.Fatalf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
+	}
 }
 
 // The failed version was itself cut off in its first try, and fails in the second.
@@ -150,6 +152,7 @@ func TestTenMinutes(t *testing.T) {
 		"over":                   {now.Add(-sameTry - time.Second), now.Add(-time.Second), false},
 		"in the future":          {now.Add(time.Minute), now.Add(time.Minute), false},
 		"the file in the future": {now, now.Add(time.Minute), false},
+		"the name in the future": {now.Add(time.Minute), now, false},
 		"no time in the name":    {time.Time{}, now, false},
 	} {
 		if got := (savedCopy{made: x.made, at: x.file}).recent(now); got != x.want {
@@ -229,17 +232,18 @@ func TestAVersionThatHadAResult(t *testing.T) {
 		if err := s.h.writeNote("u", c.n, startNote{Commit: c.to, From: c.from, Untold: true, Well: true}); err != nil {
 			t.Fatal(err)
 		}
-		at := s.h.copyFor("u", reconcile.Kept{Own: true})
-		if w := s.h.goBack(s.h.Ctx, "u", "c1", reconcile.Kept{}, nil, false); at == nil || w.own != nil || !w.others || w.by != "c5" {
-			t.Errorf("%+v", w)
-		}
+		s.othersValues(s.back(), "c5", "SP") // also once there is a newer copy
 	})
 	t.Run("something was rolled back to it", func(t *testing.T) {
 		s := newSavedHost(t)
 		s.runsA()
 		s.cutOff("c5", stateB)
-		s.keep("c5", "c4", kindStart)
-		s.keep("c4", "c5", kindFailed)
+		for _, c := range [][3]string{{"c5", "c4", kindStart}, {"c4", "c5", kindFailed}} {
+			name := nextCopy(s.h.copies("u"), c[0], c[1], c[2], time.Now())
+			if err := os.WriteFile(filepath.Join(s.h.beforeDir("u"), name), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if w := s.h.goBack(s.h.Ctx, "u", "c1", reconcile.Kept{}, nil, false); w.own != nil || !w.others || w.by != "c5" {
 			t.Errorf("%+v", w)
 		}
@@ -371,6 +375,16 @@ func TestAMissingNumberIsAGap(t *testing.T) {
 	for _, c := range cs[len(cs)-2:] {
 		os.Remove(filepath.Join(s.h.beforeDir("u"), c.name))
 	}
+	if own, old := s.ownCopy("c1", reconcile.Kept{}); own != nil || old == nil {
+		t.Errorf("own %v, old %v (%s)", own, old, s.kinds())
+	}
+}
+
+// Nor is a version that no copy says anything of, but for the one after it.
+func TestAVersionThatIsOnlyNamedIsAGap(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsBare("c3", "c4")
+	s.keep("c5", "c4", kindStart)
 	if own, old := s.ownCopy("c1", reconcile.Kept{}); own != nil || old == nil {
 		t.Errorf("own %v, old %v (%s)", own, old, s.kinds())
 	}

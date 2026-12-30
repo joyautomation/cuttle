@@ -440,8 +440,8 @@ func TestAUnitMadeAgainThatFailsGivesTheValuesBack(t *testing.T) {
 		if ua := s.apply("c4", "", nil); !ua.OK || s.has() != stateA || told(ua.Lost) != "" {
 			t.Errorf("the old unit is back: %+v, started on %s, lost %+v", ua, s.has(), ua.Lost)
 		}
-		if notes, _ := filepath.Glob(filepath.Join(s.h.beforeDir("u"), "*.start")); len(notes) != 1 {
-			t.Errorf("notes of starts that are over: %v", notes)
+		if notes, _ := filepath.Glob(filepath.Join(s.h.beforeDir("u"), "*.start")); len(notes) == 0 || len(notes) > len(s.h.copies("u")) {
+			t.Errorf("notes of starts that are over: %v (%s)", notes, s.kinds())
 		}
 	}
 }
