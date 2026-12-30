@@ -276,6 +276,29 @@ func TestABlobInAPackIsReadBack(t *testing.T) {
 	if got := treeFiles(t, r, ing.Commit)["b"]; got != "packed\n" {
 		t.Errorf("%q", got)
 	}
+	if err := r.writeBlobs(ctx, map[string][]byte{id: []byte("other")}); err == nil {
+		t.Error("a pack's object that differs was believed")
+	}
+}
+
+// What main has too is none of the objects that setRef syncs, so a repaired one is synced at once.
+func TestARepairedBlobOfMainIsSynced(t *testing.T) {
+	data, id, good := looseOf(t)
+	r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n", "a": string(data)})
+	dir := export(t, r, main)
+	write(t, dir, "b", string(data))
+	plantFile(t, r.looseFile(id), good[:len(good)/2])
+	var synced []string
+	sync := r.sync
+	r.sync = func(p string) (time.Time, error) {
+		synced = append(synced, p)
+		return sync(p)
+	}
+	_, err := r.Ingest(ctx, id1, main, dir, nil)
+	must(t, err)
+	if !slices.Contains(synced, r.looseFile(id)) || !slices.Contains(synced, filepath.Dir(r.looseFile(id))) {
+		t.Errorf("synced %q", synced)
+	}
 }
 
 func TestOpenRemovesWhatAStoppedWriteLeft(t *testing.T) {
