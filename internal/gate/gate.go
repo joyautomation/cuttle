@@ -47,7 +47,7 @@ const (
 // A revert goes on only after a failure that a person could override
 // (store.CanOverride), so that they know whether the unit still builds. A change
 // to system.yaml runs all of these on every assigned unit. Then the screens of
-// the units that passed are opened in the browser (open.go). Then cuttle check
+// the units whose build passed are opened in the browser (open.go), also after a failed test. Then cuttle check
 // on the whole system, in this process. An empty change gets one passing step
 // with an info line saying nothing was checked.
 type Gate struct {

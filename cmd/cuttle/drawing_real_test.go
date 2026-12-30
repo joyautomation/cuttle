@@ -39,7 +39,7 @@ func homeWithBrowser(t *testing.T) string {
 	return home
 }
 
-func TestABrokenPipeGoesBackOnceWithARealNautAndChrome(t *testing.T) {
+func TestABrokenPipeGoesBackOnceRealNautWithChrome(t *testing.T) {
 	const brokenPage = `<script>
 	const end = '130';
 </script>
