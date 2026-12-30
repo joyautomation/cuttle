@@ -435,7 +435,8 @@ that units on other instances can run it.
   that was off, or got both changes at once. A revert of the deletion brings the unit back with its values: it is the same unit if its files
   are those from just before it was deleted, or those of the version that saved the values. If the first start of the other unit fails, the old values
   go back to their place. If Cuttle can't tell (the history of `main` is cut off or was rewritten), the unit starts with the old values: the card
-  of a change that makes it again has its red flag, and the result says that it couldn't be told.
+  of a change that makes it again has its red flag, and the result says that it couldn't be told. If that start fails, what was saved before it
+  goes back to its place too.
   A unit that was only taken off its instance goes on with what it had saved there. The card says when Cuttle last wrote those values,
   which isn't when somebody last changed one, and
   Cuttle doesn't know whether the unit has run on another instance since.

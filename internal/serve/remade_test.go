@@ -446,6 +446,70 @@ func TestAUnitMadeAgainThatFailsGivesTheValuesBack(t *testing.T) {
 	}
 }
 
+// git couldn't tell at the first start, so the unit started with what is saved, and failed: that is back as
+// before the start, whether the unit is another one or not. So a revert of the deletion, held against the
+// version that saved it, starts on it.
+func TestAStartThatCouldNotTellAndFailsGivesTheValuesBack(t *testing.T) {
+	for _, another := range []bool{true, false} {
+		for _, saves := range []bool{false, true} {
+			what := fmt.Sprintf("another unit %v, saves %v", another, saves)
+			s := newSavedHost(t)
+			s.wasDeleted()
+			for range 2 {
+				s.revertHistory()
+				s.h.Gaps = func(context.Context, string, string, string) ([]reconcile.Gap, error) {
+					return nil, errors.New("too slow")
+				}
+				seen := make(chan string, 1)
+				if saves {
+					s.failedSaves()
+				} else {
+					s.startedOn("c2", seen)
+				}
+				ua := s.apply("c2", "", nil)
+				if ua.OK || ua.RolledBack || !strings.Contains(ua.Error, "are back in their place") {
+					t.Fatalf("%s: %+v", what, ua)
+				}
+				if !saves {
+					if got := <-seen; got != stateA {
+						t.Fatalf("%s: started on %s", what, got)
+					}
+				}
+				if s.saved() != stateA || wrote(s.h.copies("u")) != "c1" {
+					t.Fatalf("%s: saved %q (%s)", what, s.saved(), s.kinds())
+				}
+				if saves && !s.hasCopy(stateB) {
+					t.Errorf("%s: what the failed one saved is gone: %s", what, s.kinds())
+				}
+			}
+			if another {
+				s.revertHistory()
+				s.backToA(what)
+			} else {
+				s.history(false, true, nil)
+			}
+			if remade, _ := s.h.SavedByEarlier(s.h.Ctx, "u", "c4", "c4"); remade {
+				t.Errorf("%s: the card of the next one says that it starts from its initial values", what)
+			}
+			if ua := s.apply("c4", "", nil); !ua.OK || s.has() != stateA || told(ua.Lost) != "" {
+				t.Errorf("%s: the next one: %+v, started on %s, lost %+v", what, ua, s.has(), ua.Lost)
+			}
+		}
+	}
+}
+
+// An ordinary change of a unit that is down, of which that is known: what the failed version left stays.
+func TestAnOrdinaryStartThatFailsGivesNothingBack(t *testing.T) {
+	s := newSavedHost(t)
+	s.wasDeleted()
+	s.history(false, true, nil)
+	s.failedSaves()
+	ua := s.apply("c2", "", nil)
+	if ua.OK || strings.Contains(ua.Error, "back in their place") || s.saved() != stateB || wrote(s.h.copies("u")) != "c2" || !s.hasCopy(stateA) {
+		t.Errorf("%+v, saved %q (%s)", ua, s.saved(), s.kinds())
+	}
+}
+
 // A first start whose process never came up changes nothing: the old values are still there, and the next
 // try, or the old unit once it is back, gets what the card says.
 func TestAUnitMadeAgainWhoseProcessCannotStart(t *testing.T) {
@@ -514,11 +578,18 @@ func TestACrashWhileTheValuesAreGivenBack(t *testing.T) {
 }
 
 // What people did with the new unit stays: once it was well, or when it is long since it was tried first.
+// That also goes for one of which its start couldn't tell what it is.
 func TestAUnitMadeAgainThatRanKeepsItsValues(t *testing.T) {
-	for _, why := range []string{"it was well", "long ago"} {
+	for _, why := range []string{"it was well", "long ago", "it was well, untold", "long ago, untold"} {
 		s := newSavedHost(t)
 		s.wasDeleted()
 		s.revertHistory()
+		why, untold := strings.CutSuffix(why, ", untold")
+		if untold {
+			s.h.Gaps = func(context.Context, string, string, string) ([]reconcile.Gap, error) {
+				return nil, errors.New("too slow")
+			}
+		}
 		if why == "it was well" {
 			if ua := s.apply("c3", "", nil); !ua.OK {
 				t.Fatalf("%+v", ua)
@@ -526,7 +597,12 @@ func TestAUnitMadeAgainThatRanKeepsItsValues(t *testing.T) {
 		} else if _, err := s.h.StartKeep(s.h.Ctx, "u", "c3", false); err != nil {
 			t.Fatal(err)
 		}
-		s.asideNoted()
+		if n := s.h.noteOf("u", s.h.newest("u")); n.Untold != untold || n.Remade == untold {
+			t.Fatalf("%s, untold %v: noted %+v", why, untold, n)
+		}
+		if !untold {
+			s.asideNoted()
+		}
 		s.saves(stateB)
 		s.h.SaveRetain()
 		if why == "long ago" {
@@ -540,7 +616,7 @@ func TestAUnitMadeAgainThatRanKeepsItsValues(t *testing.T) {
 			t.Fatal(err)
 		}
 		if s.saved() != stateB || !s.hasCopy(stateA) {
-			t.Errorf("%s: saved %q (%s)", why, s.saved(), s.kinds())
+			t.Errorf("%s, untold %v: saved %q (%s)", why, untold, s.saved(), s.kinds())
 		}
 	}
 }

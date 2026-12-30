@@ -31,6 +31,9 @@ type startNote struct {
 	Well   bool   `json:"well,omitempty"`   // an apply of it was OK
 }
 
+// inDoubt: the values are an earlier unit's, or can be.
+func (n startNote) inDoubt() bool { return n.Remade || n.Untold }
+
 func (h *NautHost) notePath(unit string, n int) string {
 	return filepath.Join(h.beforeDir(unit), fmt.Sprintf("%06d.start", n))
 }
@@ -156,25 +159,27 @@ func (h *NautHost) SavedByEarlier(ctx context.Context, unit, head, version strin
 }
 
 // GiveBack implements reconcile.Keeper: a unit that was made again as another one failed at its first
-// start, so what the earlier one had saved goes back, by the steps of a roll-back. After a kill that is so
-// only for as long as in a roll-back: later, people may have worked with the new one.
-func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) {
+// start, so what the earlier one had saved goes back, by the steps of a roll-back. So it does when that
+// start couldn't tell whether it is another one: else a revert of the deletion would be held against the
+// version that failed. After a kill that is so only for as long as in a roll-back: later, people may have
+// worked with the new one.
+func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) bool {
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
 	c := h.newest(unit)
-	if n := h.noteOf(unit, c); c.to != label(commit) || !c.values() || !n.Remade || n.Well {
-		return
+	if n := h.noteOf(unit, c); c.to != label(commit) || !c.values() || !n.inDoubt() || n.Well {
+		return false
 	}
 	if k.Copy != c.name && !(k.Own && c.recent(time.Now())) {
-		return
+		return false
 	}
 	if err := writeSynced(filepath.Join(h.beforeDir(unit), noteFile), []byte(c.name)); err != nil {
 		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. They are in the copy %s", unit, err, c.name)
-		return
+		return false
 	}
 	testHookStep("noted")
-	h.finishRestore(unit)
+	return h.finishRestore(unit)
 }
 
 // pruneNotes: only the newest copy's is ever read.
@@ -187,12 +192,12 @@ func (h *NautHost) pruneNotes(unit string) {
 	}
 }
 
-// noteOn changes the note of the start that made the newest copy, if that is of a unit made again.
+// noteOn changes the note of the start that made the newest copy, if that is of a unit made again, or can be.
 func (h *NautHost) noteOn(unit string, set func(*startNote)) {
 	c := h.newest(unit)
 	n := h.noteOf(unit, c)
 	was := n
-	if set(&n); !n.Remade || n == was {
+	if set(&n); !n.inDoubt() || n == was {
 		return
 	}
 	if err := h.writeNote(unit, c.n, n); err != nil && !errors.Is(err, os.ErrNotExist) {

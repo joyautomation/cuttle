@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -21,6 +22,7 @@ type keepHost struct {
 	cut       bool     // Cuttle ends while it is asked
 	staysOnly bool     // it takes all of it over, and a saved value wins over a new initial one
 	lostNone  bool     // the version that starts takes all of it over
+	gives     bool     // it has something to give back
 }
 
 func (k *keepHost) TryKeep(u string) error {
@@ -40,8 +42,9 @@ func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contrac
 	return &contract.Undone{Back: true}, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
-func (k *keepHost) GiveBack(u, c string, _ Kept) {
+func (k *keepHost) GiveBack(u, c string, _ Kept) bool {
 	k.calls = append(k.calls, "give back "+u+" "+c)
+	return k.gives
 }
 func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (lost, stays *contract.Lost, err error) {
 	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
@@ -123,8 +126,17 @@ func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
 	} {
 		h, r := keepRig("")
 		h.startErr = func(string, string) error { return c.fails }
-		if _, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: c.commit}); err != nil || !reflect.DeepEqual(h.calls, c.calls) {
-			t.Errorf("%s: %v, calls %q", name, err, h.calls)
+		for _, h.gives = range []bool{false, true} {
+			h.calls = nil
+			res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: c.commit})
+			if err != nil || !reflect.DeepEqual(h.calls, c.calls) {
+				t.Fatalf("%s: %v, calls %q", name, err, h.calls)
+			}
+			ua := res.Units[0]
+			if said := strings.Contains(ua.Error, "are back in their place"); said != (h.gives && !ua.OK) {
+				t.Errorf("%s, gives %v: the result says %q", name, h.gives, ua.Error)
+			}
+			delete(h.run, "u")
 		}
 	}
 	h, r := keepRig("")
