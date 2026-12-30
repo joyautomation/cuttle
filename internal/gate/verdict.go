@@ -60,6 +60,8 @@ type renderRun struct {
 	pages, hidden []string
 	// changed are the pages that the request changes.
 	changed map[string]bool
+	// stock are the pages that naut makes by itself.
+	stock map[string]bool
 }
 
 type decision int
@@ -180,7 +182,7 @@ func (r renderRun) answer() verdict {
 		}
 		// These first: not all are shown.
 		slices.SortStableFunc(errs, func(a, b diag) int { return btoi(stuck(b)) - btoi(stuck(a)) })
-		return verdict{diags: shown(errs, nil, no3D)}
+		return verdict{diags: shown(errs, nil, no3D, nil)}
 	}
 	if len(errs) != *res.Errors || r.code != min(len(errs), 1) ||
 		res.OK != nil && *res.OK != (len(errs) == 0) || res.Complete != nil && !*res.Complete && !r.second {
@@ -199,7 +201,7 @@ func (r renderRun) answer() verdict {
 		return ok
 	})
 	if len(errs) > 0 {
-		return verdict{diags: shown(errs, nil, no3D)}
+		return verdict{diags: shown(errs, nil, no3D, nil)}
 	}
 
 	return r.leftOut(res, no3D, warns)
@@ -270,7 +272,7 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]bool, warns []diag) ve
 	}
 	v := verdict{is: renderPasses, opened: allOpened}
 	if len(missed)+others == 0 {
-		v.diags = append(silent, shown(nil, warns, nil)...)
+		v.diags = append(silent, shown(nil, warns, nil, r.stock)...)
 		return v
 	}
 	pages, ok := pagesBuilt(r.built)
@@ -285,7 +287,7 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]bool, warns []diag) ve
 	if opened == 0 {
 		v.opened = ""
 	}
-	v.diags = slices.Concat(notices(ScreensNotChecked, r.notice(late, known, no3D)), silent, shown(nil, warns, nil))
+	v.diags = slices.Concat(notices(ScreensNotChecked, r.notice(late, known, no3D)), silent, shown(nil, warns, nil, r.stock))
 	return v
 }
 
@@ -455,8 +457,8 @@ func lines(first, next string, items []string) (out []string) {
 // not passed on, nor is an ID that isn't one of a render's five: such a finding
 // gets one that the gate's own messages never have. Each is quoted: for the agent
 // it is data and no order. A warning that isn't in naut's form is only counted: on
-// a pass it could say anything.
-func shown(errs, warns []diag, no3D map[string]bool) []store.Diagnostic {
+// a pass it could say anything. The warnings about a page of stock come last, and are marked.
+func shown(errs, warns []diag, no3D, stock map[string]bool) []store.Diagnostic {
 	out := []store.Diagnostic{}
 	add := func(d diag, sev store.DiagSeverity) {
 		if len(out) == maxFindings {
@@ -475,18 +477,24 @@ func shown(errs, warns []diag, no3D map[string]bool) []store.Diagnostic {
 				x.Message += ". " + noWebGL
 			}
 		}
+		if route, _, _, ok := screenText(d); ok && sev == store.SevWarning {
+			x.Stock = stock[route]
+		}
 		out = append(out, x)
 	}
 	for _, d := range errs {
 		add(d, store.SevError)
 	}
-	for _, d := range warns {
+	ofStock := func(d diag) bool { route, _, _, ok := screenText(d); return ok && stock[route] }
+	theirs := slices.DeleteFunc(slices.Clone(warns), ofStock)
+	for _, d := range slices.Concat(theirs, slices.DeleteFunc(slices.Clone(warns), func(d diag) bool { return !ofStock(d) })) {
 		if _, _, _, ok := screenText(d); ok {
 			add(d, store.SevWarning)
 		}
 	}
 	if more := len(errs) + len(warns) - len(out); more > 0 {
-		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings not shown", more)})
+		// Marked too when only such warnings can be left out.
+		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings not shown", more), Stock: more <= len(warns)-len(theirs)})
 	}
 	return out
 }

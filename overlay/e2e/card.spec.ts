@@ -732,8 +732,17 @@ test('a round for the drawing: why there was one, and why it is not shown', asyn
 			const s = page.getByLabel('Round for the drawing', { exact: true });
 			await expect(s).toContainText(text);
 			await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+			if (id === 'r-undrawn') {
+				const w = page.getByLabel('Warnings about the drawing', { exact: true });
+				await expect(w).toContainText('1 warning about the drawing was like this before this request, and was not sent back to the agent.');
+				await expect(w).toContainText('naut makes by itself');
+				await expect(w.getByText('I moved the discharge pipe')).toBeHidden();
+				for (const x of await w.locator('summary').all()) await x.click();
+				await expect(w.getByText('I moved the discharge pipe')).toBeVisible();
+				await expect(w.getByText('path.wall')).toBeVisible();
+			}
 			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
-			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${id}-${size.width}.png` });
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${id}-${size.width}.png`, fullPage: true });
 		}
 	}
 });

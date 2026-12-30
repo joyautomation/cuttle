@@ -27,7 +27,7 @@ import (
 
 // Defaults.
 const (
-	DefaultMaxRounds     = 3                        // rounds per person input (the first, an answer, a comment)
+	DefaultMaxRounds     = 3                        // rounds per person input (the first, an answer, a comment). One for the drawing can come on top
 	DefaultMaxRequestUSD = 10.0                     // per request, all rounds
 	MaxInterruptions     = runnerapi.CountedCutsMax // counted cuts before the request fails
 	CuttleAgent          = "cuttle"
@@ -1078,8 +1078,7 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 		more = false
 		r.Flags = append(r.Flags, store.Flag{Kind: store.FlagOverBudget, Severity: store.Red, Detail: "the request's budget is spent"})
 	}
-	unsent := false
-	if len(g.drawing) > 0 {
+	if len(g.drawing.send) > 0 {
 		// Read again: the look at the base took its time, and a runner may have left.
 		cur, err := b.Store.Get(id)
 		if err != nil {
@@ -1092,13 +1091,17 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 				}
 			}
 		}
-		unsent = true // a person doesn't wait for a runner for this
+		// A person doesn't wait for a runner for this.
+		send, left := g.drawing.send, g.drawing.left
+		g.drawing = drawingFound{}
+		g.drawing.leave(store.LeftNoRunner, send)
+		g.drawing.left = append(g.drawing.left, left...)
 	}
 	if more {
 		now := b.Now()
 		if r.Lease != nil {
 			if _, gone := b.lapse(r.Lease, now); !gone {
-				_, err := b.gateFix(ctx, r, g.steps, nil)
+				_, err := b.gateFix(ctx, r, g.steps, drawingFound{})
 				return err
 			}
 		}
@@ -1114,8 +1117,13 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 		x.Latest().Gate = g.steps
 		x.Flags = r.Flags
 		takeDrawing(x, also)
-		if unsent {
-			x.Latest().Drawing = &store.Drawing{State: store.DrawingUnsent}
+		// The round before says it all when this one was for its drawing, and so does this one
+		// when the round for its drawing was set aside.
+		if l := x.Latest(); p == nil && !back {
+			l.Drawing = nil // an earlier run's
+			if len(g.drawing.left) > 0 {
+				l.Drawing = &store.Drawing{State: store.DrawingUnsent, Left: g.drawing.left}
+			}
 		}
 		if !g.ok {
 			x.Flags = addFlag(x.Flags, store.Flag{Kind: store.FlagGateFailed, Severity: store.Red, Detail: "the gate still fails"})
@@ -1185,7 +1193,7 @@ func (b *Builder) toReviewOn(ctx context.Context, id string, f store.Flag) error
 // deadline, then its dir and context.tar. The runner hears next-round at
 // its next heartbeat, once context.tar is there. With drawing the checks passed, and the
 // round is for these warnings: it isn't queued when the lease is gone, and sent is false.
-func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.GateStep, drawing []store.DrawingWarning) (sent bool, err error) {
+func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.GateStep, drawing drawingFound) (sent bool, err error) {
 	parent := r.Latest().Commit
 	now := b.Now().UTC()
 	lease := r.Lease.ID
@@ -1196,7 +1204,7 @@ func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.Ga
 		}
 		prev := x.Latest()
 		prev.Gate = steps
-		if len(drawing) > 0 {
+		if len(drawing.send) > 0 {
 			sendDrawing(prev, drawing, x.Flags)
 		}
 		n := len(x.Rounds) + 1
@@ -1207,7 +1215,7 @@ func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.Ga
 		x.Lease.Deadline = now.Add(b.Timeout + b.Times.Slack)
 		return nil
 	}))
-	if errors.Is(err, errNoChange) && len(drawing) > 0 {
+	if errors.Is(err, errNoChange) && len(drawing.send) > 0 {
 		return false, nil
 	}
 	if errors.Is(err, errNoChange) {
@@ -1737,8 +1745,8 @@ type gateRun struct {
 	steps []store.GateStep
 	ok    bool
 	twin  contract.TwinSpec // to start the twin on this export
-	// drawing are the new warnings about a drawing that are worth a round of their own.
-	drawing []store.DrawingWarning
+	// drawing says which warnings about a drawing go back to the agent, and why others don't.
+	drawing drawingFound
 }
 
 // runGate gates the latest round's commit on a fresh export, with no state
@@ -1804,8 +1812,8 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 	for _, s := range g.steps {
 		g.ok = g.ok && s.OK
 	}
-	if g.ok && b.mayDraw(r) {
-		if g.drawing, err = b.freshDrawing(ctx, r, was, g.steps); err != nil {
+	if g.ok {
+		if g.drawing, err = b.sortDrawing(ctx, r, was, g.steps, changed); err != nil {
 			return gateRun{}, err
 		}
 	}

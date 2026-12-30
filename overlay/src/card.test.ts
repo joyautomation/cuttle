@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
-import { askedBeside, besideText, drawingLine } from './card';
+import { askedBeside, besideText, drawingLine, drawingNotes } from './card';
 import { changeLines, reportedState } from './card';
 import type { ReportedChange } from './types';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
@@ -1292,6 +1292,36 @@ describe('the round for the drawing', () => {
 			d.rounds[2] = { ...rebase, gate };
 			expect(drawingLine(d)).toMatch(/^The checks passed .+ from before that round\.$/);
 		}
+	});
+	it('says what was not sent back, and why, for each reason', () => {
+		const d = fx('detail_drawing_dropped'), w = { unit: 'lift-station', step: 'screens', id: 'hmi/render-warning', message: 'm\u202e1' };
+		const say = (why: string, n: number) => { d.rounds[1].drawing = { state: 'unsent', left: [{ why, n, warnings: [w] }] }; expect(drawingLine(d)).toBeUndefined(); return drawingNotes(d)!; };
+		const whys = ['old', 'stock', 'many', 'no-runner', 'budget', 'flagged', 'once', 'new-one'];
+		const said = whys.map((x) => say(x, 1).lines[0]);
+		expect(new Set(said).size).toBe(whys.length);
+		for (const s of said) expect(s).toMatch(/^1 warning about the drawing (was|is) .*not sent back.*\.$/);
+		expect(said[0]).toBe('1 warning about the drawing was like this before this request, and was not sent back to the agent.');
+		const more = say('budget', 3);
+		expect(more.lines[0]).toMatch(/^3 warnings about the drawing were not sent back/);
+		expect(more.lists).toEqual([{ head: 'Not sent back', items: ['lift-station: m1', 'and 2 more'] }]);
+		expect(more.words).toBe('');
+	});
+	it('tells what went back, what was there before, and the words of a round that is not shown', () => {
+		const d = fx('detail_drawing_dropped'), n = drawingNotes(d)!;
+		expect(n.lines[0]).toBe('1 warning about the drawing was like this before this request, and is still there.');
+		expect(n.lines).toHaveLength(3);
+		expect(n.lists[0].head).toBe('Sent back to the agent');
+		expect(n.lists[0].items[2]).toMatch(/\(there before this request\)$/);
+		expect(n.lists.map((x) => x.head)).toEqual(['Sent back to the agent', 'Not sent back: like this before', "Not sent back: naut's own page"]);
+		expect(n.lists[1].items).toEqual(['trend.mimic.json: equipment P9 has no examples']);
+		expect(n.words).toContain('I moved the discharge pipe');
+		// Mended, and shown: the notes of the round before stand with the round that is shown.
+		const l = d.rounds[1];
+		d.rounds.push({ ...l, n: l.n + 1, kind: 'gate', drawing: undefined, gate: [{ ...l.gate[0], diagnostics: [] }] });
+		l.drawing = { ...l.drawing!, state: 'taken', words: undefined };
+		expect(drawingNotes(d)!.lines).toHaveLength(2);
+		d.rounds[2].kind = 'comment';
+		expect(drawingNotes(d)).toBeUndefined();
 	});
 	it('says when nobody was there to get the warnings, and nothing without any', () => {
 		const d = fx('detail_drawing_dropped');

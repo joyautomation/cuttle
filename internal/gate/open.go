@@ -138,6 +138,7 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 	if err != nil {
 		return f.unopened(g.whyNot(f.unit, "the gate can't tell which pages the unit has", err)), nil
 	}
+	stock := stockPages(dir, f.built, pages)
 	touched := changedPages(f.unit, f.built, changed, pages)
 
 	// All that the verdict needs, new for each run: what was asked of the gate's
@@ -145,7 +146,7 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 	render := func(repeat bool) (r renderRun, why, err error) {
 		r, why, err = g.renderUnit(ctx, f.unit, c, spent)
 		r.repeat, r.budget, r.before, r.built, r.pages, r.hidden, r.changed = repeat, nautTime, f.left, f.built, pages, hidden, touched
-		r.second = f.second
+		r.second, r.stock = f.second, stock
 		return r, why, err
 	}
 	r, why, err := render(false)

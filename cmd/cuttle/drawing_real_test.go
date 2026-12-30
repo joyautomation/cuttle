@@ -103,7 +103,7 @@ cat > units/lift/hmi/src/routes/+page.svelte <<'X'
 				t.Fatalf("%d rounds, want %d", len(d.Rounds), c.rounds)
 			}
 			if got := d.Rounds[0].Drawing; c.state == "" {
-				if got != nil {
+				if got == nil || got.State != store.DrawingUnsent || len(got.Left) != 1 || got.Left[0].Why != store.LeftOld || got.Left[0].N != 1 {
 					t.Errorf("drawing %+v", got)
 				}
 			} else if got == nil || got.State != c.state || got.Why != c.why || d.Rounds[0].DrawingBack != nil {
@@ -113,5 +113,39 @@ cat > units/lift/hmi/src/routes/+page.svelte <<'X'
 				t.Errorf("%d warnings of the pipe on the card, want %d", n, c.left)
 			}
 		})
+	}
+}
+
+// naut makes a page for a unit's setpoints, and warns when they don't fit the window. No agent
+// draws that page: the warning stays on the card, says so, and starts no round.
+func TestNautsOwnPageGetsNoRoundRealNautWithChrome(t *testing.T) {
+	agent := `#!/bin/sh
+i=0
+while [ $i -lt 60 ]; do i=$((i+1)); echo "  - { name: Limit$i, role: setpoint, type: REAL, init: 1.0 }"; done > .more
+sed -i '/^tags:$/r .more' units/lift/nautilus.yaml
+rm .more
+echo '{"name":"lift","canvas":{"width":1200,"height":700},"pipes":[],"equipment":[{"component":"Tank","id":"wet","label":"Wet well","x":400,"y":150,"width":300,"height":350}]}' > units/lift/lift.mimic.json
+echo '@cost 0.01'
+`
+	l := realLiftToStart(t, agent, placeManifest, placeProgram)
+	l.env = []string{"HOME=" + homeWithBrowser(t)}
+	l.up()
+	defer func() { l.down() }()
+	var id string
+	l.c, id = l.fileRequestText("draw the lift")
+	d := l.until(id, store.Review)
+	for _, r := range d.Rounds {
+		for _, g := range r.Gate {
+			for _, x := range g.Diagnostics {
+				t.Logf("round %d, %s: %s %s %v: %s", r.N, g.Step, x.Severity, x.ID, x.Stock, x.Message)
+				if x.ID == "hmi/render-warning" && x.Stock != strings.Contains(x.Message, "screen /parameters ") {
+					t.Error("marked wrong")
+				}
+			}
+		}
+	}
+	got := d.Rounds[0].Drawing
+	if len(d.Rounds) != 1 || got == nil || got.State != store.DrawingUnsent || len(got.Left) != 1 || got.Left[0].Why != store.LeftStock {
+		t.Errorf("%d rounds, drawing %+v", len(d.Rounds), got)
 	}
 }

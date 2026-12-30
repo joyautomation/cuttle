@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"maps"
 	"os"
 	"path/filepath"
@@ -147,6 +151,93 @@ func TestRealNautNamesItsOwnApp(t *testing.T) {
 		if !strings.Contains(string(b), w) {
 			t.Errorf("naut has no %s", w)
 		}
+	}
+}
+
+// naut's own pages, as the pinned naut's source adds them. Each way that it has to add a page
+// is known here, so a new page fails this, and so does one that is gone.
+func TestRealNautsOwnPages(t *testing.T) {
+	_, examples := realNaut(t)
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join(examples, "../internal/hmibuild/default.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := func(n ast.Node) string {
+		var b strings.Builder
+		printer.Fprint(&b, fset, n)
+		return b.String()
+	}
+	got, ways := map[string]bool{}, map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if src(n.Fun) != "routeFor" {
+				break
+			}
+			ways[src(n.Args[0])] = true
+			if l, ok := n.Args[0].(*ast.BasicLit); ok && l.Value != `""` {
+				got["/"+strings.Trim(l.Value, `"`)] = true
+			}
+		case *ast.CompositeLit: // {"log", "Log", defaultLog, ""}
+			if len(n.Elts) < 3 {
+				break
+			}
+			first, ok := n.Elts[0].(*ast.BasicLit)
+			if ok && slices.ContainsFunc(n.Elts, func(e ast.Expr) bool { return strings.HasPrefix(src(e), "default") }) {
+				got["/"+strings.Trim(first.Value, `"`)] = true
+			}
+		case *ast.ValueSpec:
+			if n.Names[0].Name == "ComponentsRoute" && len(n.Values) == 1 {
+				got[strings.Trim(src(n.Values[0]), `"`)] = true
+			}
+		}
+		return true
+	})
+	if w, want := slices.Sorted(maps.Keys(ways)), []string{`""`, `"areas/[id]"`, `ComponentsRoute[1:]`, `pg.dir`, `pg.slug`, `strings.TrimPrefix(id, "/")`}; !slices.Equal(w, want) {
+		t.Errorf("naut adds pages by %q, and this test knows %q", w, want)
+	}
+	if g, want := slices.Sorted(maps.Keys(got)), slices.Sorted(slices.Values(nautsOwn)); !slices.Equal(g, want) {
+		t.Errorf("naut's own pages are %q, and nautsOwn has %q", g, want)
+	}
+}
+
+func TestStockPages(t *testing.T) {
+	pages := []string{"/", "/pump", "/parameters", "/assets", "/assets/[id]", "/new"}
+	built := func(src string) string {
+		return "built " + src + ": 6 pages (" + strings.Join(pages, " ") + "), 0 errors\n"
+	}
+	for _, c := range []struct {
+		what, built string
+		mimics      []string
+		want        []string
+	}{
+		{"mimics", built(mimicPages), []string{"a", "pump"}, []string{"/assets", "/assets/[id]", "/parameters"}},
+		{"a mimic of that name", built(mimicPages), []string{"a", "sub/Parameters"}, []string{"/assets", "/assets/[id]"}},
+		{"a mimic called assets", built(mimicPages), []string{"a", "Assets!"}, []string{"/parameters"}},
+		{"the plant model", built(plantPages), nil, []string{"/", "/assets", "/assets/[id]", "/parameters"}},
+		{"an app of the unit's", built("hmi/"), []string{"a"}, nil},
+		{"no line of naut's", "", []string{"a"}, nil},
+	} {
+		dir := t.TempDir()
+		files := map[string]string{}
+		for _, m := range c.mimics {
+			files[m+".mimic.json"] = "{}"
+		}
+		writeUnit(t, dir, files)
+		var got []string
+		for p, is := range stockPages(dir, c.built, pages) {
+			if is {
+				got = append(got, p)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.what, got, c.want)
+		}
+	}
+	if got := stockPages(filepath.Join(t.TempDir(), "gone"), built(mimicPages), pages); len(got) != 0 {
+		t.Errorf("a unit that can't be read: %v", got)
 	}
 }
 

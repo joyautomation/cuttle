@@ -6,6 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -43,6 +46,40 @@ const (
 	mimicPages = "the project's mimics"
 	plantPages = "the plant model's pages"
 )
+
+// nautsOwn are the pages that naut adds to those it makes from a unit's mimics, by
+// internal/hmibuild/default.go of store.NautPin. A page that isn't here counts as the unit's.
+var nautsOwn = []string{"/diagnostics", "/parameters", "/log", "/configuration", "/audit", "/alarms", "/checkout",
+	"/assets", "/assets/[id]", "/areas/[id]", "/components"}
+
+// stockPages says which of a unit's pages no file of the unit draws. built is as in unitPages.
+// A mimic can take the name of a page of naut's, by the name of its file: then it is the
+// unit's. So it is too when that can't be told.
+func stockPages(udir, built string, pages []string) map[string]bool {
+	src, _, _, _ := builtLine(built)
+	if src != mimicPages && src != plantPages {
+		return nil
+	}
+	taken := map[string]bool{}
+	err := filepath.WalkDir(udir, func(p string, d fs.DirEntry, err error) error {
+		if name, ok := strings.CutSuffix(filepath.Base(p), ".mimic.json"); ok {
+			taken["/"+strings.Trim(notSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")] = true
+		}
+		return err
+	})
+	if err != nil {
+		return nil
+	}
+	stock := map[string]bool{}
+	for _, p := range pages {
+		// Without a mimic naut's list of the assets is the home page.
+		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+		stock[p] = src == plantPages && p == "/" || slices.Contains(nautsOwn, p) && !taken["/"+first]
+	}
+	return stock
+}
+
+var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 // ownPages lists the pages of the unit's own app by the names that naut gives
 // them, and which of them no browser opens, because a file answers at their
