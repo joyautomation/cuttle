@@ -47,6 +47,10 @@ export interface Client {
 	 * of the old and the new initial values that the units start with. */
 	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[] }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
+	/** Approves the list of steps that the round proposed, as the person left it. It approves no change and files nothing. */
+	approvePlan(id: string, round: number, steps: string[]): Promise<Detail>;
+	/** Files a step of an approved list. last is the request that the card showed for it. */
+	fileStep(id: string, step: number, last: string): Promise<{ id: string }>;
 	/** together: Detail.undo.together as the card showed it, to take all of them out in one revert. */
 	revert(id: string, together?: string[]): Promise<{ id: string }>;
 	/** Puts an approved revert on the plant before the git server has it: the offer that the card showed, unchanged. */
@@ -111,6 +115,8 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		comment: (id, text, round) => act(`/requests/${enc(id)}/comment`, json({ text, round })),
 		approve: (id, v) => act(`/requests/${enc(id)}/approve`, json(v)),
 		reject: (id, reason) => act(`/requests/${enc(id)}/reject`, json({ reason })),
+		approvePlan: (id, round, steps) => act(`/requests/${enc(id)}/plan`, json({ round, steps })),
+		fileStep: (id, step, last) => act(`/requests/${enc(id)}/plan-step`, json({ step, last })),
 		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
 		applyAgain: (id, result) => act(`/requests/${enc(id)}/apply-again`, json({ result })),
 		revert: (id, together) => act(`/requests/${enc(id)}/revert`, together ? json({ together }) : {}),

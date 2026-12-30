@@ -12,7 +12,7 @@ export function applyState(list: Summary[], ev: StateEvent): Summary[] | null {
 	if (i < 0) return null;
 	const next = list.slice();
 	next[i] = { ...list[i], state: ev.state, round: ev.round };
-	if (list[i].state !== ev.state) { delete next[i].waiting; delete next[i].remote_wait; }
+	if (list[i].state !== ev.state) { delete next[i].waiting; delete next[i].remote_wait; delete next[i].plan; }
 	return next;
 }
 
@@ -20,7 +20,7 @@ export const needsYou = (s: string) => s === 'review' || s === 'questions';
 
 const LABELS: Record<string, string> = {
 	queued: 'Queued', working: 'Working', questions: 'Has questions', gating: 'Checking', review: 'Ready for review',
-	approved: 'Approved', applying: 'Applying', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed',
+	approved: 'Approved', applying: 'Applying', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed', planned: 'Planned',
 };
 export const stateLabel = (s: string) => LABELS[s] ?? s;
 
@@ -34,6 +34,7 @@ export function rowNotes(r: Summary): string[] {
 	const out: string[] = [];
 	if (r.picked_by) out.push(`picked up by ${clean(r.picked_by)}`);
 	if (r.state === 'queued' && r.waiting) out.push(WAITS[r.waiting] ?? 'waiting for a runner');
+	if (r.state === 'questions' && r.plan) out.push('a plan to approve');
 	if (r.remote_wait) out.push(r.remote_no_ci && r.remote_wait === 'ci' ? 'waiting for the remote' : REMOTE[r.remote_wait] ?? 'waiting for the remote');
 	if (r.elsewhere?.length && !(r.state === 'unconfirmed' && r.reported_on?.length)) out.push(r.reported_on?.length ? reportedText(r.reported_on) : awayText(r.elsewhere));
 	return out;
@@ -127,8 +128,8 @@ export function startFeed(o: FeedOpts): () => void {
 				if (next) { rows = next; touched = true; o.onRows(rows); }
 				o.onState?.(ev);
 				// What the event doesn't carry: who picked it up or a wait on the remote (the same state
-				// and round again), and why a request that was just queued waits.
-				if (!next || ev.state === 'queued' || ev.state === 'applied-here' || ev.state === 'unconfirmed' || (old?.state === ev.state && old.round === ev.round)) void load();
+				// and round again), why a request that was just queued waits, and whether it has questions or a plan.
+				if (!next || ev.state === 'queued' || ev.state === 'questions' || ev.state === 'applied-here' || ev.state === 'unconfirmed' || (old?.state === ev.state && old.round === ev.round)) void load();
 			},
 		},
 	};

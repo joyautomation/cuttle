@@ -8,6 +8,7 @@
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
+	import Plan from './Plan.svelte';
 	import Prose from './Prose.svelte';
 	import DiagramView from './DiagramView.svelte';
 	import TwinNotes from './TwinNotes.svelte';
@@ -126,7 +127,7 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix; d.reported = r.reported; d.reported_on = r.reported_on;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix; d.plan = r.plan; d.plan_view = r.plan_view; d.reported = r.reported; d.reported_on = r.reported_on;
 	}
 	// What a unit runs after a change that it didn't take also moves with another request's apply, or by
 	// itself, and no event of this request tells of it.
@@ -134,7 +135,7 @@
 	$effect(() => { void heard; if (untrack(() => failedOn || away)) void untrack(refresh); });
 	// So does what another instance says it runs. Read again while it shows, or its silence wouldn't.
 	const away = $derived(!!d?.reported?.length);
-	const watching = $derived(failedOn || away || !!d?.undo?.overlap || !!d?.undo?.out || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
+	const watching = $derived(failedOn || away || !!d?.undo?.overlap || !!d?.undo?.out || d?.state === 'planned' || d?.state === 'review' || d?.state === 'queued' || d?.state === 'gating' || d?.state === 'approved' || (d?.state === 'applying' && !!d.remote));
 	$effect(() => {
 		if (!watching) return;
 		const t = setInterval(() => { void refresh(); if (failedOn && ended) void loadInst(); }, 20_000);
@@ -220,13 +221,15 @@
 	const qkey = $derived(`${d?.round ?? 0}\n${questions.join('\n')}`);
 	$effect(() => { void qkey; if (!untrack(() => d) || untrack(() => draft.qkey) === qkey) return; draft.qkey = qkey; draft.answers = untrack(() => questions).map(() => ''); });
 
-	async function revert(ids?: string[]) {
+	const revert = (ids?: string[]) => fileNew(() => client.revert(d!.id, ids), 'A revert');
+	/** Files another request, and goes to it. */
+	async function fileNew(send: () => Promise<{ id: string }>, what: string) {
 		if (!d) return;
 		const kept = draft;
 		busy = true; msg = ''; kept.noAnswer = '';
-		try { const r = await client.revert(d.id, ids); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
+		try { const r = await send(); location.hash = `#/requests/${encodeURIComponent(r.id)}`; }
 		catch (e) {
-			if (e instanceof NoAnswer) unanswered(kept, ' A revert that was filed is in the list.');
+			if (e instanceof NoAnswer) unanswered(kept, ` ${what} that was filed is in the list.`);
 			else if (e instanceof ApiError && e.body.code === 'wrong_state') {
 				msg = clean(e.message);
 				await load(); // what is in the way shows before the button is back
@@ -309,6 +312,8 @@
 	{/if}
 	{#if d.refs?.length}
 		<p class="refs" aria-label="Filed for">Filed by {clean(d.service || d.by)} for {#each d.refs as r, i}{i ? ', ' : ''}<code>{clean(r.kind)}:{clean(r.id)}</code>{/each}</p>
+	{:else if d.of_plan}
+		<p class="refs" aria-label="Filed by">Filed by Cuttle for {clean(d.by)}: step {d.of_plan.step} of {d.of_plan.of} of <a href="#/requests/{encodeURIComponent(d.of_plan.wish)}">a plan</a></p>
 	{:else if d.via}
 		<p class="refs" aria-label="Filed by">Filed by {byVia(d.by, d.via)}</p>
 	{/if}
@@ -358,6 +363,9 @@
 			<button disabled={wait || draft.answers.some((a) => !a.trim())} onclick={() => act(() => client.answer(d!.id, questions.map((q, i) => ({ q, a: draft.answers[i] }))))}>Send answers</button>
 		</section>
 	{/if}
+
+	<Plan {d} {draft} {wait} approve={(steps) => act(() => client.approvePlan(d!.id, d!.round, steps))} reject={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}
+		file={(step, last) => fileNew(() => client.fileStep(d!.id, step, last), 'A step')} />
 
 	{#if beside}
 		<section aria-label="Questions beside the change">
