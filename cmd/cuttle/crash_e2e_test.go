@@ -45,7 +45,8 @@ exec %q "$@"
 }
 
 func endsInTheApply(t *testing.T, how syscall.Signal, early bool) {
-	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
+	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n",
+		map[string]string{"units/lift/nautilus.yaml": "name: lift\nretain: {}\n"})
 	e.script("naut", servingNaut(t))
 	args := []string{"--fake-agent", e.script("agent", agentEdits)}
 	env := []string{"CUTTLE_DEV_UNSAFE=1"}
