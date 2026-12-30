@@ -484,8 +484,9 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 			if err != nil {
 				return err
 			}
+			// A fault in a drawing keeps no unit off anything, so it stops no version here.
 			for _, x := range found {
-				if !x.Warning {
+				if !x.Warning && x.ID != system.IDScreenCanvas && x.ID != system.IDScreenPort {
 					return refuse("cuttle check refuses the version %s: %s", c, x)
 				}
 			}

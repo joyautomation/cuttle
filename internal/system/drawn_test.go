@@ -115,7 +115,7 @@ func TestAPortIsAFractionOfItsBox(t *testing.T) {
 		{"one of the two", map[string]string{"Meter.component.json": side(1, 24), "a.mimic.json": meter(fm, toFM)},
 			[]string{`has y 24, `, `write "y": 0.5 (24 of a height of 48)`}},
 		{"the size from the component's file", map[string]string{"Meter.component.json": `{"width":160,"height":40,"ports":[{"name":"right","x":80,"y":0}]}`,
-			"a.mimic.json": meter(`{"id":"FT","component":"Meter"}`, toFM)}, []string{`write "x": 0.5 (80 of a width of 160)`}},
+			"a.mimic.json": meter(`{"id":"FT","component":"Meter"}`, toFM)}, []string{`write "x": 0.5 (80 of a width of 160, as the component file gives it)`}},
 		{"no size", map[string]string{"Meter.component.json": side(80, 0), "a.mimic.json": meter(`{"id":"FT","component":"Meter"}`, toFM)},
 			[]string{`error `, `divide each pixel position by the box's width`}},
 		{"past the box's size", map[string]string{"Meter.component.json": side(200, 0), "a.mimic.json": meter(fm, toFM)},

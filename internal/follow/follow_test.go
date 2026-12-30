@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 func TestItRunsWhatIsSignedForIt(t *testing.T) {
@@ -148,6 +149,36 @@ func TestAVersionThatKeepsNothingIsObeyed(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	c := b.version(map[string]string{"units/tank/nautilus.yaml": "name: tank\ntags: [{ name: Mode, role: state, init: 1, retain: true }]\n"})
+	b.sign(nil)
+	b.start()
+	b.runs("tank=" + c)
+}
+
+// A blank or ill-drawn screen is for the builder to stop. It keeps no unit from running.
+func TestAVersionWithADrawingFaultIsObeyed(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c := b.version(map[string]string{
+		"units/tank/Meter.component.json": `{"ports":[{"name":"right","x":80,"y":24}]}`,
+		"units/tank/a.mimic.json":         `{"equipment":[{"id":"FT","component":"Meter","width":80,"height":48}],"pipes":[{"from":{"equip":"FT","port":"right"}}]}`,
+	})
+	dir := t.TempDir()
+	if err := b.repo.Export(ctx, c, dir); err != nil {
+		t.Fatal(err)
+	}
+	found, err := system.Check(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, x := range found {
+		if !x.Warning {
+			ids[x.ID] = true
+		}
+	}
+	if len(ids) != 2 || !ids[system.IDScreenCanvas] || !ids[system.IDScreenPort] {
+		t.Fatalf("not the two faults: %v", found)
+	}
 	b.sign(nil)
 	b.start()
 	b.runs("tank=" + c)

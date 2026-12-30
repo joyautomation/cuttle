@@ -124,7 +124,9 @@ type badPort struct {
 	file, of string
 	port     mimicPort
 	w, h     float64 // the box's size, 0 where nothing says it
-	used     bool    // a pipe ends on it
+	wOfFile  bool    // w is the component file's, which naut doesn't read
+	hOfFile  bool
+	used     bool // a pipe ends on it
 }
 
 // ports reads the unit's {Name}.component.json files, as naut takes them: of two for one name,
@@ -161,7 +163,7 @@ func (c *checker) ports(files []string) *badPorts {
 	return b
 }
 
-func (b *badPorts) note(file, of string, p mimicPort, w, h float64, used bool) {
+func (b *badPorts) note(file, of string, p mimicPort, w, h float64, ofFile, used bool) {
 	if p.inBox() {
 		return
 	}
@@ -177,10 +179,10 @@ func (b *badPorts) note(file, of string, p mimicPort, w, h float64, used bool) {
 	}
 	at.used = at.used || used
 	if at.w <= 0 {
-		at.w = w
+		at.w, at.wOfFile = w, ofFile
 	}
 	if at.h <= 0 {
-		at.h = h
+		at.h, at.hOfFile = h, ofFile
 	}
 }
 
@@ -202,15 +204,9 @@ func (b *badPorts) screen(f string, all screenPart) {
 			ports = readPorts(*s.Ports)
 		} else if side, ok := b.sidecars[s.Component]; ok {
 			file, of, ports = side.file, clipText(s.Component, 40), side.ports
-			if w <= 0 {
-				w = side.w
-			}
-			if h <= 0 {
-				h = side.h
-			}
 		}
 		for _, p := range ports {
-			b.note(file, of, p, w, h, ends[[2]string{s.ID, p.Name}])
+			b.note(file, of, p, w, h, false, ends[[2]string{s.ID, p.Name}])
 		}
 	}
 }
@@ -225,7 +221,7 @@ func (b *badPorts) report(c *checker, u string) {
 	for _, n := range names {
 		s := b.sidecars[n]
 		for _, p := range s.ports {
-			b.note(s.file, clipText(n, 40), p, s.w, s.h, false)
+			b.note(s.file, clipText(n, 40), p, s.w, s.h, true, false)
 		}
 	}
 	for _, key := range b.order {
@@ -235,13 +231,18 @@ func (b *badPorts) report(c *checker, u string) {
 		for _, a := range []struct {
 			name, side string
 			v, size    float64
-		}{{"x", "width", p.X, at.w}, {"y", "height", p.Y, at.h}} {
+			ofFile     bool
+		}{{"x", "width", p.X, at.w, at.wOfFile}, {"y", "height", p.Y, at.h, at.hOfFile}} {
 			if a.v >= 0 && a.v <= 1 {
 				continue
 			}
 			has = append(has, a.name+" "+number(a.v))
 			if f := a.v / a.size; a.size > 0 && f >= 0 && f <= 1 {
-				write = append(write, fmt.Sprintf(`"%s": %s (%s of a %s of %s)`, a.name, number(math.Round(f*1000)/1000), number(a.v), a.side, number(a.size)))
+				from := ""
+				if a.ofFile {
+					from = ", as the component file gives it"
+				}
+				write = append(write, fmt.Sprintf(`"%s": %s (%s of a %s of %s%s)`, a.name, number(math.Round(f*1000)/1000), number(a.v), a.side, number(a.size), from))
 			}
 		}
 		name := strconv.Quote(clipText(p.Name, 40))
