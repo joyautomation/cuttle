@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { rowNotes, stateLabel } from './panel';
-import { approveLabel, fileLabel, moved, planProblem, proposed, toSend } from './plan';
+import { approveLabel, fileLabel, moved, planProblem, proposed, toSend, unfinished, waitsElsewhere } from './plan';
 import type { Detail, Summary } from './types';
 
 const fx = (n: string): Detail => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8'));
@@ -36,6 +36,14 @@ test('the buttons say how many steps and what each may cost', () => {
 	expect(approveLabel(1, { budget_usd: 2.5 })).toBe('Approve this list: 1 step, a budget of $2.50');
 	expect(fileLabel({ budget_usd: 10, next: 2 })).toBe('File step 2, with a budget of $10');
 	expect(fileLabel({ budget_usd: 10, next: 2, again: true })).toBe('File step 2 again, with a budget of $10');
+});
+
+test('a plan is finished when every step counts as applied', () => {
+	const v = (...states: string[]) => ({ budget_usd: 10, states });
+	expect(unfinished(v('applied', 'applied-here', 'unconfirmed'))).toBe(false);
+	for (const s of ['', 'review', 'rejected', 'apply-failed']) expect(unfinished(v('applied', s))).toBe(true);
+	expect(unfinished({ ...v('applied'), next: 1 })).toBe(true); // it was taken out by a revert
+	expect([v('applied'), v('applied-here'), v('unconfirmed')].map(waitsElsewhere)).toEqual([false, true, true]);
 });
 
 test('the list tells a plan from questions', () => {

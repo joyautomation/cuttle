@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { stateLabel } from './panel';
-	import { approveLabel, fileLabel, moved, planProblem, proposed, toSend } from './plan';
+	import { approveLabel, fileLabel, moved, planProblem, proposed, toSend, unfinished, waitsElsewhere } from './plan';
 	import { clean } from './safe';
 	import type { Draft } from './drafts.svelte';
 	import type { Detail } from './types';
@@ -16,7 +16,6 @@
 	const problem = $derived(planProblem(draft.steps));
 	const edited = $derived(!!steps && JSON.stringify(steps) !== JSON.stringify(draft.steps));
 	const state = (i: number) => view?.states?.[i] ?? '';
-	const away = $derived(!!view?.states?.some((s) => s === 'applied-here' || s === 'unconfirmed'));
 </script>
 
 {#if steps && view && draft.stepsOf === d.round}
@@ -62,8 +61,8 @@
 			{/each}
 		</ol>
 		{#if view.why}<p class="notice" role="status">{clean(view.why)}</p>{/if}
-		{#if away}<p>A step that is applied here counts as applied, also while other instances haven't confirmed it.</p>{/if}
-		{#if view.next || view.why !== 'Every step is applied.'}<p><small>A step can't be reworded or skipped yet. If one doesn't fit any more, file what is left as ordinary requests.</small></p>{/if}
+		{#if waitsElsewhere(view)}<p>A step that waits only for other instances to confirm it counts as applied.</p>{/if}
+		{#if unfinished(view)}<p><small>A step can't be reworded or skipped yet. If one doesn't fit any more, file what is left as ordinary requests.</small></p>{/if}
 	</section>
 {/if}
 

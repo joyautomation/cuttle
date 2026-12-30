@@ -21,6 +21,12 @@ export function planProblem(steps: string[]): string | undefined {
 	return long >= 0 ? `Step ${long + 1} is over ${MAX_STEP} characters.` : undefined;
 }
 
+const elsewhere = ['applied-here', 'unconfirmed'];
+/** Some step counts as applied while other instances haven't confirmed it. */
+export const waitsElsewhere = (v: PlanView) => !!v.states?.some((s) => elsewhere.includes(s));
+/** A step is left to file or to finish. */
+export const unfinished = (v: PlanView) => !!v.next || !!v.states?.some((s) => s !== 'applied' && !elsewhere.includes(s));
+
 const count = (n: number) => (n === 1 ? '1 step' : `${n} steps`);
 const dollars = (v: PlanView) => `$${v.budget_usd.toFixed(2).replace(/\.00$/, '')}`;
 export const approveLabel = (n: number, v: PlanView) => `Approve this list: ${count(n)}, a budget of ${dollars(v)}${n === 1 ? '' : ' each'}`;
