@@ -390,9 +390,15 @@ func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, arg
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
-	var out, errb bytes.Buffer
+	cmd.WaitDelay = waitDelay
+	var out, errb whole
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
+	if out.cut || errb.cut {
+		// Said here, since os/exec tells it only of a git that exited with 0, and some
+		// callers take what git printed before it exited with 1 for an answer.
+		return nil, fmt.Errorf("gitws: git %s: %w", strings.Join(args, " "), errors.Join(exec.ErrWaitDelay, ctx.Err()))
+	}
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -401,6 +407,23 @@ func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, arg
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// waitDelay is how long whatever git started may hold git's output open once git has ended or was
+// stopped. Longer than a busy machine needs to read the last of it. Variable for tests.
+var waitDelay = 10 * time.Second
+
+// whole is a buffer for a command's output. cut says that the output was given up before its end.
+type whole struct {
+	bytes.Buffer
+	cut bool
+}
+
+// ReadFrom is what os/exec's copy of the output comes to.
+func (w *whole) ReadFrom(r io.Reader) (int64, error) {
+	n, err := w.Buffer.ReadFrom(r)
+	w.cut = err != nil
+	return n, err
 }
 
 // argv is a git command line with the hardening flags.

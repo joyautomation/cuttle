@@ -505,7 +505,9 @@ func (b *Builder) awayOf(id string) []contract.Elsewhere {
 		return nil
 	}
 	var res contract.ApplyResult
-	name, err := b.elsewhere(context.Background(), r)
+	ctx, cancel := anyway()
+	defer cancel()
+	name, err := b.elsewhere(ctx, r)
 	if err != nil {
 		b.Logf("cuttle serve: %s: %v", id, err)
 		if r.Apply != nil {

@@ -676,7 +676,7 @@ func (b *Builder) keepsGoing(cur store.Request) bool {
 		return false // it had ended: the old result still says what the units run
 	}
 	if cur.State == store.Approved {
-		if _, merged, err := b.WS.Merged(context.Background(), cur.ID); err == nil && !merged {
+		if _, merged, err := b.mergedAnyway(cur.ID); err == nil && !merged {
 			return false
 		}
 	}

@@ -222,7 +222,9 @@ func (b *Builder) pick(all []store.Request) (job *store.Request, heldBack []stri
 			case !idle:
 				if r.State == store.Approved && !asked {
 					asked = true
-					main, _ = b.WS.Head(context.Background())
+					ctx, cancel := anyway()
+					main, _ = b.WS.Head(ctx)
+					cancel()
 				}
 				if wouldGate(r, main) {
 					heldBack = append(heldBack, r.ID)

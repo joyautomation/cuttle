@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,37 @@ func End(h Handle, grace, more time.Duration) (*Left, error) {
 		}
 	}
 	return nil, err
+}
+
+// ErrLeft: a run was stopped, and something in it may still be alive.
+var ErrLeft = errors.New("was stopped, and something in it may still be alive")
+
+// WaitOrEnd is h's Wait, until ctx is done. Then it Ends h, and waits a limited time for the
+// rest. What hasn't ended by then is logged, and the error is ErrLeft: nobody may read what the
+// run prints to then, nor trust a folder that it can write to.
+func WaitOrEnd(ctx context.Context, h Handle, grace, more time.Duration) (int, error) {
+	type end struct {
+		code int
+		err  error
+	}
+	ended := make(chan end, 1)
+	go func() { code, err := h.Wait(); ended <- end{code, err} }()
+	select {
+	case e := <-ended:
+		return e.code, e.err
+	case <-ctx.Done():
+	}
+	l, _ := End(h, grace, more)
+	if l == nil { // so Wait returns, at once or when systemd has said how the scope ended
+		select {
+		case e := <-ended:
+			return e.code, e.err
+		case <-time.After(more):
+			l = &Left{h: h}
+		}
+	}
+	log.Printf("cuttle: %s %v", l, ErrLeft)
+	return -1, fmt.Errorf("sandbox: %s %w", l, ErrLeft)
 }
 
 // Rest is what is left of a run whose Wait has returned, nil when nothing is. It

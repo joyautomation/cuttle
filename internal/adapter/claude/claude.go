@@ -22,6 +22,7 @@ package claude
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,6 +99,8 @@ type Claude struct {
 	// alone, and nothing outside this package can redirect the bearer.
 	relayUpstream string
 	baseURL       string
+	// stopLimit replaces sandbox.StopLimit (tests only).
+	stopLimit time.Duration
 }
 
 var _ adapter.Adapter = (*Claude)(nil)
@@ -332,8 +335,10 @@ func (c *Claude) Run(ctx context.Context, job adapter.Job, events chan<- adapter
 
 	exited := make(chan int, 1)
 	var waitErr error
+	rctx, stop := context.WithCancel(ctx)
+	defer stop()
 	go func() {
-		code, err := h.Wait()
+		code, err := sandbox.WaitOrEnd(rctx, h, grace, cmp.Or(c.stopLimit, sandbox.StopLimit))
 		waitErr = err
 		w.Close()
 		exited <- code
@@ -344,14 +349,14 @@ func (c *Claude) Run(ctx context.Context, job adapter.Job, events chan<- adapter
 	case res.ExitCode = <-exited:
 	case <-timer.C:
 		res.TimedOut = true
-		h.Stop(grace)
+		stop()
 		res.ExitCode = <-exited
 	case <-overBudget:
 		res.OverBudget = true
-		h.Stop(grace)
+		stop()
 		res.ExitCode = <-exited
 	case <-ctx.Done():
-		h.Stop(grace)
+		stop()
 		res.ExitCode = <-exited
 		<-read
 		if sess != nil {
@@ -381,6 +386,12 @@ func (c *Claude) Run(ctx context.Context, job adapter.Job, events chan<- adapter
 	}
 	if p.cost > res.CostUSD {
 		res.CostUSD = p.cost
+	}
+	if errors.Is(waitErr, sandbox.ErrLeft) {
+		// Not timed out or over budget: such a round's tree counts, and this one may still
+		// be written to.
+		res.TimedOut, res.OverBudget = false, false
+		return res, fmt.Errorf("claude: %w", waitErr)
 	}
 	if res.ExitCode == sandbox.PrecheckFailed {
 		return res, fmt.Errorf("claude: the sandbox ended the run: the token check failed (the CLI didn't drain its pipe, kept fd %d inheritable or changed its core limit): %s", TokenFD, Redact(stderr.String()))

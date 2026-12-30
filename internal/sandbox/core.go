@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -52,7 +53,7 @@ func (b *Bwrap) CoreCheck(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("sandbox: core check: %w", err)
 	}
-	code, err := h.Wait()
+	code, err := WaitOrEnd(ctx, h, 0, cmp.Or(b.stopLimit, StopLimit))
 	if err != nil {
 		return fmt.Errorf("sandbox: core check: %w", err)
 	}

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -102,6 +103,8 @@ type Bwrap struct {
 	// before the crash dirs are compared (tests only: it makes a file
 	// appear there).
 	coreCheckHookForTests func()
+	// stopLimit replaces StopLimit for the checks (tests only).
+	stopLimit time.Duration
 
 	once    sync.Once
 	cfgErr  error
@@ -890,7 +893,11 @@ func (b *Bwrap) Check(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if code, err := h.Wait(); code != 0 || err != nil {
+		code, err := WaitOrEnd(ctx, h, 0, cmp.Or(b.stopLimit, StopLimit))
+		if errors.Is(err, ErrLeft) {
+			return err // out may still be written to
+		}
+		if code != 0 || err != nil {
 			return b.explain(ctx, fmt.Errorf("sandbox: the %s profile can't run here (exit %d, %v): %s", p, code, err, strings.TrimSpace(out.String())))
 		}
 	}
