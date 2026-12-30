@@ -21,7 +21,7 @@ import (
 // the bound the change is refused, with a reason of its own, and what was read until then stays
 // small.
 func TestIngestIsBounded(t *testing.T) {
-	const tooLarge = "a unit YAML file that is too large or too deep to check, counting what its aliases repeat"
+	const tooLarge = "a unit YAML file that is too large or too deep to check, counting what its aliases repeat: 2,000,000 nodes and 200 levels are the most, so write it shorter or without aliases"
 	long := strings.Repeat("n", 100000)
 	nest := "a0: &a0 { x: 1 }\n"
 	for i := 1; i < 12; i++ {
@@ -43,7 +43,7 @@ func TestIngestIsBounded(t *testing.T) {
 	const twice = "a unit YAML file that has the same key twice in one mapping"
 	for name, c := range map[string]struct{ file, why string }{
 		"a tag nothing decodes":       {"n: &n !<" + long + "> x\ntags: [" + strings.Repeat("*n,", 5000) + "]\n", tooLarge},
-		"a long tag in short":         {"%TAG !e! tag:" + strings.Repeat(long, 5) + "\n---\ntags: [" + strings.Repeat("!e!x a,", 2000) + "]\n", tooLarge},
+		"a long tag in short":         {"%TAG !e! tag:" + strings.Repeat(long, 5) + "\n---\ntags: [" + strings.Repeat("!e!x a,", 2000) + "]\n", "a unit YAML file with more than 100 %TAG lines, or one over 100 bytes (in a comment or a text too): take them out"},
 		"merges in merges":            {merges, tooLarge},
 		"many merges of nothing":      {strings.Repeat("<<: {}\n", 5000) + "name: lift\n", twice},
 		"a key twice":                 {"name: lift\nname: lift\n", twice},

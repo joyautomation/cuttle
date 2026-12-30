@@ -122,10 +122,21 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 	if err != nil {
 		return nil, err
 	}
+	// The pointers in each content that was read, by its blob: a large tree is read once, not
+	// once for each of the two sides and once more here. Only the pointers are read from these:
+	// the loop below takes entries out of vals.
+	type result struct {
+		k   keys
+		err error
+	}
+	done := map[string]result{}
+	keep := func(data []byte, k keys, err error) { done[r.blobID(data)] = result{k, err} }
 	said := map[string]bool{} // units whose line is out
 	for _, p := range paths {
 		ka, ea := sensitive(a[p])
 		kb, eb := sensitive(b[p])
+		keep(a[p], ka, ea)
+		keep(b[p], kb, eb)
 		// Ingest refuses a changed unit YAML that doesn't parse, so this
 		// is one seeded on main, or a rebase.
 		if ea != nil || eb != nil {
@@ -188,7 +199,12 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 	named := map[string]string{}
 	for _, side := range []map[string][]byte{a, b} {
 		for m, data := range side {
-			for p, why := range pointedFiles(m, data) {
+			x, ok := done[r.blobID(data)]
+			if !ok {
+				x.k, x.err = sensitive(data)
+				keep(data, x.k, x.err)
+			}
+			for p, why := range pointedBy(m, x.k, x.err) {
 				named[p] = why
 			}
 		}
@@ -653,8 +669,13 @@ func (r *Repo) yamlOf(ctx context.Context, ents map[string]entry) (map[string][]
 // the unit's root and its ancestors (units/ and the repo root): "state-dir:
 // ." must not freeze the whole unit. The key's change itself is flagged.
 func pointedFiles(m string, data []byte) map[string]string {
-	out := map[string]string{}
 	k, err := sensitive(data)
+	return pointedBy(m, k, err)
+}
+
+// pointedBy is pointedFiles for who has read the file.
+func pointedBy(m string, k keys, err error) map[string]string {
+	out := map[string]string{}
 	if err != nil {
 		return out
 	}
@@ -682,10 +703,16 @@ func pointedFiles(m string, data []byte) map[string]string {
 
 var errYAML = errors.New("manifest too large or too deep")
 
+var errKeyTwice = errors.New("a duplicate key")
+
 // keys is what sensitive finds in one YAML file.
 type keys struct {
-	vals map[string]val // each sensitive key's path in the file → its value
-	ptrs []pointer      // the file and dir names inside sensitive values
+	vals  map[string]val // each sensitive key's path in the file → its value
+	ptrs  []pointer      // the file and dir names inside sensitive values
+	spent int            // of the budget: the work of reading the file
+	// The keys of the largest mapping, and the squares of all mappings' key counts, added: what
+	// decoding the file costs, which yamlfile bounds.
+	largest, pairs int
 }
 
 // val is one sensitive key's value, as text, and the key's name: one of
@@ -715,6 +742,7 @@ func sensitive(data []byte) (keys, error) {
 	for i := 0; ; i++ {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); err == io.EOF {
+			out.spent = 2000000 - budget
 			return out, nil
 		} else if err != nil {
 			return keys{}, err
@@ -828,6 +856,11 @@ func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
 			}
 		}
 	case yaml.MappingNode:
+		keys := len(n.Content) / 2
+		out.largest = max(out.largest, keys)
+		if keys > 1 {
+			out.pairs += keys * keys
+		}
 		seen := map[string]bool{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			name, err := key(n.Content[i])
@@ -852,7 +885,7 @@ func collect(n *yaml.Node, at string, out *keys, budget *int, depth int) error {
 				continue
 			}
 			if seen[name] {
-				return errors.New("a duplicate key")
+				return errKeyTwice
 			}
 			seen[name] = true
 			p := component(at, name)

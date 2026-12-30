@@ -3,13 +3,16 @@ package contextb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 func write(t *testing.T, root, rel, body string) {
@@ -188,7 +191,7 @@ func TestPartialTagsAndBadSecondUnitDir(t *testing.T) {
 	write(t, root, "units/u/nautilus.yaml", "io-list: { file: gone.yaml }\ntag-files: [tags/a.yaml, tags/missing.yaml]\n")
 	write(t, root, "units/u/tags/a.yaml", "- { name: A, role: state }\n")
 	s := build(t, root, store.Request{ID: "r-20261212-0010"})
-	for _, want := range []string{"| `A` |", "This table is partial:", "`gone.yaml`", "`tags/missing.yaml`"} {
+	for _, want := range []string{"| `A` |", "This table is partial:", "`u/gone.yaml`", "`tags/missing.yaml`"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
@@ -210,5 +213,164 @@ func TestContextOfAUnitOnAnotherInstance(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
+	}
+}
+
+var ctx0 = context.Background()
+
+func TestATagFileNamedAgainIsReadOnce(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "system.yaml", "version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n")
+	write(t, root, "units/u/nautilus.yaml", "tag-files: [a.yaml, ./a.yaml, gone.yaml, x/../gone.yaml]\n")
+	write(t, root, "units/u/a.yaml", "- { name: OnlyOnce, role: state }\n")
+	f := (&rd{root: root, alw: yamlfile.NewAllowance()}).readUnit(ctx0, root, "u")
+	if len(f.tags) != 1 || len(f.partial) != 1 {
+		t.Errorf("tags %v, not read %v", f.tags, f.partial)
+	}
+}
+
+func TestTooMuchIsLeftOutAndSaid(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "system.yaml", "version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n")
+	var keys strings.Builder
+	for i := range 10000 {
+		fmt.Fprintf(&keys, "    k%d: 1\n", i)
+	}
+	big := "- name: a\n  init: &a\n" + keys.String() + "- {name: b, init: *a}\n"
+	list := "tag-files:\n"
+	for i := range 52 {
+		list += fmt.Sprintf("- t%d.tags\n", i)
+		text := "- {name: small}\n"
+		if i < 8 {
+			text = big
+		}
+		write(t, root, fmt.Sprintf("units/u/t%d.tags", i), text)
+	}
+	write(t, root, "units/u/nautilus.yaml", list)
+	s := build(t, root, store.Request{ID: "r-20261212-0013"})
+	_, left, ok := strings.Cut(s, "## Left out")
+	for _, want := range []string{"t5.tags", "t50.tags", "t51.tags"} {
+		if !ok || !strings.Contains(left, want) {
+			t.Errorf("%s isn't said to be left out:\n%s", want, s)
+		}
+	}
+	gone, cancel := context.WithCancel(ctx0)
+	cancel()
+	if err := (&Builder{}).Build(gone, store.Request{ID: "r-20261212-0014"}, root, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Errorf("a build that is called off: %v", err)
+	}
+}
+
+// What naut keys by tag name is read.
+func TestAManifestKeyedByTagIsRead(t *testing.T) {
+	root := t.TempDir()
+	var meta strings.Builder
+	for i := range 2500 {
+		fmt.Fprintf(&meta, "  k%d: { description: a pump }\n", i)
+	}
+	write(t, root, "units/u/nautilus.yaml", "tags: [{name: Seen}]\ntag-meta:\n"+meta.String())
+	f := (&rd{root: root, alw: yamlfile.NewAllowance()}).readUnit(ctx0, root, "u")
+	if len(f.tags) != 1 || len(f.partial) != 0 {
+		t.Errorf("tags %v, not read %v", f.tags, f.partial)
+	}
+}
+
+// The fifty-first tag file is left out, however small they all are.
+func TestOnlyFiftyTagFilesAreRead(t *testing.T) {
+	root := t.TempDir()
+	list := "tag-files:\n"
+	for i := range 51 {
+		list += fmt.Sprintf("- t%d.yaml\n", i)
+		write(t, root, fmt.Sprintf("units/u/t%d.yaml", i), fmt.Sprintf("- {name: N%d}\n", i))
+	}
+	write(t, root, "units/u/nautilus.yaml", list)
+	x := &rd{root: root, alw: yamlfile.NewAllowance()}
+	f := x.readUnit(ctx0, root, "u")
+	if len(f.tags) != 50 || len(f.partial) != 1 || len(x.leftOut) != 1 {
+		t.Errorf("%d tags, not read %v, left out %v", len(f.tags), f.partial, x.leftOut)
+	}
+}
+
+// A site of 20 units with 20,000 tags and 2,500 described names each is read whole.
+func TestALargeSiteIsReadWhole(t *testing.T) {
+	root := t.TempDir()
+	var tags, meta, sys strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&tags, "- {name: PUMP_%05d, role: state, unit: rpm}\n", i)
+	}
+	for i := range 2500 {
+		fmt.Fprintf(&meta, "  PUMP_%05d: { description: a pump }\n", i)
+	}
+	sys.WriteString("version: 1\ninstances:\n  - name: dev-1\nassign:\n")
+	for i := range 20 {
+		fmt.Fprintf(&sys, "  - { unit: u%d, on: dev-1 }\n", i)
+		write(t, root, fmt.Sprintf("units/u%d/nautilus.yaml", i), "tag-files: [tags.yaml]\ntag-meta:\n"+meta.String())
+		write(t, root, fmt.Sprintf("units/u%d/tags.yaml", i), tags.String())
+	}
+	write(t, root, "system.yaml", sys.String())
+	s := build(t, root, store.Request{ID: "r-20261212-0015"})
+	if strings.Contains(s, "## Left out") || !strings.Contains(s, "u19") {
+		t.Errorf("not read whole: %.2000s", s[max(0, len(s)-2000):])
+	}
+}
+
+// A file that can't be read is named with its unit, wherever it would have been used.
+func TestAFileThatCannotBeReadIsNamed(t *testing.T) {
+	var keys strings.Builder
+	keys.WriteString("m:\n")
+	for i := range 10001 {
+		fmt.Fprintf(&keys, "  k%d: 1\n", i)
+	}
+	unit := func() string {
+		root := t.TempDir()
+		write(t, root, "system.yaml", "version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n")
+		write(t, root, "units/u/nautilus.yaml", "io-list: { file: io.yaml }\nrequirements: r.yaml\n")
+		for _, f := range []string{"a_test.yaml", "r.yaml", "io.yaml"} {
+			write(t, root, "units/u/"+f, keys.String())
+		}
+		return root
+	}
+	s := build(t, unit(), store.Request{ID: "r-20261212-0016"})
+	for _, want := range []string{
+		"This table is partial: `u/io.yaml` could not be read or parsed.",
+		"Could not be read or parsed: `u/r.yaml`.",
+		"their tests aren't listed: `u/a_test.yaml`.",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "none found\n\nThese test files") {
+		t.Errorf("said there are no tests:\n%s", s)
+	}
+	root := unit()
+	x := &rd{root: root, alw: yamlfile.NewAllowance()}
+	// Little is left of the allowance, and a tag file takes it, before the other three are read.
+	for range 7 {
+		var v any
+		x.alw.Unmarshal([]byte("x: ["), &v)
+	}
+	write(t, root, "units/u/nautilus.yaml", "tag-files: [big.yaml]\nio-list: { file: io.yaml }\nrequirements: r.yaml\n")
+	write(t, root, "units/u/big.yaml", "a: &a ["+strings.Repeat("x,", 1000)+"]\nl: ["+strings.Repeat("*a,", 1100)+"]\n")
+	for _, f := range []string{"a_test.yaml", "r.yaml", "io.yaml"} {
+		write(t, root, "units/u/"+f, "x: 1\n")
+	}
+	x.readUnit(ctx0, root, "u")
+	for _, want := range []string{"u/io.yaml", "u/r.yaml", "u/a_test.yaml"} {
+		if !slices.Contains(x.leftOut, want) {
+			t.Errorf("%s isn't among what is left out: %v", want, x.leftOut)
+		}
+	}
+}
+
+func TestNoTagFileIsReadOnceTheBuildIsCalledOff(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "units/u/nautilus.yaml", "tag-files: [a.yaml]\n")
+	write(t, root, "units/u/a.yaml", "- { name: A, role: state }\n")
+	gone, cancel := context.WithCancel(ctx0)
+	cancel()
+	f := (&rd{root: root, alw: yamlfile.NewAllowance()}).readUnit(gone, root, "u")
+	if len(f.tags) != 0 {
+		t.Errorf("read %v", f.tags)
 	}
 }

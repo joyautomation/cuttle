@@ -455,3 +455,12 @@ func TestAnAddedUnitIsAssigned(t *testing.T) {
 		}
 	}
 }
+
+func TestATagFileNamedAgainIsReadOnce(t *testing.T) {
+	r := goodRepo()
+	r["units/prod/nautilus.yaml"] = strings.Replace(prodYAML, "[tags/more.yaml]", "[tags/more.yaml, ./tags/more.yaml]", 1)
+	r["units/prod/tags/more.yaml"] = "- { name: Extra, role: input }\n"
+	if n := ids(t, repo(t, r))[IDUnownedInput]; n != 1 {
+		t.Errorf("%d findings for one tag", n)
+	}
+}

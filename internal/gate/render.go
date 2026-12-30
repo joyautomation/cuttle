@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // naut check opens a unit's screens in a browser, and says in "render" and
@@ -191,11 +193,26 @@ func list(s []string, room int) string {
 	return out
 }
 
+// unreadWhy says which bound keeps unit's manifest from being read, "" for none. What doesn't
+// read for another reason names no screen for naut either.
+func unreadWhy(udir string) string {
+	_, err := readScreenKeys(udir)
+	for _, e := range []error{yamlfile.ErrTooManyKeys, yamlfile.ErrSameKey, yamlfile.ErrTooLarge} {
+		if errors.Is(err, e) {
+			return e.Error()
+		}
+	}
+	return ""
+}
+
 // hidesSource says which source of the unit naut would make a screen from if
 // the finished one in page weren't there, and what to remove: the review shows
 // that source, and nobody would see it run. With none, others are the folders
 // of apps that naut wouldn't build either.
 func hidesSource(udir, page string) (what, fix string, others []string) {
+	if why := unreadWhy(udir); why != "" {
+		return "a screen that nautilus.yaml may name", "Cuttle doesn't read nautilus.yaml (" + why + "): put that right", nil
+	}
 	key := screenFolder(udir)
 	app, inNaut := appDir(udir, key), page == builtHMI
 	switch mimic, plant := findMimic(udir), plantFile(udir); {
@@ -222,6 +239,9 @@ func hidesSource(udir, page string) (what, fix string, others []string) {
 // ownScreen names the unit's own source of a screen, an app or a mimic, "" when
 // it has none (naut makes pages from a plant model then).
 func ownScreen(udir string) string {
+	if why := unreadWhy(udir); why != "" {
+		return "maybe: Cuttle doesn't read nautilus.yaml (" + why + ")"
+	}
 	key := screenFolder(udir)
 	if app := appDir(udir, key); app != "" {
 		return name(app)

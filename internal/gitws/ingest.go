@@ -203,6 +203,151 @@ func checkID(id string) error {
 	return nil
 }
 
+const (
+	// A file counts in MaxYAML as one for each bytesWeight of its bytes, which are cheap to read,
+	// or as more where that says too little of the work: nodeWeight for each node, as aliases let a small file be as much as a large one, and one
+	// for each pairsWeight pairs of keys, which are what a decode costs.
+	bytesWeight = 2
+	nodeWeight  = 8
+	pairsWeight = 100
+	// unreadWeight is the least that a file which doesn't read counts toward what is read of one
+	// change, not toward its total: it may have been read nearly to its end, however small it is.
+	unreadWeight = 2 << 20
+	// maxUnread is how much of that one change may have: sixteen small files that don't read.
+	maxUnread = 16 * unreadWeight
+)
+
+// weight is what a unit YAML file counts in MaxYAML; k is what sensitive found in it.
+func weight(data []byte, k keys) int {
+	return max(len(data)/bytesWeight, nodeWeight*k.spent, k.pairs/pairsWeight)
+}
+
+// unitRead is what readUnitYAML found.
+type unitRead struct {
+	errs    map[string]error // why a file doesn't read
+	found   map[string]keys  // what is in one that doesn't
+	tooMuch string           // why no unit YAML of the change is taken, "" when they are
+}
+
+// readUnitYAML reads the agent's changed unit YAML files. Every one is parsed again by
+// ManifestKeys, so the tree that would result may not weigh more than MaxYAML, unless it weighs
+// no more than main does. What is read of one change is bounded too, the files that don't read
+// among them.
+func (r *Repo) readUnitYAML(w *walker, base map[string]entry, named map[string]string, onMain map[string]keys) unitRead {
+	// keptOfMain says whether main's version of p stays, whatever the agent's tree has.
+	keptOfMain := func(p string) bool {
+		old, was := base[p]
+		_, is := under(named, p)
+		return was && (is || builder.Protected(p) || !exported(p, old))
+	}
+	had, has := 0, 0
+	for p, k := range onMain {
+		had += k.spent
+		// Unchanged, or main's version stays whatever the agent did. A changed one is
+		// counted as it is read below, and a deleted one not at all.
+		f, ok := w.files[p]
+		if keptOfMain(p) || ok && f.data == nil || !ok && (w.keptAt(p) || Skip(p)) {
+			has += k.spent
+		}
+	}
+	var paths []string
+	for p, f := range w.files {
+		if _, is := under(named, p); isUnitYAML(p) && f.data != nil && !is && !builder.Protected(p) && !keptOfMain(p) {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	out := unitRead{errs: map[string]error{}, found: map[string]keys{}}
+	sizes := map[string]int{}
+	// read is what the files that read weigh, unread what those cost that don't.
+	read, unread, all := 0, 0, true
+	for i, p := range paths {
+		if unread >= maxUnread {
+			out.tooMuch = "a unit YAML file that isn't taken: too much of this change doesn't read to look at all of it. Put those files right first"
+			return out
+		}
+		if int64(read) > max(r.MaxYAML, int64(had)) {
+			all = false
+			for _, q := range paths[i:] {
+				sizes[q] = w.files[q].size / bytesWeight
+			}
+			break
+		}
+		data := w.files[p].data
+		// What reads the file later goes by yamlfile's rule, so it must hold here.
+		err := yamlfile.Check(data)
+		var k keys
+		if err == nil {
+			k, err = sensitive(data)
+		} else if errors.Is(err, yamlfile.ErrTooManyKeys) {
+			// One that main has over the bound already can still be made smaller.
+			// One that doesn't read anyway is refused for that, as its keys aren't counted.
+			var serr error
+			if k, serr = sensitive(data); errors.Is(serr, errKeyTwice) {
+				err = yamlfile.ErrSameKey
+			} else if serr != nil {
+				err = serr
+			} else if notWorse(k, onMain[p]) {
+				err = nil
+			}
+		}
+		n := weight(data, k)
+		if err != nil {
+			out.errs[p], out.found[p] = err, k
+			unread += max(len(data), unreadWeight)
+			has += onMain[p].spent // main's stays
+			continue
+		}
+		sizes[p] = n
+		read += n
+		has += n
+	}
+	if !all || int64(has) > r.MaxYAML && has > had {
+		out.tooMuch = r.tooMuch(has, all, sizes)
+	}
+	return out
+}
+
+// notWorse says whether k, over the bound on keys, is no further over it than main's file was.
+func notWorse(k, main keys) bool {
+	return k.largest <= max(main.largest, yamlfile.MaxKeys) && k.pairs <= max(main.pairs, yamlfile.MaxPairs)
+}
+
+// tooMuch is the refusal's words for a change that takes the units' YAML past MaxYAML. total is
+// the weight of the tree that would result, if all of the change was read.
+func (r *Repo) tooMuch(total int, all bool, sizes map[string]int) string {
+	mib := func(n int) string { return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64) + " MiB" }
+	weigh := "would weigh more than " + mib(int(r.MaxYAML))
+	if all {
+		weigh = "would weigh " + mib(total)
+	}
+	paths := sortedKeys(sizes)
+	sort.SliceStable(paths, func(i, j int) bool { return sizes[paths[i]] > sizes[paths[j]] })
+	var largest []string
+	for _, p := range paths[:min(len(paths), 2)] {
+		largest = append(largest, shown(p)+" ("+mib(sizes[p])+")")
+	}
+	return "a unit YAML file, and the units' YAML files " + weigh + " together (a file weighs half its bytes, or more where it is slow to read): " +
+		mib(int(r.MaxYAML)) + " is the most. Make them smaller or take some out; the largest of this change: " + strings.Join(largest, ", ")
+}
+
+// whyUnitYAML is the refusal's words for a unit YAML file that doesn't read.
+func whyUnitYAML(err error, k keys) string {
+	switch {
+	case errors.Is(err, yamlfile.ErrSameKey):
+		return "a unit YAML file that has the same key twice in one mapping"
+	case errors.Is(err, yamlfile.ErrTooManyKeys) && k.largest > yamlfile.MaxKeys:
+		return fmt.Sprintf("a unit YAML file with a mapping of %d keys, and %d is the most: split it or take keys out", k.largest, yamlfile.MaxKeys)
+	case errors.Is(err, yamlfile.ErrTooManyKeys):
+		return fmt.Sprintf("a unit YAML file with large mappings that are too much work together: the squares of their key counts, also through aliases, may add up to %d million. Make the mappings smaller or repeat them less", yamlfile.MaxPairs/1000000)
+	case errors.Is(err, yamlfile.ErrTagLines):
+		return "a unit YAML file with more than 100 %TAG lines, or one over 100 bytes (in a comment or a text too): take them out"
+	case errors.Is(err, errYAML), errors.Is(err, yamlfile.ErrTooLarge):
+		return "a unit YAML file that is too large or too deep to check, counting what its aliases repeat: 2,000,000 nodes and 200 levels are the most, so write it shorter or without aliases"
+	}
+	return "a unit YAML file that doesn't parse"
+}
+
 // Ingest implements builder.Workspace. It reads the agent's tree at dir
 // with no-follow opens and builds a commit on req/<id> whose parent is
 // parent,:
@@ -240,12 +385,16 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if err != nil {
 		return builder.Ingested{}, err
 	}
-	named := map[string]string{}
+	named, onMain := map[string]string{}, map[string]keys{}
 	for m, data := range yml {
-		for p, why := range pointedFiles(m, data) {
+		k, err := sensitive(data)
+		k.spent = weight(data, k)
+		onMain[m] = k
+		for p, why := range pointedBy(m, k, err) {
 			named[p] = why
 		}
 	}
+	read := r.readUnitYAML(w, base, named, onMain)
 	refused = w.refused
 	changes := map[string]entry{}
 	var changed []string
@@ -276,19 +425,12 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			// One that doesn't parse protects nothing it names, and
 			// ManifestKeys can't compare it. The why is
 			// fixed: the parse error holds the agent's text.
-			// What reads the file later goes by yamlfile's rule, so it must hold here.
-			err := yamlfile.Check(f.data)
-			if err == nil {
-				_, err = sensitive(f.data)
+			if err := read.errs[p]; err != nil {
+				refused = append(refused, builder.Refusal{Path: p, Why: whyUnitYAML(err, read.found[p])})
+				continue
 			}
-			if err != nil {
-				why := "a unit YAML file that doesn't parse"
-				if errors.Is(err, yamlfile.ErrSameKey) {
-					why = "a unit YAML file that has the same key twice in one mapping"
-				} else if errors.Is(err, errYAML) || errors.Is(err, yamlfile.ErrTooLarge) {
-					why = "a unit YAML file that is too large or too deep to check, counting what its aliases repeat"
-				}
-				refused = append(refused, builder.Refusal{Path: p, Why: why})
+			if read.tooMuch != "" {
+				refused = append(refused, builder.Refusal{Path: p, Why: read.tooMuch})
 				continue
 			}
 		}
