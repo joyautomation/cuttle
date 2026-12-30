@@ -133,6 +133,10 @@ export interface Undo { of: UndoRef; with?: UndoRef[]; together?: UndoRef[]; out
 export interface Lost { n: number; at: string; lines: UndoneLine[] }
 /** Without why and lines, every saved value fits. unit is empty while it isn't known which units it is about. */
 export interface SavedCheck { unit: string; at?: string; why?: string; lines?: UndoneLine[];
+	/** of a unit that isn't running: when what it has saved was written last */
+	written?: string;
+	/** the unit that was deleted still runs here; only with why 'remade' */
+	runs?: boolean;
 	/** what the unit runs with now is saved nowhere, and the change gives it a place: it starts from its initial values, but for old ones that are ticked */
 	fresh?: boolean;
 	/** saved values that the unit goes on with although the change gives them a new initial value */

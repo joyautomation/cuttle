@@ -150,7 +150,7 @@ func hostile(v reflect.Value, field string) {
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
 	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
-	"starts_from_initial_values"}
+	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit"}
 
 // checkWords walks an answer: others' words only where they may be, and no
 // key, hidden character or name as a JSON key anywhere.
@@ -303,6 +303,21 @@ func TestGetRequestSaysWhatStartsFresh(t *testing.T) {
 		s := e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v)
 		if !slices.Equal(v.StartsFresh, units) || strings.Contains(s, "start from their initial values") != (units != nil) || (v.SavedValues != "") != (units != nil) {
 			t.Errorf("%v: %s", units, s)
+		}
+	}
+}
+
+// Of a unit that may run with the values of one that was deleted it says that, and no name of a value.
+func TestGetRequestSaysWhatMayRunWithOldValues(t *testing.T) {
+	e := setup(t)
+	cs := e.connect("laptop")
+	for kind, want := range map[string][]string{contract.LostUntold: {"lift"}, contract.LostSome: nil} {
+		e.f.detail = aDetail()
+		e.f.detail.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{{Unit: "lift", OK: true,
+			Lost: &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostGone, Names: []string{"SecretName"}}, {Kind: kind}}}}}}
+		var v requestView
+		if s := e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v); !slices.Equal(v.OldUnsure, want) || strings.Contains(s, "SecretName") {
+			t.Errorf("%s: %s", kind, s)
 		}
 	}
 }

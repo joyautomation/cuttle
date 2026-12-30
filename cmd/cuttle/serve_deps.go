@@ -332,6 +332,10 @@ func (s savedChecks) Wants(commit string) ([]string, error) {
 	return sys.UnitsOn(s.inst.Rec.Instance), nil
 }
 
+func (s savedChecks) Earlier(ctx context.Context, unit, head, version string) (bool, time.Time) {
+	return s.inst.Nauts.SavedByEarlier(ctx, unit, head, version)
+}
+
 func (s savedChecks) Has(unit string) (string, bool) { return s.inst.Nauts.HasSaved(unit) }
 
 func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.SavedCheck, []api.LostValue, builder.Stays, bool) {

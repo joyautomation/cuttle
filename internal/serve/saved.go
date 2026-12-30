@@ -261,6 +261,7 @@ func (h *NautHost) prune(unit string) {
 			os.Remove(filepath.Join(h.beforeDir(unit), c.name))
 		}
 	}
+	h.pruneNotes(unit)
 }
 
 // values: c is from before a start, and there was something saved.
@@ -406,12 +407,28 @@ func (h *NautHost) sameVersion(unit, by, commit string) bool {
 // The values stay in the copy from before the start. Without a copy that is proven to have them the
 // file stays. Every start of such a version comes here, so one that a power cut stopped is finished
 // by the next.
-func (h *NautHost) setAside(unit, commit string) {
+//
+// remade: the version does save, and the values are those of a unit that was deleted (see remade).
+// Then the file goes only while it is still the one that was copied: it can be this version's own.
+func (h *NautHost) setAside(unit, commit string, remade bool) {
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
-	if _, err := os.Lstat(h.retainPath(unit)); errors.Is(err, os.ErrNotExist) {
+	gone := func() {
+		if remade {
+			h.noteOn(unit, func(n *startNote) { n.Aside = true })
+		}
+	}
+	if remade && h.noteOf(unit, h.newest(unit)).Aside {
 		return
+	}
+	if _, err := os.Lstat(h.retainPath(unit)); errors.Is(err, os.ErrNotExist) {
+		gone() // a kill came between the two
+		return
+	}
+	why, own := "it runs a version that doesn't use its saved values", false
+	if remade {
+		why = "it was deleted and made again as another unit"
 	}
 	err := func() error {
 		b, err := readSavedFile(h.retainPath(unit))
@@ -430,6 +447,10 @@ func (h *NautHost) setAside(unit, commit string) {
 			if last.kind == kindFailed {
 				kind = kindFailed
 			}
+		}
+		if remade && (name == "" || !has(name)) {
+			own = true
+			return nil
 		}
 		if name == "" || !has(name) {
 			name = nextCopy(cs, from, commit, kind, time.Now())
@@ -453,7 +474,11 @@ func (h *NautHost) setAside(unit, commit string) {
 	}()
 	testHookStep("aside")
 	if err != nil {
-		log.Printf("cuttle: WARNING: %s: it runs a version that doesn't use its saved values, and they could not be set aside (%v): a later version that saves starts with these old ones", unit, h.plain(err))
+		log.Printf("cuttle: WARNING: %s: %s, and the values from before could not be set aside (%v): a later version that saves can start with these old ones", unit, why, h.plain(err))
+		return
+	}
+	gone()
+	if own {
 		return
 	}
 	h.mu.Lock()
@@ -462,7 +487,7 @@ func (h *NautHost) setAside(unit, commit string) {
 	}
 	h.asides[unit]++
 	h.mu.Unlock()
-	log.Printf("cuttle: %s: it runs a version that doesn't use its saved values: they are set aside, in its newest copy", unit)
+	log.Printf("cuttle: %s: %s: the values from before are set aside, in its newest copy", unit, why)
 }
 
 // syncCopy has a copy, its folder and that one's own entry on the disk.
@@ -792,5 +817,6 @@ func (h *NautHost) Well(unit string) {
 	l.Lock()
 	defer l.Unlock()
 	os.Remove(filepath.Join(h.beforeDir(unit), pinFile))
+	h.noteOn(unit, func(n *startNote) { n.Well = true })
 	h.keepPuts(unit)
 }

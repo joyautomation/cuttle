@@ -172,11 +172,24 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if k.Unread {
 		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil, nil
 	}
-	cs := h.copies(unit)
+	cs, c := h.copies(unit), h.newest(unit)
+	note := h.noteOf(unit, c)
+	if k.Untold || k.Own && note.Untold {
+		defer func() { // said beside whatever else there is, and not kept in the list, which a revert goes by
+			if err != nil {
+				return
+			}
+			with := contract.Lost{N: c.n, At: c.at}
+			if out != nil {
+				with = *out
+			}
+			with.Lines = append(slices.Clone(with.Lines), contract.UndoneLine{Kind: contract.LostUntold})
+			out = &with
+		}()
+	}
 	if len(cs) == 0 {
 		return nil, nil, nil
 	}
-	c := cs[len(cs)-1]
 	if c.to != label(commit) || c.kind != kindStart || !(k.Own || k.Copy == c.name) {
 		return nil, nil, nil // no copy
 	}
@@ -190,12 +203,20 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	}
 	none := h.savesNothing(unit)
 	from := c.from
+	// With k.Own, Cuttle ended before the result of its first start.
+	remade := k.Remade || k.Own && !none && c.values() && note.Remade
+	if remade {
+		copied = nil // it was given none of it
+	}
 	// The list is of what the version started with, so with what was put back.
 	had := copied
 	copied = h.withPutBack(unit, commit, copied)
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
 	aside := h.untold(ctx, unit, cs)
+	if remade {
+		aside = &c
+	}
 	if aside != nil {
 		put := saved(before) // what a person chose is there
 		b, rerr := readSavedFile(filepath.Join(h.beforeDir(unit), aside.name))
@@ -237,6 +258,8 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		kind := contract.LostAside
 		if none {
 			kind = contract.LostNoStore
+		} else if remade {
+			kind = contract.LostRemade
 		}
 		if unparsed {
 			f.Lost = &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostSome}, {Kind: kind}}}

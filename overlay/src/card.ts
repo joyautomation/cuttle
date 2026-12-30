@@ -578,10 +578,11 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 	const unit = clean(u.unit), has = (k: string) => x.lines.find((l) => l.kind === k);
 	const count = (k: string) => (has(k)?.names?.length ?? 0) + (has(k)?.more ?? 0);
 	const n = count('lost-type') + count('lost-gone');
+	const anew = has('lost-aside') || has('lost-remade');
 	const lines: { text: string; whole?: string }[] = [];
 	for (const l of x.lines) {
 		if (l.kind === 'lost-type' || l.kind === 'lost-gone') {
-			const why = l.kind === 'lost-type' ? 'Its type changed.' : has('lost-aside') ? 'It started at its initial value.' : 'This version no longer has it, or no longer saves it.';
+			const why = l.kind === 'lost-type' ? 'Its type changed.' : anew ? 'It started at its initial value.' : 'This version no longer has it, or no longer saves it.';
 			for (const name of l.names ?? []) {
 				const v = by?.values.find((y) => y.kind === l.kind && y.name === name);
 				const was = v?.was ? clean(v.was) : '', started = v?.started ? clean(v.started) : '';
@@ -589,14 +590,16 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 				lines.push({ text: `${clean(name)}${was ? `: was ${clip(was, LONG)}${started ? `, started at ${clip(started, LONG)}` : ''}` : ''}. ${why}`,
 					...(long ? { whole: `was ${was}${started ? `\nstarted at ${started}` : ''}` } : {}) });
 			}
-			if (l.more) lines.push({ text: has('lost-aside') ? `And ${l.more} more. They started at their initial values.` : `And ${l.more} more. ${why.replace('Its type', 'Their type').replaceAll(' it', ' them')}` });
+			if (l.more) lines.push({ text: anew ? `And ${l.more} more. They started at their initial values.` : `And ${l.more} more. ${why.replace('Its type', 'Their type').replaceAll(' it', ' them')}` });
 		} else if (l.kind === 'lost-aside') lines.push({ text: 'A version that saves nothing had run before this one, and no result said so. What was saved until then was set aside.' });
+		else if (l.kind === 'lost-remade') lines.push({ text: `These are the values of an earlier ${unit}, which was deleted. This one was made again with other files, so it starts from its own initial values.` });
 		else if (l.kind === 'lost-substitute') {
 			for (const name of l.names ?? []) lines.push({ text: `The substitute on ${clean(name)} was ended; ${clean(name)} shows its live value again.` });
 			if (l.more) lines.push({ text: `${l.more} more substitutes were ended.` });
 		} else if (l.kind === 'lost-some') lines.push({ text: `Some ${n ? 'other ' : ''}values were not taken over. Cuttle can't say which.` });
 		else if (l.kind === 'lost-no-store' || l.kind === 'lost-no-store-unsure') lines.push({ text: 'This version saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.' });
 		else if (l.kind === 'lost-not-compared') lines.push({ text: 'Cuttle couldn\'t check whether this version still has every value that was saved.' });
+		else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
 	}
 	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (n && by?.why === 'no-word') lines.push({ text: `The old values aren't shown while ${unit} doesn't answer.` });
@@ -604,11 +607,12 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		head: has('lost-all') ? `Nothing that ${unit} had saved was taken over: the file can't be read.`
 			: n ? `${n} saved ${n === 1 ? 'value was' : 'values were'} not taken over by ${unit}.`
 			: has('lost-some') ? `Not every saved value was taken over by ${unit}.`
-			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : `Saved values of ${unit}`,
+			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : has('lost-untold') ? `${unit} may run with the values of an earlier ${unit}.` : `Saved values of ${unit}`,
 		at: n && x.at && !x.at.startsWith('0001') ? `${n === 1 ? 'It was' : 'They were'} saved before this version started, ${when(x.at)}.` : undefined,
 		lines,
 		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
 			: has('lost-no-store-unsure') ? undefined
+			: has('lost-remade') ? 'Cuttle keeps them in a copy. If this unit needs one of them after all, enter it.'
 			: n || has('lost-some') || has('lost-all') ? n ? 'Reverting the change does not bring them back by itself: its card says which ones can be ticked to be put back. Or enter them again.' : 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
 }
@@ -624,7 +628,6 @@ export function alsoText(a: AlsoPut): { pre: string; items: { word: string; id: 
 const NOT_CHECKED: Record<string, string> = {
 	moved: ': this change was made on another version of the unit than the one that runs now, or main has a change to it that isn\'t running. Cuttle can check once the unit runs what main has and this change was made on that',
 	along: ': approving this also applies another change to it, which main has and the unit doesn\'t run. That can be one that failed and was put back',
-	down: ': it isn\'t running. What it has saved is loaded when it starts',
 	unread: ': the file that they are saved in can\'t be read',
 	ended: ': naut ended before it had loaded them',
 	'no-save': ': naut took too long',
@@ -636,6 +639,10 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string], nam
 	const at = c.at && !c.at.startsWith('0001') ? when(c.at) : '';
 	if (c.why === 'over-cap') return { head: `${cap(of)} are over 16 MiB, so no copy of them can be made: Cuttle won't restart ${unit || 'the unit'} for this change, unless it already fails its health check.`, lines: [], end: 'If you approve it, restarting Cuttle applies it, and the unit then starts from the copy that the front page names, or from its initial values if there is none. Write down the values that matter first.', mild: false, left: true };
 	if (c.why === 'checking') return { head: `Cuttle hasn't checked yet what this does to ${of}.`, lines: [], mild: true, left: false };
+	const written = c.written && !c.written.startsWith('0001') ? when(c.written) : '';
+	if (c.why === 'remade' && c.runs) return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: `The ${unit} that runs here was deleted on main, and made again there with other files. So this is another unit, and Cuttle sets aside what the one that runs has saved, in a copy.` }], mild: false, left: false };
+	if (c.why === 'remade') return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: `What is saved under that name${written ? `, last written ${written},` : ''} is from an earlier ${unit}, which was deleted. This one has other files, so Cuttle sets those values aside, in a copy.` }], mild: false, left: false };
+	if (c.why === 'down') return { head: `Cuttle couldn't check what this does to ${of}: it isn't running. What it has saved${written ? `, last written ${written},` : ''} is loaded when it starts.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
 	if (c.why) return { head: `Cuttle couldn't check what this does to ${of}${c.why === 'along' && named ? NOT_CHECKED.along.split('. ')[0] : NOT_CHECKED[c.why] ?? ''}.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
 	if (c.fresh) return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: 'What it runs with now is saved nowhere: the version that runs has no place for it. This change gives it one.' }], end: 'Write down the values that matter before you approve, and enter them again after it.', mild: false, left: false };
 	const all = c.lines ?? [], has = (k: string) => all.some((l) => l.kind === k);

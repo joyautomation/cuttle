@@ -2,7 +2,8 @@ package main
 
 // A unit that loses its place to save values in, and gets it back by a later change, starts from its
 // initial values: what Cuttle still has from then is out of date, and the card says so. One that was
-// deleted and made again starts with what Cuttle still has: the card's red flag has to say that.
+// deleted and comes back as it was goes on with its values, and one that is made again with other files
+// starts from its own.
 // Through a whole cuttle serve, with the real naut and with main as Cuttle makes it.
 
 import (
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -43,15 +45,19 @@ func TestAUnitThatGetsItsPlaceBackHasTheRedFlag(t *testing.T) {
 	marks := "sed -i '/^retain: {}$/d; s/, retain: true//' units/lift/nautilus.yaml\n"
 	back := "sed -i 's/^name: lift$/name: lift\\nretain: {}/; s/\\(name: Mode, .*init: 1\\) }/\\1, retain: true }/' units/lift/nautilus.yaml\n"
 	other := "sed -i 's/^retain: {}$/retain: {file: other.json}/; s/, retain: true//' units/lift/nautilus.yaml\n"
+	gone := "rm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n"
+	remake := "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + placeManifest + "X\n" +
+		"cat > units/lift/main.st <<'X'\n" + placeProgram + "X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
 	for _, c := range []struct{ name, away, again string }{
 		{"the section", marks, back},
 		{"the file", other, "sed -i 's/^retain: .*$/retain: {}/' units/lift/nautilus.yaml\n"},
-		{"the unit", "rm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n", "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + placeManifest + "X\n" +
-			"cat > units/lift/main.st <<'X'\n" + placeProgram + "X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"},
+		{"the unit", gone, remake},
+		{"another unit", gone, strings.Replace(remake, "init: 50.0", "init: 55.0", 1)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			deleted := c.name == "the unit"
+			another := c.name == "another unit"
+			deleted := another || c.name == "the unit"
 			agent := "#!/bin/sh\nif [ -f units/lift/nautilus.yaml ] && grep -q '^retain: {}' units/lift/nautilus.yaml; then\n" + c.away + "else\n" + c.again + "fi\necho '@cost 0.01'\n"
 			l := realLiftToStart(t, agent, placeManifest, placeProgram)
 			l.up()
@@ -106,17 +112,41 @@ func TestAUnitThatGetsItsPlaceBackHasTheRedFlag(t *testing.T) {
 			if line != "" || !strings.Contains(red, sayOld) {
 				t.Fatalf("back: line %q, flag %q", line, red)
 			}
-			if !deleted {
+			if deleted {
+				l.saysDown(id, another)
+			} else {
 				l.saysFresh(id)
 			}
 			l.approve(id)
 			l.until(id, store.Applied)
 			sp, mode := tags()
-			if want := map[bool][2]float64{false: {50, 1}, true: {61.5, 7}}[deleted]; want != [2]float64{sp, mode} {
+			want := map[string][2]float64{"the unit": {61.5, 7}, "another unit": {55, 1}}[c.name]
+			if !deleted {
+				want = [2]float64{50, 1}
+			}
+			if lost := l.c.detail(id).Apply.Units[0].Lost; another != (lost != nil && lost.Lines[len(lost.Lines)-1].Kind == contract.LostRemade) {
+				t.Errorf("the result says %+v", lost)
+			}
+			if want != [2]float64{sp, mode} {
 				t.Fatalf("after it: Setpoint %v, Mode %v, want %v", sp, mode, want)
 			}
 		})
 	}
+}
+
+// saysDown waits until the card of id says of the unit, which is down, what it starts from, and from
+// when what it has saved is.
+func (l *realLift) saysDown(id string, remade bool) {
+	l.t.Helper()
+	why := map[bool]string{true: contract.SavedRemade, false: contract.SavedDown}[remade]
+	waitFor(l.t, "the card to say "+why, 60*time.Second, func() bool {
+		for _, s := range l.c.detail(id).Saved {
+			if s.Unit == "lift" && s.Why == why && time.Since(s.Written) < time.Hour {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // saysFresh waits until the card of id says that the unit starts from its initial values.
@@ -170,5 +200,84 @@ func TestARevertThatGivesThePlaceBackAsks(t *testing.T) {
 				l.saved("61.5", "83.5", "8.5", "71.5", `"Kept": 7`)
 			}
 		})
+	}
+}
+
+// A unit that was only taken off its instance is the same one when it is back: it goes on with its
+// values, and the card says from when they are.
+func TestAUnitThatIsBackOnItsInstanceGoesOn(t *testing.T) {
+	t.Parallel()
+	agent := "#!/bin/sh\nif grep -q 'unit: lift' system.yaml; then\nsed -i 's/{unit: lift, on: a}//' system.yaml\n" +
+		"else\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\nfi\necho '@cost 0.01'\n"
+	l := realLiftToStart(t, agent, placeManifest, placeProgram)
+	l.up()
+	defer func() { l.down() }()
+	l.write(`{"name":"Setpoint","value":61.5}`)
+	waitFor(t, "the saved value", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	})
+	for _, text := range []string{"take it off", "put it back"} {
+		var id string
+		l.c, id = l.fileRequestText(text)
+		l.until(id, store.Review)
+		if text == "put it back" {
+			l.saysDown(id, false)
+		}
+		l.approve(id)
+		l.until(id, store.Applied)
+	}
+	if got := l.tag("tags", "Setpoint"); got != "61.5" {
+		t.Errorf("Setpoint is %s", got)
+	}
+}
+
+// A unit that is made again as another one, and is sick, leaves the values of the old one where they
+// were: that one goes on with them once it is back.
+func TestAUnitMadeAgainThatIsSickLosesNoValues(t *testing.T) {
+	t.Parallel()
+	const sick = "PROGRAM PSt\nVAR Few : ARRAY[0..3] OF REAL; Nth : INT := 99; END_VAR\nMode := REAL_TO_INT(Few[Nth]);\nEND_PROGRAM\n"
+	comes := func(manifest, program string) string {
+		return "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + manifest + "X\ncat > units/lift/main.st <<'X'\n" + program +
+			"X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
+	}
+	agent := "#!/bin/sh\nif [ -d units/lift ]; then\nrm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n" +
+		"elif grep -q '^# tried' system.yaml; then\n" + comes(placeManifest, placeProgram) +
+		"else\necho '# tried' >> system.yaml\n" + comes(strings.Replace(placeManifest, "init: 50.0", "init: 55.0", 1), sick) + "fi\necho '@cost 0.01'\n"
+	l := realLiftToStart(t, agent, placeManifest, placeProgram)
+	l.up()
+	defer func() { l.down() }()
+	saved := func() bool {
+		b, _ := os.ReadFile(filepath.Join(l.state, "retain", "lift.json"))
+		return strings.Contains(string(b), "61.5")
+	}
+	l.write(`{"name":"Setpoint","value":61.5}`)
+	waitFor(t, "the saved value", 30*time.Second, saved)
+	for _, step := range []struct {
+		text  string
+		state store.State
+		card  string
+	}{
+		{"delete it", store.Applied, ""},
+		{"make another", store.ApplyFailed, contract.SavedRemade},
+		{"delete that", store.Applied, ""},
+		{"the old one again", store.Applied, contract.SavedDown},
+	} {
+		var id string
+		l.c, id = l.fileRequestText(step.text)
+		if d := l.until(id, store.Review); len(d.Rounds) != 1 { // a further one has the agent make something else
+			t.Fatalf("%s: the checks sent it back: %+v", step.text, d.Rounds[0].Gate)
+		}
+		if step.card != "" {
+			l.saysDown(id, step.card == contract.SavedRemade)
+		}
+		l.approve(id)
+		d := l.until(id, step.state)
+		if step.state == store.ApplyFailed && (!strings.Contains(d.Apply.Units[0].Error, "out of bounds") || !saved()) {
+			t.Fatalf("%s: %+v, the old values are there: %v", step.text, d.Apply.Units[0], saved())
+		}
+	}
+	if got := l.tag("tags", "Setpoint"); got != "61.5" {
+		t.Errorf("Setpoint is %s", got)
 	}
 }

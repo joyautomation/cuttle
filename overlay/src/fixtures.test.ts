@@ -12,7 +12,9 @@ describe('fixtures match the overlay types', () => {
 		for (const k of ['rounds', 'flags', 'diff', 'twins', 'commit', 'tree', 'round'] as const) expect(d).toHaveProperty(k);
 		expect(Object.keys(d.diff).sort()).toEqual(['config', 'logic', 'screens', 'system', 'tests']);
 		expect(d.twins.length).toBe(2);
-		expect(d.saved!.map((c) => [c.unit, c.why, c.lines?.[0].names])).toEqual([['lift-station', undefined, ['LevelSP']], ['overview', 'moved', undefined]]);
+		expect(d.saved!.map((c) => [c.unit, c.why, c.lines?.[0].names])).toEqual([['lift-station', undefined, ['LevelSP']], ['overview', 'moved', undefined], ['booster', 'down', undefined], ['intake', 'remade', undefined]]);
+		expect(d.saved![2].written).toBe('2026-12-08T06:40:00Z');
+		expect(d.saved![3].runs).toBe(true);
 		expect(d.rounds.at(-1)!.gate[0]).toHaveProperty('req_ids');
 	});
 	it('every detail carries refs; a service\'s names them and itself', () => {

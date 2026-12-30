@@ -141,7 +141,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	keepPort(pool, o.addr, "--addr")
 	sup := serve.NewSupervisor(pool)
 	watch := newNautWatch(o.naut, naut, log.Printf)
-	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Export: fo.Export, Changes: repo.Changes, Sup: sup, Ctx: ctx}
+	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Export: fo.Export, Changes: repo.Changes, Gaps: repo.Gaps, Sup: sup, Ctx: ctx}
 	inst := &instance.Instance{Name: name, StateDir: state, Host: at.host, FrontOrigin: at.origin, Pool: pool, Sup: sup, Nauts: nauts,
 		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name, Changes: repo.Changes},
 		UnitTree: repo.UnitTree, Naut: watch}

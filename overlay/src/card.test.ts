@@ -455,6 +455,16 @@ describe('savedText', () => {
 		const some = savedText({ unit: 'lift', at, lines: [{ kind: 'lost-some' }] });
 		expect([some.head, some.lines[0].text]).toEqual(['Approving this loses saved values of lift.', "Some values would be lost. Cuttle can't say which."]);
 	});
+	it('says of a unit that is down when its values were written, or that they are an earlier one\'s', () => {
+		const down = savedText({ unit: 'lift', at, why: 'down', written: at });
+		expect(down.head).toMatch(/^Cuttle couldn't check what this does to the saved values of lift: it isn't running\. What it has saved, last written .+, is loaded when it starts\.$/);
+		const s = savedText({ unit: 'lift', at, why: 'remade', written: at });
+		expect(s.head).toBe('lift starts from its initial values if you approve this.');
+		expect(s.lines[0].text).toMatch(/^What is saved under that name, last written .+, is from an earlier lift, which was deleted\. /);
+		expect([s.mild, s.left]).toEqual([false, false]);
+		expect(savedText({ unit: 'lift', at, why: 'remade', runs: true }).lines[0].text).toMatch(/^The lift that runs here was deleted on main, and made again there with other files\. /);
+		expect(savedText({ unit: 'lift', at, why: 'remade', written: '0001-01-01T00:00:00Z' }).lines[0].text).toMatch(/^What is saved under that name is from/);
+	});
 	it('says when a revert helps', () => {
 		const gone = { kind: 'lost-gone', names: ['LevelSP'] };
 		const s = savedText({ unit: 'lift', at, lines: [gone, { kind: 'lost-no-store' }] });
@@ -649,6 +659,17 @@ describe('lostText', () => {
 		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'], more: 2 }, { kind: 'lost-aside' }]))!;
 		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP. It started at its initial value.', 'And 2 more. They started at their initial values.',
 			'A version that saves nothing had run before this one, and no result said so. What was saved until then was set aside.']);
+	});
+	it('says that the values were those of an earlier unit', () => {
+		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-remade' }]))!;
+		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP. It started at its initial value.',
+			'These are the values of an earlier lift, which was deleted. This one was made again with other files, so it starts from its own initial values.']);
+		expect(t.end).toBe('Cuttle keeps them in a copy. If this unit needs one of them after all, enter it.');
+	});
+	it('says that the values can be an earlier unit\'s', () => {
+		const t = lostText(unit([{ kind: 'lost-untold' }]))!;
+		expect(t.head).toBe('lift may run with the values of an earlier lift.');
+		expect(t.lines[0].text).toMatch(/So lift runs with what was saved before, which can be that earlier unit's\./);
 	});
 	it('is silent without a list', () => { expect(lostText({ ...both, lost: undefined })).toBeUndefined(); });
 });
