@@ -105,7 +105,7 @@ func (b *Builder) mayDraw(r store.Request) (why string, ok bool) {
 	// Once for each thing that a person says. A rebase isn't a word of a person's.
 	for i := len(r.Rounds) - 1; i >= 0; i-- {
 		x := r.Rounds[i]
-		if x.Drawing != nil && x.Drawing.State != store.DrawingUnsent {
+		if x.Drawing != nil && x.Drawing.State != store.DrawingUnsent && x.Drawing.State != store.DrawingNoRunner {
 			return store.LeftOnce, false
 		}
 		if x.Kind != store.RoundGate && x.Kind != store.RoundRestart && x.Kind != store.RoundRebase {

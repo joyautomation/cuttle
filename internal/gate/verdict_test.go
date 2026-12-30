@@ -398,12 +398,19 @@ func TestVerdictCutsWhatAPageSays(t *testing.T) {
 	if len(v.diags) != 21 || v.diags[20].Message != "1 more findings not shown" || v.diags[20].Severity != store.SevInfo {
 		t.Errorf("21 findings: %s", text(v))
 	}
-	// Those about naut's own pages come last and are marked, and so is the line about the
-	// rest when only such are left out.
+	// Those about naut's own pages come last and are marked, and those left out are counted apart.
 	own := finding(renderWarn, "warning", "hmi: screen /parameters (desktop): w")
-	for n, want := range map[int]bool{20: true, 21: false} {
+	for n, want := range map[int]string{
+		19: "1 more findings about naut's own pages not shown true",
+		20: "2 more findings about naut's own pages not shown true",
+		21: "1 more findings not shown false, 2 more findings about naut's own pages not shown true",
+	} {
 		v = renderRun{out: said("done", nil, append([]diag{own, own}, ds[:n]...)...), stock: map[string]bool{"/parameters": true}}.judge()
-		if len(v.diags) != 21 || v.diags[0].Stock || v.diags[19].Stock || v.diags[20].Stock != want {
+		var rest []string
+		for _, d := range v.diags[20:] {
+			rest = append(rest, fmt.Sprint(d.Message, " ", d.Stock))
+		}
+		if strings.Join(rest, ", ") != want || v.diags[0].Stock || v.diags[19].Stock != (n == 19) {
 			t.Errorf("%d and 2 of naut's: %s", n, text(v))
 		}
 	}

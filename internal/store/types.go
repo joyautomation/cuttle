@@ -373,7 +373,9 @@ const (
 	DrawingSent    = "sent"    // the next round is for them, and its end isn't decided
 	DrawingTaken   = "taken"   // the next round was for them, and is shown
 	DrawingDropped = "dropped" // the round for them isn't shown, and is off the record: this one is
-	DrawingUnsent  = "unsent"  // no round was for them: Left says why. An older Cuttle wrote "no-runner"
+	DrawingUnsent  = "unsent"  // no round was for them: Left says why
+	// DrawingNoRunner is what an older Cuttle wrote for DrawingUnsent, without Left.
+	DrawingNoRunner = "no-runner"
 )
 
 // DrawingLeft.Why.

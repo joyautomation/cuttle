@@ -73,7 +73,8 @@ export function drawingNotes(d: Detail): DrawingNotes | undefined {
 	const count = (n: number) => `${n} ${n === 1 ? 'warning' : 'warnings'} about the drawing`;
 	const out: DrawingNotes = { lines: [], lists: [], words: of.state === 'dropped' ? of.words ?? '' : '' };
 	// Those that went along: the checks of the round that is shown tell which are still there.
-	const now = new Set(l.gate.flatMap((g) => g.diagnostics.map((x) => `${g.unit}\n${x.id}\n${x.message}`)));
+	// A step for all units has none of its own, and names each file by its place in the repo.
+	const now = new Set(l.gate.flatMap((g) => g.diagnostics.map((x) => `${g.unit || /^units\/([^/]+)\/./.exec(x.file ?? '')?.[1] || ''}\n${x.id}\n${x.message}`)));
 	const still = (of.state === 'sent' ? [] : of.sent ?? []).filter((w) => w.old && now.has(`${w.unit}\n${w.id}\n${w.message}`)).length;
 	if (still) out.lines.push(`${count(still)} ${still === 1 ? 'was' : 'were'} like this before this request, and ${still === 1 ? 'is' : 'are'} still there.`);
 	for (const x of of.left ?? []) {

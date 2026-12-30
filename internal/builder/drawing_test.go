@@ -691,17 +691,24 @@ func TestMayDraw(t *testing.T) {
 		change func(*store.Request)
 		want   string // "yes", or why not
 	}{
-		"nothing":            {func(*store.Request) {}, "yes"},
-		"another flag":       {flag(store.FlagProtected), "yes"},
-		"its approval":       {func(r *store.Request) { r.State = store.Approved }, ""},
-		"timed out":          {flag(store.FlagTimedOut), store.LeftFlagged},
-		"over budget":        {flag(store.FlagOverBudget), store.LeftFlagged},
-		"runner failed":      {flag(store.FlagRunnerFailed), store.LeftFlagged},
-		"a revert":           {func(r *store.Request) { r.RevertOf = "r-20261209-0001" }, ""},
-		"a round of revert":  {func(r *store.Request) { r.Rounds[0].Kind = store.RoundRevert }, ""},
-		"one was sent":       {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingTaken} }, store.LeftOnce},
-		"one was set aside":  {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingDropped} }, store.LeftOnce},
-		"none was sent":      {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingUnsent} }, "yes"},
+		"nothing":           {func(*store.Request) {}, "yes"},
+		"another flag":      {flag(store.FlagProtected), "yes"},
+		"its approval":      {func(r *store.Request) { r.State = store.Approved }, ""},
+		"timed out":         {flag(store.FlagTimedOut), store.LeftFlagged},
+		"over budget":       {flag(store.FlagOverBudget), store.LeftFlagged},
+		"runner failed":     {flag(store.FlagRunnerFailed), store.LeftFlagged},
+		"a revert":          {func(r *store.Request) { r.RevertOf = "r-20261209-0001" }, ""},
+		"a round of revert": {func(r *store.Request) { r.Rounds[0].Kind = store.RoundRevert }, ""},
+		"one was sent":      {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingTaken} }, store.LeftOnce},
+		"one was set aside": {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingDropped} }, store.LeftOnce},
+		"none was sent":     {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingUnsent} }, "yes"},
+		"nobody was there, in an old record": {func(r *store.Request) {
+			var old store.Round
+			if err := json.Unmarshal([]byte(`{"n":1,"kind":"first","drawing":{"state":"no-runner"}}`), &old); err != nil || old.Drawing == nil {
+				panic(fmt.Sprint(err, old))
+			}
+			r.Rounds = []store.Round{old, {N: 2, Kind: store.RoundRebase}}
+		}, "yes"},
 		"nothing left":       {func(r *store.Request) { r.Rounds[0].CostUSD = 1 }, store.LeftBudget},
 		"half is too little": {func(r *store.Request) { r.Rounds[0].CostUSD = 0.1 }, store.LeftBudget},
 		"one before a rebase": {func(r *store.Request) {
@@ -1212,4 +1219,55 @@ type eventsTo struct{ h *hub }
 
 func (s eventsTo) Event(id string, round int, e Event) {
 	s.h.agent(id, round, api.AgentEvent{ID: id, Kind: e.Kind, Text: e.Text})
+}
+
+// A comment's round that gives nothing leaves what was said of the drawing as it was: which
+// warnings went back, and why others didn't.
+func TestAFailedRoundLeavesWhatWasSaidOfTheDrawing(t *testing.T) {
+	fail := func(e *env, id string) store.Request {
+		e.t.Helper()
+		e.comment(id, "make it blue")
+		l, err := e.run.take(e.ctx)
+		if err != nil || l == nil {
+			e.t.Fatalf("take: %v %v", l, err)
+		}
+		e.fetch(l)
+		e.upload1(l, upBody(e.t, nil, runnerapi.Result{Error: "the agent stopped"}))
+		e.steps()
+		r := e.want(id, store.Review)
+		if !hasFlag(r, store.FlagRunnerFailed) {
+			e.t.Fatalf("the round didn't fail: %+v", r.Flags)
+		}
+		return r
+	}
+	t.Run("one went back", func(t *testing.T) {
+		e := drawEnv(t, "echo 'it is meant so' > units/lift/hmi/note")
+		id := e.create("x", "lift")
+		e.step()
+		e.steps()
+		was := e.want(id, store.Review)
+		if len(was.Rounds) != 2 || was.Rounds[0].Drawing == nil || was.Rounds[0].Drawing.State != store.DrawingTaken {
+			t.Fatalf("%+v", was.Rounds)
+		}
+		r := fail(e, id)
+		if len(r.Rounds) != 2 || r.Rounds[1].Drawing != nil || !reflect.DeepEqual(r.Rounds[0].Drawing, was.Rounds[0].Drawing) {
+			t.Errorf("%+v, then %+v", r.Rounds[0].Drawing, r.Latest().Drawing)
+		}
+	})
+	t.Run("none did", func(t *testing.T) {
+		e := drawEnv(t, "true")
+		e.b.MaxRequestUSD = 0.55
+		id := e.create("x", "lift")
+		e.step()
+		r := e.want(id, store.Review)
+		was := r.Latest().Drawing
+		if was == nil || was.Left[0].Why != store.LeftBudget {
+			t.Fatalf("%+v", was)
+		}
+		e.b.MaxRequestUSD = 10
+		r = fail(e, id)
+		if got := r.Latest().Drawing; !reflect.DeepEqual(got, was) {
+			t.Errorf("%+v, want %+v", got, was)
+		}
+	})
 }

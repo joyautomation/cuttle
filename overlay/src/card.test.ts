@@ -1323,6 +1323,19 @@ describe('the round for the drawing', () => {
 		d.rounds[2].kind = 'comment';
 		expect(drawingNotes(d)).toBeUndefined();
 	});
+	it('finds one that is still there in a step for all units', () => {
+		const d = fx('detail_drawing_dropped'), l = d.rounds[1];
+		const w = { id: 'cuttle/screen-unpiped', file: 'units/lift-station/hmi/p.mimic.json', message: 'pump P3 has no pipe' };
+		l.drawing = { ...l.drawing!, sent: [{ ...w, unit: 'lift-station', step: 'cuttle-check', old: true }] };
+		const all = l.gate.find((g) => g.step === 'cuttle-check')!;
+		expect(all.unit).toBe('');
+		const still = () => drawingNotes(d)!.lines.filter((x) => x.includes('is still there')).length;
+		expect(still()).toBe(0);
+		all.diagnostics = [{ ...w, severity: 'warning', file: 'units/pump/hmi/p.mimic.json' }];
+		expect(still()).toBe(0);
+		all.diagnostics = [{ ...w, severity: 'warning' }];
+		expect(still()).toBe(1);
+	});
 	it('says when nobody was there to get the warnings, and nothing without any', () => {
 		const d = fx('detail_drawing_dropped');
 		d.rounds[1].drawing = { state: 'no-runner' };

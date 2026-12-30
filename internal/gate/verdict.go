@@ -492,9 +492,19 @@ func shown(errs, warns []diag, no3D, stock map[string]bool) []store.Diagnostic {
 			add(d, store.SevWarning)
 		}
 	}
-	if more := len(errs) + len(warns) - len(out); more > 0 {
-		// Marked too when only such warnings can be left out.
-		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings not shown", more), Stock: more <= len(warns)-len(theirs)})
+	// The rest is counted apart, and marked, for the pages of stock.
+	listed := 0
+	for _, x := range out {
+		if x.Stock {
+			listed++
+		}
+	}
+	more, stocks := len(errs)+len(theirs)-(len(out)-listed), len(warns)-len(theirs)-listed
+	if more > 0 {
+		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings not shown", more)})
+	}
+	if stocks > 0 {
+		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings about naut's own pages not shown", stocks), Stock: true})
 	}
 	return out
 }

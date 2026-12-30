@@ -1071,6 +1071,9 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	for _, f := range r.Flags {
 		flagged = flagged || f.Kind == store.FlagTimedOut || f.Kind == store.FlagOverBudget || f.Kind == store.FlagRunnerFailed
 	}
+	// The checks passed on this tree before, and a later round gave none. What was said of its
+	// drawing then stays: that round's end is no reason for it.
+	again := len(l.Gate) > 0 && !slices.ContainsFunc(l.Gate, func(s store.GateStep) bool { return !s.OK })
 	// After a round for the drawing was set aside the person gets this result, whatever it is.
 	back := l.Drawing != nil && l.Drawing.State == store.DrawingDropped
 	more := !g.ok && !flagged && !back && l.Kind != store.RoundRevert && r.RevertOf == "" && roundsSinceInput(r) < b.MaxRounds
@@ -1119,7 +1122,7 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 		takeDrawing(x, also)
 		// The round before says it all when this one was for its drawing, and so does this one
 		// when the round for its drawing was set aside.
-		if l := x.Latest(); p == nil && !back {
+		if l := x.Latest(); p == nil && !back && !(again && len(g.drawing.left) > 0) {
 			l.Drawing = nil // an earlier run's
 			if len(g.drawing.left) > 0 {
 				l.Drawing = &store.Drawing{State: store.DrawingUnsent, Left: g.drawing.left}
