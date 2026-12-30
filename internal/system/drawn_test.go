@@ -242,7 +242,8 @@ func TestAFinishedScreenOnlyWarns(t *testing.T) {
 		{"a build that naut made", files("", ".naut/hmi/index.html"), "warning "},
 		{"an app", files("server: { hmi: web }\n", "web/src/routes/x.txt"), "error "},
 		{"not built yet", files("server: { hmi: web/build }\n", "web/src/routes/x.txt"), "error "},
-		{"a folder that isn't there", files("server: { hmi: web }\n"), "error "},
+		{"a folder that isn't there", files("server: { hmi: web }\n"), "warning "},
+		{"a build folder that isn't there", files("server: { hmi: out/web }\n", "out/x.txt"), "warning "},
 		{"no server.hmi", files("", "web/index.html"), "error "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -276,6 +277,10 @@ func TestPortsLookedAtAreBounded(t *testing.T) {
 		}
 		return strings.Join(b, ",")
 	}
+	// As many as a file may hold, the first of them with names of their own.
+	long := func(n int) string {
+		return strings.TrimSuffix(list(maxPortsEach), "]") + strings.Repeat(`,{"x":9}`, n-maxPortsEach) + "]"
+	}
 	const each = `{"canvas":{"width":8,"height":6},"units":[{"each":[%s],"equipment":[{"id":"FT{n}","component":"Meter","ports":%s}]}]}`
 	values := strings.TrimSuffix(strings.Repeat("1,", maxScreenItems), ",")
 	says := func(got []string, part string) bool {
@@ -287,9 +292,9 @@ func TestPortsLookedAtAreBounded(t *testing.T) {
 		files map[string]string
 		says  []string
 	}{
-		{"a component of many ports", map[string]string{"Meter.component.json": `{"ports":` + list(40000) + `}`,
+		{"a component of many ports", map[string]string{"Meter.component.json": `{"ports":` + long(70000) + `}`,
 			"a.mimic.json": meter(pieces(maxScreenItems), "")}, []string{perSymbol}},
-		{"many of its own, repeated", map[string]string{"a.mimic.json": fmt.Sprintf(each, values, list(40000))}, []string{perSymbol}},
+		{"many of its own, repeated", map[string]string{"a.mimic.json": fmt.Sprintf(each, values, long(60000))}, []string{perSymbol}},
 		{"a long name", map[string]string{"Meter.component.json": `{"ports":[{"name":"` + strings.Repeat("n", maxFilled+1) + `","x":9}]}`}, []string{perSymbol}},
 		{"too many in all", map[string]string{"Meter.component.json": `{"ports":` + list(maxPortsEach) + `}`,
 			"a.mimic.json": meter(pieces(maxScreenItems), ""), "b.mimic.json": meter(pieces(1), "")}, []string{inAll}},
@@ -341,12 +346,25 @@ func TestNoFractionFromSomeOfTheSymbols(t *testing.T) {
 	side := `{"ports":[` + strings.Join(ports, ",") + `]}`
 	for _, tc := range []struct {
 		more, says string
-	}{{"", `write "x": 1 `}, {meter(fm+`,`+strings.Replace(fm, "FT", "G", 1), ``), `divide each pixel position`}} {
+	}{
+		{"", `write "x": 1 `},
+		{meter(fm+`,`+strings.Replace(fm, "FT", "G", 1), ``), `divide each pixel position`},                                          // past the bound
+		{`{"units":[{"each":[1],"equipment":[` + strings.Repeat(fm+`,`, maxScreenItems) + fm + `]}]}`, `divide each pixel position`}, // too large to read
+	} {
 		files := map[string]string{"Meter.component.json": side, "a.mimic.json": doc}
 		if tc.more != "" {
 			files["b.mimic.json"] = tc.more
 		}
 		got := drawnUnit(t, files)
+		if tc.more == "" {
+			// Nor where a screen is past the bound on screens.
+			for i := range maxScreens {
+				files[fmt.Sprintf("s%02d.mimic.json", i)] = `{}`
+			}
+			if past := drawnUnit(t, files); slices.ContainsFunc(past, func(s string) bool { return strings.Contains(s, `write "x"`) }) {
+				t.Errorf("a fraction with a screen not looked at: %q", past[len(past)-1])
+			}
+		}
 		if !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "error ") && strings.Contains(s, tc.says) }) {
 			t.Errorf("no %q in %q", tc.says, got[:min(len(got), 3)])
 		}

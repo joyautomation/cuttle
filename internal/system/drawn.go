@@ -2,6 +2,7 @@ package system
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -43,9 +44,9 @@ var builtinComponents = map[string]bool{
 	"CommandButton": true, "WriteToggle": true, "OffPage": true, "SetpointGroup": true,
 }
 
-// servesBuilt says whether naut serves a finished screen for the unit, and so draws none of its
-// mimics: server.hmi names a folder that is there and isn't an app, or .naut/hmi holds a build.
-// There a fault in a drawing only warns, since nobody sees it.
+// servesBuilt says whether naut draws none of the unit's mimics: .naut/hmi holds a build, or
+// server.hmi names a folder that is no app, and is there or has no app above it. There a fault in
+// a drawing only warns, since nobody sees it.
 func (c *checker) servesBuilt(u, hmi string) bool {
 	dir := "units/" + u
 	if fi, err := c.root.Stat(dir + "/.naut/hmi/index.html"); err == nil && fi.Mode().IsRegular() {
@@ -55,14 +56,20 @@ func (c *checker) servesBuilt(u, hmi string) bool {
 	if hmi == "" || !fs.ValidPath(d) {
 		return false
 	}
-	if fi, err := c.root.Stat(path.Join(dir, d)); err != nil || !fi.IsDir() {
-		return false // naut builds the app it comes from, or serves no screen at all
+	app := func(d string) bool {
+		fi, err := c.root.Stat(path.Join(dir, d, "src", "routes"))
+		return err == nil && fi.IsDir()
 	}
-	fi, err := c.root.Stat(path.Join(dir, d, "src", "routes"))
-	return err != nil || !fi.IsDir()
+	switch fi, err := c.root.Stat(path.Join(dir, d)); {
+	case errors.Is(err, fs.ErrNotExist):
+		return !app(path.Dir(d)) // an app's build that isn't there: naut builds the app
+	case err != nil || !fi.IsDir():
+		return false // naut refuses the unit
+	}
+	return !app(d)
 }
 
-const notDrawn = "naut serves a finished screen here, not this drawing"
+const notDrawn = "server.hmi or .naut/hmi has naut draw no mimic here"
 
 // canvas says whether the screen has a size to be drawn at. With an app of the unit's own it can
 // only warn: the app may give <Mimic> one itself.
@@ -164,6 +171,7 @@ type badPorts struct {
 	order    []string
 	looks    int      // ports looked at, on all screens
 	cut      string   // the screen where that reached maxPortLooks
+	unread   bool     // a screen wasn't looked at at all
 	long     []string // screens with a symbol whose ports weren't all looked at
 }
 
@@ -363,7 +371,7 @@ func (b *badPorts) report(c *checker, u string, built bool) {
 			ofFile := a.file > 0
 			if ofFile {
 				a.size = a.file
-			} else if b.cut != "" {
+			} else if b.cut != "" || b.unread {
 				a.size = 0
 			}
 			if f := a.v / a.size; a.size > 0 && f >= 0 && f <= 1 {

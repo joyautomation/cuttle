@@ -87,7 +87,7 @@ type screenEnd struct {
 func (c *checker) screens(u, hmi string) {
 	var files, sidecars []string
 	ownApp := false
-	walked := 0
+	walked, screens := 0, 0
 	own := map[string]bool{} // components the unit draws itself
 	// A link is listed but never followed, and c.read refuses it.
 	_ = fs.WalkDir(c.root.FS(), "units/"+u, func(p string, d fs.DirEntry, err error) error {
@@ -113,14 +113,17 @@ func (c *checker) screens(u, hmi string) {
 		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".component.json") {
 			sidecars = append(sidecars, p)
 		}
-		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".mimic.json") && len(files) < maxScreens {
-			files = append(files, p)
+		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".mimic.json") {
+			if screens++; screens <= maxScreens {
+				files = append(files, p)
+			}
 		}
 		return nil
 	})
 	built := c.servesBuilt(u, hmi)
 	bad := c.ports(u, sidecars)
 	defer bad.report(c, u, built)
+	bad.unread = screens > len(files)
 	for _, f := range files {
 		data, err := c.read(f)
 		if err != nil {
@@ -135,6 +138,7 @@ func (c *checker) screens(u, hmi string) {
 		if ok {
 			bad.screen(f, all)
 		}
+		bad.unread = bad.unread || !ok
 		if !ok || len(all.Pipes) == 0 {
 			continue
 		}
