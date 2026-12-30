@@ -861,6 +861,70 @@ func TestAnOldWarningThatStays(t *testing.T) {
 	}
 }
 
+// What wasn't sent back, and why, stays on the round to the end, whatever becomes of the round
+// for the drawing. So do the words of a round that isn't shown.
+func TestTheRoundKeepsWhatWasLeft(t *testing.T) {
+	stock := func(s GateSpec) []store.GateStep {
+		steps := drawSteps(s.Dir)
+		if l := &steps[len(steps)-1]; l.Step == store.StepScreens {
+			l.Diagnostics = append(l.Diagnostics, store.Diagnostic{Severity: store.SevWarning, ID: "hmi/render-warning", Message: "naut's own", Stock: true})
+		}
+		return steps
+	}
+	left := []store.DrawingLeft{{Why: store.LeftStock, N: 1, Warnings: []store.DrawingWarning{{Unit: "lift", Step: store.StepScreens, ID: "hmi/render-warning", Message: "naut's own"}}}}
+	for _, c := range []struct {
+		what, second string
+		want         store.Drawing
+	}{
+		{"shown", "rm " + warnFile, store.Drawing{State: store.DrawingTaken, Sent: sentPipe, Left: left}},
+		{"set aside", "touch units/lift/FAIL; echo '## Summary'; echo 'moved the pipe'",
+			store.Drawing{State: store.DrawingDropped, Why: store.DrawingFailed, Sent: sentPipe, Left: left, Words: "moved the pipe"}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			e := drawEnv(t, c.second)
+			e.gate.says = stock
+			id := e.create("x", "lift")
+			e.upload()
+			e.steps()
+			if d := e.want(id, store.Working).Rounds[0].Drawing; !reflect.DeepEqual(d, &store.Drawing{State: store.DrawingSent, Sent: sentPipe, Left: left}) {
+				t.Errorf("while the round for it runs: %+v", d)
+			}
+			e.step()
+			if d := e.want(id, store.Review).Rounds[0].Drawing; !reflect.DeepEqual(d, &c.want) {
+				t.Errorf("%+v, want %+v", d, c.want)
+			}
+		})
+	}
+	t.Run("the runner has gone", func(t *testing.T) {
+		e := drawEnv(t, "true")
+		id := e.create("x", "lift")
+		e.upload()
+		e.gate.says = func(s GateSpec) []store.GateStep {
+			e.st.Update(id, func(x *store.Request) error { x.Lease = nil; return nil })
+			return stock(s)
+		}
+		e.steps()
+		want := &store.Drawing{State: store.DrawingUnsent, Left: append([]store.DrawingLeft{{Why: store.LeftNoRunner, N: 1, Warnings: sentPipe}}, left...)}
+		if d := e.want(id, store.Review).Rounds[0].Drawing; !reflect.DeepEqual(d, want) {
+			t.Errorf("%+v, want %+v", d, want)
+		}
+	})
+	t.Run("the checks run again and warn of nothing", func(t *testing.T) {
+		e := drawEnv(t, "true")
+		id := e.create("x", "lift")
+		e.upload()
+		e.st.Update(id, func(x *store.Request) error {
+			x.Latest().Drawing = &store.Drawing{State: store.DrawingUnsent, Left: left}
+			return nil
+		})
+		e.gate.says = func(s GateSpec) []store.GateStep { return drawSteps(t.TempDir()) }
+		e.steps()
+		if r := e.want(id, store.Review); r.Latest().Drawing != nil {
+			t.Errorf("still says %+v", r.Latest().Drawing)
+		}
+	})
+}
+
 func TestWordsOf(t *testing.T) {
 	if s := wordsOf(nil); s != "" {
 		t.Error(s)
