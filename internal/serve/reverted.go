@@ -108,7 +108,8 @@ func (h *NautHost) lostAt(ctx context.Context, unit string, pick func([]contract
 		return out, true, nil
 	}
 	has := flat(now)
-	// A version that saved nothing left the file as it was: what is still in it isn't lost.
+	// A version that saved nothing can have left the file as it was: under an older Cuttle, or when it
+	// couldn't be set aside. What is still in it isn't lost.
 	kept := slices.ContainsFunc(f.Lost.Lines, func(l contract.UndoneLine) bool {
 		return l.Kind == contract.LostNoStore || l.Kind == contract.LostNoStoreUnsure
 	})

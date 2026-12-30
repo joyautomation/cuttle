@@ -191,15 +191,15 @@ func TestTheListAfterAFailedTry(t *testing.T) {
 	s.wantsSince("after the next", "tag Pulses 9007199254740993>, tag SP 71.5>86420")
 }
 
-// Its values stay in the saved file, so the revert has them again: nothing is missing.
-func TestAVersionThatSavedNothingLostNothingForItsRevert(t *testing.T) {
+// The old values are set aside at its start, so its revert has to offer them.
+func TestTheRevertOfAVersionThatSavesNothingHasTheOldValues(t *testing.T) {
 	s := newSavedHost(t)
 	s.bare("", "c3")
 	s.runsA()
 	if ua := s.apply3("", ""); !ua.OK || ua.Lost == nil {
 		t.Fatalf("%+v", ua)
 	}
-	s.wantsSince("it saves nothing", "")
+	s.wantsSince("it saves nothing", "tag Pulses 9007199254740993>, tag SP 71.5>")
 }
 
 // The first of two starts that brought it counts.

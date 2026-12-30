@@ -1,8 +1,9 @@
 package main
 
-// A unit that loses its place to save values in, and gets it back by a later change, starts with
-// what Cuttle still has from then, over the values that it runs with: the card's red flag has to
-// say so. Through a whole cuttle serve, with the real naut and with main as Cuttle makes it.
+// A unit that loses its place to save values in, and gets it back by a later change, starts from its
+// initial values: what Cuttle still has from then is out of date, and the card says so. One that was
+// deleted and made again starts with what Cuttle still has: the card's red flag has to say that.
+// Through a whole cuttle serve, with the real naut and with main as Cuttle makes it.
 
 import (
 	"encoding/json"
@@ -41,12 +42,16 @@ func TestAUnitThatGetsItsPlaceBackHasTheRedFlag(t *testing.T) {
 	const sayOld = "This unit kept values before. If they are still there, it starts with those old ones, over what runs now"
 	marks := "sed -i '/^retain: {}$/d; s/, retain: true//' units/lift/nautilus.yaml\n"
 	back := "sed -i 's/^name: lift$/name: lift\\nretain: {}/; s/\\(name: Mode, .*init: 1\\) }/\\1, retain: true }/' units/lift/nautilus.yaml\n"
+	other := "sed -i 's/^retain: {}$/retain: {file: other.json}/; s/, retain: true//' units/lift/nautilus.yaml\n"
 	for _, c := range []struct{ name, away, again string }{
 		{"the section", marks, back},
+		{"the file", other, "sed -i 's/^retain: .*$/retain: {}/' units/lift/nautilus.yaml\n"},
 		{"the unit", "rm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n", "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + placeManifest + "X\n" +
 			"cat > units/lift/main.st <<'X'\n" + placeProgram + "X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			deleted := c.name == "the unit"
 			agent := "#!/bin/sh\nif [ -f units/lift/nautilus.yaml ] && grep -q '^retain: {}' units/lift/nautilus.yaml; then\n" + c.away + "else\n" + c.again + "fi\necho '@cost 0.01'\n"
 			l := realLiftToStart(t, agent, placeManifest, placeProgram)
 			l.up()
@@ -80,12 +85,18 @@ func TestAUnitThatGetsItsPlaceBackHasTheRedFlag(t *testing.T) {
 			var id string
 			l.c, id = l.fileRequestText("take it away")
 			d := l.until(id, store.Review)
-			if line, red := retainFlags(d); line != "" || c.away == marks && red == "" {
+			if line, red := retainFlags(d); line != "" || !deleted && red == "" {
 				t.Fatalf("taken away: line %q, flag %q", line, red)
 			}
 			l.approve(id)
 			l.until(id, store.Applied)
-			if c.away == marks {
+			if !deleted {
+				enter("70", "9", 9)
+			}
+			if c.away == marks { // a start of the same version again keeps nothing either
+				l.srv.cmd.Process.Kill()
+				<-l.srv.done
+				l.up()
 				enter("70", "9", 9)
 			}
 			l.c, id = l.fileRequestText("bring it back")
@@ -95,10 +106,69 @@ func TestAUnitThatGetsItsPlaceBackHasTheRedFlag(t *testing.T) {
 			if line != "" || !strings.Contains(red, sayOld) {
 				t.Fatalf("back: line %q, flag %q", line, red)
 			}
+			if !deleted {
+				l.saysFresh(id)
+			}
 			l.approve(id)
 			l.until(id, store.Applied)
 			sp, mode := tags()
-			t.Logf("after it: Setpoint %v, Mode %v", sp, mode) // what it starts with is p3-stale-saved-values
+			if want := map[bool][2]float64{false: {50, 1}, true: {61.5, 7}}[deleted]; want != [2]float64{sp, mode} {
+				t.Fatalf("after it: Setpoint %v, Mode %v, want %v", sp, mode, want)
+			}
+		})
+	}
+}
+
+// saysFresh waits until the card of id says that the unit starts from its initial values.
+func (l *realLift) saysFresh(id string) {
+	l.t.Helper()
+	waitFor(l.t, "the card to say what the unit starts from", 60*time.Second, func() bool {
+		for _, s := range l.c.detail(id).Saved {
+			if s.Unit == "lift" && s.Fresh && s.Why == "" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// The revert of a change that took the place away brings nothing back by itself. What a person ticks
+// goes into a file with nothing else in it, and naut takes each kind of value from that.
+func TestARevertThatGivesThePlaceBackAsks(t *testing.T) {
+	away := "#!/bin/sh\nsed -i '/^retain:$/d; /^  file: retain.json$/d' units/lift/nautilus.yaml\nsed -i 's/VAR RETAIN Kept/VAR Kept/' units/lift/main.st\necho '@cost 0.01'\n"
+	for _, tick := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no tick", true: "ticks"}[tick], func(t *testing.T) {
+			t.Parallel()
+			l, change := putLift(t, away)
+			defer func() { l.down() }()
+			l.write(`{"name":"Setpoint","value":70}`)
+			r := l.reverts(change)
+			l.saysFresh(r)
+			u := l.lost(r)
+			if !u.Fresh || u.PutWhy != "" || u.At.IsZero() {
+				t.Fatalf("the card: %+v", u)
+			}
+			var names []string
+			want := map[string]string{"Setpoint": "50", "Old": "5", "Other": "9"}
+			if tick {
+				names = []string{"Setpoint", "Lim", "Old", "P101.SpeedSP", "main.Kept"}
+				want = map[string]string{"Setpoint": "61.5", "Old": "8.5", "Other": "9"} // Other has no tick
+			}
+			if st, b := l.ticks(r, u, names...); st != http.StatusOK {
+				t.Fatalf("approve: %d %s", st, b)
+			}
+			d := l.until(r, store.Applied)
+			if x := d.Apply.Units[0]; x.Lost != nil || tick != (len(x.PutBack) == 1) {
+				t.Fatalf("result: %+v", x)
+			}
+			for n, v := range want {
+				if got := l.tag("tags", n); got != v {
+					t.Errorf("%s is %s, want %s", n, got, v)
+				}
+			}
+			if tick {
+				l.saved("61.5", "83.5", "8.5", "71.5", `"Kept": 7`)
+			}
 		})
 	}
 }

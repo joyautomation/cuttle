@@ -1109,6 +1109,9 @@ type RevertedUnit struct {
 	// PutWhy is why values that could have a Tick have none: "checking" while Cuttle has yet to
 	// see whether the revert takes them, "unchecked" when it couldn't.
 	PutWhy string `json:"put_why,omitempty"`
+	// Fresh: the unit has nothing saved now, and the revert starts it from its initial values, but for
+	// the old values that are ticked: as contract.SavedCheck.Fresh.
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 // RevertedUnit's own Whys, and PutWhy.

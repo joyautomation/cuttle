@@ -398,6 +398,11 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 			return c
 		},
 		ExecFailed: func(path string) { failed = path },
+		Started: func() {
+			if saves(udir) == savesNot {
+				h.setAside(unit, commit)
+			}
+		},
 	})
 	if err != nil {
 		os.RemoveAll(dir)
@@ -419,6 +424,14 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	if kept, err = h.keepBefore(unit, commit, kind, need); err != nil {
 		return kept, on, err
 	}
+	// A version that doesn't load the file gets none: what its folder has under that name isn't
+	// what the unit saved, and would be copied as that.
+	none := saves(udir) == savesNot
+	if none {
+		if err := os.RemoveAll(filepath.Join(udir, retainFile)); err != nil {
+			return kept, on, err
+		}
+	}
 	b, err := readSavedFile(h.retainPath(unit))
 	if err != nil {
 		if kept.Unread = !errors.Is(err, os.ErrNotExist); kept.Unread {
@@ -426,9 +439,12 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		}
 		on.unread = kept.Unread
 		if kind == kindStart {
-			h.putIn(unit, commit, udir, nil, kept.Own)
+			b = h.putIn(unit, commit, udir, nil, kept.Own, kept.Unread || none)
 		}
-		return kept, on, nil
+		if len(b) == 0 || none {
+			return kept, on, nil
+		}
+		return kept, on, writeSynced(filepath.Join(udir, retainFile), b) // the chosen values alone
 	}
 	if fi, err := os.Lstat(h.retainPath(unit)); err == nil { // before a put-back writes it anew: it says how old the values are
 		t := fi.ModTime().UTC()
@@ -441,9 +457,12 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 		if u, _, ok := h.putFor(unit, commit); ok {
 			followed = u.request
 		}
-		b = h.putIn(unit, commit, udir, b, kept.Own)
+		b = h.putIn(unit, commit, udir, b, kept.Own, none)
 	}
 	b = h.undoPut(unit, commit, followed, b)
+	if none {
+		return kept, loaded{}, nil
+	}
 	// Synced, as the record of the run is: a power cut must not leave it empty or cut off
 	// beside a record that is safe. Its folders need no sync: a file that is gone with
 	// them holds nothing that is taken over.
@@ -545,6 +564,9 @@ func (h *NautHost) saveRetain(unit, root string) error {
 	old, oerr := readSavedFile(h.retainPath(unit))
 	if oerr == nil && bytes.Equal(old, b) {
 		return nil // the timer asks every few seconds, and unchanged is no new copy
+	}
+	if saves(root) == savesNot {
+		return nil // naut didn't write it, and a version that saves would start from it
 	}
 	// A file that was not synced can be empty or cut off after a power cut.
 	if !json.Valid(b) {

@@ -17,6 +17,7 @@ package serve
 // kind "notrun", that the version that was to run didn't start.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -190,17 +191,20 @@ func (h *NautHost) readSaved(unit string) ([]byte, error) {
 	return b, err
 }
 
+// nextCopy is the name of the copy after cs, of a file that from wrote.
+func nextCopy(cs []savedCopy, from, to, kind string, now time.Time) string {
+	n := 1
+	if len(cs) > 0 {
+		n = cs[len(cs)-1].n + 1
+	}
+	return fmt.Sprintf("%06d-%d.%s.%s.%s.json", n, now.Unix(), label(from), label(to), kind)
+}
+
 // addCopy keeps the saved file under the next number and returns the copy's name. With
 // trial, a copy made a moment ago takes its place if that fails.
 func (h *NautHost) addCopy(unit, to, kind string, trial bool) (string, error) {
-	cs, now := h.copies(unit), time.Now().Unix()
-	name := func(kind string) string {
-		n := 1
-		if len(cs) > 0 {
-			n = cs[len(cs)-1].n + 1
-		}
-		return fmt.Sprintf("%06d-%d.%s.%s.%s.json", n, now, label(wrote(cs)), label(to), kind)
-	}
+	cs, now := h.copies(unit), time.Now()
+	name := func(kind string) string { return nextCopy(cs, wrote(cs), to, kind, now) }
 	dir := h.beforeDir(unit)
 	b, err := h.readSaved(unit)
 	if err == nil {
@@ -224,8 +228,10 @@ func (h *NautHost) addCopy(unit, to, kind string, trial bool) (string, error) {
 }
 
 // prune keeps the newest copy of any kind, the last keepCopies from before a start, and those
-// that the pin and the note name. Of versions that failed it keeps the newest, and since the pin
-// the first (see earlier) and the last keepCopies: they hold what people changed there.
+// that the pin and the note name. Empty ones don't count, and a version without a place to save makes
+// no others: while such versions run, the values from before them stay. Of versions that failed it
+// keeps the newest, and since the pin the first (see earlier) and the last keepCopies: they hold what
+// people changed there.
 func (h *NautHost) prune(unit string) {
 	cs := h.copies(unit)
 	named := []string{h.named(unit, pinFile), h.named(unit, noteFile)}
@@ -358,6 +364,11 @@ func (h *NautHost) Wrote(unit, commit string) bool {
 	l.Lock()
 	by := wrote(h.copies(unit))
 	l.Unlock()
+	return h.sameVersion(unit, by, commit)
+}
+
+// sameVersion: by, a copy's label, and commit are the same version of unit, as far as is known.
+func (h *NautHost) sameVersion(unit, by, commit string) bool {
 	switch {
 	case commit == "" || by == "":
 		return false
@@ -375,6 +386,110 @@ func (h *NautHost) Wrote(unit, commit string) bool {
 	}
 	own, root := reconcile.Touches(differ, unit)
 	return !own && !root
+}
+
+// setAside takes away the saved file of unit, which now runs commit, a version that doesn't load it:
+// from here on it is out of date, and a later version that saves again starts from its initial values.
+// The values stay in the copy from before the start. Without a copy that is proven to have them the
+// file stays. Every start of such a version comes here, so one that a power cut stopped is finished
+// by the next.
+func (h *NautHost) setAside(unit, commit string) {
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	if _, err := os.Lstat(h.retainPath(unit)); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	err := func() error {
+		b, err := readSavedFile(h.retainPath(unit))
+		if err != nil {
+			return err
+		}
+		cs := h.copies(unit)
+		has := func(name string) bool {
+			c, err := readSavedFile(filepath.Join(h.beforeDir(unit), name))
+			return err == nil && bytes.Equal(c, b)
+		}
+		name, from, kind := "", wrote(cs), kindStart
+		if from == label(commit) { // the start came to it already: the values are from the version before
+			last := cs[len(cs)-1]
+			name, from = last.name, last.from
+			if last.kind == kindFailed {
+				kind = kindFailed
+			}
+		}
+		if name == "" || !has(name) {
+			name = nextCopy(cs, from, commit, kind, time.Now())
+			if err := writeSynced(filepath.Join(h.beforeDir(unit), name), b); err != nil {
+				return err
+			}
+			h.prune(unit)
+			if !has(name) {
+				return errors.New("the copy of it is not the same")
+			}
+		}
+		if err := syncCopy(filepath.Join(h.beforeDir(unit), name)); err != nil {
+			return err
+		}
+		testHookStep("aside copied")
+		if err := os.Remove(h.retainPath(unit)); err != nil {
+			return err
+		}
+		return syncDir(filepath.Dir(h.retainPath(unit)))
+	}()
+	testHookStep("aside")
+	if err != nil {
+		log.Printf("cuttle: WARNING: %s: it runs a version that doesn't use its saved values, and they could not be set aside (%v): a later version that saves starts with these old ones", unit, h.plain(err))
+		return
+	}
+	log.Printf("cuttle: %s: it runs a version that doesn't use its saved values: they are set aside, in its newest copy", unit)
+}
+
+// syncCopy has a copy, its folder and that one's own entry on the disk.
+func syncCopy(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(filepath.Dir(path)))
+}
+
+// bringBack undoes setAside for a roll-back to commit, whatever the copy's age: the version that
+// failed saved nothing, so there is nothing that could be preferred over it. Only if that version came
+// right after commit's: else the copy is of an older story. k is from the failed version's start. It
+// is a link, which takes no room on a full disk, and nothing writes into either file.
+func (h *NautHost) bringBack(ctx context.Context, unit, commit string, k reconcile.Kept) {
+	cs := h.copies(unit)
+	if len(cs) == 0 {
+		return
+	}
+	c := cs[len(cs)-1]
+	if _, err := os.Lstat(h.retainPath(unit)); !errors.Is(err, os.ErrNotExist) || c.kind != kindStart || c.size == 0 || c.to == label(commit) {
+		return
+	}
+	if k.Copy != c.name && (!h.sameVersion(unit, c.from, commit) || h.savedBefore(ctx, unit, c.to) != savesNot) {
+		return
+	}
+	l := h.savedLock(unit)
+	l.Lock()
+	defer l.Unlock()
+	from := filepath.Join(h.beforeDir(unit), c.name)
+	err := os.Link(from, h.retainPath(unit))
+	if err == nil {
+		err = syncDir(filepath.Dir(h.retainPath(unit)))
+	} else if b, rerr := readSavedFile(from); rerr == nil { // a disk without links
+		err = writeSynced(h.retainPath(unit), b)
+	}
+	if err != nil {
+		log.Printf("cuttle: WARNING: %s: its saved values from before the version that failed could not be brought back: %v. They are in the copy %s", unit, err, from)
+	}
 }
 
 // keepBefore makes the copy that belongs before unit's start on commit, if another commit
@@ -494,6 +609,8 @@ func (h *NautHost) StartKeep(ctx context.Context, unit, commit string, need bool
 
 // StartBack implements reconcile.Keeper: the start of a roll-back.
 func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconcile.Kept) (*contract.Undone, error) {
+	h.bringBack(ctx, unit, commit, k)
+	testHookStep("brought back")
 	l := h.savedLock(unit)
 	l.Lock()
 	var u *contract.Undone

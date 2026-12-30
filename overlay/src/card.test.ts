@@ -458,9 +458,12 @@ describe('savedText', () => {
 	it('says when a revert helps', () => {
 		const gone = { kind: 'lost-gone', names: ['LevelSP'] };
 		const s = savedText({ unit: 'lift', at, lines: [gone, { kind: 'lost-no-store' }] });
-		expect([s.head, s.lines[1].text]).toEqual(['Approving this loses 1 saved value of lift.', 'With this change the unit saves nothing: its nautilus.yaml has no retain: section.']);
-		expect(s.end).toBe('Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.');
+		expect([s.head, s.lines[1].text]).toEqual(['Approving this loses 1 saved value of lift.', 'With this change the unit saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.']);
+		expect(s.end).toBe('Cuttle keeps a copy of what was saved. Reverting this change does not bring it back by itself: the unit then starts from its initial values, and the card of the revert offers the old ones to tick.');
 		expect(savedText({ unit: 'lift', at, lines: [gone, { kind: 'lost-no-store-unsure' }] }).end).toBeUndefined();
+		const f = savedText({ unit: 'lift', at, fresh: true });
+		expect([f.head, f.mild, f.lines.length]).toEqual(['lift starts from its initial values if you approve this.', false, 1]);
+		expect(f.end).toContain('Write down the values that matter');
 	});
 	it('folds a long value', () => {
 		const was = JSON.stringify(Array(200).fill(7));
@@ -475,6 +478,9 @@ describe('what can be put back', () => {
 	it('has a box for a tick, and says what stays without one', () => {
 		const t = revertedText('lift', { values: [v('A', { tick: 't' }), v('B', { unfit: true })] });
 		expect(t.head).toBe('The change that this reverts lost 2 saved values of lift. They stay as they are now unless you tick them.');
+		const f = revertedText('lift', { fresh: true, at: '2026-12-29T10:00:00Z', values: [v('A', { tick: 't', now: undefined }), v('B', { tick: 'u', now: undefined })] });
+		expect(f.head).toBe('The change that this reverts lost 2 saved values of lift. Without a tick lift starts from its initial values, not from these old ones.');
+		expect([f.lines[0].text, f.at?.startsWith('The old values are from ')]).toEqual(['A: nothing saved now, was 71.5.', true]);
 		expect(t.lines[0]).toMatchObject({ tick: 't', put: 'Put 71.5 back', label: 'Put the old value of A back' });
 		expect(t.lines[1].tick).toBeUndefined();
 		expect(t.lines[1].text).toContain("This revert doesn't take the old value.");
@@ -632,8 +638,8 @@ describe('lostText', () => {
 	it('says that a revert helps when the version saves nothing', () => {
 		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-no-store' }]))!;
 		expect(t.head).toBe('1 saved value was not taken over by lift.');
-		expect(t.lines[1].text).toBe('This version saves nothing: its nautilus.yaml has no retain: section.');
-		expect(t.end).toBe('Cuttle keeps what was saved. Until another version that saves values runs, reverting this change brings them back.');
+		expect(t.lines[1].text).toBe('This version saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.');
+		expect(t.end).toBe('Cuttle keeps a copy of what was saved. Reverting this change does not bring it back by itself: the unit then starts from its initial values, and the card of the revert offers the old ones to tick.');
 		const u = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-no-store-unsure' }]))!;
 		expect([u.head, u.lines[1].text, u.end]).toEqual([t.head, t.lines[1].text, undefined]);
 	});

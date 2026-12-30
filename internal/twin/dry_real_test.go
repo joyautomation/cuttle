@@ -85,7 +85,7 @@ func TestRealCheckOfSavedValues(t *testing.T) {
 		"an endless loop":      {dryValues, strings.Replace(dryManifest, "name: OldName", "name: NewName", 1), strings.Replace(dryProgram, "Runs := 1234;", "Runs := 1234; WHILE TRUE DO Counter := Counter + 1; END_WHILE;", 1), "lost-gone OldName", ""},
 		"doesn't compile":      {dryValues, dryManifest, "PROGRAM P\nthis is no program\nEND_PROGRAM\n", "", contract.SavedEnded},
 		"no retain":            {dryValues, strings.Replace(dryManifest, "retain: {}\n", "", 1), dryProgram, "lost-gone LevelSP Lim OldName Tbl main.Runs; lost-no-store ", ""},
-		"in a file of its own": {dryValues, strings.Replace(dryManifest, "retain: {}", "retain: { file: other.json }", 1), dryProgram, "", contract.SavedNotLoaded},
+		"in a file of its own": {dryValues, strings.Replace(dryManifest, "retain: {}", "retain: { file: other.json }", 1), dryProgram, "lost-gone LevelSP Lim OldName Tbl main.Runs; lost-no-store ", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, took := realDry(t, c.saved, c.manifest, c.program)

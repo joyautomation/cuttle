@@ -426,12 +426,14 @@ that units on other instances can run it.
   the new type, the unit starts with that tag at its initial value; a struct with one such member starts whole at its
   initial value. A value whose tag the change renames or removes is dropped too. After the apply the card lists what was
   not taken over, with the old values, for as long as Cuttle keeps them (the last 20 starts of a unit). Reverting the
-  change doesn't bring a value back by itself. (Only if the change takes out the unit's `retain:` section does a
-  revert bring them back, until another version that saves values runs. The card says so.) The card of the revert lists
+  change doesn't bring a value back by itself. That also holds for a change that takes out the unit's `retain:` section,
+  or has it name another file than `retain.json`: once that version runs, Cuttle sets the saved values aside, in a copy.
+  A later version that saves again, a revert too, starts from its initial values, not from the old ones. The card
+  says so before you approve. The card of the revert lists
   the values that the change lost and that differ now, the old one and what is saved now, for as long as Cuttle has that
   list. (A revert of several changes lists what each of them lost. A value that two of them lost is there twice, each with
   the change that lost it, the one from before all of them first. Only one of the two can be ticked.) It says so when Cuttle can't tell what is saved now, or whether anything was lost. Tick an old value there and
-  the unit starts the revert with it; what you don't tick stays as it is now. If what is saved changes before you
+  the unit starts the revert with it; what you don't tick stays as it is now, or starts from its initial value if the version that runs saves nothing. If what is saved changes before you
   approve, the approval is refused once and that value is unticked. If it changes after, it stays, and the result says
   so. A revert that fails puts the unit back with what it had. If Cuttle dies while a revert with ticked values is being
   applied, and is back only after more than 10 minutes, the unit goes on with what the failed revert left, as after any
@@ -475,7 +477,8 @@ that units on other instances can run it.
   that the unit had saved, and the card names what that undid. The same holds
   when Cuttle is stopped while the new version is being tried (a restart of the machine, say): its next start goes back.
   If Cuttle is killed then, or the power fails, its next start goes back too, with those values if that is within 10 minutes
-  of the first try. After that the unit goes on with what the failed version left, and the card names what differs.
+  of the first try. After that the unit goes on with what the failed version left, and the card names what differs. (A version that
+  saves nothing left nothing: the unit then has its values from before, however late.)
   Those values are then in the copy in the state directory, under `retain/`, and not on the unit.
   A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
 - **Saved values over 16 MiB are not copied** (the size of the unit's saved file). The unit runs on, the front page says

@@ -335,7 +335,7 @@ func (s savedChecks) Check(ctx context.Context, id, unit, dir string) (contract.
 	if len(a.StayValues) > 0 {
 		stays = unitStays{s.inst.Nauts, unit, serve.Stays{Folder: a.Folder, Values: a.StayValues}}
 	}
-	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines}, cardValues(a.Values), stays, !a.Quiet
+	return contract.SavedCheck{Unit: unit, Why: a.Why, Lines: a.Lines, Fresh: a.Fresh}, cardValues(a.Values), stays, !a.Quiet
 }
 
 // unitStays is a builder.Stays over what a load of unit found.

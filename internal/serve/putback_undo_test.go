@@ -589,7 +589,7 @@ func TestASecondTryOfAPutBackWithNothingSaved(t *testing.T) {
 	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c2", false); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.became(); got != contract.PutFailed+" SP" {
+	if got := s.became(); got != contract.PutChanged+" SP" {
 		t.Errorf("became %s", got)
 	}
 }

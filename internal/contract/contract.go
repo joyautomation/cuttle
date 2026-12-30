@@ -146,7 +146,7 @@ const (
 	LostSubstitute  = "lost-substitute"   // ended: the input shows its live value again
 	LostSome        = "lost-some"         // more, and nobody can say which
 	LostNotCompared = "lost-not-compared" // whether names are gone isn't known
-	LostNoStore     = "lost-no-store"     // the version saves nothing, the one before did: what was saved stays kept, and a revert has it again until another version saves
+	LostNoStore     = "lost-no-store"     // the version saves nothing where Cuttle keeps it, the one before did: the old values stay in a copy, and a revert has them again only if a person ticks them
 	// The same, but whether the version before saved can't be read: nothing is said of a revert.
 	LostNoStoreUnsure = "lost-no-store-unsure"
 	LostAll           = "lost-all" // the saved file couldn't be read: nothing was taken over
@@ -174,6 +174,9 @@ type SavedCheck struct {
 	// Why it isn't checked, "" when it is. Without Lines then, every value fits.
 	Why   string       `json:"why,omitempty"`
 	Lines []UndoneLine `json:"lines,omitempty"` // of the kinds of Lost
+	// Fresh: what the unit runs with now is saved nowhere, as its version has no place for that, and the
+	// change gives it one. So it starts from its initial values, but for old ones that a person ticks.
+	Fresh bool `json:"fresh,omitempty"`
 	// Stays are the saved values that the unit goes on with although the change gives them a
 	// new initial value. An approval keeps these names in the request.
 	Stays []UndoneLine `json:"stays,omitempty"`

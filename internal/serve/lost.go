@@ -20,6 +20,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -176,8 +177,8 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		return nil, nil, nil
 	}
 	c := cs[len(cs)-1]
-	if c.to != label(commit) || c.kind != kindStart || c.size == 0 || !(k.Own || k.Copy == c.name) {
-		return nil, nil, nil // no copy, or nothing was saved
+	if c.to != label(commit) || c.kind != kindStart || !(k.Own || k.Copy == c.name) {
+		return nil, nil, nil // no copy
 	}
 	if f, ok := h.readLost(unit, c.n); ok && f.Commit == c.to {
 		return f.Lost, f.Stays, nil // found at an earlier start
@@ -292,8 +293,8 @@ func allGone(before savedState, noStore string) (*contract.Lost, []LostValue) {
 	return l, vs
 }
 
-// savesNothing: the version that runs has no retain: block, so naut neither loads nor saves.
-// The file that was carried in stays as it is. False when that can't be read.
+// savesNothing: the version that runs doesn't load what Cuttle keeps, nor save there. False when
+// its manifest can't be read.
 func (h *NautHost) savesNothing(unit string) bool {
 	h.mu.Lock()
 	root := h.roots[unit]
@@ -301,12 +302,13 @@ func (h *NautHost) savesNothing(unit string) bool {
 	return root != "" && saves(root) == savesNot
 }
 
-// Whether a version of a unit saves its values.
+// Whether a version of a unit loads its saved values from the file that Cuttle takes from one run to
+// the next, and saves them there.
 type savesAnswer int
 
 const (
 	savesUnknown savesAnswer = iota // its manifest can't be read
-	savesNot
+	savesNot                        // it has no retain:, or one that names another file
 	savesSome
 )
 
@@ -320,7 +322,17 @@ func saves(dir string) savesAnswer {
 	if yamlfile.Unmarshal(b, &m) != nil || len(m) == 0 {
 		return savesUnknown
 	}
-	if r, ok := m["retain"]; !ok || r.Tag == "!!null" {
+	r, ok := m["retain"]
+	if !ok || r.Tag == "!!null" || r.Alias != nil && r.Alias.Tag == "!!null" {
+		return savesNot
+	}
+	var at struct {
+		File string `yaml:"file"`
+	}
+	if r.Decode(&at) != nil {
+		return savesUnknown
+	}
+	if at.File != "" && path.Clean(at.File) != retainFile {
 		return savesNot
 	}
 	return savesSome
