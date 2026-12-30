@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -300,7 +301,7 @@ func TestACrashWhileTheOwnValuesComeBack(t *testing.T) {
 				testHookStep = func(string) {}
 				s.again()
 				s.bare("", none...)
-				if ua := s.back(); !ua.RolledBack || s.has() != stateA || !s.hasCopy(stateB) || !strings.Contains(fmt.Sprint(ua.Undone), "SP") {
+				if ua := s.back(); !ua.RolledBack || s.has() != stateA || !s.hasCopy(stateB) || !strings.Contains(fmt.Sprint(ua.Undone), "SP") || strings.Contains(fmt.Sprint(ua.Undone), "Pulses") {
 					t.Fatalf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
 				}
 			})
@@ -449,6 +450,16 @@ func TestAResultWithoutACopySaysWhatWasSetAside(t *testing.T) {
 		}
 		on = false
 	}
+	// This one starts with what the one before it had made of them: they weren't set aside.
+	s := newSavedHost(t)
+	s.runsA()
+	s.cutOff("c5", stateB)
+	on := true
+	full(t, &on)
+	if ua := s.apply("c4", "", nil); !ua.OK || !ua.NoCopy || ua.Lost != nil || s.has() != stateB {
+		t.Errorf("%+v, lost %+v, started on %s", ua, ua.Lost, s.has())
+	}
+	on = false
 }
 
 // c1 starts on a file of its project, with nothing of what the unit had.
@@ -500,5 +511,58 @@ func TestTheFirstResultRepeatsTheOneBefore(t *testing.T) {
 	c := s.h.newest("u")
 	if l := s.h.saidBefore("u", savedCopy{n: c.n + 2, from: "c4", to: "c5"}); l != nil {
 		t.Errorf("of another version: %+v", l)
+	}
+	// Nor its own, when it was started again and its list is there already.
+	all, _ := filepath.Glob(filepath.Join(s.h.beforeDir("u"), "*.lost"))
+	n, _ := strconv.Atoi(strings.TrimSuffix(filepath.Base(slices.Max(all)), ".lost"))
+	if s.h.saidBefore("u", savedCopy{n: n + 1, from: "c3", to: "c3"}) == nil {
+		t.Error("this shows nothing")
+	}
+	if l := s.h.saidBefore("u", savedCopy{n: n, from: "c3", to: "c3"}); l != nil {
+		t.Errorf("its own: %+v", l)
+	}
+	// The second result is of the same Cuttle that gave the first.
+	s = newSavedHost(t)
+	s.runsA()
+	s.again()
+	s.bare("", "c3")
+	s.h.Repeat = true
+	if ua := s.apply("c3", "", nil); !ua.OK || ua.Lost == nil {
+		t.Fatalf("%+v", ua)
+	}
+	if ua := s.apply("c5", "c3", nil); !ua.OK || ua.Lost != nil && slices.ContainsFunc(ua.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.LostBefore }) {
+		t.Errorf("the second says it too: %+v", ua.Lost)
+	}
+}
+
+// A roll-back came between: its result says what was set aside if the version that it went back to
+// saves. If not, the next one's does.
+func TestTheNextResultAfterARollBack(t *testing.T) {
+	aside := func(l *contract.Lost) bool {
+		return l != nil && slices.ContainsFunc(l.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.LostAside })
+	}
+	s := newSavedHost(t)
+	s.runsA()
+	s.bare("", "c3")
+	s.dead("c3", "c1", "c3")
+	if ua := s.apply("c2", "", map[string]string{"u": "c3"}); !ua.RolledBack || strings.Contains(fmt.Sprint(ua.Undone), "SP") {
+		t.Fatalf("%+v, undone %+v", ua, ua.Undone)
+	}
+	if ua := s.apply("c5", "c3", nil); !ua.OK || !aside(ua.Lost) || !strings.Contains(fmt.Sprint(ua.Lost.Lines), "SP") {
+		t.Errorf("no place: %+v, lost %+v (%s)", ua, ua.Lost, s.kinds())
+	}
+
+	s = newSavedHost(t)
+	s.runsA()
+	s.bare("", "c3")
+	s.dead("c3", "c1", "c3")
+	s.keep("c4", "c4", kindStart) // a gap, so c1 starts from its initial values
+	s.initial("a gap", s.back(), "SP")
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(s.h.retainPath("u")) // it saved nothing
+	if ua := s.apply("c5", "", nil); !ua.OK || aside(ua.Lost) {
+		t.Errorf("said already: %+v, lost %+v (%s)", ua, ua.Lost, s.kinds())
 	}
 }

@@ -230,7 +230,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	copied = h.withPutBack(unit, commit, copied)
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
-	aside := h.untold(unit, cs)
+	aside := h.untold(ctx, unit, cs)
 	if bare && aside == nil {
 		return nil, nil, nil
 	}
@@ -368,7 +368,7 @@ func (h *NautHost) saidBefore(unit string, c savedCopy) *contract.UndoneLine {
 // untold is the copy with the values that were set aside before unit's last start, cs being its copies,
 // when no result says so: Cuttle ended before the one of the version that had them set aside. Nil
 // else, and when the start had saved values, but for those of a version that never got a result.
-func (h *NautHost) untold(unit string, cs []savedCopy) *savedCopy {
+func (h *NautHost) untold(ctx context.Context, unit string, cs []savedCopy) *savedCopy {
 	last := cs[len(cs)-1]
 	for last.size > 0 {
 		// The one before can have started on nothing, and Cuttle ended before its result: its own values say
@@ -386,8 +386,8 @@ func (h *NautHost) untold(unit string, cs []savedCopy) *savedCopy {
 		if _, err := os.Lstat(h.lostPath(unit, c.n)); err == nil {
 			return nil // also a later one: that start's result had it
 		}
-		if c.kind == kindFailed {
-			return nil // that of a roll-back did
+		if c.kind == kindFailed && h.savedBefore(ctx, unit, c.to) == savesSome {
+			return nil // that of the roll-back did; one to a version without a place says nothing of them
 		}
 		if c.values() {
 			return &cs[i]
