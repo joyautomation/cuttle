@@ -962,7 +962,7 @@ func TestGetRequestFromTheServiceSaysWhatMayRunWithOldValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &builder.Service{Store: st, Builder: &builder.Builder{Store: st}}
+	s := &builder.Service{Store: st, Attachments: t.TempDir(), Builder: &builder.Builder{Store: st}}
 	made, err := s.Create(t.Context(), api.Caller{From: authz.Front, User: "admin"}, api.CreateInput{Text: "Trip on high level"})
 	if err != nil {
 		t.Fatal(err)
