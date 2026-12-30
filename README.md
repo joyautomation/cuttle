@@ -505,7 +505,7 @@ that units on other instances can run it.
   Cuttle started there: only from this one on does a start write down whether its version saves anything, and the files of
   a version that was cut off can't be read there later. The builder's own instance tries the same version once more at its
   next start, so as a rule that one has a result before a newer one comes.
-  Those values are then in the copy in the state directory, under `retain/`, and not on the unit.
+  Saved values that the unit doesn't start with are then in a copy in the state directory, under `retain/`.
   A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
 - **Saved values over 16 MiB are not copied** (the size of the unit's saved file). The unit runs on, the front page says
   so, and which copy a later start loads. While it runs, Cuttle doesn't apply a change that would restart it, not even one
