@@ -231,9 +231,6 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	var before savedState
 	unparsed := parseSaved(copied, &before) != nil
 	aside := h.untold(ctx, unit, cs)
-	if bare && aside == nil {
-		return nil, nil, nil
-	}
 	if remade {
 		aside = &c
 	}
@@ -258,9 +255,6 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		from, notCompared.At = aside.from, aside.at
 	}
 	if !unparsed && len(flat(before)) == 0 && len(before.Subst.Entries) == 0 {
-		if !none && slices.ContainsFunc(cs, savedCopy.values) { // that it had a result counts for a roll-back to an older one
-			h.writeLost(unit, c, lostFile{Commit: c.to, From: from})
-		}
 		return nil, nil, nil
 	}
 	wait, cancel := context.WithTimeout(ctx, lostWait)

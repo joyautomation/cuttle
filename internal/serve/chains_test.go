@@ -562,6 +562,7 @@ func TestTheNextResultAfterARollBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Remove(s.h.retainPath("u")) // it saved nothing
+	s.without(".start")            // the roll-back was an older Cuttle's
 	if ua := s.apply("c5", "", nil); !ua.OK || aside(ua.Lost) {
 		t.Errorf("said already: %+v, lost %+v (%s)", ua, ua.Lost, s.kinds())
 	}

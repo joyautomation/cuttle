@@ -121,6 +121,42 @@ func TestThatAVersionWasWellIsNoted(t *testing.T) {
 	s.othersValues(s.back(), "c5", "SP")
 }
 
+// An older Cuttle didn't note it. Then its list says that it had a result.
+func TestAListOfAnOlderCuttleIsAResult(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	if ua := s.apply3(stateB, ""); !ua.OK {
+		t.Fatalf("%+v", ua)
+	}
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	s.without(".start")
+	if _, ok := s.h.readLost("u", s.h.newest("u").n); !ok {
+		t.Fatal("this shows nothing: it has no list")
+	}
+	s.again()
+	s.othersValues(s.back(), "c3", "SP")
+}
+
+// There is room for the small note, and none for a copy of what is saved now: that stays.
+func TestNoRoomForACopyOfWhatIsSavedNow(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.cutOff("c5", stateB)
+	testHookWrite = func(path string) error {
+		if n := filepath.Base(path); n == trialFile || strings.HasSuffix(n, "."+kindFailed+".json") {
+			return errFull
+		}
+		return nil
+	}
+	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
+	u, err := s.h.StartBack(s.h.Ctx, "u", "c1", reconcile.Kept{})
+	if err != nil || s.has() != stateB || lineOf(u, contract.UndoneOthers) == nil {
+		t.Errorf("%+v %v, started on %s (%s)", u, err, s.has(), s.kinds())
+	}
+}
+
 // The roll-back came before the failed version had a copy, so it made one from before a start itself.
 func TestWhatARollBackSaidIsNotSaidAgain(t *testing.T) {
 	s := newSavedHost(t)
@@ -287,6 +323,9 @@ func TestAResultWithoutLossesIsNotRepeated(t *testing.T) {
 	}
 	if _, ok := s.h.readLost("u", s.h.newest("u").n); !ok {
 		t.Fatal("this shows nothing: it has no list")
+	}
+	if l := s.h.saidBefore("u", savedCopy{n: s.h.newest("u").n + 1, from: "c3", to: "c4"}); l != nil {
+		t.Errorf("%+v", l)
 	}
 	s.again()
 	s.h.Repeat = true
