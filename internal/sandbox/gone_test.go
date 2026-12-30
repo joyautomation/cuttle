@@ -110,6 +110,21 @@ func TestTheSandboxEndsWhenItsPipeCloses(t *testing.T) {
 	}
 }
 
+// A pipe that closes before the command has started: the command isn't started at all.
+func TestNoCommandStartsAfterThePipeClosed(t *testing.T) {
+	const said = "Cuttle ended before the command started"
+	for range 20 { // on a slow machine the sandbox can be faster than this test
+		var out strings.Builder
+		h := startStubborn(t, "mark-"+randHex(8), &out)
+		h.ctl.Close()
+		waitRun(t, h, "the pipe closed")
+		if code, _ := h.Wait(); code == 125 && strings.Contains(out.String(), said) {
+			return
+		}
+	}
+	t.Error("the command was started each time")
+}
+
 // waitOwnSession returns once the child of bubblewrap, process pid, has a session of its own.
 func waitOwnSession(t *testing.T, pid int) {
 	t.Helper()
@@ -135,11 +150,19 @@ func TestTheSandboxEndsWithoutBubblewrap(t *testing.T) {
 		var out strings.Builder
 		h := startStubborn(t, mark, &out)
 		waitOwnSession(t, h.cmd.Process.Pid)
-		fd, err := unix.FcntlInt(h.ctl.Fd(), unix.F_DUPFD_CLOEXEC, 0) // stays open when Start's is closed
-		if err != nil {
-			t.Fatal(err)
+		// A copy, which stays open when Start's is closed.
+		var ctl *os.File
+		c, err := h.ctl.SyscallConn()
+		if err == nil {
+			err = c.Control(func(from uintptr) {
+				if fd, err := unix.FcntlInt(from, unix.F_DUPFD_CLOEXEC, 0); err == nil {
+					ctl = os.NewFile(uintptr(fd), "ctl")
+				}
+			})
 		}
-		ctl := os.NewFile(uintptr(fd), "ctl")
+		if err != nil || ctl == nil {
+			t.Fatal("no copy of the pipe: ", err)
+		}
 		h.cmd.Process.Signal(syscall.SIGKILL)
 		up := false
 		for i := 0; i < 500 && !up; i++ {
