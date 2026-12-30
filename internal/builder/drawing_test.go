@@ -867,13 +867,20 @@ func TestADrawingRoundLeavesBudgetForAPerson(t *testing.T) {
 // A drawing with a warning is better than none.
 func TestADrawingRoundThatDeletesAScreen(t *testing.T) {
 	page, mimic := "units/lift/hmi/src/routes/pump/+page.svelte", "units/lift/pump.mimic.json"
-	first := "mkdir -p units/lift/hmi/src/routes/pump; echo x > " + page + "; echo y > " + mimic + "; " + drawBad
+	html, scene, part := "units/lift/hmi/static/notes.html", "units/lift/pump.scene.json", "units/lift/valve.component.json"
+	first := "mkdir -p units/lift/hmi/src/routes/pump units/lift/hmi/static; " + drawBad
+	for _, f := range []string{page, mimic, html, scene, part} {
+		first += "echo drawn > " + f + "; "
+	}
 	for what, c := range map[string]struct {
 		second string
 		gone   []string
 	}{
 		"a page":       {"rm " + page, []string{page}},
 		"a mimic":      {"rm " + mimic, []string{mimic}},
+		"an html file": {"rm " + html, []string{html}},
+		"a scene":      {"rm " + scene, []string{scene}},
+		"a component":  {"rm " + part, []string{part}},
 		"a rename":     {"mv " + page + " units/lift/hmi/src/routes/+page.svelte", []string{page}},
 		"no screen":    {"echo z > " + page, nil},
 		"another file": {"rm units/lift/hmi/helper.ts", nil},
@@ -894,8 +901,15 @@ func TestADrawingRoundThatDeletesAScreen(t *testing.T) {
 			if len(r.Rounds) != 1 || !reflect.DeepEqual(d, &store.Drawing{State: store.DrawingDropped, Why: store.DrawingDeleted, Also: c.gone}) {
 				t.Fatalf("%d rounds, %+v", len(r.Rounds), d)
 			}
-			if f := e.ws.commits[r.Latest().Commit].files; f[page] == "" || f[mimic] == "" {
-				t.Errorf("%+v", f)
+			if err := e.approve(id); err != nil {
+				t.Fatal(err)
+			}
+			e.steps()
+			r = e.want(id, store.Applied)
+			for _, f := range []string{page, mimic, html, scene, part, warnFile} {
+				if e.ws.file(r.Merge, f) == "" {
+					t.Errorf("%s didn't land: %+v", f, e.ws.commits[r.Merge].files)
+				}
 			}
 		})
 	}
@@ -915,6 +929,30 @@ func TestASecondWarningInTheSameWordsIsNew(t *testing.T) {
 }
 
 // The round that gets the number of the one that was set aside shows nothing that one said.
+func TestTheBriefNamesEveryFileThatDraws(t *testing.T) {
+	var b strings.Builder
+	writeDrawing(&b, store.Round{N: 1, DrawingBack: &store.DrawingBack{}})
+	for _, end := range draws {
+		if !strings.Contains(b.String(), end) {
+			t.Errorf("the brief doesn't name %s", end)
+		}
+	}
+}
+
+func TestTheRoundShownAgainKeepsItsEvents(t *testing.T) {
+	e := drawEnv(t, "true")
+	h := newHub()
+	e.st.OnChange = h.changed
+	id := e.create("draw a pump", "lift")
+	e.upload()
+	h.agent(id, 1, api.AgentEvent{ID: id, Text: "what round 1 said"})
+	e.step()
+	e.dropped(id, store.DrawingNothing)
+	if evs := h.events(id, 1); len(evs) != 1 || evs[0].Text != "what round 1 said" {
+		t.Errorf("%+v", evs)
+	}
+}
+
 func TestNoEventsOfADroppedRound(t *testing.T) {
 	e := drawEnv(t, "echo 'I AM THE DROPPED ROUND'; touch units/lift/FAIL")
 	h := newHub()

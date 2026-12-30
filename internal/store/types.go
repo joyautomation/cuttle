@@ -368,7 +368,7 @@ const (
 	DrawingShort    = "short"     // it ran out of time or budget
 	DrawingNoResult = "no-result" // its runner got no tree out of it
 	DrawingCuttle   = "cuttle"    // Cuttle itself failed: its files, its tree or its checks
-	DrawingDeleted  = "deleted"   // it deleted a page or a mimic
+	DrawingDeleted  = "deleted"   // it deleted a file that draws
 	DrawingCut      = "cut"       // its lease or a restart ended it
 	DrawingNothing  = "nothing"   // it changed nothing
 	DrawingUndone   = "undone"    // it took the whole change back

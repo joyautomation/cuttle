@@ -345,11 +345,15 @@ func (b *Builder) deletedScreens(ctx context.Context, p, l store.Round) (out []s
 	return out, err
 }
 
+// draws are the endings of the files of a unit that draw. drawsText says the same to the agent.
+var draws = []string{".svelte", ".html", ".mimic.json", ".scene.json", ".component.json"}
+
+const drawsText = "every page and component (.svelte), mimic (.mimic.json), component file (.component.json), 3D scene (.scene.json) and .html file"
+
 // screenSource says whether a path of the system repo is a page, a mimic, or a part of one
 // that draws.
 func screenSource(p string) bool {
-	return UnitOf(p) != "" && slices.ContainsFunc([]string{".svelte", ".html", ".mimic.json", ".scene.json", ".component.json"},
-		func(end string) bool { return strings.HasSuffix(p, end) })
+	return UnitOf(p) != "" && slices.ContainsFunc(draws, func(end string) bool { return strings.HasSuffix(p, end) })
 }
 
 // drawingKept ends a request whose checks can't run again after its round for the drawing was
@@ -383,7 +387,7 @@ func writeDrawing(b *strings.Builder, p store.Round) {
 	}
 	fmt.Fprintf(b, `
 Mend that, and change nothing else. What is meant to be as it is, leave, and say so under ## Assumptions.
-There is only one such round. If its checks fail, it leaves more warnings than there were, or it deletes or renames a page or a mimic, the reviewer gets round %d as it was.
+There is only one such round. If its checks fail, it leaves more warnings than there were, or it deletes or renames a file that draws, the reviewer gets round %d as it was. In a unit's folder those are %s.
 The reviewer reads only your last final message: write it for the whole change since the request began, with every section, and not for this round alone.
-`, p.N)
+`, p.N, drawsText)
 }

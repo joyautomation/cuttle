@@ -1265,6 +1265,16 @@ describe('the round for the drawing', () => {
 		d.rounds[1].gate[0].ok = false;
 		expect(drawingLine(d)).toBe('At first the checks passed and warned of the drawing, so the agent got one more round for it. Its checks failed. This is the change from before that round, and now its checks fail.');
 	});
+	it('goes by the checks of a clean rebase after it, once they ran', () => {
+		const d = fx('detail_drawing_dropped');
+		const l = d.rounds[1], rebase = { ...l, n: l.n + 1, kind: 'rebase', agent: 'cuttle', drawing: undefined };
+		d.rounds.push({ ...rebase, gate: l.gate.map((g) => ({ ...g, ok: false })) });
+		expect(drawingLine(d)).toMatch(/^At first the checks passed .+, and now its checks fail\.$/);
+		for (const gate of [[], l.gate]) {
+			d.rounds[2] = { ...rebase, gate };
+			expect(drawingLine(d)).toMatch(/^The checks passed .+ from before that round\.$/);
+		}
+	});
 	it('says when nobody was there to get the warnings, and nothing without any', () => {
 		const d = fx('detail_drawing_dropped');
 		d.rounds[1].drawing = { state: 'no-runner' };
