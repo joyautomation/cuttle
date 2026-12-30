@@ -748,7 +748,8 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 		return nil, err
 	}
 	extra = append(extra, sf)
-	// fd 4: the control pipe (a byte T asks the helper to SIGTERM).
+	// fd 4: the control pipe (a byte T asks the helper to SIGTERM, and its close ends the
+	// sandbox). Nobody else gets the write end: it is close-on-exec.
 	cr, cw, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -839,6 +840,8 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	cmd.Dir = "/" // the sandbox can read bubblewrap's PWD: not where Cuttle was started
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = spec.Stdin, spec.Stdout, spec.Stderr
 	cmd.ExtraFiles = extra
+	// A signal to Cuttle's own group (Ctrl-C in a terminal) is Cuttle's to act on: Stop ends the sandbox.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("sandbox: start: %w", err)
 	}
@@ -853,9 +856,12 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	go h.watch(watched, p.limits, floor, b.watchEvery())
 	watched = nil
 	go func() {
+		killRest(cmd.Process.Pid)
+		// Before Wait, which waits for whoever holds the output: a sandbox that has left the
+		// group and isn't bound to bubblewrap yet ends itself now.
+		h.ctl.Close()
 		h.err = cmd.Wait()
 		close(h.watchStop)
-		h.ctl.Close()
 		if h.unit != "" {
 			h.scopeResult = scopeResult(h.unit)
 		}
@@ -1145,6 +1151,25 @@ func (h *bwrapHandle) Stop(grace time.Duration) error {
 	h.kill()
 	<-h.done
 	return nil
+}
+
+// killRest waits for the end of pid, which leads a process group, and kills the rest of that
+// group. bubblewrap's child waits for a word from bubblewrap before it sets the sandbox up. When
+// bubblewrap is killed before it has given it, the child waits for ever, --die-with-parent isn't in
+// force yet, and the child holds the sandbox's output open, so that Wait wouldn't return.
+// pid stays a zombie meanwhile, so its number is no other group's. After any other error nobody
+// can say that, so nothing is killed.
+func killRest(pid int) {
+	for {
+		err := unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOWAIT, nil)
+		if err == unix.EINTR {
+			continue
+		}
+		if err == nil {
+			syscall.Kill(-pid, syscall.SIGKILL)
+		}
+		return
+	}
 }
 
 func (h *bwrapHandle) kill() {

@@ -126,8 +126,9 @@ func start(t *testing.T, name string, env []string, bin string, args ...string) 
 	}
 	go func() { p.cmd.Wait(); close(p.done) }()
 	t.Cleanup(func() {
-		syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-		<-p.done
+		if held := p.clean(10 * time.Second); held != "" {
+			t.Error(held)
+		}
 		if t.Failed() {
 			t.Logf("--- %s output:\n%s", name, p.out)
 		}

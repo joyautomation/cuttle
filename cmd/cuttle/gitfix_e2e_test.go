@@ -53,8 +53,7 @@ func TestTheCommandsOnTheCardLetARevertThrough(t *testing.T) {
 				t.Helper()
 				again := srv != nil
 				if again {
-					srv.cmd.Process.Signal(syscall.SIGTERM)
-					<-srv.done
+					srv.stop(t, syscall.SIGTERM, false)
 				}
 				srv = e.serve([]string{"CUTTLE_DEV_UNSAFE=1"}, "--fake-agent", e.script("agent", agentEdits), "--remote", "file://"+remoteDir, "--remote-token-file", tokenFile,
 					"--remote-ci-api", ci.URL, "--remote-ci-repo", "acme/plant", "--remote-ci-check", "cuttle-gate", "--remote-ci-poll", "500ms")

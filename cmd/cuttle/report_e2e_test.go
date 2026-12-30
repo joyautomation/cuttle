@@ -140,16 +140,14 @@ func TestAnInstanceReports(t *testing.T) {
 	waitFor(t, "the new token to be used", 30*time.Second, func() bool { return trouble() == "" })
 
 	// The builder is gone: b's page says so, and its controller runs on.
-	p.builder.cmd.Process.Signal(syscall.SIGTERM)
-	<-p.builder.done
+	p.builder.stop(t, syscall.SIGTERM, false)
 	waitFor(t, "b's page to say that the builder is gone", time.Minute, func() bool { return trouble() != "" })
 	if now := pidsIn(t, p.state); len(pids) != 1 || !slices.Equal(now, pids) || p.edits(c) != 1 {
 		t.Errorf("b's controllers were %v and are %v", pids, now)
 	}
 
 	// b is gone too. The builder comes back and knows what it heard, and that it was then.
-	f.cmd.Process.Signal(syscall.SIGTERM)
-	<-f.done
+	f.stop(t, syscall.SIGTERM, false)
 	p.startBuilder()
 	b = p.login(p.origin, p.frontToken)
 	s := seen()
@@ -174,8 +172,7 @@ func TestAnInstanceReports(t *testing.T) {
 	says(two, api.ChangeRuns, api.HeardNow, false)
 	says(rv.ID, api.ChangeRuns, api.HeardNow, true)
 	says(one, api.ChangeRuns, api.HeardNow, true)
-	f.cmd.Process.Signal(syscall.SIGTERM)
-	<-f.done
+	f.stop(t, syscall.SIGTERM, false)
 	was := time.Now()
 	waitFor(t, "b to count as silent", 90*time.Second, func() bool { return seen().Heard == api.HeardOnce })
 	if s := seen(); s.At == nil || time.Since(was) < 40*time.Second || len(s.Units) != 1 {

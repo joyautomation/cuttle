@@ -131,8 +131,7 @@ func endsInTheApply(t *testing.T, how syscall.Signal, early, place bool) {
 	}
 	merge := c.detail(sick).Merge
 	at := time.Now()
-	srv.cmd.Process.Signal(how)
-	<-srv.done
+	srv.stop(t, how, false)
 	t.Logf("%v: serve ended after %v", how, time.Since(at).Round(100*time.Millisecond))
 	if took := time.Since(at); took > 15*time.Second {
 		t.Errorf("serve took %v to end", took)
@@ -152,8 +151,7 @@ func endsInTheApply(t *testing.T, how syscall.Signal, early, place bool) {
 				"--naut", e.naut, "--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo + 20)}, args...)...)
 		waitFor(t, "the change's controller in the start", 60*time.Second, func() bool { return len(controllers(t, e.state)) == 1 })
 		time.Sleep(time.Second)
-		srv.cmd.Process.Signal(how)
-		<-srv.done
+		srv.stop(t, how, false)
 		if c := srv.cmd.ProcessState.ExitCode(); c != 0 || len(controllers(t, e.state)) != 0 {
 			t.Errorf("a stop during the start: exit %d, controllers %v", c, controllers(t, e.state))
 		}

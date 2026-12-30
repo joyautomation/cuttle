@@ -46,7 +46,11 @@ import (
 //   - starts the command after "--" in its own process group, passes on a
 //     SIGTERM (its own, or a T byte on the --ctl pipe) to that group, and
 //     exits with the command's code (128+signal when it was killed, after
-//     a line on stderr saying whether the kernel dumped its core).
+//     a line on stderr saying whether the kernel dumped its core);
+//   - ends all that runs in the sandbox, at once, when the --ctl pipe closes.
+//     Only Cuttle holds the other end, so it closes when Cuttle dies, however
+//     it dies. bubblewrap's --die-with-parent isn't enough: it is in force
+//     only some time after the start.
 //
 // Run as "cuttle-sandbox-init --crash-for-check", it is instead the dummy
 // that CoreCheck crashes: it stays dumpable and dies of SIGABRT. render_watch.go
@@ -204,6 +208,9 @@ func helperMain(args []string) int {
 		// fd 3 closed (nil), the pipe as fd 4.
 		cmd.ExtraFiles = []*os.File{nil, token}
 	}
+	if ctlFD >= 0 && hungUp(ctlFD) {
+		return fail(errors.New("Cuttle ended before the command started"))
+	}
 	if err := cmd.Start(); err != nil {
 		return fail(err)
 	}
@@ -245,7 +252,7 @@ func helperMain(args []string) int {
 					term()
 				}
 				if err != nil {
-					return
+					endAll(cmd.Process.Pid)
 				}
 			}
 		}()
@@ -266,6 +273,31 @@ func helperMain(args []string) int {
 		return fail(err)
 	}
 	return 0
+}
+
+// hungUp says whether nobody holds the write end of the pipe fd any more.
+func hungUp(fd int) bool {
+	p := []unix.PollFd{{Fd: int32(fd)}}
+	for {
+		n, err := unix.Poll(p, 0)
+		if err == unix.EINTR {
+			continue
+		}
+		return err == nil && n == 1 && p[0].Revents&unix.POLLHUP != 0
+	}
+}
+
+// endAll kills all that runs in the sandbox, and ends the helper. The helper's end alone isn't
+// the sandbox's: bubblewrap's process 1 waits for every other one, and dies with bubblewrap
+// only when it has got so far. The helper is process 2 in every sandbox, and never outside:
+// there, "all" would be all that the user runs. command is the command's process group.
+func endAll(command int) {
+	if os.Getpid() == 2 {
+		syscall.Kill(-1, syscall.SIGKILL) // all but process 1 and the helper
+	} else {
+		syscall.Kill(-command, syscall.SIGKILL)
+	}
+	os.Exit(128 + int(syscall.SIGKILL))
 }
 
 func serve(l net.Listener, dial func() (net.Conn, error)) {
