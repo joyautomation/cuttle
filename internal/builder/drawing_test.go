@@ -923,6 +923,10 @@ func TestNoEventsOfADroppedRound(t *testing.T) {
 	id := e.create("draw a pump", "lift")
 	e.step()
 	e.dropped(id, store.DrawingFailed)
+	h.agent(id, 1, api.AgentEvent{ID: id, Text: "a note"})
+	if evs := h.events(id, 1); len(evs) == 0 || evs[len(evs)-1].Text != "a note" {
+		t.Errorf("the round that is shown again gets no events: %+v", evs)
+	}
 	h.agent(id, 2, api.AgentEvent{ID: id, Text: "late, from the DROPPED one"})
 	e.gate.says = nil
 	e.comment(id, "make it bigger")
