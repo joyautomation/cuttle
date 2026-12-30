@@ -621,7 +621,7 @@ func (s *Service) Get(ctx context.Context, c api.Caller, id string) (api.Detail,
 // detail builds the card: the latest round's commit, tree and timeout, the
 // cost of every round, the diff since the base by kind, and the twin.
 func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (api.Detail, error) {
-	d := s.bare(r)
+	d := s.bare(c, r)
 	d.Can = s.can(c, r)
 	if only(c, authz.Agent) == nil {
 		d.StartsFresh = s.Builder.StartsFresh(ctx, r)
@@ -747,9 +747,32 @@ func (s *Service) hideKeys(ctx context.Context, r store.Request, commit string, 
 	return redactChange(ctx, f.Unified, text[0], text[1])
 }
 
-// bare is the card without its diff.
-func (s *Service) bare(r store.Request) api.Detail {
+// lessSaved is u for everybody but a person at the front. What was undone, lost, kept or put back says
+// which values there are, which alarms are shelved and what is substituted now. Left is that the unit may
+// run with the values of a deleted one, which names nothing.
+func lessSaved(u contract.UnitApply) contract.UnitApply {
+	untold := u.Lost != nil && slices.ContainsFunc(u.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.LostUntold })
+	u.Undone, u.Lost, u.Stays, u.PutBack, u.SetInit = nil, nil, nil, nil, nil
+	if untold {
+		u.Lost = &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostUntold}}}
+	}
+	return u
+}
+
+// bare is the card without its diff, as c may see it.
+func (s *Service) bare(c api.Caller, r store.Request) api.Detail {
 	r.Normalize()
+	if c.From != authz.Front {
+		r.Stays = nil
+		if r.Apply != nil {
+			a := *r.Apply
+			a.Units = slices.Clone(a.Units)
+			for i, u := range a.Units {
+				a.Units[i] = lessSaved(u)
+			}
+			r.Apply = &a
+		}
+	}
 	// The lease is shown by its view only, and a round's lease id and
 	// upload token id never leave the server.
 	lease := api.ViewOf(r.Lease)
@@ -856,7 +879,7 @@ func (s *Service) act(ctx context.Context, c api.Caller, may []authz.Kind, id st
 	d, err := s.detail(ctx, c, r)
 	if err != nil {
 		s.Logf("service: %s: %s done, its diff unread: %v", id, to, err)
-		return s.bare(r), nil
+		return s.bare(c, r), nil
 	}
 	return d, nil
 }
@@ -1099,7 +1122,7 @@ func (s *Service) toPlant(ctx context.Context, c api.Caller, id string, send fun
 	d, err := s.detail(ctx, c, r)
 	if err != nil {
 		s.Logf("service: %s: on its way to the plant, its diff unread: %v", id, err)
-		return s.bare(r), nil
+		return s.bare(c, r), nil
 	}
 	return d, nil
 }
@@ -1156,7 +1179,7 @@ func (s *Service) Stop(ctx context.Context, c api.Caller, id string, b api.StopB
 	d, err := s.detail(ctx, c, r)
 	if err != nil {
 		s.Logf("service: %s: stop done, its diff unread: %v", id, err)
-		return s.bare(r), nil
+		return s.bare(c, r), nil
 	}
 	return d, nil
 }
@@ -1272,12 +1295,10 @@ func (s *Service) Instance(ctx context.Context, c api.Caller) (api.InstanceStatu
 		st.Units = []api.UnitStatus{}
 	}
 	if c.From != authz.Front {
-		// What a roll-back undid says which alarms are shelved and what is substituted now.
 		st.Units = slices.Clone(st.Units)
 		for i, u := range st.Units {
 			if u.LastApply != nil {
-				a := *u.LastApply
-				a.Undone, a.Lost, a.Stays = nil, nil, nil
+				a := lessSaved(*u.LastApply)
 				st.Units[i].LastApply = &a
 			}
 		}

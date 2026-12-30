@@ -37,7 +37,7 @@ import (
 type SavedChecker interface {
 	// Run names unit's present run, another one after each start, its commit and when it was
 	// started; "" when it doesn't run.
-	// What comes after a # in run is another one once what the unit has saved was set aside.
+	// What comes after the last # in run is another one once what the unit has saved was set aside.
 	Run(unit string) (run, commit string, began time.Time)
 	// Check takes 20 s at the most, or twice that when it has to load what unit runs too. dir is an export of the change. ok is false when the unit has
 	// nothing saved that a change could lose.
@@ -240,12 +240,19 @@ func (b *Builder) setAsideSince(r store.Request) bool {
 	}
 	for u, x := range c.units {
 		run, _, _ := b.Saved.Run(u)
-		now, _, _ := strings.Cut(run, "#")
-		if was, _, _ := strings.Cut(x.run, "#"); run != x.run && now == was {
+		if run != x.run && runOnly(run) == runOnly(x.run) {
 			return true
 		}
 	}
 	return false
+}
+
+// runOnly is run without what comes after its last #. The path before that can have one too.
+func runOnly(run string) string {
+	if i := strings.LastIndexByte(run, '#'); i >= 0 {
+		return run[:i]
+	}
+	return run
 }
 
 // StartsFresh are the units of which r's card says that they start from their initial values. Their

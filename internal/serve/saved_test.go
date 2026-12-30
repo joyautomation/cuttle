@@ -358,7 +358,7 @@ func TestWhatARollBackStartsOnAfterADeath(t *testing.T) {
 		"11 minutes":                 {11 * time.Minute, nil, false},
 		"the clock went back":        {-time.Minute, nil, false},
 		"no copy at that try":        {0, func(s *savedHost) { s.keep("c1", "c2", kindNoCopy) }, false},
-		"another version in between": {0, func(s *savedHost) { s.keep("c2", "c3", kindStart); s.keep("c3", "c2", kindNotRun) }, false},
+		"another version in between": {0, func(s *savedHost) { s.keep("c2", "c3", kindStart); s.keep("c3", "c2", kindNotRun) }, true}, // it never ran, and c2 had no result
 		"9 minutes, and died once more": {9 * time.Minute, func(s *savedHost) {
 			s.dies()
 			s.again()

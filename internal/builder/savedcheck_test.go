@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -239,6 +240,9 @@ func TestAnAgentHearsThatAUnitStartsFresh(t *testing.T) {
 		b, _ := json.Marshal(d)
 		if err != nil || slices.Equal(d.StartsFresh, []string{"lift"}) != fresh || d.Saved != nil || strings.Contains(string(b), "SecretName") {
 			t.Errorf("fresh %v: an agent gets %v, %v %v", fresh, d.StartsFresh, d.Saved, err)
+		}
+		if d, err := e.s.Get(e.ctx, front, x); err != nil || d.StartsFresh != nil {
+			t.Errorf("fresh %v: a person gets what is for an agent alone: %v %v", fresh, d.StartsFresh, err)
 		}
 	}
 }
@@ -950,6 +954,88 @@ func TestAnAnswerWhileARevertIsAheadOfItsPush(t *testing.T) {
 		f.starts("lift", run, e.p.runs)
 		if got := e.b.SavedChecks(e.ctx, r); len(got) != 1 || got[0].Why != contract.SavedChecking {
 			t.Errorf("%s: %+v", run, got)
+		}
+	}
+}
+
+// What an apply says of saved values names them, so nobody but a person at the front gets it: not from
+// the card and not from the status. That a unit may run with a deleted one's stays, without a name.
+func TestNobodyElseGetsWhatAnApplySaysOfSavedValues(t *testing.T) {
+	e := savedSetup(t)
+	x := e.inReview(lift("x"))
+	e.one()
+	e.ok(e.approve(x))
+	for e.get(x).State != store.Applied {
+		e.one()
+	}
+	named := []contract.UndoneLine{{Kind: contract.LostGone, Names: []string{"SecretName"}, More: 2}}
+	at := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
+	full := contract.UnitApply{Unit: "lift", OK: true, Commit: "c", Undone: &contract.Undone{At: at, Lines: named},
+		Lost: &contract.Lost{N: 3, At: at, Lines: append(slices.Clone(named), contract.UndoneLine{Kind: contract.LostUntold})}, Stays: &contract.Lost{At: at, Lines: named},
+		PutBack: named, SetInit: named}
+	plain := full
+	plain.Unit, plain.Lost = "pump", &contract.Lost{At: at, Lines: named}
+	if _, err := e.st.Update(x, func(r *store.Request) error {
+		r.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{full, plain}}
+		r.Stays = []contract.UnitStays{{Unit: "lift", At: at, Lines: named}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.Status = func(context.Context) (api.InstanceStatus, error) {
+		return api.InstanceStatus{Units: []api.UnitStatus{{Unit: "lift", LastApply: &full}, {Unit: "pump", LastApply: &plain}}}, nil
+	}
+	check := func(what string, got any, us ...contract.UnitApply) {
+		t.Helper()
+		b, _ := json.Marshal(got)
+		if strings.Contains(string(b), "SecretName") || strings.Contains(string(b), "2026-12-01") {
+			t.Errorf("%s: %s", what, b)
+		}
+		want := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostUntold}}}
+		if len(us) != 2 || !reflect.DeepEqual(us[0].Lost, want) || us[1].Lost != nil || us[0].Commit != "c" || !us[0].OK {
+			t.Errorf("%s: %+v", what, us)
+		}
+	}
+	d, err := e.s.Get(e.ctx, agent, x)
+	if err != nil || d.Apply == nil {
+		t.Fatal(err)
+	}
+	check("the card", d, d.Apply.Units...)
+	bare := e.s.bare(agent, e.get(x))
+	check("the card without its diff", bare, bare.Apply.Units...)
+	st, err := e.s.Instance(e.ctx, agent)
+	if err != nil || len(st.Units) != 2 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	check("the status", st, *st.Units[0].LastApply, *st.Units[1].LastApply)
+
+	if d, err = e.s.Get(e.ctx, front, x); err != nil || !reflect.DeepEqual(d.Apply.Units[0], full) || len(d.Stays) != 1 {
+		t.Errorf("the front gets %+v %v", d.Apply, err)
+	}
+	if st, err = e.s.Instance(e.ctx, front); err != nil || !reflect.DeepEqual(*st.Units[0].LastApply, full) {
+		t.Errorf("the front's status: %+v %v", st, err)
+	}
+	for _, c := range []api.Caller{{From: authz.Service, Service: "reef"}, {From: authz.Unit, Unit: "lift"}} {
+		if d, err := e.s.Get(e.ctx, c, x); err == nil {
+			t.Errorf("%s gets the card: %+v", c.From, d)
+		}
+	}
+}
+
+// The path of a run can have a # as well: only what comes after the last one is the count.
+func TestARunWithAHashInItsPath(t *testing.T) {
+	for _, x := range []struct {
+		was, now string
+		aside    bool
+	}{{"/a#b/run1#0", "/a#b/run1#1", true}, {"/a#b/run1#0", "/a#b/run2#0", false}, {"/a/run1#0", "/a/run1#0", false}} {
+		e := savedSetup(t)
+		head, _ := e.ws.Head(e.ctx)
+		e.f.starts("lift", x.was, head)
+		id := e.inReview(lift("x"))
+		e.one()
+		e.f.starts("lift", x.now, head)
+		if got := e.b.setAsideSince(e.get(id)); got != x.aside {
+			t.Errorf("%s, then %s: %v", x.was, x.now, got)
 		}
 	}
 }

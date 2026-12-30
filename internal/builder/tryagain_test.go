@@ -488,7 +488,7 @@ func TestTheCardOffersToTryAChangeAgain(t *testing.T) {
 	}
 	at := time.Now()
 	old := store.Request{State: store.Applying, Decision: &store.Decision{Kind: store.Approve, ApplyNow: &store.ApplyNow{AppliedAt: &at, Again: &store.Again{By: "ben"}}}}
-	if d := s.bare(old); d.Again == nil || d.Again.By != "ben" || d.Decision.ApplyNow.Again != nil || old.Decision.ApplyNow.Again == nil {
+	if d := s.bare(front, old); d.Again == nil || d.Again.By != "ben" || d.Decision.ApplyNow.Again != nil || old.Decision.ApplyNow.Again == nil {
 		t.Errorf("an old marker: %+v", d.Again)
 	}
 }

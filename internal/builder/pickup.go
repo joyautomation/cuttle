@@ -167,7 +167,7 @@ func (s *Service) update(ctx context.Context, c api.Caller, id string, fn func(*
 	d, err := s.detail(ctx, c, r)
 	if err != nil {
 		s.Logf("service: %s: updated, its diff unread: %v", id, err)
-		return s.bare(r), nil
+		return s.bare(c, r), nil
 	}
 	return d, nil
 }

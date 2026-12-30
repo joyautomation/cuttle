@@ -1020,7 +1020,7 @@ func TestTheCardDoesntGetWhatIsKeptForTheDrawing(t *testing.T) {
 	if e.get(id).Rounds[0].DrawingBack == nil {
 		t.Fatal("nothing is kept")
 	}
-	d := (&Service{Store: e.st, Builder: e.b}).bare(e.get(id))
+	d := (&Service{Store: e.st, Builder: e.b}).bare(front, e.get(id))
 	if d.Rounds[0].DrawingBack != nil || d.Rounds[0].Drawing == nil {
 		t.Errorf("shown %+v", d.Rounds[0])
 	}

@@ -492,6 +492,10 @@ that units on other instances can run it.
   saves nothing left nothing. The unit then has the values from before back, however late, if Cuttle can tell that only
   versions that save nothing ran since. If it can't, the unit starts from its initial values, and the card says so and
   what it had saved.)
+  An instance that follows another can get the next version while it is off. If Cuttle was killed while a version was being
+  tried there, and the next one then fails, the unit goes back to the version before both, with what that one had saved
+  itself, if the try began less than 10 minutes ago and had no result. Otherwise it starts with what the version in between
+  saved, and the card says whose values those are and which are not its own.
   Those values are then in the copy in the state directory, under `retain/`, and not on the unit.
   A second Ctrl-C or SIGTERM while Cuttle is shutting down is such a kill.
 - **Saved values over 16 MiB are not copied** (the size of the unit's saved file). The unit runs on, the front page says

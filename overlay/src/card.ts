@@ -532,6 +532,18 @@ const FIRST: Record<string, string> = {
 const SOME = 5;
 const some = (ids: string[], more = true): string => ids.slice(0, SOME).map(clean).join(', ') + (more && ids.length > SOME ? ` and ${ids.length - SOME} more` : '');
 
+/** What the copy of a unit that started from its initial values has in it. */
+const HAD: Record<string, string> = {
+	'substitute-ended': 'Active substitute values',
+	unshelved: 'Shelved alarms',
+	'in-service': 'Alarms out of service',
+	'phone-removed': 'Phones that got alarm messages',
+	'io-back': 'I/O settings made on the running unit',
+	'program-back': 'Program edits made on the running unit',
+	either: 'Values that a person or the program had set',
+	other: 'Other saved state',
+	unknown: 'What is in it can\'t be listed: it can\'t be read',
+};
 /** What a kind of difference means once the copy is back, and when nothing was put back. */
 const UNDONE: Record<string, [back: string, left: string]> = {
 	'substitute-ended': ['Substitute values that were ended are active again', 'Substitute values that were ended'],
@@ -558,15 +570,22 @@ export function undoneText(u: UnitApply): { head: string; lines: string[]; rest:
 	if (!x?.lines.length) return undefined;
 	const names = (l: { names?: string[]; more?: number }) => !l.names?.length ? (l.more ? `${l.more}` : '')
 		: l.names.map(clean).join(', ') + (l.more ? ` and ${l.more} more` : '');
-	const rest = x.lines.find((l) => l.kind === 'rest');
+	const rest = x.lines.find((l) => l.kind === 'rest'), initial = x.lines.some((l) => l.kind === 'from-initial');
+	const others = x.lines.find((l) => l.kind === 'others-values'), own = x.lines.find((l) => l.kind === 'own-differs');
+	const which = others?.names?.length ? `version ${clean(others.names[0]).slice(0, 8)}` : 'another version';
+	const first = !others ? [] : [`${clean(u.unit)} runs with the values that ${which} saved, which ran after the one it went back to. They can be that version's initial values.`
+		+ (own?.names?.length ? ` Different from what it had saved itself: ${names(own)}.` : own ? ' How they differ from what it had saved itself can\'t be told.' : '')
+		+ ' Check its setpoints.'];
+	const listed = x.lines.filter((l) => !['rest', 'from-initial', 'others-values', 'own-differs'].includes(l.kind));
 	return {
-		head: x.back ? `Everything that ${clean(u.unit)} had saved is back as it was on ${when(x.at)}, before this version started.`
-			: x.lines.some((l) => l.kind === 'from-initial') ? `Nothing was put back: ${clean(u.unit)} started from its initial values. Cuttle keeps a copy of what it had saved on ${when(x.at)}. In it:`
+		head: x.back ? `${others ? `What was saved for ${clean(u.unit)}` : `Everything that ${clean(u.unit)} had saved`} is back as it was on ${when(x.at)}, before this version started.`
+			: initial ? `Nothing was put back: ${clean(u.unit)} started from its initial values. Cuttle keeps a copy of what it had saved on ${when(x.at)}${listed.length || rest ? '. In it:' : '.'}`
+			: others && !listed.length && !rest ? `Nothing was put back for ${clean(u.unit)}.`
 			: `Nothing was put back: ${clean(u.unit)} goes on with what the failed version left. What differs from the copy of ${when(x.at)}:`,
-		lines: x.lines.filter((l) => l.kind !== 'rest' && l.kind !== 'from-initial').map((l) => {
-			const t = UNDONE[l.kind]?.[x.back ? 0 : 1] ?? 'Other changes', n = names(l);
+		lines: [...first, ...listed.map((l) => {
+			const t = (initial ? HAD[l.kind] : UNDONE[l.kind]?.[x.back ? 0 : 1]) ?? (initial ? 'Other saved state' : 'Other changes'), n = names(l);
 			return n ? `${t}: ${n}` : `${t}.`;
-		}),
+		})],
 		rest: rest ? names(rest) : '',
 	};
 }
@@ -599,7 +618,10 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		} else if (l.kind === 'lost-some') lines.push({ text: `Some ${n ? 'other ' : ''}values were not taken over. Cuttle can't say which.` });
 		else if (l.kind === 'lost-no-store' || l.kind === 'lost-no-store-unsure') lines.push({ text: 'This version saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.' });
 		else if (l.kind === 'lost-not-compared') lines.push({ text: 'Cuttle couldn\'t check whether this version still has every value that was saved.' });
-		else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
+		else if (l.kind === 'lost-before') {
+			const names = [...(l.names ?? []).map(clean), ...(l.more ? [`${l.more} more`] : [])].join(', ');
+			lines.push({ text: `The version before this one hadn't taken over everything that was saved${names ? `: ${names}` : ''}. Its result said so, and Cuttle was started again since.` });
+		} else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
 	}
 	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (n && by?.why === 'no-word') lines.push({ text: `The old values aren't shown while ${unit} doesn't answer.` });
@@ -607,7 +629,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		head: has('lost-all') ? `Nothing that ${unit} had saved was taken over: the file can't be read.`
 			: n ? `${n} saved ${n === 1 ? 'value was' : 'values were'} not taken over by ${unit}.`
 			: has('lost-some') ? `Not every saved value was taken over by ${unit}.`
-			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : has('lost-untold') ? `${unit} may run with the values of an earlier ${unit}.` : `Saved values of ${unit}`,
+			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : has('lost-untold') ? `${unit} may run with the values of an earlier ${unit}.` : has('lost-before') ? `Not everything that ${unit} had saved before is there.` : `Saved values of ${unit}`,
 		at: n && x.at && !x.at.startsWith('0001') ? `${n === 1 ? 'It was' : 'They were'} saved before this version started, ${when(x.at)}.` : undefined,
 		lines,
 		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'

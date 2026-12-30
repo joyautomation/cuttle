@@ -18,6 +18,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,8 +54,8 @@ const sameTry = 10 * time.Minute
 // keepCopies is how many copies of a version that was replaced stay.
 const keepCopies = 5
 
-// keepEmpty is how many of the empty copies since the newest one with values stay: they name the
-// versions that ran since, and a roll-back takes those values only if it knows them all.
+// keepEmpty is how many empty copies between and after those with values stay: they name the versions
+// that ran since, and a roll-back takes a version's values only if it knows them all.
 const keepEmpty = 50
 
 const (
@@ -234,7 +235,7 @@ func (h *NautHost) addCopy(unit, to, kind string, trial bool) (string, error) {
 // prune keeps the newest copy of any kind, the last keepCopies from before a start, and those
 // that the pin and the note name. Empty ones don't count, and a version without a place to save makes
 // no others: while such versions run, the values from before them stay, and so do the last keepEmpty
-// empty ones since (see ownCopy). Of versions that failed it
+// empty ones that are newer than the oldest of those with values (see onlyTried). Of versions that failed it
 // keeps the newest, and since the pin the first (see earlier) and the last keepCopies: they hold what
 // people changed there.
 func (h *NautHost) prune(unit string) {
@@ -242,10 +243,10 @@ func (h *NautHost) prune(unit string) {
 	named := []string{h.named(unit, pinFile), h.named(unit, noteFile)}
 	_, first := h.firstPutBack(unit)
 	starts, failed, empty := 0, 0, 0
-	values := slices.ContainsFunc(cs, savedCopy.values)
+	oldest := slices.IndexFunc(cs, savedCopy.values)
 	for i, c := range slices.Backward(cs) {
 		keep := i == len(cs)-1 || slices.Contains(named, c.name)
-		if values && starts == 0 && c.size == 0 {
+		if oldest >= 0 && i > oldest && starts < keepCopies && c.size == 0 {
 			empty++
 			keep = keep || empty <= keepEmpty
 		}
@@ -303,6 +304,13 @@ func (h *NautHost) addEarlier(unit string, u *contract.Undone) *contract.Undone 
 		return u
 	}
 	before, berr := readSavedFile(filepath.Join(h.beforeDir(unit), pin.name))
+	if left.size == 0 { // it was set aside, or there was nothing: what another version saved in between is it
+		for _, c := range h.copies(unit) {
+			if c.values() && c.n > pin.n && c.n < left.n {
+				left = &c
+			}
+		}
+	}
 	after, aerr := readSavedFile(filepath.Join(h.beforeDir(unit), left.name))
 	if berr != nil || aerr != nil {
 		return u
@@ -506,37 +514,117 @@ func syncCopy(path string) error {
 	return syncDir(filepath.Dir(filepath.Dir(path)))
 }
 
-// ownCopy is for a roll-back to commit: own is the copy of what commit itself saved last, when the
-// file isn't that any more. After it only versions without a place to save may have run, any number of
-// them, and all have to be known: the copies since name them. The first one that has a place and ran
-// ends it, also if it saved nothing. The version that fails now is no such one if this try is its first
-// start. k is from that start. When own is nil, old is the newest copy with values: what the unit had,
-// should commit now start with nothing. Both are nil when there is nothing to say.
-func (h *NautHost) ownCopy(ctx context.Context, unit, commit string, k reconcile.Kept) (own, old *savedCopy) {
+// wayBack is what a roll-back starts on.
+type wayBack struct {
+	own   *savedCopy // the copy of what the version gone back to saved last itself, when it is due
+	older bool       // other versions saved something since: that goes to a copy, and the list is against it
+	left  []byte     // that, with older
+	// Without own: what the unit had, should it now start with nothing.
+	old *savedCopy
+	// others: it starts with what another version saved. by is that one's label, and mine the copy that own
+	// would have been, nil for none.
+	others bool
+	by     string
+	mine   *savedCopy
+}
+
+// goBack is for a roll-back to commit; k is from the start of the version that failed, and put says that
+// the copy at is put back, whole, if own is nil. commit gets what it saved last itself if every version since
+// then is known, and has no place to save, or never got a result (see onlyTried). The version that
+// fails now doesn't count if this try is its first start.
+func (h *NautHost) goBack(ctx context.Context, unit, commit string, k reconcile.Kept, at *savedCopy, put bool) (w wayBack) {
 	cs := h.copies(unit)
-	at := h.copyFor(unit, k)
-	if _, err := os.Lstat(h.retainPath(unit)); !errors.Is(err, os.ErrNotExist) && (at == nil || at.size > 0) {
-		return nil, nil // the file is commit's, or the one that at is held against
+	if len(cs) == 0 {
+		return w
 	}
-	n := len(cs) - 1
-	for n >= 0 && !cs[n].values() {
-		n--
+	file, err := h.readSaved(unit)
+	_, serr := os.Lstat(h.retainPath(unit))
+	none := errors.Is(serr, os.ErrNotExist)
+	is := map[string]bool{}
+	mine := func(by string) bool {
+		if _, ok := is[by]; !ok {
+			// Of an unknown one nothing else is known: it is the version that ran before Cuttle kept copies.
+			is[by] = by == "" || by == label("") || h.sameVersion(unit, by, commit)
+		}
+		return is[by]
 	}
-	if n < 0 {
-		return nil, nil
+	if at != nil && at.size > 0 && mine(at.from) {
+		if none && at.name == k.Copy {
+			w.own, w.old = at, at
+			return w
+		} else if !none {
+			return w // the list is held against its own copy
+		}
 	}
-	c, last := cs[n], cs[len(cs)-1]
-	if c.name == k.Copy {
-		return &c, nil
+	by := wrote(cs)
+	if put {
+		by = at.from
 	}
-	no := func(why string) (own, old *savedCopy) {
-		log.Printf("cuttle: WARNING: %s: the values in the copy %s are not taken for %s: %s", unit, c.name, short(commit), why)
-		return nil, &c
+	if !none && !(put && at.size == 0) && mine(by) {
+		return w
 	}
-	ran := []string{c.to}
-	for _, x := range cs[n+1:] {
-		if x.from != ran[len(ran)-1] {
-			return no("not every version that ran since is known")
+	last, o := -1, -1 // the newest copy with values, and the newest of commit's own
+	for i, c := range slices.Backward(cs) {
+		if c.values() {
+			last = max(last, i)
+			if c.from != label("") && mine(c.from) {
+				o = i
+				break
+			}
+		}
+	}
+	has := !none && !put || put && at.size > 0
+	if o >= 0 {
+		w.mine = &cs[o]
+		why, nothing := h.onlyTried(ctx, unit, cs, o, k, mine)
+		if nothing && !has {
+			return wayBack{} // it ran since, and saved nothing
+		}
+		if why == "" {
+			w.own, w.old, w.older = w.mine, w.mine, o < last || !none
+			if w.older && none {
+				w.left, err = readSavedFile(filepath.Join(h.beforeDir(unit), cs[last].name))
+			} else if w.older {
+				// Its values, or what the failed one made of them, have to get into a copy before.
+				w.left = file
+				trial := filepath.Join(h.beforeDir(unit), trialFile)
+				if err == nil {
+					err = writeSynced(trial, file)
+				}
+				os.Remove(trial)
+			}
+			if err == nil {
+				return w
+			}
+			why = "what was saved since can't be copied: " + h.plain(err).Error()
+			w.own, w.old, w.older, w.left = nil, nil, false, nil
+		}
+		log.Printf("cuttle: WARNING: %s: the values in the copy %s are not taken for %s: %s", unit, w.mine.name, short(commit), why)
+	}
+	if has {
+		w.others, w.by = true, by
+	} else if w.old = w.mine; w.old == nil && last >= 0 {
+		w.old = &cs[last]
+		log.Printf("cuttle: WARNING: %s: the values in the copy %s are not taken for %s: another version saved them", unit, w.old.name, short(commit))
+	}
+	return w
+}
+
+// onlyTried says why the values in cs[o] can't be taken for the version that saved them, "" when they can:
+// every version that ran since is known, and has no place to save, or has one and never got a result. That
+// is one that Cuttle's end cut off in its first try, not longer ago than sameTry: its controller may have
+// outlived Cuttle, and people may have worked with it. No result wrote a list for it (lostFile) or that it
+// was well, and nothing was rolled back to it. nothing: the version of cs[o] itself ran since, and saved nothing.
+func (h *NautHost) onlyTried(ctx context.Context, unit string, cs []savedCopy, o int, k reconcile.Kept, mine func(string) bool) (why string, nothing bool) {
+	since, last := cs[o+1:], cs[len(cs)-1]
+	if len(since) >= keepEmpty {
+		return "too many versions ran since", false // older copies may be gone
+	}
+	ran, n := []string{cs[o].to}, cs[o].n
+	for _, x := range since {
+		// A number that is missing is a copy that was removed.
+		if n++; x.n != n || x.from != ran[len(ran)-1] {
+			return "not every version that ran since is known", false
 		}
 		if x.kind == kindNotRun { // the one before it goes on
 			ran = ran[:len(ran)-1]
@@ -550,7 +638,7 @@ func (h *NautHost) ownCopy(ctx context.Context, unit, commit string, k reconcile
 	}
 	look, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	seen := map[string]bool{}
+	seen, now := map[string]bool{}, time.Now()
 	for _, v := range slices.Backward(ran) {
 		if seen[v] {
 			continue
@@ -558,28 +646,41 @@ func (h *NautHost) ownCopy(ctx context.Context, unit, commit string, k reconcile
 		seen[v] = true
 		switch h.savedBefore(look, unit, v) {
 		case savesUnknown:
-			return no("whether " + short(v) + " saved values can't be read")
-		case savesSome:
-			if h.sameVersion(unit, v, commit) {
-				return nil, nil // it ran since, and saved nothing
+			return "whether " + short(v) + " saved values can't be read", false
+		case savesNot:
+			continue
+		}
+		if mine(v) {
+			return "it ran since", true
+		}
+		first := true
+		for _, x := range cs[o:] {
+			if x.to != v {
+				continue
 			}
-			return no(short(v) + " ran since, and has a place to save")
+			if x.kind == kindFailed || h.noteOf(unit, x).Well {
+				return short(v) + " ran since, and was well", false
+			}
+			if _, err := os.Lstat(h.lostPath(unit, x.n)); !errors.Is(err, os.ErrNotExist) {
+				return short(v) + " ran since, and had a result", false
+			}
+			if first && !x.recent(now) {
+				return short(v) + " ran since, and has a place to save", false
+			}
+			first = false
 		}
 	}
-	if !h.sameVersion(unit, c.from, commit) {
-		return no("another version saved them")
-	}
-	return &c, nil
+	return "", false
 }
 
 // bringBack undoes setAside for a roll-back to the version that saved c, whatever the copy's age. It is
 // a link, which takes no room on a full disk, and nothing writes into either file.
-func (h *NautHost) bringBack(unit string, c savedCopy) {
+func (h *NautHost) bringBack(unit string, c savedCopy) bool {
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
 	if _, err := os.Lstat(h.retainPath(unit)); !errors.Is(err, os.ErrNotExist) {
-		return
+		return false
 	}
 	from := filepath.Join(h.beforeDir(unit), c.name)
 	err := os.Link(from, h.retainPath(unit))
@@ -591,21 +692,27 @@ func (h *NautHost) bringBack(unit string, c savedCopy) {
 	if err != nil {
 		log.Printf("cuttle: WARNING: %s: its saved values from before the version that failed could not be brought back: %v. They are in the copy %s", unit, err, from)
 	}
+	return err == nil
 }
 
 // startedOnNothing is what a roll-back's result says when the unit now runs a version that saves, and
-// that one had nothing to load although c has values: u otherwise.
+// nothing that the unit had saved was there for it although c has values: u otherwise.
 func (h *NautHost) startedOnNothing(unit string, c savedCopy, u *contract.Undone) *contract.Undone {
 	h.mu.Lock()
-	root, carried := h.roots[unit], h.carried[unit]
+	root := h.roots[unit]
 	h.mu.Unlock()
-	if root == "" || carried != nil || saves(root) != savesSome {
+	if _, err := os.Lstat(h.retainPath(unit)); root == "" || err == nil || saves(root) != savesSome {
 		return u
+	}
+	// Its folder can have a file all the same: the project's own, or the values that a person ticked.
+	with, err := readSavedFile(filepath.Join(root, retainFile))
+	if err != nil {
+		with = nil
 	}
 	out := &contract.Undone{}
 	if b, err := readSavedFile(filepath.Join(h.beforeDir(unit), c.name)); err != nil {
 		out.Lines = []contract.UndoneLine{{Kind: contract.UndoneUnknown}}
-	} else if x := undone(b, nil, time.Now()); x != nil {
+	} else if x := undone(b, with, time.Now()); x != nil {
 		out = x
 	}
 	out.At = c.at
@@ -730,36 +837,46 @@ func (h *NautHost) StartKeep(ctx context.Context, unit, commit string, need bool
 
 // StartBack implements reconcile.Keeper: the start of a roll-back.
 func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconcile.Kept) (*contract.Undone, error) {
-	own, old := h.ownCopy(ctx, unit, commit, k)
-	if own != nil {
-		h.bringBack(unit, *own)
-		old = own // should that have failed
+	from := h.copyFor(unit, k)
+	kind := kindStart
+	if from != nil {
+		kind = kindFailed
+	}
+	put := putBackWhole && from != nil && (k.Copy != "" || k.Own && h.ofThisTry(unit, *from, time.Now()))
+	w := h.goBack(ctx, unit, commit, k, from, put)
+	brought := false
+	if w.own != nil && !w.older {
+		brought = h.bringBack(unit, *w.own)
 	}
 	testHookStep("brought back")
 	l := h.savedLock(unit)
 	l.Lock()
+	if w.own != nil && (from != nil || w.older) {
+		from, kind = w.own, kindFailed
+	}
+	put = put || w.older
 	var u *contract.Undone
-	kind := kindStart
-	if from := h.copyFor(unit, k); from != nil {
-		kind = kindFailed
-		thisTry := k.Copy != "" || k.Own && h.ofThisTry(unit, *from, time.Now())
-		if own != nil {
-			from = own
-		}
+	var theirs []byte // with w.others: what the unit starts with
+	if from != nil {
 		before, berr := readSavedFile(filepath.Join(h.beforeDir(unit), from.name))
 		after, aerr := h.readSaved(unit)
+		if w.older {
+			after, aerr = w.left, nil
+		}
+		if theirs = after; put {
+			theirs = before
+		}
 		u = undone(h.withoutPuts(unit, commit, before), h.withoutPuts(unit, commit, after), time.Now())
 		if berr != nil || aerr != nil {
 			u = &contract.Undone{Lines: []contract.UndoneLine{{Kind: contract.UndoneUnknown}}}
 		}
-		putBack := thisTry && putBackWhole
-		if putBack {
+		if put {
 			u = h.addEarlier(unit, u)
 		}
 		if u != nil {
 			u.At = from.at
 		}
-		if putBack {
+		if put {
 			dir := h.beforeDir(unit)
 			if h.named(unit, pinFile) == "" {
 				if err := writeSynced(filepath.Join(dir, pinFile), []byte(from.name)); err != nil {
@@ -770,18 +887,62 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 				log.Printf("cuttle: WARNING: %s: its saved values from before the change that failed are not put back: %v", unit, err)
 			}
 		}
+	} else if w.others {
+		theirs, _ = h.readSaved(unit)
 	}
 	l.Unlock()
 	testHookStep("noted")
+	if w.older && h.named(unit, noteFile) == "" { // no room for the note: a link needs none
+		brought = h.bringBack(unit, *w.own)
+	}
 	_, back, err := h.start(ctx, unit, commit, kind, false)
 	h.logRead(unit) // no list of lost values is made after a roll-back
 	if u != nil {
-		u.Back = back
+		u.Back = back || w.older && brought
 	}
-	if old != nil && err == nil {
-		u = h.startedOnNothing(unit, *old, u)
+	if w.others {
+		u = h.startedOnOthers(unit, w, from, theirs, u)
+	} else if w.old != nil && err == nil {
+		u = h.startedOnNothing(unit, *w.old, u)
 	}
 	return u, err
+}
+
+// startedOnOthers adds to u that the unit runs with theirs, which another version saved, and what of the
+// own values of the version that it went back to is something else in them.
+func (h *NautHost) startedOnOthers(unit string, w wayBack, from *savedCopy, theirs []byte, u *contract.Undone) *contract.Undone {
+	if u == nil {
+		u = &contract.Undone{}
+		if c := cmp.Or(from, w.mine); c != nil {
+			u.At = c.at
+		}
+	}
+	whose := contract.UndoneLine{Kind: contract.UndoneOthers}
+	if w.by != "" && w.by != label("") {
+		whose.Names = []string{w.by}
+	}
+	u.Lines = append(u.Lines, whose)
+	if w.mine == nil {
+		return u
+	}
+	var own, now savedState
+	b, err := readSavedFile(filepath.Join(h.beforeDir(unit), w.mine.name))
+	if err != nil || parseSaved(b, &own) != nil || parseSaved(theirs, &now) != nil {
+		u.Lines = append(u.Lines, contract.UndoneLine{Kind: contract.UndoneOwn})
+		return u
+	}
+	var names []string
+	is := saved(now)
+	for key, v := range flat(own) {
+		if !same(v, is[key]) {
+			_, name, _ := strings.Cut(key, " ")
+			names = append(names, name)
+		}
+	}
+	if len(names) > 0 {
+		u.Lines = append(u.Lines, nameLine(contract.UndoneOwn, names))
+	}
+	return u
 }
 
 // copyFor is the copy to hold a failed version's file against: the one its start made, or,
