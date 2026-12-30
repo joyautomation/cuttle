@@ -167,17 +167,29 @@ export interface Apply { commit: string; ok: boolean; units: UnitApply[];
 	at_start?: boolean }
 
 /** An approved list of steps. A step's request is saved before it is made: PlanView.states says whether it is there. */
-export interface Plan { by: string; at: string; round: number; steps: { text: string; request?: string; earlier?: string[] }[] }
+export interface Plan {
+	/** what Cuttle does with it; absent for one that waits for its first click. why: of a stopped one */
+	now?: 'runs' | 'stopped' | 'done' | 'ended'; why?: string;
+	by: string; at: string; round: number; steps: { text: string; request?: string; earlier?: string[]; skipped?: boolean }[];
+}
+/** A change of an approved plan. All but stop need one that isn't running. */
+export type Steer = { do: 'stop' | 'end' } | { do: 'skip'; step: number; last: string } | { do: 'reword'; step: number; last: string; text: string };
 export interface PlanView {
 	/** what one step's request may cost with all its rounds, as the runner counts it */
 	budget_usd: number;
 	/** of the steps' requests, '' for one that isn't filed */
 	states?: string[];
+	/** when each was filed */
+	filed?: string[];
+	/** the open step of a stopped plan: filing that lets the plan run again */
+	resume?: number;
+	/** the steps that can be skipped or reworded now, from 1 */
+	edit?: number[];
 	/** the step that can be filed now, from 1; again: once more, as it ended without it on main */
 	next?: number; again?: boolean; why?: string;
 }
 export interface Detail {
-	plan?: Plan; of_plan?: { wish: string; step: number; of: number }; plan_view?: PlanView;
+	plan?: Plan; of_plan?: { wish: string; step: number; of: number; skipped?: number[] }; plan_view?: PlanView;
 	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;
 	/** the personal access token whose agent filed it for by; absent when filed by hand */
 	via?: string;
@@ -284,6 +296,8 @@ export interface Summary {
 	remote_no_ci?: boolean;
 	/** it waits for the approval of a list of steps, not for answers */
 	plan?: boolean;
+	/** of a request that became a plan */
+	plan_now?: Plan['now'];
 }
 export interface ListResponse { requests: Summary[]; next_cursor?: string }
 

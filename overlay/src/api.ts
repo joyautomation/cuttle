@@ -1,4 +1,4 @@
-import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, LostResponse, ErrorBody, InstanceEvent, ListResponse, Where } from './types';
+import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, LostResponse, ErrorBody, InstanceEvent, ListResponse, Where, Steer } from './types';
 
 /** The cuttle front's origin: where this module was loaded from. A module
  * script has no document.currentScript, so use import.meta.url. */
@@ -47,9 +47,10 @@ export interface Client {
 	 * of the old and the new initial values that the units start with. */
 	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[] }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
-	/** Approves the list of steps that the round proposed, as the person left it. It approves no change and files nothing. */
+	/** Approves the list of steps that the round proposed, as the person left it. It approves no change, and files the first step. */
 	approvePlan(id: string, round: number, steps: string[]): Promise<Detail>;
-	/** Files a step of an approved list. last is the request that the card showed for it. */
+	/** Files a step of an approved list, and lets the plan run from there. last is the request that the card showed for it. */
+	steerPlan(id: string, s: Steer): Promise<Detail>;
 	fileStep(id: string, step: number, last: string): Promise<{ id: string }>;
 	/** together: Detail.undo.together as the card showed it, to take all of them out in one revert. */
 	revert(id: string, together?: string[]): Promise<{ id: string }>;
@@ -116,6 +117,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		approve: (id, v) => act(`/requests/${enc(id)}/approve`, json(v)),
 		reject: (id, reason) => act(`/requests/${enc(id)}/reject`, json({ reason })),
 		approvePlan: (id, round, steps) => act(`/requests/${enc(id)}/plan`, json({ round, steps })),
+		steerPlan: (id, s) => act(`/requests/${enc(id)}/plan-steer`, json(s)),
 		fileStep: (id, step, last) => act(`/requests/${enc(id)}/plan-step`, json({ step, last })),
 		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
 		applyAgain: (id, result) => act(`/requests/${enc(id)}/apply-again`, json({ result })),

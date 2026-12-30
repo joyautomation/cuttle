@@ -10,7 +10,7 @@ export const proposed = (d: Detail): string[] | undefined => {
 };
 
 /** The person changed the list, and Cuttle doesn't have it yet. */
-export const stepsEdited = (d: { steps: string[]; stepsWere: string[] }) => JSON.stringify(d.steps) !== JSON.stringify(d.stepsWere);
+export const stepsEdited = (d: { steps: string[]; stepsWere: string[]; reword: Record<number, string> }) => JSON.stringify(d.steps) !== JSON.stringify(d.stepsWere) || Object.keys(d.reword).length > 0;
 
 /** The steps as they are sent: Cuttle takes no space at an end, and a text box shows none. */
 export const toSend = (steps: string[]) => steps.map((s) => s.trim());
@@ -27,13 +27,11 @@ export function planProblem(steps: string[]): string | undefined {
 const elsewhere = ['applied-here', 'unconfirmed'];
 /** Some step counts as applied while other instances haven't confirmed it. */
 export const waitsElsewhere = (v: PlanView) => !!v.states?.some((s) => elsewhere.includes(s));
-/** A step is left to file or to finish. */
-export const unfinished = (v: PlanView) => !!v.next || !!v.states?.some((s) => s !== 'applied' && !elsewhere.includes(s));
 
 const count = (n: number) => (n === 1 ? '1 step' : `${n} steps`);
 const dollars = (v: PlanView) => `$${v.budget_usd.toFixed(2).replace(/\.00$/, '')}`;
-export const approveLabel = (n: number, v: PlanView) => `Approve this list: ${count(n)}, a budget of ${dollars(v)}${n === 1 ? '' : ' each'}`;
-export const fileLabel = (v: PlanView) => `File step ${v.next}${v.again ? ' again' : ''}, with a budget of ${dollars(v)}`;
+export const approveLabel = (n: number, v: PlanView) => `Approve this list and file step 1: ${count(n)}, a budget of ${dollars(v)}${n === 1 ? '' : ' each'}`;
+export const fileLabel = (v: PlanView) => `File step ${v.next}${v.again ? ' again' : ''} and go on, with a budget of ${dollars(v)}`;
 
 /** The list with the step at i moved by one place. */
 export function moved(steps: string[], i: number, by: -1 | 1): string[] {
@@ -41,4 +39,23 @@ export function moved(steps: string[], i: number, by: -1 | 1): string[] {
 	if (j < 0 || j >= out.length) return out;
 	[out[i], out[j]] = [out[j], out[i]];
 	return out;
+}
+
+/** What Cuttle does with an approved plan, for the card. */
+export function planSays(d: Detail): string {
+	const p = d.plan!;
+	switch (p.now) {
+		case 'runs': return 'Cuttle files the next step by itself when the one before it is applied.';
+		case 'stopped': return `The plan is stopped: Cuttle files nothing. ${p.why ?? ''}`.trim();
+		case 'done': return 'Every step was applied or left out.';
+		case 'ended': return 'The plan was ended: nothing that is left is filed.';
+		default: return 'No step is filed until you say so. From then on Cuttle files the next ones by itself.';
+	}
+}
+
+/** The step whose request is open, from 1. It goes on when the plan is stopped. */
+export function openStep(d: Detail): number | undefined {
+	const ended = ['', 'applied', 'applied-here', 'unconfirmed', 'rejected', 'failed', 'apply-failed'];
+	const i = d.plan_view?.states?.findIndex((s) => !ended.includes(s)) ?? -1;
+	return i < 0 ? undefined : i + 1;
 }

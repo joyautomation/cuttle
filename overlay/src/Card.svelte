@@ -12,7 +12,7 @@
 	import Prose from './Prose.svelte';
 	import DiagramView from './DiagramView.svelte';
 	import TwinNotes from './TwinNotes.svelte';
-	import type { AgentEvent, Detail, FileDiff, InstanceEvent, LostResponse } from './types';
+	import type { AgentEvent, Detail, FileDiff, InstanceEvent, LostResponse, Steer } from './types';
 
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
@@ -222,6 +222,12 @@
 	$effect(() => { void qkey; if (!untrack(() => d) || untrack(() => draft.qkey) === qkey) return; draft.qkey = qkey; draft.answers = untrack(() => questions).map(() => ''); });
 
 	const sentPlan = (r: Detail) => ((draft.stepsWere = draft.steps.slice()), r); // nothing of the list is left to lose
+	/** Changes the approved plan, and says whether Cuttle took it. */
+	async function steer(s: Steer): Promise<boolean> {
+		let ok = false;
+		await act(() => client.steerPlan(d!.id, s).then((r) => ((ok = true), r)));
+		return ok;
+	}
 	const revert = (ids?: string[]) => fileNew(() => client.revert(d!.id, ids), 'A revert');
 	/** Files another request, and goes to it. */
 	async function fileNew(send: () => Promise<{ id: string }>, what: string) {
@@ -366,7 +372,7 @@
 	{/if}
 
 	<Plan {d} {draft} {wait} approve={(steps) => act(() => client.approvePlan(d!.id, d!.round, steps).then(sentPlan))} reject={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), sentPlan(r))))}
-		file={(step, last) => fileNew(() => client.fileStep(d!.id, step, last), 'A step')} />
+		file={(step, last) => act(() => client.fileStep(d!.id, step, last).then(() => client.get(d!.id)))} {steer} />
 
 	{#if beside}
 		<section aria-label="Questions beside the change">
