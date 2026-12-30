@@ -38,6 +38,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/budget"
 	"github.com/joyautomation/cuttle/internal/modelproxy"
 	"github.com/joyautomation/cuttle/internal/relay"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
@@ -67,10 +68,11 @@ const (
 var SubscriptionVersions = []string{"2.1.346"}
 
 // Tools is the CLI's tool set; AllowedTools are the permissions. Bash runs
-// only naut check and naut test.
+// only naut check, naut test and `cuttle check` as it stands there: no other command of
+// cuttle's, and no argument.
 var (
 	Tools        = []string{"Bash", "Read", "Edit", "Write", "Glob", "Grep"}
-	AllowedTools = []string{"Bash(naut check:*)", "Bash(naut test:*)", "Read", "Edit", "Write", "Glob", "Grep"}
+	AllowedTools = []string{"Bash(naut check:*)", "Bash(naut test:*)", "Bash(cuttle check)", "Read", "Edit", "Write", "Glob", "Grep"}
 )
 
 // Claude runs the claude CLI as the agent.
@@ -152,6 +154,7 @@ func (c *Claude) Env() map[string]string {
 		"CLAUDE_CODE_DISABLE_TERMINAL_TITLE":        "1",
 		"CLAUDE_CODE_MAX_OUTPUT_TOKENS":             "32000",
 		"CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
+		runnerapi.CheckEnv:                          ContextDir + "/" + runnerapi.CheckFile,
 	}
 }
 

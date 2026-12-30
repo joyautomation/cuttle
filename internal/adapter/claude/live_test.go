@@ -23,6 +23,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/adapter"
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/modelproxy"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
@@ -227,6 +228,11 @@ func runLive(t *testing.T, st *stub, budget float64, plant ...map[string]string)
 	tools := map[string]string{"claude": cli}
 	if naut, err := exec.LookPath("naut"); err == nil {
 		tools["naut"] = naut
+	}
+	// Stands for cuttle: it shows its arguments, and the variable that `cuttle check` needs.
+	tools["cuttle"] = filepath.Join(root, "cuttle")
+	if err := os.WriteFile(tools["cuttle"], []byte("#!/bin/sh\necho \"cuttle ran: [$*] by $"+runnerapi.CheckEnv+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	c := New(&sandbox.Bwrap{Roots: []string{root}, Tools: tools, Scope: true}, px)
 	c.Ledger = testLedger(t)
@@ -569,6 +575,32 @@ func TestLiveCLICommandsOfTheBrief(t *testing.T) {
 			}
 		} else if bad || !strings.Contains(r, "0 with errors") && !strings.Contains(r, "0 failed") {
 			t.Errorf("%v didn't run clean: %.400s", st.script[i].input, r)
+		}
+	}
+}
+
+// `cuttle check` runs as the brief writes it, with the variable that it goes by, and nothing
+// else of cuttle's does.
+func TestLiveCLICuttleCheck(t *testing.T) {
+	st := &stub{}
+	bad := []string{"cuttle check /cuttle", "cuttle check --help", "cuttle version", "cuttle", "cuttle runner-token list", "cuttle check && cuttle version", "cuttle checks"}
+	for _, c := range append(bad, builder.CheckCommand) {
+		st.script = append(st.script, call{"Bash", map[string]string{"command": c}})
+	}
+	l := runLive(t, st, 2)
+	if l.err != nil {
+		t.Fatalf("run: %v", l.err)
+	}
+	if len(st.results) != len(st.script) {
+		t.Fatalf("%d tool results for %d calls", len(st.results), len(st.script))
+	}
+	for i, r := range st.results {
+		if i < len(bad) {
+			if !strings.Contains(r, "Permission to use Bash") || strings.Contains(r, "cuttle ran") {
+				t.Errorf("%q wasn't refused: %.400s", bad[i], r)
+			}
+		} else if !strings.Contains(r, "cuttle ran: [check] by /cuttle/check.json") {
+			t.Errorf("%s: %.400s", builder.CheckCommand, r)
 		}
 	}
 }

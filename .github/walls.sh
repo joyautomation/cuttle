@@ -68,7 +68,7 @@ phase() {
 live_tests() {
   CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^TestLiveCLI' \
     ./internal/adapter/claude ./internal/sandbox 2>&1 | tee "$log"
-  passed TestLiveCLI TestLiveCLICommandsOfTheBrief TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
+  passed TestLiveCLI TestLiveCLICommandsOfTheBrief TestLiveCLICuttleCheck TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
     TestLiveCLITreeConfigIgnored TestLiveCLIWritesOnlyInTheTree
 }
 

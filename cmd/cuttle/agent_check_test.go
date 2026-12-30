@@ -1,0 +1,251 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/adapter/fake"
+	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
+)
+
+// said runs cuttle check here and returns its exit code and all that it printed.
+func said(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, e := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = w, w
+	defer func() { os.Stdout, os.Stderr = o, e }()
+	got := make(chan string)
+	go func() { b, _ := io.ReadAll(r); got <- string(b) }()
+	code := runCheck(args)
+	w.Close()
+	return code, <-got
+}
+
+// In an agent's sandbox the command judges by the file it is given, or it checks nothing. It
+// never says the "ok" of a check by hand.
+func TestCuttleCheckForAnAgent(t *testing.T) {
+	d := t.TempDir()
+	put := func(p, body string) {
+		t.Helper()
+		p = filepath.Join(d, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const kept = "name: u\ntags: [{ name: A, role: state, init: 1, retain: true }]\n"
+	put("system.yaml", "version: 1\ninstances: [{name: a}]\nassign: [{unit: u, on: a}]\n")
+	put("units/u/nautilus.yaml", kept)
+	t.Chdir(d)
+	at := filepath.Join(t.TempDir(), runnerapi.CheckFile)
+	give := func(g system.Given) {
+		t.Helper()
+		b, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(runnerapi.CheckEnv, at)
+	nothing := func(what, why string, args ...string) {
+		t.Helper()
+		if code, s := said(t, args...); code != 2 || !strings.Contains(s, "NOTHING was checked: ") || !strings.Contains(s, why) || strings.Contains(s, "ok") {
+			t.Errorf("%s: exit %d: %s", what, code, s)
+		}
+	}
+	v := cuttleVersion()
+	nothing("no file", "can't be read")
+	for what, body := range map[string]string{"not JSON": "{", "no version": `{"units":[]}`, "a field more": `{"cuttle":"` + v + `","units":[],"unkept":{},"more":1}`} {
+		if err := os.WriteFile(at, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		why := "can't be read"
+		if what == "no version" {
+			why = "names no version"
+		}
+		nothing(what, why)
+	}
+	if err := os.WriteFile(at, []byte(`{"cuttle":"v9.9.9","shape":"another"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nothing("another version, of another shape", "this is cuttle "+v+", and v9.9.9 checks your work")
+	was, err := system.GivenOf(d, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	give(was)
+	nothing("a folder", "with nothing after it", "units/u")
+	if code, s := said(t); code != 0 || !strings.Contains(s, "warning: ") || !strings.Contains(s, "no error by Cuttle's own rules") || !strings.Contains(s, "naut check, naut test and Cuttle's other checks are not in this") || strings.Contains(s, ": ok") {
+		t.Errorf("what was there before: %d %s", code, s)
+	}
+	put("units/u/nautilus.yaml", strings.Replace(kept, "}]", "}, { name: B, role: state, init: 1, retain: true }]", 1))
+	put("units/fresh/nautilus.yaml", "name: fresh\n")
+	if code, s := said(t); code != 1 || !strings.Contains(s, system.IDRetain) || !strings.Contains(s, system.IDUnassigned) || !strings.Contains(s, "cuttle check: 2 of these are errors") {
+		t.Errorf("a new unit and a new value: %d %s", code, s)
+	}
+	// By hand nobody knows what was before.
+	os.Unsetenv(runnerapi.CheckEnv)
+	if code, s := said(t); code != 0 || !strings.HasSuffix(s, "cuttle check: ok\n") {
+		t.Errorf("by hand: %d %s", code, s)
+	}
+	inSandbox = func() bool { return true }
+	defer func() { inSandbox = sandbox.Inside }()
+	nothing("the variable got lost", "didn't say what to check against")
+}
+
+// A runner gives its agent this very program under the name that the brief uses, and no
+// other tool than before.
+func TestTheToolsOfARunnersAgent(t *testing.T) {
+	t.Setenv(sandbox.UnsafeEnv, "1")
+	made := runnerSandbox
+	defer func() { runnerSandbox = made }()
+	var got map[string]string
+	runnerSandbox = func(tools map[string]string, roots, refuse []string) *sandbox.Bwrap {
+		got = tools
+		return made(tools, roots, refuse)
+	}
+	o := fakeRunnerOpts(t)
+	r, err := newRunner(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Lock.Close()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	naut, _ := filepath.EvalSymlinks(o.Naut)
+	if len(got) != 2 || got["cuttle"] != self || got["naut"] != naut {
+		t.Errorf("%q", got)
+	}
+	if _, ok := r.Adapter.(*fake.Fake); !ok || r.Info.Version != cuttleVersion() {
+		t.Errorf("%T says it is %s", r.Adapter, r.Info.Version)
+	}
+}
+
+// Through a real serve, a real runner and its sandbox: the agent leaves a new unit that no
+// instance has, a value that nothing keeps and a pump that no pipe meets, beside what was wrong
+// on main before. `cuttle check` tells it what the gate then says, finding by finding. A runner
+// with another cuttle isn't told of the command, and gets nothing from it.
+func TestAnAgentRunsCuttleCheck(t *testing.T) {
+	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n", map[string]string{
+		"units/lift/nautilus.yaml": "name: lift\ntags:\n  - { name: Old, role: state, init: 1, retain: true }\n",
+		"units/idle/nautilus.yaml": "name: idle\n",
+	})
+	build := func(name, version string) string {
+		t.Helper()
+		p := filepath.Join(e.bin, name)
+		if out, err := exec.Command("go", "build", "-ldflags", "-X main.versionForTests="+version, "-o", p, ".").CombinedOutput(); err != nil {
+			t.Fatalf("go build: %v\n%s", err, out)
+		}
+		return p
+	}
+	e.cuttle = build("cuttle", "v0.0.1-same")
+	other := build("cuttle-other", "v0.0.2-other")
+	agent := e.script("agent", `#!/bin/sh
+grep -q '^- .cuttle check.$' && echo "the brief NAMES it"
+mkdir -p units/fresh
+echo 'name: fresh' > units/fresh/nautilus.yaml
+grep -q New units/lift/nautilus.yaml || echo '  - { name: New, role: state, init: 1, retain: true }' >> units/lift/nautilus.yaml
+echo '{"equipment":[{"id":"P","component":"Pump","x":100,"y":100,"width":90}],"pipes":[{"points":[[400,400],[500,400]]}]}' > units/lift/pump.mimic.json
+cuttle check 2>&1 | sed 's/^/SAID /'
+[ -e /cuttle/check.json ] && echo "FILE $(cat /cuttle/check.json)"
+echo '@cost 0.01'
+`)
+	srv := e.serve(nil)
+	run := func(name, bin string) *proc {
+		t.Helper()
+		token := filepath.Join(e.tmp, name+".token")
+		if out, err := exec.Command(e.cuttle, "runner-token", "add", "--state", e.state, "--name", name, "--out", token).CombinedOutput(); err != nil {
+			t.Fatalf("runner-token add: %v\n%s", err, out)
+		}
+		return start(t, name, nil, bin, "runner", "--server", e.origin, "--token-file", token,
+			"--fake-agent", agent, "--naut", e.naut, "--state", filepath.Join(e.tmp, name+"-state"))
+	}
+	// result waits for the request to come to review, and returns what the last round's agent
+	// said and that round.
+	result := func(c *client, id string) (lines []string, last store.Round) {
+		t.Helper()
+		var d api.Detail
+		waitFor(t, "review", 2*time.Minute, func() bool { d = c.detail(id); return d.State == store.Review })
+		for _, ev := range c.events(id).Events {
+			lines = append(lines, strings.Split(ev.Text, "\n")...)
+		}
+		return lines, d.Rounds[len(d.Rounds)-1]
+	}
+
+	same := run("same", e.cuttle)
+	c, id := e.fileRequest()
+	lines, last := result(c, id)
+	if !slices.Contains(lines, "the brief NAMES it") {
+		t.Errorf("the brief doesn't name the command: %q", lines)
+	}
+	var told, gate []string
+	for _, l := range lines {
+		if s, ok := strings.CutPrefix(l, "SAID "); ok && !strings.HasPrefix(s, "cuttle check: ") {
+			told = append(told, s)
+		}
+		if s, ok := strings.CutPrefix(l, "FILE "); ok {
+			if want := `{"cuttle":"v0.0.1-same","units":["idle","lift"],"unkept":{"lift":{"names":["Old"]}}}`; s != want {
+				t.Errorf("the file:\n%s\nwant\n%s", s, want)
+			}
+		}
+	}
+	ids := map[string]bool{}
+	for _, s := range last.Gate {
+		if s.Step != store.StepCuttleCheck {
+			continue
+		}
+		for _, d := range s.Diagnostics {
+			f := system.Finding{Warning: d.Severity == store.SevWarning, File: d.File, ID: d.ID, Message: d.Message}
+			gate = append(gate, f.String())
+			ids[d.ID] = true
+		}
+	}
+	slices.Sort(told)
+	slices.Sort(gate)
+	if !slices.Equal(told, gate) || !ids[system.IDUnassigned] || !ids[system.IDRetain] || !ids[system.IDScreenPipe] {
+		t.Errorf("the command said\n%s\nand the gate\n%s", strings.Join(told, "\n"), strings.Join(gate, "\n"))
+	}
+	if strings.Contains(srv.out.String(), "agents aren't told") {
+		t.Error("serve says that it isn't offered")
+	}
+	if st, b := c.do(http.MethodPost, "/_cuttle/api/requests/"+id+"/reject", "application/json", bytes.NewReader([]byte(`{"reason":"done"}`))); st >= 300 {
+		t.Fatalf("reject: %d %s", st, b)
+	}
+	same.cmd.Process.Signal(os.Interrupt)
+	<-same.done
+
+	run("other", other)
+	c, id = e.fileText("once more")
+	lines, _ = result(c, id)
+	all := strings.Join(lines, "\n")
+	if strings.Contains(all, "NAMES it") || strings.Contains(all, "FILE ") || !strings.Contains(all, "SAID cuttle check: NOTHING was checked") {
+		t.Errorf("another version:\n%s", all)
+	}
+	if n := strings.Count(srv.out.String(), "runner other has cuttle v0.0.2-other and this is v0.0.1-same"); n != 1 {
+		t.Errorf("serve said why %d times", n)
+	}
+}

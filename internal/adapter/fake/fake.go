@@ -27,6 +27,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/adapter"
 	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
@@ -84,7 +85,7 @@ func (f *Fake) Run(ctx context.Context, job adapter.Job, events chan<- adapter.E
 		Profile: sandbox.Agent,
 		Argv:    []string{ScriptPath},
 		Env: map[string]string{"CUTTLE_MODEL": job.Model, "CUTTLE_BUDGET_USD": strconv.FormatFloat(budget, 'f', 2, 64),
-			"CUTTLE_CONTEXT": ContextDir, "HOME": "/tmp"},
+			"CUTTLE_CONTEXT": ContextDir, runnerapi.CheckEnv: ContextDir + "/" + runnerapi.CheckFile, "HOME": "/tmp"},
 		ReadOnly:  ro,
 		ReadWrite: []sandbox.Bind{{Src: job.Dir, Dst: TreeDir}},
 		Dir:       TreeDir,

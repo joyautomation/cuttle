@@ -296,7 +296,13 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 		}
 	}
 	info := runnerapi.Runner{Version: cuttleVersion(), Auth: runnerapi.AuthAPIKey, NautVersion: nautVersion}
-	tools := map[string]string{"naut": nautPath}
+	// This very program, for the `cuttle check` of the brief. As the sandbox's helper it is in
+	// there anyway.
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	tools := map[string]string{"naut": nautPath, "cuttle": self}
 	rounds := runner.RoundsDir(state)
 	roots := []string{rounds}
 
@@ -513,9 +519,16 @@ func claudeVersionOf(ctx context.Context, bin string) (string, error) {
 	return f[0], nil
 }
 
+// versionForTests is cuttleVersion's answer when a test's build sets it (go build -ldflags -X):
+// a build in a worktree has no version of its own.
+var versionForTests string
+
 // cuttleVersion is this binary's version as the runner reports it: the
 // module version, else the VCS revision, else "dev".
 func cuttleVersion() string {
+	if versionForTests != "" {
+		return versionForTests
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

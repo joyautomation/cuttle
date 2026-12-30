@@ -641,7 +641,7 @@ func TestTheBriefOfADrawingRoundIsBounded(t *testing.T) {
 	p := store.Round{N: 1, Commit: "c"}
 	sendDrawing(&p, many, nil)
 	r := store.Request{Rounds: []store.Round{p, {N: 2, Kind: store.RoundGate}}}
-	s := Brief(r, *r.Latest(), "", "", false)
+	s := Brief(r, *r.Latest(), "", "", false, false)
 	if n := strings.Count(s, "- hmi/render-warning in"); n != maxDrawing {
 		t.Errorf("%d warnings", n)
 	}
@@ -656,9 +656,9 @@ func TestTheBriefSaysWhatWasNotRun(t *testing.T) {
 		{Unit: "lift", Step: store.StepCheck, Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "st/compile", Message: "no"}}},
 		{Unit: "lift", Step: store.StepTest, Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/skipped", Message: "NOT run"}}}}},
 		{N: 2, Kind: store.RoundGate}}}
-	s := Brief(r, *r.Latest(), "", "", false)
+	s := Brief(r, *r.Latest(), "", "", false, false)
 	r.Rounds[0].Gate[1].Diagnostics = nil
-	if s := Brief(r, *r.Latest(), "", "", false); !strings.Contains(s, "gate lift test failed") {
+	if s := Brief(r, *r.Latest(), "", "", false, false); !strings.Contains(s, "gate lift test failed") {
 		t.Errorf("a failed step without a finding: %s", s)
 	}
 	if !strings.Contains(s, "gate lift check failed") || !strings.Contains(s, "gate lift test was not run") {

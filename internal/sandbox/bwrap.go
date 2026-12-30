@@ -125,6 +125,12 @@ const (
 	fwdDir      = "/.cuttle/fwd"
 )
 
+// Inside says whether this process runs in one of Bwrap's sandboxes: each has the helper.
+func Inside() bool {
+	_, err := os.Lstat(helperPath)
+	return err == nil
+}
+
 // naut check opens a unit's screens in the browser that NAUT_BROWSER names,
 // or else in one it finds on PATH, and prints what the page's script throws.
 // The script is the agent's and can hold any file the sandbox can read, so no

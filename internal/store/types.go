@@ -186,6 +186,9 @@ type Lease struct {
 	// (runnerapi.LeaseVersion, or 0), so a gate-fix round's job.json
 	// has the shape the round before it had.
 	Leases int `json:"leases,omitempty"`
+	// Cuttle is the version of cuttle that the take said its runner is. It decides only
+	// whether a brief names `cuttle check`, never what the gate does.
+	Cuttle string `json:"cuttle,omitempty"`
 	// Scope is the token's at the take: personal or pool.
 	Scope     string    `json:"scope,omitempty"`
 	Process   string    `json:"process"` // the runner process that took it
