@@ -1,10 +1,17 @@
 package gitws
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/builder"
 )
 
 // The tree of a change with every sort of entry. The id was made with one
@@ -71,5 +78,103 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGitMustAgreeOnEveryBlobID(t *testing.T) {
+	r, _ := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	a, b := r.blobID([]byte("a")), r.blobID([]byte("b"))
+	if err := r.writeBlobs(ctx, map[string][]byte{a: []byte("a"), b: []byte("other")}); err == nil {
+		t.Error("a content under another's id was taken")
+	}
+	if left, _ := filepath.Glob(filepath.Join(r.tmp(), "*")); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+}
+
+// One git for all the contents, however many there are.
+func TestIngestStartsOneGitForTheBlobs(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	dir := export(t, r, main)
+	for i := range 200 {
+		write(t, dir, fmt.Sprintf("units/x/f%d.txt", i), fmt.Sprint(i))
+	}
+	n := 0
+	r.trace = func(argv, _ []string, _ string) {
+		if slices.Contains(argv, "hash-object") || slices.Contains(argv, "unpack-objects") {
+			n++
+		}
+	}
+	if _, err := r.Ingest(ctx, id1, main, dir, nil); err != nil || n != 1 {
+		t.Errorf("%d gits wrote blobs: %v", n, err)
+	}
+}
+
+func TestIngestPastItsTimeIsRefused(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	dir := export(t, r, main)
+	write(t, dir, "units/x/a.txt", "a")
+	// In the walk, and in git once it reads the contents.
+	for _, at := range []string{"", "unpack-objects", "update-ref"} {
+		r.IngestTimeout = DefaultIngestTimeout
+		if at == "" {
+			r.IngestTimeout = time.Nanosecond
+		} else {
+			r.IngestTimeout = 2 * time.Second
+			r.trace = func(argv, _ []string, _ string) {
+				if slices.Contains(argv, at) {
+					time.Sleep(3 * time.Second)
+				}
+			}
+		}
+		if _, err := r.Ingest(ctx, id1, main, dir, nil); !errors.Is(err, builder.ErrSlowIngest) {
+			t.Errorf("at %q: %v", at, err)
+		}
+		if refs, err := r.line(ctx, "for-each-ref", "refs/heads/req"); err != nil || refs != "" {
+			t.Errorf("at %q: a ref was moved: %q %v", at, refs, err)
+		}
+		if left, _ := filepath.Glob(filepath.Join(r.tmp(), "*")); len(left) != 0 {
+			t.Errorf("at %q: left: %v", at, left)
+		}
+	}
+	// A stop isn't the change's fault.
+	r.trace, r.IngestTimeout = nil, DefaultIngestTimeout
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := r.Ingest(stopped, id1, main, dir, nil); err == nil || errors.Is(err, builder.ErrSlowIngest) {
+		t.Errorf("stopped: %v", err)
+	}
+}
+
+func TestOpenRemovesWhatAStoppedWriteLeft(t *testing.T) {
+	r, _ := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	left := filepath.Join(r.dir, "objects", bulkDirs+"bulk-fsync-1")
+	write(t, left, "ab/cd", "half")
+	if _, err := Open(ctx, r.dir, r.scratch, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Errorf("still there: %v", err)
+	}
+}
+
+// Every object is a loose file, of each size that the pack's header writes differently.
+func TestWriteBlobsOfAllSizes(t *testing.T) {
+	r, _ := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	blobs := map[string][]byte{}
+	for _, n := range []int{0, 1, 15, 16, 2047, 2048, 262143, 262144, 3 << 20} {
+		b := bytes.Repeat([]byte{'x'}, n)
+		blobs[r.blobID(b)] = b
+	}
+	if err := r.writeBlobs(ctx, blobs); err != nil {
+		t.Fatal(err)
+	}
+	for id, b := range blobs {
+		if _, err := os.Stat(filepath.Join(r.dir, "objects", id[:2], id[2:])); err != nil {
+			t.Errorf("%d bytes: %v", len(b), err)
+		}
+		if got, err := r.run(ctx, nil, nil, "cat-file", "blob", id); err != nil || !bytes.Equal(got, b) {
+			t.Errorf("%d bytes: %d back, %v", len(b), len(got), err)
+		}
 	}
 }

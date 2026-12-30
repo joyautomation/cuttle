@@ -3,7 +3,9 @@ package gitws
 import (
 	"bufio"
 	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,6 +174,86 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 	return nil
 }
 
+// bulkDirs starts the names of the dirs, under objects, that a batched write makes and removes.
+const bulkDirs = "tmp_objdir-"
+
+// writeBlobs stores each of blobs, which are contents by their ids, and checks that git agrees
+// on the ids. One git does all of them, out of a pack made here, so that no name of the agent's
+// reaches it. It puts them on the disk with one flush: a git and a flush for each content held
+// the builder for minutes. setRef syncs each object as ever before a ref names it.
+func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
+	if len(blobs) == 0 {
+		return nil
+	}
+	ids := sortedKeys(blobs)
+	pack, err := r.blobPack(ctx, ids, blobs)
+	if err != nil {
+		return err
+	}
+	r.blobMu.Lock()
+	defer r.blobMu.Unlock()
+	// The last -c wins over Durable's. Objects are loose files, as ever.
+	if _, err := r.run(ctx, nil, pack, "-c", "core.fsyncMethod=batch", "unpack-objects", "-q"); err != nil {
+		r.dropBulkDirs() // a git that was killed leaves what it had written
+		return err
+	}
+	out, err := r.run(ctx, nil, []byte(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return err
+	}
+	got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(got) != len(ids) {
+		return fmt.Errorf("gitws: git wrote %d blobs of %d", len(got), len(ids))
+	}
+	for i, id := range ids {
+		if got[i] != id+" blob" {
+			return fmt.Errorf("gitws: git has no blob %s: %q", id, got[i])
+		}
+	}
+	return nil
+}
+
+// blobPack is a version 2 pack of the blobs, in the order of ids.
+func (r *Repo) blobPack(ctx context.Context, ids []string, blobs map[string][]byte) ([]byte, error) {
+	var pack bytes.Buffer
+	pack.WriteString("PACK")
+	pack.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 2), uint32(len(ids))))
+	z := zlib.NewWriter(&pack)
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data := blobs[id]
+		// The type, 3 for a blob, and the size: 4 bits of it in the first byte, then 7 in each.
+		c, n := byte(3<<4|len(data)&15), len(data)>>4
+		for ; n > 0; n >>= 7 {
+			pack.WriteByte(c | 0x80)
+			c = byte(n & 0x7f)
+		}
+		pack.WriteByte(c)
+		z.Reset(&pack)
+		if _, err := z.Write(data); err != nil {
+			return nil, err
+		}
+		if err := z.Close(); err != nil {
+			return nil, err
+		}
+	}
+	h := r.hash()
+	h.Write(pack.Bytes())
+	return h.Sum(pack.Bytes()), nil
+}
+
+// dropBulkDirs removes what a batched write that didn't end has left.
+func (r *Repo) dropBulkDirs() {
+	left, _ := os.ReadDir(filepath.Join(r.dir, "objects"))
+	for _, e := range left {
+		if strings.HasPrefix(e.Name(), bulkDirs) {
+			os.RemoveAll(filepath.Join(r.dir, "objects", e.Name()))
+		}
+	}
+}
+
 // setRef points refs/heads/<name> at commit. With old set, only if it
 // is at old now (compare and swap). All that commit needs is on the disk
 // before the ref moves, and the ref before setRef returns. So no record of
@@ -233,7 +316,7 @@ type unitRead struct {
 // ManifestKeys, so the tree that would result may not weigh more than MaxYAML, unless it weighs
 // no more than main does. What is read of one change is bounded too, the files that don't read
 // among them.
-func (r *Repo) readUnitYAML(w *walker, base map[string]entry, named map[string]string, onMain map[string]keys) unitRead {
+func (r *Repo) readUnitYAML(ctx context.Context, w *walker, base map[string]entry, named map[string]string, onMain map[string]keys) unitRead {
 	// keptOfMain says whether main's version of p stays, whatever the agent's tree has.
 	keptOfMain := func(p string) bool {
 		old, was := base[p]
@@ -262,6 +345,9 @@ func (r *Repo) readUnitYAML(w *walker, base map[string]entry, named map[string]s
 	// read is what the files that read weigh, unread what those cost that don't.
 	read, unread, all := 0, 0, true
 	for i, p := range paths {
+		if ctx.Err() != nil {
+			return out // the caller sees it, and nothing of this is used
+		}
 		if unread >= maxUnread {
 			out.tooMuch = "a unit YAML file that isn't taken: too much of this change doesn't read to look at all of it. Put those files right first"
 			return out
@@ -364,7 +450,20 @@ func whyUnitYAML(err error, k keys) string {
 // Ingest's refused are paths already refused before the walk: a runner's
 // unsent paths and the files its upload refused. Each keeps the
 // parent's version, as a path the walk refuses does, and is flagged.
+//
+// One that takes longer than IngestTimeout is builder.ErrSlowIngest, and no ref is moved.
 func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []builder.Refusal) (builder.Ingested, error) {
+	in, cancel := context.WithTimeout(ctx, r.IngestTimeout)
+	defer cancel()
+	ing, err := r.ingest(in, id, parent, dir, refused)
+	// Not when the caller stops: that round is taken in again at the next start.
+	if err != nil && ctx.Err() == nil && errors.Is(in.Err(), context.DeadlineExceeded) {
+		return builder.Ingested{}, fmt.Errorf("%w (%v)", builder.ErrSlowIngest, err)
+	}
+	return ing, err
+}
+
+func (r *Repo) ingest(ctx context.Context, id, parent, dir string, refused []builder.Refusal) (builder.Ingested, error) {
 	if err := checkID(id); err != nil {
 		return builder.Ingested{}, err
 	}
@@ -375,7 +474,7 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if err != nil {
 		return builder.Ingested{}, err
 	}
-	w, err := r.walk(dir, base, refused)
+	w, err := r.walk(ctx, dir, base, refused)
 	if err != nil {
 		return builder.Ingested{}, err
 	}
@@ -394,10 +493,14 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			named[p] = why
 		}
 	}
-	read := r.readUnitYAML(w, base, named, onMain)
+	read := r.readUnitYAML(ctx, w, base, named, onMain)
+	if err := ctx.Err(); err != nil {
+		return builder.Ingested{}, err
+	}
 	refused = w.refused
 	changes := map[string]entry{}
 	var changed []string
+	blobs := map[string][]byte{}
 	for p, f := range w.files {
 		old, had := base[p]
 		if had && old.mode == f.mode && old.oid == f.oid {
@@ -435,9 +538,7 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			}
 		}
 		if !had || old.oid != f.oid { // a mode change alone needs no new blob
-			if err := r.writeBlob(ctx, f.data, f.oid); err != nil {
-				return builder.Ingested{}, err
-			}
+			blobs[f.oid] = f.data
 		}
 		changes[p] = entry{mode: f.mode, oid: f.oid}
 		changed = append(changed, p)
@@ -480,6 +581,9 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			continue
 		}
 		changed = append(changed, p)
+	}
+	if err := r.writeBlobs(ctx, blobs); err != nil {
+		return builder.Ingested{}, err
 	}
 	sort.Strings(changed)
 	sort.Slice(refused, func(i, j int) bool { return refused[i].Path < refused[j].Path })
