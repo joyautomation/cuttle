@@ -114,6 +114,10 @@ func (*Service) FileStep(context.Context, api.Caller, string, api.PlanStepBody) 
 	return api.CreateResponse{}, no()
 }
 
+func (*Service) SteerPlan(context.Context, api.Caller, string, api.PlanSteerBody) (api.Detail, error) {
+	return api.Detail{}, no()
+}
+
 func (*Service) Reject(context.Context, api.Caller, string, api.RejectBody) (api.Detail, error) {
 	return api.Detail{}, no()
 }

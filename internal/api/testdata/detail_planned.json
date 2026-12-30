@@ -108,9 +108,20 @@
       ""
     ],
     "next": 2,
-    "again": true
+    "again": true,
+    "filed": [
+      "2026-12-09T18:30:01Z",
+      "2026-12-10T07:12:40Z",
+      ""
+    ],
+    "edit": [
+      2,
+      3
+    ]
   },
   "plan": {
+    "now": "stopped",
+    "why": "Step 2 was rejected.",
     "by": "admin",
     "at": "2026-12-09T18:30:00Z",
     "round": 2,

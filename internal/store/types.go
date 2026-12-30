@@ -116,9 +116,22 @@ type Request struct {
 	Remote *RemoteGate `json:"remote,omitempty"`
 }
 
+// PlanNow is what Cuttle does with an approved plan.
+type PlanNow string
+
+const (
+	PlanRuns    PlanNow = "runs"    // Cuttle files the next step by itself
+	PlanStopped PlanNow = "stopped" // it files nothing until the approver says so; Plan.Why says how it came to that
+	PlanDone    PlanNow = "done"    // every step was applied or skipped
+	PlanEnded   PlanNow = "ended"   // the approver ended it: what is left is never filed
+)
+
 // Plan is an approved list of steps. Approving it approved no change.
 type Plan struct {
-	By    string     `json:"by"` // every step is filed in this person's name
+	// Now is "" for a plan of a Cuttle that filed no step by itself: it waits for a click, as a stopped one.
+	Now   PlanNow    `json:"now,omitempty"`
+	Why   string     `json:"why,omitempty"` // of PlanStopped, in Cuttle's words
+	By    string     `json:"by"`            // every step is filed in this person's name
 	At    time.Time  `json:"at"`
 	Round int        `json:"round"` // the round that proposed it
 	Steps []PlanStep `json:"steps"`
@@ -131,6 +144,7 @@ type PlanStep struct {
 	Text    string   `json:"text"`
 	Request string   `json:"request,omitempty"`
 	Earlier []string `json:"earlier,omitempty"`
+	Skipped bool     `json:"skipped,omitempty"` // the approver left it out
 }
 
 // OfPlan says that a request is step Step (from 1) of the Of steps of the plan on request Wish.
@@ -138,6 +152,8 @@ type OfPlan struct {
 	Wish string `json:"wish"`
 	Step int    `json:"step"`
 	Of   int    `json:"of"`
+	// Skipped are the steps before it that were left out, so its agent doesn't expect them.
+	Skipped []int `json:"skipped,omitempty"`
 }
 
 // RemotePhase is where a request is on its way through the remote.

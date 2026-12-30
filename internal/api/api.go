@@ -131,6 +131,8 @@ type Summary struct {
 	ReportedOn []string `json:"reported_on,omitempty"`
 	// Plan: it waits for a person to approve a list of steps, not for answers.
 	Plan bool `json:"plan,omitempty"`
+	// PlanNow is Plan.Now of a request that became a plan.
+	PlanNow store.PlanNow `json:"plan_now,omitempty"`
 }
 
 // ListResponse is GET /requests. NextCursor is empty on the last page.
@@ -521,7 +523,7 @@ type RejectBody struct {
 
 // PlanBody is POST /requests/{id}/plan: the whole list as the card showed it, after the person's
 // edits. What is sent is what is stored, and later filed. A step that Cuttle would have to
-// change is refused, not changed. It approves no change and files nothing.
+// change is refused, not changed. It approves no change, and files the first step.
 type PlanBody struct {
 	Round int      `json:"round"` // the round that proposed the list; stale_round if it isn't the latest
 	Steps []string `json:"steps"`
@@ -529,10 +531,28 @@ type PlanBody struct {
 
 // PlanStepBody is POST /requests/{id}/plan-step: the step to file, from 1, and the request that the
 // card showed for it, "" for none. A step that is filed and still open answers with
-// its request and Already, so a click that comes twice files once.
+// its request and Already, so a click that comes twice files once. From then on the plan runs:
+// Cuttle files the steps after it by itself. For an open step, that is all it does.
 type PlanStepBody struct {
 	Step int    `json:"step"`
 	Last string `json:"last"`
+}
+
+// What PlanSteerBody.Do can be.
+const (
+	PlanStop   = "stop"   // Cuttle files no further step; one that is filed goes on
+	PlanSkip   = "skip"   // leaves Step out
+	PlanReword = "reword" // Text is what Step is from now on
+	PlanEnd    = "end"    // nothing that is left is ever filed
+)
+
+// PlanSteerBody is POST /requests/{id}/plan-steer. All but stop need a plan that isn't running,
+// and the person who approved it. Last is the request that the card showed for Step.
+type PlanSteerBody struct {
+	Do   string `json:"do"`
+	Step int    `json:"step,omitempty"`
+	Last string `json:"last,omitempty"`
+	Text string `json:"text,omitempty"`
 }
 
 // PlanView is how far a plan is, or what one that waits for its approval can cost.
@@ -541,6 +561,12 @@ type PlanView struct {
 	BudgetUSD float64 `json:"budget_usd"`
 	// States are the states of the steps' requests, "" for one that isn't filed.
 	States []store.State `json:"states,omitempty"`
+	// Filed is when each was filed, "" where States has none.
+	Filed []string `json:"filed,omitempty"`
+	// Resume is the open step of a stopped plan, from 1: filing that one lets the plan run again.
+	Resume int `json:"resume,omitempty"`
+	// Edit are the steps that the reader can skip or reword now, from 1.
+	Edit []int `json:"edit,omitempty"`
 	// Next is the step that can be filed now, from 1; 0 for none. Again: it was filed, and
 	// ended without the step on main.
 	Next  int  `json:"next,omitempty"`
@@ -1084,6 +1110,8 @@ type Service interface {
 	// Same rights as a decision.
 	ApprovePlan(ctx context.Context, c Caller, id string, b PlanBody) (Detail, error)
 	FileStep(ctx context.Context, c Caller, id string, b PlanStepBody) (CreateResponse, error)
+	// SteerPlan stops an approved plan, or changes one that is stopped.
+	SteerPlan(ctx context.Context, c Caller, id string, b PlanSteerBody) (Detail, error)
 	// Stop is a person ending a wait on the remote (CI/CD mode): an
 	// approved request waiting for CI goes back to review, and a merged one
 	// whose push of main keeps failing ends as apply-failed. wrong_state

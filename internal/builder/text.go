@@ -43,6 +43,9 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 	b.WriteString("\n\n")
 	if p := r.OfPlan; p != nil {
 		fmt.Fprintf(&b, "This is step %d of %d of a plan that a person approved. Build this step and nothing of the others: each is a request of its own.\n\n", p.Step, p.Of)
+		if len(p.Skipped) > 0 {
+			fmt.Fprintf(&b, "These steps before it were left out, and nobody built them: %s.\n\n", strings.Trim(strings.ReplaceAll(fmt.Sprint(p.Skipped), " ", ", "), "[]"))
+		}
 	}
 	w := r.Where
 	fmt.Fprintf(&b, "Where: instance %s, unit %s, page %s", orNone(w.Instance), orNone(w.Unit), orNone(w.Page))

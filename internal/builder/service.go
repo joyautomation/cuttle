@@ -68,6 +68,7 @@ type Service struct {
 	createMu sync.Mutex            // one Create at a time: id, attachment dir, record
 	filers   map[filer]*filerIndex // for mayFile; under createMu
 	promised map[string]bool       // the ids of plans' steps, filed or not (newID); under createMu
+	troubles sync.Map              // by the id of a plan whose next step couldn't be filed: when that was (runPlan)
 }
 
 var (
@@ -94,6 +95,7 @@ func NewService(st *store.File, b *Builder, instance string, status func(context
 	st.OnChange = s.hub.changed
 	b.Sink = s
 	b.TwinChanged = s.twinChanged
+	b.plans = s.runPlans
 	// Uploads a crash left staged belong to no request.
 	stale, _ := filepath.Glob(filepath.Join(s.Attachments, ".stage-*"))
 	for _, p := range stale {
@@ -590,7 +592,7 @@ func summary(r store.Request) api.Summary {
 		away = r.Apply.Elsewhere
 	}
 	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r)}
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r), PlanNow: planNow(r)}
 }
 
 // mayRead is the right to read a request's card: Get's check, and

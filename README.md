@@ -266,10 +266,11 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
 The approved change is a commit in the system repository: `git -C ~/cuttle-demo/system.git log --oneline`.
 
 When a request is too big for one change, the agent can propose a list of steps instead. The list says **a plan to approve**,
-and the card shows the steps. Reword, move or remove them, then press **Approve this list**. That approves no change and starts
-nothing: the request is then **planned**, and its card files one step at a time, the next one when the step before it is applied.
-Each step is a request of its own, with its own checks, its own approval and its own budget. When a step was rejected or failed,
-the card offers the same step again. An approved step can't be reworded or skipped yet: file what is left as ordinary requests.
+and the card shows the steps. Reword, move or remove them, then press **Approve this list**. That approves no change. The
+request is then **planned**: Cuttle files step 1 at once, and each next one by itself when the step before it is applied, also after
+a restart. Each step is a request of its own, with its own checks, its own approval and its own budget. The plan stops when a step
+is rejected, withdrawn, fails or is taken out by a revert. Its card then offers to file that step again, to reword it, to leave it out
+or to end the plan. **Stop the plan** stops it at any time: a step that is filed already goes on, and is yours to withdraw.
 
 To undo a change, press **Revert this change** on its card. It takes out only that change: later ones stay, and the card
 names them. That files a request of its own, which is checked and approved like any other. With later changes in it, that
@@ -536,8 +537,8 @@ grep -lE '"revert_of": "[^" ]+ ' ~/cuttle-demo/state/requests/*.json | xargs -r 
 ```
 
 An older version doesn't know plans either. Before you go back, approve or reject every **plan to approve**: there, such a card
-shows no list and offers nothing to press. A **planned** request keeps its list, but the card there doesn't show it, and no step can be
-filed. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
+shows no list and offers nothing to press. A **planned** request keeps its list, but the card there doesn't show it, and no step is
+filed: the plan goes on when a version that knows plans runs again. Stop it first if it shouldn't. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
 version then saves it without its list, for good. Steps that are filed already go on as ordinary requests.
 
 ## More

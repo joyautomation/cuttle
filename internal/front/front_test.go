@@ -104,6 +104,10 @@ func (s *fakeSvc) FileStep(_ context.Context, c api.Caller, _ string, _ api.Plan
 	s.rec(c, "plan-step")
 	return api.CreateResponse{}, nil
 }
+func (s *fakeSvc) SteerPlan(_ context.Context, c api.Caller, _ string, _ api.PlanSteerBody) (api.Detail, error) {
+	s.rec(c, "plan-steer")
+	return api.Detail{}, nil
+}
 func (s *fakeSvc) Stop(_ context.Context, c api.Caller, _ string, b api.StopBody) (api.Detail, error) {
 	s.rec(c, "stop")
 	s.stopped = b
