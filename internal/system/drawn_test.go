@@ -148,6 +148,33 @@ func TestAPortIsAFractionOfItsBox(t *testing.T) {
 		{"two screens, said once", map[string]string{"Meter.component.json": side(80, 24), "a.mimic.json": meter(fm, ``), "b.mimic.json": meter(fm, toFM)},
 			[]string{`error `}},
 		{"not JSON", map[string]string{"Meter.component.json": `{`, "a.mimic.json": meter(fm, toFM)}, nil},
+		{"the file's size before a symbol's", map[string]string{"Meter.component.json": `{"width":160,"height":48,"ports":[{"name":"right","x":160,"y":24}]}`,
+			"a.mimic.json": meter(`{"id":"A","component":"Meter","width":640,"height":96},`+`{"id":"FT","component":"Meter","width":160,"height":48}`, toFM)},
+			[]string{`write "x": 1 (160 of a width of 160, as the component file gives it) and "y": 0.5 (24 of a height of 48, as`}},
+		{"the file's size on a larger symbol", map[string]string{"Meter.component.json": `{"width":160,"height":48,"ports":[{"name":"right","x":80,"y":24}]}`,
+			"a.mimic.json": meter(`{"id":"FT","component":"Meter","width":320,"height":96}`, toFM)}, []string{`write "x": 0.5 `, `and "y": 0.5 `}},
+		{"symbols of two sizes", map[string]string{"Meter.component.json": side(80, 24),
+			"a.mimic.json": meter(fm+`,{"id":"B","component":"Meter","width":160,"height":48}`, toFM)},
+			[]string{`error `, `divide each pixel position`}},
+		{"symbols of two sizes, the other first", map[string]string{"Meter.component.json": side(80, 24),
+			"a.mimic.json": meter(`{"id":"B","component":"Meter","width":160,"height":48},`+fm, toFM)},
+			[]string{`error `, `divide each pixel position`}},
+		{"a symbol with no size", map[string]string{"Meter.component.json": side(80, 24),
+			"a.mimic.json": meter(`{"id":"B","component":"Meter"},`+fm, toFM)}, []string{`error `, `divide each pixel position`}},
+		{"the first of a name counts", map[string]string{"Meter.component.json": `{"ports":[{"name":"right","x":1,"y":0.5},{"name":"right","x":80,"y":24}]}`,
+			"a.mimic.json": meter(fm, toFM)}, nil},
+		{"the first of a name, as text", map[string]string{"Meter.component.json": `{"ports":[{"name":"right","x":"1","y":0},{"name":"right","x":80,"y":24}]}`,
+			"a.mimic.json": meter(fm, toFM)}, nil},
+		{"an empty list of its own", map[string]string{"Meter.component.json": side(80, 24),
+			"a.mimic.json": meter(`{"id":"FT","component":"Meter","width":80,"height":48,"ports":[]}`, toFM)},
+			[]string{`warning cuttle/screen-port Meter.component.json`}},
+		{"its own port named by the copy", map[string]string{"a.mimic.json": `{"canvas":{"width":800,"height":600},"units":[{"each":[2],"equipment":` +
+			`[{"id":"FT{n}","component":"Meter","width":80,"height":48,"ports":[{"name":"p{n}","x":80,"y":24}]}],"pipes":[{"from":{"equip":"FT{n}","port":"p{n}"}}]}]}`},
+			[]string{`error cuttle/screen-port a.mimic.json: port "p2" of Meter "FT2"`, `write "x": 1`}},
+		{"a component named by the copy", map[string]string{"Meter.component.json": side(80, 24), "a.mimic.json": `{"canvas":{"width":800,"height":600},"units":[{"each":["Meter"],"equipment":` +
+			`[{"id":"FT","component":"{n}","width":80,"height":48}],"pipes":[{"from":{"equip":"FT","port":"right"}}]}]}`}, []string{`error `, `write "x": 1`}},
+		{"one name once filled", map[string]string{"a.mimic.json": `{"canvas":{"width":800,"height":600},"units":[{"each":[1],"equipment":` +
+			`[{"id":"FT","component":"Meter","ports":[{"name":"p{n}","x":1,"y":0},{"name":"p1","x":80,"y":0}]}],"pipes":[{"from":{"equip":"FT","port":"p1"}}]}]}`}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := drawnUnit(t, tc.files)
@@ -173,7 +200,7 @@ func TestAPortIsAFractionOfItsBox(t *testing.T) {
 // The ports that are said are bounded, and one that a pipe runs off is said among any number.
 func TestBadPortsAreBounded(t *testing.T) {
 	var ports []map[string]any
-	for i := range 500 {
+	for i := range maxPortsEach - 1 {
 		ports = append(ports, map[string]any{"name": "p" + strconv.Itoa(i), "x": 1.5, "y": 0})
 	}
 	ports = append(ports, map[string]any{"name": "right", "x": 80, "y": 0})
@@ -190,5 +217,153 @@ func TestBadPortsAreBounded(t *testing.T) {
 	}
 	if len(got) != maxBadPorts+1 || errors != 1 {
 		t.Errorf("%d findings, %d errors", len(got), errors)
+	}
+}
+
+// Where naut serves a finished screen it draws no mimic, so a fault in one only warns.
+func TestAFinishedScreenOnlyWarns(t *testing.T) {
+	files := func(hmi string, more ...string) map[string]string {
+		m := map[string]string{
+			"nautilus.yaml":        "name: u\n" + hmi,
+			"Meter.component.json": `{"ports":[{"name":"right","x":80,"y":24}]}`,
+			"a.mimic.json":         `{"equipment":[` + fm + `],"pipes":[` + toFM + `]}`,
+		}
+		for _, f := range more {
+			m[f] = "x"
+		}
+		return m
+	}
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		level string
+	}{
+		{"a finished build", files("server: { hmi: web }\n", "web/index.html"), "warning "},
+		{"a build that naut made", files("", ".naut/hmi/index.html"), "warning "},
+		{"an app", files("server: { hmi: web }\n", "web/src/routes/x.txt"), "error "},
+		{"not built yet", files("server: { hmi: web/build }\n", "web/src/routes/x.txt"), "error "},
+		{"a folder that isn't there", files("server: { hmi: web }\n"), "error "},
+		{"no server.hmi", files("", "web/index.html"), "error "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := drawnUnit(t, tc.files)
+			got = slices.DeleteFunc(got, func(s string) bool { return strings.Contains(s, IDScreenPipe) })
+			if len(got) != 2 {
+				t.Fatalf("got %q", got)
+			}
+			for _, g := range got {
+				if !strings.HasPrefix(g, tc.level) || strings.Contains(g, notDrawn) != (tc.level == "warning ") {
+					t.Errorf("got %q", g)
+				}
+			}
+		})
+	}
+}
+
+// Symbols times ports is bounded, and what is left out is said.
+func TestPortsLookedAtAreBounded(t *testing.T) {
+	list := func(n int) string {
+		var b []string
+		for i := range n {
+			b = append(b, fmt.Sprintf(`{"name":"%d","x":9}`, i))
+		}
+		return `[` + strings.Join(b, ",") + `]`
+	}
+	pieces := func(n int) string {
+		var b []string
+		for i := range n {
+			b = append(b, fmt.Sprintf(`{"id":"%d","component":"Meter"}`, i))
+		}
+		return strings.Join(b, ",")
+	}
+	const each = `{"canvas":{"width":8,"height":6},"units":[{"each":[%s],"equipment":[{"id":"FT{n}","component":"Meter","ports":%s}]}]}`
+	values := strings.TrimSuffix(strings.Repeat("1,", maxScreenItems), ",")
+	says := func(got []string, part string) bool {
+		return slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "warning ") && strings.Contains(s, part) })
+	}
+	const perSymbol, inAll = "not all ports here were looked at", "not all ports were looked at"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		says  []string
+	}{
+		{"a component of many ports", map[string]string{"Meter.component.json": `{"ports":` + list(40000) + `}`,
+			"a.mimic.json": meter(pieces(maxScreenItems), "")}, []string{perSymbol}},
+		{"many of its own, repeated", map[string]string{"a.mimic.json": fmt.Sprintf(each, values, list(40000))}, []string{perSymbol}},
+		{"a long name", map[string]string{"Meter.component.json": `{"ports":[{"name":"` + strings.Repeat("n", maxFilled+1) + `","x":9}]}`}, []string{perSymbol}},
+		{"too many in all", map[string]string{"Meter.component.json": `{"ports":` + list(maxPortsEach) + `}`,
+			"a.mimic.json": meter(pieces(maxScreenItems), ""), "b.mimic.json": meter(pieces(1), "")}, []string{inAll}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := drawnUnit(t, tc.files)
+			for _, w := range tc.says {
+				if !says(got, w) {
+					t.Errorf("no %q in %q", w, got[:min(len(got), 3)])
+				}
+			}
+			if other := inAll; tc.says[0] == perSymbol && says(got, other) {
+				t.Errorf("says %q", other)
+			}
+		})
+	}
+	// What was counted: each symbol's ports, no more than the bound, and then no more symbols.
+	side, _ := readPorts(slices.Repeat([]json.RawMessage{json.RawMessage(`{}`)}, 2))
+	if len(side) != 1 {
+		t.Errorf("two of one name: %v", side)
+	}
+	var ports []mimicPort
+	for i := range maxPortsEach {
+		ports = append(ports, mimicPort{Name: strconv.Itoa(i)})
+	}
+	b := &badPorts{sidecars: map[string]sidecar{"Meter": {ports: ports}}, found: map[string]*badPort{}}
+	all := screenPart{Equipment: slices.Repeat([]screenSymbol{{Component: "Meter"}}, maxScreenItems)}
+	b.screen("a", all)
+	if b.looks != maxPortLooks || b.cut != "" {
+		t.Fatalf("looked at %d, cut %q", b.looks, b.cut)
+	}
+	b.screen("b", all)
+	if b.looks != maxPortLooks || b.cut != "b" {
+		t.Errorf("looked at %d, cut %q", b.looks, b.cut)
+	}
+}
+
+// Faults in drawings are counted apart from other errors, and the line that says there were more
+// is one of theirs: a follower takes a version with any number of them, and none with another
+// error that was cut off.
+func TestDrawingFaultsAreCountedApart(t *testing.T) {
+	for _, drawingFirst := range []bool{true, false} {
+		c := &checker{}
+		drawn := func() {
+			for range maxFindings + 20 {
+				c.add("u", "f", IDScreenCanvas, "x")
+				c.add("u", "f", IDScreenPort, "x")
+			}
+		}
+		other := func() {
+			for range maxFindings + 20 {
+				c.add("u", "f", IDManifest, "x")
+			}
+		}
+		if drawingFirst {
+			drawn()
+			other()
+		} else {
+			other()
+			drawn()
+		}
+		ids := map[string]int{}
+		for _, f := range c.findings {
+			ids[f.ID]++
+		}
+		if ids["cuttle/truncated"] != 1 || ids[IDManifest] != maxFindings || ids[IDScreenCanvas]+ids[IDScreenPort] != maxFindings+1 {
+			t.Errorf("drawing first %v: %v", drawingFirst, ids)
+		}
+	}
+	c := &checker{}
+	for range maxFindings + 20 {
+		c.add("u", "f", IDScreenCanvas, "x")
+	}
+	if len(c.findings) != maxFindings+1 || c.findings[maxFindings].ID != IDScreenCanvas || c.findings[maxFindings].Message != "more faults in drawings not shown" {
+		t.Errorf("%d findings, the last %v", len(c.findings), c.findings[len(c.findings)-1])
 	}
 }

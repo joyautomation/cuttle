@@ -3,6 +3,7 @@ package system
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"math"
 	"path"
 	"slices"
@@ -26,8 +27,12 @@ const (
 	portFarLow  = -1.0
 	portFarHigh = 2.0
 
-	maxSidecars   = 100
-	maxBadPorts   = 40
+	maxSidecars = 100
+	maxBadPorts = 40
+	// The work is symbols times ports, so both are bounded: of a symbol or a component file the
+	// first ports, and over a unit's screens so many in all. Past either a warning says so.
+	maxPortsEach  = 100
+	maxPortLooks  = 200000
 	exampleWidth  = 1600.0
 	exampleHeight = 900.0
 )
@@ -38,9 +43,30 @@ var builtinComponents = map[string]bool{
 	"CommandButton": true, "WriteToggle": true, "OffPage": true, "SetpointGroup": true,
 }
 
+// servesBuilt says whether naut serves a finished screen for the unit, and so draws none of its
+// mimics: server.hmi names a folder that is there and isn't an app, or .naut/hmi holds a build.
+// There a fault in a drawing only warns, since nobody sees it.
+func (c *checker) servesBuilt(u, hmi string) bool {
+	dir := "units/" + u
+	if fi, err := c.root.Stat(dir + "/.naut/hmi/index.html"); err == nil && fi.Mode().IsRegular() {
+		return true
+	}
+	d := path.Clean(hmi)
+	if hmi == "" || !fs.ValidPath(d) {
+		return false
+	}
+	if fi, err := c.root.Stat(path.Join(dir, d)); err != nil || !fi.IsDir() {
+		return false // naut builds the app it comes from, or serves no screen at all
+	}
+	fi, err := c.root.Stat(path.Join(dir, d, "src", "routes"))
+	return err != nil || !fi.IsDir()
+}
+
+const notDrawn = "naut serves a finished screen here, not this drawing"
+
 // canvas says whether the screen has a size to be drawn at. With an app of the unit's own it can
 // only warn: the app may give <Mimic> one itself.
-func (c *checker) canvas(u, f string, data []byte, ownApp bool) {
+func (c *checker) canvas(u, f string, data []byte, ownApp, built bool) {
 	var top, given map[string]json.RawMessage
 	if json.Unmarshal(data, &top) != nil || top == nil {
 		return // naut check says that it isn't a screen
@@ -76,7 +102,10 @@ func (c *checker) canvas(u, f string, data []byte, ownApp bool) {
 		}
 	}
 	report, unless := c.add, ""
-	if ownApp {
+	switch {
+	case built:
+		report, unless = c.warn, " where naut draws it ("+notDrawn+")"
+	case ownApp:
 		report, unless = c.warn, ", unless the app gives <Mimic> one itself"
 	}
 	report(u, f, IDScreenCanvas, `%s, so the drawing is blank%s. Write the drawing's size at the top of the file: "canvas": { "width": %s, "height": %s }%s`, what, unless, number(w), number(h), moved)
@@ -97,14 +126,29 @@ func (p mimicPort) far() bool {
 	return p.Part == "" && (min(p.X, p.Y) < portFarLow || max(p.X, p.Y) > portFarHigh)
 }
 
-func readPorts(raw []json.RawMessage) (out []mimicPort) {
+// readPorts is the first ports of a list, and of two with one name the first, as naut takes it.
+// left says that some weren't looked at.
+func readPorts(raw []json.RawMessage) (out []mimicPort, left bool) {
+	if len(raw) > maxPortsEach {
+		raw, left = raw[:maxPortsEach], true
+	}
+	seen := map[string]bool{}
 	for _, r := range raw {
 		var p mimicPort
-		if json.Unmarshal(r, &p) == nil {
+		err := json.Unmarshal(r, &p) // the name is read where a number isn't one
+		if len(p.Name) > maxFilled || len(p.Part) > maxFilled {
+			left = true
+			continue
+		}
+		if seen[p.Name] {
+			continue
+		}
+		seen[p.Name] = err == nil || p.Name != ""
+		if err == nil {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, left
 }
 
 type sidecar struct {
@@ -118,20 +162,34 @@ type badPorts struct {
 	sidecars map[string]sidecar // by component
 	found    map[string]*badPort
 	order    []string
+	looks    int      // ports looked at, on all screens
+	cut      string   // the screen where that reached maxPortLooks
+	long     []string // screens with a symbol whose ports weren't all looked at
 }
 
 type badPort struct {
 	file, of string
 	port     mimicPort
-	w, h     float64 // the box's size, 0 where nothing says it
-	wOfFile  bool    // w is the component file's, which naut doesn't read
-	hOfFile  bool
+	fw, fh   float64 // the box's size as the component file gives it, which naut doesn't read
+	w, h     float64 // that of the symbols with the port: -1 where they differ or one gives none
+	sized    bool
 	used     bool // a pipe ends on it
+}
+
+// symbol takes the size of one symbol that has the port.
+func (at *badPort) symbol(w, h float64) {
+	one := func(have, v float64) float64 {
+		if v <= 0 || at.sized && have != v {
+			return -1
+		}
+		return v
+	}
+	at.w, at.h, at.sized = one(at.w, w), one(at.h, h), true
 }
 
 // ports reads the unit's {Name}.component.json files, as naut takes them: of two for one name,
 // the one with the shorter path, then the first by name.
-func (c *checker) ports(files []string) *badPorts {
+func (c *checker) ports(u string, files []string) *badPorts {
 	b := &badPorts{sidecars: map[string]sidecar{}, found: map[string]*badPort{}}
 	slices.SortFunc(files, func(a, z string) int {
 		if len(a) != len(z) {
@@ -157,71 +215,136 @@ func (c *checker) ports(files []string) *badPorts {
 		_ = json.Unmarshal(obj["ports"], &raw)
 		_ = json.Unmarshal(obj["width"], &s.w)
 		_ = json.Unmarshal(obj["height"], &s.h)
-		s.ports = readPorts(raw)
+		var left bool
+		if s.ports, left = readPorts(raw); left {
+			c.leftOut(u, f)
+		}
 		b.sidecars[name] = s
 	}
 	return b
 }
 
-func (b *badPorts) note(file, of string, p mimicPort, w, h float64, ofFile, used bool) {
+func (c *checker) leftOut(u, f string) {
+	c.warn(u, f, IDScreenPort, "not all ports here were looked at: of a symbol or a component only the first %d are, and none with a name over %d bytes", maxPortsEach, maxFilled)
+}
+
+// note keeps a port that is outside its box, and gives nil for one inside or past the bound.
+func (b *badPorts) note(file, of string, p mimicPort, used bool) *badPort {
 	if p.inBox() {
-		return
+		return nil
 	}
 	key := fmt.Sprintf("%q %q %q %g %g %q", file, of, p.Name, p.X, p.Y, p.Part)
 	at := b.found[key]
 	if at == nil {
 		if len(b.found) >= maxBadPorts && !(used && p.far()) || len(b.found) >= 2*maxBadPorts {
-			return
+			return nil
 		}
 		at = &badPort{file: file, of: of, port: p}
 		b.found[key] = at
 		b.order = append(b.order, key)
 	}
 	at.used = at.used || used
-	if at.w <= 0 {
-		at.w, at.wOfFile = w, ofFile
-	}
-	if at.h <= 0 {
-		at.h, at.hOfFile = h, ofFile
-	}
+	return at
 }
 
 // screen notes the ports that a screen's symbols take: their own, else their component's.
 func (b *badPorts) screen(f string, all screenPart) {
-	ends := map[[2]string]bool{}
+	ends := map[string]map[string]bool{}
 	for _, p := range all.Pipes {
 		for _, e := range []*screenEnd{p.From, p.To} {
 			if e != nil {
-				ends[[2]string{e.Equip, e.Port}] = true
+				if ends[e.Equip] == nil {
+					ends[e.Equip] = map[string]bool{}
+				}
+				ends[e.Equip][e.Port] = true
 			}
 		}
 	}
-	for _, s := range all.Equipment {
-		w, h := s.size()
-		file, of := f, clipText(s.Component, 40)+" "+strconv.Quote(clipText(s.ID, 40))
-		var ports []mimicPort
-		if s.Ports != nil {
-			ports = readPorts(*s.Ports)
-		} else if side, ok := b.sidecars[s.Component]; ok {
-			file, of, ports = side.file, clipText(s.Component, 40), side.ports
+	// A repeated part's copies share one list: it is read once.
+	parsed := map[*[]json.RawMessage][]mimicPort{}
+	long := false
+	defer func() {
+		if long {
+			b.long = append(b.long, f)
 		}
+	}()
+	for _, s := range all.Equipment {
+		if b.cut != "" {
+			return
+		}
+		var ports []mimicPort
+		var side sidecar
+		own := s.Ports != nil
+		if own {
+			var ok bool
+			if ports, ok = parsed[s.Ports]; !ok {
+				var left bool
+				ports, left = readPorts(*s.Ports)
+				parsed[s.Ports], long = ports, long || left
+			}
+		} else {
+			side = b.sidecars[s.Component]
+			ports = side.ports
+		}
+		if len(ports) == 0 {
+			continue
+		}
+		if b.looks+len(ports) > maxPortLooks {
+			b.cut = f
+			return
+		}
+		b.looks += len(ports)
+		file, of := side.file, clipText(s.Component, 40)
+		if own {
+			file, of = f, of+" "+strconv.Quote(clipText(s.ID, 40))
+		}
+		w, h := s.size()
+		used := ends[s.ID]
+		var named map[string]bool // two names may be one once filled
 		for _, p := range ports {
-			b.note(file, of, p, w, h, false, ends[[2]string{s.ID, p.Name}])
+			// A copy's value goes into its own port names, as into its pipes'.
+			if own && s.ph != "" {
+				if n := strings.Count(p.Name, s.ph); n > 0 {
+					if len(p.Name)+n*(len(s.value)-len(s.ph)) > maxFilled {
+						long = true
+						continue
+					}
+					p.Name = strings.ReplaceAll(p.Name, s.ph, s.value)
+				}
+				if named[p.Name] {
+					continue
+				}
+				if named == nil {
+					named = map[string]bool{}
+				}
+				named[p.Name] = true
+			}
+			if at := b.note(file, of, p, used[p.Name]); at != nil {
+				at.symbol(w, h)
+			}
 		}
 	}
 }
 
 // report says what was found, and looks at the components that no screen uses.
-func (b *badPorts) report(c *checker, u string) {
+func (b *badPorts) report(c *checker, u string, built bool) {
 	var names []string
 	for n := range b.sidecars {
 		names = append(names, n)
 	}
 	slices.Sort(names)
+	for _, f := range b.long {
+		c.leftOut(u, f)
+	}
+	if b.cut != "" {
+		c.warn(u, b.cut, IDScreenPort, "not all ports were looked at: the screens of this unit have over %d, counted on each symbol that has them", maxPortLooks)
+	}
 	for _, n := range names {
 		s := b.sidecars[n]
 		for _, p := range s.ports {
-			b.note(s.file, clipText(n, 40), p, s.w, s.h, true, false)
+			if at := b.note(s.file, clipText(n, 40), p, false); at != nil {
+				at.fw, at.fh = s.w, s.h
+			}
 		}
 	}
 	for _, key := range b.order {
@@ -229,17 +352,23 @@ func (b *badPorts) report(c *checker, u string) {
 		p := at.port
 		var has, write []string
 		for _, a := range []struct {
-			name, side string
-			v, size    float64
-			ofFile     bool
-		}{{"x", "width", p.X, at.w, at.wOfFile}, {"y", "height", p.Y, at.h, at.hOfFile}} {
+			name, side    string
+			v, file, size float64
+		}{{"x", "width", p.X, at.fw, at.w}, {"y", "height", p.Y, at.fh, at.h}} {
 			if a.v >= 0 && a.v <= 1 {
 				continue
 			}
 			has = append(has, a.name+" "+number(a.v))
+			// The file's size first. The symbols' only when all of them were seen.
+			ofFile := a.file > 0
+			if ofFile {
+				a.size = a.file
+			} else if b.cut != "" {
+				a.size = 0
+			}
 			if f := a.v / a.size; a.size > 0 && f >= 0 && f <= 1 {
 				from := ""
-				if a.ofFile {
+				if ofFile {
 					from = ", as the component file gives it"
 				}
 				write = append(write, fmt.Sprintf(`"%s": %s (%s of a %s of %s%s)`, a.name, number(math.Round(f*1000)/1000), number(a.v), a.side, number(a.size), from))
@@ -254,7 +383,11 @@ func (b *badPorts) report(c *checker, u string) {
 		if len(write) == len(has) {
 			fix = "write " + strings.Join(write, " and ")
 		}
-		c.add(u, at.file, IDScreenPort, "port %s of %s has %s, but x and y are fractions of the symbol's box (0 left or top, 1 right or bottom), not pixels, so its pipe runs off the drawing: %s", name, at.of, strings.Join(has, " and "), fix)
+		report := c.add
+		if built {
+			report, fix = c.warn, fix+" ("+notDrawn+")"
+		}
+		report(u, at.file, IDScreenPort, "port %s of %s has %s, but x and y are fractions of the symbol's box (0 left or top, 1 right or bottom), not pixels, so its pipe runs off the drawing: %s", name, at.of, strings.Join(has, " and "), fix)
 	}
 }
 

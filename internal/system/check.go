@@ -109,6 +109,7 @@ type checker struct {
 	root     *os.Root
 	findings []Finding
 	warnings int // of findings
+	drawn    int // of findings: errors that are faults in drawings
 	// alw is for all the manifests and tag files of one check, whatever they are called.
 	alw *yamlfile.Allowance
 }
@@ -131,20 +132,33 @@ func (c *checker) warn(unit, file, id, format string, a ...any) {
 }
 
 // put keeps the first maxFindings errors and as many warnings, and one of each more to say that
-// there were others. So no number of warnings takes the place of an error.
+// there were others. So no number of warnings takes the place of an error. Faults in drawings are
+// counted apart, and their last line keeps their ID: a follower takes a version with them, and
+// however many they are, they must not hide or look like another error.
 func (c *checker) put(f Finding) {
-	n := len(c.findings) - c.warnings
-	if f.Warning {
+	drawing := !f.Warning && (f.ID == IDScreenCanvas || f.ID == IDScreenPort)
+	n := len(c.findings) - c.warnings - c.drawn
+	switch {
+	case f.Warning:
 		n = c.warnings
+	case drawing:
+		n = c.drawn
 	}
 	if n > maxFindings {
 		return
 	}
 	if n == maxFindings {
-		f = Finding{Warning: f.Warning, Unit: f.Unit, ID: "cuttle/truncated", Message: "more findings not shown"}
+		if drawing {
+			f = Finding{Unit: f.Unit, ID: f.ID, Message: "more faults in drawings not shown"}
+		} else {
+			f = Finding{Warning: f.Warning, Unit: f.Unit, ID: "cuttle/truncated", Message: "more findings not shown"}
+		}
 	}
-	if f.Warning {
+	switch {
+	case f.Warning:
 		c.warnings++
+	case drawing:
+		c.drawn++
 	}
 	c.findings = append(c.findings, f)
 }
@@ -271,7 +285,7 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 	for _, u := range names {
 		if units[u] != nil {
 			c.unkept(u, units[u], ch.Unkept, true)
-			c.screens(u)
+			c.screens(u, units[u].hmi)
 		}
 	}
 	return c.findings, nil
@@ -298,6 +312,7 @@ func (c *checker) unitDirs() []string {
 // unitInfo is what the cross-unit rules need from one unit.
 type unitInfo struct {
 	ok        bool            // nautilus.yaml loaded
+	hmi       string          // server.hmi
 	tags      map[string]bool // tag names the unit declares
 	group     string          // sparkplug: group-id
 	edge      string          // sparkplug: edge-node (default: the manifest name)
@@ -363,6 +378,7 @@ func (c *checker) loadUnit(u string) *unitInfo {
 		return info
 	}
 	info.ok = true
+	info.hmi = scalar(get(get(root, "server"), "hmi"))
 	c.simRules(u, mf, root)
 	c.collect(u, dir, mf, root, info, true)
 	if info.place = noPlace(root); info.place != "" {
