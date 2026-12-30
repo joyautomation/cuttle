@@ -710,6 +710,9 @@ describe('undoneText', () => {
 		expect(t.head).toMatch(/^What was saved for lift-station is back as it was on /);
 		expect(t.lines).toEqual(['lift-station runs with the values that version 01234567 saved, which ran after the one it went back to. They can be that version\'s initial values. Different from what it had saved itself: SP, Mode and 2 more. Check its setpoints.']);
 		expect(t.rest).toBe('X');
+		const same = undoneText({ ...failed, undone: { ...failed.undone!, back: true, lines: [{ kind: 'others-values', names: ['0123456789abcdef'] }] } })!;
+		expect(same.head).toMatch(/^What was saved for .* is back as it was on .*, before this version started\.$/);
+		expect(same.lines).toHaveLength(1);
 		const bare = undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines: [{ kind: 'others-values' }, { kind: 'own-differs' }] } })!;
 		expect(bare.head).toBe('Nothing was put back for lift-station.');
 		expect(bare.lines[0]).toMatch(/that another version saved.+How they differ from what it had saved itself can't be told\./);

@@ -46,6 +46,8 @@ func (p *realPlant) Health(ctx context.Context, unit string) error {
 		if p.values != "" {
 			p.saves(p.values)
 			p.SaveRetain()
+		} else {
+			p.setAside()
 		}
 		p.Sup.StopAll()
 		panic(died{"health"})
@@ -59,6 +61,18 @@ func (p *realPlant) Apply(ctx context.Context, req contract.ApplyRequest) (contr
 		p.last = res.Units[0]
 	}
 	return res, err
+}
+
+// setAside waits until what the unit had saved is out of the way of a version without a place.
+func (p *realPlant) setAside() {
+	p.t.Helper()
+	for range 5000 {
+		if _, err := os.Lstat(filepath.Join(p.StateDir, "retain", "tank.json")); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	p.t.Fatal("this shows nothing: the saved file is still there")
 }
 
 // file is the saved file of the run.
