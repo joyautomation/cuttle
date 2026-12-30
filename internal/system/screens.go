@@ -57,6 +57,7 @@ type screenSymbol struct {
 	Height    float64            `json:"height"`
 	Ports     *[]json.RawMessage `json:"ports"`
 	Props     map[string]any     `json:"props"` // handed to the drawing over width and height
+	ph, value string             // of a repeated part's copy: what stands for what
 }
 
 // size is what the symbol gives for its box; 0 where it gives nothing.
@@ -73,18 +74,20 @@ func (s screenSymbol) size() (w, h float64) {
 
 type screenPipe struct {
 	Points [][]float64 `json:"points"`
-	From   *struct {
-		Equip string `json:"equip"`
-	} `json:"from"`
-	To *struct {
-		Equip string `json:"equip"`
-	} `json:"to"`
+	From   *screenEnd  `json:"from"`
+	To     *screenEnd  `json:"to"`
+}
+
+type screenEnd struct {
+	Equip string `json:"equip"`
+	Port  string `json:"port"`
 }
 
 // screens looks at every *.mimic.json of a unit.
-func (c *checker) screens(u string) {
-	var files []string
-	walked := 0
+func (c *checker) screens(u, hmi string) {
+	var files, sidecars []string
+	ownApp := false
+	walked, screens := 0, 0
 	own := map[string]bool{} // components the unit draws itself
 	// A link is listed but never followed, and c.read refuses it.
 	_ = fs.WalkDir(c.root.FS(), "units/"+u, func(p string, d fs.DirEntry, err error) error {
@@ -105,22 +108,37 @@ func (c *checker) screens(u string) {
 		}
 		if name, ok := strings.CutSuffix(d.Name(), ".svelte"); ok {
 			own[name] = true
+			ownApp = ownApp || name == "+page"
 		}
-		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".mimic.json") && len(files) < maxScreens {
-			files = append(files, p)
+		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".component.json") {
+			sidecars = append(sidecars, p)
+		}
+		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".mimic.json") {
+			if screens++; screens <= maxScreens {
+				files = append(files, p)
+			}
 		}
 		return nil
 	})
+	built := c.servesBuilt(u, hmi)
+	bad := c.ports(u, sidecars)
+	defer bad.report(c, u, built)
+	bad.unread = screens > len(files)
 	for _, f := range files {
 		data, err := c.read(f)
 		if err != nil {
 			continue // naut check reports a screen that can't be read
 		}
+		c.canvas(u, f, data, ownApp, built)
 		var doc screenDoc
 		if json.Unmarshal(data, &doc) != nil {
 			continue
 		}
 		all, ok := doc.written()
+		if ok {
+			bad.screen(f, all)
+		}
+		bad.unread = bad.unread || !ok
 		if !ok || len(all.Pipes) == 0 {
 			continue
 		}
@@ -178,7 +196,8 @@ func (d *screenDoc) written() (screenPart, bool) {
 				dx, dy = t.Step[0]*float64(i), t.Step[1]*float64(i)
 			}
 			for _, s := range t.Equipment {
-				s.ID, s.X, s.Y = with(s.ID), s.X+dx, s.Y+dy
+				s.ID, s.Component, s.X, s.Y = with(s.ID), with(s.Component), s.X+dx, s.Y+dy
+				s.ph, s.value = ph, v
 				all.Equipment = append(all.Equipment, s)
 			}
 			for _, p := range t.Pipes {
@@ -191,12 +210,12 @@ func (d *screenDoc) written() (screenPart, bool) {
 				p.Points = pts
 				if p.From != nil {
 					f := *p.From
-					f.Equip = with(f.Equip)
+					f.Equip, f.Port = with(f.Equip), with(f.Port)
 					p.From = &f
 				}
 				if p.To != nil {
 					to := *p.To
-					to.Equip = with(to.Equip)
+					to.Equip, to.Port = with(to.Equip), with(to.Port)
 					p.To = &to
 				}
 				all.Pipes = append(all.Pipes, p)
