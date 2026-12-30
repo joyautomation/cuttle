@@ -1,0 +1,1 @@
+{"round": 2, "steps": ["Add a unit tank: one tank of 40 m3, simulated, with its level in percent and alarms at 10 and 90 %.", "Add two well pumps to the unit tank. One starts at 40 %, both at 25 %, and they stop at 85 %.\nThey change over after each start."]}

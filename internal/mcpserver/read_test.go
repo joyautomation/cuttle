@@ -150,7 +150,7 @@ func hostile(v reflect.Value, field string) {
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
 	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
-	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit"}
+	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "approved_by", "request"}
 
 // checkWords walks an answer: others' words only where they may be, and no
 // key, hidden character or name as a JSON key anywhere.

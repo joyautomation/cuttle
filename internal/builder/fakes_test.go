@@ -132,7 +132,7 @@ func (w *memWS) Export(ctx context.Context, commit, dst string) error {
 
 func (w *memWS) Ingest(ctx context.Context, id, parent, dir string, refused []Refusal) (Ingested, error) {
 	files := map[string]string{}
-	questions := ""
+	questions, plan := "", ""
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -144,6 +144,13 @@ func (w *memWS) Ingest(ctx context.Context, id, parent, dir string, refused []Re
 		}
 		if rel == "QUESTIONS.md" {
 			questions = string(b)
+			return nil
+		}
+		w.mu.Lock()
+		_, own := w.commits[parent].files[rel]
+		w.mu.Unlock()
+		if rel == PlanFile && !own {
+			plan = string(b)
 			return nil
 		}
 		files[rel] = string(b)
@@ -170,10 +177,10 @@ func (w *memWS) Ingest(ctx context.Context, id, parent, dir string, refused []Re
 	}
 	changed := diffPaths(pc.files, files)
 	if len(changed) == 0 {
-		return Ingested{Commit: parent, Tree: treeOf(pc.files), Changed: []string{}, Refused: refused, Questions: questions}, nil
+		return Ingested{Commit: parent, Tree: treeOf(pc.files), Changed: []string{}, Refused: refused, Questions: questions, Plan: plan}, nil
 	}
 	c := w.put(parent, files, "round", nil)
-	return Ingested{Commit: c, Tree: treeOf(files), Changed: changed, Refused: refused, Questions: questions}, nil
+	return Ingested{Commit: c, Tree: treeOf(files), Changed: changed, Refused: refused, Questions: questions, Plan: plan}, nil
 }
 
 func diffPaths(a, b map[string]string) []string {

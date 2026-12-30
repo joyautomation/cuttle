@@ -633,3 +633,32 @@ func TestQuestionsAtAnyDepth(t *testing.T) {
 		t.Errorf("split %q", got)
 	}
 }
+
+// A CUTTLE-PLAN.md at the top is read out and never committed. In a folder, or where the repo has
+// one of its own, it is a file like any other.
+func TestPlanFile(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"units/lift/a.st": "a\n"})
+	dir := export(t, r, main)
+	write(t, dir, builder.PlanFile, "1. The tank\xff\n")
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil || ing.Plan != "1. The tank\uFFFD\n" || ing.Commit != main || len(ing.Changed)+len(ing.Refused) != 0 {
+		t.Fatalf("%+v %v", ing, err)
+	}
+	write(t, dir, "units/lift/"+builder.PlanFile, "1. Mine\n")
+	if ing, err = r.Ingest(ctx, id1, main, dir, nil); err != nil || strings.Join(ing.Changed, ",") != "units/lift/"+builder.PlanFile || ing.Plan == "" {
+		t.Fatalf("%+v %v", ing, err)
+	}
+	if all := treeFiles(t, r, ing.Commit); all[builder.PlanFile] != "" {
+		t.Error("the plan was committed")
+	}
+
+	r, main = newRepo(t, map[string]string{"units/lift/a.st": "a\n", builder.PlanFile: "1. Ours\n"})
+	dir = export(t, r, main)
+	if ing, err = r.Ingest(ctx, id1, main, dir, nil); err != nil || ing.Plan != "" || ing.Commit != main {
+		t.Fatalf("the repo's own, untouched: %+v %v", ing, err)
+	}
+	write(t, dir, builder.PlanFile, "1. Ours\n2. More\n")
+	if ing, err = r.Ingest(ctx, id1, main, dir, nil); err != nil || ing.Plan != "" || strings.Join(ing.Changed, ",") != builder.PlanFile {
+		t.Fatalf("the repo's own, changed: %+v %v", ing, err)
+	}
+}

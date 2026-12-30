@@ -115,6 +115,14 @@ func TestIntakeServiceReachesNoDecision(t *testing.T) {
 		"Reject": func(c api.Caller) error { _, err := s.Reject(e.ctx, c, res.ID, api.RejectBody{}); return err },
 		"Stop":   func(c api.Caller) error { _, err := s.Stop(e.ctx, c, res.ID, api.StopBody{Phase: "ci"}); return err },
 		"Revert": func(c api.Caller) error { _, err := s.Revert(e.ctx, c, res.ID, api.RevertBody{}); return err },
+		"ApprovePlan": func(c api.Caller) error {
+			_, err := s.ApprovePlan(e.ctx, c, res.ID, api.PlanBody{Round: ab.Round, Steps: []string{"a"}})
+			return err
+		},
+		"FileStep": func(c api.Caller) error {
+			_, err := s.FileStep(e.ctx, c, res.ID, api.PlanStepBody{Step: 1})
+			return err
+		},
 		"Pickup": func(c api.Caller) error {
 			_, err := s.Pickup(e.ctx, c, res.ID, api.PickupBody{Text: "mine"})
 			return err

@@ -904,6 +904,17 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		return errors.Join(err, terr)
 	}
 	questions, background := SplitQuestions(ing.Questions)
+	plan, err := b.readPlan(ctx, r, ing, len(questions) > 0)
+	if err != nil {
+		return err
+	}
+	if len(plan.steps) > 0 {
+		_, err := b.Store.Transition(r.ID, store.Questions, store.From(store.Working, func(x *store.Request) error {
+			x.Latest().Plan, x.Latest().PlanNote = plan.steps, plan.note
+			return nil
+		}))
+		return err
+	}
 	if len(questions) > 0 && len(ing.Changed) == 0 && !l.TimedOut && !l.OverBudget {
 		if openDrawing(&r) != nil { // the change that passed is there to be seen: they stand beside it
 			if _, err := b.Store.Transition(r.ID, store.Gating, store.From(store.Working, func(x *store.Request) error {
@@ -924,6 +935,7 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 	return b.toGating(ctx, r.ID, ing, func(x *store.Round) {
 		x.Questions, x.QuestionsBackground = questions, background
 		x.QuestionsContained = len(questions) > 0
+		x.PlanRefused = plan.refused
 	}, l.OverBudget)
 }
 
@@ -1732,7 +1744,7 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (b
 // mergeTrailers are the merge's trailers: the request, its approver, and
 // one Cuttle-Overrode per failed check that the approver took upon themselves, and
 // one Cuttle-Sent-Before-Push when a person sent it onto the plant first, and
-// one Cuttle-Ref per ref. The refs were checked at create; they are
+// one Cuttle-Ref per ref, and Cuttle-Plan on a step of a plan. The refs were checked at create; they are
 // checked again here, where they become commit text, and a bad one stops
 // the merge rather than write a trailer from it. Last come the trailers of
 // what agents did (withVia).
@@ -1754,6 +1766,12 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 	}
 	for _, ref := range r.Refs {
 		t = append(t, [2]string{"Cuttle-Ref", ref.String()})
+	}
+	if p := r.OfPlan; p != nil {
+		if !store.ValidID(p.Wish) || p.Step < 1 {
+			return nil, fmt.Errorf("builder: %s: not a step of a plan: %q", r.ID, p.Wish)
+		}
+		t = append(t, [2]string{"Cuttle-Plan", fmt.Sprintf("%s step %d", p.Wish, p.Step)})
 	}
 	return withVia(t, r)
 }
@@ -1824,6 +1842,9 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 		// error (backoff, retry, give up after MaxErrors), never a failing
 		// gate that would send the agent another round.
 		return gateRun{}, fmt.Errorf("gate: %w", err)
+	}
+	if l.PlanRefused != "" {
+		g.steps = append(g.steps, planRefused(l.PlanRefused))
 	}
 	g.ok = len(g.steps) > 0
 	for _, s := range g.steps {

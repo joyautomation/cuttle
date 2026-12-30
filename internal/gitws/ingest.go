@@ -583,7 +583,8 @@ func whyUnitYAML(err error, k keys) string {
 //     .cuttle/ is refused;
 //   - whatever is refused keeps the parent's version, so a refusal never
 //     reads as a deletion; neither does anything Export never wrote;
-//   - a QUESTIONS.md at any depth is read out, never committed.
+//   - a QUESTIONS.md at any depth is read out, never committed, and so is a
+//     builder.PlanFile at the top, unless the parent has a file of that name.
 //
 // Ingest's refused are paths already refused before the walk: a runner's
 // unsent paths and the files its upload refused. Each keeps the
@@ -740,7 +741,7 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if len(changed) > 0 {
 		ing.Changed = changed
 	}
-	ing.Questions = joinQuestions(w.questions)
+	ing.Questions, ing.Plan = joinQuestions(w.questions), w.plan
 	if len(changes) == 0 {
 		ing.Commit = parent
 		ing.Tree, err = r.treeOf(ctx, parent)

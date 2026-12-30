@@ -72,7 +72,7 @@ esac
 // The brief says what keeps a value, and what to say of a lost signal.
 func TestBriefSaysWhatKeepsAValue(t *testing.T) {
 	r := store.Request{ID: "r-20261229-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
-	b := Brief(r, r.Rounds[0], "", "", false, false)
+	b := Brief(r, r.Rounds[0], "", "", false, false, false)
 	for _, want := range []string{"nautilus.yaml has the line `" + system.RetainLines + "` at its top level", "a line for each input that can stop something", "whether it opens or closes on a fault", "in a VAR RETAIN block of the PROGRAM itself", "a VAR_GLOBAL RETAIN block of a file without a PROGRAM"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("the brief doesn't say %q", want)
