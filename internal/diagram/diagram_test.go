@@ -510,6 +510,9 @@ func TestBusyAndExportFailureAreNotCached(t *testing.T) {
 	files := map[string]string{ld: "rung\n"}
 	m, w, _ := setup(t, map[string]map[string]string{"base": files, "head": files})
 	m.init()
+	// The short limit is for the wait for a slot only: the calls after it run
+	// naut, which a slow machine takes longer to do.
+	ordinary := m.Timeout
 	m.Timeout = 200 * time.Millisecond
 	for i := 0; i < cap(m.slots); i++ {
 		m.slots <- struct{}{}
@@ -521,6 +524,7 @@ func TestBusyAndExportFailureAreNotCached(t *testing.T) {
 	for i := 0; i < cap(m.slots); i++ {
 		<-m.slots
 	}
+	m.Timeout = ordinary
 	w.err = errors.New("disk")
 	if r := m.Diagram(context.Background(), "base", "head", ld); r.Head.Fallback == "" || m.lru.Len() != 0 {
 		t.Fatalf("%+v cache %d", r.Head, m.lru.Len())

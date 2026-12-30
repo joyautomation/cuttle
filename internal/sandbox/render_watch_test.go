@@ -188,6 +188,10 @@ func TestWatchSeesOnlyTheRenderWithChrome(t *testing.T) {
 // watcher has a PID namespace of its own, as in a render: it reads all of /proc,
 // and would else take the Chrome of another test, or of the machine, for the
 // script's.
+//
+// A script's stand-in for a process of Chrome's is exec'd under a name that holds
+// its arguments, and starts nothing: a child has its parent's command line until
+// it execs, and the watcher counts it as one more such process.
 func watched(t *testing.T, script string) (string, error) {
 	t.Helper()
 	needBwrap(t)
@@ -209,7 +213,7 @@ func watched(t *testing.T, script string) (string, error) {
 // A process that was there for a moment at the start, without a wall, is in the
 // report at the end.
 func TestWatchKeepsAShortLife(t *testing.T) {
-	const script = `(exec -a /x/chrome-headless-shell bash -c 'sleep 0.1; :' --type=gpu-process) & sleep 1`
+	const script = `(exec -a "/x/chrome-headless-shell --type=gpu-process" sleep 0.1) & sleep 1`
 	if out, err := watched(t, script); err != nil || !strings.Contains(out, "kind=gpu-process ") || !strings.Contains(out, " filters=+0 ") {
 		t.Errorf("%v %s", err, out)
 	}
@@ -219,12 +223,12 @@ func TestWatchKeepsAShortLife(t *testing.T) {
 // has a line for each GPU process, and one for others that are alike.
 func TestWatchSaysBriefly(t *testing.T) {
 	const script = `
-(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=short) &
-(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
-(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=short) &
-(exec -a /x/chrome-headless-shell bash -c 'sleep 0.06; :' --type=gpu-process) &
-(exec -a /x/chrome-headless-shell bash -c 'sleep 2; :' --type=stays > /dev/null 2>&1) &
-(exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=long) & sleep 1.2`
+(exec -a "/x/chrome-headless-shell --type=short" sleep 0.06) &
+(exec -a "/x/chrome-headless-shell --type=gpu-process" sleep 0.06) &
+(exec -a "/x/chrome-headless-shell --type=short" sleep 0.06) &
+(exec -a "/x/chrome-headless-shell --type=gpu-process" sleep 0.06) &
+(exec -a "/x/chrome-headless-shell --type=stays" sleep 2 > /dev/null 2>&1) &
+(exec -a "/x/chrome-headless-shell --type=long" sleep 0.6) & sleep 1.2`
 	out, err := watched(t, script)
 	if n, m := strings.Count(out, kindLine+gpuKind+" "), strings.Count(out, kindLine+"short "); n != 2 || m != 1 {
 		t.Errorf("%d and %d lines: %s", n, m, out)
@@ -242,7 +246,7 @@ func TestWatchSaysBriefly(t *testing.T) {
 // how long it was is not known then.
 func TestWatchHeldUpSaysNothingBrief(t *testing.T) {
 	const script = `
-(exec -a /x/chrome-headless-shell bash -c 'sleep 0.6; :' --type=held) &
+(exec -a "/x/chrome-headless-shell --type=held" sleep 0.6) &
 sleep 0.1; kill -STOP $PPID; sleep 1; kill -CONT $PPID; sleep 0.3`
 	out, err := watched(t, script)
 	if err != nil || !strings.Contains(out, kindLine+"held ") || strings.Contains(out, briefly) {
