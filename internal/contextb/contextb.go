@@ -206,6 +206,7 @@ type unitFacts struct {
 	reqBad   bool     // a requirements file is declared but could not be read
 	// badFiles are the requirements and test files that could not be read, with their unit.
 	badReqs, badTests []string
+	unreadTests       []string // the tests with a part that isn't read
 }
 
 func (x *rd) systemSection(w *bytes.Buffer, tree string) ([]string, int) {
@@ -326,8 +327,11 @@ func (x *rd) readUnit(ctx context.Context, tree, unit string) *unitFacts {
 		case strings.HasSuffix(n, ".mimic.json"), strings.HasSuffix(n, ".scene.json"):
 			f.mimics = append(f.mimics, clean(n, 100))
 		case strings.HasSuffix(n, "_test.yaml") && e.Type().IsRegular():
-			tests, ok := x.readTests(unit+"/"+n, filepath.Join(root, n))
+			tests, unread, ok := x.readTests(unit+"/"+n, filepath.Join(root, n))
 			f.tests = append(f.tests, tests...)
+			for _, u := range unread {
+				f.unreadTests = append(f.unreadTests, clean(unit+"/"+n, 100)+" "+u)
+			}
 			if !ok {
 				f.badTests = append(f.badTests, clean(unit+"/"+n, 100))
 			}
@@ -427,48 +431,6 @@ func (x *rd) readReqs(name, p string) ([]req, bool) {
 	return out, true
 }
 
-func (x *rd) readTests(name, p string) ([]test, bool) {
-	b, err := x.readFile(p)
-	if err != nil {
-		return nil, false
-	}
-	var d struct {
-		Tests []struct {
-			Name  string         `yaml:"name"`
-			Given map[string]any `yaml:"given"`
-			Steps []struct {
-				Given  map[string]any `yaml:"given"`
-				Expect map[string]any `yaml:"expect"`
-			} `yaml:"steps"`
-		} `yaml:"tests"`
-	}
-	if x.unmarshal(name, b, &d) != nil {
-		return nil, false
-	}
-	var out []test
-	for _, t := range d.Tests {
-		set := map[string]bool{}
-		for k := range t.Given {
-			set[k] = true
-		}
-		for _, s := range t.Steps {
-			for k := range s.Given {
-				set[k] = true
-			}
-			for k := range s.Expect {
-				set[k] = true
-			}
-		}
-		var tags []string
-		for k := range set {
-			tags = append(tags, clean(k, 100))
-		}
-		sort.Strings(tags)
-		out = append(out, test{clean(t.Name, maxField), tags})
-	}
-	return out, true
-}
-
 // ---- sections ----
 
 var topReq = regexp.MustCompile(`^R(\d+)(\.|$)`)
@@ -547,10 +509,11 @@ func more(w *bytes.Buffer, n, limit int) {
 func testSection(w *bytes.Buffer, target string, all map[string]*unitFacts, units []string) {
 	w.WriteString("## Tests\n\nEach test with the tags it sets or checks. A test whose tag you change needs a look.\n\n")
 	n := 0
-	var bad []string
+	var bad, unread []string
 	for _, u := range units {
 		if target == "" || u == target {
 			bad = append(bad, all[u].badTests...)
+			unread = append(unread, all[u].unreadTests...)
 		}
 	}
 	for _, u := range units {
@@ -570,6 +533,9 @@ func testSection(w *bytes.Buffer, target string, all map[string]*unitFacts, unit
 	w.WriteString("\n")
 	if len(bad) > 0 {
 		fmt.Fprintf(w, "These test files could not be read or parsed, so their tests aren't listed: %s.\n\n", list(bad))
+	}
+	if len(unread) > 0 {
+		fmt.Fprintf(w, "Parts of these tests have a form that isn't read here, so they may set or check more tags than are listed (`naut test` says whether a file is right): %s.\n\n", list(unread))
 	}
 }
 

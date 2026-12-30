@@ -1,0 +1,375 @@
+tests:
+  - name: R1.1 half full reads 2.5 m from 12 mA
+    given: { SimLevel: 2.5, SimDemandSP: 0.0 }
+    scans: 3
+    expect:
+      - ABS(LT101_mA - 12.0) < 0.01
+      - ABS(LT101_Level - 2.5) < 0.01
+      - LT101_Bad = FALSE
+
+  - name: R1.1 at the overflow reads 5.0 m from 20 mA
+    given: { SimLevel: 5.0, SimDemandSP: 0.0 }
+    scans: 3
+    expect:
+      - ABS(LT101_mA - 20.0) < 0.01
+      - ABS(LT101_Level - 5.0) < 0.01
+
+  - name: R1.1 a dead signal is held at 0 m, never below
+    given: { SimLevel: 3.0, SimLT101Fail: true }
+    scans: 3
+    expect:
+      - LT101_mA = 0.0
+      - LT101_Level = 0.0
+      - LT101_Pct = 0.0
+
+  - name: R1.2 4.0 m reads 80 percent
+    given: { SimLevel: 4.0, SimDemandSP: 0.0 }
+    scans: 3
+    expect:
+      - ABS(LT101_Pct - 80.0) < 0.1
+
+  - name: R1.2 at the overflow reads 100 percent
+    given: { SimLevel: 5.0, SimDemandSP: 0.0 }
+    scans: 3
+    expect:
+      - ABS(LT101_Pct - 100.0) < 0.1
+
+  - name: R2 a 30 L/s draw reads 30 L/s from 12 mA
+    given: { SimLevel: 4.0, SimDemandSP: 30.0 }
+    scans: 3
+    expect:
+      - ABS(FT102_mA - 12.0) < 0.01
+      - ABS(FT102_Flow - 30.0) < 0.1
+      - FT102_Bad = FALSE
+
+  - name: R2 a draw over the meter's range is held at 60 L/s
+    given: { SimLevel: 4.0, SimDemandSP: 75.0 }
+    scans: 3
+    expect:
+      - ABS(FT102_Flow - 60.0) < 0.01
+      - FT102_Bad = FALSE
+
+  - name: R3 a broken LT-101 wire flags the level bad
+    given: { SimLevel: 3.0, SimLT101Fail: true }
+    scans: 3
+    expect:
+      - LT101_Bad = TRUE
+      - FT102_Bad = FALSE
+
+  - name: R3 a broken FT-102 wire flags the flow bad and reads 0 L/s
+    given: { SimLevel: 3.0, SimDemandSP: 30.0, SimFT102Fail: true }
+    scans: 3
+    expect:
+      - FT102_Bad = TRUE
+      - FT102_Flow = 0.0
+      - LT101_Bad = FALSE
+
+  - name: R3 a mended wire clears the bad flag
+    given: { SimLevel: 3.0, SimLT101Fail: true }
+    steps:
+      - scans: 3
+        expect:
+          - LT101_Bad = TRUE
+      - given: { SimLT101Fail: false }
+        scans: 3
+        expect:
+          - LT101_Bad = FALSE
+
+  - name: R4.1 a 30 L/s draw lowers the level by 38 mm in 100 s
+    given: { SimLevel: 4.0, SimDemandSP: 30.0, SimInflowSP: 0.0 }
+    steps:
+      - advance: 100s
+        expect:
+          - ABS(SimLevel - 3.9618) < 0.002
+          - ABS(LT101_Level - 3.9618) < 0.003
+          - ABS(FT102_Flow - 30.0) < 0.1
+
+  - name: R4.2 an empty tank gives no flow
+    given: { SimLevel: 0.0, SimDemandSP: 30.0 }
+    scans: 3
+    expect:
+      - SimOutflow = 0.0
+      - FT102_Flow = 0.0
+      - LT101_Level = 0.0
+
+  - name: R4.2 a tank run dry stops the draw
+    given: { SimLevel: 0.2, SimDemandSP: 60.0 }
+    steps:
+      - advance: 2h
+        expect:
+          - SimLevel < 0.001
+          - FT102_Flow < 0.5
+
+  - name: R4.3 water above the overflow spills, the level stays at 5.0 m
+    given: { SimLevel: 4.99, SimDemandSP: 0.0, SimInflowSP: 60.0 }
+    steps:
+      - advance: 600s
+        always:
+          - SimLevel <= 5.0
+        expect:
+          - SimLevel = 5.0
+          - ABS(LT101_Pct - 100.0) < 0.1
+
+  - name: R4.3 the pumps' water and the extra inflow add up
+    given: { SimLevel: 2.0, SimDemandSP: 0.0, SimInflowSP: 20.0, P101_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P101_Running = TRUE
+      - advance: 100s
+        expect:
+          # 60 L/s for 100 s over 78.54 m2 is 76 mm
+          - ABS(SimLevel - 2.0 - 0.0764) < 0.002
+
+  - name: R4.4 a commanded pump runs after 1 s and fills at 40 L/s
+    given: { SimLevel: 2.0, SimDemandSP: 0.0, P101_Start: true }
+    steps:
+      - advance: 0.8s
+        expect:
+          - P101_StartCmd = TRUE
+          - P101_Running = FALSE
+      - advance: 0.5s
+        expect:
+          - P101_Running = TRUE
+      - advance: 100s
+        expect:
+          # 40 L/s for 100 s over 78.54 m2 is 51 mm
+          - ABS(SimLevel - 2.0 - 0.0509) < 0.002
+
+  - name: R4.4 a simulated trip opens the fault contact and drops the running feedback
+    given: { SimLevel: 2.0, P102_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P102_Running = TRUE
+          - P102_FaultOK = TRUE
+      - given: { SimP102Trip: true }
+        scans: 3
+        expect:
+          - P102_FaultOK = FALSE
+          - P102_Running = FALSE
+
+  - name: R4.4 a pump set not to run gives no running feedback
+    given: { SimLevel: 2.0, SimP101NoRun: true, P101_Start: true }
+    steps:
+      - advance: 3s
+        expect:
+          - P101_StartCmd = TRUE
+          - P101_Running = FALSE
+
+  - name: R5.1 Start runs a pump, Stop stops it, and each command is cleared once taken
+    given: { SimLevel: 2.0, P101_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P101_StartCmd = TRUE
+          - P101_Running = TRUE
+          - P101_Start = FALSE
+          - P102_StartCmd = FALSE
+      - given: { P101_Stop: true }
+        advance: 2s
+        expect:
+          - P101_StartCmd = FALSE
+          - P101_Running = FALSE
+          - P101_Stop = FALSE
+          - P101_FailStart = FALSE
+
+  - name: R5.1 both pumps run together
+    given: { SimLevel: 2.0, P101_Start: true, P102_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P101_Running = TRUE
+          - P102_Running = TRUE
+      - given: { P102_Stop: true }
+        advance: 2s
+        expect:
+          - P101_Running = TRUE
+          - P102_Running = FALSE
+
+  - name: R5.2 both pumps stop at the high level stop
+    # 80 L/s raises the level 1 mm/s: 4.79 m to 4.8 m in about 11 s
+    given: { SimLevel: 4.79, SimDemandSP: 0.0, P101_Start: true, P102_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P101_Running = TRUE
+          - P102_Running = TRUE
+      - advance: 15s
+        expect:
+          - HighLevelStop = TRUE
+          - P101_StartCmd = FALSE
+          - P102_StartCmd = FALSE
+          - LT101_Level >= 4.8
+      - advance: 2s
+        expect:
+          - P101_Running = FALSE
+          - P102_Running = FALSE
+          - P101_FailStart = FALSE
+          - P102_FailStart = FALSE
+
+  - name: R5.2 a start is refused at the high level and not kept for later
+    given: { SimLevel: 4.85, SimDemandSP: 0.0, P101_Start: true }
+    steps:
+      - advance: 1s
+        expect:
+          - HighLevelStop = TRUE
+          - P101_StartCmd = FALSE
+          - P101_Start = FALSE
+      # 30 L/s draw lowers it 0.38 mm/s: under 4.79 m after about 160 s
+      - given: { SimDemandSP: 30.0 }
+        advance: 200s
+        always:
+          - P101_StartCmd = FALSE
+        expect:
+          - LT101_Level < 4.79
+          - HighLevelStop = FALSE
+          - FillPermissive = TRUE
+
+  - name: R5.2 below the stop again a new Start runs the pump
+    given: { SimLevel: 4.85, SimDemandSP: 30.0 }
+    steps:
+      - advance: 200s
+        expect:
+          - LT101_Level < 4.79
+      - given: { P101_Start: true }
+        advance: 2s
+        expect:
+          - P101_Running = TRUE
+
+  - name: R5.3 a bad level signal stops both pumps and refuses a start
+    given: { SimLevel: 2.0, P101_Start: true, P102_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P101_Running = TRUE
+          - P102_Running = TRUE
+      - given: { SimLT101Fail: true }
+        scans: 3
+        expect:
+          - LT101_Bad = TRUE
+          - P101_StartCmd = FALSE
+          - P102_StartCmd = FALSE
+      - given: { P101_Start: true }
+        advance: 2s
+        expect:
+          - P101_StartCmd = FALSE
+          - P101_Running = FALSE
+      - given: { SimLT101Fail: false }
+        advance: 2s
+        expect:
+          - LT101_Bad = FALSE
+          - P101_StartCmd = FALSE
+          - P102_StartCmd = FALSE
+
+  - name: R5.4 a starter fault stops that pump only and latches
+    given: { SimLevel: 2.0, P101_Start: true, P102_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P101_Running = TRUE
+          - P102_Running = TRUE
+      - given: { SimP101Trip: true }
+        scans: 3
+        expect:
+          - P101_Fault = TRUE
+          - P101_StartCmd = FALSE
+          - P102_StartCmd = TRUE
+          - P102_Fault = FALSE
+      - given: { SimP101Trip: false }
+        advance: 2s
+        expect:
+          - P101_FaultOK = TRUE
+          - P101_Fault = TRUE
+          - P101_StartCmd = FALSE
+
+  - name: R5.4 Reset is refused while the contact is open
+    given: { SimLevel: 2.0, SimP102Trip: true }
+    steps:
+      - scans: 3
+        expect:
+          - P102_Fault = TRUE
+      - given: { P102_Reset: true }
+        scans: 3
+        expect:
+          - P102_Fault = TRUE
+          - P102_Reset = FALSE
+      - given: { P102_Start: true }
+        advance: 2s
+        expect:
+          - P102_StartCmd = FALSE
+
+  - name: R5.4 after Reset on a healthy contact the pump needs a new Start
+    given: { SimLevel: 2.0, P101_Start: true }
+    steps:
+      - advance: 2s
+      - given: { SimP101Trip: true }
+        scans: 3
+      - given: { SimP101Trip: false }
+        scans: 3
+      - given: { P101_Reset: true }
+        advance: 2s
+        expect:
+          - P101_Fault = FALSE
+          - P101_StartCmd = FALSE
+      - given: { P101_Start: true }
+        advance: 2s
+        expect:
+          - P101_Running = TRUE
+
+  - name: R5.5 no running feedback for 5 s latches Failed to start
+    given: { SimLevel: 2.0, SimP101NoRun: true, P101_Start: true }
+    steps:
+      - advance: 4.8s
+        expect:
+          - P101_StartCmd = TRUE
+          - P101_FailStart = FALSE
+      - advance: 0.4s
+        expect:
+          - P101_FailStart = TRUE
+          - P101_StartCmd = FALSE
+      - given: { SimP101NoRun: false, P101_Start: true }
+        advance: 2s
+        expect:
+          - P101_StartCmd = FALSE
+      - given: { P101_Reset: true }
+        scans: 3
+        expect:
+          - P101_FailStart = FALSE
+          - P101_StartCmd = FALSE
+      - given: { P101_Start: true }
+        advance: 2s
+        expect:
+          - P101_Running = TRUE
+
+  - name: R5.5 running feedback lost while commanded latches Failed to start at once
+    given: { SimLevel: 2.0, P102_Start: true, P101_Start: true }
+    steps:
+      - advance: 2s
+        expect:
+          - P102_Running = TRUE
+      - given: { SimP102NoRun: true }
+        scans: 3
+        expect:
+          - P102_FailStart = TRUE
+          - P102_StartCmd = FALSE
+          - P101_StartCmd = TRUE
+
+  - name: R5.6 the fill flow is 0, 40 or 80 L/s by the pumps that run
+    given: { SimLevel: 2.0 }
+    steps:
+      - scans: 3
+        expect:
+          - FillFlow = 0.0
+      - given: { P101_Start: true }
+        advance: 2s
+        expect:
+          - ABS(FillFlow - 40.0) < 0.01
+      - given: { P102_Start: true }
+        advance: 2s
+        expect:
+          - ABS(FillFlow - 80.0) < 0.01
+      - given: { PumpRatedLps: 38.0 }
+        scans: 3
+        expect:
+          - ABS(FillFlow - 76.0) < 0.01
