@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +46,8 @@ const (
 	DefaultMaxDepth     = 32        // a directory deeper than this is refused
 	DefaultMaxQuestions = 64 << 10  // QUESTIONS.md over this is refused
 	maxUnified          = 512 << 10 // one file's diff text is cut here
+	// DefaultIngestTimeout is for one tree of the agent's: many times what the largest takes.
+	DefaultIngestTimeout = 3 * time.Minute
 )
 
 // MinGit is the oldest git with merge-tree --write-tree --merge-base.
@@ -88,7 +91,9 @@ type Repo struct {
 	MaxDepth     int
 	MaxQuestions int64
 	Now          func() time.Time
-	Logf         func(format string, a ...any) // what doesn't fail a call; nil: nowhere
+	// IngestTimeout is the most one Ingest may take.
+	IngestTimeout time.Duration
+	Logf          func(format string, a ...any) // what doesn't fail a call; nil: nowhere
 
 	onSecondTry func() // tests only: called when a revert gets its second try
 
@@ -97,6 +102,8 @@ type Repo struct {
 	// git reads a bare repo's from HEAD otherwise, and main's
 	// .gitattributes could then mark a file -diff or merge=union.
 	emptyTree string
+
+	ingestMu sync.Mutex // one Ingest at a time: a failed write removes what it left
 
 	mu sync.Mutex // serializes ref updates, and guards the next three
 	// durable are commits that are on the disk with all that they need: setRef
@@ -160,6 +167,7 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 		return nil, err
 	}
 	r.Logf = logf
+	r.dropBulkDirs() // of a stop: only one process has the repo open
 	if err := r.dropEmpty(ctx); err != nil {
 		return nil, err
 	}
@@ -196,7 +204,7 @@ func OpenToRead(ctx context.Context, dir, scratch string) (*Repo, error) {
 	}
 	r := &Repo{git: git, dir: dir, scratch: scratch,
 		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxYAML: DefaultMaxYAML, MaxFiles: DefaultMaxFiles,
-		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, Now: time.Now, sync: syncPath,
+		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, IngestTimeout: DefaultIngestTimeout, Now: time.Now, sync: syncPath,
 		durable: map[string]bool{}, synced: map[string]time.Time{}}
 	if err := r.prepScratch(); err != nil {
 		return nil, err
@@ -363,6 +371,15 @@ func exitCode(err error) int {
 // run runs one git command. extra adds to the environment (only
 // GIT_INDEX_FILE and the dates are ever added).
 func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
+	var in io.Reader
+	if stdin != nil {
+		in = bytes.NewReader(stdin)
+	}
+	return r.runFrom(ctx, extra, in, args...)
+}
+
+// runFrom is run with stdin to be read as git takes it.
+func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, args ...string) ([]byte, error) {
 	argv := r.argv(args...)
 	cmd := exec.CommandContext(ctx, r.git, argv...)
 	cmd.Env = r.env(extra)
@@ -371,7 +388,7 @@ func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...st
 		r.trace(append([]string{r.git}, argv...), cmd.Env, cmd.Dir)
 	}
 	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+		cmd.Stdin = stdin
 	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

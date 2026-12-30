@@ -2,6 +2,7 @@ package gitws
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
@@ -104,6 +105,7 @@ type walked struct {
 // directory fd at every level and opens each entry relative to it with
 // O_NOFOLLOW, then checks the opened fd is the regular file it lstat'ed.
 type walker struct {
+	ctx        context.Context
 	r          *Repo
 	base       map[string]entry // the parent's tree: a file the same as there keeps no bytes
 	files      map[string]walked
@@ -120,12 +122,12 @@ type walker struct {
 // rather than guess which files are missing.
 var errTooBig = errors.New("the agent's tree is over the size or file count limit")
 
-func (r *Repo) walk(dir string, base map[string]entry, pre []builder.Refusal) (*walker, error) {
+func (r *Repo) walk(ctx context.Context, dir string, base map[string]entry, pre []builder.Refusal) (*walker, error) {
 	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open the agent's tree: %w", err)
 	}
-	w := &walker{r: r, base: base, files: map[string]walked{}}
+	w := &walker{ctx: ctx, r: r, base: base, files: map[string]walked{}}
 	for _, x := range pre {
 		w.refuse(x.Path, x.Why)
 	}
@@ -186,6 +188,9 @@ func (w *walker) dir(fd int, rel string, depth int) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
 		w.n++
 		if w.n > w.r.MaxFiles {
 			return errTooBig

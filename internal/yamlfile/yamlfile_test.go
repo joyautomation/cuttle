@@ -226,3 +226,14 @@ func TestAllowance(t *testing.T) {
 		t.Errorf("%%TAG lines: %v", err)
 	}
 }
+
+// A file that didn't parse may have been read to its end, and counts.
+func TestAFileThatDidNotParseCounts(t *testing.T) {
+	a := NewAllowance()
+	n := 0
+	for ; n < 1_000_000 && a.Parsed([]byte("x"), nil) == nil; n++ {
+	}
+	if n != 8000000/failedNodes {
+		t.Errorf("%d files of nothing", n)
+	}
+}

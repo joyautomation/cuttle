@@ -93,6 +93,10 @@ type Workspace interface {
 // a regular file within the size limit.
 var ErrNotFile = errors.New("not a regular file within the size limit")
 
+// ErrSlowIngest is Ingest's error for a tree that it couldn't take in within its time limit.
+// Its words are the reason that the request shows.
+var ErrSlowIngest = errors.New("reading the change's files and writing them to the system repo took too long. Many or large files do that, or a slow disk. Try again, or ask for a change with fewer")
+
 // KeyChange is one manifest whose protected keys changed, and how.
 type KeyChange struct {
 	Path string

@@ -139,6 +139,37 @@ func (a *Allowance) Unmarshal(data []byte, into any) error {
 	return yaml.Unmarshal(data, into)
 }
 
+// Spent says that nothing more fits.
+func (a *Allowance) Spent() bool { return a.nodes < 0 || a.pairs < 0 }
+
+// Parsed takes from a the cost of a file that was parsed into doc and not decoded, which costs
+// no pairs of keys, or of one that didn't parse, with a nil doc. Past what is left is ErrTooMuch.
+func (a *Allowance) Parsed(data []byte, doc *yaml.Node) error {
+	nodes := failedNodes
+	if doc != nil {
+		nodes = count(doc)
+	}
+	a.nodes -= nodes + len(data)/16
+	if a.Spent() {
+		return ErrTooMuch
+	}
+	return nil
+}
+
+// count is what within takes for n: a node for each but a mapping's scalar keys, and more for long
+// texts. What an alias names counts where it is written.
+func count(n *yaml.Node) int {
+	nodes := 1 + len(n.Value)/64 + len(n.Tag)/64
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 && c.Kind == yaml.ScalarNode {
+			nodes += len(c.Value)/64 + len(c.Tag)/64
+			continue
+		}
+		nodes += count(c)
+	}
+	return nodes
+}
+
 // spend takes the cost of n's texts, and n nodes, from left.
 func spend(left *int, nodes int, n *yaml.Node) error {
 	if *left -= nodes + len(n.Value)/64 + len(n.Tag)/64; *left < 0 {

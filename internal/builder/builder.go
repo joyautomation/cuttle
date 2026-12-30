@@ -879,6 +879,9 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		}
 		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
 			x.FailedReason = "ingest failed"
+			if errors.Is(err, ErrSlowIngest) {
+				x.FailedReason = ErrSlowIngest.Error()
+			}
 			return nil
 		}))
 		return errors.Join(err, terr)

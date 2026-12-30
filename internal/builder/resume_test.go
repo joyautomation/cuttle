@@ -33,6 +33,26 @@ func (w *cutWS) Ingest(ctx context.Context, id, parent, dir string, refused []Re
 	return w.memWS.Ingest(ctx, id, parent, dir, refused)
 }
 
+type slowWS struct{ *memWS }
+
+func (w slowWS) Ingest(context.Context, string, string, string, []Refusal) (Ingested, error) {
+	return Ingested{}, fmt.Errorf("%w (context deadline exceeded)", ErrSlowIngest)
+}
+
+// A tree that takes too long fails its request, which says why.
+func TestASlowIngestIsSaid(t *testing.T) {
+	e := setup(t, editLift)
+	id := e.create("trip the pump", "lift")
+	e.upload()
+	e.b.WS = slowWS{e.ws}
+	if _, err := e.b.Step(e.ctx); !errors.Is(err, ErrSlowIngest) {
+		t.Fatalf("step: %v", err)
+	}
+	if r := e.want(id, store.Failed); r.FailedReason != ErrSlowIngest.Error() {
+		t.Errorf("reason %q", r.FailedReason)
+	}
+}
+
 // counted is a script that also adds a line to a file per agent run.
 func counted(t *testing.T, script string) (string, func() int) {
 	t.Helper()

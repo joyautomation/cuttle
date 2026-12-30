@@ -100,10 +100,18 @@ func (b *Builder) Build(ctx context.Context, r store.Request, tree, dir string) 
 	if len(units) == 0 {
 		w.WriteString("No units found under units/.\n\n")
 	}
-	for _, u := range units {
+	told := units[:min(len(units), maxEntries)]
+	// The unit that the request names is told wherever it sorts.
+	if u := r.Where.Unit; all[u] != nil && !slices.Contains(told, u) {
+		told = append(slices.Clip(told), u)
+	}
+	for _, u := range told {
 		f := all[u]
 		fmt.Fprintf(&w, "### %s\n\n- authentication: %s\n- tasks: %s\n- screen routes: %s\n- mimic and scene files: %s\n- symbol and library entries: %s\n\n",
 			val(u), f.auth, list(f.programs), list(f.routes), list(f.mimics), list(f.libs))
+	}
+	if n := len(units) - len(told); n > 0 {
+		fmt.Fprintf(&w, "and %d more units, which are under units/.\n\n", n)
 	}
 
 	// Tag owners across units: a tag declared in more than one unit.
@@ -145,13 +153,17 @@ func (b *Builder) Build(ctx context.Context, r store.Request, tree, dir string) 
 		}
 	} else {
 		w.WriteString("## Tags\n\nThe request names no unit, so no tag table. Tags declared in more than one unit:\n\n")
-		n := 0
+		var shared []string
 		for name, us := range owners {
-			if len(us) > 1 && n < maxEntries {
-				fmt.Fprintf(&w, "- %s: %s\n", val(name), list(us))
-				n++
+			if len(us) > 1 {
+				shared = append(shared, name)
 			}
 		}
+		slices.Sort(shared)
+		for _, name := range shared[:min(len(shared), maxEntries)] {
+			fmt.Fprintf(&w, "- %s: %s\n", val(name), list(owners[name]))
+		}
+		more(&w, len(shared), maxEntries)
 		w.WriteString("\n")
 	}
 
@@ -208,9 +220,10 @@ func (x *rd) systemSection(w *bytes.Buffer, tree string) ([]string, int) {
 		if len(s.Instances) > 1 {
 			runs = "is assigned"
 		}
-		for _, i := range s.Instances {
+		for _, i := range s.Instances[:min(len(s.Instances), maxEntries)] {
 			fmt.Fprintf(w, "- instance %s %s: %s\n", val(i.Name), runs, list(s.UnitsOn(i.Name)))
 		}
+		more(w, len(s.Instances), maxEntries)
 		if len(s.Instances) > 1 {
 			x.away = map[string]string{}
 			for _, a := range s.Assign {
@@ -470,8 +483,7 @@ func reqSection(w *bytes.Buffer, tree string, units []string, all map[string]*un
 					max = v
 				}
 			}
-			if n < maxReqs {
-				n++
+			if n++; n <= maxReqs {
 				fmt.Fprintf(w, "- %s (%s): %s", val(r.ID), val(u), val(r.Title))
 				if len(r.Tags) > 0 {
 					fmt.Fprintf(w, " [tags: %s]", list(r.Tags))
@@ -480,6 +492,7 @@ func reqSection(w *bytes.Buffer, tree string, units []string, all map[string]*un
 			}
 		}
 	}
+	more(w, n, maxReqs)
 	var bad, badFiles []string
 	other := false
 	for _, u := range units {
@@ -510,16 +523,25 @@ func reqSection(w *bytes.Buffer, tree string, units []string, all map[string]*un
 	for _, u := range units {
 		for _, r := range all[u].reqs {
 			low := strings.ToLower(r.Title + " " + r.Text)
-			if (strings.Contains(low, "interlock") || strings.Contains(low, "permissive") || strings.Contains(low, "trip")) && k < maxEntries {
-				k++
-				fmt.Fprintf(w, "- %s (%s): %s\n", val(r.ID), val(u), val(r.Title))
+			if strings.Contains(low, "interlock") || strings.Contains(low, "permissive") || strings.Contains(low, "trip") {
+				if k++; k <= maxEntries {
+					fmt.Fprintf(w, "- %s (%s): %s\n", val(r.ID), val(u), val(r.Title))
+				}
 			}
 		}
 	}
 	if k == 0 {
 		w.WriteString("- none found\n")
 	}
+	more(w, k, maxEntries)
 	w.WriteString("\n")
+}
+
+// more says how many of n lines past the first limit aren't there.
+func more(w *bytes.Buffer, n, limit int) {
+	if n > limit {
+		fmt.Fprintf(w, "- and %d more\n", n-limit)
+	}
 }
 
 func testSection(w *bytes.Buffer, target string, all map[string]*unitFacts, units []string) {
@@ -531,20 +553,17 @@ func testSection(w *bytes.Buffer, target string, all map[string]*unitFacts, unit
 			bad = append(bad, all[u].badTests...)
 		}
 	}
-units:
 	for _, u := range units {
 		if target != "" && u != target {
 			continue
 		}
 		for _, t := range all[u].tests {
-			if n >= maxTests {
-				w.WriteString("- more tests not shown\n")
-				break units
+			if n++; n <= maxTests {
+				fmt.Fprintf(w, "- (%s) %s: %s\n", val(u), val(t.Name), list(t.Tags))
 			}
-			n++
-			fmt.Fprintf(w, "- (%s) %s: %s\n", val(u), val(t.Name), list(t.Tags))
 		}
 	}
+	more(w, n, maxTests)
 	if n == 0 && len(bad) == 0 {
 		w.WriteString("- none found\n")
 	}
@@ -799,9 +818,6 @@ func (x *rd) dirNames(dir string) []string {
 	ents, _ := os.ReadDir(dir)
 	var out []string
 	for _, e := range ents {
-		if len(out) >= maxEntries {
-			break
-		}
 		out = append(out, clean(e.Name(), 100))
 	}
 	return out
@@ -837,11 +853,15 @@ func list(xs []string) string {
 	if len(xs) == 0 {
 		return "(none)"
 	}
-	out := make([]string, 0, len(xs))
-	for _, x := range xs {
+	out := make([]string, 0, min(len(xs), maxEntries))
+	for _, x := range xs[:min(len(xs), maxEntries)] {
 		out = append(out, val(x))
 	}
-	return strings.Join(out, ", ")
+	s := strings.Join(out, ", ")
+	if len(xs) > maxEntries {
+		s += fmt.Sprintf(" and %d more", len(xs)-maxEntries)
+	}
+	return s
 }
 
 // writeNoFollow creates path (it must not exist) without following links.

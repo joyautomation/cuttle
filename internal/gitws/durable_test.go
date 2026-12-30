@@ -71,7 +71,7 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 		wrote := -1
 		for i, e := range before {
 			for _, w := range []string{"git hash-object -w", "git write-tree", "git commit-tree", "git merge-tree"} {
-				if strings.HasPrefix(e, w) {
+				if strings.HasPrefix(e, w) || strings.Contains(e, " unpack-objects ") {
 					wrote = i
 				}
 			}
@@ -207,15 +207,17 @@ func TestAnEmptyObjectStopsTheRef(t *testing.T) {
 	if err := r.writeBlob(ctx, []byte("new\n"), oid); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(r.dir, "objects", oid[:2], oid[2:])
+	p := r.looseFile(oid)
 	os.Chmod(p, 0o600)
 	if err := os.Truncate(p, 0); err != nil {
 		t.Fatal(err)
 	}
-	dir := export(t, r, main)
-	write(t, dir, "b", "new\n")
-	if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil || !strings.Contains(err.Error(), "is empty") {
-		t.Errorf("ingest: %v", err)
+	tree, err := r.writeTree(ctx, main, map[string]entry{"b": {mode: modeFile, oid: oid}})
+	must(t, err)
+	c, err := r.commitTree(ctx, tree, main, "x\n")
+	must(t, err)
+	if err := r.setRef(ctx, "req/"+id1, c, main, ""); err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Errorf("setRef: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(r.dir, "refs/heads/req", id1)); err == nil {
 		t.Error("the ref moved")
@@ -363,6 +365,8 @@ func TestOpenRemovesEmptyObjects(t *testing.T) {
 	if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil {
 		t.Fatal("the empty objects were no obstacle")
 	}
+	// Ingest wrote the blob again, as it does a damaged one. Empty it once more for Open.
+	empty(t, r, r.blobID([]byte("new\n")))
 	// Not objects: git's temporary file, names that are no id, and a directory.
 	fan := filepath.Join(r.dir, "objects", lost[0][:2])
 	other := filepath.Join(r.dir, "objects", "info")
