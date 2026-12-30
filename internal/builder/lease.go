@@ -1035,6 +1035,9 @@ func (b *Builder) leaseAnswer(r store.Request, l *store.Lease, kind store.RoundK
 		TimeoutS: int(b.Timeout / time.Second), ExpiresAt: l.ExpiresAt, Deadline: l.Deadline,
 		HeartbeatS: max(1, int(b.Times.Heartbeat/time.Second)), BudgetLeftUSD: max(0, b.capLeft(r)),
 		NautVersion: b.NautVersion, Limits: runnerapi.DefaultLimits()}
+	if openDrawing(&r) != nil {
+		a.BudgetLeftUSD = max(0, b.drawingBudget(r))
+	}
 	if l.Auth == string(runnerapi.AuthSubscription) {
 		// Only here: a runner from before these fields reads job.json
 		// strictly, and none of those holds a subscription token.
@@ -1144,7 +1147,7 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 func (b *Builder) failRound(id string, err error) error {
 	if r, gerr := b.Store.Get(id); gerr == nil && openDrawing(&r) != nil {
 		b.Logf("builder: %s: writing the files of the round for the drawing: %v", id, err)
-		return b.dropDrawing(id, store.DrawingNoResult)
+		return b.dropDrawing(id, store.DrawingCuttle)
 	}
 	_, terr := b.Store.Transition(id, store.Failed, store.From(store.Working, func(x *store.Request) error {
 		x.FailedReason = "export failed"

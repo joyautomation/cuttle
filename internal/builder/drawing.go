@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -96,14 +97,23 @@ func (b *Builder) mayDraw(r store.Request) bool {
 		flagged(r.Flags, store.FlagTimedOut) || flagged(r.Flags, store.FlagOverBudget) || flagged(r.Flags, store.FlagRunnerFailed) {
 		return false
 	}
-	k := roundsSinceInput(r)
-	for _, x := range r.Rounds[len(r.Rounds)-k:] {
-		if x.Drawing != nil { // once for each thing that a person says
+	// Once for each thing that a person says. A rebase isn't a word of a person's.
+	for i := len(r.Rounds) - 1; i >= 0; i-- {
+		x := r.Rounds[i]
+		if x.Drawing != nil {
 			return false
 		}
+		if x.Kind != store.RoundGate && x.Kind != store.RoundRestart && x.Kind != store.RoundRebase {
+			break
+		}
 	}
-	return k < b.MaxRounds && b.capLeft(r) >= float64(runnerapi.MinLeaseMicro)/1e6
+	return roundsSinceInput(r) < b.MaxRounds && b.drawingBudget(r) >= float64(runnerapi.MinLeaseMicro)/1e6
 }
+
+// drawingBudget is what a round for the drawing may cost: half of what is left. Nobody asked
+// for that round, so what a person says next must still get one: a request without budget
+// fails there, and with it the change that passed.
+func (b *Builder) drawingBudget(r store.Request) float64 { return b.capLeft(r) / 2 }
 
 // freshDrawing are the warnings about drawings in steps, the gate's of r's latest round, that
 // the base doesn't have. Nothing keeps those of the base, so the gate looks at it, at the
@@ -217,7 +227,7 @@ func blinder(was, now []store.GateStep) bool {
 // base is the same for both. That round costs what it cost, and says why it isn't shown.
 // The request then belongs in gating: the checks run again on the tree that is left, which
 // also starts its twin, and gate puts the request's branch back.
-func setAside(x *store.Request, why string) error {
+func setAside(x *store.Request, why string, files ...string) error {
 	p := openDrawing(x)
 	if p == nil {
 		return errNoChange
@@ -239,6 +249,7 @@ func setAside(x *store.Request, why string) error {
 	}
 	p.CostUSD += l.CostUSD
 	p.Drawing = &store.Drawing{State: store.DrawingDropped, Why: why}
+	nameFiles(p.Drawing, files)
 	if p.DrawingBack != nil {
 		x.Flags = p.DrawingBack.Flags
 	}
@@ -254,7 +265,7 @@ func setAside(x *store.Request, why string) error {
 
 // dropDrawing sets the round for the drawing aside, from working or gating. The loop's next
 // step, or the caller, runs the gate.
-func (b *Builder) dropDrawing(id, why string) error {
+func (b *Builder) dropDrawing(id, why string, files ...string) error {
 	r, err := b.Store.Get(id)
 	if err != nil {
 		return err
@@ -264,10 +275,10 @@ func (b *Builder) dropDrawing(id, why string) error {
 			if x.State != store.Gating {
 				return &store.WrongStateError{State: x.Shown(), Why: "not in its checks"}
 			}
-			return setAside(x, why)
+			return setAside(x, why, files...)
 		})
 	} else {
-		_, err = b.Store.Transition(id, store.Gating, store.From(store.Working, func(x *store.Request) error { return setAside(x, why) }))
+		_, err = b.Store.Transition(id, store.Gating, store.From(store.Working, func(x *store.Request) error { return setAside(x, why, files...) }))
 	}
 	if err == nil {
 		b.Logf("builder: %s: the round for the drawing isn't shown (%s): the change from before it is", id, why)
@@ -292,24 +303,53 @@ func takeDrawing(x *store.Request, also []string) {
 		return
 	}
 	p.Drawing, p.DrawingBack = &store.Drawing{State: store.DrawingTaken}, nil
-	if n := len(also); n > maxAlso {
-		p.Drawing.More, also = n-maxAlso, also[:maxAlso]
+	nameFiles(p.Drawing, also)
+}
+
+// dropDeleted is dropAndGate for a round for the drawing that deleted files of a screen.
+func (b *Builder) dropDeleted(ctx context.Context, id string, files []string) error {
+	if err := b.dropDrawing(id, store.DrawingDeleted, files...); err != nil {
+		return err
 	}
-	p.Drawing.Also = also
+	return b.gate(ctx, id)
+}
+
+// nameFiles has d name files, the first maxAlso of them.
+func nameFiles(d *store.Drawing, files []string) {
+	if n := len(files); n > maxAlso {
+		d.More, files = n-maxAlso, files[:maxAlso]
+	}
+	d.Also = files
 }
 
 // drawingFile says whether a path of the system repo is a file of a screen.
 func drawingFile(p string) bool {
-	if UnitOf(p) == "" {
-		return false
-	}
-	return DiffKind(p) == "screens" || strings.HasSuffix(p, ".mimic.json") || strings.HasSuffix(p, ".svelte") || strings.HasSuffix(p, ".component.json")
+	return UnitOf(p) != "" && DiffKind(p) == "screens" || screenSource(p)
 }
 
 // alsoChanged are the files that the round for p's drawing changed and that are no drawing.
 func (b *Builder) alsoChanged(ctx context.Context, p, l store.Round) ([]string, error) {
 	ps, err := b.changedSince(ctx, p.Commit, l.Commit)
 	return slices.DeleteFunc(ps, drawingFile), err
+}
+
+// deletedScreens are the files of a screen that p had and the round for its drawing took away.
+// Without the drawing there is no warning of it either. A renamed one counts too.
+func (b *Builder) deletedScreens(ctx context.Context, p, l store.Round) (out []string, err error) {
+	d, err := b.diffSince(ctx, p.Commit, l.Commit)
+	for _, f := range d {
+		if f.Change == api.Deleted && screenSource(f.Path) {
+			out = append(out, f.Path)
+		}
+	}
+	return out, err
+}
+
+// screenSource says whether a path of the system repo is a page, a mimic, or a part of one
+// that draws.
+func screenSource(p string) bool {
+	return UnitOf(p) != "" && slices.ContainsFunc([]string{".svelte", ".html", ".mimic.json", ".scene.json", ".component.json"},
+		func(end string) bool { return strings.HasSuffix(p, end) })
 }
 
 // drawingKept ends a request whose checks can't run again after its round for the drawing was
@@ -343,7 +383,7 @@ func writeDrawing(b *strings.Builder, p store.Round) {
 	}
 	fmt.Fprintf(b, `
 Mend that, and change nothing else. What is meant to be as it is, leave, and say so under ## Assumptions.
-There is only one such round. If its checks fail, or it leaves more warnings than there were, the reviewer gets round %d as it was.
+There is only one such round. If its checks fail, it leaves more warnings than there were, or it deletes or renames a page or a mimic, the reviewer gets round %d as it was.
 The reviewer reads only your last final message: write it for the whole change since the request began, with every section, and not for this round alone.
 `, p.N)
 }

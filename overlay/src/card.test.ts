@@ -1250,10 +1250,20 @@ describe('the round for the drawing', () => {
 		expect(drawingLine(d)).toBe('The checks of round 2 passed and warned of the drawing. Round 3 is for that.');
 	});
 	it('says why it is not shown, whatever the reason', () => {
-		const d = fx('detail_drawing_dropped'), all = ['failed', 'more', 'unseen', 'short', 'no-result', 'cut', 'nothing', 'undone', 'asked', 'new-one'];
+		const d = fx('detail_drawing_dropped'), all = ['failed', 'more', 'unseen', 'short', 'no-result', 'cut', 'nothing', 'undone', 'asked', 'cuttle', 'deleted', 'new-one'];
 		const said = all.map((why) => { d.rounds[1].drawing = { state: 'dropped', why }; return drawingLine(d)!; });
 		expect(new Set(said).size).toBe(all.length);
 		for (const s of said) expect(s).toMatch(/one more round for it\. .+\. This is the change from before that round\.$/);
+	});
+	it('names the page that was deleted', () => {
+		const d = fx('detail_drawing_dropped');
+		d.rounds[1].drawing = { state: 'dropped', why: 'deleted', also: ['units/a/hmi/src/routes/+page.svelte'], more: 1 };
+		expect(drawingLine(d)).toContain('It deleted units/a/hmi/src/routes/+page.svelte and 1 more. This is');
+	});
+	it('does not say that the checks pass above steps that failed', () => {
+		const d = fx('detail_drawing_dropped');
+		d.rounds[1].gate[0].ok = false;
+		expect(drawingLine(d)).toBe('At first the checks passed and warned of the drawing, so the agent got one more round for it. Its checks failed. This is the change from before that round, and now its checks fail.');
 	});
 	it('says when nobody was there to get the warnings, and nothing without any', () => {
 		const d = fx('detail_drawing_dropped');

@@ -58,6 +58,7 @@ func TestARevertGoesOnAfterAFailedRule(t *testing.T) {
 		{"a rule and the screens, no revert", m{"check.json": fails1("no-hmi", aRule), "check.exit": "1"}, false, "check! test hmi-build"},
 		{"everything, no revert", m{"check.json": fails1("done", aRule), "check.exit": "1", "test.json": failEv, "test.exit": "1", "hmi.exit": "1", "hmi.out": "p.svelte:1:1: no\n"}, false, "check! test! hmi-build!"},
 		{"the tests crashed, no revert", m{"test.json": passEv + failEv, "test.exit": "2"}, false, "check test! hmi-build"},
+		{"only the screens fail", m{"check.json": fails1("no-hmi")}, true, "check!"},
 		{"it doesn't compile", m{"check.json": fails1("done", "st/compile"), "check.exit": "1"}, true, "check!"},
 		{"a rule and it doesn't compile", m{"check.json": fails1("done", aRule, "st/compile"), "check.exit": "1"}, true, "check!"},
 		{"an ID nobody knows", m{"check.json": fails1("done", "driver/new"), "check.exit": "1"}, true, "check!"},

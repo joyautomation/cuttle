@@ -25,8 +25,8 @@ export const besideText = (b: Beside) => `The agent asked ${b.questions.length =
 /** Why the round for the drawing isn't shown (store.Drawing). */
 const DRAWING_WHY: Record<string, string> = {
 	failed: 'Its checks failed', more: 'It left more warnings than before', unseen: 'Its screens were not all looked at, so nobody can tell whether it is better',
-	short: 'It ran out of time or budget', 'no-result': 'It gave no result', cut: 'It was cut off', nothing: 'It changed nothing',
-	undone: 'It took the whole change back', asked: 'It changed nothing and asked something: see below',
+	short: 'It ran out of time or budget', 'no-result': 'It gave no result', cuttle: 'Cuttle itself failed during that round', cut: 'It was cut off', nothing: 'It changed nothing',
+	undone: 'It took the whole change back', deleted: 'It deleted a page or a mimic', asked: 'It changed nothing and asked something: see below',
 };
 /** The line about the round that Cuttle starts by itself when the checks pass and warn of a drawing, so nobody wonders where
  * a round comes from, or that there was one. */
@@ -34,15 +34,19 @@ export function drawingLine(d: Detail): string | undefined {
 	// A clean rebase at the approval is Cuttle's own round, and says nothing of the drawing.
 	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'cuttle'));
 	const l = rs.at(-1), p = rs.at(-2);
-	if (l?.drawing?.state === 'dropped')
-		return `The checks passed and warned of the drawing, so the agent got one more round for it. ${DRAWING_WHY[l.drawing.why ?? ''] ?? 'Its result is not shown'}. This is the change from before that round.`;
+	const files = (x: NonNullable<Round['drawing']>) => (x.also ?? []).map(clean).join(', ') + (x.more ? ` and ${x.more} more` : '');
+	if (l?.drawing?.state === 'dropped') {
+		const why = l.drawing.why === 'deleted' && l.drawing.also?.length ? `It deleted ${files(l.drawing)}` : DRAWING_WHY[l.drawing.why ?? ''] ?? 'Its result is not shown';
+		// The checks ran once more on this change, and that is the result below.
+		const ok = gatePassed(l);
+		return `${ok ? 'The checks passed' : 'At first the checks passed'} and warned of the drawing, so the agent got one more round for it. ${why}. This is the change from before that round${ok ? '' : ', and now its checks fail'}.`;
+	}
 	if (l?.drawing?.state === 'no-runner') return 'The checks warn of the drawing. The warnings were not sent back to the agent, because no runner was waiting.';
 	if (!l || !p?.drawing || l.n !== p.n + 1) return undefined;
 	const head = `The checks of round ${p.n} passed and warned of the drawing.`;
 	if (p.drawing.state === 'sent') return `${head} Round ${l.n} is for that.`;
 	if (p.drawing.state !== 'taken') return undefined;
-	const also = (p.drawing.also ?? []).map(clean);
-	return `${head} Round ${l.n} was for that.${also.length ? ` It also changed ${also.join(', ')}${p.drawing.more ? ` and ${p.drawing.more} more` : ''}.` : ''}`;
+	return `${head} Round ${l.n} was for that.${p.drawing.also?.length ? ` It also changed ${files(p.drawing)}.` : ''}`;
 }
 
 /** Does the latest gate pass? A gate with no results is not a pass. */

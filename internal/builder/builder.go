@@ -674,7 +674,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		return
 	}
 	if (cur.State == store.Working || cur.State == store.Gating) && openDrawing(&cur) != nil {
-		if gerr = b.dropDrawing(r.ID, store.DrawingNoResult); gerr != nil {
+		if gerr = b.dropDrawing(r.ID, store.DrawingCuttle); gerr != nil {
 			b.Logf("builder: %s: giving up: %v", r.ID, gerr)
 		}
 		b.mu.Lock()
@@ -875,7 +875,7 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		}
 		if openDrawing(&r) != nil {
 			b.Logf("builder: %s: ingest of the round for the drawing: %v", r.ID, err)
-			return b.dropAndGate(ctx, r.ID, store.DrawingNoResult)
+			return b.dropAndGate(ctx, r.ID, store.DrawingCuttle)
 		}
 		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
 			x.FailedReason = "ingest failed"
@@ -1041,6 +1041,11 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	if p != nil {
 		if why := drawingEnded(r, *p); why != "" {
 			return b.dropAndGate(ctx, id, why)
+		}
+		if gone, err := b.deletedScreens(ctx, *p, *l); err != nil {
+			return err
+		} else if len(gone) > 0 {
+			return b.dropDeleted(ctx, id, gone)
 		}
 	}
 	g, err := b.runGate(ctx, r, r)

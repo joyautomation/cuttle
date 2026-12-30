@@ -346,7 +346,8 @@ type Drawing struct {
 	// Why is the reason of DrawingDropped.
 	Why string `json:"why,omitempty"`
 	// Also are the files that the round for the drawing changed and that are no drawing, for
-	// DrawingTaken; More is how many it doesn't name.
+	// DrawingTaken, or the screens that it deleted, for DrawingDeleted; More is how many aren't
+	// named.
 	Also []string `json:"also,omitempty"`
 	More int      `json:"more,omitempty"`
 }
@@ -365,7 +366,9 @@ const (
 	DrawingMore     = "more"      // it left more warnings
 	DrawingUnseen   = "unseen"    // less was looked at, so nobody can tell
 	DrawingShort    = "short"     // it ran out of time or budget
-	DrawingNoResult = "no-result" // its runner or Cuttle got no tree out of it
+	DrawingNoResult = "no-result" // its runner got no tree out of it
+	DrawingCuttle   = "cuttle"    // Cuttle itself failed: its files, its tree or its checks
+	DrawingDeleted  = "deleted"   // it deleted a page or a mimic
 	DrawingCut      = "cut"       // its lease or a restart ended it
 	DrawingNothing  = "nothing"   // it changed nothing
 	DrawingUndone   = "undone"    // it took the whole change back
