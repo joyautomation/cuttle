@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -920,5 +922,43 @@ func TestBwrapHostsAndTokenPipeRules(t *testing.T) {
 		if _, err := b.Start(context.Background(), spec); err == nil {
 			t.Errorf("%s: started", name)
 		}
+	}
+}
+
+// The helper's own program under another name, as the agent's `cuttle` is: one more file on
+// PATH, the same one that each sandbox has, and nothing else changes.
+func TestTheHelperAsAToolAddsOneMount(t *testing.T) {
+	b := newTB(t)
+	tree := b.dir(t, "tree")
+	look := func(b *Bwrap) (at map[string]string, rest string) {
+		t.Helper()
+		code, err, out := run(t, b, Spec{Profile: Agent, Dir: "/work", ReadWrite: []Bind{{Src: tree, Dst: "/work"}},
+			Argv: []string{"/bin/sh", "-c", "cat /proc/self/mountinfo; echo; env | sort; ls -A / /tmp $HOME /.cuttle; ls -l /proc/self/fd | wc -l"}})
+		if code != 0 || err != nil {
+			t.Fatalf("%d %v %s", code, err, out)
+		}
+		// Each run has a folder of its own for its /etc files.
+		out = regexp.MustCompile(`cuttle-sbx-\d+`).ReplaceAllString(out, "cuttle-sbx")
+		mounts, rest, _ := strings.Cut(out, "\n\n")
+		at = map[string]string{}
+		for l := range strings.Lines(mounts) {
+			f := strings.Fields(l)
+			at[f[4]] = f[3] + " " + strings.Split(f[5], ",")[0]
+		}
+		return at, rest
+	}
+	was, envWas := look(b.Bwrap)
+	tools := map[string]string{"cuttle": b.helper}
+	for n, p := range b.Tools {
+		tools[n] = p
+	}
+	now, envNow := look(&Bwrap{Tools: tools, Roots: b.Roots, Refuse: b.Refuse, Scope: b.Scope, UnscopedForTests: b.UnscopedForTests, Helper: b.Helper})
+	const name = ToolsDir + "/cuttle"
+	if now[name] == "" || now[name] != now[helperPath] || !strings.HasSuffix(now[name], " ro") {
+		t.Errorf("%s shows %q, the helper %q", name, now[name], now[helperPath])
+	}
+	delete(now, name)
+	if !maps.Equal(was, now) || envWas != envNow {
+		t.Errorf("before:\n%v\n%s\nafter:\n%v\n%s", was, envWas, now, envNow)
 	}
 }

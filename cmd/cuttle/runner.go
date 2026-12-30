@@ -296,7 +296,13 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 		}
 	}
 	info := runnerapi.Runner{Version: cuttleVersion(), Auth: runnerapi.AuthAPIKey, NautVersion: nautVersion}
-	tools := map[string]string{"naut": nautPath}
+	// This very program, for the `cuttle check` of the brief. As the sandbox's helper it is in
+	// there anyway.
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	tools := map[string]string{"naut": nautPath, "cuttle": self}
 	rounds := runner.RoundsDir(state)
 	roots := []string{rounds}
 
@@ -388,17 +394,22 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 		return nil, errors.New("a runner's sandbox gets no browser: only the gate opens a unit's screens")
 	}
 	var sb sandbox.Runner = bw
+	err = bw.Check(ctx)
+	// The setup is wrong then, not the host: no reason to go on without a sandbox.
+	if at := (*sandbox.ToolPlaceError)(nil); errors.As(err, &at) {
+		return nil, fmt.Errorf("the %s program has to be moved to another folder, since no sandbox gets a file from where it is: %w", at.Tool, at.Err)
+	}
 	if sub {
 		// Never unsandboxed, and never where a crash of the CLI could
 		// leave a core: the start self-check crashes a dummy in the
 		// agent profile and refuses on any core or crash file.
-		if err := bw.Check(ctx); err != nil {
+		if err != nil {
 			return nil, fmt.Errorf("the sandbox can't run on this host: %w", err)
 		}
 		if err := coreCheck(ctx, bw); err != nil {
 			return nil, fmt.Errorf("subscription mode refused: the core self-check failed: %w", err)
 		}
-	} else if err := bw.Check(ctx); err != nil {
+	} else if err != nil {
 		// Only the fake agent may run unsandboxed, and only on request.
 		if script == "" || os.Getenv(sandbox.UnsafeEnv) != "1" {
 			return nil, fmt.Errorf("the sandbox can't run on this host: %w", err)
@@ -513,9 +524,16 @@ func claudeVersionOf(ctx context.Context, bin string) (string, error) {
 	return f[0], nil
 }
 
+// versionForTests is cuttleVersion's answer when a test's build sets it (go build -ldflags -X):
+// a build in a worktree has no version of its own.
+var versionForTests string
+
 // cuttleVersion is this binary's version as the runner reports it: the
 // module version, else the VCS revision, else "dev".
 func cuttleVersion() string {
+	if versionForTests != "" {
+		return versionForTests
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

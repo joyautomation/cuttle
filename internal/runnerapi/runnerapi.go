@@ -213,6 +213,14 @@ func ScopeOf(s Scope, a Auth) Scope {
 // leases gets neither, and no picked-up request.
 const LeaseVersion = 2
 
+// CheckFile is the file beside context.md that `cuttle check` goes by in the agent's sandbox
+// (system.Given), and CheckEnv the variable that says where it is. Every round sets the
+// variable; the file is there only when the brief names the command.
+const (
+	CheckFile = "check.json"
+	CheckEnv  = "CUTTLE_CHECK"
+)
+
 // Phase is what a runner is doing, in its heartbeat.
 type Phase string
 

@@ -28,9 +28,13 @@ const (
 // may allow no other program: TestBriefNamesTheAllowedCommands holds the two together.
 var AgentCommands = []string{"naut check units/<unit>", "naut test units/<unit>"}
 
+// CheckCommand is one more, named only in a round whose runner has this very Cuttle
+// (offersCheck): another one's rules may not be the gate's.
+const CheckCommand = "cuttle check"
+
 // Brief is the fixed template Everything in it is for the agent;
 // none of it goes into a commit. guide: the round has naut's guide (GuideFile).
-func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide bool) string {
+func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check bool) string {
 	r = forRound(r)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Request %s, round %d (%s)\n\n", r.ID, round.N, round.Kind)
@@ -178,14 +182,17 @@ When nothing moves, write one line instead: - nothing moves | <why>. The reviewe
 	b.WriteString(`
 ## Check your work
 
-You may run these two in the shell, and naut is installed. Run them for each unit that you changed:
+You may run these in the shell, and naut is installed. Run those with <unit> for each unit that you changed:
 `)
 	for _, c := range AgentCommands {
 		fmt.Fprintf(&b, "- `%s`\n", c)
 	}
+	if check {
+		fmt.Fprintf(&b, "- `%s`\n\nThe last one takes no unit and no folder: it looks at the whole tree by Cuttle's own rules, for system.yaml, for what is kept over a restart and for the drawing of a mimic. Run it last. The checks refuse what it calls an error. A warning about a drawing is worth mending now.\n", CheckCommand)
+	}
 	b.WriteString(`
 Run each as a command of its own, from the root of the tree, with nothing before or after it: no other command, pipe, redirect or variable.
-Most other shell commands are refused. A refusal is about that one command: it doesn't mean that the shell or naut is missing, and these two still work after it. To read, search and edit files, use your file tools.
+Most other shell commands are refused. A refusal is about that one command: it doesn't mean that the shell or naut is missing, and these still work after it. To read, search and edit files, use your file tools.
 Say that you couldn't run them only after you tried them in exactly this way, and then say what the answer was.
 `)
 	return b.String()
@@ -200,7 +207,7 @@ const guideRules = `
 - Questions: the guide says not to stop, and to write what you assumed in QUESTIONS.md. Don't. When a decision is needed, ask in QUESTIONS.md and stop. What you assumed without asking goes under ## Assumptions in the final message, never in QUESTIONS.md.
 - What it calls the project is the folder of one unit, units/<unit>. Of the files that it names, only QUESTIONS.md goes at the root of the tree.
 - Devices: the guide says how to connect them. Here that holds for no unit, new or not: what you write runs in simulation, and the checks refuse a real driver, device or address in nautilus.yaml. Real I/O goes in the unit's field.yaml.
-- Of the commands that it names you can run only the two below, only as they stand there.
+- Of the commands that it names you can run only those that stand below, only as they stand there.
 `
 
 // askedBeside is the round whose questions stand beside the change of round n:

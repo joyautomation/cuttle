@@ -26,7 +26,7 @@ export const besideText = (b: Beside) => `The agent asked ${b.questions.length =
 const DRAWING_WHY: Record<string, string> = {
 	failed: 'Its checks failed', more: 'It left more warnings than before', unseen: 'Its screens were not all looked at, so nobody can tell whether it is better',
 	short: 'It ran out of time or budget', 'no-result': 'It gave no result', cuttle: 'Cuttle itself failed during that round', cut: 'It was cut off', nothing: 'It changed nothing',
-	undone: 'It took the whole change back', deleted: 'It deleted a page or a mimic', asked: 'It changed nothing and asked something: see below',
+	undone: 'It took the whole change back', deleted: 'It deleted a file that draws', asked: 'It changed nothing and asked something: see below',
 };
 /** The line about the round that Cuttle starts by itself when the checks pass and warn of a drawing, so nobody wonders where
  * a round comes from, or that there was one. */
@@ -38,7 +38,8 @@ export function drawingLine(d: Detail): string | undefined {
 	if (l?.drawing?.state === 'dropped') {
 		const why = l.drawing.why === 'deleted' && l.drawing.also?.length ? `It deleted ${files(l.drawing)}` : DRAWING_WHY[l.drawing.why ?? ''] ?? 'Its result is not shown';
 		// The checks ran once more on this change, and that is the result below.
-		const ok = gatePassed(l);
+		// A clean rebase after it has checks of its own, once they ran.
+		const last = latestRound(d)!, ok = gatePassed(last.gate.length ? last : l);
 		return `${ok ? 'The checks passed' : 'At first the checks passed'} and warned of the drawing, so the agent got one more round for it. ${why}. This is the change from before that round${ok ? '' : ', and now its checks fail'}.`;
 	}
 	if (l?.drawing?.state === 'no-runner') return 'The checks warn of the drawing. The warnings were not sent back to the agent, because no runner was waiting.';

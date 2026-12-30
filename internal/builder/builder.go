@@ -82,6 +82,9 @@ type Builder struct {
 	// NautVersion is Cuttle's naut version: a take from a runner whose
 	// naut differs is refused.
 	NautVersion string
+	// Version is this cuttle's own version. A round's brief names `cuttle check` only when the
+	// runner has exactly this one; "" never.
+	Version string
 	// Remote, when set, is CI/CD mode: an approved change is
 	// staged, pushed and CI'd before it lands. Nil: nothing changes.
 	Remote      Remote

@@ -196,7 +196,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 		Instance: name, System: inst.Nauts.System,
 		State: state, Attachments: att,
 		Gate:        g,
-		NautVersion: o.NautVersion, Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,
+		NautVersion: o.NautVersion, Version: cuttleVersion(), Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,
 		Remote: o.Remote, RemoteTimes: o.RemoteTimes,
 		ContextBuilder: &contextb.Builder{Live: liveValues(inst.Nauts.Port)},
 	}

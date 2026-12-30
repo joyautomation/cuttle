@@ -34,10 +34,10 @@ const (
 
 // Marks is what one unit marks to be kept and nothing keeps.
 type Marks struct {
-	Names []string
+	Names []string `json:"names,omitempty"`
 	// Unknown: there may be more than Names, since something of the unit couldn't be read or
 	// the marks are too many. Then no mark is known to be new.
-	Unknown bool
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // Unkept says, by unit, what the units of the repo at dir mark to be kept and nothing keeps.

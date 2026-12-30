@@ -122,6 +122,7 @@ type leases struct {
 	dropped   map[string]int          // "<request>/<round>" → events dropped
 	holding   map[string]bool         // token id → it held a lease at the loop's last step
 	holds     map[string]time.Time    // request id → when its one hold ends, or ended (hold)
+	noCheck   map[string]bool         // runner and version → why its agents don't get cuttle check was logged
 }
 
 func (b *Builder) linit() {
@@ -1101,7 +1102,7 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 		x.Rounds = append(x.Rounds, store.Round{N: n, Kind: kind, Agent: w.body.Runner.Agent, Model: w.body.Runner.Model,
 			Runner: w.c.Name, StartedAt: now, Lease: leaseID})
 		x.Lease = &store.Lease{ID: leaseID, Token: w.c.TokenID, Runner: w.c.Name, Owner: w.c.Owner, Auth: string(w.c.Auth),
-			Scope: string(w.c.EffectiveScope()), Leases: w.body.Leases, Process: w.body.Process, Round: n,
+			Scope: string(w.c.EffectiveScope()), Leases: w.body.Leases, Cuttle: w.body.Runner.Version, Process: w.body.Process, Round: n,
 			TakenAt: now, SeenAt: now, ExpiresAt: now.Add(b.Times.TTL), Deadline: now.Add(b.Timeout + b.Times.Slack),
 			PrevBase: prevBase}
 		return nil
@@ -1195,7 +1196,11 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 			return err
 		}
 	}
-	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "")
+	check := b.giveCheck(ctx, r, parent, export, filepath.Join(cdir, runnerapi.CheckFile))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check)
 	sum := sha256.Sum256([]byte(brief))
 	job := runnerapi.Job{Lease: *l, BriefSHA256: hex.EncodeToString(sum[:])}
 	jb, err := json.MarshalIndent(job, "", "  ")

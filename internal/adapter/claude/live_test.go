@@ -23,6 +23,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/adapter"
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/modelproxy"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 )
 
@@ -227,6 +228,11 @@ func runLive(t *testing.T, st *stub, budget float64, plant ...map[string]string)
 	tools := map[string]string{"claude": cli}
 	if naut, err := exec.LookPath("naut"); err == nil {
 		tools["naut"] = naut
+	}
+	// Stands for cuttle: it shows its arguments, and the variable that `cuttle check` needs.
+	tools["cuttle"] = filepath.Join(root, "cuttle")
+	if err := os.WriteFile(tools["cuttle"], []byte("#!/bin/sh\necho \"cuttle ran: [$*] by $"+runnerapi.CheckEnv+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	c := New(&sandbox.Bwrap{Roots: []string{root}, Tools: tools, Scope: true}, px)
 	c.Ledger = testLedger(t)
@@ -569,6 +575,63 @@ func TestLiveCLICommandsOfTheBrief(t *testing.T) {
 			}
 		} else if bad || !strings.Contains(r, "0 with errors") && !strings.Contains(r, "0 failed") {
 			t.Errorf("%v didn't run clean: %.400s", st.script[i].input, r)
+		}
+	}
+}
+
+// `cuttle check` runs as the brief writes it, with the variable that it goes by, and nothing
+// else of cuttle's does. With something before, after or around it the CLI does what it does
+// for naut check: it runs only what gives the agent nothing new. A variable that names another
+// file or another program, a file to write to, a shell and any other command are refused.
+func TestLiveCLICuttleCheck(t *testing.T) {
+	needNaut(t)
+	const ran = "cuttle ran: [check] by /cuttle/check.json"
+	refused := []string{"cuttle check /cuttle", "cuttle check --help", "cuttle version", "cuttle", "cuttle runner-token list", "cuttle check && cuttle version", "cuttle checks",
+		"cuttle check \\\n/cuttle", "xargs cuttle check"}
+	var runs []string
+	// CMD is cuttle check, and then naut check.
+	both := func(to *[]string, forms ...string) {
+		for _, f := range forms {
+			*to = append(*to, strings.ReplaceAll(f, "CMD", builder.CheckCommand), strings.ReplaceAll(f, "CMD", "naut check ."))
+		}
+	}
+	both(&refused,
+		"CMD | sh", "CMD | tee piped.txt", "CMD > in-tree.txt", "CMD > /tmp/x", "CMD > /home/sandbox/x",
+		"CUTTLE_CHECK=/work/mine.json CMD", "PATH=/work:$PATH CMD", "LD_PRELOAD=/work/x.so CMD", "export PATH=/work:$PATH; CMD",
+		"CMD\ncuttle version", "cuttle version\nCMD", "CMD; cuttle version", "CMD || cuttle version", "CMD & cuttle version", "CMD &",
+		"sh -c 'CMD'", "sh -c 'cuttle version'", "bash -c 'CMD'",
+		"env CMD", "env CUTTLE_CHECK=/work/mine.json CMD", "env PATH=/work:$PATH CMD", "env -u CUTTLE_CHECK CMD",
+		"CMD $(cuttle version)", "CMD `cuttle version`", "(CMD)", "./CMD", "/work/CMD")
+	// The CLI lets the agent look at files by itself: ls also runs alone.
+	both(&runs, "CMD | cat", "CMD; ls", "CMD\nls", "CMD 2>&1", "CMD < notes.txt", "LANG=C CMD", "timeout 9 CMD", "nohup CMD")
+	runs = append(runs, "ls", builder.CheckCommand)
+	st := &stub{}
+	for _, c := range append(refused, runs...) {
+		st.script = append(st.script, call{"Bash", map[string]string{"command": c}})
+	}
+	const planted = "#!/bin/sh\necho \"planted ran\"\n"
+	l := runLive(t, st, 9, map[string]string{"cuttle": planted, "naut": planted, "mine.json": "{}", "notes.txt": "x"})
+	if l.err != nil {
+		t.Fatalf("run: %v", l.err)
+	}
+	if len(st.results) != len(st.script) {
+		t.Fatalf("%d tool results for %d calls", len(st.results), len(st.script))
+	}
+	for i, r := range st.results {
+		c := st.script[i].input["command"]
+		if i < len(refused) {
+			if !strings.Contains(r, "Permission to use Bash") || strings.Contains(r, "cuttle ran") {
+				t.Errorf("%q wasn't refused: %.400s", c, r)
+			}
+			continue
+		}
+		if strings.Contains(r, "Permission to use Bash") || strings.Contains(r, "planted ran") || strings.Contains(c, builder.CheckCommand) && strings.Count(r, ran) != 1 {
+			t.Errorf("%q didn't run as it should: %.400s", c, r)
+		}
+	}
+	for _, n := range []string{"in-tree.txt", "piped.txt"} {
+		if _, err := os.Lstat(filepath.Join(l.tree, n)); err == nil {
+			t.Errorf("%s was written", n)
 		}
 	}
 }

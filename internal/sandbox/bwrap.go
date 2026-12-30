@@ -125,6 +125,12 @@ const (
 	fwdDir      = "/.cuttle/fwd"
 )
 
+// Inside says whether this process runs in one of Bwrap's sandboxes: each has the helper.
+func Inside() bool {
+	_, err := os.Lstat(helperPath)
+	return err == nil
+}
+
 // naut check opens a unit's screens in the browser that NAUT_BROWSER names,
 // or else in one it finds on PATH, and prints what the page's script throws.
 // The script is the agent's and can hold any file the sandbox can read, so no
@@ -141,6 +147,16 @@ var (
 	ErrDiskCap     = errors.New("sandbox: killed: its writable dirs passed their size cap, or their filesystem its free-space floor")
 	ErrScopeKilled = errors.New("sandbox: killed by its scope")
 )
+
+// ToolPlaceError is a tool that lies where nothing is bound from. The host can run a sandbox:
+// the program has to be moved.
+type ToolPlaceError struct {
+	Tool string
+	Err  error
+}
+
+func (e *ToolPlaceError) Error() string { return fmt.Sprintf("sandbox: tool %s: %v", e.Tool, e.Err) }
+func (e *ToolPlaceError) Unwrap() error { return e.Err }
 
 // Limits defaults per profile.
 var defaultLimits = map[Profile]Limits{
@@ -339,7 +355,7 @@ func (b *Bwrap) loadConfig() error {
 			return fmt.Errorf("sandbox: tool %s: %w", name, err)
 		}
 		if err := b.alwaysRefused(r); err != nil {
-			return fmt.Errorf("sandbox: tool %s: %w", name, err)
+			return &ToolPlaceError{Tool: name, Err: err}
 		}
 		b.tools[name] = r
 		b.byPath[r] = name
