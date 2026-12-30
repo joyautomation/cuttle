@@ -79,7 +79,7 @@ func TestCheckWarnsOfAPumpWithoutPipes(t *testing.T) {
 			}
 			write("system.yaml", "version: 1\ninstances:\n  - { name: a }\nassign:\n  - { unit: u, on: a }\n")
 			write("units/u/nautilus.yaml", "name: u\n")
-			write("units/u/a.mimic.json", tc.doc)
+			write("units/u/a.mimic.json", sized(tc.doc))
 			if strings.HasPrefix(tc.name, "the unit's own drawing") {
 				write("units/u/hmi/src/lib/Valve.svelte", "<svg/>")
 			}
@@ -125,7 +125,7 @@ func TestCheckStaysSmallOnAHugeScreenFile(t *testing.T) {
 	for name, text := range map[string]string{
 		"system.yaml":           "version: 1\ninstances:\n  - { name: a }\nassign:\n  - { unit: u, on: a }\n",
 		"units/u/nautilus.yaml": "name: u\n",
-		"units/u/a.mimic.json":  `{"units":[{"each":[` + values + `],"pipes":[{"points":[` + points + `]}]}]}`,
+		"units/u/a.mimic.json":  sized(`{"units":[{"each":[` + values + `],"pipes":[{"points":[` + points + `]}]}]}`),
 	} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -178,4 +178,9 @@ func TestCheckDoesNotWriteOutAHugeScreen(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sized gives a screen the size that it needs to be drawn.
+func sized(doc string) string {
+	return strings.Replace(doc, "{", `{"canvas":{"width":800,"height":600},`, 1)
 }

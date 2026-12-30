@@ -210,7 +210,7 @@ grep -q '^- .cuttle check.$' && echo "the brief NAMES it"
 mkdir -p units/fresh
 echo 'name: fresh' > units/fresh/nautilus.yaml
 grep -q New units/lift/nautilus.yaml || echo '  - { name: New, role: state, init: 1, retain: true }' >> units/lift/nautilus.yaml
-echo '{"equipment":[{"id":"P","component":"Pump","x":100,"y":100,"width":90}],"pipes":[{"points":[[400,400],[500,400]]}]}' > units/lift/pump.mimic.json
+echo '{"canvas":{"width":800,"height":600},"equipment":[{"id":"P","component":"Pump","x":100,"y":100,"width":90}],"pipes":[{"points":[[400,400],[500,400]]}]}' > units/lift/pump.mimic.json
 cuttle check 2>&1 | sed 's/^/SAID /'
 env -u CUTTLE_CHECK cuttle check > /tmp/lost 2>&1; echo "LOST $? $(head -n 1 /tmp/lost)"
 [ -e /cuttle/check.json ] && echo "FILE $(cat /cuttle/check.json)"

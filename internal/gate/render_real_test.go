@@ -57,7 +57,7 @@ func realUnits() map[string]map[string]string {
 		"stale":   unit("server: { hmi: hmi/build }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
 		"slash":   unit("server: { hmi: hmi/build/ }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/index.html": "<h1>old</h1>\n"}),
 		"deep":    unit("server: { hmi: hmi/build/client }\n", map[string]string{page: "<h1>x</h1>\n", "hmi/build/client/index.html": "<h1>old</h1>\n"}),
-		"mimic":   unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "pump.mimic.json": "{}\n"}),
+		"mimic":   unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "pump.mimic.json": `{"canvas":{"width":100,"height":100}}` + "\n"}),
 		"other":   unit("server: { hmi: out }\n", map[string]string{"out/index.html": "<h1>x</h1>\n", "ui/src/routes/+page.svelte": "<h1>y</h1>\n"}),
 		"both":    unit("server: { hmi: web }\n", map[string]string{"web/index.html": "<h1>x</h1>\n", "sub/main.st": st, "sub/nautilus.yaml": realManifest + app, "sub/" + page: "<h1>x</h1>\n"}),
 		"none":    unit("", nil),

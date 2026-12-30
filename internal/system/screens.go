@@ -73,17 +73,19 @@ func (s screenSymbol) size() (w, h float64) {
 
 type screenPipe struct {
 	Points [][]float64 `json:"points"`
-	From   *struct {
-		Equip string `json:"equip"`
-	} `json:"from"`
-	To *struct {
-		Equip string `json:"equip"`
-	} `json:"to"`
+	From   *screenEnd  `json:"from"`
+	To     *screenEnd  `json:"to"`
+}
+
+type screenEnd struct {
+	Equip string `json:"equip"`
+	Port  string `json:"port"`
 }
 
 // screens looks at every *.mimic.json of a unit.
 func (c *checker) screens(u string) {
-	var files []string
+	var files, sidecars []string
+	ownApp := false
 	walked := 0
 	own := map[string]bool{} // components the unit draws itself
 	// A link is listed but never followed, and c.read refuses it.
@@ -105,22 +107,32 @@ func (c *checker) screens(u string) {
 		}
 		if name, ok := strings.CutSuffix(d.Name(), ".svelte"); ok {
 			own[name] = true
+			ownApp = ownApp || name == "+page"
+		}
+		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".component.json") {
+			sidecars = append(sidecars, p)
 		}
 		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".mimic.json") && len(files) < maxScreens {
 			files = append(files, p)
 		}
 		return nil
 	})
+	bad := c.ports(sidecars)
+	defer bad.report(c, u)
 	for _, f := range files {
 		data, err := c.read(f)
 		if err != nil {
 			continue // naut check reports a screen that can't be read
 		}
+		c.canvas(u, f, data, ownApp)
 		var doc screenDoc
 		if json.Unmarshal(data, &doc) != nil {
 			continue
 		}
 		all, ok := doc.written()
+		if ok {
+			bad.screen(f, all)
+		}
 		if !ok || len(all.Pipes) == 0 {
 			continue
 		}
@@ -191,12 +203,12 @@ func (d *screenDoc) written() (screenPart, bool) {
 				p.Points = pts
 				if p.From != nil {
 					f := *p.From
-					f.Equip = with(f.Equip)
+					f.Equip, f.Port = with(f.Equip), with(f.Port)
 					p.From = &f
 				}
 				if p.To != nil {
 					to := *p.To
-					to.Equip = with(to.Equip)
+					to.Equip, to.Port = with(to.Equip), with(to.Port)
 					p.To = &to
 				}
 				all.Pipes = append(all.Pipes, p)
