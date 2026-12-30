@@ -432,7 +432,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	l.Lock()
 	defer l.Unlock()
 	none := saves(udir) == savesNot
-	maybe := !none && kind == kindStart && h.decide(unit, commit)
+	maybe := h.noteStarts(unit, commit, kind, udir)
 	if kept, err = h.keepBefore(unit, commit, kind, need); err != nil {
 		return kept, on, err
 	}

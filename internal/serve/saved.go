@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -548,7 +549,7 @@ func (h *NautHost) goBack(ctx context.Context, unit, commit string, k reconcile.
 		}
 		return is[by]
 	}
-	if at != nil && at.size > 0 && mine(at.from) {
+	if at != nil && at.size > 0 && mine(at.from) && h.whole(unit, *at) {
 		if none && at.name == k.Copy {
 			w.own, w.old = at, at
 			return w
@@ -580,6 +581,9 @@ func (h *NautHost) goBack(ctx context.Context, unit, commit string, k reconcile.
 		if nothing && !has {
 			return wayBack{} // it ran since, and saved nothing
 		}
+		if why == "" && !h.whole(unit, *w.mine) {
+			why = "that copy can't be read"
+		}
 		if why == "" {
 			w.own, w.old, w.older = w.mine, w.mine, o < last || !none
 			if w.older && none {
@@ -608,6 +612,12 @@ func (h *NautHost) goBack(ctx context.Context, unit, commit string, k reconcile.
 		log.Printf("cuttle: WARNING: %s: the values in the copy %s are not taken for %s: another version saved them", unit, w.old.name, short(commit))
 	}
 	return w
+}
+
+// whole: c can be read, and isn't cut off or damaged. Whether naut takes it is naut's to say.
+func (h *NautHost) whole(unit string, c savedCopy) bool {
+	b, err := readSavedFile(filepath.Join(h.beforeDir(unit), c.name))
+	return err == nil && (len(b) == 0 || json.Valid(b))
 }
 
 // onlyTried says why the values in cs[o] can't be taken for the version that saved them, "" when they can:
@@ -644,7 +654,7 @@ func (h *NautHost) onlyTried(ctx context.Context, unit string, cs []savedCopy, o
 			continue
 		}
 		seen[v] = true
-		switch h.savedBefore(look, unit, v) {
+		switch h.placeOf(look, unit, v) {
 		case savesUnknown:
 			return "whether " + short(v) + " saved values can't be read", false
 		case savesNot:
@@ -842,7 +852,7 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 	if from != nil {
 		kind = kindFailed
 	}
-	put := putBackWhole && from != nil && (k.Copy != "" || k.Own && h.ofThisTry(unit, *from, time.Now()))
+	put := putBackWhole && from != nil && h.whole(unit, *from) && (k.Copy != "" || k.Own && h.ofThisTry(unit, *from, time.Now()))
 	w := h.goBack(ctx, unit, commit, k, from, put)
 	brought := false
 	if w.own != nil && !w.older {
@@ -895,24 +905,48 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 	if w.older && h.named(unit, noteFile) == "" { // no room for the note: a link needs none
 		brought = h.bringBack(unit, *w.own)
 	}
+	if put && !brought && h.named(unit, noteFile) == "" {
+		w, theirs = h.notPutBack(unit, commit, w, *from)
+	}
 	_, back, err := h.start(ctx, unit, commit, kind, false)
 	h.logRead(unit) // no list of lost values is made after a roll-back
+	back = back || w.older && brought
 	if u != nil {
-		u.Back = back || w.older && brought
+		u.Back = back
 	}
 	if w.others {
-		u = h.startedOnOthers(unit, w, from, theirs, u)
+		u = h.startedOnOthers(unit, w, from, theirs, u, back)
 	} else if w.old != nil && err == nil {
 		u = h.startedOnNothing(unit, *w.old, u)
+	}
+	if err == nil && w.old != nil {
+		l.Lock()
+		h.noteOn(unit, func(n *startNote) { n.Back = true })
+		l.Unlock()
 	}
 	return u, err
 }
 
+// notPutBack is the way back when from was to be put back and there was no room to say so: the unit goes on
+// with now, what is saved, which another version wrote if the last one to start isn't commit itself.
+func (h *NautHost) notPutBack(unit, commit string, w wayBack, from savedCopy) (_ wayBack, now []byte) {
+	now, _ = h.readSaved(unit)
+	mine := w.mine
+	if from.size > 0 && from.from != label("") && h.sameVersion(unit, from.from, commit) {
+		mine = &from
+	}
+	if len(now) == 0 {
+		return wayBack{old: cmp.Or(mine, w.old)}, nil
+	}
+	by := wrote(h.copies(unit))
+	return wayBack{others: !h.sameVersion(unit, by, commit), by: by, mine: mine}, now
+}
+
 // startedOnOthers adds to u that the unit runs with theirs, which another version saved, and what of the
-// own values of the version that it went back to is something else in them.
-func (h *NautHost) startedOnOthers(unit string, w wayBack, from *savedCopy, theirs []byte, u *contract.Undone) *contract.Undone {
+// own values of the version that it went back to is something else in them. back: a copy was put back.
+func (h *NautHost) startedOnOthers(unit string, w wayBack, from *savedCopy, theirs []byte, u *contract.Undone, back bool) *contract.Undone {
 	if u == nil {
-		u = &contract.Undone{}
+		u = &contract.Undone{Back: back}
 		if c := cmp.Or(from, w.mine); c != nil {
 			u.At = c.at
 		}

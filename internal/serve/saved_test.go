@@ -106,19 +106,46 @@ func onStep(t *testing.T, step string, f func()) {
 }
 
 // failedSaves makes the sick version save stateB while its health is waited for.
-func (s *savedHost) failedSaves() {
+func (s *savedHost) failedSaves() { s.failedSavesThis(stateB) }
+
+func (s *savedHost) failedSavesThis(b string) {
+	saved := make(chan struct{})
+	host, again := s.r.Host.(stopsAfter)
+	if !again {
+		host.sickHost = s.r.Host.(sickHost)
+	}
+	host.saved = saved
+	s.r.Host = host
 	onStep(s.t, "copied", func() {
 		h := s.h
 		go func() {
-			for range 200 {
+			defer close(saved)
+			for range 10000 {
 				if h.Running()["u"] == "c2" {
-					s.saves(stateB)
+					s.saves(b)
 					return
 				}
 				time.Sleep(2 * time.Millisecond)
 			}
 		}()
 	})
+}
+
+// stopsAfter is a sickHost that stops c2 only once saved is closed, however slow the machine is.
+type stopsAfter struct {
+	sickHost
+	saved chan struct{}
+}
+
+func (s stopsAfter) Stop(unit string) error {
+	if s.Running()[unit] == "c2" {
+		select {
+		case <-s.saved:
+		case <-time.After(30 * time.Second):
+			return errors.New("c2 never saved (this test's fake)")
+		}
+	}
+	return s.sickHost.Stop(unit)
 }
 
 func (s *savedHost) runsA() {

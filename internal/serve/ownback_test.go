@@ -126,6 +126,7 @@ func TestARollBackThatCannotTellSaysSo(t *testing.T) {
 	}
 	t.Run("unread", func(t *testing.T) {
 		s := setup(t)
+		s.without(".start")
 		s.bare("c3")
 		var b bytes.Buffer
 		log.SetOutput(&b)
