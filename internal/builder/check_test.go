@@ -201,7 +201,11 @@ func TestWhyCuttleCheckIsNotOffered(t *testing.T) {
 type folderInTheWay struct{ ContextBuilder }
 
 func (f folderInTheWay) Build(ctx context.Context, r store.Request, tree, dir string) error {
-	if err := os.MkdirAll(filepath.Join(dir, runnerapi.CheckFile, "x"), 0o700); err != nil {
+	d := filepath.Join(dir, runnerapi.CheckFile)
+	if err := os.Mkdir(d, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(d, "half"), []byte("{"), 0o600); err != nil {
 		return err
 	}
 	return f.ContextBuilder.Build(ctx, r, tree, dir)
