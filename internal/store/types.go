@@ -337,8 +337,8 @@ type Round struct {
 	Tree   string     `json:"tree"`   // its tree hash: approving merges only this tree
 	Gate   []GateStep `json:"gate"`
 	// Drawing is set once the round's checks passed and warned of a drawing: what became of
-	// the round of its own that this is worth. DrawingBack is there while that round runs.
-	// It is never shown.
+	// the warnings, and of the round of its own that they are worth. DrawingBack is there while
+	// that round runs. It is never shown.
 	Drawing     *Drawing     `json:"drawing,omitempty"`
 	DrawingBack *DrawingBack `json:"drawing_back,omitempty"`
 }
@@ -353,14 +353,40 @@ type Drawing struct {
 	// named.
 	Also []string `json:"also,omitempty"`
 	More int      `json:"more,omitempty"`
+	// Sent are the warnings that went back to the agent, Left those that didn't, by reason.
+	Sent []DrawingWarning `json:"sent,omitempty"`
+	Left []DrawingLeft    `json:"left,omitempty"`
+	// Words is what the agent said at the end of a round that isn't shown (DrawingDropped):
+	// its own word, about a tree that nobody sees.
+	Words string `json:"words,omitempty"`
+}
+
+// DrawingLeft are the N warnings that one reason kept from the agent. Warnings lists the first.
+type DrawingLeft struct {
+	Why      string           `json:"why"`
+	N        int              `json:"n"`
+	Warnings []DrawingWarning `json:"warnings"`
 }
 
 // Drawing.State.
 const (
-	DrawingSent    = "sent"      // the next round is for them, and its end isn't decided
-	DrawingTaken   = "taken"     // the next round was for them, and is shown
-	DrawingDropped = "dropped"   // the round for them isn't shown, and is off the record: this one is
-	DrawingUnsent  = "no-runner" // no runner was there to send them to
+	DrawingSent    = "sent"    // the next round is for them, and its end isn't decided
+	DrawingTaken   = "taken"   // the next round was for them, and is shown
+	DrawingDropped = "dropped" // the round for them isn't shown, and is off the record: this one is
+	DrawingUnsent  = "unsent"  // no round was for them: Left says why
+	// DrawingNoRunner is what an older Cuttle wrote for DrawingUnsent, without Left.
+	DrawingNoRunner = "no-runner"
+)
+
+// DrawingLeft.Why.
+const (
+	LeftOld      = "old"       // main has it too, and there was no new one to go along with, or the request changed nothing near it
+	LeftStock    = "stock"     // about a page that naut makes by itself
+	LeftMany     = "many"      // over the number that goes back at once
+	LeftNoRunner = "no-runner" // no runner was there to send it to
+	LeftBudget   = "budget"    // too little of the request's budget was left
+	LeftFlagged  = "flagged"   // the round ran out of time or budget, or its runner failed
+	LeftOnce     = "once"      // there was a round for the drawing since a person last said something
 )
 
 // Drawing.Why.
@@ -392,6 +418,8 @@ type DrawingWarning struct {
 	ID      string       `json:"id"`
 	File    string       `json:"file,omitempty"`
 	Message string       `json:"message"`
+	// Old is set when main has it too: the request didn't bring it.
+	Old bool `json:"old,omitempty"`
 }
 
 // FinalMessage is the agent's last message in the fixed shape
@@ -482,6 +510,9 @@ type Diagnostic struct {
 	Line     int          `json:"line,omitempty"`
 	Message  string       `json:"message"`
 	ReqID    string       `json:"req_id,omitempty"`
+	// Stock is set when it is about a page that naut makes by itself, which no file of the
+	// unit draws.
+	Stock bool `json:"stock,omitempty"`
 }
 
 // Answer is the person's answer to one of the agent's questions.

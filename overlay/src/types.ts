@@ -17,6 +17,8 @@ export interface Attachment {
 }
 export interface Diagnostic {
 	severity: 'error' | 'warning' | 'info'; id?: string; file?: string; line?: number; message: string; req_id?: string;
+	/** about a page that naut makes by itself */
+	stock?: boolean;
 }
 export interface GateResult {
 	unit: string; step: string; ok: boolean; req_ids: string[]; diagnostics: Diagnostic[];
@@ -45,8 +47,14 @@ export interface Round {
 	/** the round ended without a tree: why (plain text) */
 	runner_failed?: string;
 	/** its checks passed and warned of a drawing: what became of the round of its own for that (internal/builder/drawing.go) */
-	drawing?: { state: 'sent' | 'taken' | 'dropped' | 'no-runner' | string; why?: string; also?: string[]; more?: number };
+	drawing?: { state: 'sent' | 'taken' | 'dropped' | 'no-runner' | string; why?: string; also?: string[]; more?: number;
+		/** what went back to the agent, and what didn't, by reason; warnings lists the first of n */
+		sent?: DrawingWarning[]; left?: { why: string; n: number; warnings: DrawingWarning[] }[];
+		/** the agent's last message of a round that isn't shown */
+		words?: string };
 }
+/** old: main has it too, so the request didn't bring it */
+export interface DrawingWarning { unit: string; step: string; id: string; file?: string; message: string; old?: boolean }
 /** source "runner": the runner says so, Cuttle can't check it */
 export interface Flag { kind: string; severity: string; detail: string; paths?: string[]; source?: string }
 /** A request's lease as the card sees it: never its ids. */

@@ -153,6 +153,17 @@
               "severity": "warning",
               "id": "hmi/render-warning",
               "message": "in a browser: \"hmi: screen / (desktop): 1 text on the drawing has a pipe running through it\""
+            },
+            {
+              "severity": "warning",
+              "id": "hmi/render-warning",
+              "message": "in the browser run, by naut or a page: \"hmi: screen / (desktop): 2 shape(s) draw far outside their drawing, up to 5564 px past a 1861 px drawing: path.wall (a coordinate passed as text, \\\"130\\\" + 8 = \\\"1308\\\", or in the wrong units)\""
+            },
+            {
+              "severity": "warning",
+              "id": "hmi/render-warning",
+              "message": "in the browser run, by naut or a page: \"hmi: screen /parameters (desktop): 4 controls and texts sit below the bottom of a 1920×1080 window\"",
+              "stock": true
             }
           ]
         },
@@ -167,7 +178,58 @@
       "moves": "unsure",
       "drawing": {
         "state": "dropped",
-        "why": "failed"
+        "why": "failed",
+        "sent": [
+          {
+            "unit": "lift-station",
+            "step": "screens",
+            "id": "hmi/render-warning",
+            "message": "in a browser: \"hmi: screen / (desktop): 1 text on the drawing has a pipe running through it\""
+          },
+          {
+            "unit": "lift-station",
+            "step": "check",
+            "id": "mimics/warning",
+            "file": "pumps.mimic.json",
+            "message": "pumps.mimic.json: equipment P2 has a binding that nothing shows"
+          },
+          {
+            "unit": "lift-station",
+            "step": "screens",
+            "id": "hmi/render-warning",
+            "message": "in the browser run, by naut or a page: \"hmi: screen / (desktop): 2 shape(s) draw far outside their drawing, up to 5564 px past a 1861 px drawing: path.wall (a coordinate passed as text, \\\"130\\\" + 8 = \\\"1308\\\", or in the wrong units)\"",
+            "old": true
+          }
+        ],
+        "left": [
+          {
+            "why": "old",
+            "n": 1,
+            "warnings": [
+              {
+                "unit": "lift-station",
+                "step": "check",
+                "id": "mimics/warning",
+                "file": "trend.mimic.json",
+                "message": "trend.mimic.json: equipment P9 has no examples",
+                "old": true
+              }
+            ]
+          },
+          {
+            "why": "stock",
+            "n": 1,
+            "warnings": [
+              {
+                "unit": "lift-station",
+                "step": "screens",
+                "id": "hmi/render-warning",
+                "message": "in the browser run, by naut or a page: \"hmi: screen /parameters (desktop): 4 controls and texts sit below the bottom of a 1920×1080 window\""
+              }
+            ]
+          }
+        ],
+        "words": "I moved the discharge pipe below the label.\n\n## Assumptions\n\n- The label stays where it is."
       }
     }
   ],

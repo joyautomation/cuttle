@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -43,11 +44,14 @@ const (
 	maxAlso       = 10  // files that the card names
 )
 
-// ofDrawing are the warnings about a drawing among steps.
-func ofDrawing(steps []store.GateStep) (out []store.DrawingWarning) {
+// ofDrawing are the warnings about a drawing among steps, but for those about naut's own pages.
+func ofDrawing(steps []store.GateStep) []store.DrawingWarning { return drawingIn(steps, false) }
+
+// drawingIn are those about naut's own pages, or the others.
+func drawingIn(steps []store.GateStep, stock bool) (out []store.DrawingWarning) {
 	for _, s := range steps {
 		for _, d := range s.Diagnostics {
-			if d.Severity == store.SevWarning && drawingWarnings[s.Step][d.ID] {
+			if d.Stock == stock && d.Severity == store.SevWarning && drawingWarnings[s.Step][d.ID] {
 				u := s.Unit
 				if u == "" {
 					u = UnitOf(d.File)
@@ -67,7 +71,7 @@ func countDrawing(steps []store.GateStep) int {
 			continue
 		}
 		for _, d := range s.Diagnostics {
-			if more, _, ok := strings.Cut(d.Message, " more "); ok && d.ID == truncated {
+			if more, _, ok := strings.Cut(d.Message, " more "); ok && d.ID == truncated && !d.Stock {
 				k, _ := strconv.Atoi(more)
 				n += k
 			}
@@ -90,30 +94,101 @@ func openDrawing(r *store.Request) *store.Round {
 }
 
 // mayDraw says whether a round for the drawing may follow r's latest round, should its checks
-// pass and warn of it: all but the warnings and the runner.
-func (b *Builder) mayDraw(r store.Request) bool {
+// pass and warn of it: all but the warnings and the runner. why is for the card when it may
+// not, "" when there is nothing to say. The limit on rounds doesn't count here: the change
+// passed, and this round comes only once.
+func (b *Builder) mayDraw(r store.Request) (why string, ok bool) {
 	l := r.Latest()
-	if r.State != store.Gating || r.RevertOf != "" || l.Kind == store.RoundRevert ||
-		flagged(r.Flags, store.FlagTimedOut) || flagged(r.Flags, store.FlagOverBudget) || flagged(r.Flags, store.FlagRunnerFailed) {
-		return false
+	if r.State != store.Gating || r.RevertOf != "" || l.Kind == store.RoundRevert {
+		return "", false
 	}
 	// Once for each thing that a person says. A rebase isn't a word of a person's.
 	for i := len(r.Rounds) - 1; i >= 0; i-- {
 		x := r.Rounds[i]
-		if x.Drawing != nil {
-			return false
+		if x.Drawing != nil && x.Drawing.State != store.DrawingUnsent && x.Drawing.State != store.DrawingNoRunner {
+			return store.LeftOnce, false
 		}
 		if x.Kind != store.RoundGate && x.Kind != store.RoundRestart && x.Kind != store.RoundRebase {
 			break
 		}
 	}
-	return roundsSinceInput(r) < b.MaxRounds && b.drawingBudget(r) >= float64(runnerapi.MinLeaseMicro)/1e6
+	switch {
+	case flagged(r.Flags, store.FlagTimedOut) || flagged(r.Flags, store.FlagOverBudget) || flagged(r.Flags, store.FlagRunnerFailed):
+		return store.LeftFlagged, false
+	case b.drawingBudget(r) < float64(runnerapi.MinLeaseMicro)/1e6:
+		return store.LeftBudget, false
+	}
+	return "", true
 }
 
 // drawingBudget is what a round for the drawing may cost: half of what is left. Nobody asked
 // for that round, so what a person says next must still get one: a request without budget
 // fails there, and with it the change that passed.
 func (b *Builder) drawingBudget(r store.Request) float64 { return b.capLeft(r) / 2 }
+
+// drawingFound is what becomes of the warnings about a drawing that a gate gave.
+type drawingFound struct {
+	send []store.DrawingWarning // worth a round, at most maxDrawing: those that the base doesn't have come first
+	left []store.DrawingLeft
+}
+
+// leave adds ws to those that don't go back, for why.
+func (f *drawingFound) leave(why string, ws []store.DrawingWarning) {
+	if len(ws) == 0 {
+		return
+	}
+	n := len(ws)
+	f.left = append(f.left, store.DrawingLeft{Why: why, N: n, Warnings: slices.Clone(ws[:min(n, maxDrawing)])})
+}
+
+// sortDrawing says which warnings about drawings in steps, the gate's of r's latest round, go
+// back to the agent. Only a new one is worth a round. One that main has too goes along when the
+// request, which changed the files changed, touched the file that it names, or, when it names
+// none, a drawing of its unit: which files draw a page, only naut knows.
+func (b *Builder) sortDrawing(ctx context.Context, r, was store.Request, steps []store.GateStep, changed []string) (f drawingFound, err error) {
+	all := ofDrawing(steps)
+	why, ok := b.mayDraw(r)
+	if !ok {
+		if why != "" {
+			f.leave(why, all)
+			f.leave(store.LeftStock, drawingIn(steps, true))
+		}
+		return f, nil
+	}
+	fresh, err := b.freshDrawing(ctx, r, was, steps)
+	if err != nil {
+		return f, err
+	}
+	isNew := map[store.DrawingWarning]int{}
+	for _, w := range fresh {
+		isNew[w]++
+	}
+	var along, old []store.DrawingWarning
+	for _, w := range all {
+		if isNew[w] > 0 {
+			isNew[w]--
+			continue
+		}
+		near := slices.ContainsFunc(changed, func(p string) bool {
+			// naut names a file by its place in the unit, cuttle check by that in the repo.
+			return w.File != "" && (p == w.File || p == path.Join("units", w.Unit, w.File)) || w.File == "" && UnitOf(p) == w.Unit && drawingFile(p)
+		})
+		w.Old = true
+		if near && len(fresh) > 0 {
+			along = append(along, w)
+		} else {
+			old = append(old, w)
+		}
+	}
+	f.send = append(fresh, along...)
+	if len(f.send) > maxDrawing {
+		f.leave(store.LeftMany, f.send[maxDrawing:])
+		f.send = f.send[:maxDrawing]
+	}
+	f.leave(store.LeftOld, old)
+	f.leave(store.LeftStock, drawingIn(steps, true))
+	return f, nil
+}
 
 // freshDrawing are the warnings about drawings in steps, the gate's of r's latest round, that
 // the base doesn't have. Nothing keeps those of the base, so the gate looks at it, at the
@@ -165,12 +240,30 @@ func (b *Builder) freshDrawing(ctx context.Context, r, was store.Request, steps 
 
 // sendDrawing marks round x as one whose warnings about the drawing went back to the agent.
 // flags are the request's as they are then: they are those of x's tree.
-func sendDrawing(x *store.Round, fresh []store.DrawingWarning, flags []store.Flag) {
-	if len(fresh) > maxDrawing {
-		fresh = fresh[:maxDrawing]
+func sendDrawing(x *store.Round, f drawingFound, flags []store.Flag) {
+	x.Drawing = &store.Drawing{State: store.DrawingSent, Sent: slices.Clone(f.send), Left: f.left}
+	x.DrawingBack = &store.DrawingBack{Flags: slices.Clone(flags), Warnings: slices.Clone(f.send)}
+}
+
+// maxWords is how much of the agent's words the card keeps of a round that it doesn't show, in bytes.
+const maxWords = 4000
+
+// wordsOf is what the agent said at the end of a round, "" for nothing. What it said of what
+// moves is left out: that is about the change, and stands with the round that is shown.
+func wordsOf(m *store.FinalMessage) string {
+	if m == nil {
+		return ""
 	}
-	x.Drawing = &store.Drawing{State: store.DrawingSent}
-	x.DrawingBack = &store.DrawingBack{Flags: slices.Clone(flags), Warnings: slices.Clone(fresh)}
+	out := m.Summary
+	for _, l := range []struct {
+		head  string
+		items []string
+	}{{"Assumptions", m.Assumptions}, {"Overrides", m.Overrides}} {
+		if len(l.items) > 0 {
+			out += "\n\n## " + l.head + "\n\n- " + strings.Join(l.items, "\n- ")
+		}
+	}
+	return cutAndSay(strings.TrimSpace(out), maxWords)
 }
 
 // drawingEnded is why the latest round, the one for p's drawing, can't be shown whatever its
@@ -248,7 +341,7 @@ func setAside(x *store.Request, why string, files ...string) error {
 		p.QuestionsContained = true
 	}
 	p.CostUSD += l.CostUSD
-	p.Drawing = &store.Drawing{State: store.DrawingDropped, Why: why}
+	p.Drawing = &store.Drawing{State: store.DrawingDropped, Why: why, Sent: p.Drawing.Sent, Left: p.Drawing.Left, Words: wordsOf(l.Final)}
 	nameFiles(p.Drawing, files)
 	if p.DrawingBack != nil {
 		x.Flags = p.DrawingBack.Flags
@@ -302,7 +395,7 @@ func takeDrawing(x *store.Request, also []string) {
 	if p == nil {
 		return
 	}
-	p.Drawing, p.DrawingBack = &store.Drawing{State: store.DrawingTaken}, nil
+	p.Drawing, p.DrawingBack = &store.Drawing{State: store.DrawingTaken, Sent: p.Drawing.Sent, Left: p.Drawing.Left}, nil
 	nameFiles(p.Drawing, also)
 }
 
@@ -383,10 +476,14 @@ func writeDrawing(b *strings.Builder, p store.Round) {
 		if w.File != "" {
 			where = w.File
 		}
-		fmt.Fprintf(b, "- %s in %q: %q\n", w.ID, where, msg)
+		old := ""
+		if w.Old {
+			old = " (there before this request)"
+		}
+		fmt.Fprintf(b, "- %s in %q%s: %q\n", w.ID, where, old, msg)
 	}
 	fmt.Fprintf(b, `
-Mend that, and change nothing else. What is meant to be as it is, leave, and say so under ## Assumptions.
+Mend that, and change nothing else. A warning that was there before this request goes along because the request touched that drawing: mend it too if you can. What is meant to be as it is, leave, and say so under ## Assumptions.
 There is only one such round. If its checks fail, it leaves more warnings than there were, or it deletes or renames a file that draws, the reviewer gets round %d as it was. In a unit's folder those are %s.
 The reviewer reads only your last final message: write it for the whole change since the request began, with every section, and not for this round alone.
 `, p.N, drawsText)

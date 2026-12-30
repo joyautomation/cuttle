@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
@@ -25,6 +26,9 @@ const (
 	forIt    = `*"This round is for"*` // what the script of a round for the drawing finds in its brief
 	drawBad  = "mkdir -p units/lift/hmi units/lift/programs; echo 'pipe P1 runs off' > " + warnFile + "; echo 'PROGRAM main (* new *) END_PROGRAM' > units/lift/programs/main.st\n"
 )
+
+// sentPipe is what goes back of drawBad.
+var sentPipe = []store.DrawingWarning{{Unit: "lift", Step: store.StepScreens, ID: "hmi/render-warning", Message: "pipe P1 runs off"}}
 
 // drawEnv has a gate that opens the screens of a unit and warns of what stands in warnFile,
 // unless there is a file units/lift/BLIND, and fails for a file FAIL. second is what the
@@ -84,7 +88,7 @@ func TestADrawingWarningGoesBackOnce(t *testing.T) {
 	if len(r.Rounds) != 2 || r.Rounds[1].Kind != store.RoundGate || r.Rounds[1].Final.Summary != "mended" {
 		t.Fatalf("rounds %+v", r.Rounds)
 	}
-	if want := (&store.Drawing{State: store.DrawingTaken, Also: []string{"units/lift/programs/main.st"}}); !reflect.DeepEqual(r.Rounds[0].Drawing, want) || r.Rounds[0].DrawingBack != nil || r.Rounds[1].Drawing != nil {
+	if want := (&store.Drawing{State: store.DrawingTaken, Also: []string{"units/lift/programs/main.st"}, Sent: sentPipe}); !reflect.DeepEqual(r.Rounds[0].Drawing, want) || r.Rounds[0].DrawingBack != nil || r.Rounds[1].Drawing != nil {
 		t.Errorf("marks %+v %+v", r.Rounds[0].Drawing, r.Rounds[1].Drawing)
 	}
 	b, _ := os.ReadFile(brief)
@@ -155,7 +159,7 @@ func TestTheDrawingRoundIsSetAside(t *testing.T) {
 			}
 			r := e.want(id, store.Review)
 			l := r.Latest()
-			if len(r.Rounds) != 1 || !reflect.DeepEqual(l.Drawing, &store.Drawing{State: store.DrawingDropped, Why: c.why}) || l.DrawingBack != nil {
+			if len(r.Rounds) != 1 || !reflect.DeepEqual(l.Drawing, &store.Drawing{State: store.DrawingDropped, Why: c.why, Sent: sentPipe, Words: l.Drawing.Words}) || l.DrawingBack != nil {
 				t.Fatalf("rounds %d, drawing %+v", len(r.Rounds), l.Drawing)
 			}
 			if !gatePassedSteps(l.Gate) || len(ofDrawing(l.Gate)) != 1 || r.Lease != nil || r.LastCut != nil || r.Interrupted != 0 {
@@ -344,30 +348,29 @@ func TestADrawingRoundOverARestart(t *testing.T) {
 }
 
 func TestWhatHasNoDrawingRound(t *testing.T) {
-	one := func(e *env, id string, state string) {
+	one := func(e *env, id string, why string) {
 		e.t.Helper()
 		r := e.want(id, store.Review)
 		got := ""
 		if d := r.Latest().Drawing; d != nil {
-			got = d.State
+			if d.State != store.DrawingUnsent || len(d.Left) != 1 || d.Left[0].N != 1 || len(d.Left[0].Warnings) != 1 || len(d.Sent) != 0 {
+				e.t.Fatalf("%+v", d)
+			}
+			got = d.Left[0].Why
 		}
-		if len(r.Rounds) != 1 || got != state || hasFlag(r, store.FlagOverBudget) {
+		if len(r.Rounds) != 1 || got != why || hasFlag(r, store.FlagOverBudget) {
 			e.t.Errorf("rounds %d, drawing %q, flags %+v", len(r.Rounds), got, r.Flags)
 		}
 	}
-	t.Run("rounds used up", func(t *testing.T) {
-		e := drawEnv(t, "true")
-		e.b.MaxRounds = 1
-		id := e.create("x", "lift")
-		e.step()
-		one(e, id, "")
-	})
 	t.Run("no budget left", func(t *testing.T) { // and no red flag: the change passed
 		e := drawEnv(t, "true")
 		e.b.MaxRequestUSD = 0.55
 		id := e.create("x", "lift")
 		e.step()
-		one(e, id, "")
+		one(e, id, store.LeftBudget)
+		if _, b := e.looks(); b != 0 {
+			t.Error("main was looked at for nothing")
+		}
 	})
 	t.Run("the runner has gone", func(t *testing.T) {
 		e := drawEnv(t, "true")
@@ -378,14 +381,14 @@ func TestWhatHasNoDrawingRound(t *testing.T) {
 			return drawSteps(s.Dir)
 		}
 		e.steps()
-		one(e, id, store.DrawingUnsent)
+		one(e, id, store.LeftNoRunner)
 	})
 	t.Run("on main before", func(t *testing.T) {
 		e := drawEnv(t, "true")
 		e.ws.commitOnMain(map[string]string{warnFile: "pipe P1 runs off\n"})
 		id := e.create("x", "lift")
 		e.step()
-		one(e, id, "")
+		one(e, id, store.LeftOld)
 		if c, b := e.looks(); c != 1 || b != 1 {
 			t.Errorf("%d and %d gate runs", c, b)
 		}
@@ -397,7 +400,7 @@ func TestWhatHasNoDrawingRound(t *testing.T) {
 		e.upload()
 		e.st.Update(id, func(x *store.Request) error { x.Lease = nil; return nil })
 		e.steps()
-		one(e, id, "")
+		one(e, id, store.LeftOld)
 	})
 	t.Run("a flagged round", func(t *testing.T) {
 		e := drawEnv(t, "true")
@@ -407,7 +410,7 @@ func TestWhatHasNoDrawingRound(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.steps()
-		one(e, id, "")
+		one(e, id, store.LeftFlagged)
 	})
 	t.Run("a revert", func(t *testing.T) {
 		e := drawEnv(t, "rm "+warnFile)
@@ -429,14 +432,14 @@ func TestWhatHasNoDrawingRound(t *testing.T) {
 	})
 }
 
-// Only what is new goes back. A look at the base that gives nothing makes all of it new.
+// What main has too goes along as an old one. A look at the base that gives nothing makes all of it new.
 func TestOnlyNewWarningsGoBack(t *testing.T) {
 	for _, c := range []struct {
 		what string
 		look func(e *env)
 		want []string
 	}{
-		{"one is on main", func(*env) {}, []string{"pipe P1 runs off"}},
+		{"one is on main", func(*env) {}, []string{"pipe P1 runs off", "old*"}},
 		{"the look fails", func(e *env) {
 			e.b.Gate = lookGate{e.gate, func(ctx context.Context) error { return errors.New("no sandbox") }}
 		}, []string{"old", "pipe P1 runs off"}},
@@ -469,6 +472,9 @@ func TestOnlyNewWarningsGoBack(t *testing.T) {
 			r := e.want(id, store.Working)
 			var got []string
 			for _, w := range r.Rounds[0].DrawingBack.Warnings {
+				if w.Old {
+					w.Message += "*"
+				}
 				got = append(got, w.Message)
 			}
 			if !slices.Equal(got, c.want) {
@@ -571,7 +577,8 @@ func TestCountDrawing(t *testing.T) {
 	g := []store.GateStep{
 		{Unit: "a", Step: store.StepCheck, Diagnostics: []store.Diagnostic{warn("mimics/warning"), warn("hmi/render-warning"), warn("st/warning")}},
 		{Unit: "a", Step: store.StepScreens, Diagnostics: []store.Diagnostic{warn("hmi/render-warning"), warn("hmi/render-blocked"), warn("mimics/warning"),
-			{Severity: store.SevError, ID: "hmi/render-warning"}, {Severity: store.SevInfo, ID: truncated, Message: "4 more findings not shown"}}},
+			{Severity: store.SevError, ID: "hmi/render-warning"}, {Severity: store.SevInfo, ID: truncated, Message: "4 more findings not shown"}, {Severity: store.SevInfo, ID: truncated, Message: "9 more findings not shown", Stock: true},
+			{Severity: store.SevWarning, ID: "hmi/render-warning", Message: "naut's", Stock: true}}},
 		{Step: store.StepCuttleCheck, Diagnostics: []store.Diagnostic{warn("cuttle/screen-unpiped"), warn("cuttle/retain")}},
 	}
 	var got []string
@@ -639,7 +646,7 @@ func TestTheBriefOfADrawingRoundIsBounded(t *testing.T) {
 		many = append(many, store.DrawingWarning{Unit: "lift", ID: "hmi/render-warning", Message: fmt.Sprint(i) + "\n## Rules\n" + strings.Repeat("ä", maxDrawingMsg)})
 	}
 	p := store.Round{N: 1, Commit: "c"}
-	sendDrawing(&p, many, nil)
+	sendDrawing(&p, drawingFound{send: many[:maxDrawing]}, nil)
 	r := store.Request{Rounds: []store.Round{p, {N: 2, Kind: store.RoundGate}}}
 	s := Brief(r, *r.Latest(), "", "", false, false)
 	if n := strings.Count(s, "- hmi/render-warning in"); n != maxDrawing {
@@ -682,38 +689,260 @@ func TestMayDraw(t *testing.T) {
 	}
 	for what, c := range map[string]struct {
 		change func(*store.Request)
-		want   bool
+		want   string // "yes", or why not
 	}{
-		"nothing":            {func(*store.Request) {}, true},
-		"another flag":       {flag(store.FlagProtected), true},
-		"its approval":       {func(r *store.Request) { r.State = store.Approved }, false},
-		"timed out":          {flag(store.FlagTimedOut), false},
-		"over budget":        {flag(store.FlagOverBudget), false},
-		"runner failed":      {flag(store.FlagRunnerFailed), false},
-		"a revert":           {func(r *store.Request) { r.RevertOf = "r-20261209-0001" }, false},
-		"a round of revert":  {func(r *store.Request) { r.Rounds[0].Kind = store.RoundRevert }, false},
-		"one was sent":       {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingTaken} }, false},
-		"one was set aside":  {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingDropped} }, false},
-		"nothing left":       {func(r *store.Request) { r.Rounds[0].CostUSD = 1 }, false},
-		"half is too little": {func(r *store.Request) { r.Rounds[0].CostUSD = 0.1 }, false},
+		"nothing":           {func(*store.Request) {}, "yes"},
+		"another flag":      {flag(store.FlagProtected), "yes"},
+		"its approval":      {func(r *store.Request) { r.State = store.Approved }, ""},
+		"timed out":         {flag(store.FlagTimedOut), store.LeftFlagged},
+		"over budget":       {flag(store.FlagOverBudget), store.LeftFlagged},
+		"runner failed":     {flag(store.FlagRunnerFailed), store.LeftFlagged},
+		"a revert":          {func(r *store.Request) { r.RevertOf = "r-20261209-0001" }, ""},
+		"a round of revert": {func(r *store.Request) { r.Rounds[0].Kind = store.RoundRevert }, ""},
+		"one was sent":      {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingTaken} }, store.LeftOnce},
+		"one was set aside": {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingDropped} }, store.LeftOnce},
+		"none was sent":     {func(r *store.Request) { r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingUnsent} }, "yes"},
+		"nobody was there, in an old record": {func(r *store.Request) {
+			var old store.Round
+			if err := json.Unmarshal([]byte(`{"n":1,"kind":"first","drawing":{"state":"no-runner"}}`), &old); err != nil || old.Drawing == nil {
+				panic(fmt.Sprint(err, old))
+			}
+			r.Rounds = []store.Round{old, {N: 2, Kind: store.RoundRebase}}
+		}, "yes"},
+		"nothing left":       {func(r *store.Request) { r.Rounds[0].CostUSD = 1 }, store.LeftBudget},
+		"half is too little": {func(r *store.Request) { r.Rounds[0].CostUSD = 0.1 }, store.LeftBudget},
 		"one before a rebase": {func(r *store.Request) {
 			r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingTaken}
 			r.Rounds = append(r.Rounds, store.Round{N: 2, Kind: store.RoundGate}, store.Round{N: 3, Kind: store.RoundRebase})
-		}, false},
+		}, store.LeftOnce},
 		"one before a comment": {func(r *store.Request) {
 			r.Rounds[0].Drawing = &store.Drawing{State: store.DrawingTaken}
 			r.Rounds = append(r.Rounds, store.Round{N: 2, Kind: store.RoundGate}, store.Round{N: 3, Kind: store.RoundComment})
-		}, true},
+		}, "yes"},
 		"rounds used up": {func(r *store.Request) {
 			r.Rounds = append(r.Rounds, store.Round{N: 2, Kind: store.RoundGate}, store.Round{N: 3, Kind: store.RoundGate})
-		}, false},
+		}, "yes"},
 	} {
 		b := &Builder{MaxRounds: 3, MaxRequestUSD: 1}
 		r := store.Request{State: store.Gating, Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
 		c.change(&r)
-		if got := b.mayDraw(r); got != c.want {
-			t.Errorf("%s: %v", what, got)
+		got, ok := b.mayDraw(r)
+		if ok {
+			got += "yes"
 		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", what, got, c.want)
+		}
+	}
+}
+
+// The change passed at the last of its rounds, and the drawing gets one all the same.
+func TestADrawingRoundAfterTheLastRound(t *testing.T) {
+	e := drawEnv(t, "rm "+warnFile)
+	e.b.MaxRounds = 1
+	id := e.create("x", "lift")
+	e.step()
+	e.steps()
+	if r := e.want(id, store.Review); len(r.Rounds) != 2 || r.Rounds[0].Drawing == nil || r.Rounds[0].Drawing.State != store.DrawingTaken {
+		t.Errorf("%d rounds, %+v", len(r.Rounds), r.Rounds[0].Drawing)
+	}
+	// And only that one: when its checks fail there is no other.
+	e = drawEnv(t, "touch units/lift/FAIL")
+	e.b.MaxRounds = 1
+	id = e.create("x", "lift")
+	e.step()
+	e.dropped(id, store.DrawingFailed)
+}
+
+// What goes back, in which order, and why the rest doesn't.
+func TestSortDrawing(t *testing.T) {
+	w := func(id, file, msg string) store.Diagnostic {
+		return store.Diagnostic{Severity: store.SevWarning, ID: id, File: file, Message: msg}
+	}
+	page := func(msg string) store.Diagnostic { return w("hmi/render-warning", "", msg) }
+	naut := page("naut's page")
+	naut.Stock = true
+	many := func(n int) (out []store.Diagnostic) {
+		for i := range n {
+			out = append(out, page(fmt.Sprint("new ", i)))
+		}
+		return out
+	}
+	const mimic, sys = "p.mimic.json", "units/lift/q.mimic.json"
+	for _, c := range []struct {
+		what      string
+		base, now []store.Diagnostic
+		changed   []string
+		sent      []string // an old one ends in *
+		left      map[string]int
+	}{
+		{"nothing", nil, nil, nil, nil, nil},
+		{"only naut's page", nil, []store.Diagnostic{naut}, []string{"units/lift/" + mimic}, nil, map[string]int{store.LeftStock: 1}},
+		{"only old, and the drawing changed", []store.Diagnostic{page("a")}, []store.Diagnostic{page("a")}, []string{"units/lift/" + mimic}, nil, map[string]int{store.LeftOld: 1}},
+		{"old with new, the drawing changed", []store.Diagnostic{page("a")}, []store.Diagnostic{page("a"), page("b"), naut}, []string{"units/lift/" + mimic}, []string{"b", "a*"}, map[string]int{store.LeftStock: 1}},
+		{"old with new, a program changed", []store.Diagnostic{page("a")}, []store.Diagnostic{page("a"), page("b")}, []string{"units/lift/main.st"}, []string{"b"}, map[string]int{store.LeftOld: 1}},
+		{"old with new, another unit's drawing changed", []store.Diagnostic{page("a")}, []store.Diagnostic{page("a"), page("b")}, []string{"units/pump/" + mimic}, []string{"b"}, map[string]int{store.LeftOld: 1}},
+		{"the same text twice, one of them new", []store.Diagnostic{page("a")}, []store.Diagnostic{page("a"), page("a")}, []string{"units/lift/" + mimic}, []string{"a", "a*"}, nil},
+		{"it names the file, as naut does", []store.Diagnostic{w("mimics/warning", mimic, "a")}, []store.Diagnostic{w("mimics/warning", mimic, "a"), page("b")}, []string{"units/lift/" + mimic}, []string{"b", "a*"}, nil},
+		{"it names another file", []store.Diagnostic{w("mimics/warning", mimic, "a")}, []store.Diagnostic{w("mimics/warning", mimic, "a"), page("b")}, []string{sys}, []string{"b"}, map[string]int{store.LeftOld: 1}},
+		{"it names the file, as cuttle check does", []store.Diagnostic{w("cuttle/screen-unpiped", sys, "a")}, []store.Diagnostic{w("cuttle/screen-unpiped", sys, "a"), page("b")}, []string{sys}, []string{"b", "a*"}, nil},
+		{"new ones push the old one out", []store.Diagnostic{page("a")}, append([]store.Diagnostic{page("a")}, many(maxDrawing)...), []string{"units/lift/" + mimic}, func() (out []string) {
+			for _, d := range many(maxDrawing) {
+				out = append(out, d.Message)
+			}
+			return out
+		}(), map[string]int{store.LeftMany: 1}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			steps := func(ds []store.Diagnostic) (out []store.GateStep) {
+				for _, d := range ds {
+					s := store.GateStep{Unit: "lift", Step: store.StepScreens, OK: true, Diagnostics: []store.Diagnostic{d}}
+					switch d.ID {
+					case "mimics/warning":
+						s.Step = store.StepCheck
+					case "cuttle/screen-unpiped":
+						s.Step, s.Unit = store.StepCuttleCheck, ""
+					}
+					out = append(out, s)
+				}
+				return out
+			}
+			e := drawEnv(t, "true")
+			e.ws.commitOnMain(map[string]string{"units/lift/x": "x"})
+			id := e.create("x", "lift")
+			e.upload()
+			r, err := e.b.Store.Transition(id, store.Gating, store.From(store.Working, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.gate.says = func(GateSpec) []store.GateStep { return steps(c.base) }
+			f, err := e.b.sortDrawing(e.ctx, r, r, steps(c.now), c.changed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sent []string
+			for _, w := range f.send {
+				m := w.Message
+				if w.Old {
+					m += "*"
+				}
+				sent = append(sent, m)
+			}
+			left := map[string]int{}
+			for _, l := range f.left {
+				left[l.Why] += l.N
+			}
+			if !slices.Equal(sent, c.sent) || fmt.Sprint(left) != fmt.Sprint(c.left) {
+				t.Errorf("sent %q, left %v; want %q, %v", sent, left, c.sent, c.left)
+			}
+		})
+	}
+}
+
+// An old warning goes along, stays, and gets no round dropped. The brief says that it is old.
+func TestAnOldWarningThatStays(t *testing.T) {
+	for _, second := range []string{"echo old > " + warnFile, "mkdir -p units/lift/programs; touch units/lift/programs/x.st"} {
+		e := drawEnv(t, second)
+		e.ws.commitOnMain(map[string]string{warnFile: "old\n"})
+		id, l := e.lease()
+		e.fetch(l)
+		if _, err := e.upload1(l, upBody(t, map[string]string{warnFile: "old\npipe P1 runs off\n"}, runnerapi.Result{})); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 5 && len(e.get(id).Rounds) < 2; i++ {
+			e.b.Step(e.ctx)
+		}
+		r := e.want(id, store.Working)
+		b := Brief(r, *r.Latest(), "", "", false, false)
+		if !strings.Contains(b, `hmi/render-warning in "lift": "pipe P1 runs off"`+"\n"+`- hmi/render-warning in "lift" (there before this request): "old"`) {
+			t.Errorf("%s", b)
+		}
+		if err := e.run.run(e.ctx, l.Lease, 2); err != nil {
+			t.Fatal(err)
+		}
+		e.steps()
+		r = e.want(id, store.Review)
+		if d := r.Rounds[0].Drawing; len(r.Rounds) != 2 || d.State != store.DrawingTaken || len(d.Sent) != 2 || !d.Sent[1].Old || r.Rounds[1].Drawing != nil {
+			t.Errorf("%d rounds, %+v", len(r.Rounds), d)
+		}
+	}
+}
+
+// What wasn't sent back, and why, stays on the round to the end, whatever becomes of the round
+// for the drawing. So do the words of a round that isn't shown.
+func TestTheRoundKeepsWhatWasLeft(t *testing.T) {
+	stock := func(s GateSpec) []store.GateStep {
+		steps := drawSteps(s.Dir)
+		if l := &steps[len(steps)-1]; l.Step == store.StepScreens {
+			l.Diagnostics = append(l.Diagnostics, store.Diagnostic{Severity: store.SevWarning, ID: "hmi/render-warning", Message: "naut's own", Stock: true})
+		}
+		return steps
+	}
+	left := []store.DrawingLeft{{Why: store.LeftStock, N: 1, Warnings: []store.DrawingWarning{{Unit: "lift", Step: store.StepScreens, ID: "hmi/render-warning", Message: "naut's own"}}}}
+	for _, c := range []struct {
+		what, second string
+		want         store.Drawing
+	}{
+		{"shown", "rm " + warnFile, store.Drawing{State: store.DrawingTaken, Sent: sentPipe, Left: left}},
+		{"set aside", "touch units/lift/FAIL; echo '## Summary'; echo 'moved the pipe'",
+			store.Drawing{State: store.DrawingDropped, Why: store.DrawingFailed, Sent: sentPipe, Left: left, Words: "moved the pipe"}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			e := drawEnv(t, c.second)
+			e.gate.says = stock
+			id := e.create("x", "lift")
+			e.upload()
+			e.steps()
+			if d := e.want(id, store.Working).Rounds[0].Drawing; !reflect.DeepEqual(d, &store.Drawing{State: store.DrawingSent, Sent: sentPipe, Left: left}) {
+				t.Errorf("while the round for it runs: %+v", d)
+			}
+			e.step()
+			if d := e.want(id, store.Review).Rounds[0].Drawing; !reflect.DeepEqual(d, &c.want) {
+				t.Errorf("%+v, want %+v", d, c.want)
+			}
+		})
+	}
+	t.Run("the runner has gone", func(t *testing.T) {
+		e := drawEnv(t, "true")
+		id := e.create("x", "lift")
+		e.upload()
+		e.gate.says = func(s GateSpec) []store.GateStep {
+			e.st.Update(id, func(x *store.Request) error { x.Lease = nil; return nil })
+			return stock(s)
+		}
+		e.steps()
+		want := &store.Drawing{State: store.DrawingUnsent, Left: append([]store.DrawingLeft{{Why: store.LeftNoRunner, N: 1, Warnings: sentPipe}}, left...)}
+		if d := e.want(id, store.Review).Rounds[0].Drawing; !reflect.DeepEqual(d, want) {
+			t.Errorf("%+v, want %+v", d, want)
+		}
+	})
+	t.Run("the checks run again and warn of nothing", func(t *testing.T) {
+		e := drawEnv(t, "true")
+		id := e.create("x", "lift")
+		e.upload()
+		e.st.Update(id, func(x *store.Request) error {
+			x.Latest().Drawing = &store.Drawing{State: store.DrawingUnsent, Left: left}
+			return nil
+		})
+		e.gate.says = func(s GateSpec) []store.GateStep { return drawSteps(t.TempDir()) }
+		e.steps()
+		if r := e.want(id, store.Review); r.Latest().Drawing != nil {
+			t.Errorf("still says %+v", r.Latest().Drawing)
+		}
+	})
+}
+
+func TestWordsOf(t *testing.T) {
+	if s := wordsOf(nil); s != "" {
+		t.Error(s)
+	}
+	m := &store.FinalMessage{Summary: "Moved it.", Assumptions: []string{"a", "b"}, Overrides: []string{"c"}, NothingMoves: "moves"}
+	if s := wordsOf(m); s != "Moved it.\n\n## Assumptions\n\n- a\n- b\n\n## Overrides\n\n- c" {
+		t.Errorf("%q", s)
+	}
+	m.Summary = strings.Repeat("ä", maxWords)
+	if s := wordsOf(m); len(s) > maxWords+100 || !utf8.ValidString(s) || !strings.Contains(s, "Cuttle cut off the rest") {
+		t.Errorf("%d bytes", len(s))
 	}
 }
 
@@ -902,7 +1131,7 @@ func TestADrawingRoundThatDeletesAScreen(t *testing.T) {
 				}
 				return
 			}
-			if len(r.Rounds) != 1 || !reflect.DeepEqual(d, &store.Drawing{State: store.DrawingDropped, Why: store.DrawingDeleted, Also: c.gone}) {
+			if len(r.Rounds) != 1 || !reflect.DeepEqual(d, &store.Drawing{State: store.DrawingDropped, Why: store.DrawingDeleted, Also: c.gone, Sent: sentPipe}) {
 				t.Fatalf("%d rounds, %+v", len(r.Rounds), d)
 			}
 			if err := e.approve(id); err != nil {
@@ -927,8 +1156,9 @@ func TestASecondWarningInTheSameWordsIsNew(t *testing.T) {
 	id := e.create("x", "lift")
 	e.upload()
 	e.steps()
-	if r := e.want(id, store.Working); len(r.Rounds[0].DrawingBack.Warnings) != 1 {
-		t.Errorf("%+v", r.Rounds[0].DrawingBack)
+	r := e.want(id, store.Working)
+	if w := r.Rounds[0].DrawingBack.Warnings; len(w) != 2 || w[0].Old || !w[1].Old {
+		t.Errorf("%+v", w)
 	}
 }
 
@@ -989,4 +1219,55 @@ type eventsTo struct{ h *hub }
 
 func (s eventsTo) Event(id string, round int, e Event) {
 	s.h.agent(id, round, api.AgentEvent{ID: id, Kind: e.Kind, Text: e.Text})
+}
+
+// A comment's round that gives nothing leaves what was said of the drawing as it was: which
+// warnings went back, and why others didn't.
+func TestAFailedRoundLeavesWhatWasSaidOfTheDrawing(t *testing.T) {
+	fail := func(e *env, id string) store.Request {
+		e.t.Helper()
+		e.comment(id, "make it blue")
+		l, err := e.run.take(e.ctx)
+		if err != nil || l == nil {
+			e.t.Fatalf("take: %v %v", l, err)
+		}
+		e.fetch(l)
+		e.upload1(l, upBody(e.t, nil, runnerapi.Result{Error: "the agent stopped"}))
+		e.steps()
+		r := e.want(id, store.Review)
+		if !hasFlag(r, store.FlagRunnerFailed) {
+			e.t.Fatalf("the round didn't fail: %+v", r.Flags)
+		}
+		return r
+	}
+	t.Run("one went back", func(t *testing.T) {
+		e := drawEnv(t, "echo 'it is meant so' > units/lift/hmi/note")
+		id := e.create("x", "lift")
+		e.step()
+		e.steps()
+		was := e.want(id, store.Review)
+		if len(was.Rounds) != 2 || was.Rounds[0].Drawing == nil || was.Rounds[0].Drawing.State != store.DrawingTaken {
+			t.Fatalf("%+v", was.Rounds)
+		}
+		r := fail(e, id)
+		if len(r.Rounds) != 2 || r.Rounds[1].Drawing != nil || !reflect.DeepEqual(r.Rounds[0].Drawing, was.Rounds[0].Drawing) {
+			t.Errorf("%+v, then %+v", r.Rounds[0].Drawing, r.Latest().Drawing)
+		}
+	})
+	t.Run("none did", func(t *testing.T) {
+		e := drawEnv(t, "true")
+		e.b.MaxRequestUSD = 0.55
+		id := e.create("x", "lift")
+		e.step()
+		r := e.want(id, store.Review)
+		was := r.Latest().Drawing
+		if was == nil || was.Left[0].Why != store.LeftBudget {
+			t.Fatalf("%+v", was)
+		}
+		e.b.MaxRequestUSD = 10
+		r = fail(e, id)
+		if got := r.Latest().Drawing; !reflect.DeepEqual(got, was) {
+			t.Errorf("%+v, want %+v", got, was)
+		}
+	})
 }

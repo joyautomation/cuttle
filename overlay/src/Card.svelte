@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
-	import { askedBeside, besideText, drawingLine } from './card';
+	import { askedBeside, besideText, drawingLine, drawingNotes } from './card';
 	import { changeLines, reportedState } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -210,6 +210,7 @@
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
 	const forDrawing = $derived(d ? drawingLine(d) : undefined);
+	const drawn = $derived(d ? drawingNotes(d) : undefined);
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
 	const unseen = $derived(screenNotices(round));
 	const moves = $derived(d?.moves ? movesOf(d.moves) : undefined);
@@ -287,6 +288,13 @@
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if naut}<p class="notice" role="status" aria-label="naut">{NAUT_MOVED[naut]}</p>{/if}
 	{#if forDrawing}<p class="notice" role="note" aria-label="Round for the drawing">{forDrawing}</p>{/if}
+	{#if drawn}
+		<div class="notice drawn" role="note" aria-label="Warnings about the drawing">
+			{#each drawn.lines as l}<p>{l}</p>{/each}
+			{#if drawn.lists.length}<details><summary><Icon name="chevron-right" size={18} />The warnings</summary>{#each drawn.lists as x}<b>{x.head}</b><ul>{#each x.items as i}<li>{i}</li>{/each}</ul>{/each}</details>{/if}
+			{#if drawn.words}<details aria-label="The round that is not shown"><summary><Icon name="chevron-right" size={18} />What the agent said of the round that isn't shown</summary><p>This is about a change that you don't see here, not about the one below.</p><div class="said"><Prose text={drawn.words} /></div></details>{/if}
+		</div>
+	{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
 	{#if d.state === 'failed'}{@render undo()}{/if}
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}
@@ -645,7 +653,7 @@
 	button.reject { color: #ff8a80; border-color: #6b3a37; background: transparent; }
 	button.primary { background: #1d4d2b; border-color: #2f7a45; } button[disabled] { opacity: 0.5; cursor: default; }
 	.move { margin: 8px 0; } .move small { opacity: .75; }
-	.notice { color: #f0b429; }
+	.notice { color: #f0b429; } .drawn details { color: #e8e6e0; }
 	.unread { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; margin: 0; padding: 10px 12px; background: #232321; border: 1px solid #666; border-radius: 8px; pointer-events: none; }
 	.unread.lost { pointer-events: auto; display: flex; gap: 8px; align-items: flex-start; }
 	.lost p { margin: 0; flex: 1; } .lost button { flex: none; min-width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; }

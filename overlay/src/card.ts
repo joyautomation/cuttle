@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
+import type { DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -48,6 +48,41 @@ export function drawingLine(d: Detail): string | undefined {
 	if (p.drawing.state === 'sent') return `${head} Round ${l.n} is for that.`;
 	if (p.drawing.state !== 'taken') return undefined;
 	return `${head} Round ${l.n} was for that.${p.drawing.also?.length ? ` It also changed ${files(p.drawing)}.` : ''}`;
+}
+
+const LEFT_WHY: Record<string, (many: boolean) => string> = {
+	old: (m) => `${m ? 'were' : 'was'} like this before this request, and ${m ? 'were' : 'was'} not sent back to the agent`,
+	stock: (m) => `${m ? 'are' : 'is'} about a page that naut makes by itself. The agent doesn't draw it, so ${m ? 'they were' : 'it was'} not sent back`,
+	many: (m) => `${m ? 'were' : 'was'} not sent back to the agent, because there were too many at once`,
+	'no-runner': (m) => `${m ? 'were' : 'was'} not sent back to the agent, because no runner was waiting`,
+	budget: (m) => `${m ? 'were' : 'was'} not sent back to the agent, because too little of the request's budget is left`,
+	flagged: (m) => `${m ? 'were' : 'was'} not sent back to the agent, because its round ran out of time or budget, or its runner failed`,
+	once: (m) => `${m ? 'were' : 'was'} not sent back to the agent, because it already had a round for the drawing`,
+};
+/** Tells the lists apart that can stand on one card. */
+const LEFT_HEAD: Record<string, string> = { old: 'like this before', stock: "naut's own page", many: 'too many at once' };
+export interface DrawingNotes { lines: string[]; lists: { head: string; items: string[] }[]; /** the agent's, of a round that isn't shown */ words: string }
+/** What of the warnings about the drawing went back to the agent, what didn't and why, and what the agent said of a round
+ * that isn't shown. Undefined when there is nothing to say. */
+export function drawingNotes(d: Detail): DrawingNotes | undefined {
+	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'cuttle'));
+	const l = rs.at(-1), p = rs.at(-2);
+	const of = l?.drawing ?? (l && p?.drawing && p.drawing.state !== 'unsent' && l.n === p.n + 1 && l.kind === 'gate' ? p.drawing : undefined);
+	if (!l || !of) return undefined;
+	const item = (w: DrawingWarning) => (w.file && w.message.startsWith(w.file) ? '' : `${clean(w.file || w.unit)}: `) + clean(w.message);
+	const count = (n: number) => `${n} ${n === 1 ? 'warning' : 'warnings'} about the drawing`;
+	const out: DrawingNotes = { lines: [], lists: [], words: of.state === 'dropped' ? of.words ?? '' : '' };
+	// Those that went along: the checks of the round that is shown tell which are still there.
+	// A step for all units has none of its own, and names each file by its place in the repo.
+	const now = new Set(l.gate.flatMap((g) => g.diagnostics.map((x) => `${g.unit || /^units\/([^/]+)\/./.exec(x.file ?? '')?.[1] || ''}\n${x.id}\n${x.message}`)));
+	const still = (of.state === 'sent' ? [] : of.sent ?? []).filter((w) => w.old && now.has(`${w.unit}\n${w.id}\n${w.message}`)).length;
+	if (still) out.lines.push(`${count(still)} ${still === 1 ? 'was' : 'were'} like this before this request, and ${still === 1 ? 'is' : 'are'} still there.`);
+	for (const x of of.left ?? []) {
+		out.lines.push(`${count(x.n)} ${LEFT_WHY[x.why]?.(x.n !== 1) ?? `${x.n === 1 ? 'was' : 'were'} not sent back to the agent`}.`);
+		out.lists.push({ head: `Not sent back${LEFT_HEAD[x.why] ? `: ${LEFT_HEAD[x.why]}` : ''}`, items: [...x.warnings.map(item), ...(x.n > x.warnings.length ? [`and ${x.n - x.warnings.length} more`] : [])] });
+	}
+	if (of.sent?.length) out.lists.unshift({ head: 'Sent back to the agent', items: of.sent.map((w) => item(w) + (w.old ? ' (there before this request)' : '')) });
+	return out.lines.length || out.lists.length || out.words ? out : undefined;
 }
 
 /** Does the latest gate pass? A gate with no results is not a pass. */
