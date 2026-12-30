@@ -235,6 +235,16 @@ func TestAUnitMadeAgainKeepsWhatItSavedBeforeTheResult(t *testing.T) {
 		if !ua.OK || s.has() != stateB || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
 			t.Errorf("%v: %+v, started on %s, lost %+v", fails, ua, s.has(), ua.Lost)
 		}
+		if fails == nil {
+			continue
+		}
+		// That wasn't kept: once git answers, the next start says it.
+		s.again()
+		s.history(true, true, nil)
+		ua = s.apply("c3", "", nil)
+		if _, remade := kindsOf(ua.Lost)[contract.LostRemade]; !ua.OK || !remade {
+			t.Errorf("git answers again: %+v, lost %+v", ua, ua.Lost)
+		}
 	}
 }
 
