@@ -143,7 +143,7 @@ func (r *Runner) work(ctx context.Context, tk *runnerapi.Lease) error {
 			return nil
 		}
 		n = next
-		r.logf("runner: lease %s: the gate failed; round %d", l.id, n)
+		r.logf("runner: lease %s: the checks sent it back; round %d", l.id, n)
 	}
 }
 

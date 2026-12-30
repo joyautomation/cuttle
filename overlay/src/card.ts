@@ -22,6 +22,33 @@ export function askedBeside(d: Detail): Beside | undefined {
 /** The line beside Approve. */
 export const besideText = (b: Beside) => `The agent asked ${b.questions.length === 1 ? '1 question' : `${b.questions.length} questions`} in round ${b.round}: see above.`;
 
+/** Why the round for the drawing isn't shown (store.Drawing). */
+const DRAWING_WHY: Record<string, string> = {
+	failed: 'Its checks failed', more: 'It left more warnings than before', unseen: 'Its screens were not all looked at, so nobody can tell whether it is better',
+	short: 'It ran out of time or budget', 'no-result': 'It gave no result', cuttle: 'Cuttle itself failed during that round', cut: 'It was cut off', nothing: 'It changed nothing',
+	undone: 'It took the whole change back', deleted: 'It deleted a page or a mimic', asked: 'It changed nothing and asked something: see below',
+};
+/** The line about the round that Cuttle starts by itself when the checks pass and warn of a drawing, so nobody wonders where
+ * a round comes from, or that there was one. */
+export function drawingLine(d: Detail): string | undefined {
+	// A clean rebase at the approval is Cuttle's own round, and says nothing of the drawing.
+	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'cuttle'));
+	const l = rs.at(-1), p = rs.at(-2);
+	const files = (x: NonNullable<Round['drawing']>) => (x.also ?? []).map(clean).join(', ') + (x.more ? ` and ${x.more} more` : '');
+	if (l?.drawing?.state === 'dropped') {
+		const why = l.drawing.why === 'deleted' && l.drawing.also?.length ? `It deleted ${files(l.drawing)}` : DRAWING_WHY[l.drawing.why ?? ''] ?? 'Its result is not shown';
+		// The checks ran once more on this change, and that is the result below.
+		const ok = gatePassed(l);
+		return `${ok ? 'The checks passed' : 'At first the checks passed'} and warned of the drawing, so the agent got one more round for it. ${why}. This is the change from before that round${ok ? '' : ', and now its checks fail'}.`;
+	}
+	if (l?.drawing?.state === 'no-runner') return 'The checks warn of the drawing. The warnings were not sent back to the agent, because no runner was waiting.';
+	if (!l || !p?.drawing || l.n !== p.n + 1) return undefined;
+	const head = `The checks of round ${p.n} passed and warned of the drawing.`;
+	if (p.drawing.state === 'sent') return `${head} Round ${l.n} is for that.`;
+	if (p.drawing.state !== 'taken') return undefined;
+	return `${head} Round ${l.n} was for that.${p.drawing.also?.length ? ` It also changed ${files(p.drawing)}.` : ''}`;
+}
+
 /** Does the latest gate pass? A gate with no results is not a pass. */
 export function gatePassed(r: Round | undefined): boolean {
 	return !!r && r.gate.length > 0 && r.gate.every((g) => g.ok);
@@ -78,6 +105,8 @@ const notices = (g: GateResult): Diagnostic[] => g.diagnostics.filter((x) => x.i
 const SCREENS_OPENED = 'cuttle/screens-opened';
 const opened = (g: GateResult): boolean => g.diagnostics.some((x) => x.id === SCREENS_OPENED);
 const blind = (g: GateResult): boolean => notices(g).length > 0 || (g.step === 'screens' && !opened(g));
+/** The gate's only line on a step that couldn't run (internal/gate/gate.go). Such a step didn't pass. */
+const SKIPPED = 'cuttle/skipped';
 /** The gate's notice that a unit keeps naut from saying something about its screens (internal/gate/verdict.go). */
 const RULE_OFF = 'cuttle/rule-off';
 /** The gate's notice that a project in a folder of a unit was not checked (internal/gate/incomplete.go). */
@@ -97,7 +126,7 @@ export interface ReqRow { req: string; results: { unit: string; step: string; ok
 /** The words for a step. Of a screen it never says "checked" or "passed": it was opened, and nobody knows whether it is right. */
 function stepText(g: GateResult): string {
 	const step = g.step === 'hmi-build' ? 'screens build' : g.step;
-	if (!g.ok) return step + ': FAILED';
+	if (!g.ok) return step + (g.diagnostics.length && g.diagnostics.every((x) => x.id === SKIPPED) ? ': NOT run' : ': FAILED');
 	if (g.step === 'screens') return !blind(g) ? 'screens: opened in a browser' : opened(g) ? 'screens: only some opened' : 'screens: NOT opened';
 	return step + (blind(g) ? ', but not the screens' : ': passed');
 }

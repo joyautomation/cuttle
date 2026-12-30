@@ -106,6 +106,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	const moves = clone(fixture('detail_moves')); moves.id = 'r-moves'; details['r-moves'] = moves;
 	const still = clone(fixture('detail_moves_nothing')); still.id = 'r-moves-nothing'; details['r-moves-nothing'] = still;
 	const mute = clone(still); mute.id = 'r-moves-mute'; mute.moves = { lines: [], unknown: true }; details['r-moves-mute'] = mute;
+	const drawn = clone(fixture('detail_drawing')); drawn.id = 'r-drawn'; details['r-drawn'] = drawn;
+	const undrawn = clone(fixture('detail_drawing_dropped')); undrawn.id = 'r-undrawn'; details['r-undrawn'] = undrawn;
 	const bare = clone(fixture('detail_moves_no_reason')); bare.id = 'r-moves-bare'; details['r-moves-bare'] = bare;
 	const none = clone(moves); none.id = 'r-moves-none'; none.moves = { lines: moves.moves.lines.map((l) => ({ case: l.case })) }; details['r-moves-none'] = none;
 	details['r-words'].moves = { lines: [{ case: 'signal lost', how: 'assumed', answer: W('lostanswer') }, { case: 'power back' }], nothing: W('nothing'), other: [W('other')] };

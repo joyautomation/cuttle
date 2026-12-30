@@ -72,7 +72,11 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide 
 					continue
 				}
 				failed++
-				fmt.Fprintf(&b, "\n- gate %s %s failed", orNone(g.Unit), g.Step)
+				how := "failed"
+				if len(g.Diagnostics) > 0 && !slices.ContainsFunc(g.Diagnostics, func(d store.Diagnostic) bool { return d.ID != "cuttle/skipped" }) {
+					how = "was not run"
+				}
+				fmt.Fprintf(&b, "\n- gate %s %s %s", orNone(g.Unit), g.Step, how)
 				for _, d := range g.Diagnostics {
 					fmt.Fprintf(&b, "\n  - %s %s:%d %s %s", d.Severity, d.File, d.Line, d.ID, d.Message)
 				}
@@ -132,6 +136,9 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide 
 		b.WriteString("\n\nMake the change again on this tree. Your earlier change was:\n\n")
 		b.WriteString(prevDiff)
 		b.WriteString("\n")
+	}
+	if n := len(prev); n > 0 && prev[n-1].Drawing != nil && prev[n-1].Drawing.State == store.DrawingSent && prev[n-1].DrawingBack != nil && round.Kind == store.RoundGate {
+		writeDrawing(&b, prev[n-1])
 	}
 	b.WriteString(`
 ## Rules

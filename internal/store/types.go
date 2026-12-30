@@ -333,6 +333,62 @@ type Round struct {
 	Commit string     `json:"commit"` // the ingested commit on req/<id>
 	Tree   string     `json:"tree"`   // its tree hash: approving merges only this tree
 	Gate   []GateStep `json:"gate"`
+	// Drawing is set once the round's checks passed and warned of a drawing: what became of
+	// the round of its own that this is worth. DrawingBack is there while that round runs.
+	// It is never shown.
+	Drawing     *Drawing     `json:"drawing,omitempty"`
+	DrawingBack *DrawingBack `json:"drawing_back,omitempty"`
+}
+
+// Drawing says what became of the warnings about a drawing that the checks of a round gave.
+type Drawing struct {
+	State string `json:"state"`
+	// Why is the reason of DrawingDropped.
+	Why string `json:"why,omitempty"`
+	// Also are the files that the round for the drawing changed and that are no drawing, for
+	// DrawingTaken, or the screens that it deleted, for DrawingDeleted; More is how many aren't
+	// named.
+	Also []string `json:"also,omitempty"`
+	More int      `json:"more,omitempty"`
+}
+
+// Drawing.State.
+const (
+	DrawingSent    = "sent"      // the next round is for them, and its end isn't decided
+	DrawingTaken   = "taken"     // the next round was for them, and is shown
+	DrawingDropped = "dropped"   // the round for them isn't shown, and is off the record: this one is
+	DrawingUnsent  = "no-runner" // no runner was there to send them to
+)
+
+// Drawing.Why.
+const (
+	DrawingFailed   = "failed"    // its checks failed
+	DrawingMore     = "more"      // it left more warnings
+	DrawingUnseen   = "unseen"    // less was looked at, so nobody can tell
+	DrawingShort    = "short"     // it ran out of time or budget
+	DrawingNoResult = "no-result" // its runner got no tree out of it
+	DrawingCuttle   = "cuttle"    // Cuttle itself failed: its files, its tree or its checks
+	DrawingDeleted  = "deleted"   // it deleted a page or a mimic
+	DrawingCut      = "cut"       // its lease or a restart ended it
+	DrawingNothing  = "nothing"   // it changed nothing
+	DrawingUndone   = "undone"    // it took the whole change back
+	DrawingAsked    = "asked"     // it only asked questions
+)
+
+// DrawingBack is what a round for the drawing needs, and what the request goes back to
+// without it.
+type DrawingBack struct {
+	Flags    []Flag           `json:"flags"` // the request's, before that round
+	Warnings []DrawingWarning `json:"warnings"`
+}
+
+// DrawingWarning is one warning about a drawing.
+type DrawingWarning struct {
+	Unit    string       `json:"unit"`
+	Step    GateStepName `json:"step"`
+	ID      string       `json:"id"`
+	File    string       `json:"file,omitempty"`
+	Message string       `json:"message"`
 }
 
 // FinalMessage is the agent's last message in the fixed shape

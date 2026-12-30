@@ -233,6 +233,10 @@ func (b *Builder) endLease(id, leaseID string, reason runnerapi.Reason, started 
 				if cutOf(*x, reason, started) != d {
 					return errStale
 				}
+				if d.to == store.Gating {
+					applied, x.Lease = true, nil
+					return setAside(x, store.DrawingCut)
+				}
 				xl := x.Latest()
 				x.LastCut = &store.LastCut{Runner: x.Lease.Runner, Round: xl.N, Cut: store.Cut(cut), Counted: d.counted,
 					Started: d.counted, At: now}
@@ -294,7 +298,8 @@ type leaseCut struct {
 // cutOf decides the lease cut table for r's lease ending for reason. A round in
 // working with no end saved is cut: counted if the agent may have run (its
 // context was fetched, and it isn't a release before the agent started),
-// else dropped uncounted. Three counted or five uncounted cuts fail it.
+// else dropped uncounted. Three counted or five uncounted cuts fail it. The round for the
+// drawing isn't run again: the request goes on with the change from before it.
 func cutOf(r store.Request, reason runnerapi.Reason, started *bool) leaseCut {
 	l := r.Latest()
 	if r.State != store.Working || l == nil || r.Lease == nil || l.N != r.Lease.Round || endSaved(l) {
@@ -304,6 +309,9 @@ func cutOf(r store.Request, reason runnerapi.Reason, started *bool) leaseCut {
 	d.counted = r.Lease.ContextFetched != nil && !(reason == runnerapi.ReasonReleased && started != nil && !*started)
 	if d.counted && r.Interrupted+1 >= MaxInterruptions || !d.counted && r.UncountedCuts+1 >= runnerapi.UncountedCutsMax {
 		d.to = store.Failed
+	}
+	if openDrawing(&r) != nil {
+		d.to = store.Gating
 	}
 	return d
 }
@@ -325,6 +333,9 @@ func undoTake(x *store.Request) {
 // appended at the take is dropped and neither cut count goes up. It is
 // Cuttle's failure, not the runner's.
 func (b *Builder) dropTake(id, leaseID string) error {
+	if r, err := b.Store.Get(id); err == nil && openDrawing(&r) != nil {
+		return b.endLease(id, leaseID, runnerapi.ReasonReleased, nil)
+	}
 	_, err := b.Store.Transition(id, store.Queued, store.From(store.Working, func(x *store.Request) error {
 		if x.Lease == nil || x.Lease.ID != leaseID {
 			return errNoChange
@@ -360,7 +371,7 @@ func (b *Builder) undoLostTake(id, leaseID string) error {
 		unheard := b.l.unheard[leaseID]
 		b.l.mu.Unlock()
 		xl := x.Latest()
-		if !unheard || x.Lease.ContextFetched != nil || x.UndoneTakes >= runnerapi.UndoneTakesMax ||
+		if !unheard || openDrawing(x) != nil || x.Lease.ContextFetched != nil || x.UndoneTakes >= runnerapi.UndoneTakesMax ||
 			xl == nil || xl.N != x.Lease.Round || endSaved(xl) {
 			return errNoChange
 		}
@@ -1024,6 +1035,9 @@ func (b *Builder) leaseAnswer(r store.Request, l *store.Lease, kind store.RoundK
 		TimeoutS: int(b.Timeout / time.Second), ExpiresAt: l.ExpiresAt, Deadline: l.Deadline,
 		HeartbeatS: max(1, int(b.Times.Heartbeat/time.Second)), BudgetLeftUSD: max(0, b.capLeft(r)),
 		NautVersion: b.NautVersion, Limits: runnerapi.DefaultLimits()}
+	if openDrawing(&r) != nil {
+		a.BudgetLeftUSD = max(0, b.drawingBudget(r))
+	}
 	if l.Auth == string(runnerapi.AuthSubscription) {
 		// Only here: a runner from before these fields reads job.json
 		// strictly, and none of those holds a subscription token.
@@ -1131,6 +1145,10 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 // failRound ends a request whose round dir couldn't be written: "export
 // failed", as the builder's export did.
 func (b *Builder) failRound(id string, err error) error {
+	if r, gerr := b.Store.Get(id); gerr == nil && openDrawing(&r) != nil {
+		b.Logf("builder: %s: writing the files of the round for the drawing: %v", id, err)
+		return b.dropDrawing(id, store.DrawingCuttle)
+	}
 	_, terr := b.Store.Transition(id, store.Failed, store.From(store.Working, func(x *store.Request) error {
 		x.FailedReason = "export failed"
 		return nil

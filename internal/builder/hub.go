@@ -187,6 +187,14 @@ func (h *hub) changed(c store.Change) {
 		h.publish(api.StreamEvent{Name: api.EventState, Unit: c.New.Where.Unit,
 			State: &api.StateEvent{ID: c.New.ID, State: c.New.Shown(), Round: n}})
 	}
+	if c.Old != nil && latestN(*c.Old) != n {
+		// A round that was taken out leaves its number to the next one, and nothing it said.
+		h.mu.Lock()
+		if r := h.rings[c.New.ID]; r != nil && (r.round > n || r.round == n && n > latestN(*c.Old)) {
+			delete(h.rings, c.New.ID)
+		}
+		h.mu.Unlock()
+	}
 	if c.New.State.Terminal() {
 		h.mu.Lock()
 		delete(h.rings, c.New.ID)

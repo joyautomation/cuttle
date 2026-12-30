@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
-	import { askedBeside, besideText } from './card';
+	import { askedBeside, besideText, drawingLine } from './card';
 	import { changeLines, reportedState } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -209,6 +209,7 @@
 	const applyAgain = () => { const o = again; sureAgain = ''; return o && act(() => client.applyAgain(d!.id, o.result)); };
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
+	const forDrawing = $derived(d ? drawingLine(d) : undefined);
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
 	const unseen = $derived(screenNotices(round));
 	const moves = $derived(d?.moves ? movesOf(d.moves) : undefined);
@@ -285,6 +286,7 @@
 	{#if msg}<p class="err" role="alert">{msg}</p>{/if}
 	{#if notice}<p class="notice" role="status">{notice}</p>{/if}
 	{#if naut}<p class="notice" role="status" aria-label="naut">{NAUT_MOVED[naut]}</p>{/if}
+	{#if forDrawing}<p class="notice" role="note" aria-label="Round for the drawing">{forDrawing}</p>{/if}
 	{#if d.failed_reason}<p class="err">{clean(d.failed_reason)}</p>{/if}
 	{#if d.state === 'failed'}{@render undo()}{/if}
 	{#if overrode}<p class="notice" aria-label="Failed checks">{overrode}</p>{/if}

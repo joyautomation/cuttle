@@ -59,6 +59,8 @@ type Workspace interface {
 	Stage(ctx context.Context, m MergeSpec) (string, error)
 	// After: commit is old, or comes after it. An error when git couldn't look, or lacks one.
 	After(ctx context.Context, commit, old string) (bool, error)
+	// Back puts the request's branch, req/<id>, on commit again, which it was on before.
+	Back(ctx context.Context, id, commit string) error
 	// DropStage forgets the commit Stage kept for id (none is fine).
 	DropStage(ctx context.Context, id string) error
 	// Land moves main to staged, a commit Stage built for m, and to
@@ -166,6 +168,9 @@ type GateSpec struct {
 	// Revert: a person asked to take a change out. Its units are checked
 	// as always, but their screens aren't opened: that could take long.
 	Revert bool
+	// Look: only what the drawings are like is asked, of a tree that isn't the change's. The
+	// tests don't run.
+	Look bool
 }
 
 // Gate runs the gate in its sandbox.

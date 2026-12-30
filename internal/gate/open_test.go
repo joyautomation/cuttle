@@ -237,8 +237,8 @@ func TestNotOpened(t *testing.T) {
 	}
 }
 
-// Which units get a second pass: those that passed all of the first one, and where
-// naut said that a browser was missing.
+// Which units get a second pass: those whose screens were built, and where naut said that
+// a browser was missing.
 func TestWhoIsOpened(t *testing.T) {
 	with := func(k, v string) map[string]string { u := screenUnit(""); u[k] = v; return u }
 	suite := with("a_test.yaml", "x")
@@ -246,7 +246,6 @@ func TestWhoIsOpened(t *testing.T) {
 	suite["test.exit"] = "1"
 	for what, files := range map[string]map[string]string{
 		"the check fails":        with("check.json", dirty),
-		"a test fails":           suite,
 		"the build fails":        with("hmi.exit", "1"),
 		"no screen":              {"check.json": clean},
 		"a screen built outside": with("check.json", rendered(`"incomplete"`, skip("hmi", "prebuilt"))),
@@ -256,6 +255,12 @@ func TestWhoIsOpened(t *testing.T) {
 		if s := steps(o.run(t, builder.GateSpec{}), store.StepScreens, "u"); s != nil || o.looks != 0 {
 			t.Errorf("%s: %s, %d looks", what, stepText(s), o.looks)
 		}
+	}
+	// After a failed test they are opened too, so the agent gets all in one go. That passes nothing.
+	tests := newOpener(t, map[string]map[string]string{"u": suite}, answers(said("done", nil)))
+	all := tests.run(t, builder.GateSpec{})
+	if s := steps(all, store.StepScreens, "u"); s == nil || !s.OK || !strings.Contains(stepText(s), ScreensOpened) || allOK(all) || steps(all, store.StepTest, "u").OK {
+		t.Errorf("after a failed test: %+v", all)
 	}
 	// Without a browser the check's own notice stays, and naut's line.
 	o := newOpener(t, map[string]map[string]string{"u": screenUnit("")})
