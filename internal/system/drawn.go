@@ -179,7 +179,7 @@ type badPort struct {
 // symbol takes the size of one symbol that has the port.
 func (at *badPort) symbol(w, h float64) {
 	one := func(have, v float64) float64 {
-		if v <= 0 || at.sized && have != v {
+		if at.sized && have != v {
 			return -1
 		}
 		return v

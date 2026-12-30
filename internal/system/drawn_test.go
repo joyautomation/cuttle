@@ -327,6 +327,32 @@ func TestPortsLookedAtAreBounded(t *testing.T) {
 	}
 }
 
+// Where not every symbol was looked at, the sizes of those that were give no fraction.
+func TestNoFractionFromSomeOfTheSymbols(t *testing.T) {
+	ports := []string{`{"name":"right","x":80,"y":24}`}
+	for i := range maxPortsEach - 1 {
+		ports = append(ports, fmt.Sprintf(`{"name":"%d","x":0,"y":0}`, i))
+	}
+	var pieces []string
+	for i := range maxScreenItems - 1 {
+		pieces = append(pieces, fmt.Sprintf(`{"id":"%d","component":"Meter","width":80,"height":48}`, i))
+	}
+	doc := meter(strings.Join(pieces, ","), `{"from":{"equip":"0","port":"right"}}`)
+	side := `{"ports":[` + strings.Join(ports, ",") + `]}`
+	for _, tc := range []struct {
+		more, says string
+	}{{"", `write "x": 1 `}, {meter(fm+`,`+strings.Replace(fm, "FT", "G", 1), ``), `divide each pixel position`}} {
+		files := map[string]string{"Meter.component.json": side, "a.mimic.json": doc}
+		if tc.more != "" {
+			files["b.mimic.json"] = tc.more
+		}
+		got := drawnUnit(t, files)
+		if !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "error ") && strings.Contains(s, tc.says) }) {
+			t.Errorf("no %q in %q", tc.says, got[:min(len(got), 3)])
+		}
+	}
+}
+
 // Faults in drawings are counted apart from other errors, and the line that says there were more
 // is one of theirs: a follower takes a version with any number of them, and none with another
 // error that was cut off.
