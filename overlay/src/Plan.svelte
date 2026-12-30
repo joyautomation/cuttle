@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { stateLabel } from './panel';
-	import { approveLabel, fileLabel, moved, planProblem, proposed, toSend, unfinished, waitsElsewhere } from './plan';
+	import { approveLabel, fileLabel, moved, planProblem, proposed, stepsEdited, toSend, unfinished, waitsElsewhere } from './plan';
 	import { clean } from './safe';
 	import type { Draft } from './drafts.svelte';
 	import type { Detail } from './types';
@@ -12,9 +12,8 @@
 	const steps = $derived(proposed(d));
 	const view = $derived(d.plan_view);
 	// The person's edits stay until another round brings another list.
-	$effect(() => { if (steps && untrack(() => draft.stepsOf) !== d.round) { draft.steps = steps.slice(); draft.stepsOf = d.round; } });
+	$effect(() => { if (steps && untrack(() => draft.stepsOf) !== d.round) { draft.steps = steps.slice(); draft.stepsWere = steps.slice(); draft.stepsOf = d.round; } });
 	const problem = $derived(planProblem(draft.steps));
-	const edited = $derived(!!steps && JSON.stringify(steps) !== JSON.stringify(draft.steps));
 	const state = (i: number) => view?.states?.[i] ?? '';
 </script>
 
@@ -27,7 +26,7 @@
 			{#each draft.steps as _, i}
 				<li>
 					<label for="step-{d.id}-{i}">Step {i + 1}</label>
-					<textarea id="step-{d.id}-{i}" rows="4" bind:value={draft.steps[i]}></textarea>
+					<div class="grow" data-text="{draft.steps[i]} "><textarea id="step-{d.id}-{i}" rows="2" bind:value={draft.steps[i]}></textarea></div>
 					<div class="row">
 						<button aria-label="Move step {i + 1} up" disabled={wait || i === 0} onclick={() => (draft.steps = moved(draft.steps, i, -1))}>Up</button>
 						<button aria-label="Move step {i + 1} down" disabled={wait || i === draft.steps.length - 1} onclick={() => (draft.steps = moved(draft.steps, i, 1))}>Down</button>
@@ -36,7 +35,7 @@
 				</li>
 			{/each}
 		</ol>
-		{#if edited}<button disabled={wait} onclick={() => (draft.steps = steps.slice())}>Back to the agent's list</button>{/if}
+		{#if stepsEdited(draft)}<button disabled={wait} onclick={() => (draft.steps = steps.slice())}>Back to the agent's list</button>{/if}
 		<div class="actions">
 			<p>Approving the list approves no change and starts nothing. You then file one step at a time, and each step's change waits for your approval. A step's agent gets only the text of that step{d.attachments.length ? ', without the files of this request' : ''}.</p>
 			<button class="primary" disabled={wait || !!problem} onclick={() => approve(toSend(draft.steps))}>{approveLabel(draft.steps.length, view)}</button>
@@ -73,6 +72,11 @@
 	li { padding: 12px 0; border-top: 1px solid #333; display: grid; gap: 8px; } li p { margin: 0; }
 	li a { min-height: 44px; display: inline-flex; align-items: center; } label { font-weight: 600; }
 	.text, .note { white-space: pre-wrap; overflow-wrap: anywhere; } .note { padding: 8px 12px; background: #1b1b19; border-left: 4px solid #555; border-radius: 0 6px 6px 0; }
+	/* A box as high as its text: a step is whole on the screen before the list is approved. The same text lies unseen under the
+	   box and gives the height, so it must be set as the box is. */
+	.grow { display: grid; } .grow::after { content: attr(data-text); visibility: hidden; white-space: pre-wrap; }
+	.grow::after, .grow textarea { grid-area: 1 / 1; min-width: 0; box-sizing: border-box; border: 1px solid #555; padding: 10px; font: inherit; letter-spacing: normal; overflow-wrap: anywhere; }
+	.grow textarea { height: 100%; resize: none; }
 	.row { display: flex; gap: 8px; flex-wrap: wrap; } .actions { display: grid; gap: 12px; margin-top: 16px; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 10px; font: inherit; }
 	button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 16px; min-height: 44px; font: inherit; }

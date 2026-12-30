@@ -9,6 +9,9 @@ export const proposed = (d: Detail): string[] | undefined => {
 	return d.state === 'questions' && r?.plan?.length ? r.plan : undefined;
 };
 
+/** The person changed the list, and Cuttle doesn't have it yet. */
+export const stepsEdited = (d: { steps: string[]; stepsWere: string[] }) => JSON.stringify(d.steps) !== JSON.stringify(d.stepsWere);
+
 /** The steps as they are sent: Cuttle takes no space at an end, and a text box shows none. */
 export const toSend = (steps: string[]) => steps.map((s) => s.trim());
 

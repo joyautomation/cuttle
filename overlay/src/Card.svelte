@@ -221,6 +221,7 @@
 	const qkey = $derived(`${d?.round ?? 0}\n${questions.join('\n')}`);
 	$effect(() => { void qkey; if (!untrack(() => d) || untrack(() => draft.qkey) === qkey) return; draft.qkey = qkey; draft.answers = untrack(() => questions).map(() => ''); });
 
+	const sentPlan = (r: Detail) => ((draft.stepsWere = draft.steps.slice()), r); // nothing of the list is left to lose
 	const revert = (ids?: string[]) => fileNew(() => client.revert(d!.id, ids), 'A revert');
 	/** Files another request, and goes to it. */
 	async function fileNew(send: () => Promise<{ id: string }>, what: string) {
@@ -364,7 +365,7 @@
 		</section>
 	{/if}
 
-	<Plan {d} {draft} {wait} approve={(steps) => act(() => client.approvePlan(d!.id, d!.round, steps))} reject={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), r)))}
+	<Plan {d} {draft} {wait} approve={(steps) => act(() => client.approvePlan(d!.id, d!.round, steps).then(sentPlan))} reject={() => act(() => client.reject(d!.id, draft.reason).then((r) => ((draft.reason = ''), sentPlan(r))))}
 		file={(step, last) => fileNew(() => client.fileStep(d!.id, step, last), 'A step')} />
 
 	{#if beside}

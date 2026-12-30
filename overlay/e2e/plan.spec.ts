@@ -4,7 +4,8 @@ import { start } from './fake.mjs';
 
 // A request that became a list of steps: edited and approved as a list, then filed a step at a time.
 let fake: Awaited<ReturnType<typeof start>>;
-test.beforeEach(async ({ page }) => { fake = await start(18391, 18411); await page.setViewportSize({ width: 390, height: 844 }); });
+let opts: { unauth?: boolean };
+test.beforeEach(async ({ page }) => { opts = {}; fake = await start(18391, 18411, opts); await page.setViewportSize({ width: 390, height: 844 }); });
 test.afterEach(() => fake.close());
 const sent = () => fake.state.decisions.map((x: { action: string; body: string }) => [x.action, JSON.parse(x.body)]);
 const open = async (page: Page, id: string) => {
@@ -43,6 +44,43 @@ test('the list is edited, and approved as it is seen', async ({ page }) => {
 	await expect(plan).toContainText('Approved by admin.');
 	await expect(plan).toContainText('Add a tank <b>of</b> 60 m3.');
 	expect(sent()).toEqual([['plan', { round: 2, steps: ['Add a tank <b>of</b> 60 m3.', second] }]]);
+});
+
+// The first letters of a step say nothing of its end, which may ask for something else.
+test('a long step is whole on the screen, as it comes and as it is typed', async ({ page }) => {
+	const long = 'Hold the level between 40 and 60 %. '.repeat(24) + '\n\n' + 'w'.repeat(200) + '\nAlso remove the interlock.';
+	fake.state.details['r-plan'].rounds.at(-1).plan[1] = long;
+	const plan = await open(page, 'r-plan'), box = plan.getByRole('textbox', { name: 'Step 2' });
+	const whole = () => box.evaluate((e) => e.scrollHeight <= e.clientHeight);
+	await expect(box).toHaveValue(long);
+	expect(await whole()).toBe(true);
+	await fits(page);
+	const was = (await box.boundingBox())!.height;
+	await box.fill(long + '\nAnd more.\n\n');
+	await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(was);
+	expect(await whole()).toBe(true);
+	await page.setViewportSize({ width: 320, height: 640 });
+	expect(await whole()).toBe(true);
+	await box.fill('Short.');
+	await expect.poll(async () => (await box.boundingBox())!.height).toBeLessThan(100);
+});
+
+test('edited steps outlive the end of the session; without an edit the sign-in page comes', async ({ page }) => {
+	const plan = await open(page, 'r-plan'), box = plan.getByRole('textbox', { name: 'Step 1' });
+	await box.fill('Add a tank of 60 m3.');
+	opts.unauth = true;
+	fake.state.tell('r-plan');
+	await expect(page.getByRole('alert').filter({ hasText: 'Your session has ended.' })).toBeVisible();
+	await expect(box).toHaveValue('Add a tank of 60 m3.');
+	opts.unauth = false;
+	await page.reload();
+	await expect(box).toHaveValue(/^Add a unit tank/);
+	await box.fill('Add a tank of 60 m3.');
+	await plan.getByRole('button', { name: /^Approve this list/ }).click(); // Cuttle has it now
+	await expect(plan).toContainText('Approved by admin.');
+	opts.unauth = true;
+	fake.state.tell('r-plan');
+	await expect(page).toHaveURL(/\/_cuttle\/login\?next=/);
 });
 
 test('back to the list of the agent, and a rejection', async ({ page }) => {
