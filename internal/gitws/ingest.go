@@ -177,81 +177,171 @@ func (r *Repo) writeBlob(ctx context.Context, data []byte, want string) error {
 // bulkDirs starts the names of the dirs, under objects, that a batched write makes and removes.
 const bulkDirs = "tmp_objdir-bulk-fsync-"
 
-// writeBlobs stores each of blobs, which are contents by their ids, and checks that git agrees
-// on the ids. One git does all of them, out of a pack made here, so that no name of the agent's
-// reaches it. It puts them on the disk with one flush: a git and a flush for each content held
-// the builder for minutes. setRef syncs each object as ever before a ref names it.
+// writeBlobs stores each of blobs, which are contents by their ids, and reads each back. One git
+// does all of them, out of a pack made here, so that no name of the agent's reaches it. It puts
+// them on the disk with one flush: a git and a flush for each content held the builder for minutes.
+// setRef syncs each new object as ever before a ref names it.
+//
+// Git promises less of that one flush on Linux than of a flush for each file, and it writes no
+// object that it has a file for, whatever is in the file. So what a power cut or a bad disk left
+// under a blob's id is found here, removed and written again. Not so for trees and commits.
 func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
 	if len(blobs) == 0 {
 		return nil
 	}
 	ids := sortedKeys(blobs)
-	pack, err := r.blobPack(ctx, ids, blobs)
-	if err != nil {
+	if err := r.unpack(ctx, ids, blobs); err != nil {
 		return err
 	}
-	r.blobMu.Lock()
-	defer r.blobMu.Unlock()
-	// The last -c wins over Durable's. Objects are loose files, as ever.
-	if _, err := r.run(ctx, nil, pack, "-c", "core.fsyncMethod=batch", "unpack-objects", "-q"); err != nil {
-		r.dropBulkDirs() // a git that was killed leaves what it had written
+	bad, err := r.readBack(ctx, ids, blobs)
+	if err != nil || len(bad) == 0 {
 		return err
 	}
-	out, err := r.run(ctx, nil, []byte(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch-check=%(objectname) %(objecttype)")
-	if err != nil {
-		return err
-	}
-	got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(got) != len(ids) {
-		return fmt.Errorf("gitws: git wrote %d blobs of %d", len(got), len(ids))
-	}
-	for i, id := range ids {
-		if got[i] == id+" blob" {
-			continue
+	for _, id := range bad {
+		r.logf("gitws: the file of object %s is damaged: written again", id)
+		if err := os.Remove(r.looseFile(id)); err != nil {
+			return fmt.Errorf("gitws: the file of object %s is damaged and can't be removed: %w", id, err)
 		}
-		// git takes a file that a power cut left empty for the object, and doesn't write it
-		// again. setRef refuses that one, and says why.
-		if _, err := os.Stat(filepath.Join(r.dir, "objects", id[:2], id[2:])); err != nil {
-			return fmt.Errorf("gitws: git has no blob %s: %q", id, got[i])
+	}
+	if err := r.unpack(ctx, bad, blobs); err != nil {
+		return err
+	}
+	still, err := r.readBack(ctx, bad, blobs)
+	if err != nil {
+		return err
+	}
+	if len(still) > 0 {
+		return fmt.Errorf("gitws: object %s is damaged, and writing it again didn't help", still[0])
+	}
+	// One that the parent's commit has too is none of the new ones that setRef syncs.
+	for _, id := range bad {
+		for _, p := range []string{r.looseFile(id), filepath.Dir(r.looseFile(id))} {
+			if _, err := r.sync(p); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// blobPack is a version 2 pack of the blobs, in the order of ids.
-func (r *Repo) blobPack(ctx context.Context, ids []string, blobs map[string][]byte) ([]byte, error) {
-	var pack bytes.Buffer
-	size := 32
-	for _, data := range blobs {
-		size += len(data) + len(data)>>10 + 32 // zlib adds a little to what it can't compress
+func (r *Repo) looseFile(id string) string { return filepath.Join(r.dir, "objects", id[:2], id[2:]) }
+
+// unpack gives git the blobs of ids in a pack, of which it makes loose files.
+func (r *Repo) unpack(ctx context.Context, ids []string, blobs map[string][]byte) error {
+	in, pack := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pack.CloseWithError(r.writePack(ctx, pack, ids, blobs))
+	}()
+	// The last -c wins over Durable's.
+	_, err := r.runFrom(ctx, nil, in, "-c", "core.fsyncMethod=batch", "unpack-objects", "-q")
+	in.Close() // a git that didn't read it all leaves the writer waiting
+	<-done
+	if err != nil {
+		r.dropBulkDirs() // a git that was killed leaves what it had written
 	}
-	pack.Grow(size) // a buffer that doubles would take twice that for a moment
-	pack.WriteString("PACK")
-	pack.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 2), uint32(len(ids))))
-	z := zlib.NewWriter(&pack)
+	return err
+}
+
+// readBack compares what the repo has under each of ids with the content. It returns the ids
+// whose loose file holds something else.
+func (r *Repo) readBack(ctx context.Context, ids []string, blobs map[string][]byte) (bad []string, err error) {
+	var packed []string // no loose file: git had it in a pack
+	ents := map[string]entry{}
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		f, err := os.Open(r.looseFile(id))
+		if errors.Is(err, fs.ErrNotExist) {
+			packed, ents[id] = append(packed, id), entry{oid: id}
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if !isLooseBlob(f, blobs[id]) {
+			bad = append(bad, id)
+		}
+		f.Close()
+	}
+	err = r.catBlobs(ctx, packed, ents, func(id string, _ entry, data []byte) error {
+		if !bytes.Equal(data, blobs[id]) {
+			return fmt.Errorf("gitws: object %s in a pack isn't what was written", id)
+		}
+		return nil
+	})
+	return bad, err
+}
+
+// isLooseBlob says whether f is a whole loose object of a blob with data, and nothing more.
+func isLooseBlob(f io.Reader, data []byte) bool {
+	in := bufio.NewReader(f) // a ByteReader: zlib takes nothing past its end
+	z, err := zlib.NewReader(in)
+	if err != nil {
+		return false
+	}
+	head := []byte(fmt.Sprintf("blob %d\x00", len(data)))
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := z.Read(buf)
+		for got := buf[:n]; len(got) > 0; {
+			if len(head) == 0 {
+				head, data = data, nil
+			}
+			k := min(len(got), len(head))
+			if k == 0 || !bytes.Equal(got[:k], head[:k]) {
+				return false
+			}
+			got, head = got[k:], head[k:]
+		}
+		if err == io.EOF {
+			_, after := in.ReadByte()
+			return len(head)+len(data) == 0 && after == io.EOF
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
+
+// writePack writes a version 2 pack of the blobs of ids to w.
+func (r *Repo) writePack(ctx context.Context, w io.Writer, ids []string, blobs map[string][]byte) error {
+	h := r.hash()
+	out := bufio.NewWriter(w)
+	pack := io.MultiWriter(out, h)
+	head := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32([]byte("PACK"), 2), uint32(len(ids)))
+	if _, err := pack.Write(head); err != nil {
+		return err
+	}
+	z := zlib.NewWriter(pack)
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		data := blobs[id]
 		// The type, 3 for a blob, and the size: 4 bits of it in the first byte, then 7 in each.
 		c, n := byte(3<<4|len(data)&15), len(data)>>4
+		var size []byte
 		for ; n > 0; n >>= 7 {
-			pack.WriteByte(c | 0x80)
+			size = append(size, c|0x80)
 			c = byte(n & 0x7f)
 		}
-		pack.WriteByte(c)
-		z.Reset(&pack)
+		if _, err := pack.Write(append(size, c)); err != nil {
+			return err
+		}
+		z.Reset(pack)
 		if _, err := z.Write(data); err != nil {
-			return nil, err
+			return err
 		}
 		if err := z.Close(); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	h := r.hash()
-	h.Write(pack.Bytes())
-	return h.Sum(pack.Bytes()), nil
+	if _, err := out.Write(h.Sum(nil)); err != nil {
+		return err
+	}
+	return out.Flush()
 }
 
 // dropBulkDirs removes what a batched write that didn't end has left.
@@ -461,19 +551,22 @@ func whyUnitYAML(err error, k keys) string {
 // unsent paths and the files its upload refused. Each keeps the
 // parent's version, as a path the walk refuses does, and is flagged.
 //
-// One that takes longer than IngestTimeout is builder.ErrSlowIngest, and no ref is moved.
-func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []builder.Refusal) (builder.Ingested, error) {
-	in, cancel := context.WithTimeout(ctx, r.IngestTimeout)
+// Reading the agent's tree and writing its files has IngestTimeout; past it the error is
+// builder.ErrSlowIngest and no ref is moved. Neither the wait for another writer nor the sync
+// before the ref moves counts: ctx alone bounds those.
+func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []builder.Refusal) (_ builder.Ingested, err error) {
+	r.ingestMu.Lock()
+	defer r.ingestMu.Unlock()
+	caller, limited := ctx, true
+	ctx, cancel := context.WithTimeout(caller, r.IngestTimeout)
 	defer cancel()
-	ing, err := r.ingest(in, id, parent, dir, refused)
-	// Not when the caller stops: that round is taken in again at the next start.
-	if err != nil && ctx.Err() == nil && errors.Is(in.Err(), context.DeadlineExceeded) {
-		return builder.Ingested{}, fmt.Errorf("%w (%v)", builder.ErrSlowIngest, err)
-	}
-	return ing, err
-}
-
-func (r *Repo) ingest(ctx context.Context, id, parent, dir string, refused []builder.Refusal) (builder.Ingested, error) {
+	limit := ctx
+	defer func() {
+		// Not when the caller stops: that round is taken in again at the next start.
+		if err != nil && limited && caller.Err() == nil && errors.Is(limit.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%w (%v)", builder.ErrSlowIngest, err)
+		}
+	}()
 	if err := checkID(id); err != nil {
 		return builder.Ingested{}, err
 	}
@@ -637,6 +730,7 @@ func (r *Repo) ingest(ctx context.Context, id, parent, dir string, refused []bui
 	if len(got) != len(kept)+len(changes)-deletions(changes) {
 		return builder.Ingested{}, errors.New("gitws: ingest wrote an entry it wasn't given")
 	}
+	ctx, limited = caller, false
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c, err := r.commitTree(ctx, tree, parent, "Round of request "+id+"\n")

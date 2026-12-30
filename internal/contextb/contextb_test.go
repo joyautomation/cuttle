@@ -379,17 +379,29 @@ func TestNoTagFileIsReadOnceTheBuildIsCalledOff(t *testing.T) {
 func TestListsAreCut(t *testing.T) {
 	root := t.TempDir()
 	var sys, man, reqs, tests strings.Builder
-	sys.WriteString("version: 1\ninstances:\n  - name: dev-1\nassign:\n")
+	sys.WriteString("version: 1\nroles:\n  - { role: builder, on: dev-1 }\ninstances:\n  - name: dev-1\n")
+	for i := range 130 {
+		fmt.Fprintf(&sys, "  - name: i%03d\n", i)
+	}
+	sys.WriteString("assign:\n")
 	man.WriteString("requirements: r.yaml\ntag-files:\n")
 	reqs.WriteString("requirements:\n")
 	tests.WriteString("tests:\n")
+	var shared strings.Builder
+	for i := range 150 {
+		fmt.Fprintf(&shared, "{name: S%03d}, ", i)
+	}
 	for i := range 3000 {
 		fmt.Fprintf(&man, "- none%04d.yaml\n", i)
 		fmt.Fprintf(&reqs, "  - { id: R%d, title: an interlock }\n", i)
 		fmt.Fprintf(&tests, "  - { name: t%d }\n", i)
 		if i < 130 {
 			fmt.Fprintf(&sys, "  - { unit: u%03d, on: dev-1 }\n", i)
-			write(t, root, fmt.Sprintf("units/u%03d/nautilus.yaml", i), "tags: [{name: Shared}]\n")
+			also := ""
+			if i == 1 || i == 2 {
+				also = shared.String()
+			}
+			write(t, root, fmt.Sprintf("units/u%03d/nautilus.yaml", i), "tags: ["+also+"{name: Shared}]\n")
 		}
 	}
 	write(t, root, "system.yaml", sys.String())
@@ -397,12 +409,12 @@ func TestListsAreCut(t *testing.T) {
 	write(t, root, "units/u000/r.yaml", reqs.String())
 	write(t, root, "units/u000/a_test.yaml", tests.String())
 	s := build(t, root, store.Request{ID: "r-20261212-0016"})
-	for _, want := range []string{" and 30 more\n", "and 30 more units", " and 2850 more", "- and 2800 more\n", "- and 2900 more\n"} {
+	for _, want := range []string{" and 30 more\n", "and 30 more units", " and 2850 more", "- and 2800 more\n", "- and 2900 more\n", "- and 31 more\n", "- and 51 more\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q", want)
 		}
 	}
-	for _, cut := range []string{"none2999", "### `u129`"} {
+	for _, cut := range []string{"none2999", "### `u129`", "instance `i129`"} {
 		if strings.Contains(s, cut) {
 			t.Errorf("%s is listed", cut)
 		}

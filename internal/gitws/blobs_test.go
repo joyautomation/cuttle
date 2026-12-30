@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,6 +105,9 @@ func TestIngestStartsOneGitForTheBlobs(t *testing.T) {
 	r.trace = func(argv, _ []string, _ string) {
 		if slices.Contains(argv, "hash-object") || slices.Contains(argv, "unpack-objects") {
 			n++
+			if !slices.Contains(argv, "core.fsyncMethod=batch") {
+				t.Errorf("not one flush for all: %q", argv)
+			}
 		}
 	}
 	if _, err := r.Ingest(ctx, id1, main, dir, nil); err != nil || n != 1 {
@@ -114,8 +119,8 @@ func TestIngestPastItsTimeIsRefused(t *testing.T) {
 	r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
 	dir := export(t, r, main)
 	write(t, dir, "units/x/a.txt", "a")
-	// In the walk, and in git once it reads the contents.
-	for _, at := range []string{"", "unpack-objects", "update-ref"} {
+	// In the walk, in git once it reads the contents, and after them.
+	for _, at := range []string{"", "unpack-objects", "write-tree"} {
 		r.IngestTimeout = DefaultIngestTimeout
 		if at == "" {
 			r.IngestTimeout = time.Nanosecond
@@ -155,6 +160,121 @@ func TestIngestPastItsTimeIsRefused(t *testing.T) {
 	defer done()
 	if _, err := r.Ingest(late, id1, main, dir, nil); err == nil || errors.Is(err, builder.ErrSlowIngest) {
 		t.Errorf("the caller's deadline: %v", err)
+	}
+}
+
+// The wait for another writer and the sync before the ref moves aren't the change's time.
+func TestIngestsTimeIsOfReadingAndWriting(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	dir := export(t, r, main)
+	write(t, dir, "units/x/a.txt", "a")
+	r.IngestTimeout = time.Second
+	r.trace = func(argv, _ []string, _ string) {
+		if slices.Contains(argv, "rev-list") || slices.Contains(argv, "update-ref") {
+			time.Sleep(1500 * time.Millisecond)
+		}
+	}
+	if _, err := r.Ingest(ctx, id1, main, dir, nil); err != nil {
+		t.Errorf("a slow sync: %v", err)
+	}
+	r.trace = nil
+	r.mu.Lock()
+	go func() { time.Sleep(1500 * time.Millisecond); r.mu.Unlock() }()
+	if _, err := r.Ingest(ctx, id2, main, dir, nil); err != nil {
+		t.Errorf("another writer: %v", err)
+	}
+	r.ingestMu.Lock()
+	go func() { time.Sleep(1500 * time.Millisecond); r.ingestMu.Unlock() }()
+	if _, err := r.Ingest(ctx, id3, main, dir, nil); err != nil {
+		t.Errorf("another tree being taken in: %v", err)
+	}
+}
+
+// damaged is what a power cut or a bad disk can leave of the loose file good.
+func damaged(good []byte) map[string][]byte {
+	flipped := slices.Clone(good)
+	flipped[len(flipped)-20] ^= 0xff
+	garbage := make([]byte, len(good))
+	rand.NewChaCha8([32]byte{2}).Read(garbage)
+	return map[string][]byte{"empty": {}, "half": good[:len(good)/2], "garbage": garbage,
+		"a flipped byte": flipped, "more after it": append(slices.Clone(good), 'x')}
+}
+
+// looseOf is data, its id and the loose file that git makes of it.
+func looseOf(t *testing.T) (data []byte, id string, good []byte) {
+	t.Helper()
+	noise := make([]byte, 4000)
+	rand.NewChaCha8([32]byte{1}).Read(noise)
+	data = []byte(fmt.Sprintf("%x\n", noise))
+	r, _ := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	id = r.blobID(data)
+	must(t, r.writeBlob(ctx, data, id))
+	good, err := os.ReadFile(r.looseFile(id))
+	must(t, err)
+	return data, id, good
+}
+
+func plantFile(t *testing.T, p string, data []byte) {
+	t.Helper()
+	must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	os.Remove(p)
+	must(t, os.WriteFile(p, data, 0o444))
+}
+
+// A damaged file under a content's id is written again, and never believed.
+func TestADamagedBlobIsWrittenAgain(t *testing.T) {
+	data, id, good := looseOf(t)
+	for how, bad := range damaged(good) {
+		t.Run(how, func(t *testing.T) {
+			r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+			plantFile(t, r.looseFile(id), bad)
+			dir := export(t, r, main)
+			write(t, dir, "units/x/a.txt", string(data))
+			ing, err := r.Ingest(ctx, id1, main, dir, nil)
+			must(t, err)
+			if got := treeFiles(t, r, ing.Commit)["units/x/a.txt"]; got != string(data) {
+				t.Errorf("%d bytes in the tree", len(got))
+			}
+			_, err = r.run(ctx, nil, nil, "fsck", "--full", "--strict")
+			must(t, err)
+		})
+	}
+}
+
+// One that is damaged again after it was written stops the change.
+func TestABlobThatStaysDamagedMovesNoRef(t *testing.T) {
+	data, id, good := looseOf(t)
+	r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+	dir := export(t, r, main)
+	write(t, dir, "units/x/a.txt", string(data))
+	r.trace = func(argv, _ []string, _ string) {
+		if slices.Contains(argv, "unpack-objects") {
+			plantFile(t, r.looseFile(id), good[:len(good)/2])
+		}
+	}
+	if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil || !strings.Contains(err.Error(), id) {
+		t.Errorf("%v", err)
+	}
+	if refs, err := r.line(ctx, "for-each-ref", "refs/heads/req"); err != nil || refs != "" {
+		t.Errorf("a ref was moved: %q %v", refs, err)
+	}
+}
+
+// A blob that git has in a pack has no file of its own.
+func TestABlobInAPackIsReadBack(t *testing.T) {
+	r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n", "a": "packed\n"})
+	_, err := r.run(ctx, nil, nil, "repack", "-a", "-d")
+	must(t, err)
+	id := r.blobID([]byte("packed\n"))
+	if _, err := os.Stat(r.looseFile(id)); !os.IsNotExist(err) {
+		t.Fatalf("still loose: %v", err)
+	}
+	dir := export(t, r, main)
+	write(t, dir, "b", "packed\n")
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	must(t, err)
+	if got := treeFiles(t, r, ing.Commit)["b"]; got != "packed\n" {
+		t.Errorf("%q", got)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,7 +103,7 @@ type Repo struct {
 	// .gitattributes could then mark a file -diff or merge=union.
 	emptyTree string
 
-	blobMu sync.Mutex // one writeBlobs at a time: a failed one removes what it left
+	ingestMu sync.Mutex // one Ingest at a time: a failed write removes what it left
 
 	mu sync.Mutex // serializes ref updates, and guards the next three
 	// durable are commits that are on the disk with all that they need: setRef
@@ -370,6 +371,15 @@ func exitCode(err error) int {
 // run runs one git command. extra adds to the environment (only
 // GIT_INDEX_FILE and the dates are ever added).
 func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...string) ([]byte, error) {
+	var in io.Reader
+	if stdin != nil {
+		in = bytes.NewReader(stdin)
+	}
+	return r.runFrom(ctx, extra, in, args...)
+}
+
+// runFrom is run with stdin to be read as git takes it.
+func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, args ...string) ([]byte, error) {
 	argv := r.argv(args...)
 	cmd := exec.CommandContext(ctx, r.git, argv...)
 	cmd.Env = r.env(extra)
@@ -378,7 +388,7 @@ func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...st
 		r.trace(append([]string{r.git}, argv...), cmd.Env, cmd.Dir)
 	}
 	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+		cmd.Stdin = stdin
 	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
