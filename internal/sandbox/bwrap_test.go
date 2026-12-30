@@ -34,6 +34,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("CUTTLE_SBX_PARENT") == "1" {
 		os.Exit(parentMain(os.Args[1:]))
 	}
+	if os.Getenv(starterEnv) != "" {
+		os.Exit(starterMain(os.Args[1], os.Args[2]))
+	}
 	os.Exit(m.Run())
 }
 

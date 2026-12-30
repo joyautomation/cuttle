@@ -190,12 +190,28 @@ func (b *Bwrap) explain(ctx context.Context, cause error) error {
 
 // plainest runs /bin/true in the plainest sandbox, and returns what bubblewrap said.
 func plainest(ctx context.Context, bwrap string) ([]byte, error) {
+	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, bwrap, "--unshare-all", "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/", "/bin/true")
 	cmd.Env = outerEnv()
 	// With its child, which can outlive it and hold the output: see killRest.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	return cmd.CombinedOutput()
+	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	killRest(cmd.Process.Pid) // also when something else has killed bubblewrap
+	err := cmd.Wait()
+	return out.Bytes(), err
+}
+
+// killGroup is an exec.Cmd's Cancel for a whole process group. One that is gone is no error.
+func killGroup(pid int) error {
+	err := syscall.Kill(-pid, syscall.SIGKILL)
+	if err == syscall.ESRCH {
+		return os.ErrProcessDone
+	}
+	return err
 }
 
 // limitSigns are what bubblewrap says when Ubuntu's limit stops it: it gets

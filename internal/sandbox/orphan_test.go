@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -73,11 +75,21 @@ func TestAKilledBubblewrapLeavesNoChild(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("the run doesn't end")
 			}
-			if !ended(pid) {
-				t.Error("the child is still there")
-			}
+			endsSoon(t, pid)
 		})
 	}
+}
+
+// endsSoon gives a process that was killed a moment to be seen as ended.
+func endsSoon(t *testing.T, pid string) {
+	t.Helper()
+	for range 500 {
+		if ended(pid) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the child is still there")
 }
 
 // A signal to Cuttle's process group, as Ctrl-C sends it, isn't the sandbox's.
@@ -103,24 +115,36 @@ func TestTheSandboxHasItsOwnGroup(t *testing.T) {
 
 // The look at why no sandbox starts ends in time, with what it started.
 func TestThePlainestSandboxEndsInTime(t *testing.T) {
-	bwrap, child := orphans(t, "exec sleep 300")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { plainest(ctx, bwrap); close(done) }()
-	pid := child()
-	t.Cleanup(func() { exitChild(pid) })
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("it doesn't end")
+	for what, end := range map[string]string{"its time is up": "exec sleep 300", "killed by someone": "kill -KILL $$"} {
+		t.Run(what, func(t *testing.T) {
+			bwrap, child := orphans(t, end)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan struct{})
+			go func() { plainest(ctx, bwrap); close(done) }()
+			pid := child()
+			t.Cleanup(func() { exitChild(pid) })
+			if what == "its time is up" {
+				cancel()
+			}
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("it doesn't end")
+			}
+			endsSoon(t, pid)
+		})
 	}
-	for range 100 { // its parent has ended, so nothing here waits for it
-		if ended(pid) {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+}
+
+// A group that has ended by itself is no error of the one who wants to end it.
+func TestKillGroupThatIsGone(t *testing.T) {
+	cmd := exec.Command("/bin/true")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
 	}
-	t.Error("the child is still there")
+	if err := killGroup(cmd.Process.Pid); !errors.Is(err, os.ErrProcessDone) {
+		t.Error(err)
+	}
 }
