@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -153,11 +154,59 @@ func TestAnUpdateTakesNoValuesFromAUnitThatRan(t *testing.T) {
 	if ua := s.apply("c3", "", nil); !ua.OK || s.has() != stateA {
 		t.Fatalf("%+v, started on %s", ua, s.has())
 	}
-	os.Remove(s.h.notePath("u", s.h.newest("u").n)) // that one writes none
-	s.again()
-	s.history(true, true, nil)
-	if ua := s.apply("c3", "", nil); !ua.OK || s.has() != stateA || s.saved() != stateA {
-		t.Fatalf("%+v, started on %s, saved %q", ua, s.has(), s.saved())
+	n := s.h.newest("u").n
+	os.Remove(s.h.notePath("u", n)) // that one writes none
+	// Nor does it go by one that is there from another start.
+	for _, note := range []startNote{{}, {Commit: "c2", From: "c1", Remade: true}, {Commit: "c3", From: "c2", Remade: true}} {
+		if note.Remade {
+			if err := s.h.writeNote("u", n, note); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.again()
+		s.history(true, true, nil)
+		if ua := s.apply("c3", "", nil); !ua.OK || s.has() != stateA || s.saved() != stateA {
+			t.Fatalf("%+v: %+v, started on %s, saved %q", note, ua, s.has(), s.saved())
+		}
+	}
+}
+
+// What the new unit saved before the old file was set aside is its own: that stays, also when Cuttle
+// dies right then.
+func TestAUnitMadeAgainThatSavesFirst(t *testing.T) {
+	for _, dies := range []bool{false, true} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.history(true, true, nil)
+		func() {
+			defer func() { recover() }()
+			onStep(t, "recorded", func() {
+				s.leftover(stateB)
+				if dies {
+					panic("died")
+				}
+			})
+			s.h.StartKeep(s.h.Ctx, "u", "c3", false)
+		}()
+		if !dies {
+			for i := 0; !s.h.noteOf("u", s.h.newest("u")).Aside; i++ {
+				if i == 1000 {
+					t.Fatal("it isn't written down")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		if s.saved() != stateB || !s.hasCopy(stateA) {
+			t.Fatalf("dies %v: saved %q (%s)", dies, s.saved(), s.kinds())
+		}
+		if !dies {
+			continue
+		}
+		s.again()
+		s.history(true, true, nil)
+		if ua := s.apply("c3", "", nil); !ua.OK || s.has() != stateB {
+			t.Errorf("%+v, started on %s (%s)", ua, s.has(), s.kinds())
+		}
 	}
 }
 
@@ -390,6 +439,9 @@ func TestAUnitMadeAgainThatFailsGivesTheValuesBack(t *testing.T) {
 		}
 		if ua := s.apply("c4", "", nil); !ua.OK || s.has() != stateA || told(ua.Lost) != "" {
 			t.Errorf("the old unit is back: %+v, started on %s, lost %+v", ua, s.has(), ua.Lost)
+		}
+		if notes, _ := filepath.Glob(filepath.Join(s.h.beforeDir("u"), "*.start")); len(notes) != 1 {
+			t.Errorf("notes of starts that are over: %v", notes)
 		}
 	}
 }

@@ -236,14 +236,14 @@ func TestAUnitThatIsBackOnItsInstanceGoesOn(t *testing.T) {
 // were: that one goes on with them once it is back.
 func TestAUnitMadeAgainThatIsSickLosesNoValues(t *testing.T) {
 	t.Parallel()
-	const sick = "PROGRAM PSt\nVAR Few : ARRAY[0..3] OF REAL; Nth : INT := 99; END_VAR\nSetpoint := Few[Nth];\nEND_PROGRAM\n"
+	const sick = "PROGRAM PSt\nVAR Few : ARRAY[0..3] OF REAL; Nth : INT := 99; END_VAR\nMode := REAL_TO_INT(Few[Nth]);\nEND_PROGRAM\n"
 	comes := func(manifest, program string) string {
 		return "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + manifest + "X\ncat > units/lift/main.st <<'X'\n" + program +
 			"X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
 	}
 	agent := "#!/bin/sh\nif [ -d units/lift ]; then\nrm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n" +
-		"elif [ -f tried.md ]; then\n" + comes(placeManifest, placeProgram) +
-		"else\necho x > tried.md\n" + comes(strings.Replace(placeManifest, "init: 50.0", "init: 55.0", 1), sick) + "fi\necho '@cost 0.01'\n"
+		"elif grep -q '^# tried' system.yaml; then\n" + comes(placeManifest, placeProgram) +
+		"else\necho '# tried' >> system.yaml\n" + comes(strings.Replace(placeManifest, "init: 50.0", "init: 55.0", 1), sick) + "fi\necho '@cost 0.01'\n"
 	l := realLiftToStart(t, agent, placeManifest, placeProgram)
 	l.up()
 	defer func() { l.down() }()
@@ -265,7 +265,9 @@ func TestAUnitMadeAgainThatIsSickLosesNoValues(t *testing.T) {
 	} {
 		var id string
 		l.c, id = l.fileRequestText(step.text)
-		l.until(id, store.Review)
+		if d := l.until(id, store.Review); len(d.Rounds) != 1 { // a further one has the agent make something else
+			t.Fatalf("%s: the checks sent it back: %+v", step.text, d.Rounds[0].Gate)
+		}
 		if step.card != "" {
 			l.saysDown(id, step.card == contract.SavedRemade)
 		}
