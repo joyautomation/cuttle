@@ -197,6 +197,16 @@ func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
 	if err != nil || len(bad) == 0 {
 		return err
 	}
+	// A link or anything else that isn't a plain file is none of git's, and stays where it is.
+	for _, id := range bad {
+		info, err := os.Lstat(r.looseFile(id))
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("gitws: the file of object %s is damaged, and %s isn't a plain file: not removed", id, r.looseFile(id))
+		}
+	}
 	for _, id := range bad {
 		r.logf("gitws: the file of object %s is damaged: written again", id)
 		if err := os.Remove(r.looseFile(id)); err != nil {
@@ -215,6 +225,9 @@ func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
 	}
 	// One that the parent's commit has too is none of the new ones that setRef syncs.
 	for _, id := range bad {
+		if _, err := os.Lstat(r.looseFile(id)); errors.Is(err, fs.ErrNotExist) {
+			continue // git has it in a pack, and wrote no file: the second look found it right
+		}
 		for _, p := range []string{r.looseFile(id), filepath.Dir(r.looseFile(id))} {
 			if _, err := r.sync(p); err != nil {
 				return err
@@ -245,7 +258,7 @@ func (r *Repo) unpack(ctx context.Context, ids []string, blobs map[string][]byte
 }
 
 // readBack compares what the repo has under each of ids with the content. It returns the ids
-// whose loose file holds something else.
+// whose loose file holds something else. A file that can't be read is an error, not one of them.
 func (r *Repo) readBack(ctx context.Context, ids []string, blobs map[string][]byte) (bad []string, err error) {
 	var packed []string // no loose file: git had it in a pack
 	ents := map[string]entry{}
@@ -260,10 +273,14 @@ func (r *Repo) readBack(ctx context.Context, ids []string, blobs map[string][]by
 		} else if err != nil {
 			return nil, err
 		}
-		if !isLooseBlob(f, blobs[id]) {
+		same, err := isLooseBlob(f, blobs[id])
+		f.Close()
+		if err != nil {
+			return nil, fmt.Errorf("gitws: the file of object %s can't be read: %w", id, err)
+		}
+		if !same {
 			bad = append(bad, id)
 		}
-		f.Close()
 	}
 	err = r.catBlobs(ctx, packed, ents, func(id string, _ entry, data []byte) error {
 		if !bytes.Equal(data, blobs[id]) {
@@ -274,8 +291,29 @@ func (r *Repo) readBack(ctx context.Context, ids []string, blobs map[string][]by
 	return bad, err
 }
 
-// isLooseBlob says whether f is a whole loose object of a blob with data, and nothing more.
-func isLooseBlob(f io.Reader, data []byte) bool {
+// isLooseBlob says whether f is a whole loose object of a blob with data, and nothing more. It
+// returns an error when f couldn't be read, which says nothing of what is in it.
+func isLooseBlob(f io.Reader, data []byte) (bool, error) {
+	src := &readErrors{r: f}
+	same := holdsBlob(src, data)
+	return same && src.err == nil, src.err
+}
+
+// readErrors keeps the error of a read, which zlib could pass on as one of its own.
+type readErrors struct {
+	r   io.Reader
+	err error
+}
+
+func (e *readErrors) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF {
+		e.err = err
+	}
+	return n, err
+}
+
+func holdsBlob(f io.Reader, data []byte) bool {
 	in := bufio.NewReader(f) // a ByteReader: zlib takes nothing past its end
 	z, err := zlib.NewReader(in)
 	if err != nil {
@@ -827,10 +865,11 @@ func (r *Repo) catBlobs(ctx context.Context, keys []string, ents map[string]entr
 	}
 	br := bufio.NewReader(out)
 	var ferr error
+	var cut string // the object that git's answer broke off at
 	for _, p := range keys {
 		hdr, err := br.ReadString('\n')
 		if err != nil {
-			ferr = err
+			ferr, cut = err, ents[p].oid
 			break
 		}
 		f := strings.Fields(hdr)
@@ -845,7 +884,7 @@ func (r *Repo) catBlobs(ctx context.Context, keys []string, ents map[string]entr
 		}
 		data := make([]byte, n+1)
 		if _, err := io.ReadFull(br, data); err != nil {
-			ferr = err
+			ferr, cut = err, ents[p].oid
 			break
 		}
 		if err := fn(p, ents[p], data[:n]); err != nil {
@@ -857,6 +896,9 @@ func (r *Repo) catBlobs(ctx context.Context, keys []string, ents map[string]entr
 		cmd.Process.Kill()
 	}
 	werr := cmd.Wait()
+	if cut != "" { // git's own words are whole only after Wait
+		return fmt.Errorf("gitws: cat-file can't read object %s: %w %s", cut, ferr, strings.TrimSpace(errb.String()))
+	}
 	if ferr != nil {
 		return ferr
 	}

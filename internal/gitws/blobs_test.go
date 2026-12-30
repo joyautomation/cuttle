@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -257,6 +258,137 @@ func TestABlobThatStaysDamagedMovesNoRef(t *testing.T) {
 	}
 	if refs, err := r.line(ctx, "for-each-ref", "refs/heads/req"); err != nil || refs != "" {
 		t.Errorf("a ref was moved: %q %v", refs, err)
+	}
+}
+
+// A file that can't be read is not known to be damaged: nothing removes it.
+func TestAFileThatCantBeReadStays(t *testing.T) {
+	data, id, good := looseOf(t)
+	junk := filepath.Join(t.TempDir(), "junk")
+	must(t, os.WriteFile(junk, []byte("junk"), 0o644))
+	for how, plant := range map[string]func(p string) error{
+		// Its reads give EIO.
+		"a read error": func(p string) error { return os.Symlink("/proc/self/mem", p) },
+		"a directory":  func(p string) error { return os.Mkdir(p, 0o755) },
+		"no permission": func(p string) error {
+			return os.WriteFile(p, good[:len(good)/2], 0)
+		},
+		// Read and found wrong, but no file of git's.
+		"a link to junk": func(p string) error { return os.Symlink(junk, p) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			if how == "no permission" && os.Geteuid() == 0 {
+				t.Skip("root reads every file")
+			}
+			r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n"})
+			p := r.looseFile(id)
+			dir := export(t, r, main)
+			write(t, dir, "units/x/a.txt", string(data))
+			must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+			must(t, plant(p))
+			before, err := os.Lstat(p)
+			must(t, err)
+			if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil || !strings.Contains(err.Error(), p) {
+				t.Errorf("%v", err)
+			}
+			if after, err := os.Lstat(p); err != nil || !os.SameFile(before, after) {
+				t.Errorf("not the file that was there: %v", err)
+			}
+			if refs, err := r.line(ctx, "for-each-ref", "refs/heads/req"); err != nil || refs != "" {
+				t.Errorf("a ref was moved: %q %v", refs, err)
+			}
+		})
+	}
+}
+
+// failsAfter gives data and then err.
+type failsAfter struct {
+	data []byte
+	err  error
+}
+
+func (f *failsAfter) Read(p []byte) (int, error) {
+	if len(f.data) == 0 {
+		return 0, f.err
+	}
+	n := copy(p, f.data)
+	f.data = f.data[n:]
+	return n, nil
+}
+
+// Wherever the reading fails, the error is the reading's own and no verdict on the file.
+func TestAReadErrorIsNoDamage(t *testing.T) {
+	data, _, good := looseOf(t)
+	failed := errors.New("the disk failed")
+	for _, n := range []int{0, 1, 2, len(good) / 2, len(good) - 4, len(good) - 1, len(good)} {
+		if same, err := isLooseBlob(&failsAfter{good[:n], failed}, data); same || err != failed {
+			t.Errorf("after %d bytes: %v %v", n, same, err)
+		}
+	}
+}
+
+// packed commits data in main and leaves it in a pack only.
+func packed(t *testing.T, data []byte) (r *Repo, main, id string) {
+	t.Helper()
+	r, main = newRepo(t, map[string]string{"system.yaml": "version: 1\n", "a": string(data)})
+	_, err := r.run(ctx, nil, nil, "repack", "-a", "-d")
+	must(t, err)
+	return r, main, r.blobID(data)
+}
+
+// A damaged file beside a good copy in a pack is removed, and git writes no other.
+func TestADamagedFileBesideAPackIsRemoved(t *testing.T) {
+	data, _, _ := looseOf(t)
+	r, main, id := packed(t, data)
+	dir := export(t, r, main)
+	write(t, dir, "b", string(data))
+	plantFile(t, r.looseFile(id), []byte("junk"))
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	must(t, err)
+	if got := treeFiles(t, r, ing.Commit)["b"]; got != string(data) {
+		t.Errorf("%d bytes in the tree", len(got))
+	}
+	if _, err := os.Lstat(r.looseFile(id)); !os.IsNotExist(err) {
+		t.Errorf("still loose: %v", err)
+	}
+	_, err = r.run(ctx, nil, nil, "fsck", "--full", "--strict")
+	must(t, err)
+}
+
+// A pack that is damaged refuses the change and names the object.
+func TestADamagedPackNamesTheObject(t *testing.T) {
+	data, _, _ := looseOf(t)
+	for _, off := range []int{3, 1000} {
+		t.Run(strconv.Itoa(off), func(t *testing.T) {
+			r, main, id := packed(t, data)
+			dir := export(t, r, main)
+			write(t, dir, "b", string(data))
+			idx, err := filepath.Glob(filepath.Join(r.dir, "objects/pack/*.idx"))
+			must(t, err)
+			out, err := r.run(ctx, nil, nil, "verify-pack", "-v", idx[0])
+			must(t, err)
+			at := 0
+			for _, l := range strings.Split(string(out), "\n") {
+				if f := strings.Fields(l); len(f) >= 5 && f[0] == id {
+					at, err = strconv.Atoi(f[4])
+					must(t, err)
+				}
+			}
+			if at == 0 {
+				t.Fatal("not in the pack")
+			}
+			pack := strings.TrimSuffix(idx[0], ".idx") + ".pack"
+			b, err := os.ReadFile(pack)
+			must(t, err)
+			b[at+off] ^= 0xff
+			plantFile(t, pack, b)
+			if _, err := r.Ingest(ctx, id1, main, dir, nil); err == nil || !strings.Contains(err.Error(), id) {
+				t.Errorf("%v", err)
+			}
+			if refs, err := r.line(ctx, "for-each-ref", "refs/heads/req"); err != nil || refs != "" {
+				t.Errorf("a ref was moved: %q %v", refs, err)
+			}
+		})
 	}
 }
 
