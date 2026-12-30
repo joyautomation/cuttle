@@ -38,7 +38,6 @@ type keptRun struct {
 type loaded struct {
 	copy   *time.Time
 	unread bool
-	remade bool // none, as what is saved is an earlier unit's (NautHost.remade)
 }
 
 type keptMark struct {

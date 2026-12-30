@@ -190,10 +190,12 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	}
 	none := h.savesNothing(unit)
 	from := c.from
-	remade := false
-	if !none && c.values() {
+	remade := k.Remade
+	if k.Own && !none && c.values() && !remade {
+		// Cuttle ended before the result of its first start, which this one knows nothing of.
 		if remade, err = h.remade(ctx, unit, c.from, commit, commit); err != nil {
-			remade = false // as its start had it
+			log.Printf("cuttle: %s: whether it was deleted and made again since its values were saved can't be told: %v", unit, err)
+			return notCompared, nil, nil // not kept: a later start looks again
 		}
 	}
 	if remade {

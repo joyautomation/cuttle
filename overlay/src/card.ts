@@ -576,6 +576,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		lines,
 		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
 			: has('lost-no-store-unsure') ? undefined
+			: has('lost-remade') ? 'Cuttle keeps them in a copy. If this unit needs one of them after all, enter it.'
 			: n || has('lost-some') || has('lost-all') ? n ? 'Reverting the change does not bring them back by itself: its card says which ones can be ticked to be put back. Or enter them again.' : 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
 }

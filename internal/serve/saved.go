@@ -502,7 +502,7 @@ func (h *NautHost) remade(ctx context.Context, unit, by, head, version string) (
 // is saved is this version's, also if an older Cuttle had it start with that.
 func (h *NautHost) startsRemade(unit, commit string, b []byte) bool {
 	cs := h.copies(unit)
-	if len(cs) == 0 || !cs[len(cs)-1].values() || cs[len(cs)-1].to != label(commit) {
+	if len(cs) == 0 || cs[len(cs)-1].to != label(commit) {
 		return false
 	}
 	c := cs[len(cs)-1]

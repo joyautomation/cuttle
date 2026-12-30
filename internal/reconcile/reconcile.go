@@ -91,6 +91,8 @@ type Kept struct {
 	None bool   // no copy could be made, and the unit was started
 	// Unread: there was a saved state and it can't be read, so the unit started without it.
 	Unread bool
+	// Remade: what is saved is of a unit that was deleted, so this one, made again, started without it.
+	Remade bool
 }
 
 // Reconciler implements contract.Applier.

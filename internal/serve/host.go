@@ -405,7 +405,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		Started: func() {
 			if saves(udir) == savesNot {
 				h.setAside(unit, commit, false)
-			} else if on.remade {
+			} else if kept.Remade {
 				h.setAside(unit, commit, true)
 			}
 		},
@@ -440,7 +440,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	}
 	b, err := readSavedFile(h.retainPath(unit))
 	if err == nil && !none && kind == kindStart && h.startsRemade(unit, commit, b) {
-		on.remade = true // from here on as a unit that never saved anything
+		kept.Remade = true // from here on as a unit that never saved anything
 		if b = h.putIn(unit, commit, udir, nil, kept.Own, false); len(b) == 0 {
 			return kept, on, nil
 		}

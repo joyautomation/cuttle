@@ -663,6 +663,7 @@ describe('lostText', () => {
 		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-remade' }]))!;
 		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP. It started at its initial value.',
 			'These are the values of an earlier lift, which was deleted. This one was made again with other files, so it starts from its own initial values.']);
+		expect(t.end).toBe('Cuttle keeps them in a copy. If this unit needs one of them after all, enter it.');
 	});
 	it('is silent without a list', () => { expect(lostText({ ...both, lost: undefined })).toBeUndefined(); });
 });

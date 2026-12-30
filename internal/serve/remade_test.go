@@ -5,6 +5,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -187,5 +188,74 @@ func TestARollBackFromAUnitMadeAgain(t *testing.T) {
 		if _, err := os.Lstat(s.h.retainPath("u")); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// The result goes by what the start did, whatever git says by then.
+func TestTheResultOfAUnitMadeAgainIsThatOfItsStart(t *testing.T) {
+	for _, fails := range []string{"at the start", "after it"} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.history(true, true, nil)
+		deleted, asked := s.h.Deleted, 0
+		s.h.Deleted = func(ctx context.Context, from, to, unit string) (bool, error) {
+			if asked++; (asked == 1) == (fails == "at the start") {
+				return false, errors.New("too slow")
+			}
+			return deleted(ctx, from, to, unit)
+		}
+		ua := s.apply("c3", "", nil)
+		_, remade := kindsOf(ua.Lost)[contract.LostRemade]
+		if fresh := fails == "after it"; !ua.OK || (s.has() == freshStart) != fresh || remade != fresh {
+			t.Errorf("git fails %s: started on %s, lost %+v", fails, s.has(), ua.Lost)
+		}
+	}
+}
+
+// Cuttle died before the first result, and the new unit had saved values by then: those are its own. The
+// result that comes now still says what was set aside, or that this can't be told.
+func TestAUnitMadeAgainKeepsWhatItSavedBeforeTheResult(t *testing.T) {
+	for _, fails := range []error{nil, errors.New("too slow")} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.history(true, true, nil)
+		if _, err := s.h.StartKeep(s.h.Ctx, "u", "c3", false); err != nil {
+			t.Fatal(err)
+		}
+		s.setAsideNow()
+		s.saves(stateB)
+		s.h.SaveRetain()
+		s.again()
+		s.history(true, true, fails)
+		ua := s.apply("c3", "", nil)
+		want := map[string]string{contract.LostGone: "Pulses SP", contract.LostRemade: ""}
+		if fails != nil {
+			want = map[string]string{contract.LostNotCompared: ""}
+		}
+		if !ua.OK || s.has() != stateB || !reflect.DeepEqual(kindsOf(ua.Lost), want) {
+			t.Errorf("%v: %+v, started on %s, lost %+v", fails, ua, s.has(), ua.Lost)
+		}
+	}
+}
+
+// A roll-back that comes too late for the copy goes on with what the version that failed left, here too:
+// the result names what differs, and the old values are still in the copy.
+func TestALateRollBackFromAUnitMadeAgain(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.history(true, true, nil)
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c2", false); err != nil {
+		t.Fatal(err)
+	}
+	s.setAsideNow()
+	s.copiesAge(3 * time.Hour)
+	s.again()
+	s.history(true, true, nil)
+	ua := s.apply("c2", "", map[string]string{"u": "c1"})
+	if u := ua.Undone; !ua.RolledBack || s.has() != freshStart || !s.hasCopy(stateA) || u == nil || u.Back || !strings.Contains(fmt.Sprint(u.Lines), "SP") {
+		t.Errorf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
 	}
 }
