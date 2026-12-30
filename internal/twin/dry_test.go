@@ -3,6 +3,7 @@ package twin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -163,6 +164,51 @@ func TestCheckSaved(t *testing.T) {
 				t.Errorf("%+v", s)
 			}
 		})
+	}
+}
+
+// The unit has nothing saved: the old values alone are loaded, and one that doesn't fit is seen.
+func TestCheckPutBackOfAUnitThatSavesNothing(t *testing.T) {
+	h := runningUnit(t, "", drySaved, dryExport(t, "name: lift\n"))
+	file := filepath.Join(h.StateDir, "retain", "lift.json")
+	for i := 0; ; i++ { // it is set aside once the unit's process runs
+		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+			break
+		} else if i == 1000 {
+			t.Fatal("the saved file is still there")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	given := ""
+	r := &dryRunner{naut: func(scratch string, out io.Writer) bool {
+		b, _ := os.ReadFile(filepath.Join(scratch, "project", "units", "lift", "retain.json"))
+		given = string(b)
+		st := filepath.Join(scratch, "state")
+		os.MkdirAll(st, 0o700)
+		os.WriteFile(filepath.Join(st, "retain.json"), b, 0o600)
+		io.WriteString(out, dryLoad)
+		time.Sleep(100 * time.Millisecond)
+		os.WriteFile(filepath.Join(st, "new"), []byte(`{"tags":{"SP":71.5}}`), 0o600)
+		os.Rename(filepath.Join(st, "new"), filepath.Join(st, "retain.json"))
+		return false
+	}}
+	m := &Manager{Runner: r, Naut: "/nonexistent/naut", StateDir: t.TempDir(), saveLimit: 5 * time.Second}
+	put := func(name, was string) serve.PutValue {
+		return serve.PutValue{Name: name, Place: []string{"tags", name}, Was: json.RawMessage(was)}
+	}
+	fits := m.CheckPutBack(context.Background(), h, "r-1", "lift", dryExport(t, "name: lift\nretain: {}\n"), []serve.PutValue{put("SP", "71.5"), put("Old", "8.5")})
+	takes := 0
+	for _, f := range fits {
+		if f.Takes {
+			takes++
+		}
+	}
+	if len(fits) != 2 || takes != 1 || !strings.Contains(given, "71.5") || !strings.Contains(given, "8.5") {
+		t.Errorf("%+v, given %s", fits, given)
+	}
+	given = ""
+	if a := m.CheckSaved(context.Background(), h, "r-1", "lift", dryExport(t, "name: lift\nretain: {}\n")); !a.Fresh || a.Why != "" || given != "" {
+		t.Errorf("without old values there is nothing to load: %+v, given %s", a, given)
 	}
 }
 

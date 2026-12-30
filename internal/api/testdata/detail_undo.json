@@ -190,6 +190,16 @@
     "r-20261209-0007"
   ],
   "refs": [],
+  "saved": [
+    {
+      "unit": "lift-station",
+      "at": "2026-12-09T18:02:11Z",
+      "fresh": true
+    }
+  ],
+  "starts_fresh": [
+    "lift-station"
+  ],
   "override": {
     "hash": "4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f",
     "failed": [

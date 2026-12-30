@@ -86,7 +86,10 @@ func TestPutBackChangesOnlyWhatWasChosen(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []string{``, `null`, `[]`, `{"tags":[]}`, `{"tags":{"SP":62}`, `{"tags":{"SP":62},"members":{"P1":3}}`} {
+	if out, _, _, err := putBack(nil, []PutValue{tagPut("SP", "1", "")}, nil); err != nil || !reflect.DeepEqual(leaves(t, string(out)), leaves(t, `{"tags":{"SP":1}}`)) {
+		t.Errorf("into a unit that has nothing saved: %s %v", out, err)
+	}
+	for _, bad := range []string{`null`, `[]`, `{"tags":[]}`, `{"tags":{"SP":62}`, `{"tags":{"SP":62},"members":{"P1":3}}`} {
 		if _, _, _, err := putBack([]byte(bad), []PutValue{tagPut("SP", "1", "62")}, nil); err == nil {
 			t.Errorf("%q is taken", bad)
 		}
@@ -637,7 +640,7 @@ func TestAPutBackWithNothingSaved(t *testing.T) {
 	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c4", false); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.became(); got != contract.PutFailed+" SP" {
+	if got := s.became(); got != contract.PutChanged+" SP" { // the card showed one that was saved
 		t.Errorf("became %s", got)
 	}
 }
@@ -732,7 +735,7 @@ func TestAPutBackDoesNotMakeTheCopyNewer(t *testing.T) {
 	if err := os.Chtimes(s.h.retainPath("u"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	_, on, err := s.h.carry("u", "c4", kindStart, false, rangeDir(t, ""))
+	_, on, err := s.h.carry("u", "c4", kindStart, false, rangeDir(t, "retain: {}\n"))
 	if err != nil || !strings.Contains(s.saved(), "71.5") {
 		t.Fatalf("nothing was put back, so this shows nothing: %s %v", s.saved(), err)
 	}

@@ -390,7 +390,8 @@ func TestSavesNothing(t *testing.T) {
 		t.Error("no manifest says nothing")
 	}
 	for body, want := range map[string]bool{"name: a\n": true, "name: a\nretain:\n": true, "name: a\nretain: {}\n": false,
-		"name: a\nretain: { file: x.json }\n": false, "a: [\n": false, "": false} {
+		"name: a\nretain: ~\n": true, "x: &x ~\nretain: *x\n": true, "name: a\nretain: { file: x.json }\n": true, "x: &x { file: x.json }\nretain: { <<: *x }\n": true,
+		"name: a\nretain: { file: ./retain.json }\n": false, "name: a\nretain: { file: }\n": false, "name: a\nretain: [x]\n": false, "a: [\n": false, "": false} {
 		os.WriteFile(filepath.Join(h.roots["u"], "nautilus.yaml"), []byte(body), 0o600)
 		if got := h.savesNothing("u"); got != want {
 			t.Errorf("%q: %v", body, got)

@@ -78,9 +78,8 @@ func TestWhatARealNautDoesNotTakeOver(t *testing.T) {
 	}
 }
 
-// A version without retain: takes nothing over and saves nothing. The file from before stays, so
-// its revert has the values again, also when another change without retain: came and went. That
-// one lost nothing, and nobody promises that its revert brings something back.
+// A version without retain: takes nothing over and saves nothing. The old values are out of date then:
+// its revert starts from the initial ones, also when another change without retain: came and went.
 func TestARealNautThatSavesNothing(t *testing.T) {
 	old := probeTree(t, lostOld, lostOldProgram)
 	bare := func(tags string) string {
@@ -121,7 +120,7 @@ func TestARealNautThatSavesNothing(t *testing.T) {
 			t.Errorf("%s: lost %v", c, got)
 		}
 	}
-	if got := step("a-back", 71.5); len(got) != 0 {
+	if got := step("a-back", 60); len(got) != 0 {
 		t.Errorf("a-back: lost %v", got)
 	}
 }

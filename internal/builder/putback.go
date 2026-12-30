@@ -53,6 +53,7 @@ var ErrPutChanged = errors.New("a value to be put back has changed")
 const (
 	whyPutChanged = "a value that you ticked, or what is saved instead, has changed since. Nothing was approved. Look at the values again, then approve"
 	whyPutUnknown = "Cuttle can't say right now whether the unit can start with what you ticked. Nothing was approved. The card says why. Approving without a tick works"
+	whySetAside   = "what a unit had saved was set aside since the card was worked out, as the version that it runs doesn't use it. Nothing was approved. Look at the card again, then approve"
 	whyNotKept    = "the values that you ticked could not be kept, so nothing was approved. Approving without a tick works"
 )
 

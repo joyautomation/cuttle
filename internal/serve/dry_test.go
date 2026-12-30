@@ -109,7 +109,7 @@ func TestDryBefore(t *testing.T) {
 	gone := func(last string) map[string]string { return map[string]string{contract.LostGone: "SP", last: ""} }
 	for name, c := range map[string]struct {
 		saved, runs, change string // "-": there is none
-		load, quiet         bool
+		load, quiet, fresh  bool
 		why                 string
 		want                map[string]string
 	}{
@@ -123,8 +123,12 @@ func TestDryBefore(t *testing.T) {
 		"nothing saved yet":           {saved: "-", runs: keeps, change: keeps, quiet: true},
 		"an empty save":               {saved: `{"tags":{}}`, runs: keeps, change: keeps, quiet: true},
 		"a broken save":               {saved: `{"tags":`, runs: keeps, change: keeps, why: contract.SavedUnread},
-		"another file":                {saved: some, runs: keeps, change: "name: u\nretain: { file: other.json }\n", why: contract.SavedNotLoaded},
-		"another file by a merge key": {saved: some, runs: keeps, change: "x: &x { file: other.json }\nretain: { <<: *x }\n", why: contract.SavedNotLoaded},
+		"another file":                {saved: some, runs: keeps, change: "name: u\nretain: { file: other.json }\n", want: gone(contract.LostNoStore)},
+		"another file by a merge key": {saved: some, runs: keeps, change: "x: &x { file: other.json }\nretain: { <<: *x }\n", want: gone(contract.LostNoStore)},
+		"its file by another way":     {saved: some, runs: keeps, change: "name: u\nretain: { file: ./retain.json }\n", why: contract.SavedNotLoaded},
+		"gets a place":                {saved: "-", runs: bare, change: keeps, fresh: true},
+		"gets none":                   {saved: "-", runs: bare, change: bare, quiet: true},
+		"gets one, after what?":       {saved: "-", runs: "a: [\n", change: keeps, quiet: true},
 		"no manifest":                 {saved: some, runs: keeps, change: "-", why: contract.SavedTrouble},
 		"stops saving":                {saved: some, runs: keeps, change: bare, want: gone(contract.LostNoStore)},
 		"stops saving, after what?":   {saved: some, runs: "a: [\n", change: bare, want: gone(contract.LostNoStoreUnsure)},
@@ -166,7 +170,7 @@ func TestDryBefore(t *testing.T) {
 			if c.want == nil {
 				c.want = map[string]string{}
 			}
-			if a == nil || b != nil || a.Quiet != c.quiet || a.Why != c.why || !reflect.DeepEqual(dryKinds(a), c.want) {
+			if a == nil || b != nil || a.Quiet != c.quiet || a.Fresh != c.fresh || a.Why != c.why || !reflect.DeepEqual(dryKinds(a), c.want) {
 				t.Fatalf("%s %+v", b, a)
 			}
 		})

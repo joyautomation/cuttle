@@ -315,9 +315,10 @@ func (h *NautHost) hasPutIn(unit, commit string) bool {
 // file is written first: whoever reads it next finds them there. own: commit wrote that file, so
 // what an earlier start on it did still holds, as it does if the version wrote it that they went
 // in for. udir is the version's folder of the unit: what is outside a range of its own stays out, as
-// main can have moved since the card was made. Nothing here stops the start. The caller holds the
-// unit's savedLock and has made the copy from before the start.
-func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
+// main can have moved since the card was made. barred: what is saved can't be read, or the version
+// doesn't load it, so nothing goes in; else an empty b is a unit that has nothing saved. Nothing here
+// stops the start. The caller holds the unit's savedLock and has made the copy from before the start.
+func (h *NautHost) putIn(unit, commit, udir string, b []byte, own, barred bool) []byte {
 	u, f, ok := h.putFor(unit, commit)
 	if !ok {
 		return b
@@ -336,9 +337,9 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own bool) []byte {
 	in := false
 	again := own && f.Undone // the version before didn't start either, so there is no new copy; the notes can undo it
 	switch {
-	case len(b) == 0:
+	case barred:
 		f.Done = all(contract.PutFailed)
-	case !again && (len(cs) == 0 || cs[len(cs)-1].kind != kindStart || cs[len(cs)-1].size == 0 || cs[len(cs)-1].to != label(commit)):
+	case !again && (len(cs) == 0 || cs[len(cs)-1].kind != kindStart || cs[len(cs)-1].size == 0 && len(b) > 0 || cs[len(cs)-1].to != label(commit)):
 		// Without the copy a revert that fails couldn't give the unit back what it has now.
 		f.Done = all(contract.PutNoCopy)
 	default:
@@ -637,6 +638,9 @@ type savedParts struct {
 var aboutValue = []string{"paramBases", "paramEdits"}
 
 func openSaved(b []byte) (*savedParts, error) {
+	if len(b) == 0 { // nothing is saved
+		b = []byte("{}")
+	}
 	s := &savedParts{flat: map[string]map[string]json.RawMessage{}, deep: map[string]map[string]map[string]json.RawMessage{}, touched: map[string]bool{}}
 	if err := json.Unmarshal(b, &s.top); err != nil || s.top == nil {
 		return nil, errors.New("the saved file can't be read")

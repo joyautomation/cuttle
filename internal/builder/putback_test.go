@@ -263,6 +263,35 @@ func TestWhichValuesHaveATick(t *testing.T) {
 	}
 }
 
+// The old values stand beside what the unit starts from, as long as the look that says so holds.
+func TestARevertSaysThatTheUnitStartsFresh(t *testing.T) {
+	e, r := putSetup(t)
+	fresh := func() bool {
+		res, err := e.s.Lost(e.ctx, front, r)
+		e.ok(err)
+		l := res.Reverted["lift"]
+		if len(l.Values) != 1 {
+			t.Fatalf("the old value is not there: %+v", l)
+		}
+		return l.Fresh
+	}
+	if fresh() {
+		t.Error("said of a unit that has something saved")
+	}
+	e.b.mu.Lock()
+	x := e.b.savedBy[r].units["lift"]
+	x.check.Fresh = true
+	e.b.savedBy[r].units["lift"] = x
+	e.b.mu.Unlock()
+	if !fresh() {
+		t.Error("not said of a unit that has nothing saved")
+	}
+	e.f.starts("lift", "run-3", "c")
+	if fresh() {
+		t.Error("said after another run began")
+	}
+}
+
 func TestOnlyWhatIsOfferedGoesIn(t *testing.T) {
 	e := savedSetup(t)
 	x := e.inReview(lift("x"))

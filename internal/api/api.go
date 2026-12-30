@@ -164,6 +164,9 @@ type Detail struct {
 	// with it, and one that is down is started. A unit that it gives another version, or starts,
 	// has no line only if it has nothing saved. Empty for an agent.
 	Saved []contract.SavedCheck `json:"saved,omitempty"`
+	// StartsFresh is for an agent alone: the units that start from their initial values if it is
+	// approved, as Fresh in Saved. Which values they had saved is for a person.
+	StartsFresh []string `json:"starts_fresh,omitempty"`
 	// Waiting is why a queued request has no runner to take it. Absent
 	// when it isn't queued, and when one that may take it is connected:
 	// then it is only in the queue.
@@ -1109,6 +1112,9 @@ type RevertedUnit struct {
 	// PutWhy is why values that could have a Tick have none: "checking" while Cuttle has yet to
 	// see whether the revert takes them, "unchecked" when it couldn't.
 	PutWhy string `json:"put_why,omitempty"`
+	// Fresh: the unit has nothing saved now, and the revert starts it from its initial values, but for
+	// the old values that are ticked: as contract.SavedCheck.Fresh.
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 // RevertedUnit's own Whys, and PutWhy.

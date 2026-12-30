@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,7 @@ import (
 type SavedChecker interface {
 	// Run names unit's present run, another one after each start, its commit and when it was
 	// started; "" when it doesn't run.
+	// What comes after a # in run is another one once what the unit has saved was set aside.
 	Run(unit string) (run, commit string, began time.Time)
 	// Check takes 20 s at the most, or twice that when it has to load what unit runs too. dir is an export of the change. ok is false when the unit has
 	// nothing saved that a change could lose.
@@ -199,6 +201,36 @@ func (b *Builder) savedOf(ctx context.Context, r store.Request, head string) (c 
 		}
 	}
 	return c, true, true
+}
+
+// setAsideSince says whether what a unit has saved was set aside since r's card was worked out: that
+// says then what is no longer so, and is made again.
+func (b *Builder) setAsideSince(r store.Request) bool {
+	b.mu.Lock()
+	c, kept := b.savedBy[r.ID]
+	b.mu.Unlock()
+	if b.Saved == nil || !kept || c.commit != lastCommit(r) || c.base != r.Base {
+		return false
+	}
+	for u, x := range c.units {
+		run, _, _ := b.Saved.Run(u)
+		now, _, _ := strings.Cut(run, "#")
+		if was, _, _ := strings.Cut(x.run, "#"); run != x.run && now == was {
+			return true
+		}
+	}
+	return false
+}
+
+// StartsFresh are the units of which r's card says that they start from their initial values. Their
+// names are all that an agent gets of the saved check.
+func (b *Builder) StartsFresh(ctx context.Context, r store.Request) (units []string) {
+	for _, c := range b.SavedChecks(ctx, r) {
+		if c.Fresh {
+			units = append(units, c.Unit)
+		}
+	}
+	return units
 }
 
 // SavedChecks is what r's card says. An answer that no longer holds is not shown.

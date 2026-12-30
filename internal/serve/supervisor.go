@@ -43,6 +43,8 @@ type Spec struct {
 	Cmd func(ctx context.Context, port int) *exec.Cmd
 	// ExecFailed, when there is one, is told the file that couldn't be executed at a start.
 	ExecFailed func(path string)
+	// Started, when there is one, is called each time that the child's process runs.
+	Started func()
 	// Port leases a pool port for each run and releases it when the run ends.
 	Port bool
 	// MinBackoff and MaxBackoff bound the restart delay (doubling).
@@ -228,6 +230,9 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		}
 	}()
 	s.set(c, func(st *Status) { st.Running = true; st.Port = port })
+	if spec.Started != nil {
+		spec.Started()
+	}
 	err := cmd.Wait()
 	// Nothing the child started may outlive it.
 	syscall.Kill(-pgid, syscall.SIGKILL)

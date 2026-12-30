@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
@@ -22,6 +23,7 @@ import (
 // DryAnswer is what is known of one unit's saved values under a change.
 type DryAnswer struct {
 	Quiet  bool   // the unit has nothing saved that the change could lose: nothing to say
+	Fresh  bool   // as contract.SavedCheck.Fresh
 	Why    string // why it couldn't be checked, one of contract.Saved*; "" when it was
 	Lines  []contract.UndoneLine
 	Values []LostValue
@@ -42,6 +44,17 @@ func (h *NautHost) RunOf(unit string) (run, commit string, began time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.roots[unit], h.units[unit], h.began[unit]
+}
+
+// SavedState names what unit has saved, as far as a check of a change goes by it: another run, or
+// saved values that were set aside in the same one, and it is another. "" when the unit doesn't run.
+func (h *NautHost) SavedState(unit string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.roots[unit] == "" {
+		return ""
+	}
+	return h.roots[unit] + "#" + strconv.Itoa(h.asides[unit])
 }
 
 // ShowsValues is "" when unit shows its live values without a sign-in of its own, else
@@ -94,6 +107,9 @@ func (h *NautHost) DryBefore(unit, dir string) ([]byte, *DryAnswer) {
 	root, _, _ := h.RunOf(unit)
 	b, before, known := h.savedNow(unit, root)
 	if known != nil {
+		if known.Quiet && root != "" && saves(root) == savesNot && saves(dir) == savesSome {
+			return nil, &DryAnswer{Fresh: true}
+		}
 		return nil, known
 	}
 	switch saves(dir) {

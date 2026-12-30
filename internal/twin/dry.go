@@ -105,7 +105,7 @@ func (m *Manager) checkSaved(ctx context.Context, h *serve.NautHost, id, unit, e
 		return trouble("its name")
 	}
 	saved, known := h.DryBefore(unit, filepath.Join(exportDir, "units", unit))
-	if known != nil {
+	if known != nil && !(known.Fresh && with != nil) { // old values can go into a file with nothing in it
 		return known, ""
 	}
 	if with != nil {

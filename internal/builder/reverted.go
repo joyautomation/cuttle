@@ -100,6 +100,7 @@ func (b *Builder) revertedLost(ctx context.Context, r store.Request) map[string]
 			ls = append(ls, l)
 		}
 		l := oneOfLost(ls)
+		l.Fresh = holds && checked.units[u].check.Fresh
 		if len(l.Values) > 0 || l.Some || l.Why != "" {
 			out[u] = l
 		}
