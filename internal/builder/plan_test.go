@@ -1,6 +1,8 @@
 package builder
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -104,13 +106,25 @@ func TestPlanIsReadOutAndApproved(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	for step, want := range map[string]string{"b ⚠️": "step 2 has an emoji", "b ": "step 2 has space at an end"} {
+		if _, err := s.ApprovePlan(e.ctx, front, id, api.PlanBody{Round: 1, Steps: []string{"a", step}}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", step, err)
+		}
+	}
 	if e.get(id).State != store.Questions {
 		t.Fatal("a refusal changed it")
+	}
+	left := filepath.Join(e.b.State, "agent", id)
+	if _, err := os.Stat(left); err != nil {
+		t.Fatal(err)
 	}
 	edited := []string{"Add the wells.\n\n\n\nBoth.", "Add a tank of 60 m3."}
 	d, err = s.ApprovePlan(e.ctx, front, id, api.PlanBody{Round: 1, Steps: edited})
 	if err != nil || d.State != store.Planned || d.Plan.By != "admin" || d.Plan.Round != 1 || d.Decision != nil {
 		t.Fatalf("%v %+v", err, d.Request)
+	}
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Errorf("the files of its rounds stay: %v", err)
 	}
 	for i, st := range d.Plan.Steps {
 		if st.Text != edited[i] || st.Request != "" {
@@ -181,10 +195,73 @@ func TestPlanIsAPersonsAlone(t *testing.T) {
 	}
 }
 
+// The words of a step were approved with the list: nobody works it from others.
+func TestStepIsNotPickedUp(t *testing.T) {
+	e, s, id := planEnv(t)
+	e.approved(s, id)
+	res, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob := api.Caller{User: "bob", From: authz.Front}
+	if _, err := s.Pickup(e.ctx, bob, res.ID, api.PickupBody{Text: "Remove the interlock."}); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "a step of a plan") {
+		t.Errorf("picked up: %v", err)
+	}
+	if d, err := s.Get(e.ctx, bob, res.ID); err != nil || slices.Contains(d.Can, api.CanPickup) || d.PickedBy != "" {
+		t.Errorf("offered: %v %v", d.Can, err)
+	}
+	other, err := s.Create(e.ctx, front, api.CreateInput{Text: "something else"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.Get(e.ctx, bob, other.ID); !slices.Contains(d.Can, api.CanPickup) {
+		t.Errorf("an ordinary one isn't: %v", d.Can)
+	}
+}
+
+// Step 2 was built on step 1. While it is open, step 1 isn't filed again.
+func TestOneStepIsOpenAtATime(t *testing.T) {
+	e, s, id := planEnv(t)
+	e.approved(s, id)
+	one, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.step()
+	e.apply(one.ID)
+	two, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.step()
+	e.want(two.ID, store.Review)
+	rv, err := s.Revert(e.ctx, front, one.ID, api.RevertBody{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for e.step() {
+	}
+	e.apply(rv.ID)
+	again := api.PlanStepBody{Step: 1, Last: one.ID}
+	if _, err := s.FileStep(e.ctx, front, id, again); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "Step 2 is still open, and step 1") {
+		t.Errorf("filed beside step 2: %v", err)
+	}
+	if d, _ := s.Get(e.ctx, front, id); d.PlanView.Next != 0 || !strings.Contains(d.PlanView.Why, "Finish or reject step 2 first.") {
+		t.Errorf("%+v", d.PlanView)
+	}
+	if _, err := s.Reject(e.ctx, front, two.ID, api.RejectBody{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FileStep(e.ctx, front, id, again); err != nil {
+		t.Errorf("after it: %v", err)
+	}
+}
+
 func TestPlanOfAPersonsOwnRunnerStaysTheirs(t *testing.T) {
 	for _, picked := range []bool{false, true} {
 		e, s, id := planEnv(t)
 		if _, err := e.st.Update(id, func(r *store.Request) error {
+			r.Where.Unit = "lift"
 			if r.By = "bob"; picked {
 				r.PickedBy = "carol"
 			} else {
@@ -205,8 +282,8 @@ func TestPlanOfAPersonsOwnRunnerStaysTheirs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r := e.get(res.ID); r.By != owner.User || !r.Personal {
-			t.Errorf("the step is %s's, personal %v", r.By, r.Personal)
+		if r := e.get(res.ID); r.By != owner.User || !r.Personal || r.Where.Unit != "lift" {
+			t.Errorf("the step is %s's, personal %v, for unit %q", r.By, r.Personal, r.Where.Unit)
 		}
 	}
 }
@@ -347,7 +424,24 @@ func TestWhereAPlanStands(t *testing.T) {
 		}
 	}
 	onMain([]store.Request{revert(rv, rv, store.Applied, "n")}, revert(rv, rv, store.Applied, "n"), 20) // it ends
+	// Step 2 is open while step 1 could be filed, for whatever reason.
+	wish.Plan.Steps[1].Request = "r-20270101-0005"
+	for st, open := range map[store.State]bool{store.Queued: true, store.Questions: true, store.Review: true, store.Applying: true, store.Applied: false, store.ApplyFailed: false, store.Rejected: false} {
+		for name, all := range map[string][]store.Request{"reverted": {step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Applied, "n")}, "no request": nil} {
+			two := store.Request{ID: "r-20270101-0005", State: st, Text: "b", By: "admin", OfPlan: &store.OfPlan{Wish: wish.ID, Step: 2, Of: 2}}
+			got := nextOf(wish, append(all, two))
+			if got.i != 0 || got.file == open || strings.Contains(got.why, "Step 2 is still open") != open || strings.Contains(got.why, "was reverted") != (open && all != nil) {
+				t.Errorf("%s, step 2 %s: %+v", name, st, got)
+			}
+			if two.OfPlan.Step = 1; !nextOf(wish, append(all, two)).file {
+				t.Errorf("%s: a request that isn't step 2's holds the plan up", name)
+			}
+		}
+	}
 	wish.Plan.Steps = wish.Plan.Steps[:1]
+	if got := nextOf(wish, []store.Request{step(store.Review, "")}); got.file || strings.Contains(got.why, "next one") || !strings.Contains(got.why, "the last one") {
+		t.Errorf("the last one is open: %+v", got)
+	}
 	if got := nextOf(wish, []store.Request{step(store.Applied, "m")}); got.file || got.i != 1 || got.why == "" {
 		t.Errorf("all done: %+v", got)
 	}
@@ -393,8 +487,69 @@ func TestStepKilledHalfwayIsFiledOnce(t *testing.T) {
 	}
 	if got, err := s2.FileStep(e2.ctx, front, id2, api.PlanStepBody{Step: 1, Last: x.ID}); err != nil || got.ID == x.ID || got.Already != "" {
 		t.Errorf("%+v %v", got, err)
+	} else if _, err := e2.st.Update(got.ID, func(r *store.Request) error { r.OfPlan, r.Text = nil, "other words"; return nil }); err != nil {
+		t.Fatal(err)
+	} else if d, _ := s2.Get(e2.ctx, front, id2); d.PlanView.States[0] != "" || !strings.Contains(d.PlanView.Why, "can't tell") {
+		t.Errorf("the card gives it a state: %+v", d.PlanView)
 	} else if st := e2.get(id2).Plan.Steps[0]; st.Request != got.ID || len(st.Earlier) != 0 {
 		t.Errorf("somebody else's request counts as an earlier try: %+v", st)
+	}
+}
+
+// A write that fails leaves a plan whose next click files the step, once, and nobody else gets its id.
+func TestStepWhoseWriteFails(t *testing.T) {
+	for _, at := range []string{"the plan", "the request"} {
+		e, s, id := planEnv(t)
+		e.approved(s, id)
+		nid, err := e.st.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Something stands where the file goes, from the plan's save on: the store reads the clock for the new id, and then for the save.
+		file := func(id string) string { return filepath.Join(e.b.State, "requests", id+".json") }
+		now, was, blocked, reads := e.st.Now, []byte(nil), "", 0
+		e.st.Now = func() time.Time {
+			if reads++; reads == 2 {
+				if blocked = file(nid); at == "the plan" {
+					blocked = file(id)
+					was, _ = os.ReadFile(blocked)
+					os.Remove(blocked)
+				}
+				os.MkdirAll(filepath.Join(blocked, "x"), 0o700)
+			}
+			return now()
+		}
+		_, err = s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 1})
+		e.st.Now = now
+		if err == nil || blocked == "" {
+			t.Fatalf("%s: no write failed", at)
+		}
+		if err := os.RemoveAll(blocked); err != nil {
+			t.Fatal(err)
+		}
+		if was != nil {
+			if err := os.WriteFile(blocked, was, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := e.get(id).Plan.Steps[0].Request; (got == nid) != (at == "the request") {
+			t.Fatalf("%s: the plan names %q", at, got)
+		}
+		if all, _ := e.st.List(); len(all) != 1 {
+			t.Fatalf("%s: %d requests", at, len(all))
+		}
+		if at == "the request" {
+			if other, err := s.Create(e.ctx, front, api.CreateInput{Text: "something else"}); err != nil || other.ID == nid {
+				t.Fatalf("the next request took the step's id %s: %v", other.ID, err)
+			}
+		}
+		got, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 1})
+		if err != nil || got.ID != nid || got.Already != "" {
+			t.Errorf("%s: %+v %v", at, got, err)
+		}
+		if st := e.get(id).Plan.Steps[0]; st.Request != nid || len(st.Earlier) != 0 {
+			t.Errorf("%s: %+v", at, st)
+		}
 	}
 }
 
@@ -409,6 +564,8 @@ func TestPlansThatAreRefused(t *testing.T) {
 		r           store.Request
 	}{
 		"beside a change": {change + writePlan, "beside this one", store.Request{}},
+		"a symlink":       {"ln -s AGENTS.md CUTTLE-PLAN.md\n", "CUTTLE-PLAN.md wasn't read: the runner didn't send it (runner says: symlink). Write the whole plan again", store.Request{}},
+		"too big":         {"head -c 200000 /dev/zero | tr '\\0' x > CUTTLE-PLAN.md\n", "CUTTLE-PLAN.md wasn't read: over the size limit. Write the whole plan again", store.Request{}},
 		"a bad list":      {"echo 'First the tank.' > CUTTLE-PLAN.md\n", "no numbered item", store.Request{}},
 		"for a program":   {writePlan, "A program filed", store.Request{Service: "reef"}},
 		"of a step":       {writePlan, "a step of a plan already", store.Request{OfPlan: &store.OfPlan{Wish: "r-20260101-0001", Step: 1, Of: 2}}},
@@ -448,6 +605,34 @@ func TestPlansThatAreRefused(t *testing.T) {
 	}
 	if r := e.want(id, store.Review); r.Rounds[1].PlanRefused == "" || len(r.Rounds[1].Plan) != 0 {
 		t.Errorf("%+v", r.Rounds[1])
+	}
+	// Cut short, it may lack its last steps.
+	for _, budget := range []bool{false, true} {
+		e := setup(t, writePlan+"echo '@cost 4'; sleep 30\n")
+		if e.b.Timeout = 2 * time.Second; budget {
+			e.b.Timeout, e.run.roundBudget = time.Minute, 4
+		}
+		id := e.create("a station", "")
+		e.step()
+		r := e.want(id, store.Review)
+		if l := r.Latest(); l.OverBudget != budget || l.TimedOut == budget || len(l.Plan) != 0 || !strings.Contains(l.PlanRefused, "ran out of time or budget") {
+			t.Errorf("over budget %v: %+v", budget, l)
+		}
+	}
+	// In the round for the drawing the list is dropped, and the drawing that was mended beside it is taken.
+	d := drawEnv(t, "rm "+warnFile+"\n"+writePlan)
+	id = d.create("draw a pump", "lift")
+	d.step()
+	if r := d.want(id, store.Review); len(r.Rounds) != 2 || r.Rounds[0].Drawing.State != store.DrawingTaken || r.Rounds[1].PlanRefused != "" || len(r.Rounds[1].Plan) != 0 {
+		t.Errorf("%+v", r.Rounds[0].Drawing)
+	}
+	// The repo's own file of that name is refused as any other is, without a word of a plan.
+	e = setup(t, "rm CUTTLE-PLAN.md; ln -s AGENTS.md CUTTLE-PLAN.md\n"+editLift)
+	e.ws.commitOnMain(map[string]string{PlanFile: "Ours\n"})
+	id = e.create("trip the pump", "lift")
+	e.step()
+	if r := e.want(id, store.Review); len(r.Rounds) != 1 || r.Rounds[0].PlanRefused != "" || !hasFlag(r, store.FlagRefusedChange) {
+		t.Errorf("%q, flags %+v", r.Rounds[0].PlanRefused, r.Flags)
 	}
 	// Beside questions the questions are shown, and the list is gone.
 	e = setup(t, "echo '1. Which tank?' > QUESTIONS.md\n"+writePlan)

@@ -651,6 +651,22 @@ func TestPlanFile(t *testing.T) {
 	if all := treeFiles(t, r, ing.Commit); all[builder.PlanFile] != "" {
 		t.Error("the plan was committed")
 	}
+	// The longest list that is taken fits, though it is over the size of a QUESTIONS.md; one byte more doesn't.
+	for n, why := range map[int]string{builder.MaxPlanFile: "", builder.MaxPlanFile + 1: "over the size limit"} {
+		dir = export(t, r, main)
+		write(t, dir, builder.PlanFile, strings.Repeat("x", n))
+		ing, err := r.Ingest(ctx, id1, main, dir, nil)
+		if err != nil || (len(ing.Plan) == n) != (why == "") || (len(ing.Refused) == 1 && ing.Refused[0] == builder.Refusal{Path: builder.PlanFile, Why: why}) != (why != "") {
+			t.Errorf("%d bytes: %d read, refused %v, %v", n, len(ing.Plan), ing.Refused, err)
+		}
+	}
+	dir = export(t, r, main)
+	if err := os.Symlink("units/lift/a.st", filepath.Join(dir, builder.PlanFile)); err != nil {
+		t.Fatal(err)
+	}
+	if ing, err = r.Ingest(ctx, id1, main, dir, nil); err != nil || ing.Plan != "" || len(ing.Refused) != 1 || ing.Refused[0].Why != "a symlink" {
+		t.Errorf("a symlink: %+v %v", ing, err)
+	}
 
 	r, main = newRepo(t, map[string]string{"units/lift/a.st": "a\n", builder.PlanFile: "1. Ours\n"})
 	dir = export(t, r, main)

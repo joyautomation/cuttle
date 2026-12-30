@@ -150,6 +150,10 @@ func (w *memWS) Ingest(ctx context.Context, id, parent, dir string, refused []Re
 		_, own := w.commits[parent].files[rel]
 		w.mu.Unlock()
 		if rel == PlanFile && !own {
+			if len(b) > MaxPlanFile { // as gitws has it
+				refused = append(slices.Clone(refused), Refusal{Path: rel, Why: "over the size limit"})
+				return nil
+			}
 			plan = string(b)
 			return nil
 		}

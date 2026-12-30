@@ -230,8 +230,10 @@ func (w *walker) dir(fd int, rel string, depth int) error {
 			_, own := w.base[p]
 			plan := p == builder.PlanFile && !own
 			max := w.r.MaxFile
-			if top || plan {
+			if top {
 				max = w.r.MaxQuestions
+			} else if plan {
+				max = builder.MaxPlanFile
 			}
 			data, why := w.file(fd, name, &st, max)
 			if why != "" {

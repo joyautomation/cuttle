@@ -527,8 +527,9 @@ it and wait until its card says **applied**, or reject it. An older version can'
 It never does only a part of it, but it can fail it, with words that don't say why (such as "the step failed 3 times").
 
 An older version doesn't know plans either. Before you go back, approve or reject every **plan to approve**: there, such a card
-shows no list and offers nothing to press. A **planned** request stays as it is, without its steps on the card and without a way to
-file the next one. Steps that are filed already go on as ordinary requests.
+shows no list and offers nothing to press. A **planned** request keeps its list, but the card there doesn't show it, and no step can be
+filed. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
+version then saves it without its list, for good. Steps that are filed already go on as ordinary requests.
 One that is applied stays applied, but an older version doesn't know which changes it took out: it offers to revert them again.
 
 To see whether one is open, look for a request in the list whose title begins with **Revert 2 changes**, **Revert 3

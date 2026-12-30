@@ -61,6 +61,8 @@ func mayPickup(c api.Caller, r *store.Request) error {
 		why = "work on it has started"
 	case r.Service != "":
 		why = fmt.Sprintf("it was filed by service %q, and only a pool runner works it", r.Service)
+	case r.OfPlan != nil:
+		why = "it is a step of a plan, and its words were approved with the list"
 	case r.RevertOf != "":
 		why = "a revert runs no agent"
 	case r.By == c.User:

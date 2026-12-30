@@ -28,6 +28,10 @@ const PlanFile = "CUTTLE-PLAN.md"
 const (
 	maxPlanSteps = 12
 	maxStepText  = 2000
+
+	// MaxPlanFile is the most bytes that a PlanFile is read with: the longest list, in signs of four
+	// bytes, and what stands around its steps.
+	MaxPlanFile = maxPlanSteps*maxStepText*4 + 32<<10
 )
 
 // The rules of the brief on size: planRule and planRules where a list is welcome, smallRule where not.
@@ -51,14 +55,20 @@ func (b *Builder) offersPlan(ctx context.Context, r store.Request, conflict stri
 	if noPlanFor(r) != "" || conflict != "" || tip(r) != r.Base {
 		return false, nil
 	}
+	own, err := b.ownPlanFile(ctx, r)
+	return err == nil && !own, err
+}
+
+// ownPlanFile says whether main has a file of that name, which is then a file like any other.
+func (b *Builder) ownPlanFile(ctx context.Context, r store.Request) (bool, error) {
 	_, err := b.WS.File(ctx, r.Base, PlanFile, maxKeyFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
+		return false, nil
 	}
 	if errors.Is(err, ErrNotFile) {
 		err = nil
 	}
-	return false, err
+	return true, err
 }
 
 // noPlanFor is why no list is taken for r, "" when one is. A program that files requests waits
@@ -83,7 +93,15 @@ type planRead struct {
 // the change; beside questions it is dropped, as the brief says, and so it is in a round
 // for the drawing, whose change is there to be seen.
 func (b *Builder) readPlan(ctx context.Context, r store.Request, ing Ingested, asks bool) (planRead, error) {
-	if strings.TrimSpace(ing.Plan) == "" {
+	unread := ""
+	if i := slices.IndexFunc(ing.Refused, func(x Refusal) bool { return x.Path == PlanFile }); i >= 0 {
+		if own, err := b.ownPlanFile(ctx, r); err != nil {
+			return planRead{}, err
+		} else if !own {
+			unread = ing.Refused[i].Why
+		}
+	}
+	if strings.TrimSpace(ing.Plan) == "" && unread == "" {
 		return planRead{}, nil
 	}
 	if openDrawing(&r) != nil {
@@ -107,6 +125,9 @@ func (b *Builder) readPlan(ctx context.Context, r store.Request, ing Ingested, a
 	}
 	if l := r.Latest(); l.TimedOut || l.OverBudget {
 		return planRead{refused: "The round ran out of time or budget, so the plan may not be whole."}, nil
+	}
+	if unread != "" {
+		return planRead{refused: fmt.Sprintf("%s wasn't read: %s. Write the whole plan again, as a plain file of at most %d steps of %d characters.", PlanFile, unread, maxPlanSteps, maxStepText)}, nil
 	}
 	steps, note, why := splitPlan(ing.Plan)
 	if why != "" {
@@ -193,8 +214,12 @@ func (s *Service) ApprovePlan(ctx context.Context, c api.Caller, id string, b ap
 		return api.Detail{}, err
 	}
 	for i, t := range b.Steps {
-		if cleanStep(t) != t {
-			return api.Detail{}, verr(fmt.Sprintf("step %d holds characters that don't show, or space at an end: nothing was approved. Type that part again", i+1))
+		if c := cleanStep(t); c != t {
+			why := "an emoji or a hidden character that Cuttle doesn't keep: take it out"
+			if c == strings.TrimSpace(t) {
+				why = "space at an end: take it out"
+			}
+			return api.Detail{}, verr(fmt.Sprintf("step %d has %s. Nothing was approved", i+1, why))
 		}
 	}
 	if why := badSteps(b.Steps); why != "" {
@@ -242,8 +267,29 @@ type planNext struct {
 	why                string
 }
 
-// nextOf reads the requests of wish's steps, in order. It goes past a step only when that is on the plant.
+// nextOf is where wish's plan stands. While the request of any step is open nothing is filed: a
+// later one may stand on the very step that would be filed again.
 func nextOf(wish store.Request, all []store.Request) planNext {
+	n, by := firstLeft(wish, all), byID(all)
+	if !n.file {
+		return n
+	}
+	for i, st := range wish.Plan.Steps {
+		x := by[st.Request]
+		if i == n.i || x == nil || x.State.Terminal() || stepIs(wish, i, *x) == notIts {
+			continue
+		}
+		why := fmt.Sprintf("Step %d is still open.", i+1)
+		if n.again {
+			why = fmt.Sprintf("Step %d is still open, and step %d, which it may stand on, was reverted.", i+1, n.i+1)
+		}
+		return planNext{i: n.i, why: why + fmt.Sprintf(" Finish or reject step %d first.", i+1)}
+	}
+	return n
+}
+
+// firstLeft reads the requests of wish's steps, in order. It goes past a step only when that is on the plant.
+func firstLeft(wish store.Request, all []store.Request) planNext {
 	by := byID(all)
 	for i, st := range wish.Plan.Steps {
 		if st.Request == "" {
@@ -268,6 +314,8 @@ func nextOf(wish store.Request, all []store.Request) planNext {
 		case x.State == store.Applied:
 		case x.State == store.ApplyFailed:
 			return planNext{i: i, why: fmt.Sprintf("Step %d is on main, and the plant didn't take it. Try it again on its card, or revert it.", i+1)}
+		case i == len(wish.Plan.Steps)-1:
+			return planNext{i: i, why: fmt.Sprintf("Step %d is the last one: the plan is done when it is applied.", i+1)}
 		default:
 			return planNext{i: i, why: fmt.Sprintf("Step %d comes first: the next one can be filed when it is applied.", i+1)}
 		}
