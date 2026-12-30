@@ -229,6 +229,7 @@ const maxQuestion = 16<<10 + 200
 // one or files a step.
 type planView struct {
 	ApprovedBy string     `json:"approved_by,omitempty"`
+	Now        string     `json:"now,omitempty"`
 	Note       string     `json:"note"`
 	Steps      []stepView `json:"steps"`
 }
@@ -237,7 +238,17 @@ type stepView struct {
 	Number  int         `json:"number"`
 	Request string      `json:"request,omitempty"`
 	State   store.State `json:"state,omitempty"`
+	Skipped bool        `json:"skipped,omitempty"`
 	Text    *words      `json:"text,omitempty"`
+}
+
+// planIs says what Cuttle does with an approved plan.
+var planIs = map[store.PlanNow]string{
+	"":                "It waits for its approver to file the first step.",
+	store.PlanRuns:    "Cuttle files the next step by itself when the one before it is applied.",
+	store.PlanStopped: "It is stopped: nothing is filed until its approver says how it goes on.",
+	store.PlanDone:    "Every step was applied or left out.",
+	store.PlanEnded:   "Its approver ended it: nothing that is left is filed.",
 }
 
 func viewPlan(rm *room, d api.Detail) *planView {
@@ -247,9 +258,10 @@ func viewPlan(rm *room, d api.Detail) *planView {
 	v := &planView{Note: "The runner's agent proposes these steps instead of a change. A person edits and approves the list on the card."}
 	var rows []stepView
 	if p := d.Plan; p != nil {
-		v.ApprovedBy, v.Note = name(p.By), "A person approved this list, and files each step on the card."
+		v.ApprovedBy, v.Note = name(p.By), "A person approved this list. Each step is a request of its own, and only a person changes the plan, on the card."
+		v.Now = planIs[p.Now]
 		for i, s := range p.Steps {
-			x := stepView{Number: i + 1, Text: rm.quote(p.By, s.Text, 2000)}
+			x := stepView{Number: i + 1, Skipped: s.Skipped, Text: rm.quote(p.By, s.Text, 2000)}
 			if i < len(d.PlanView.States) && d.PlanView.States[i] != "" {
 				x.Request, x.State = name(s.Request), d.PlanView.States[i]
 			}

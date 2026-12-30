@@ -65,11 +65,30 @@ func planEnv(t *testing.T) (*env, *Service, string) {
 	return e, s, res.ID
 }
 
+// approved approves the plan as a Cuttle did that filed no step by itself.
 func (e *env) approved(s *Service, id string) {
 	e.t.Helper()
-	if _, err := s.ApprovePlan(e.ctx, front, id, api.PlanBody{Round: 1, Steps: threeSteps}); err != nil {
+	if _, err := e.st.Transition(id, store.Planned, func(r *store.Request) error {
+		r.Plan = &store.Plan{By: "admin", At: s.Now().UTC(), Round: 1}
+		for _, t := range threeSteps {
+			r.Plan.Steps = append(r.Plan.Steps, store.PlanStep{Text: t})
+		}
+		return nil
+	}); err != nil {
 		e.t.Fatal(err)
 	}
+}
+
+// fileOne files a step of admin's plan, and stops the plan again.
+func (e *env) fileOne(s *Service, id string, n int, last string) (api.CreateResponse, error) {
+	e.t.Helper()
+	res, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: n, Last: last})
+	if err == nil {
+		if _, err := s.SteerPlan(e.ctx, front, id, api.PlanSteerBody{Do: api.PlanStop}); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	return res, err
 }
 
 func TestPlanIsReadOutAndApproved(t *testing.T) {
@@ -127,15 +146,15 @@ func TestPlanIsReadOutAndApproved(t *testing.T) {
 		t.Errorf("the files of its rounds stay: %v", err)
 	}
 	for i, st := range d.Plan.Steps {
-		if st.Text != edited[i] || st.Request != "" {
+		if st.Text != edited[i] || (st.Request != "") != (i == 0) {
 			t.Errorf("step %d: %+v", i+1, st)
 		}
 	}
 	main := e.ws.main
 	for e.step() {
 	}
-	if all, _ := e.st.List(); len(all) != 1 || e.ws.main != main {
-		t.Errorf("approving the list did more: %d requests", len(all))
+	if all, _ := e.st.List(); len(all) != 2 || e.ws.main != main || e.get(d.Plan.Steps[0].Request).State != store.Review {
+		t.Errorf("approving the list did more than file step 1: %d requests", len(all))
 	}
 	if _, err := s.ApprovePlan(e.ctx, front, id, api.PlanBody{Round: 1, Steps: edited}); code(err) != api.CodeWrongState {
 		t.Errorf("twice: %v", err)
@@ -223,13 +242,13 @@ func TestStepIsNotPickedUp(t *testing.T) {
 func TestOneStepIsOpenAtATime(t *testing.T) {
 	e, s, id := planEnv(t)
 	e.approved(s, id)
-	one, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 1})
+	one, err := e.fileOne(s, id, 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.step()
 	e.apply(one.ID)
-	two, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 2})
+	two, err := e.fileOne(s, id, 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +321,7 @@ func (e *env) apply(id string) {
 func TestStepsAreFiledOneByOne(t *testing.T) {
 	e, s, id := planEnv(t)
 	file := func(n int, last string) (api.CreateResponse, error) {
-		return s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: n, Last: last})
+		return e.fileOne(s, id, n, last)
 	}
 	if _, err := file(1, ""); code(err) != api.CodeWrongState {
 		t.Errorf("before the approval: %v", err)
@@ -402,16 +421,21 @@ func TestWhereAPlanStands(t *testing.T) {
 		"applied":                {[]store.Request{step(store.Applied, "m")}, next, ""},
 		"rejected":               {[]store.Request{step(store.Rejected, "")}, same, ""},
 		"failed":                 {[]store.Request{step(store.Failed, "")}, same, ""},
-		"not taken by the plant": {[]store.Request{step(store.ApplyFailed, "m")}, planNext{}, "Try it again"},
-		"that, taken out":        {[]store.Request{step(store.ApplyFailed, "m"), revert(rv, "r-20270101-0002", store.Applied, "n")}, same, ""},
-		"a revert is open":       {[]store.Request{step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Review, "")}, planNext{}, "revert of step 1 is open"},
-		"a refused revert":       {[]store.Request{step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Rejected, "")}, next, ""},
-		"reverted":               {[]store.Request{step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Applied, "n")}, same, ""},
+		"not taken by the plant": {[]store.Request{step(store.ApplyFailed, "m")}, planNext{stop: true}, "Try it again"},
+		"put there again by hand": {[]store.Request{func() store.Request {
+			x := step(store.Applying, "m")
+			x.Again = &store.Again{By: "admin"}
+			return x
+		}()}, planNext{stop: true}, "didn't take it"},
+		"that, taken out":  {[]store.Request{step(store.ApplyFailed, "m"), revert(rv, "r-20270101-0002", store.Applied, "n")}, same, ""},
+		"a revert is open": {[]store.Request{step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Review, "")}, planNext{}, "revert of step 1 is open"},
+		"a refused revert": {[]store.Request{step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Rejected, "")}, next, ""},
+		"reverted":         {[]store.Request{step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Applied, "n")}, same, ""},
 		"and put back": {[]store.Request{step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Applied, "n"),
 			revert(rv2, rv, store.Applied, "o")}, next, ""},
 		"the mark is lost":     {[]store.Request{marked(nil, nil)}, next, ""},
-		"and the text differs": {[]store.Request{marked(nil, func(x *store.Request) { x.Text = "c" })}, planNext{}, "can't tell"},
-		"and the person":       {[]store.Request{marked(nil, func(x *store.Request) { x.By = "bob" })}, planNext{}, "can't tell"},
+		"and the text differs": {[]store.Request{marked(nil, func(x *store.Request) { x.Text = "c" })}, planNext{stop: true}, "can't tell"},
+		"and the person":       {[]store.Request{marked(nil, func(x *store.Request) { x.By = "bob" })}, planNext{stop: true}, "can't tell"},
 		"a service's":          {[]store.Request{marked(nil, func(x *store.Request) { x.Service = "reef" })}, planNext{file: true, renew: true}, ""},
 		"an agent's":           {[]store.Request{marked(nil, func(x *store.Request) { x.Via = "laptop" })}, planNext{file: true, renew: true}, ""},
 		"another plan's":       {[]store.Request{marked(&store.OfPlan{Wish: rv, Step: 1}, nil)}, planNext{file: true, renew: true}, ""},
@@ -430,19 +454,33 @@ func TestWhereAPlanStands(t *testing.T) {
 		for name, all := range map[string][]store.Request{"reverted": {step(store.Applied, "m"), revert(rv, "r-20270101-0002", store.Applied, "n")}, "no request": nil} {
 			two := store.Request{ID: "r-20270101-0005", State: st, Text: "b", By: "admin", OfPlan: &store.OfPlan{Wish: wish.ID, Step: 2, Of: 2}}
 			got := nextOf(wish, append(all, two))
-			if got.i != 0 || got.file == open || strings.Contains(got.why, "Step 2 is still open") != open || strings.Contains(got.why, "was reverted") != (open && all != nil) {
+			if got.i != 0 || got.file == open || strings.Contains(got.why, "Step 2 is still open") != open || strings.Contains(got.why, "was reverted") != (open && all != nil) || got.stop != (open && all != nil) {
 				t.Errorf("%s, step 2 %s: %+v", name, st, got)
 			}
-			if two.OfPlan.Step = 1; !nextOf(wish, append(all, two)).file {
+			two.State = store.Applied
+			if got := nextOf(wish, append(all, two, revert(rv2, two.ID, store.Review, ""))); got.file || !strings.Contains(got.why, "A revert of step 2 is open") {
+				t.Errorf("%s, a revert of step 2 is open: %+v", name, got)
+			}
+			if two.State, two.OfPlan.Step = st, 1; !nextOf(wish, append(all, two)).file {
 				t.Errorf("%s: a request that isn't step 2's holds the plan up", name)
 			}
 		}
 	}
+	wish.Plan.Steps[1].Skipped = true
+	if got := nextOf(wish, []store.Request{step(store.Rejected, ""), {ID: "r-20270101-0005", State: store.Review, Text: "who knows", By: "admin"}}); !got.file || got.i != 0 {
+		t.Errorf("the request of a step that is left out holds the plan up: %+v", got)
+	}
+	wish.Plan.Steps[1].Skipped = false
+	wish.Plan.Steps[0].Skipped = true
+	if got := nextOf(wish, []store.Request{step(store.Rejected, "")}); !got.file || got.i != 1 {
+		t.Errorf("step 1 is left out: %+v", got)
+	}
+	wish.Plan.Steps[0].Skipped = false
 	wish.Plan.Steps = wish.Plan.Steps[:1]
 	if got := nextOf(wish, []store.Request{step(store.Review, "")}); got.file || strings.Contains(got.why, "next one") || !strings.Contains(got.why, "the last one") {
 		t.Errorf("the last one is open: %+v", got)
 	}
-	if got := nextOf(wish, []store.Request{step(store.Applied, "m")}); got.file || got.i != 1 || got.why == "" {
+	if got := nextOf(wish, []store.Request{step(store.Applied, "m")}); got.file || got.i != 1 || got.why == "" || !got.done {
 		t.Errorf("all done: %+v", got)
 	}
 }

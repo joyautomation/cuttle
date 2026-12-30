@@ -35,7 +35,7 @@ const (
 	ApplyNow   Action = "apply-now"   // POST /requests/{id}/apply-now
 	ApplyAgain Action = "apply-again" // POST /requests/{id}/apply-again
 	Reject     Action = "reject"      // POST /requests/{id}/reject
-	Plan       Action = "plan"        // POST /requests/{id}/plan and /plan-step
+	Plan       Action = "plan"        // POST /requests/{id}/plan, /plan-step and /plan-steer
 	Stop       Action = "stop"        // POST /requests/{id}/stop
 	Revert     Action = "revert"      // POST /requests/{id}/revert
 	Pickup     Action = "pickup"      // POST /requests/{id}/pickup

@@ -76,6 +76,8 @@ type Builder struct {
 	// TwinChanged is called when the links of a request's running twin change by
 	// themselves, or what Saved says does, for an open card to read them again. Nil: nobody is told.
 	TwinChanged func(id string)
+	// plans files the next steps of the plans that run, and says whether it did anything (Service.runPlans).
+	plans       func(all []store.Request) bool
 	State       string // <state>: round dirs under agent/, exports under export/
 	Attachments string // where request attachments are kept: <dir>/<request id>/<attachment id>
 
@@ -572,6 +574,11 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 		b.mu.Lock()
 		b.nextLapse = next
 		b.mu.Unlock()
+		if all, err = b.Store.List(); err != nil {
+			return false, err
+		}
+	}
+	if b.plans != nil && b.plans(all) {
 		if all, err = b.Store.List(); err != nil {
 			return false, err
 		}

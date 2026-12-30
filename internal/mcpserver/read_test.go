@@ -423,11 +423,11 @@ func TestGetRequestSaysWhoseThePlanIs(t *testing.T) {
 		t.Errorf("proposed: %s", s)
 	}
 	d.State, d.PlanView.States = store.Planned, []store.State{store.Applied, ""}
-	d.Plan = &store.Plan{By: "bob", Steps: []store.PlanStep{{Text: "Add a tank.", Request: "r-2"}, {Text: "Add the wells.", Request: "r-3"}}}
+	d.Plan = &store.Plan{Now: store.PlanStopped, Why: "Stopped by eve.", By: "bob", Steps: []store.PlanStep{{Text: "Add a tank.", Request: "r-2"}, {Text: "Add the wells.", Request: "r-3"}}}
 	e.f.detail = d
 	v = requestView{}
 	s = e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v)
-	if p := v.Plan; p == nil || p.ApprovedBy != "bob" || *p.Steps[0].Text != (words{By: "bob", Text: "Add a tank."}) || p.Steps[0].Request != "r-2" || p.Steps[0].State != store.Applied || p.Steps[1].Request != "" {
+	if p := v.Plan; p == nil || p.ApprovedBy != "bob" || p.Now != planIs[store.PlanStopped] || strings.Contains(s, "Stopped by") || *p.Steps[0].Text != (words{By: "bob", Text: "Add a tank."}) || p.Steps[0].Request != "r-2" || p.Steps[0].State != store.Applied || p.Steps[1].Request != "" {
 		t.Errorf("approved: %s", s)
 	}
 }

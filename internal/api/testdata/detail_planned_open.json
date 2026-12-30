@@ -107,9 +107,14 @@
       "review",
       ""
     ],
-    "why": "Step 2 comes first: the next one can be filed when it is applied."
+    "filed": [
+      "2026-12-09T18:30:01Z",
+      "2026-12-10T07:12:40Z",
+      ""
+    ]
   },
   "plan": {
+    "now": "runs",
     "by": "admin",
     "at": "2026-12-09T18:30:00Z",
     "round": 2,

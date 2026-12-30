@@ -123,6 +123,10 @@ func TestIntakeServiceReachesNoDecision(t *testing.T) {
 			_, err := s.FileStep(e.ctx, c, res.ID, api.PlanStepBody{Step: 1})
 			return err
 		},
+		"SteerPlan": func(c api.Caller) error {
+			_, err := s.SteerPlan(e.ctx, c, res.ID, api.PlanSteerBody{Do: api.PlanStop})
+			return err
+		},
 		"Pickup": func(c api.Caller) error {
 			_, err := s.Pickup(e.ctx, c, res.ID, api.PickupBody{Text: "mine"})
 			return err

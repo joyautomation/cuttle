@@ -1,20 +1,23 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { stateLabel } from './panel';
-	import { approveLabel, fileLabel, moved, planProblem, proposed, stepsEdited, toSend, unfinished, waitsElsewhere } from './plan';
+	import { approveLabel, fileLabel, moved, openStep, planProblem, planSays, proposed, stepsEdited, toSend, waitsElsewhere } from './plan';
 	import { clean } from './safe';
 	import type { Draft } from './drafts.svelte';
-	import type { Detail } from './types';
+	import { when } from './card';
+	import type { Detail, Steer } from './types';
 
 	// The list of steps that a request became: edited and approved here, then filed a step at a time.
 	// The steps are plain text in boxes, never Markdown: what is seen is what is approved.
-	let { d, draft, wait, approve, reject, file }: { d: Detail; draft: Draft; wait: boolean; approve: (steps: string[]) => void; reject: () => void; file: (step: number, last: string) => void } = $props();
+	let { d, draft, wait, approve, reject, file, steer }: { d: Detail; draft: Draft; wait: boolean; approve: (steps: string[]) => void; reject: () => void; file: (step: number, last: string) => void; steer: (s: Steer) => Promise<boolean> } = $props();
 	const steps = $derived(proposed(d));
 	const view = $derived(d.plan_view);
 	// The person's edits stay until another round brings another list.
 	$effect(() => { if (steps && untrack(() => draft.stepsOf) !== d.round) { draft.steps = steps.slice(); draft.stepsWere = steps.slice(); draft.stepsOf = d.round; } });
 	const problem = $derived(planProblem(draft.steps));
-	const state = (i: number) => view?.states?.[i] ?? '';
+	const open = $derived(d.plan ? openStep(d) : undefined);
+	let sure = $state(false); // to end the plan
+	const stateOf = (i: number) => view?.states?.[i] ?? '';
 </script>
 
 {#if steps && view && draft.stepsOf === d.round}
@@ -37,7 +40,7 @@
 		</ol>
 		{#if stepsEdited(draft)}<button disabled={wait} onclick={() => (draft.steps = steps.slice())}>Back to the agent's list</button>{/if}
 		<div class="actions">
-			<p>Approving the list approves no change and starts nothing. You then file one step at a time, and each step's change waits for your approval. A step's agent gets only the text of that step{d.attachments.length ? ', without the files of this request' : ''}.</p>
+			<p>Approving the list approves no change: each step's change waits for your approval. Cuttle files step 1 at once, and each next one by itself when the one before it is applied. You can stop that at any time. A step's agent gets only the text of that step{d.attachments.length ? ', without the files of this request' : ''}.</p>
 			<button class="primary" disabled={wait || !!problem} onclick={() => approve(toSend(draft.steps))}>{approveLabel(draft.steps.length, view)}</button>
 			{#if problem}<span class="why" role="status">{problem}</span>{/if}
 			<textarea rows="1" aria-label="Reason to reject" placeholder="Reason to reject" bind:value={draft.reason}></textarea>
@@ -48,27 +51,62 @@
 	<section aria-label="Plan">
 		<h3>The plan</h3>
 		<p>Approved by {clean(d.plan.by)}. Each step is a request of its own.</p>
+		<p class={d.plan.now === 'stopped' ? 'notice' : ''} role="status" aria-label="How the plan is">{clean(planSays(d))}</p>
+		{#if view.why && view.why !== d.plan.why && d.plan.now !== 'done'}<p class="notice" role="status">{clean(view.why)}</p>{/if}
+		{#if d.plan.now === 'runs'}
+			<div class="actions">
+				<button disabled={wait} onclick={() => steer({ do: 'stop' })}>Stop the plan</button>
+				<small>Cuttle then files no further step.{#if open}{' '}Step {open} goes on: withdraw or reject it on its own card if you don't want it.{/if}</small>
+			</div>
+		{/if}
 		<ol>
 			{#each d.plan.steps as s, i}
+				{@const n = i + 1}
 				<li>
-					<b>Step {i + 1}</b>
-					{#if state(i) && s.request}<a href="#/requests/{encodeURIComponent(s.request)}">{stateLabel(state(i))}</a>{:else}<small>Not filed yet</small>{/if}
+					<b>Step {n}</b>
+					{#if s.skipped}<small>Left out</small>
+					{:else if stateOf(i) && s.request}<a href="#/requests/{encodeURIComponent(s.request)}">{stateLabel(stateOf(i))}</a>{#if view.filed?.[i]}<small>Filed {when(view.filed[i])}</small>{/if}
+					{:else}<small>Not filed yet</small>{/if}
 					{#if s.earlier?.length}<small>Tried before: {#each s.earlier as id, k}{k ? ', ' : ''}<a href="#/requests/{encodeURIComponent(id)}">{clean(id)}</a>{/each}</small>{/if}
-					<p class="text">{clean(s.text)}</p>
-					{#if view.next === i + 1}<button class="primary" disabled={wait} onclick={() => file(i + 1, s.request ?? '')}>{fileLabel(view)}</button>{/if}
+					{#if view.edit?.includes(n) && draft.reword[i] !== undefined}
+						<div class="grow" data-text="{draft.reword[i]} "><textarea aria-label="Step {n}" rows="2" bind:value={draft.reword[i]}></textarea></div>
+						{@const problem = planProblem([draft.reword[i]])?.replace('Step 1', `Step ${n}`)}
+						{#if problem}<span class="why" role="status">{problem}</span>{/if}
+						<div class="row">
+							<button class="primary" disabled={wait || !!problem} onclick={async () => { if (await steer({ do: 'reword', step: n, last: s.request ?? '', text: toSend([draft.reword[i]])[0] })) delete draft.reword[i]; }}>Save step {n}</button>
+							<button disabled={wait} onclick={() => delete draft.reword[i]}>Cancel</button>
+						</div>
+					{:else}
+						<p class="text">{clean(s.text)}</p>
+						{#if view.next === n}<button class="primary" disabled={wait} onclick={() => file(n, s.request ?? '')}>{fileLabel(view)}</button>{/if}
+						{#if view.resume === n}<button class="primary" disabled={wait} onclick={() => file(n, s.request ?? '')}>Let the plan go on after step {n}</button>{/if}
+						{#if view.edit?.includes(n)}
+							<div class="row">
+								<button aria-label="Reword step {n}" disabled={wait} onclick={() => (draft.reword[i] = s.text)}>Reword</button>
+								<button aria-label="Leave out step {n}" disabled={wait} onclick={() => steer({ do: 'skip', step: n, last: s.request ?? '' })}>Leave out</button>
+							</div>
+						{/if}
+					{/if}
 				</li>
 			{/each}
 		</ol>
-		{#if view.why}<p class="notice" role="status">{clean(view.why)}</p>{/if}
 		{#if waitsElsewhere(view)}<p>A step that waits only for other instances to confirm it counts as applied.</p>{/if}
-		{#if unfinished(view)}<p><small>A step can't be reworded or skipped yet. If one doesn't fit any more, file what is left as ordinary requests.</small></p>{/if}
+		{#if view.edit?.length}
+			<div class="actions">
+				{#if sure}
+					<p class="notice" role="alert">Nothing that is left is ever filed then, and the plan can't be started again.{#if open}{' '}Step {open} goes on.{/if}</p>
+					<button class="reject" disabled={wait} onclick={() => steer({ do: 'end' })}>End the plan for good</button>
+					<button disabled={wait} onclick={() => (sure = false)}>Back</button>
+				{:else}<button disabled={wait} onclick={() => (sure = true)}>End the plan</button>{/if}
+			</div>
+		{/if}
 	</section>
 {/if}
 
 <style>
 	h3 { margin: 24px 0 8px; font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
 	p { margin: 8px 0; } small { opacity: 0.7; font-size: 13px; } a { color: #9ecbff; }
-	ol { list-style: none; margin: 0; padding: 0; }
+	ol { list-style: none; margin: 12px 0 0; padding: 0; }
 	li { padding: 12px 0; border-top: 1px solid #333; display: grid; gap: 8px; } li p { margin: 0; }
 	li a { min-height: 44px; display: inline-flex; align-items: center; } label { font-weight: 600; }
 	.text, .note { white-space: pre-wrap; overflow-wrap: anywhere; } .note { padding: 8px 12px; background: #1b1b19; border-left: 4px solid #555; border-radius: 0 6px 6px 0; }

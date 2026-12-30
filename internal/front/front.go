@@ -659,7 +659,7 @@ func (f *Front) request(w http.ResponseWriter, r *http.Request) {
 
 var opActions = map[string]authz.Action{
 	"answer": authz.Answer, "comment": authz.Comment, "approve": authz.Approve, "apply-now": authz.ApplyNow, "apply-again": authz.ApplyAgain,
-	"reject": authz.Reject, "plan": authz.Plan, "plan-step": authz.Plan, "stop": authz.Stop, "revert": authz.Revert, "events": authz.Events, "lost": authz.Lost, "diagram": authz.Diagram,
+	"reject": authz.Reject, "plan": authz.Plan, "plan-step": authz.Plan, "plan-steer": authz.Plan, "stop": authz.Stop, "revert": authz.Revert, "events": authz.Events, "lost": authz.Lost, "diagram": authz.Diagram,
 	"pickup": authz.Pickup, "drop": authz.Drop, "share": authz.Share,
 }
 
@@ -736,6 +736,12 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 		if decode(w, r, &b) {
 			res, err := f.Service.FileStep(ctx, c, id, b)
 			reply(w, http.StatusCreated, res, err)
+		}
+	case "plan-steer":
+		var b api.PlanSteerBody
+		if decode(w, r, &b) {
+			res, err := f.Service.SteerPlan(ctx, c, id, b)
+			reply(w, http.StatusOK, res, err)
 		}
 	case "stop":
 		var b api.StopBody

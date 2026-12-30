@@ -23,13 +23,13 @@ test('the list is edited, and approved as it is seen', async ({ page }) => {
 	const plan = await open(page, 'r-plan'), boxes = plan.getByRole('textbox', { name: /^Step/ });
 	await expect(boxes).toHaveCount(3);
 	await expect(page.getByRole('button', { name: 'Use all proposals' })).toHaveCount(0);
-	await expect(plan).toContainText('Approving the list approves no change and starts nothing.');
+	await expect(plan).toContainText('Cuttle files step 1 at once, and each next one by itself');
 	await fits(page);
 	await plan.getByRole('button', { name: 'Move step 3 up' }).click();
 	await expect(boxes.nth(1)).toHaveValue(/^Add a booster/);
 	await plan.getByRole('button', { name: 'Remove step 3' }).click();
 	const go = plan.getByRole('button', { name: /^Approve this list/ });
-	await expect(go).toHaveText('Approve this list: 2 steps, a budget of $10 each');
+	await expect(go).toHaveText('Approve this list and file step 1: 2 steps, a budget of $10 each');
 	await boxes.nth(0).fill('  ');
 	await expect(go).toBeDisabled();
 	await expect(plan).toContainText('Step 1 has no text.');
@@ -94,25 +94,63 @@ test('back to the list of the agent, and a rejection', async ({ page }) => {
 	await expect.poll(sent).toEqual([['reject', { reason: 'Too much at once' }]]);
 });
 
-test('only the next step can be filed, and a refused one is that', async ({ page }) => {
-	const plan = await open(page, 'r-planned'), file = plan.getByRole('button', { name: /^File step/ });
-	await expect(file).toHaveText('File step 2 again, with a budget of $10');
-	await expect(plan.getByRole('listitem').nth(1).getByRole('button')).toHaveCount(1);
-	await expect(plan.getByRole('link', { name: 'Applied', exact: true })).toHaveAttribute('href', '#/requests/r-20261209-0011');
-	await expect(plan).toContainText('Not filed yet');
-	await expect(plan).toContainText('file what is left as ordinary requests');
+test('a plan that runs says so, and is stopped; its open step goes on', async ({ page }) => {
+	const plan = await open(page, 'r-planopen'), how = plan.getByLabel('How the plan is');
+	await expect(how).toContainText('Cuttle files the next step by itself');
+	await expect(plan.getByRole('button')).toHaveText(['Stop the plan']);
+	await expect(plan).toContainText('Step 2 goes on: withdraw or reject it on its own card');
+	await expect(plan.getByText(/^Filed /)).toHaveCount(2);
 	await fits(page);
-	await file.click();
-	await expect(page).toHaveURL(/r-step$/);
-	expect(sent()).toEqual([['plan-step', { step: 2, last: 'r-20261209-0013' }]]);
-	const by = page.getByLabel('Filed by');
-	await expect(by).toHaveText('Filed by Cuttle for admin: step 2 of 3 of a plan');
-	await expect(by.getByRole('link')).toHaveAttribute('href', '#/requests/r-20261209-0010');
+	await plan.getByRole('button', { name: 'Stop the plan' }).click();
+	await expect(how).toHaveText('The plan is stopped: Cuttle files nothing. Stopped by admin.');
+	await plan.getByRole('button', { name: 'Let the plan go on after step 2' }).click();
+	await expect(how).toContainText('Cuttle files the next step by itself');
+	expect(sent()).toEqual([['plan-steer', { do: 'stop' }], ['plan-step', { step: 2, last: 'r-20261209-0012' }]]);
 });
 
-test('while a step is open no other can be filed', async ({ page }) => {
-	const plan = await open(page, 'r-planopen');
-	await expect(plan.getByRole('button')).toHaveCount(0);
-	await expect(plan).toContainText('Step 2 comes first');
+test('a stopped plan: the step again, in other words, or left out', async ({ page }) => {
+	const plan = await open(page, 'r-planned'), items = plan.getByRole('listitem');
+	await expect(plan.getByLabel('How the plan is')).toContainText('Step 2 was rejected.');
+	await expect(plan.getByRole('link', { name: 'Applied', exact: true })).toHaveAttribute('href', '#/requests/r-20261209-0011');
+	await expect(plan.getByRole('button', { name: /^File step/ })).toHaveText('File step 2 again and go on, with a budget of $10');
+	await expect(items.nth(0).getByRole('button')).toHaveCount(0); // it is on main
 	await fits(page);
+	await plan.getByRole('button', { name: 'Reword step 2' }).click();
+	const box = plan.getByRole('textbox', { name: 'Step 2' });
+	await expect(box).toHaveValue(/^Add two well pumps/);
+	await box.fill(' ');
+	await expect(plan.getByRole('button', { name: 'Save step 2' })).toBeDisabled();
+	await expect(plan).toContainText('Step 2 has no text.');
+	await box.fill('Add one well pump.\n');
+	await fits(page);
+	await plan.getByRole('button', { name: 'Save step 2' }).click();
+	await expect(items.nth(1)).toContainText('Add one well pump.');
+	await expect(box).toHaveCount(0);
+	await plan.getByRole('button', { name: 'Leave out step 3' }).click();
+	await expect(items.nth(2)).toContainText('Left out');
+	await plan.getByRole('button', { name: /^File step 2/ }).click();
+	await expect(plan.getByLabel('How the plan is')).toContainText('by itself');
+	await expect(page).toHaveURL(/r-planned$/);
+	expect(sent()).toEqual([['plan-steer', { do: 'reword', step: 2, last: 'r-20261209-0013', text: 'Add one well pump.' }],
+		['plan-steer', { do: 'skip', step: 3, last: '' }], ['plan-step', { step: 2, last: '' }]]);
+});
+
+test('ending a plan is asked twice; an ended one offers nothing', async ({ page }) => {
+	const plan = await open(page, 'r-planstopped');
+	await plan.getByRole('button', { name: 'End the plan' }).click();
+	await expect(plan.getByRole('alert')).toContainText("the plan can't be started again. Step 2 goes on.");
+	expect(sent()).toEqual([]);
+	await plan.getByRole('button', { name: 'End the plan for good' }).click();
+	await expect(plan.getByLabel('How the plan is')).toHaveText('The plan was ended: nothing that is left is filed.');
+	expect(sent()).toEqual([['plan-steer', { do: 'end' }]]);
+	const ended = await open(page, 'r-planended');
+	await expect(ended).toContainText('Left out');
+	await expect(ended.getByRole('button')).toHaveCount(0);
+});
+
+test('a step says which plan it is of', async ({ page }) => {
+	await page.goto(`${fake.front}/_cuttle/#/requests/r-step`);
+	const by = page.getByLabel('Filed by');
+	await expect(by).toHaveText('Filed by Cuttle for admin: step 3 of 3 of a plan');
+	await expect(by.getByRole('link')).toHaveAttribute('href', '#/requests/r-20261209-0010');
 });

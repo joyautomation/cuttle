@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/joyautomation/cuttle/internal/api"
@@ -169,7 +170,7 @@ func splitPlan(text string) (steps []string, note, why string) {
 	for i, s := range steps {
 		steps[i] = blankLines.ReplaceAllString(cleanStep(s), "\n\n")
 	}
-	if why := badSteps(steps); why != "" {
+	if why := badSteps(steps, 1); why != "" {
 		return nil, "", why
 	}
 	return steps, cap(redact(cleanText(visible(strings.Join(above, "\n")), maxItem, true)), maxItem), ""
@@ -181,7 +182,7 @@ func cleanStep(s string) string {
 }
 
 // badSteps is why Cuttle doesn't take a list, "" when it does. It never repeats a key.
-func badSteps(steps []string) string {
+func badSteps(steps []string, first int) string {
 	if n := len(steps); n < 1 || n > maxPlanSteps {
 		return fmt.Sprintf("The plan has %d steps: it needs 1 to %d.", n, maxPlanSteps)
 	}
@@ -189,14 +190,31 @@ func badSteps(steps []string) string {
 		n := utf8.RuneCountInString(s)
 		switch {
 		case s == "":
-			return fmt.Sprintf("Step %d has no text.", i+1)
+			return fmt.Sprintf("Step %d has no text.", first+i)
 		case n > maxStepText:
-			return fmt.Sprintf("Step %d has %d characters: at most %d are taken.", i+1, n, maxStepText)
+			return fmt.Sprintf("Step %d has %d characters: at most %d are taken.", first+i, n, maxStepText)
 		case holdsKey(s):
-			return fmt.Sprintf("Step %d holds something shaped like a key or token. Say where the key is kept, not what it is.", i+1)
+			return fmt.Sprintf("Step %d holds something shaped like a key or token. Say where the key is kept, not what it is.", first+i)
 		}
 	}
 	return ""
+}
+
+// checkSteps refuses steps that couldn't be saved as they were sent. first is the number of the first.
+func checkSteps(steps []string, first int) error {
+	for i, t := range steps {
+		if c := cleanStep(t); c != t {
+			why := "an emoji or a hidden character that Cuttle doesn't keep: take it out"
+			if c == strings.TrimSpace(t) {
+				why = "space at an end: take it out"
+			}
+			return verr(fmt.Sprintf("step %d has %s. Nothing was saved", first+i, why))
+		}
+	}
+	if why := badSteps(steps, first); why != "" {
+		return verr(why)
+	}
+	return nil
 }
 
 func hasPlan(r store.Request) bool {
@@ -213,17 +231,8 @@ func (s *Service) ApprovePlan(ctx context.Context, c api.Caller, id string, b ap
 	if err := person(c); err != nil {
 		return api.Detail{}, err
 	}
-	for i, t := range b.Steps {
-		if c := cleanStep(t); c != t {
-			why := "an emoji or a hidden character that Cuttle doesn't keep: take it out"
-			if c == strings.TrimSpace(t) {
-				why = "space at an end: take it out"
-			}
-			return api.Detail{}, verr(fmt.Sprintf("step %d has %s. Nothing was approved", i+1, why))
-		}
-	}
-	if why := badSteps(b.Steps); why != "" {
-		return api.Detail{}, verr(why)
+	if err := checkSteps(b.Steps, 1); err != nil {
+		return api.Detail{}, err
 	}
 	d, err := s.act(ctx, c, decides, id, store.Planned, store.From(store.Questions, func(r *store.Request) error {
 		// Its steps run on the approver's own account, so the same people as for its questions.
@@ -236,17 +245,26 @@ func (s *Service) ApprovePlan(ctx context.Context, c api.Caller, id string, b ap
 		if l := r.Latest(); b.Round != l.N {
 			return &store.StaleError{Round: l.N, Commit: l.Commit, Tree: l.Tree}
 		}
-		p := &store.Plan{By: c.User, At: s.Now().UTC(), Round: b.Round}
+		p := &store.Plan{Now: store.PlanRuns, By: c.User, At: s.Now().UTC(), Round: b.Round}
 		for _, t := range b.Steps {
 			p.Steps = append(p.Steps, store.PlanStep{Text: t})
 		}
 		r.Plan = p
 		return nil
 	}))
-	if err == nil {
-		s.Builder.dropFiles(id)
+	if err != nil {
+		return d, err
 	}
-	return d, err
+	s.Builder.dropFiles(id)
+	s.createMu.Lock()
+	filed := s.runPlan(id)
+	s.createMu.Unlock()
+	if filed {
+		if now, err := s.Get(ctx, c, id); err == nil {
+			d = now
+		}
+	}
+	return d, nil
 }
 
 // dropFiles removes what the rounds of an ended request left. The loop does it for a request
@@ -260,10 +278,12 @@ func (b *Builder) dropFiles(id string) {
 
 // planNext is where a plan stands: i is the step that it is at (len(Steps) when all are done).
 // file: that step can be filed, and again: once more, as its request ended without it on main.
+// stop: a plan that runs stops here, for a person to say how it goes on.
 // renew: the id that was saved for it went to another request. why is for the card.
 type planNext struct {
 	i                  int
 	file, again, renew bool
+	stop, done         bool
 	why                string
 }
 
@@ -276,14 +296,20 @@ func nextOf(wish store.Request, all []store.Request) planNext {
 	}
 	for i, st := range wish.Plan.Steps {
 		x := by[st.Request]
-		if i == n.i || x == nil || x.State.Terminal() || stepIs(wish, i, *x) == notIts {
+		if i == n.i || st.Skipped || x == nil || stepIs(wish, i, *x) == notIts {
+			continue
+		}
+		if openRevert(all, x.ID) != "" {
+			return planNext{i: n.i, stop: n.again, why: fmt.Sprintf("A revert of step %d is open. Decide it first.", i+1)}
+		}
+		if x.State.Terminal() {
 			continue
 		}
 		why := fmt.Sprintf("Step %d is still open.", i+1)
 		if n.again {
 			why = fmt.Sprintf("Step %d is still open, and step %d, which it may stand on, was reverted.", i+1, n.i+1)
 		}
-		return planNext{i: n.i, why: why + fmt.Sprintf(" Finish or reject step %d first.", i+1)}
+		return planNext{i: n.i, stop: n.again, why: why + fmt.Sprintf(" Finish or reject step %d first.", i+1)}
 	}
 	return n
 }
@@ -292,6 +318,9 @@ func nextOf(wish store.Request, all []store.Request) planNext {
 func firstLeft(wish store.Request, all []store.Request) planNext {
 	by := byID(all)
 	for i, st := range wish.Plan.Steps {
+		if st.Skipped {
+			continue
+		}
 		if st.Request == "" {
 			return planNext{i: i, file: true}
 		}
@@ -303,24 +332,23 @@ func firstLeft(wish store.Request, all []store.Request) planNext {
 		case notIts:
 			return planNext{i: i, file: true, renew: true}
 		case unsure:
-			return planNext{i: i, why: fmt.Sprintf("Cuttle can't tell whether request %s is step %d, so it files nothing.", x.ID, i+1)}
+			return planNext{i: i, stop: true, why: fmt.Sprintf("Cuttle can't tell whether request %s is step %d, so it files nothing.", x.ID, i+1)}
 		}
-		open := slices.ContainsFunc(all, func(r store.Request) bool { return r.RevertOf.Names(x.ID) && !r.State.Terminal() })
 		switch {
-		case open:
+		case openRevert(all, x.ID) != "":
 			return planNext{i: i, why: fmt.Sprintf("A revert of step %d is open. Decide it first.", i+1)}
 		case x.State == store.Rejected || x.State == store.Failed || x.Merge != "" && !onMain(all, *x, 20):
 			return planNext{i: i, file: true, again: true}
 		case x.State == store.Applied:
-		case x.State == store.ApplyFailed:
-			return planNext{i: i, why: fmt.Sprintf("Step %d is on main, and the plant didn't take it. Try it again on its card, or revert it.", i+1)}
+		case x.State == store.ApplyFailed, x.State == store.Applying && x.AgainBy() != nil: // Try again: whoever pressed it may not want the rest
+			return planNext{i: i, stop: true, why: fmt.Sprintf("Step %d is on main, and the plant didn't take it. Try it again on its card, or revert it.", i+1)}
 		case i == len(wish.Plan.Steps)-1:
 			return planNext{i: i, why: fmt.Sprintf("Step %d is the last one: the plan is done when it is applied.", i+1)}
 		default:
-			return planNext{i: i, why: fmt.Sprintf("Step %d comes first: the next one can be filed when it is applied.", i+1)}
+			return planNext{i: i, why: fmt.Sprintf("Step %d comes first: the next one follows when it is applied.", i+1)}
 		}
 	}
-	return planNext{i: len(wish.Plan.Steps), why: "Every step is applied."}
+	return planNext{i: len(wish.Plan.Steps), done: true, why: "Nothing is left to file."}
 }
 
 // onMain: main has the change of r, as far as the requests tell. A revert that was itself taken
@@ -370,27 +398,253 @@ func (s *Service) planView(d *api.Detail, c api.Caller, r store.Request) error {
 	by := byID(all)
 	for i, st := range r.Plan.Steps {
 		var state store.State
+		filed := ""
 		if x := by[st.Request]; x != nil && stepIs(r, i, *x) == its {
-			state = x.Shown()
+			state, filed = x.Shown(), x.CreatedAt.UTC().Format(time.RFC3339)
 		}
-		v.States = append(v.States, state)
+		v.States, v.Filed = append(v.States, state), append(v.Filed, filed)
+	}
+	if r.Plan.Now == store.PlanEnded {
+		return nil
 	}
 	if only(c, onCard...) == nil && person(c) == nil {
 		n := nextOf(r, all)
 		v.Why = n.why
-		if n.file && c.User != r.Plan.By {
-			v.Why = r.Plan.By + " approved this plan: only they file its steps."
-		} else if n.file {
-			v.Next, v.Again = n.i+1, n.again
+		waits := !n.stop && !n.done && v.States[n.i] != "" && !by[r.Plan.Steps[n.i].Request].State.Terminal() // for that step's own end
+		switch _, bad := s.troubles.Load(r.ID); {
+		case r.Plan.Now == store.PlanRuns && bad:
+			v.Why = fmt.Sprintf("Cuttle couldn't file step %d, and its log says why. It tries again every minute.", n.i+1)
+		case r.Plan.Now == store.PlanRuns && n.file:
+			v.Why = fmt.Sprintf("Cuttle is about to file step %d.", n.i+1)
+		case r.Plan.Now == store.PlanRuns:
+			if waits { // as it should
+				v.Why = ""
+			}
+		case c.User != r.Plan.By:
+			if !n.done {
+				v.Why = r.Plan.By + " approved this plan: only they file its steps."
+			}
+		default:
+			if n.file {
+				v.Next, v.Again = n.i+1, n.again
+			} else if waits {
+				v.Resume = n.i + 1
+			}
+			for i := range r.Plan.Steps {
+				if fixed(r, all, i) == "" {
+					v.Edit = append(v.Edit, i+1)
+				}
+			}
 		}
 	}
 	return nil
 }
 
-// FileStep implements api.Service. The step's request is the approver's, with the text that they
-// approved. Its id is saved on the plan first, so a crash between the two writes
-// leaves a plan whose next look makes that very request. createMu is held over all of it, so two
-// clicks, or a click and a revert, don't cross.
+// planNow is Plan.Now for the list, which also shows a plan that never ran as stopped.
+func planNow(r store.Request) store.PlanNow {
+	switch {
+	case r.State != store.Planned || r.Plan == nil:
+		return ""
+	case r.Plan.Now == "":
+		return store.PlanStopped
+	}
+	return r.Plan.Now
+}
+
+// fixed is why step i can't be skipped or reworded, "" when it can: its request is under way, or on main.
+func fixed(wish store.Request, all []store.Request, i int) string {
+	st := wish.Plan.Steps[i]
+	x := byID(all)[st.Request]
+	switch {
+	case st.Skipped:
+		return "it is left out already"
+	case x == nil || stepIs(wish, i, *x) != its:
+		return ""
+	case !x.State.Terminal():
+		return "its request is still open: finish or withdraw that first"
+	case openRevert(all, x.ID) != "":
+		return "a revert of it is open: decide that first"
+	case onMain(all, *x, 20):
+		return "it is on main: revert it first"
+	}
+	return ""
+}
+
+// SteerPlan implements api.Service. steer holds createMu as every filing does: when it has stopped a
+// plan, no step is on its way.
+func (s *Service) SteerPlan(ctx context.Context, c api.Caller, id string, b api.PlanSteerBody) (api.Detail, error) {
+	if err := only(c, onCard...); err != nil {
+		return api.Detail{}, err
+	}
+	if err := person(c); err != nil {
+		return api.Detail{}, err
+	}
+	if err := only(c, decides...); err != nil { // the second wall, as act is for a decision
+		return api.Detail{}, err
+	}
+	if b.Do == api.PlanReword { // the text goes through what the list went through
+		if err := checkSteps([]string{b.Text}, b.Step); err != nil {
+			return api.Detail{}, err
+		}
+	}
+	if !store.ValidID(id) {
+		return api.Detail{}, store.ErrNotFound
+	}
+	r, err := s.steer(c, id, b)
+	if err != nil {
+		return api.Detail{}, err
+	}
+	return s.detail(ctx, c, r)
+}
+
+func (s *Service) steer(c api.Caller, id string, b api.PlanSteerBody) (store.Request, error) {
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	all, err := s.Store.List()
+	if err != nil {
+		return store.Request{}, err
+	}
+	r, err := s.Store.Update(id, func(r *store.Request) error {
+		no := func(why string) error { return &store.WrongStateError{State: r.Shown(), Why: why} }
+		p := r.Plan
+		switch {
+		case r.State != store.Planned || p == nil:
+			return no("it has no approved plan")
+		case b.Do == api.PlanStop: // anybody may, as anybody may reject
+			if p.Now == store.PlanRuns {
+				p.Now, p.Why = store.PlanStopped, "Stopped by "+c.User+"."
+			}
+			return nil
+		case c.User != p.By:
+			return &api.Error{Code: api.CodeForbidden, Message: "only " + p.By + ", who approved the plan, changes it"}
+		case p.Now == store.PlanRuns:
+			return no("the plan is running: stop it first")
+		case p.Now == store.PlanEnded:
+			return no("the plan was ended")
+		case b.Do == api.PlanEnd:
+			p.Now = store.PlanEnded
+			return nil
+		case b.Do != api.PlanSkip && b.Do != api.PlanReword:
+			return verr("do is stop, skip, reword or end")
+		case b.Step < 1 || b.Step > len(p.Steps):
+			return no("the plan has no such step")
+		}
+		st := &p.Steps[b.Step-1]
+		if why := fixed(*r, all, b.Step-1); why != "" {
+			return no(fmt.Sprintf("step %d stays as it is: %s", b.Step, why))
+		}
+		if b.Last != st.Request {
+			return no(fmt.Sprintf("step %d was filed since the card was read. Look at it again", b.Step))
+		}
+		if b.Do == api.PlanSkip {
+			st.Skipped = true
+			return nil
+		}
+		if x := byID(all)[st.Request]; x != nil && stepIs(*r, b.Step-1, *x) == its {
+			st.Earlier = append(st.Earlier, st.Request)
+		}
+		st.Text, st.Request = b.Text, "" // another text is another request
+		return nil
+	})
+	if err == nil && s.runPlan(id) { // the last step that was left may be the one skipped
+		return s.Store.Get(id)
+	}
+	return r, err
+}
+
+// planPause is how long Cuttle waits before it tries again to file a step that it couldn't file.
+const planPause = time.Minute
+
+// runPlans moves each plan on that can move. The builder's loop calls it before every step, so what
+// happened while Cuttle was off is no special case.
+func (s *Service) runPlans(all []store.Request) (did bool) {
+	for _, r := range all {
+		if r.State == store.Planned && r.Plan != nil && moves(r, all) {
+			s.createMu.Lock()
+			did = s.runPlan(r.ID) || did
+			s.createMu.Unlock()
+		}
+	}
+	return did
+}
+
+func moves(r store.Request, all []store.Request) bool {
+	switch n := nextOf(r, all); r.Plan.Now {
+	case store.PlanRuns:
+		return n.file || n.stop || n.done
+	case store.PlanStopped, "":
+		return n.done
+	case store.PlanDone: // a revert took a step out since
+		return n.again || n.stop
+	}
+	return false
+}
+
+// runPlan does the next thing that wish id's plan has to do by itself, and says whether it did: file
+// a step that was never tried, stop, or be done. It never files a step a second time: that is a
+// person's word. The caller holds createMu, and everything is read under it. An error is on the
+// card and in the log, and a later call tries again.
+func (s *Service) runPlan(id string) bool {
+	if at, bad := s.troubles.Load(id); bad && s.Now().Sub(at.(time.Time)).Abs() < planPause {
+		return false
+	}
+	did, err := func() (bool, error) {
+		wish, err := s.Store.Get(id)
+		if err != nil {
+			return false, err
+		}
+		all, err := s.Store.List()
+		if err != nil {
+			return false, err
+		}
+		if wish.State != store.Planned || wish.Plan == nil || !moves(wish, all) {
+			return false, nil
+		}
+		n := nextOf(wish, all)
+		if n.file && !n.again {
+			_, err := s.file(wish, n)
+			return err == nil, err
+		}
+		_, err = s.Store.Update(id, func(r *store.Request) error {
+			if n.done {
+				r.Plan.Now, r.Plan.Why = store.PlanDone, ""
+				return nil
+			}
+			why := n.why
+			if why == "" {
+				why = endedHow(n.i, *byID(all)[wish.Plan.Steps[n.i].Request])
+			}
+			r.Plan.Now, r.Plan.Why = store.PlanStopped, why
+			return nil
+		})
+		return err == nil, err
+	}()
+	if err != nil {
+		s.Logf("service: %s: its plan can't go on, and is tried again in %v: %v", id, planPause, err)
+		s.troubles.Store(id, s.Now())
+		s.twinChanged(id) // an open card reads it
+		return false
+	}
+	s.troubles.Delete(id)
+	return did
+}
+
+// endedHow is how step i's request x ended without the step on main.
+func endedHow(i int, x store.Request) string {
+	how := "was taken out by a revert"
+	switch {
+	case x.State == store.Failed:
+		how = "failed"
+	case x.State == store.Rejected && x.Decision != nil && x.Decision.Withdrawn != "":
+		how = "was withdrawn"
+	case x.State == store.Rejected:
+		how = "was rejected"
+	}
+	return fmt.Sprintf("Step %d %s.", i+1, how)
+}
+
+// FileStep implements api.Service: the step that is next, and from then on the plan runs. createMu is
+// held over all of it, so two clicks, or a click and a revert, don't cross.
 func (s *Service) FileStep(ctx context.Context, c api.Caller, id string, b api.PlanStepBody) (api.CreateResponse, error) {
 	if err := only(c, onCard...); err != nil {
 		return api.CreateResponse{}, err
@@ -410,6 +664,9 @@ func (s *Service) FileStep(ctx context.Context, c api.Caller, id string, b api.P
 	if wish.State != store.Planned || wish.Plan == nil {
 		return no("it has no approved plan")
 	}
+	if wish.Plan.Now == store.PlanEnded {
+		return no("the plan was ended")
+	}
 	// Every step spends on somebody's token, and it is never another's than the approver's.
 	// TODO(W4): with rights per user, By must still have the right to file, too.
 	if c.User != wish.Plan.By {
@@ -428,6 +685,13 @@ func (s *Service) FileStep(ctx context.Context, c api.Caller, id string, b api.P
 	n, st, by := nextOf(wish, all), wish.Plan.Steps[b.Step-1], byID(all)
 	was := by[st.Request]
 	if was != nil && stepIs(wish, b.Step-1, *was) == its && !was.State.Terminal() {
+		// A click that comes twice was meant for a card without this request: it doesn't undo a stop.
+		if wish.Plan.Now != store.PlanRuns && b.Last == was.ID {
+			if _, err := s.Store.Update(id, func(r *store.Request) error { r.Plan.Now, r.Plan.Why = store.PlanRuns, ""; return nil }); err != nil {
+				return api.CreateResponse{}, err
+			}
+			s.Builder.Wake()
+		}
 		return api.CreateResponse{ID: was.ID, Already: was.Shown()}, nil
 	}
 	if n.i != b.Step-1 || !n.file {
@@ -439,34 +703,57 @@ func (s *Service) FileStep(ctx context.Context, c api.Caller, id string, b api.P
 	if was != nil && b.Last != st.Request {
 		return no("step " + strconv.Itoa(b.Step) + " was filed since the card was read. Look at it again")
 	}
+	nid, err := s.file(wish, n)
+	if err != nil {
+		return api.CreateResponse{}, err
+	}
+	s.troubles.Delete(id)
+	return api.CreateResponse{ID: nid}, nil
+}
+
+// file files step n.i of wish. The request is the approver's, with the text that they approved. Its
+// id is saved on the plan first, so a crash between the two writes leaves a plan whose next
+// look makes that very request. The caller holds createMu, and read wish and n under it.
+func (s *Service) file(wish store.Request, n planNext) (string, error) {
+	st, err := wish.Plan.Steps[n.i], error(nil)
 	nid := st.Request
-	if was != nil || nid == "" {
-		if nid, err = s.newID(); err != nil {
-			return api.CreateResponse{}, err
+	if fresh := n.again || n.renew || nid == ""; fresh || wish.Plan.Now != store.PlanRuns {
+		if fresh {
+			if nid, err = s.newID(); err != nil {
+				return "", err
+			}
 		}
-		if wish, err = s.Store.Update(id, func(r *store.Request) error {
-			p := &r.Plan.Steps[b.Step-1]
+		if wish, err = s.Store.Update(wish.ID, func(r *store.Request) error {
+			p := &r.Plan.Steps[n.i]
 			if n.again {
 				p.Earlier = append(p.Earlier, p.Request)
 			}
-			p.Request = nid
+			p.Request, r.Plan.Now, r.Plan.Why = nid, store.PlanRuns, ""
 			return nil
 		}); err != nil {
-			return api.CreateResponse{}, err
+			return "", err
 		}
-		s.promised[nid] = true
+		if fresh {
+			s.promised[nid] = true
+		}
+	}
+	of := &store.OfPlan{Wish: wish.ID, Step: n.i + 1, Of: len(wish.Plan.Steps)}
+	for i, x := range wish.Plan.Steps[:n.i] {
+		if x.Skipped {
+			of.Skipped = append(of.Skipped, i+1)
+		}
 	}
 	// Of where the wish was filed only the unit goes along: the page, and the element on it, were
 	// about the whole. Work that ran on one person's runner stays there.
 	err = s.Store.Create(store.Request{ID: nid, Title: title(st.Text), Text: st.Text, By: wish.Plan.By, State: store.Queued,
 		Where:    store.Where{Instance: s.InstanceName, Unit: wish.Where.Unit},
 		Personal: wish.Personal || wish.PickedBy != "",
-		OfPlan:   &store.OfPlan{Wish: wish.ID, Step: b.Step, Of: len(wish.Plan.Steps)}})
+		OfPlan:   of})
 	if err != nil {
-		return api.CreateResponse{}, err
+		return "", err
 	}
 	s.Builder.Wake()
-	return api.CreateResponse{ID: nid}, nil
+	return nid, nil
 }
 
 // newID is a free id that isn't promised to a step either: one whose request a crash kept from

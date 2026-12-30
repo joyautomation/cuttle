@@ -333,7 +333,7 @@ export function remoteText(d: Detail): string | undefined {
 }
 
 /** A moment as the reader's clock and calendar have it. */
-const when = (at: string): string => new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+export const when = (at: string): string => new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** What keeps an approved revert waiting, from the last try at the git server. */
 function whyWaits(d: Detail, why: string | undefined): string {
