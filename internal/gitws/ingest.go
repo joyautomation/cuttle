@@ -206,7 +206,12 @@ func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
 		return fmt.Errorf("gitws: git wrote %d blobs of %d", len(got), len(ids))
 	}
 	for i, id := range ids {
-		if got[i] != id+" blob" {
+		if got[i] == id+" blob" {
+			continue
+		}
+		// git takes a file that a power cut left empty for the object, and doesn't write it
+		// again. setRef refuses that one, and says why.
+		if _, err := os.Stat(filepath.Join(r.dir, "objects", id[:2], id[2:])); err != nil {
 			return fmt.Errorf("gitws: git has no blob %s: %q", id, got[i])
 		}
 	}

@@ -93,7 +93,13 @@ func TestCheckReadsTagFilesOutOfOneAllowance(t *testing.T) {
 	many := "- [" + strings.Repeat("a,", 500000) + "a]\n"
 	dir := site(t, 4, []string{"a.tags", "b.txt", "c.yaml", "d", "e", "f"}, func(int, int) string { return many })
 	got, err := CheckChange(dir, Change{})
-	if err != nil || len(got) != 1 || got[0].ID != IDManifest || !strings.Contains(got[0].Message, "too much to check") {
+	said := 0
+	for _, f := range got {
+		if strings.Contains(f.Message, "too much to check") {
+			said++
+		}
+	}
+	if err != nil || said != 1 {
 		t.Errorf("%v %d %.600v", err, len(got), got)
 	}
 	// What wasn't read isn't known to be kept.

@@ -123,6 +123,9 @@ func TestIngestPastItsTimeIsRefused(t *testing.T) {
 			r.IngestTimeout = 2 * time.Second
 			r.trace = func(argv, _ []string, _ string) {
 				if slices.Contains(argv, at) {
+					if at == "unpack-objects" { // as a git that is killed leaves it
+						write(t, filepath.Join(r.dir, "objects", bulkDirs+"bulk-fsync-1"), "ab/cd", "half")
+					}
 					time.Sleep(3 * time.Second)
 				}
 			}
@@ -136,6 +139,9 @@ func TestIngestPastItsTimeIsRefused(t *testing.T) {
 		if left, _ := filepath.Glob(filepath.Join(r.tmp(), "*")); len(left) != 0 {
 			t.Errorf("at %q: left: %v", at, left)
 		}
+		if left, _ := filepath.Glob(filepath.Join(r.dir, "objects", bulkDirs+"*")); len(left) != 0 {
+			t.Errorf("at %q: left: %v", at, left)
+		}
 	}
 	// A stop isn't the change's fault.
 	r.trace, r.IngestTimeout = nil, DefaultIngestTimeout
@@ -143,6 +149,12 @@ func TestIngestPastItsTimeIsRefused(t *testing.T) {
 	cancel()
 	if _, err := r.Ingest(stopped, id1, main, dir, nil); err == nil || errors.Is(err, builder.ErrSlowIngest) {
 		t.Errorf("stopped: %v", err)
+	}
+	// Nor is a time limit of the caller's own.
+	late, done := context.WithDeadline(ctx, time.Now())
+	defer done()
+	if _, err := r.Ingest(late, id1, main, dir, nil); err == nil || errors.Is(err, builder.ErrSlowIngest) {
+		t.Errorf("the caller's deadline: %v", err)
 	}
 }
 

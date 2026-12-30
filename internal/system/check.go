@@ -267,9 +267,6 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 		units[u] = c.loadUnit(u)
 		c.unkept(u, units[u], ch.Unkept, false)
 	}
-	if c.alw.Spent() {
-		return c.findings, nil // what was read is a part: no rule across units would hold
-	}
 	c.resolve(order, units)
 	for _, u := range names {
 		if units[u] != nil {
