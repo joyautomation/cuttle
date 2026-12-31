@@ -619,6 +619,16 @@ func TestADonePlanStaysTrue(t *testing.T) {
 	if d, _ := s.Get(e.ctx, front, id); d.PlanView.Why != "" || d.PlanView.End {
 		t.Errorf("a done plan: %+v", d.PlanView)
 	}
+	now := func(n store.PlanNow) {
+		if _, err := e.st.Update(id, func(r *store.Request) error { r.Plan.Now = n; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now(store.PlanStopped) // as it is until the loop looks
+	if d, _ := s.Get(e.ctx, front, id); d.PlanView.End {
+		t.Errorf("a plan that is about to be done can be ended: %+v", d.PlanView)
+	}
+	now(store.PlanDone)
 	// A revert takes step 1 out, and before the loop looks the step is reworded: nothing is filed for it by itself.
 	e.put(store.Request{ID: "r-20200101-0001", State: store.Applied, Merge: "n", RevertOf: store.Reverts(one), By: "admin"})
 	if d, _ := s.Get(e.ctx, front, id); d.Plan.Now != store.PlanDone || d.PlanView.Next != 0 || len(d.PlanView.Edit) != 0 || d.PlanView.Why != "" {
