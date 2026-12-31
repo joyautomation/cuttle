@@ -30,17 +30,18 @@ type Plan struct {
 
 // Box is one instance of a Plan.
 type Box struct {
-	Name string
+	Name string `json:"name"`
 	// New: the version that the others come from doesn't declare it, so the first go-ahead with
 	// the change names it already.
-	New bool
+	New bool `json:"new,omitempty"`
 	// Runs are its units that the change starts or alters, and Stops those that it takes away, against
 	// what the instance ran, and not what was signed for it, when this try of the change began. They
 	// are saved then and stay as they are: worked out again, one that has the change by now would have
 	// nothing to do, and nobody would wait for it. With neither nobody does.
-	Runs, Stops []string
+	Runs  []string `json:"runs,omitempty"`
+	Stops []string `json:"stops,omitempty"`
 	// Without: a person said to go on without waiting for it.
-	Without bool
+	Without bool `json:"without,omitempty"`
 }
 
 func (b Box) touched() bool { return len(b.Runs)+len(b.Stops) > 0 }
@@ -77,12 +78,13 @@ type Why string
 
 const (
 	ByHand    Why = "by-hand"
-	NoToken   Why = "no-token"  // it can't report
-	Silent    Why = "silent"    // it wasn't heard for Grace
-	NotTaken  Why = "not-taken" // it is heard, and didn't get to the change within Grace
-	Refused   Why = "refused"   // a unit didn't take the change and went back
-	Unwell    Why = "unwell"    // a unit was well with the change, and isn't any more
-	WentBack  Why = "went-back" // it had obeyed the go-ahead, and obeys another one
+	OwnFailed Why = "own-failed" // the builder's own units didn't take it. Next never says this
+	NoToken   Why = "no-token"   // it can't report
+	Silent    Why = "silent"     // it wasn't heard for Grace
+	NotTaken  Why = "not-taken"  // it is heard, and didn't get to the change within Grace
+	Refused   Why = "refused"    // a unit didn't take the change and went back
+	Unwell    Why = "unwell"     // a unit was well with the change, and isn't any more
+	WentBack  Why = "went-back"  // it had obeyed the go-ahead, and obeys another one
 	Twice     Why = "twice"
 	Disagrees Why = "disagrees" // the go-ahead names an instance before its turn
 )

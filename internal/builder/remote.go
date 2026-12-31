@@ -885,6 +885,9 @@ func (b *Builder) endUnpushed(ctx context.Context, r store.Request, refused erro
 	}
 	return b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
 		x.Remote.Announced, x.Remote.NotKnown = told, asked != nil
+		if o := x.Rollout; o.Open() && len(o.Tries) == 1 && !told && asked == nil {
+			o.End = store.RolloutNever
+		}
 		said, err := how(x)
 		if err != nil {
 			return err

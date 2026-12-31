@@ -333,6 +333,9 @@ func (f *File) Transition(id string, to State, fn func(*Request) error) (Request
 			// gating: every way out ends it.
 			r.Lease = nil
 		}
+		if to == ApplyFailed {
+			r.Rollout.failed(f.Now().UTC())
+		}
 		r.State = to
 		return nil
 	})
