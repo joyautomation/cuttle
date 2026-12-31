@@ -241,6 +241,38 @@ func TestFreezeCannotTell(t *testing.T) {
 	}
 }
 
+// As long as nobody sets a Fleet, a change in a system of several instances has no rollout on any way to main, so
+// nothing holds main after it, and nothing that a rollout needs to know can fail it.
+func TestWithoutAFleetNothingRolls(t *testing.T) {
+	for name, fails := range map[string]bool{"applied": false, "given up": true} {
+		t.Run(name, func(t *testing.T) {
+			e, fr, ck := remoteEnv(t)
+			fl, _ := fleetOf(t, e, fr)
+			fl.err = errors.New("no")
+			e.b.Fleet = nil
+			fr.ci = []CIResult{{State: CIPass, Seen: true}}
+			id := toWaiting(t, e)
+			ck.add(11 * time.Second)
+			want := store.Applied
+			if fails {
+				want = store.ApplyFailed
+				e.b.Store = &failApplying{Store: e.st, n: MaxErrors}
+				for range MaxErrors {
+					e.b.Step(e.ctx) //nolint:errcheck // it is given up below
+					ck.add(time.Minute)
+				}
+			} else {
+				e.step()
+			}
+			r := e.want(id, want)
+			all, _ := e.st.List()
+			if r.Merge == "" || r.Rollout != nil || r.Shown() != want || rolling(all) != nil || fl.asked != 0 {
+				t.Errorf("merged as %q, shown as %s, asked %d times, with the rollout %+v", r.Merge, r.Shown(), fl.asked, r.Rollout)
+			}
+		})
+	}
+}
+
 // failFailed can't save that an apply failed.
 type failFailed struct{ store.Store }
 
