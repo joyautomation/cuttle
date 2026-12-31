@@ -9,6 +9,7 @@
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Plan from './Plan.svelte';
+	import { stepRequests } from './plan';
 	import Prose from './Prose.svelte';
 	import DiagramView from './DiagramView.svelte';
 	import TwinNotes from './TwinNotes.svelte';
@@ -17,12 +18,13 @@
 	// Front origin only. The server refuses every action below from anywhere else.
 	// `draft` lives in the page above, per request id, so unsent text survives going back to the list.
 	// `shown` counts the times the page was shown again after being hidden, with no stream meanwhile.
-	let { client, id, tick = '', shown = 0, live = [], draft: given, naut, heard = 0 }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft; naut?: InstanceEvent['naut_moved']; heard?: number } = $props();
+	let { client, id, tick = '', shown = 0, live = [], draft: given, naut, heard = 0, steps = $bindable([]) }: { client: Client; id: string; tick?: string; shown?: number; live?: AgentEvent[]; draft?: Draft; naut?: InstanceEvent['naut_moved']; heard?: number; steps?: string[] } = $props();
 	const own = newDraft();
 	const draft = $derived(given ?? own);
 
 	let d = $state<Detail | null>(null);
 	let msg = $state('');
+	$effect(() => { steps = stepRequests(d); }); // the page above reads the card again for these too
 	let busy = $state(false);
 
 	let seq = 0;
@@ -222,11 +224,12 @@
 	$effect(() => { void qkey; if (!untrack(() => d) || untrack(() => draft.qkey) === qkey) return; draft.qkey = qkey; draft.answers = untrack(() => questions).map(() => ''); });
 
 	const sentPlan = (r: Detail) => ((draft.stepsWere = draft.steps.slice()), r); // nothing of the list is left to lose
-	/** Changes the approved plan, and says whether Cuttle took it. */
-	async function steer(s: Steer): Promise<boolean> {
-		let ok = false;
+	/** Changes the approved plan, and says whether Cuttle took it. A refused text is said at its box, as long as that is there. */
+	async function steer(s: Steer): Promise<{ ok: boolean; why: string }> {
+		let ok = false, why = '';
 		await act(() => client.steerPlan(d!.id, s).then((r) => ((ok = true), r)));
-		return ok;
+		if (!ok && s.do === 'reword' && d?.plan_view?.edit?.includes(s.step)) { why = msg; msg = ''; }
+		return { ok, why };
 	}
 	const revert = (ids?: string[]) => fileNew(() => client.revert(d!.id, ids), 'A revert');
 	/** Files another request, and goes to it. */

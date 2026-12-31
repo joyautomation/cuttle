@@ -257,12 +257,11 @@ func (s *Service) ApprovePlan(ctx context.Context, c api.Caller, id string, b ap
 	}
 	s.Builder.dropFiles(id)
 	s.createMu.Lock()
-	filed := s.runPlan(id)
+	s.runPlan(id)
 	s.createMu.Unlock()
-	if filed {
-		if now, err := s.Get(ctx, c, id); err == nil {
-			d = now
-		}
+	// The builder's loop may have filed step 1 first: d is from before that, too.
+	if now, err := s.Get(ctx, c, id); err == nil {
+		d = now
 	}
 	return d, nil
 }
@@ -345,7 +344,7 @@ func firstLeft(wish store.Request, all []store.Request) planNext {
 		case i == len(wish.Plan.Steps)-1:
 			return planNext{i: i, why: fmt.Sprintf("Step %d is the last one: the plan is done when it is applied.", i+1)}
 		default:
-			return planNext{i: i, why: fmt.Sprintf("Step %d comes first: the next one follows when it is applied.", i+1)}
+			return planNext{i: i, why: fmt.Sprintf("Step %d comes first: the next one can be filed when it is applied.", i+1)}
 		}
 	}
 	return planNext{i: len(wish.Plan.Steps), done: true, why: "Nothing is left to file."}
@@ -382,7 +381,7 @@ func stepIs(wish store.Request, i int, x store.Request) whose {
 }
 
 // planView fills d's PlanView.
-func (s *Service) planView(d *api.Detail, c api.Caller, r store.Request) error {
+func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r store.Request) error {
 	if !hasPlan(r) && (r.State != store.Planned || r.Plan == nil) {
 		return nil
 	}
@@ -403,6 +402,14 @@ func (s *Service) planView(d *api.Detail, c api.Caller, r store.Request) error {
 			state, filed = x.Shown(), x.CreatedAt.UTC().Format(time.RFC3339)
 		}
 		v.States, v.Filed = append(v.States, state), append(v.Filed, filed)
+		if state == store.Queued {
+			view, err := s.Builder.waitView(ctx)
+			if err != nil {
+				s.Logf("service: %s: why step %d waits is unread: %v", r.ID, i+1, err)
+			} else if w := s.Builder.waiting(view, *by[st.Request], c.User); w != nil {
+				v.Waiting, v.WaitingStep = w.Why, i+1
+			}
+		}
 	}
 	if r.Plan.Now == store.PlanEnded {
 		return nil
@@ -412,8 +419,13 @@ func (s *Service) planView(d *api.Detail, c api.Caller, r store.Request) error {
 		v.Why = n.why
 		waits := !n.stop && !n.done && v.States[n.i] != "" && !by[r.Plan.Steps[n.i].Request].State.Terminal() // for that step's own end
 		switch _, bad := s.troubles.Load(r.ID); {
-		case r.Plan.Now == store.PlanRuns && bad:
+		case r.Plan.Now == store.PlanDone: // it offers nothing: when a step was taken out, the loop stops it first
+		case r.Plan.Now == store.PlanRuns && bad && n.file && !n.again:
 			v.Why = fmt.Sprintf("Cuttle couldn't file step %d, and its log says why. It tries again every minute.", n.i+1)
+		case r.Plan.Now == store.PlanRuns && bad && moves(r, all):
+			v.Why = "Cuttle couldn't save how the plan stands, and its log says why. It tries again every minute."
+		case r.Plan.Now == store.PlanRuns && n.again:
+			v.Why = endedHow(n.i, *by[r.Plan.Steps[n.i].Request]) + " Cuttle is about to stop the plan."
 		case r.Plan.Now == store.PlanRuns && n.file:
 			v.Why = fmt.Sprintf("Cuttle is about to file step %d.", n.i+1)
 		case r.Plan.Now == store.PlanRuns:
@@ -458,7 +470,12 @@ func fixed(wish store.Request, all []store.Request, i int) string {
 	switch {
 	case st.Skipped:
 		return "it is left out already"
-	case x == nil || stepIs(wish, i, *x) != its:
+	case x == nil:
+		return ""
+	case stepIs(wish, i, *x) != its:
+		if !x.State.Terminal() { // it may be the step after all, and then two would be open
+			return "request " + x.ID + ", which is saved for it, is still open: finish or withdraw that first"
+		}
 		return ""
 	case !x.State.Terminal():
 		return "its request is still open: finish or withdraw that first"
@@ -521,6 +538,8 @@ func (s *Service) steer(c api.Caller, id string, b api.PlanSteerBody) (store.Req
 			return no("the plan is running: stop it first")
 		case p.Now == store.PlanEnded:
 			return no("the plan was ended")
+		case p.Now == store.PlanDone && b.Do == api.PlanEnd: // ended, it wouldn't stop and ask when a revert takes a step out
+			return no("the plan is done")
 		case b.Do == api.PlanEnd:
 			p.Now = store.PlanEnded
 			return nil
@@ -575,9 +594,14 @@ func moves(r store.Request, all []store.Request) bool {
 	case store.PlanStopped, "":
 		return n.done
 	case store.PlanDone: // a revert took a step out since
-		return n.again || n.stop
+		return n.file || n.stop || unfiled(r) >= 0
 	}
 	return false
+}
+
+// unfiled is the first step of r's plan that was reworded or never filed, -1 for none.
+func unfiled(r store.Request) int {
+	return slices.IndexFunc(r.Plan.Steps, func(st store.PlanStep) bool { return !st.Skipped && st.Request == "" })
 }
 
 // runPlan does the next thing that wish id's plan has to do by itself, and says whether it did: file
@@ -601,7 +625,7 @@ func (s *Service) runPlan(id string) bool {
 			return false, nil
 		}
 		n := nextOf(wish, all)
-		if n.file && !n.again {
+		if n.file && !n.again && wish.Plan.Now == store.PlanRuns {
 			_, err := s.file(wish, n)
 			return err == nil, err
 		}
@@ -611,7 +635,13 @@ func (s *Service) runPlan(id string) bool {
 				return nil
 			}
 			why := n.why
-			if why == "" {
+			if !n.again && !n.stop { // a done plan: one that runs would have filed it
+				i := n.i
+				if u := unfiled(wish); u >= 0 {
+					i = u
+				}
+				why = fmt.Sprintf("Step %d isn't filed.", i+1)
+			} else if why == "" {
 				why = endedHow(n.i, *byID(all)[wish.Plan.Steps[n.i].Request])
 			}
 			r.Plan.Now, r.Plan.Why = store.PlanStopped, why

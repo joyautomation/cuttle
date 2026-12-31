@@ -563,6 +563,9 @@ type PlanView struct {
 	States []store.State `json:"states,omitempty"`
 	// Filed is when each was filed, "" where States has none.
 	Filed []string `json:"filed,omitempty"`
+	// Waiting is why the queued step WaitingStep, from 1, has no runner to take it, as in Summary.
+	Waiting     string `json:"waiting,omitempty"`
+	WaitingStep int    `json:"waiting_step,omitempty"`
 	// Resume is the open step of a stopped plan, from 1: filing that one lets the plan run again.
 	Resume int `json:"resume,omitempty"`
 	// Edit are the steps that the reader can skip or reword now, from 1.

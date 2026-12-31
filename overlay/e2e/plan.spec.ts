@@ -126,13 +126,67 @@ test('a stopped plan: the step again, in other words, or left out', async ({ pag
 	await plan.getByRole('button', { name: 'Save step 2' }).click();
 	await expect(items.nth(1)).toContainText('Add one well pump.');
 	await expect(box).toHaveCount(0);
-	await plan.getByRole('button', { name: 'Leave out step 3' }).click();
+	const leave = plan.getByRole('button', { name: 'Leave out step 3', exact: true });
+	await leave.click();
+	await expect(plan.getByRole('alert')).toHaveText('The plan then goes on without step 3, and there is no way back.');
+	await fits(page);
+	await plan.getByRole('button', { name: 'Back' }).click();
+	await leave.click();
+	expect(sent()).toHaveLength(1); // the reword alone
+	await plan.getByRole('button', { name: 'Leave out step 3 for good' }).click();
 	await expect(items.nth(2)).toContainText('Left out');
 	await plan.getByRole('button', { name: /^File step 2/ }).click();
 	await expect(plan.getByLabel('How the plan is')).toContainText('by itself');
 	await expect(page).toHaveURL(/r-planned$/);
 	expect(sent()).toEqual([['plan-steer', { do: 'reword', step: 2, last: 'r-20261209-0013', text: 'Add one well pump.' }],
 		['plan-steer', { do: 'skip', step: 3, last: '' }], ['plan-step', { step: 2, last: '' }]]);
+});
+
+// A step is a request of its own: only its own event tells of it.
+test('the card follows its steps without a reload', async ({ page }) => {
+	const d = fake.state.details['r-planopen'];
+	d.plan.steps[1].request = 'r-step'; // one that the list holds
+	const plan = await open(page, 'r-planopen'), two = plan.getByRole('listitem').nth(1);
+	await expect(two.getByRole('link', { name: 'Ready for review' })).toBeVisible();
+	await page.waitForTimeout(500); // what the page reads as it opens is done
+	d.plan_view.states[1] = 'applying';
+	fake.state.moved('r-step', 'applying');
+	await expect(two.getByRole('link', { name: 'Applying' })).toBeVisible({ timeout: 3000 });
+	// A step that was filed after the card was read.
+	d.plan_view.states[2] = 'queued'; d.plan.steps[2].request = 'r-20261210-0099';
+	fake.state.moved('r-20261210-0099', 'queued');
+	await expect(plan.getByRole('listitem').nth(2).getByRole('link', { name: 'Queued' })).toBeVisible({ timeout: 3000 });
+	const reads = fake.state.gets['r-planopen'];
+	fake.state.moved('r-1', 'review'); // in the list, and no step of it
+	await page.waitForTimeout(500);
+	expect(fake.state.gets['r-planopen']).toBe(reads);
+});
+
+test('a step that waits for a runner says so on the card of its plan', async ({ page }) => {
+	const plan = await open(page, 'r-planstopped');
+	await expect(plan.getByRole('listitem').nth(1)).toContainText('no runner for it');
+	await expect(plan.getByText('no runner for it')).toHaveCount(1);
+	await fits(page);
+});
+
+test('a refused text is said at its box', async ({ page }) => {
+	const plan = await open(page, 'r-planned'), item = plan.getByRole('listitem').nth(1);
+	await plan.getByRole('button', { name: 'Reword step 2' }).click();
+	const box = plan.getByRole('textbox', { name: 'Step 2' }), save = plan.getByRole('button', { name: 'Save step 2' });
+	await box.fill('Add one well pump.');
+	fake.state.refuseSteer = [400, 'validation', 'step 2 has an emoji or a hidden character'];
+	await save.click();
+	await expect(item.getByRole('alert')).toContainText('step 2 has an emoji or a hidden character');
+	await expect(page.getByText('step 2 has an emoji')).toHaveCount(1);
+	await expect(box).toHaveValue('Add one well pump.');
+	await box.fill('Add a well pump.');
+	await expect(item.getByRole('alert')).toHaveCount(0);
+	// The box goes with the refusal: then the card says it.
+	fake.state.refuseSteer = [409, 'wrong_state', 'step 2 was filed since the card was read'];
+	fake.state.details['r-planned'].plan_view.edit = [3];
+	await save.click();
+	await expect(box).toHaveCount(0);
+	await expect(page.getByText('step 2 was filed since the card was read')).toBeVisible();
 });
 
 test('ending a plan is asked twice; an ended one offers nothing', async ({ page }) => {

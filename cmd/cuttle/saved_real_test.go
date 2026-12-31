@@ -128,7 +128,8 @@ func (l *realLift) one() int {
 
 func (l *realLift) until(id string, s store.State) (d api.Detail) {
 	l.t.Helper()
-	waitFor(l.t, id+" "+string(s), 3*time.Minute, func() bool { d = l.c.detail(id); return d.State == s })
+	// The checks of a unit with a page of many setpoints take three minutes on a slow CI machine.
+	waitFor(l.t, id+" "+string(s), 5*time.Minute, func() bool { d = l.c.detail(id); return d.State == s })
 	return d
 }
 

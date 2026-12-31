@@ -53,9 +53,12 @@
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
 	let told = $state(0); // state events of the open request
+	let steps = $state<string[]>([]); // the requests of the open plan's steps
+	// A step is a request of its own. One that the list doesn't hold may have been filed since the card was read.
+	const ofPlan = (of: string) => steps.includes(of) || (!!steps.length && !rows.some((r) => r.id === of));
 	let heard = $state(0); // instance events
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -114,7 +117,7 @@
 			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[reportedState(r, r.state), ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>
 		{:else}<p class="now">{follows ? 'Requests are made and approved on the builder.' : 'No requests yet'}</p>{/each}
 	</nav>
-	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} {heard} live={live[id] ?? []} draft={draftOf(id)} {shown} />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else if !follows && !writing && rows.length}<p class="hint">Pick a request.</p>{/if}
+	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} {heard} live={live[id] ?? []} draft={draftOf(id)} {shown} bind:steps />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else if !follows && !writing && rows.length}<p class="hint">Pick a request.</p>{/if}
 		{#if begun && !follows}<div hidden={!writing}><a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a><Composer client={filing} front bind:holds placeholder={empty ? 'A tank with a level, 5 m high' : undefined} {onsent} onclose={() => (location.hash = '#/')} /></div>{/if}</section>
 </main>
 
