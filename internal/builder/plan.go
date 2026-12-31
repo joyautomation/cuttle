@@ -304,6 +304,9 @@ func nextOf(wish store.Request, all []store.Request) planNext {
 		if x.State.Terminal() && !x.Rollout.Open() {
 			continue
 		}
+		if x.State.Terminal() { // and its rollout hasn't ended
+			return planNext{i: n.i, stop: n.again, why: fmt.Sprintf("Step %d hasn't got to every instance yet. See its card.", i+1)}
+		}
 		why := fmt.Sprintf("Step %d is still open.", i+1)
 		if n.again {
 			why = fmt.Sprintf("Step %d is still open, and step %d, which it may stand on, was reverted.", i+1, n.i+1)

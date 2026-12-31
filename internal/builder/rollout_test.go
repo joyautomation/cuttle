@@ -103,3 +103,51 @@ func TestAPushThatIsRefusedEndsTheRollout(t *testing.T) {
 		})
 	}
 }
+
+// A plan that a person stopped says what its step does, and none files a step while another one of its steps
+// is on its way: that one may stand on it.
+func TestAPlanWaitsForARollout(t *testing.T) {
+	e, s, id, one := runEnv(t)
+	if _, err := s.SteerPlan(e.ctx, front, id, api.PlanSteerBody{Do: api.PlanStop}); err != nil {
+		t.Fatal(err)
+	}
+	e.ends(one, store.Applied, func(r *store.Request) { r.Merge, r.Rollout = "m", twoBoxes(1) })
+	d, err := s.Get(e.ctx, front, id)
+	if err != nil || d.PlanView.Why != "Step 1 is on its way from one instance to the next." || d.PlanView.Resume != 1 || d.PlanView.Next != 0 {
+		t.Errorf("%v %+v", err, d.PlanView)
+	}
+
+	two := e.get(one)
+	two.ID, two.OfPlan, two.Text = "r-20200101-0002", &store.OfPlan{Wish: id, Step: 2, Of: 3}, threeSteps[1]
+	e.put(two)
+	e.ends(one, store.Rejected, func(r *store.Request) { r.Merge, r.Rollout = "", nil })
+	e.ends(id, store.Planned, func(r *store.Request) { r.Plan.Steps[1].Request = two.ID })
+	if n := nextOf(e.get(id), e.all()); n.file || !n.stop || n.why != "Step 2 hasn't got to every instance yet. See its card." {
+		t.Errorf("%+v", n)
+	}
+	e.ends(two.ID, store.Applied, func(r *store.Request) { r.Rollout.End = store.RolloutDone })
+	if n := nextOf(e.get(id), e.all()); !n.file || n.i != 0 {
+		t.Errorf("after its end: %+v", n)
+	}
+}
+
+// After a stop, a change that no unit here runs isn't "not confirmed": it is known not to be everywhere.
+func TestAStopIsNoUnconfirmedEnd(t *testing.T) {
+	e, s := svcSetup(t, editLift)
+	made, err := s.Create(e.ctx, reef, api.CreateInput{Text: "mine", Refs: refs(gap)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ends(made.ID, store.Applied, func(r *store.Request) {
+		r.SetResult(contract.ApplyResult{Commit: "m", OK: true, NoneHere: true, Elsewhere: []contract.Elsewhere{{Unit: "lift", On: "b"}}})
+		r.Rollout = twoBoxes(1)
+		r.Rollout.Stop = &store.RolloutStop{}
+	})
+	lc, err := s.Lifecycle(e.ctx, reef, made.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := lc.Events[len(lc.Events)-1]; last.Kind != api.LifeApplied || last.OK == nil || *last.OK {
+		t.Errorf("%+v", last)
+	}
+}
