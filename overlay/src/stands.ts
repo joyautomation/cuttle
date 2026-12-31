@@ -12,7 +12,7 @@ export const kindOf = (v: StandsValue) => KIND[v.kind] ?? v.kind;
 
 /** One line for each value that the tag or alarm sets. */
 export function setLines(v: StandsValue): { text: string; amber?: boolean }[] {
-	const of = (k: string, s: string) => (v.unit && measured.includes(k) && s !== 'null' && !/^[{[]/.test(s) ? `${s} ${v.unit}` : s);
+	const of = (k: string, s: string) => (v.unit && measured.includes(k) && s !== 'null' && !/^[{[("]/.test(s) ? `${s} ${v.unit}` : s);
 	const unitMoved = v.sets.some((s) => s.key === 'unit');
 	const out: { text: string; amber?: boolean }[] = v.sets.map((s) => {
 		const word = KEY[s.key] ?? s.key, one = (x: string) => (unitMoved ? x : of(s.key, x));
@@ -22,6 +22,7 @@ export function setLines(v: StandsValue): { text: string; amber?: boolean }[] {
 	});
 	// naut takes zero, or what the type says.
 	if (v.is === 'added' && ['setpoint', 'state'].includes(v.kind) && !v.sets.some((s) => s.key === 'init')) out.unshift({ text: 'no start value given', amber: true });
+	if (v.more) out.push({ text: `and ${v.more} more: see the change below`, amber: true });
 	return out;
 }
 
@@ -38,5 +39,13 @@ export function standsHead(u: StandsOn): string {
 	return u.new ? `new, with ${things(n)}` : `${things(n)} set, changed or gone`;
 }
 
-/** How many values of each unit stand open: a long list must not push the change away. */
-export const openRows = (all: StandsOn[]) => (all.length > 3 ? 0 : 5);
+const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0);
+
+/** How many values of each unit stand open: a long list, or one with long texts, must not push the change away. */
+export function openRows(all: StandsOn[]): number[] {
+	return all.map((u) => {
+		let left = 800, n = 0;
+		if (all.length <= 3) for (const v of (u.values ?? []).slice(0, 5)) if ((left -= long(v)) >= 0) n++; else break;
+		return n;
+	});
+}

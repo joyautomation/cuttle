@@ -195,7 +195,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-planstopped', fixture('detail_planned_stopped'));
 	add('r-planended', fixture('detail_planned_ended'));
 	add('r-stands', fixture('detail_stands'));
-	add('r-standsmany', fixture('detail_stands'), { stands_on: [{ unit: 'tank', new: true, values: Array.from({ length: 300 }, (_, i) => ({ kind: 'setpoint', name: `Limit${i}${'x'.repeat(i ? 0 : 60)}`, desc: W('d'), unit: 'm', file: 'nautilus.yaml', is: 'added', sets: [{ key: 'init', now: i ? '1.0' : 'y'.repeat(200) }] })), more: 40, unread: [W('unread')] }] });
+	add('r-standsmany', fixture('detail_stands'), { stands_on: [{ unit: 'tank', new: true, values: Array.from({ length: 300 }, (_, i) => ({ kind: 'setpoint', name: `Limit${i}${i ? '' : '\u202e' + 'x'.repeat(60)}`, desc: W('d'), unit: 'm', file: 'nautilus.yaml', is: 'added', sets: [{ key: 'init', now: i ? '1.0' : 'y'.repeat(200) }] })), more: 40, unread: [W('unread')] }] });
+	add('r-standslong', fixture('detail_stands'), { stands_on: ['a', 'b', 'c'].map((unit) => ({ unit, values: Array.from({ length: 6 }, (_, i) => ({ kind: 'setpoint', name: 'n'.repeat(60) + i, desc: `"${'d'.repeat(200)}"`, file: 'nautilus.yaml', is: 'modified', sets: Array.from({ length: 12 }, (_, k) => ({ key: `k${k}`, now: 'v'.repeat(200), was: 'w'.repeat(200) })), more: 9 })), unread: Array.from({ length: 13 }, () => `Not read: "${'x'.repeat(60)}"… (cut), under tag-files, is no file of the unit.`) })) });
 	add('r-planunsure', fixture('detail_planned_unsure'));
 	add('r-step', fixture('detail_step'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });

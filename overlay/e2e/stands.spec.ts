@@ -21,7 +21,7 @@ test('new and changed values, and what the list lacks', async ({ page }) => {
 	await expect(old.getByLabel('Not in this list')).toContainText('field.yaml');
 	await expect(tank).toContainText('tank: new, with 11 tags and alarms');
 	await expect(tank.getByText('no start value given')).toBeVisible();
-	await expect(tank.getByText('Alarm defaults')).toBeVisible();
+	await expect(tank.getByText('Alarm defaults', { exact: true })).toBeVisible();
 	await expect(list).toContainText('can keep a value it has saved');
 	await expect(tank.getByRole('listitem').filter({ hasText: 'HighSP' })).toContainText('starts at 4.5 m · min 0 m · max 5 m');
 	await expect(tank.getByText('Pump1_RunCmd')).toBeHidden();
@@ -36,14 +36,24 @@ test('new and changed values, and what the list lacks', async ({ page }) => {
 test('a long list is folded, and what it lacks is not', async ({ page }) => {
 	const list = await open(page, 'r-standsmany');
 	await expect(list.getByRole('group', { name: 'Values of tank' })).toContainText('new, with 340 tags and alarms');
-	await expect(list.getByText('Limit4', { exact: true })).toBeVisible();
-	await expect(list.getByText('Limit5', { exact: true })).toBeHidden();
+	await expect(list.getByText('Limit2', { exact: true })).toBeVisible();
+	await expect(list.getByText('Limit3', { exact: true })).toBeHidden();
+	expect(await list.innerText()).not.toContain('\u202e');
 	await expect(list.getByLabel('Not in this list')).toBeVisible();
 	await expect(list.getByText("And 40 that don't fit here")).toBeVisible();
-	const more = list.getByText('295 more');
+	const more = list.getByText('297 more');
 	expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 	await more.click();
 	await expect(list.getByText('Limit299')).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('long texts leave the change within reach', async ({ page }) => {
+	const list = await open(page, 'r-standslong');
+	await expect(list.getByText('Show 6')).toHaveCount(3);
+	expect((await list.boundingBox())!.height).toBeLessThan(6 * 844);
+	await list.getByText('Show 6').first().click();
+	await expect(list.getByText('and 9 more: see the change below').first()).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
