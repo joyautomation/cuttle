@@ -621,7 +621,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		else if (l.kind === 'lost-before') {
 			const names = [...(l.names ?? []).map(clean), ...(l.more ? [`${l.more} more`] : [])].join(', ');
 			lines.push({ text: `The version before this one hadn't taken over everything that was saved${names ? `: ${names}` : ''}. Its result said so, and Cuttle was started again since.` });
-		} else if (l.kind === 'lost-not-back') lines.push({ text: `Cuttle was stopped while it put back what ${unit} had saved before a version that failed. It could not finish that, because the copy is damaged. Check the setpoints of ${unit}.` });
+		} else if (l.kind === 'lost-not-back') lines.push({ text: `Cuttle was stopped while it put back what ${unit} had saved before a version that failed. It could not finish that: the copy is damaged or can't be read, or the values could not be written. Check the setpoints of ${unit}.` });
 		else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
 	}
 	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });

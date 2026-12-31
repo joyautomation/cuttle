@@ -151,7 +151,7 @@ func hostile(v reflect.Value, field string) {
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
 	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
-	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "approved_by", "request"}
+	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "old_values_could_not_be_put_back", "approved_by", "request"}
 
 // checkWords walks an answer: others' words only where they may be, and no
 // key, hidden character or name as a JSON key anywhere.
@@ -311,16 +311,17 @@ func TestGetRequestSaysWhatStartsFresh(t *testing.T) {
 	}
 }
 
-// Of a unit that may run with the values of one that was deleted it says that, and no name of a value.
+// Of a unit that may run with the values of one that was deleted it says that, and so it does of one whose old
+// values could not be put back. It names no value.
 func TestGetRequestSaysWhatMayRunWithOldValues(t *testing.T) {
 	e := setup(t)
 	cs := e.connect("laptop")
-	for kind, want := range map[string][]string{contract.LostUntold: {"lift"}, contract.LostSome: nil} {
+	for kind, want := range map[string][2][]string{contract.LostUntold: {{"lift"}, nil}, contract.LostNotBack: {nil, {"lift"}}, contract.LostSome: {}} {
 		e.f.detail = aDetail()
 		e.f.detail.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{{Unit: "lift", OK: true,
 			Lost: &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostGone, Names: []string{"SecretName"}}, {Kind: kind}}}}}}
 		var v requestView
-		if s := e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v); !slices.Equal(v.OldUnsure, want) || strings.Contains(s, "SecretName") {
+		if s := e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v); !slices.Equal(v.OldUnsure, want[0]) || !slices.Equal(v.NotBack, want[1]) || strings.Contains(s, "SecretName") {
 			t.Errorf("%s: %s", kind, s)
 		}
 	}
@@ -996,7 +997,7 @@ func TestGetRequestFromTheServiceSaysWhatMayRunWithOldValues(t *testing.T) {
 	named := contract.UndoneLine{Kind: contract.LostGone, Names: []string{"SecretName"}}
 	if _, err := st.Update(made.ID, func(r *store.Request) error {
 		r.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{
-			{Unit: "lift", OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{named, {Kind: contract.LostUntold}}}},
+			{Unit: "lift", OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{named, {Kind: contract.LostUntold}, {Kind: contract.LostNotBack}}}},
 			{Unit: "pump", OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{named}}}}}
 		return nil
 	}); err != nil {
@@ -1010,7 +1011,7 @@ func TestGetRequestFromTheServiceSaysWhatMayRunWithOldValues(t *testing.T) {
 	e.f.detail = d
 	var v requestView
 	if got := e.into(e.connect("laptop"), "get_request", map[string]any{"id": made.ID}, &v); !slices.Equal(v.OldUnsure, []string{"lift"}) ||
-		!strings.Contains(got, `"may_run_with_values_of_a_deleted_unit":["lift"]`) || strings.Contains(got, "SecretName") {
+		!strings.Contains(got, `"may_run_with_values_of_a_deleted_unit":["lift"]`) || !strings.Contains(got, `"old_values_could_not_be_put_back":["lift"]`) || strings.Contains(got, "SecretName") {
 		t.Errorf("%s", got)
 	}
 }

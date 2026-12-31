@@ -959,7 +959,8 @@ func TestAnAnswerWhileARevertIsAheadOfItsPush(t *testing.T) {
 }
 
 // What an apply says of saved values names them, so nobody but a person at the front gets it: not from
-// the card and not from the status. That a unit may run with a deleted one's stays, without a name.
+// the card and not from the status. That a unit may run with a deleted one's stays,
+// and that a put-back was not finished, without a name.
 func TestNobodyElseGetsWhatAnApplySaysOfSavedValues(t *testing.T) {
 	e := savedSetup(t)
 	x := e.inReview(lift("x"))
@@ -971,7 +972,7 @@ func TestNobodyElseGetsWhatAnApplySaysOfSavedValues(t *testing.T) {
 	named := []contract.UndoneLine{{Kind: contract.LostGone, Names: []string{"SecretName"}, More: 2}}
 	at := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
 	full := contract.UnitApply{Unit: "lift", OK: true, Commit: "c", Undone: &contract.Undone{At: at, Lines: named},
-		Lost: &contract.Lost{N: 3, At: at, Lines: append(slices.Clone(named), contract.UndoneLine{Kind: contract.LostUntold})}, Stays: &contract.Lost{At: at, Lines: named},
+		Lost: &contract.Lost{N: 3, At: at, Lines: append(slices.Clone(named), contract.UndoneLine{Kind: contract.LostUntold}, contract.UndoneLine{Kind: contract.LostNotBack})}, Stays: &contract.Lost{At: at, Lines: named},
 		PutBack: named, SetInit: named}
 	plain := full
 	plain.Unit, plain.Lost = "pump", &contract.Lost{At: at, Lines: named}
@@ -991,7 +992,7 @@ func TestNobodyElseGetsWhatAnApplySaysOfSavedValues(t *testing.T) {
 		if strings.Contains(string(b), "SecretName") || strings.Contains(string(b), "2026-12-01") {
 			t.Errorf("%s: %s", what, b)
 		}
-		want := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostUntold}}}
+		want := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostUntold}, {Kind: contract.LostNotBack}}}
 		if len(us) != 2 || !reflect.DeepEqual(us[0].Lost, want) || us[1].Lost != nil || us[0].Commit != "c" || !us[0].OK {
 			t.Errorf("%s: %+v", what, us)
 		}

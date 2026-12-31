@@ -145,8 +145,8 @@ func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
 		kept Kept
 		want string
 	}{
-		"it can't":           {errors.New("no room"), Kept{NotBack: true}, "before this start could not be put back: no room"},
-		"an earlier one not": {nil, Kept{NotBack: true}, "before an earlier start that failed could not be put back: their copy is damaged"},
+		"it can't":           {errors.New("no room"), Kept{NotBack: "it is damaged"}, "before this start could not be put back: no room"},
+		"an earlier one not": {nil, Kept{NotBack: "it is damaged"}, "before an earlier start that failed could not be put back: it is damaged"},
 		"nothing was due":    {nil, Kept{}, ""},
 	} {
 		h, r := keepRig("")
