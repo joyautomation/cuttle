@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/rollout"
 )
 
 const (
@@ -65,7 +67,7 @@ func (g *goFixture) rollout(to ...string) error {
 }
 
 func says(names ...string) Who {
-	return func(context.Context, string) (func(string) bool, error) { return only(names...), nil }
+	return func(context.Context, string, rollout.Landed) (func(string) bool, error) { return only(names...), nil }
 }
 
 func all(names, commit string) map[string]string {
@@ -147,10 +149,10 @@ func TestAMainByHandAsksWhoMayHaveIt(t *testing.T) {
 		"nobody":          {says(), nil, false},
 		"the first":       {says("plc-1"), []string{"plc-1"}, false},
 		"one that is new": {says("plc-4"), []string{"plc-4"}, false},
-		"it can't be told": {func(context.Context, string) (func(string) bool, error) {
+		"it can't be told": {func(context.Context, string, rollout.Landed) (func(string) bool, error) {
 			return only("plc-1"), errors.New("no answer")
 		}, nil, true},
-		"nothing is said":   {func(context.Context, string) (func(string) bool, error) { return nil, nil }, nil, true},
+		"nothing is said":   {func(context.Context, string, rollout.Landed) (func(string) bool, error) { return nil, nil }, nil, true},
 		"nobody ever asked": {nil, []string{"plc-1", "plc-2", "plc-3"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -171,9 +173,9 @@ func TestAMainByHandAsksWhoMayHaveIt(t *testing.T) {
 				g.open()
 				var asked []string
 				if c.who != nil {
-					g.r.Order(func(ctx context.Context, commit string) (func(string) bool, error) {
+					g.r.Order(func(ctx context.Context, commit string, last rollout.Landed) (func(string) bool, error) {
 						asked = append(asked, commit)
-						return c.who(ctx, commit)
+						return c.who(ctx, commit, last)
 					})
 				}
 				warn, err := g.r.StartSigning(ctx, v2)
@@ -194,6 +196,40 @@ func TestAMainByHandAsksWhoMayHaveIt(t *testing.T) {
 				g.names(v2, want)
 			}
 		})
+	}
+}
+
+// Who is told the go-ahead that the next one follows, also when that is one whose push had seemed to fail.
+func TestWhoIsToldWhatLanded(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	var told []rollout.Landed
+	g.r.Order(func(_ context.Context, _ string, last rollout.Landed) (func(string) bool, error) {
+		told = append(told, last)
+		return only("plc-1"), nil
+	})
+	g.ok(g.r.PushMain(ctx, g.main))
+	v1, first := g.main, g.goRefs()["go"]
+	v2 := g.merge("f", "two")
+	g.ok(g.r.PushMain(ctx, v2))
+	second := g.goRefs()["go"]
+	// The answer to that push was lost.
+	g.ok(g.r.sign.store.SetGoRef(ctx, "go", first))
+	g.ok(g.r.sign.store.SetGoRef(ctx, "pending", second))
+	g.ok(g.r.PushMain(ctx, v2))
+
+	want := []rollout.Landed{{Commits: map[string]string{}}}
+	for _, oid := range []string{first, second} {
+		k, err := g.r.sign.mine(ctx, oid)
+		g.ok(err)
+		l := rollout.Landed{Term: 1, Number: k.rec.Number, Hash: k.hash, Commits: all("plc-1 plc-2 plc-3", v1)}
+		if oid == second {
+			l.Commits["plc-1"] = v2
+		}
+		want = append(want, l)
+	}
+	if !reflect.DeepEqual(told, want) {
+		t.Errorf("told %+v, want %+v", told, want)
 	}
 }
 

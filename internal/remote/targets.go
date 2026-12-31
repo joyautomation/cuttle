@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/rollout"
 )
 
 // may says which instances a push may bring to its version. The others stay where they are.
@@ -14,21 +15,31 @@ type may func(instance string) bool
 
 func everyone(string) bool { return true }
 
-// Who says which instances may have the version commit now. It is asked under the lock of a push, so it
-// must not call the Remote. An error: that isn't known, and nothing is signed.
-type Who func(ctx context.Context, commit string) (func(instance string) bool, error)
+// Who says which instances may have the version commit now, in a go-ahead that follows last. That can be
+// another one than its caller saw last: a push whose answer was lost may have landed since. It is asked under
+// the lock of a push, so it must not call the Remote. An error: that isn't known, and nothing is signed.
+type Who func(ctx context.Context, commit string, last rollout.Landed) (func(instance string) bool, error)
+
+// landed is k for those who follow a change from one instance to the next.
+func (k known) landed() rollout.Landed {
+	l := rollout.Landed{Term: k.rec.Term, Number: k.rec.Number, Hash: k.hash, Commits: map[string]string{}}
+	for _, i := range k.rec.Instances {
+		l.Commits[i.Name] = i.Commit
+	}
+	return l
+}
 
 // Order has every go-ahead ask who before it brings an instance to a version: a push of main, and the
 // looks at a start and before a change. Without it every instance may have what is on main. It is called
 // after Sign and before the first push.
 func (r *Remote) Order(who Who) { r.sign.who = who }
 
-// mayHave is who's answer for commit.
-func (s *signing) mayHave(ctx context.Context, commit string) (may, error) {
+// mayHave is who's answer for commit, in a go-ahead that follows last.
+func (s *signing) mayHave(ctx context.Context, commit string, last known) (may, error) {
 	if s.who == nil {
 		return everyone, nil
 	}
-	to, err := s.who(ctx, commit)
+	to, err := s.who(ctx, commit, last.landed())
 	if err == nil && to == nil {
 		err = errors.New("remote: nobody said which instances may have " + commit)
 	}

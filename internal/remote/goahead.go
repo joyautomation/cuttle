@@ -609,7 +609,7 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	if err == nil {
 		several = s.several(ctx, instances) // settle can have taken up another last one
 		// Asked this late, a stop that was saved while the server was looked at still counts.
-		to, werr := s.mayHave(ctx, commit)
+		to, werr := s.mayHave(ctx, commit, last)
 		if werr != nil {
 			return werr
 		}
@@ -733,7 +733,7 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	to, err := s.mayHave(ctx, head)
+	to, err := s.mayHave(ctx, head, last)
 	if err != nil {
 		return err
 	}
