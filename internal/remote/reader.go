@@ -42,8 +42,8 @@ func (d *Reader) Fetch(ctx context.Context) error {
 	long := *d.r
 	long.cfg.GitTimeout = fetchTime
 	long.objects = gitws.IncomingObjects(d.r.cfg.GitDir)
-	_, err := long.runLimited(ctx, fetchBlocks, "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-		"--no-auto-maintenance", d.r.cfg.URL, "+"+goRef+":"+gitws.Incoming)
+	_, err := long.runLimited(ctx, long.fetch, fetchBlocks, "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+		"--no-auto-maintenance", serverSide, d.r.cfg.URL, "+"+goRef+":"+gitws.Incoming)
 	if err != nil {
 		return refusal(err.(*gitErr))
 	}

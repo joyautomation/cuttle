@@ -44,6 +44,7 @@ type box struct {
 	plant *plant
 	down  bool // the git server doesn't answer
 	cut   int  // so many fetches break off
+	noGit int  // the read of a go-ahead, counted from now, for which git can't be run; 0 for none
 	// behind is the go-ahead that the server gives, whatever it names; nil when it gives what it names.
 	behind  *given
 	looks   int    // so many times it was asked for one
@@ -363,6 +364,15 @@ func (s *steps) Fetch(ctx context.Context) error {
 type repoSteps struct {
 	*gitws.Repo
 	b *box
+}
+
+func (r *repoSteps) ReadGoAhead(ctx context.Context, c string) (record, signature []byte, err error) {
+	if r.b.noGit > 0 {
+		if r.b.noGit--; r.b.noGit == 0 {
+			return nil, nil, gitws.ErrNotRun
+		}
+	}
+	return r.Repo.ReadGoAhead(ctx, c)
 }
 
 func (r *repoSteps) KeepFetched(ctx context.Context, c string) error {

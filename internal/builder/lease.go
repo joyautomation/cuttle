@@ -1098,7 +1098,7 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 		}
 		x.Branch = "req/" + x.ID
 		x.NextRound = ""
-		n := len(x.Rounds) + 1
+		n := x.NextN()
 		x.Rounds = append(x.Rounds, store.Round{N: n, Kind: kind, Agent: w.body.Runner.Agent, Model: w.body.Runner.Model,
 			Runner: w.c.Name, StartedAt: now, Lease: leaseID})
 		x.Lease = &store.Lease{ID: leaseID, Token: w.c.TokenID, Runner: w.c.Name, Owner: w.c.Owner, Auth: string(w.c.Auth),

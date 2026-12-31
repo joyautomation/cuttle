@@ -852,7 +852,7 @@ func (b *Builder) round(ctx context.Context, r store.Request) error {
 		x.Base = head
 		x.Branch = "req/" + x.ID
 		x.NextRound, x.Conflict, x.ConflictBase = "", "", ""
-		x.Rounds = append(x.Rounds, store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRevert, Agent: CuttleAgent, StartedAt: b.Now().UTC()})
+		x.Rounds = append(x.Rounds, store.Round{N: x.NextN(), Kind: store.RoundRevert, Agent: CuttleAgent, StartedAt: b.Now().UTC()})
 		return nil
 	}))
 	if err != nil {
@@ -1248,7 +1248,7 @@ func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.Ga
 		if len(drawing.send) > 0 {
 			sendDrawing(prev, drawing, x.Flags)
 		}
-		n := len(x.Rounds) + 1
+		n := x.NextN()
 		x.Rounds = append(x.Rounds, store.Round{N: n, Kind: store.RoundGate, Agent: prev.Agent, Model: prev.Model,
 			Runner: x.Lease.Runner, StartedAt: now, Lease: lease})
 		x.Lease.Round, x.Lease.ContextFetched = n, nil
@@ -1629,7 +1629,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		now := b.Now().UTC()
 		rebase = func(x *store.Request) {
 			x.Base = head
-			round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent,
+			round := store.Round{N: x.NextN(), Kind: store.RoundRebase, Agent: CuttleAgent,
 				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree, Moves: moves,
 				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
