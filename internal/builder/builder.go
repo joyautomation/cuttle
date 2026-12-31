@@ -20,6 +20,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -55,6 +56,8 @@ type Builder struct {
 	// result names the units that run elsewhere. Nil System: none is named.
 	Instance string
 	System   func(commit string) (*system.System, error)
+	// Fleet, when set, has a change go to one instance after the other. Nil: to all of them at once.
+	Fleet Fleet
 	// TooOld are the instances, of names and of those that follow this builder now, that aren't
 	// known to read this version of system.yaml (report.Book). Nil: it is known of none.
 	TooOld func(ctx context.Context, version int, names []string) ([]string, error)
@@ -764,8 +767,18 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			}))
 			break
 		}
+		boxes, ferr := b.freeze(ctx, m)
 		_, gerr = b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 			x.Merge, x.Record = m, m
+			if o := b.newRollout(m, boxes); o != nil {
+				x.Rollout = o
+			}
+			if ferr != nil {
+				// This is on main, so without a rollout the next push would take it to every instance at
+				// once. It stops with the next write, and a new try works out the instances.
+				b.Logf("builder: %s: giving up: what it does to the instances isn't known: %v", r.ID, ferr)
+				x.Rollout = &store.Rollout{Tries: []store.RolloutTry{{Commit: m, At: b.now().UTC()}}}
+			}
 			return nil
 		}))
 		if gerr == nil {
@@ -1775,6 +1788,10 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 //
 // It says no when r was to go onto the plant before its push, and can't (stillAlone).
 func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (bool, error) {
+	boxes, err := b.freeze(ctx, spec.Commit) // the merge has its files
+	if err != nil {
+		return false, err
+	}
 	b.stopTwin(r.ID)
 	b.landMu.Lock()
 	defer b.landMu.Unlock()
@@ -1794,7 +1811,7 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (b
 	if err != nil {
 		return false, err
 	}
-	return true, b.markApplying(r.ID, m)
+	return true, b.markApplying(r.ID, m, boxes)
 }
 
 // mergeTrailers are the merge's trailers: the request, its approver, and
@@ -1943,16 +1960,25 @@ func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (wa
 }
 
 func (b *Builder) toApplying(ctx context.Context, id, merge string) error {
-	if err := b.markApplying(id, merge); err != nil {
+	boxes, err := b.freeze(ctx, merge)
+	if err != nil {
+		return err
+	}
+	if err := b.markApplying(id, merge, boxes); err != nil {
 		return err
 	}
 	return b.apply(ctx, id)
 }
 
-func (b *Builder) markApplying(id, merge string) error {
+// markApplying saves the change's rollout in the write that says where it is merged: nothing is pushed or signed
+// for it before that. Earlier it would hold main for a change that may still be withdrawn.
+func (b *Builder) markApplying(id, merge string, boxes []rollout.Box) error {
 	b.stopTwin(id)
 	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = merge, merge
+		if o := b.newRollout(merge, boxes); o != nil {
+			x.Rollout = o
+		}
 		noTrouble(x) // what kept it from main is over
 		if x.GoesNow() {
 			// Its push is owed, whichever way it came here and whatever the record says of an

@@ -532,6 +532,10 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 	elapsed := now.Sub(since)
 	switch {
 	case res.State == CIPass && err == nil:
+		boxes, err := b.freeze(ctx, rg.Staged)
+		if err != nil {
+			return err
+		}
 		// Land and the move to applying are one step against a person's
 		// stop (Stop takes the same lock): never main moved with the
 		// request sent back to review.
@@ -569,7 +573,7 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		}
 		if err == nil {
 			b.clearDue(r.ID)
-			err = b.markApplying(r.ID, merged)
+			err = b.markApplying(r.ID, merged, boxes)
 		}
 		unlock()
 		if err != nil {
