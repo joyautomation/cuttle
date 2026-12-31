@@ -95,6 +95,8 @@ type Builder struct {
 	// staged, pushed and CI'd before it lands. Nil: nothing changes.
 	Remote      Remote
 	RemoteTimes RemoteTimes
+	// RolloutTimes are for a change that goes from one instance to the next (Fleet).
+	RolloutTimes RolloutTimes
 
 	// Tokens is the runner token registry, for revocation. Nil: no token
 	// is ever revoked (tests).
@@ -159,6 +161,13 @@ type Builder struct {
 	startFailed map[string]startFailed // by unit, those that couldn't run the start's commit
 	startApply  *startApply            // the start's result, while a request can take it for its own
 	unsaved     *startApply            // the result of the last click on Try again, for when it can't be saved
+
+	granted *grant // what the push of a go-ahead that is made now may do, nil outside of one (MayHave)
+	// These are goRound's own.
+	watched    rollout.Watch
+	roundSaid  string    // its last error that was logged
+	bringTries int       // failed pushes of a go-ahead in a row
+	bringDue   time.Time // when the next one may be tried
 
 	holdEnd time.Time // when the last step's hold ends, zero if it held nothing (under mu)
 }
@@ -419,6 +428,10 @@ func (b *Builder) Wake() {
 // steps it sweeps the leases every Times.Sweep and at the earliest expiry.
 func (b *Builder) Run(ctx context.Context) error {
 	b.init()
+	ctx, cancel := context.WithCancel(ctx)
+	round := make(chan struct{})
+	go func() { defer close(round); b.goRound(ctx) }() // a request that Recover gates doesn't keep it waiting
+	defer func() { cancel(); <-round }()
 	if err := b.Recover(ctx); err != nil {
 		return err
 	}
@@ -767,7 +780,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			}))
 			break
 		}
-		boxes, ferr := b.freeze(ctx, m)
+		boxes, ferr := b.freezeFor(ctx, r, m)
 		_, gerr = b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 			x.Merge, x.Record = m, m
 			if o := b.newRollout(m, boxes); o != nil {
@@ -1569,7 +1582,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		return err
 	} else if ok {
 		// A restart came between the merge and the state write.
-		return b.toApplying(ctx, r.ID, m)
+		return b.toApplying(ctx, r, m)
 	}
 	if ids, err := r.RevertOf.IDs(); r.RevertOf != "" && (err != nil || len(ids) > 1) {
 		// Also when main hasn't moved: no approval stands for changes that nobody can name.
@@ -1791,7 +1804,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 //
 // It says no when r was to go onto the plant before its push, and can't (stillAlone).
 func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (bool, error) {
-	boxes, err := b.freeze(ctx, spec.Commit) // the merge has its files
+	boxes, err := b.freezeFor(ctx, r, spec.Commit) // the merge has its files
 	if err != nil {
 		return false, err
 	}
@@ -1962,15 +1975,15 @@ func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (wa
 	return system.Unkept(tmp)
 }
 
-func (b *Builder) toApplying(ctx context.Context, id, merge string) error {
-	boxes, err := b.freeze(ctx, merge)
+func (b *Builder) toApplying(ctx context.Context, r store.Request, merge string) error {
+	boxes, err := b.freezeFor(ctx, r, merge)
 	if err != nil {
 		return err
 	}
-	if err := b.markApplying(id, merge, boxes); err != nil {
+	if err := b.markApplying(r.ID, merge, boxes); err != nil {
 		return err
 	}
-	return b.apply(ctx, id)
+	return b.apply(ctx, r.ID)
 }
 
 // markApplying saves the change's rollout in the write that says where it is merged: nothing is pushed or signed

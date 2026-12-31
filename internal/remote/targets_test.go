@@ -480,3 +480,68 @@ func TestACrashAtEachStepOfOneAtATime(t *testing.T) {
 		}
 	}
 }
+
+// Between two instances somebody pushes the server's main on by hand. The next go-ahead goes there alone: main stays
+// as they left it, and one fetch of the go-ahead brings each version that it names (names).
+func TestTheNextInstanceUnderAMainByHand(t *testing.T) {
+	t.Parallel()
+	for _, known := range []bool{true, false} {
+		t.Run(fmt.Sprint("taken over here ", known), func(t *testing.T) {
+			t.Parallel()
+			g := newGoFixture(t, threeInstances)
+			g.ok(g.r.CheckMain(ctx, g.main))
+			v1 := g.main
+			v2 := g.merge("f", "two")
+			g.ok(g.rollout("plc-1"))
+			hand := g.server("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", v2+"^{tree}", "-p", v2, "-m", "by hand")
+			g.server("update-ref", mainRef, hand)
+			if known {
+				git(t, g.sys, "fetch", "-q", g.remote, mainRef)
+			}
+			g.open()
+			g.ok(g.rollout("plc-1")) // nothing new for anybody
+			g.names(hand, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+			g.ok(g.rollout("plc-1", "plc-2"))
+			g.names(hand, map[string]string{"plc-1": v2, "plc-2": v2, "plc-3": v1})
+			g.ok(g.rollout("plc-1", "plc-2", "plc-3"))
+			g.names(hand, all("plc-1 plc-2 plc-3", v2))
+		})
+	}
+}
+
+// A main by hand that doesn't have the change isn't pushed over, and no instance gets the change beside it.
+func TestTheNextInstanceBesideAMainByHand(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("f", "two")
+	g.ok(g.rollout("plc-1"))
+	hand := g.server("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", v1+"^{tree}", "-p", v1, "-m", "by hand")
+	g.server("update-ref", mainRef, hand)
+	if err := g.rollout("plc-1", "plc-2"); err == nil {
+		t.Error("it went through")
+	}
+	g.names(hand, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+}
+
+func TestLandedFor(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	if l, err := g.r.LandedFor(ctx); err != nil || l.Hash != "" || len(l.Commits) != 0 {
+		t.Errorf("before any push: %+v %v", l, err)
+	}
+	g.ok(g.r.PushMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("f", "two")
+	g.ok(g.rollout("plc-2"))
+	k, err := g.r.sign.mine(ctx, g.at(goRef))
+	g.ok(err)
+	want := rollout.Landed{Term: 1, Number: 2, Hash: k.hash, Commits: map[string]string{"plc-1": v1, "plc-2": v2, "plc-3": v1}}
+	if l, err := g.r.LandedFor(ctx); err != nil || !reflect.DeepEqual(l, want) {
+		t.Errorf("%+v %v, want %+v", l, err, want)
+	}
+	if _, err := newFixture(t, nil).r.LandedFor(ctx); err == nil {
+		t.Error("where nothing is signed")
+	}
+}

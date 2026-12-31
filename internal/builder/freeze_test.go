@@ -17,6 +17,7 @@ type fakeFleet struct {
 	landed rollout.Landed
 	err    error
 	seen   map[string]rollout.Seen
+	own    map[string]rollout.Unit
 	asked  int
 }
 
@@ -24,7 +25,8 @@ func (f *fakeFleet) Landed(context.Context) (rollout.Landed, error) {
 	f.asked++
 	return f.landed, f.err
 }
-func (f *fakeFleet) Seen(name string) rollout.Seen { return f.seen[name] }
+func (f *fakeFleet) Own(context.Context) map[string]rollout.Unit { return f.own }
+func (f *fakeFleet) Seen(name string) rollout.Seen               { return f.seen[name] }
 
 // runsNow is a report that is heard: what each unit runs.
 func runsNow(units map[string]string) rollout.Seen {

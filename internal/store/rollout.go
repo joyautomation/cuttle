@@ -77,8 +77,14 @@ func (o *Rollout) Count() (has, of int) {
 // failed stops an open rollout whose request is saved as apply-failed. Every such save goes through it
 // (Transition), so none can leave a
 // change that the builder's own units didn't take on its way to the others. A stop that is there stays.
-func (o *Rollout) failed(now time.Time) {
+//
+// A revert that was pushed goes on to those that have what it takes out, whatever the units here do. The
+// builder stops it after them.
+func (o *Rollout) failed(now time.Time, pushed bool) {
 	if !o.Open() || o.Stop != nil {
+		return
+	}
+	if b := o.Try().Boxes; pushed && len(b) > 1 && slices.ContainsFunc(b[1:], func(x rollout.Box) bool { return x.Back }) {
 		return
 	}
 	o.Stop = &RolloutStop{Stop: rollout.Stop{Why: rollout.OwnFailed}, At: now}

@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/rollout"
@@ -103,7 +104,7 @@ func TestAFailedApplyStopsTheRollout(t *testing.T) {
 		}
 	}
 	var damaged = &Rollout{}
-	damaged.failed(open(t).Now())
+	damaged.failed(open(t).Now(), true)
 	if !damaged.Stopped() {
 		t.Error("one without a try isn't stopped")
 	}
@@ -114,5 +115,25 @@ func TestRolloutCount(t *testing.T) {
 	o := &Rollout{Has: []string{"a", "gone"}, Tries: []RolloutTry{{Boxes: []rollout.Box{{Name: "old"}}}, {Boxes: []rollout.Box{{Name: "a"}, {Name: "b"}, {Name: "c"}}}}}
 	if has, of := o.Count(); has != 1 || of != 3 {
 		t.Errorf("%d of %d", has, of)
+	}
+}
+
+// A revert that was pushed goes on to those that have what it takes out, whatever the builder's own units do.
+func TestAFailedRevertGoesOn(t *testing.T) {
+	for name, c := range map[string]struct {
+		boxes  []rollout.Box
+		pushed bool
+		stops  bool
+	}{
+		"another one has it":            {[]rollout.Box{{Name: "a", Back: true}, {Name: "b", Back: true}, {Name: "c"}}, true, false},
+		"another one alone":             {[]rollout.Box{{Name: "a"}, {Name: "b", Back: true}}, true, false},
+		"its push was stopped":          {[]rollout.Box{{Name: "a", Back: true}, {Name: "b", Back: true}}, false, true},
+		"only the builder's own had it": {[]rollout.Box{{Name: "a", Back: true}, {Name: "b"}}, true, true},
+		"one instance":                  {[]rollout.Box{{Name: "a", Back: true}}, true, true},
+	} {
+		o := &Rollout{Tries: []RolloutTry{{Commit: "c", Boxes: c.boxes}}}
+		if o.failed(time.Now(), c.pushed); o.Stopped() != c.stops {
+			t.Errorf("%s: %+v", name, o.Stop)
+		}
 	}
 }

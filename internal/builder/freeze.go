@@ -17,6 +17,30 @@ type Fleet interface {
 	Landed(ctx context.Context) (rollout.Landed, error)
 	// Seen is what an instance that follows this builder says of itself.
 	Seen(instance string) rollout.Seen
+	// Own is what each unit here runs, and whether it is healthy.
+	Own(ctx context.Context) map[string]rollout.Unit
+}
+
+// freezeFor is freeze for r. While r, a revert, takes out a change that is on its way, those that have that one go first.
+func (b *Builder) freezeFor(ctx context.Context, r store.Request, commit string) ([]rollout.Box, error) {
+	if !b.leads() {
+		return nil, nil
+	}
+	var bad []string
+	if r.RevertOf != "" {
+		all, err := b.Store.List()
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range all {
+			if h.Rollout.Open() && endsRollout(r, h) {
+				for _, t := range h.Rollout.Tries {
+					bad = append(bad, t.Commit)
+				}
+			}
+		}
+	}
+	return b.freeze(ctx, commit, bad...)
 }
 
 // freeze works out what commit does to each instance that it declares, for the try of a rollout that begins
@@ -25,8 +49,10 @@ type Fleet interface {
 //
 // It compares with what each instance runs, and not with the version before the change: one can be behind
 // that, or ahead of it with a change that a revert took out before it got to the others.
-func (b *Builder) freeze(ctx context.Context, commit string) ([]rollout.Box, error) {
-	if b.Fleet == nil || b.System == nil || b.Remote == nil || !b.Remote.Signs() {
+//
+// bad are the commits of the change that this one takes out while it is on its way.
+func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]rollout.Box, error) {
+	if !b.leads() || b.System == nil {
 		return nil, nil
 	}
 	next, err := b.System(commit)
@@ -36,11 +62,14 @@ func (b *Builder) freeze(ctx context.Context, commit string) ([]rollout.Box, err
 	if !slices.ContainsFunc(next.Instances, func(i system.Instance) bool { return i.Name != b.Instance }) {
 		return nil, nil
 	}
+	// A push that brings the bad change to one more can be under way. Since this revert is approved none begins.
+	b.landMu.Lock()
 	landed, err := b.Fleet.Landed(ctx)
+	b.landMu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("reading the last go-ahead: %w", err)
 	}
-	var out []rollout.Box
+	var own, back, out []rollout.Box
 	for _, i := range next.Instances {
 		x := rollout.Box{Name: i.Name}
 		signed, named := landed.Commits[i.Name]
@@ -62,14 +91,18 @@ func (b *Builder) freeze(ctx context.Context, commit string) ([]rollout.Box, err
 		}
 		slices.Sort(x.Runs)
 		slices.Sort(x.Stops)
-		if i.Name == b.Instance { // it has the change before anybody is told of it
-			out = slices.Insert(out, 0, x)
-		} else {
+		x.Back = named && slices.Contains(bad, signed) && len(x.Runs)+len(x.Stops) > 0
+		switch {
+		case i.Name == b.Instance: // it has the change before anybody is told of it
+			own = append(own, x)
+		case x.Back:
+			back = append(back, x)
+		default:
 			out = append(out, x)
 		}
 	}
 	// A git call that was cut off counts as a difference above.
-	return out, ctx.Err()
+	return slices.Concat(own, back, out), ctx.Err()
 }
 
 // runsOn is the version that each unit of an instance runs, "" for one that is down. Of one that isn't heard,

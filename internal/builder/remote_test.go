@@ -32,7 +32,8 @@ type fakeRemote struct {
 	onKeep      func() // runs inside KeepBranch, outside the lock
 	onCheckMain func() // runs inside CheckMain/HeldHead, outside the lock
 
-	unannounced bool // main is there without its go-ahead
+	onPush      func(ctx context.Context, c string) error // runs inside PushMain, outside the lock
+	unannounced bool                                      // main is there without its go-ahead
 	reached     Reached
 	reachedErr  error
 	signs       bool
@@ -140,6 +141,11 @@ func (f *fakeRemote) CI(ctx context.Context, c string) (CIResult, error) {
 	return r, nil
 }
 func (f *fakeRemote) PushMain(ctx context.Context, c string) error {
+	if f.onPush != nil {
+		if err := f.onPush(ctx, c); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.note("pushmain")

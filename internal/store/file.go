@@ -334,7 +334,7 @@ func (f *File) Transition(id string, to State, fn func(*Request) error) (Request
 			r.Lease = nil
 		}
 		if to == ApplyFailed {
-			r.Rollout.failed(f.Now().UTC())
+			r.Rollout.failed(f.Now().UTC(), r.Remote != nil && r.Remote.MainPushed)
 		}
 		r.State = to
 		return nil

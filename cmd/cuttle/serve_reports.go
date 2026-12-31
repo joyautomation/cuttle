@@ -23,6 +23,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/remote"
 	"github.com/joyautomation/cuttle/internal/report"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/runner"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -50,6 +51,31 @@ func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(strin
 		}
 		return t, err
 	}}
+}
+
+// fleet is what the builder knows of the instances for a change that goes from one to the next.
+type fleet struct {
+	*remote.Remote
+	*report.Book
+	status func(context.Context) api.InstanceStatus
+}
+
+func (f fleet) Landed(ctx context.Context) (rollout.Landed, error) { return f.LandedFor(ctx) }
+
+func (f fleet) Own(ctx context.Context) map[string]rollout.Unit {
+	out := map[string]rollout.Unit{}
+	for _, u := range f.status(ctx).Units {
+		out[u.Unit] = rollout.Unit{Commit: u.Commit, Healthy: u.Healthy}
+	}
+	return out
+}
+
+// followed has b bring each change from one instance to the next, and rem sign for no other than b says. Both or
+// neither: b alone would wait for ever, and rem alone would sign for nobody. It is called before b runs.
+func followed(b *builder.Builder, rem builder.Remote, book *report.Book, status func(context.Context) api.InstanceStatus) {
+	r := rem.(*remote.Remote) // or there were no book (newBook)
+	b.Fleet = fleet{r, book, status}
+	r.Order(b.MayHave)
 }
 
 // elsewhere is the front's origin when another machine can open it, "" for one on loopback.

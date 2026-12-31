@@ -26,6 +26,8 @@ type Plan struct {
 	// Window is how long an instance must be well with the change before the next one gets it, and
 	// Grace how long it may take to become well, or be silent, before the change stops there.
 	Window, Grace time.Duration
+	// Least is Window for the Back ones: they go back to what they ran well before.
+	Least time.Duration
 }
 
 // Box is one instance of a Plan.
@@ -40,6 +42,10 @@ type Box struct {
 	// nothing to do, and nobody would wait for it. With neither nobody does.
 	Runs  []string `json:"runs,omitempty"`
 	Stops []string `json:"stops,omitempty"`
+	// Back: the change is a revert, and this instance has what it takes out. These come before the others
+	// (the builder's own first), and one that doesn't get well keeps none of the rest of them on the bad change. It
+	// stops the change once all of them were named.
+	Back bool `json:"back,omitempty"`
 	// Without: a person said to go on without waiting for it.
 	Without bool `json:"without,omitempty"`
 }
@@ -182,12 +188,30 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 			break
 		}
 	}
+	moreBack := next < len(turn) && turn[next].Back
+	if from < next && turn[from].Back && !moreBack {
+		// The last of them has it. Those that were passed on the way count again, before anybody else.
+		from = slices.IndexFunc(turn, func(b Box) bool { return b.Back })
+	}
 	step := Step{Do: Wait}
 	for _, b := range turn[from:next] {
 		if b.Without {
 			continue
 		}
-		left, stop := w.look(now, p, landed, b, seen[b.Name])
+		q := p
+		if b.Back {
+			q.Window = p.Least
+		}
+		if b.Back && moreBack {
+			q.Grace = p.Window
+			if !seen[b.Name].Heard {
+				q.Grace = p.Least
+			}
+		}
+		left, stop := w.look(now, q, landed, b, seen[b.Name])
+		if stop != nil && b.Back && moreBack {
+			continue // the next one runs the bad change still
+		}
 		if stop != nil {
 			return Step{Do: Halt, Stop: *stop}
 		}

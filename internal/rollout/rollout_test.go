@@ -12,6 +12,7 @@ import (
 const (
 	window = 5 * time.Minute
 	grace  = 10 * time.Minute
+	least  = time.Minute
 	tick   = 15 * time.Second
 )
 
@@ -26,12 +27,12 @@ type plant struct {
 }
 
 // newPlant makes a plant on the version v1, and the change v2 for it. A name with a + is new, one with a
-// - has nothing to do for the change.
+// - has nothing to do for the change, and one with a ! has what the change, a revert, takes out.
 func newPlant(t *testing.T, names ...string) *plant {
 	x := &plant{t: t, now: time.Now(), off: map[string]func(*Seen){},
-		p: Plan{Commit: "v2", Window: window, Grace: grace}, landed: Landed{Term: 1, Commits: map[string]string{}}}
+		p: Plan{Commit: "v2", Window: window, Grace: grace, Least: least}, landed: Landed{Term: 1, Commits: map[string]string{}}}
 	for _, n := range names {
-		b := Box{Name: strings.Trim(n, "+-"), New: strings.HasSuffix(n, "+")}
+		b := Box{Name: strings.Trim(n, "+-!"), New: strings.HasSuffix(n, "+"), Back: strings.HasSuffix(n, "!")}
 		if !strings.HasSuffix(n, "-") {
 			b.Runs = []string{"u-" + b.Name}
 		}
@@ -346,4 +347,93 @@ func TestAStartOfTheBuilderBringsNobodyFurther(t *testing.T) {
 	}
 	x.off["a"] = func(s *Seen) { s.Units["u-a"] = Unit{Commit: "v1", Healthy: true, Refused: "v2"} }
 	x.ends(0, Halt, Stop{Box: "a", Unit: "u-a", Why: Refused})
+}
+
+// A revert goes to those that have the bad change first, quickly, and to the others as any change.
+func TestARevertGoesBackFirst(t *testing.T) {
+	x := newPlant(t, "a!", "b!", "c!", "d", "e", "idle-")
+	x.brings(0, "a")
+	x.brings(least, "b")
+	x.brings(least, "c")
+	x.brings(least, "d")
+	x.brings(window, "a", "b", "c", "d", "e", "idle")
+	x.ends(window, Done, Stop{})
+}
+
+// One that doesn't get well keeps none of the others on the bad change. Then it stops there: nobody that never had
+// that change gets the revert, and it isn't done.
+func TestOneThatDoesNotGoBack(t *testing.T) {
+	unit := func(u Unit) func(*Seen) { return func(s *Seen) { s.Units["u-b"] = u } }
+	for name, c := range map[string]struct {
+		off    func(*Seen)
+		passed time.Duration // from its go-ahead to the next one's
+		want   Stop
+		then   time.Duration // from the last one's go-ahead to the stop
+	}{
+		"no token":  {func(s *Seen) { s.CanReport = false }, 0, Stop{"b", "", NoToken}, 0},
+		"two of it": {func(s *Seen) { s.Twice = true }, 0, Stop{"b", "", Twice}, 0},
+		"refused":   {unit(Unit{Commit: "v1", Healthy: true, Refused: "v2"}), 0, Stop{"b", "u-b", Refused}, 0},
+		// The whole of grace counts from when it was named.
+		"silent":      {func(s *Seen) { s.Heard = false }, least, Stop{"b", "", Silent}, grace - least},
+		"not there":   {unit(Unit{Commit: "v1", Healthy: true}), window, Stop{"b", "u-b", NotTaken}, grace - window},
+		"not healthy": {unit(Unit{Commit: "v2"}), window, Stop{"b", "u-b", NotTaken}, grace - window},
+	} {
+		for _, others := range [][]string{{"d"}, {"idle-"}, nil} {
+			t.Run(fmt.Sprint(name, others), func(t *testing.T) {
+				start := func() *plant {
+					x := newPlant(t, append([]string{"a!", "b!", "c!"}, others...)...)
+					x.brings(0, "a")
+					x.off["b"] = c.off
+					x.brings(least, "b")
+					switch { // the last one that has something to do takes the rest along
+					case others == nil:
+						x.brings(c.passed, "a", "b", "c")
+					case others[0] == "idle-":
+						x.brings(c.passed, "a", "b", "c", "idle")
+					default:
+						x.brings(c.passed, "c")
+					}
+					return x
+				}
+				start().ends(c.then, Halt, c.want)
+
+				x := start()
+				delete(x.off, "b") // it got there meanwhile
+				if s, at := x.after(time.Hour); s.Do == Halt || s.Do == Wait || at != least {
+					t.Errorf("%+v after %v", s, at)
+				}
+
+				x = start()
+				x.p.Boxes[1].Without = true
+				if s, at := x.after(time.Hour); s.Do == Halt || s.Do == Wait || at != least {
+					t.Errorf("without it: %+v after %v", s, at)
+				}
+			})
+		}
+	}
+}
+
+// The last one with the bad change and the first without it: each is looked at by its own rule.
+func TestAfterThoseThatWentBack(t *testing.T) {
+	x := newPlant(t, "own", "b!", "new+", "d", "e")
+	x.brings(0, "own")
+	x.brings(window, "b") // the builder's own never had it
+	if s := x.next(); !slices.Equal(s.Boxes, []string{"b", "new"}) || s.Left != window {
+		t.Errorf("%+v", s)
+	}
+	x.brings(window, "d")
+	x.off["b"] = func(s *Seen) { s.Heard = false } // it had its turn
+	x.off["d"] = func(s *Seen) { s.Heard = false }
+	x.ends(grace, Halt, Stop{Box: "d", Why: Silent})
+}
+
+// After a start of the builder the one that was named last is waited for again, and no other.
+func TestAStartAmongThoseThatGoBack(t *testing.T) {
+	x := newPlant(t, "a!", "b!", "c!", "d")
+	x.brings(0, "a")
+	x.brings(least, "b")
+	x.w = Watch{}
+	x.off["a"] = func(s *Seen) { s.Heard = false }
+	x.brings(least, "c")
+	x.ends(grace, Halt, Stop{Box: "a", Why: Silent})
 }

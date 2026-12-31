@@ -532,7 +532,7 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 	elapsed := now.Sub(since)
 	switch {
 	case res.State == CIPass && err == nil:
-		boxes, err := b.freeze(ctx, rg.Staged)
+		boxes, err := b.freezeFor(ctx, r, rg.Staged)
 		if err != nil {
 			return err
 		}
@@ -1159,7 +1159,11 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		return true, gerr // stopped meanwhile
 	}
 	ahead := r.Ahead()
-	if ahead {
+	over, err := b.firstPush(ctx, r)
+	defer over()
+	if err != nil {
+		// As any other failure below: it is tried again.
+	} else if ahead {
 		err = b.ask(ctx, func(ctx context.Context) error { return b.pushAhead(ctx, r) })
 	} else {
 		err = b.ask(ctx, func(ctx context.Context) error { return b.Remote.PushMain(ctx, r.Merge) })

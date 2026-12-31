@@ -18,6 +18,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/gitws"
 	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/rollout"
 )
 
 // With a signing key every push of main takes a go-ahead along: one signed record on
@@ -608,6 +609,13 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	last, err := r.settle(ctx, srv, several)
 	if err == nil {
 		several = s.several(ctx, instances) // settle can have taken up another last one
+		if srv.main != commit && anyAt(last.rec.Instances, commit) {
+			// The change is on its way from one instance to the next, and somebody pushed main on by hand. The next
+			// go-ahead goes there alone: main isn't taken back. A look that fails leaves it to the push.
+			if in, err := r.mainReached(ctx, commit, srv.main); err == nil && in {
+				srv.main = commit
+			}
+		}
 		// Asked this late, a stop that was saved while the server was looked at still counts.
 		to, werr := s.mayHave(ctx, commit, last)
 		if werr != nil {
@@ -1300,4 +1308,21 @@ func (r *Remote) Landed(ctx context.Context) (goahead.Record, error) {
 	}
 	k, err := s.mine(ctx, refs["go"])
 	return k.rec, err
+}
+
+// LandedFor is Landed for a change that goes from one instance to the next, the zero value for none.
+func (r *Remote) LandedFor(ctx context.Context) (rollout.Landed, error) {
+	s := r.sign
+	if s == nil {
+		return rollout.Landed{}, errors.New("remote: nothing is signed here")
+	}
+	refs, err := s.store.GoRefs(ctx)
+	if err != nil || refs["go"] == "" {
+		return rollout.Landed{}, err
+	}
+	k, err := s.mine(ctx, refs["go"])
+	if err != nil {
+		return rollout.Landed{}, err
+	}
+	return k.landed(), nil
 }
