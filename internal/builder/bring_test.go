@@ -34,6 +34,7 @@ type world struct {
 	at     map[string]time.Time           // when
 	letter map[string]string              // versions by a short name
 	failed bool                           // the units here take nothing
+	unread func() bool                    // the last go-ahead can't be read now, nil: it can
 	steps  int                            // done so far: each write and each push is two
 	die    int                            // the one that Cuttle ends at, 0: none
 }
@@ -139,7 +140,12 @@ func (w *world) name(commit string) string {
 	return commit
 }
 
-func (w *world) Landed(context.Context) (rollout.Landed, error) { return w.landed, nil }
+func (w *world) Landed(context.Context) (rollout.Landed, error) {
+	if w.unread != nil && w.unread() {
+		return rollout.Landed{}, errors.New("a disk")
+	}
+	return w.landed, nil
+}
 
 func (w *world) Own(context.Context) map[string]rollout.Unit {
 	out := map[string]rollout.Unit{}
@@ -633,4 +639,140 @@ func TestFreezeOfARevert(t *testing.T) {
 	if got, err = w.b.freezeFor(w.ctx, r, back); err != nil || slices.ContainsFunc(got, func(b rollout.Box) bool { return b.Back }) || got[1].Name != "b" {
 		t.Errorf("no revert: %v %+v", err, got)
 	}
+}
+
+// The first push of a revert arrived and its answer didn't. Made again, it brings the revert to nobody else: b has to
+// wait until the units here were well with it.
+func TestARevertsFirstPushMadeAgain(t *testing.T) {
+	w := newWorld(t)
+	h := w.approved(map[string]string{every: "h"})
+	for !slices.Contains(w.named, "c "+h) {
+		w.turn()
+	}
+	rv := w.approvedRevert(h)
+	push, tries := w.fr.onPush, 0
+	w.fr.onPush = func(ctx context.Context, c string) error {
+		tries++
+		if err := push(ctx, c); err != nil || tries > 2 {
+			return err
+		}
+		return errors.New("no answer")
+	}
+	w.named = nil
+	for range 40 {
+		if w.get(rv).State == store.Applied {
+			break
+		}
+		if tries > 0 {
+			w.brought("a " + rv)
+		}
+		w.turn()
+	}
+	if w.want(rv, store.Applied); tries < 3 {
+		t.Fatalf("%d tries", tries)
+	}
+	if d := w.at["b "+rv].Sub(w.at["a "+rv]); len(w.named) > 1 && d < time.Minute {
+		t.Errorf("b had it after %v", d)
+	}
+}
+
+// What is on its way is the revert from its approval on, and nothing goes on that has stopped, that the units here are
+// at, or of which nobody knows who comes first.
+func TestWhatIsOnTheWay(t *testing.T) {
+	open := func() *store.Rollout {
+		return &store.Rollout{Tries: []store.RolloutTry{{Commit: "m", Boxes: []rollout.Box{{Name: "a"}, {Name: "b"}}}}}
+	}
+	h := store.Request{ID: "h", State: store.Applied, Merge: "m", Rollout: open()}
+	for name, c := range map[string]struct {
+		rv   store.Request
+		want string
+	}{
+		"in review":  {store.Request{State: store.Review}, "h"},
+		"approved":   {store.Request{State: store.Approved}, ""},
+		"merged":     {store.Request{State: store.Applying, Merge: "r"}, ""},
+		"on its way": {store.Request{State: store.Applying, Merge: "r", Rollout: open()}, "rv"},
+	} {
+		c.rv.ID, c.rv.RevertOf = "rv", store.Reverts("h")
+		got := ""
+		if r := onTheWay([]store.Request{h, c.rv}); r != nil {
+			got = r.ID
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	if !canBring(h) {
+		t.Error("h can't go on")
+	}
+	h.Rollout.Tries[0].Boxes = nil
+	if canBring(h) {
+		t.Error("without instances it would go to everybody")
+	}
+}
+
+// A stop that is saved between the look and the push: no push is made.
+func TestAStopJustBeforeThePush(t *testing.T) {
+	w := newWorld(t)
+	h := w.approved(map[string]string{every: "h"})
+	w.turn()
+	r := w.get(h)
+	w.st.Update(h, func(x *store.Request) error { //nolint:errcheck // seen below
+		x.Rollout.Stop = &store.RolloutStop{Stop: rollout.Stop{Why: rollout.ByHand}}
+		return nil
+	})
+	w.fr.onPush = func(context.Context, string) error { t.Error("a push"); return nil }
+	if err := w.b.bringTo(w.ctx, r, w.landed, []string{"b"}); err != nil || !w.get(h).Rollout.Stopped() {
+		t.Error(err)
+	}
+}
+
+// Only what is on its way is gone back from, and only by an instance that has something to do for it.
+func TestWhoGoesBack(t *testing.T) {
+	w := newWorld(t)
+	h := w.approved(map[string]string{"units/well/programs/main.st": "h"})
+	w.turn()
+	m := w.get(h).Merge
+	w.landed.Commits = map[string]string{"a": m, "b": m, "c": w.landed.Commits["c"]}
+	w.runs["b"]["well"] = m
+	to := w.env.onMain(map[string]string{"units/well/programs/main.st": "older"})
+	back := func(of string) (out []string) {
+		t.Helper()
+		r := w.get(h)
+		r.ID, r.RevertOf = "rv", store.Reverts(of)
+		got, err := w.b.freezeFor(w.ctx, r, to)
+		w.ok(err)
+		for _, x := range got {
+			if x.Back {
+				out = append(out, x.Name)
+			}
+		}
+		return out
+	}
+	if got := back(h); !slices.Equal(got, []string{"b"}) {
+		t.Errorf("its revert: %v", got)
+	}
+	if got := back("another"); got != nil {
+		t.Errorf("a revert of another change: %v", got)
+	}
+	w.st.Update(h, func(x *store.Request) error { x.Rollout.End = store.RolloutDone; return nil }) //nolint:errcheck // seen below
+	if got := back(h); got != nil || w.get(h).Rollout.Open() {
+		t.Errorf("a revert of a change that is out: %v", got)
+	}
+}
+
+// The last go-ahead can't be read as the first push is due. No push is made, and the request isn't ended by it.
+func TestALastGoAheadThatCannotBeRead(t *testing.T) {
+	w := newWorld(t)
+	h := w.approved(map[string]string{every: "h"})
+	w.unread = func() bool { return w.get(h).Merge != "" }
+	for range 4 {
+		w.b.Step(w.ctx) //nolint:errcheck // what it leaves is looked at
+		w.ck.add(time.Minute)
+	}
+	w.want(h, store.Applying)
+	w.brought()
+	w.unread = nil
+	w.turns(time.Minute)
+	w.want(h, store.Applied)
+	w.brought("a " + h)
 }

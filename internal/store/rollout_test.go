@@ -64,13 +64,15 @@ func TestAFailedApplyStopsTheRollout(t *testing.T) {
 		"went well":          {Applied, &Rollout{}, "", ""},
 		"went well, stopped": {Applied, &Rollout{Stop: byHand}, rollout.ByHand, "b"},
 		"without one":        {ApplyFailed, nil, "", ""},
+		// b has what this one takes out, and the git server has it.
+		"failed, goes back": {ApplyFailed, &Rollout{Tries: []RolloutTry{{Commit: "c", Boxes: []rollout.Box{{Name: "a"}, {Name: "b", Back: true}}}}}, "", ""},
 	} {
 		f := open(t)
 		r, err := f.CreateNew(Request{Title: "x", Text: "x", By: "ana", State: Queued})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.have != nil {
+		if c.have != nil && c.have.Tries == nil {
 			c.have.Tries = []RolloutTry{{Commit: "c", Boxes: []rollout.Box{{Name: "a"}, {Name: "b"}}}}
 		}
 		for _, s := range []State{Working, Gating, Review, Approved, Applying, c.to} {
@@ -79,7 +81,7 @@ func TestAFailedApplyStopsTheRollout(t *testing.T) {
 				case Approved:
 					x.Decision = &Decision{Kind: Approve, By: "ana"}
 				case Applying:
-					x.Rollout = c.have
+					x.Rollout, x.Remote = c.have, &RemoteGate{MainPushed: true}
 				case c.to:
 					x.SetResult(contract.ApplyResult{OK: c.to == Applied})
 				}
