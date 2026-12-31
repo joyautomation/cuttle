@@ -2057,7 +2057,12 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 	}
 	// Without the system.yaml from before, a unit that it now gives to this instance isn't seen.
 	none := !local && (len(away) > 0 || len(idle) > 0 && prev != nil)
-	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere, res.Unassigned = away, none, idle }, nil
+	return func(res *contract.ApplyResult) {
+		// An apply brings every unit here to the merge, also one that was behind or down. With none
+		// elsewhere, none here reads as "merged": nothing on the plant changed.
+		acted := slices.ContainsFunc(res.Units, func(u contract.UnitApply) bool { return u.Action != contract.ActionNone })
+		res.Elsewhere, res.NoneHere, res.Unassigned = away, none && (len(away) > 0 || !acted), idle
+	}, nil
 }
 
 // touches says of a unit whether a change of these paths alters what it runs.

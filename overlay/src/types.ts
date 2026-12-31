@@ -157,7 +157,7 @@ export interface UndoneLine { kind: string; names?: string[]; more?: number }
 /** A unit of a change that another instance runs. removed: the change takes it off that one. */
 export interface Elsewhere { unit: string; on: string; removed?: boolean }
 export interface Apply { commit: string; ok: boolean; units: UnitApply[];
-	/** not confirmed here, so ok is of this instance's units only; none_here: the change reaches none of them, only units elsewhere or that no instance runs */
+	/** not confirmed here, so ok is of this instance's units only; none_here: the change reaches none of them, only units elsewhere or that no instance runs (then the apply also did nothing to a unit here) */
 	elsewhere?: Elsewhere[]; none_here?: boolean;
 	/** units that the change touches and no instance runs */
 	unassigned?: string[];

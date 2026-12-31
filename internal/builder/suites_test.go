@@ -72,6 +72,11 @@ func TestAddedUnits(t *testing.T) {
 	}
 }
 
+// onlyPump applies as the real one does: a unit that no instance runs is none of its units.
+func onlyPump(q contract.ApplyRequest) (contract.ApplyResult, error) {
+	return contract.ApplyResult{Commit: q.Commit, OK: true, Units: []contract.UnitApply{{Unit: "pump", Action: contract.ActionNone, OK: true, Commit: q.Commit}}}, nil
+}
+
 // The gate is told what the change adds, the card has the flag, and the result names the
 // unit that no instance runs.
 func TestAChangeOfAUnitThatNobodyRuns(t *testing.T) {
@@ -79,6 +84,7 @@ func TestAChangeOfAUnitThatNobodyRuns(t *testing.T) {
 	e := withOrderGate(base)
 	sys := liftElsewhere(t, "a")
 	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
+	e.b.Applier = applyFunc(onlyPump)
 	id := e.create("a spare unit", "lift")
 	e.step()
 	e.want(id, store.Review)
@@ -243,6 +249,53 @@ func TestNoneHereIsNotReadFromTheActions(t *testing.T) {
 	}
 }
 
+// An apply brings every unit here to the merge, also one that was behind or down: then something
+// on the plant did change, whatever the change itself touches.
+func TestAnApplyThatMovedAUnitHereIsNotOnlyMerged(t *testing.T) {
+	for what, c := range map[string]struct {
+		action contract.Action
+		at     bool // Cuttle's next start did it
+		sys    string
+		shown  store.State
+	}{
+		"nothing done":                {contract.ActionNone, false, "a", store.Merged},
+		"one was behind":              {contract.ActionRestart, false, "a", store.Applied},
+		"one got its sources":         {contract.ActionActivate, false, "a", store.Applied},
+		"one was down":                {contract.ActionStart, false, "a", store.Applied},
+		"one was to stop":             {contract.ActionStop, false, "a", store.Applied},
+		"one was started by a start":  {contract.ActionStart, true, "a", store.Applied},
+		"behind, and one far changed": {contract.ActionRestart, false, "b", store.Unconfirmed},
+	} {
+		base, s := svcSetup(t, `mkdir -p units/spare units/far && echo "name: spare" > units/spare/nautilus.yaml && echo "name: far" > units/far/nautilus.yaml`)
+		e := withOrderGate(base)
+		assign := "{unit: pump, on: a}"
+		if c.sys == "b" {
+			assign += ", {unit: far, on: b}"
+		}
+		sys, err := system.Parse([]byte("version: 1\ninstances: [{name: a}, {name: b}]\nassign: [" + assign + "]\nroles: [{role: builder, on: a}]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
+		e.b.Applier = applyFunc(func(q contract.ApplyRequest) (contract.ApplyResult, error) {
+			return contract.ApplyResult{Commit: q.Commit, OK: true, AtStart: c.at, Units: []contract.UnitApply{
+				{Unit: "other", Action: contract.ActionNone, OK: true, Commit: q.Commit}, {Unit: "pump", Action: c.action, OK: true, Commit: q.Commit}}}, nil
+		})
+		id := e.create("a spare unit", "lift")
+		e.step()
+		e.want(id, store.Review)
+		e.ok(e.approve(id))
+		e.one()
+		r := e.want(id, store.Applied)
+		if !slices.Contains(r.Apply.Unassigned, "spare") || r.Shown() != c.shown {
+			t.Errorf("%s: shown %s, want %s: %+v", what, r.Shown(), c.shown, r.Apply)
+		}
+		if d, err := s.Get(e.ctx, front, id); err != nil || d.State != c.shown {
+			t.Errorf("%s: the card: %v %s, want %s", what, err, d.State, c.shown)
+		}
+	}
+}
+
 // A service is told that Cuttle has finished with such a change, as before, and which units
 // nothing runs.
 func TestAServiceGetsTheUnitsThatNobodyRuns(t *testing.T) {
@@ -280,6 +333,7 @@ func TestAPlanGoesOnAfterAStepThatNobodyRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
+	e.b.Applier = applyFunc(onlyPump)
 	for e.step() {
 	}
 	e.apply(one)
