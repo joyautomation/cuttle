@@ -136,3 +136,40 @@ func TestAUnitThatGoesIsJudgedAgainOnTheNewMain(t *testing.T) {
 		}
 	}
 }
+
+// What a unit that goes has saved is not looked at: its flag says what becomes of it. The other units
+// of the change are, as ever.
+func TestAUnitThatGoesHasNoLineOnSavedValues(t *testing.T) {
+	e := savedSetup(t)
+	head := e.onMain(map[string]string{"units/lift/nautilus.yaml": "name: lift\n", "units/tank/nautilus.yaml": "name: tank\n"})
+	e.f.starts("lift", "run-1", head)
+	e.f.starts("tank", "run-1", head)
+	e.f.wants = func(c string) ([]string, error) {
+		if e.ws.file(c, "units/lift/nautilus.yaml") == "" {
+			return []string{"tank"}, nil
+		}
+		return []string{"lift", "tank"}, nil
+	}
+	x := e.checked(map[string]string{"units/tank/nautilus.yaml": "name: tank # changed\n"})
+	if _, err := e.st.Update(x, func(r *store.Request) error {
+		e.ws.mu.Lock()
+		defer e.ws.mu.Unlock()
+		files := clone(e.ws.commits[r.Latest().Commit].files)
+		for p := range files {
+			if UnitOf(p) == "lift" {
+				delete(files, p)
+			}
+		}
+		r.Latest().Commit, r.Latest().Tree = e.ws.put(head, files, "round", nil), treeOf(files)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.one()
+	e.want(x, store.Review)
+	e.one()
+	e.wants(x, "tank : SecretName")
+	if !slices.Equal(e.f.asked, []string{x + " tank"}) {
+		t.Errorf("asked %v", e.f.asked)
+	}
+}
