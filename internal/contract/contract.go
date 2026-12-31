@@ -21,11 +21,11 @@ type ApplyRequest struct {
 	// Commit (relative to the unit's directory). system.yaml changes are
 	// under the unit "". The runtime classifies these itself.
 	Changed map[string][]string
-	// Back is only for the apply of a start, when no unit runs: the commit that a unit
-	// goes back to if it can't run Commit. Without one it stays down.
+	// Back is for a unit that doesn't run, as at a start: the commit that it goes back to if it
+	// can't run Commit. Without one it stays down.
 	Back map[string]string
-	// Stay is only for the apply of a start too: the commit that a unit starts on instead of
-	// Commit, which it didn't take before. Commit isn't tried on it, and its outcome isn't OK.
+	// Stay is the commit that a unit starts on instead of Commit, which it didn't take before.
+	// Commit isn't tried on it, and its outcome isn't OK. One that runs its Stay isn't touched.
 	Stay map[string]string
 }
 
@@ -51,7 +51,7 @@ type UnitApply struct {
 	At         time.Time `json:"at"`
 	// Untouched, with RolledBack: the unit was never stopped, so it still runs Commit.
 	Untouched bool `json:"untouched,omitempty"`
-	// NotTried: Cuttle started and didn't start the unit on the commit of the apply. It
+	// NotTried: the unit was down or Cuttle started, and it wasn't started on the commit of the apply. It
 	// didn't take that before (ApplyRequest.Stay), or no copy of its saved values could be made.
 	NotTried bool `json:"not_tried,omitempty"`
 	// NoCopy: the unit was started and no copy of its saved values could be made before.

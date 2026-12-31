@@ -63,9 +63,11 @@ type Follower struct {
 	Logf   func(format string, a ...any)
 
 	id      identity
-	hold    hold // why no unit may start
-	applied bool // the units had an apply of what st obeys, since this start
-	began   bool // the first apply has come: nothing of an earlier serve runs
+	hold    hold   // why no unit may start
+	applied bool   // the units had an apply of what st obeys, since this start
+	last    string // the version of the last apply that came to its end
+	lacks   bool   // that one left a unit down, or didn't try the version on it
+	began   bool   // the first apply has come: nothing of an earlier serve runs
 
 	fmu sync.Mutex // an export asks st for a hash at any time; only this package's loop changes it
 	st  state
@@ -612,14 +614,16 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 	s := f.st.clone()
 	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
 	need := map[string]string{}
+	c, h, _ := target(r, f.id.instance)
 	for n, u := range s.Units {
-		u.Refused = "" // it is tried again
+		if u.Refused != c { // another version is tried
+			u.Refused = ""
+		}
 		s.Units[n] = u
 		if h, ok := s.Files[u.Good]; ok {
 			need[u.Good] = h
 		}
 	}
-	c, h, _ := target(r, f.id.instance)
 	if was, ok := need[c]; ok && was != h {
 		return refuse("it has another hash for the files of %s than the go-ahead before it", c)
 	}
@@ -631,8 +635,14 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 	if err := f.Dir.save(&s); err != nil {
 		return fmt.Errorf("the go-ahead number %d can't be saved, so it isn't obeyed: %w", r.Number, err)
 	}
+	// A go-ahead with the version that the units had already is news for other instances. No unit
+	// that runs is touched for it, but one that is down gets another try.
+	if !f.st.obeys() || f.lacks {
+		f.applied = false
+	} else if was, _, _ := target(f.st.rec, f.id.instance); was != c {
+		f.applied = false
+	}
 	f.setState(s)
-	f.applied = false
 	f.Logf("cuttle serve: obeying the go-ahead number %d of %s, by %s: version %s", r.Number, r.At, r.Builder, c)
 	return nil
 }
@@ -682,6 +692,8 @@ func (f *Follower) apply(ctx context.Context) {
 			return
 		}
 		f.Plant.EndLeftovers(ctx)
+	}
+	if !f.began || f.last == c {
 		req.Back, req.Stay = map[string]string{}, map[string]string{}
 		for n, u := range f.st.Units {
 			switch {
@@ -701,10 +713,14 @@ func (f *Follower) apply(ctx context.Context) {
 		f.trouble(fmt.Errorf("applying %s: %w", c, err))
 		return
 	}
-	f.began, f.applied = true, true
+	f.began, f.applied, f.last, f.lacks = true, true, c, false
 	s := f.st.clone()
 	for _, u := range res.Units {
 		x := s.Units[u.Unit]
+		untried := u.Untouched || u.NotTried && req.Stay[u.Unit] == ""
+		if !u.OK && u.Action != contract.ActionStop && (untried || !u.RolledBack) {
+			f.lacks = true
+		}
 		switch {
 		case u.OK && u.Action == contract.ActionStop:
 			delete(s.Units, u.Unit)
@@ -713,7 +729,7 @@ func (f *Follower) apply(ctx context.Context) {
 			continue
 		case u.OK:
 			x = unit{Good: c}
-		case x.Good != c:
+		case x.Good != c && !untried: // a full disk, say, is no word against the version
 			x.Refused = c
 		}
 		if !u.OK {

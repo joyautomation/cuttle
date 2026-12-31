@@ -1,6 +1,7 @@
 package follow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -388,6 +389,8 @@ type plant struct {
 	b      *box
 	runs   map[string]string
 	bad    map[string]bool // commits that no unit runs
+	fails  error           // what an apply gives in the place of a result
+	full   bool            // the disk has no room, so nothing that runs is stopped
 	reqs   []contract.ApplyRequest
 	ended  int
 	export func(ctx context.Context, commit, dst string) error
@@ -400,7 +403,7 @@ func (p *plant) Apply(_ context.Context, req contract.ApplyRequest) (contract.Ap
 	p.b.at("applying")
 	p.reqs = append(p.reqs, req)
 	sys, err := p.system(req.Commit)
-	if err != nil {
+	if err = errors.Join(err, p.fails); err != nil {
 		return contract.ApplyResult{}, err
 	}
 	res := contract.ApplyResult{Commit: req.Commit, OK: true}
@@ -416,15 +419,18 @@ func (p *plant) Apply(_ context.Context, req contract.ApplyRequest) (contract.Ap
 		back := req.Back[u]
 		if s := req.Stay[u]; s != "" {
 			x.OK, x.NotTried, back = false, true, s
+		} else if was := cmp.Or(p.runs[u], back); p.full && was != "" && was != req.Commit {
+			x.OK, x.Untouched, x.NotTried = false, p.runs[u] != "", p.runs[u] == ""
 		} else if p.bad[req.Commit] {
 			x.OK = false
 		}
 		run := req.Commit
 		if !x.OK {
 			res.OK = false
-			if run = back; run == "" {
-				run = p.runs[u]
+			if run = p.runs[u]; run == "" {
+				run = back
 			}
+			x.Commit, x.RolledBack = run, run != ""
 		}
 		if run != "" {
 			if err := p.export(ctx, run, p.b.t.TempDir()); err != nil {
