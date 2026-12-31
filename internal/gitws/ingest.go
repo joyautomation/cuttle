@@ -64,7 +64,7 @@ func (r *Repo) File(ctx context.Context, commit, p string, max int64) ([]byte, e
 		return nil, err
 	}
 	if why := badPath(p); why != "" {
-		return nil, fmt.Errorf("gitws: file %q: %s", p, why)
+		return nil, fmt.Errorf("gitws: file %q: %s: %w", p, why, builder.ErrBadName)
 	}
 	out, err := r.run(ctx, nil, nil, "ls-tree", "-l", "-z", "--full-tree", "--end-of-options", commit, p)
 	if err != nil {

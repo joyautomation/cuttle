@@ -32,6 +32,7 @@ export interface Final {
 	summary: string; assumptions: string[]; overrides: string[]; units_changed: string[];
 	/** as the agent wrote it; the card shows Detail.moves */
 	moves?: MoveAnswer[]; nothing_moves?: string; nothing_moves_no_reason?: boolean; moves_other?: string[];
+	/** as the agent wrote them; the card shows StandsValue.sources */ sources?: string[]; sources_cut?: boolean;
 }
 export interface Round {
 	n: number; kind: 'first' | 'answers' | 'gate' | 'comment' | 'rebase' | 'revert' | 'restart' | string; agent: string; model: string; started_at: string; ended_at?: string;
@@ -176,7 +177,10 @@ export interface Plan {
 export type Steer = { do: 'stop' | 'end' } | { do: 'skip'; step: number; last: string } | { do: 'reword'; step: number; last: string; text: string };
 /** What the change sets in one unit, read by Cuttle from its manifest; unread: what the list lacks. */
 export interface StandsOn { unit: string; new?: boolean; values?: StandsValue[]; more?: number; unread?: string[] }
+/** Where a value came from: words are the agent's, in quotes. keys: none for all. from: none when it gave no source. */
+export interface StandsSource { keys?: string[]; from?: 'person' | 'assumed'; /** a person's own with what stands around them, else the agent's: escaped as inside quotes */ words?: string; before?: string; after?: string; /** the agent's question, when the words are one word and the whole answer */ asked?: string; place?: 'request' | 'answer' | 'comment'; /** the request with the plan that they stand on */ plan?: string; why?: 'not-found' | 'short' | 'proposal' | 'no-why' }
 export interface StandsValue {
+	sources?: StandsSource[];
 	kind: string; name?: string; desc?: string; unit?: string; file: string; is: 'added' | 'modified' | 'deleted';
 	/** its keys as the manifest calls them, each value as YAML in one line; for a modified one those that changed */
 	sets: { key: string; now?: string; was?: string }[];
@@ -234,7 +238,8 @@ export interface Detail {
 	also_puts?: AlsoPut[];
 	/** on a change that can be reverted, and on a revert in review or one that failed for an overlap */
 	undo?: Undo;
-	stands_on?: StandsOn[];
+	stands_on?: StandsOn[]; /** units that weren't read */ stands_more?: number;
+	/** lines of the agent on where values came from that fit none of the list, in quotes, and whether there were more than Cuttle keeps */ sources_other?: string[]; sources_cut?: boolean;
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */
