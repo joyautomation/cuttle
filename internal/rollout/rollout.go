@@ -1,0 +1,261 @@
+// Package rollout decides how a change goes from one instance to the next: whether the builder
+// waits, names more instances in a go-ahead, or stops. It reads and signs nothing itself.
+//
+// How far a change got is what the go-ahead that landed says, never what the builder remembers.
+//
+// An instance's report can do two things here: let the next instance have the change, or stop it. One that
+// lies can wave its own bad result through. It can't sign, bring the change to an instance out of its
+// turn, or have a change count as applied.
+package rollout
+
+import (
+	"maps"
+	"slices"
+	"time"
+)
+
+// Unwatched is how long Next may not have been asked before a window starts again: nobody
+// looked at the instance in between.
+const Unwatched = time.Minute
+
+// Plan is a change on its way to the instances.
+type Plan struct {
+	Commit string
+	// Boxes are all instances that Commit declares, in the order in which they get it.
+	Boxes []Box
+	// Window is how long an instance must be well with the change before the next one gets it, and
+	// Grace how long it may take to become well, or be silent, before the change stops there.
+	Window, Grace time.Duration
+}
+
+// Box is one instance of a Plan.
+type Box struct {
+	Name string
+	// New: the version that the others come from doesn't declare it, so the first go-ahead with
+	// the change names it already.
+	New bool
+	// Runs are its units that the change starts or alters, and Stops those that it takes away, against
+	// what the instance runs and not what was signed for it. With neither nobody waits for it.
+	Runs, Stops []string
+	// Without: a person said to go on without waiting for it.
+	Without bool
+}
+
+func (b Box) touched() bool { return len(b.Runs)+len(b.Stops) > 0 }
+
+// Landed is the go-ahead that the git server took last.
+type Landed struct {
+	Term, Number uint64
+	Hash         string
+	Commits      map[string]string // by instance
+}
+
+// Seen is what is known of an instance now. For the builder's own it is what its units do.
+type Seen struct {
+	CanReport bool // it has a token
+	Heard     bool // lately, since this Cuttle started
+	Twice     bool // two programs report as it
+	OK        bool // it says that nothing is wrong with it
+	Boot      string
+	// Of the go-ahead that it obeys.
+	Term, Number uint64
+	Hash         string
+	Units        map[string]Unit
+}
+
+// Unit is one unit of Seen.
+type Unit struct {
+	Commit  string // "": it is down
+	Healthy bool
+	Refused string // the version that it didn't take
+}
+
+// Why is the reason for a stop.
+type Why string
+
+const (
+	ByHand    Why = "by-hand"
+	NoToken   Why = "no-token"  // it can't report
+	Silent    Why = "silent"    // it wasn't heard for Grace
+	NotTaken  Why = "not-taken" // it is heard, and didn't get to the change within Grace
+	Refused   Why = "refused"   // a unit didn't take the change and went back
+	Unwell    Why = "unwell"    // a unit was well with the change, and isn't any more
+	WentBack  Why = "went-back" // it had obeyed the go-ahead, and obeys another one
+	Twice     Why = "twice"
+	Disagrees Why = "disagrees" // the go-ahead names an instance before its turn
+)
+
+// Stop is where and why a change stopped. It is saved with the request before anything else is signed.
+type Stop struct {
+	Box  string `json:"box,omitempty"`
+	Unit string `json:"unit,omitempty"`
+	Why  Why    `json:"why"`
+}
+
+// CanGoOnWithout reports whether a person may have the change go on without waiting for b. Only
+// one that nobody hears: what is known to be wrong is no silence. And none that loses a unit, as it
+// may run that one still while the others count on its being gone.
+func (s Stop) CanGoOnWithout(b Box) bool {
+	return s.Box == b.Name && (s.Why == Silent || s.Why == NoToken) && len(b.Stops) == 0
+}
+
+// Do is what to do next.
+type Do int
+
+const (
+	Wait  Do = iota
+	Bring    // sign a go-ahead that brings Step.Boxes to the change too
+	Halt     // save Step.Stop
+	Done     // each instance has the change, and those that were waited for are well
+)
+
+// Step is Next's answer.
+type Step struct {
+	Do    Do
+	Boxes []string // with Bring: those that may have it now. With Wait: those that are waited for
+	Stop  Stop
+	Left  time.Duration // with Wait: of the window; the whole of it while one isn't well
+}
+
+// Watch remembers since when each instance is well. It isn't saved: after a start of the builder
+// the windows of the instances that are waited for begin again. The zero value is ready.
+type Watch struct {
+	commit string
+	asked  time.Time
+	of     map[string]*watched
+}
+
+type watched struct {
+	well    time.Time // since when, zero: it isn't
+	ill     time.Time // since when it isn't well
+	hash    string    // of the go-ahead that it obeyed when it was well
+	boot    string
+	wasWell bool
+}
+
+// Next says what comes next for p, whose change hasn't stopped. now has to be a time with a
+// monotonic clock.
+func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen) Step {
+	if w.commit != p.Commit || now.Sub(w.asked) > Unwatched {
+		w.commit, w.of = p.Commit, map[string]*watched{}
+	}
+	w.asked = now
+
+	has := func(b Box) bool { return landed.Commits[b.Name] == p.Commit }
+	var turn []Box // those that are waited for, in order
+	var all []string
+	for _, b := range p.Boxes {
+		all = append(all, b.Name)
+		if b.touched() {
+			turn = append(turn, b)
+		}
+	}
+	// One that the change takes out has to be let go too, or the go-ahead names it for ever.
+	for _, n := range slices.Sorted(maps.Keys(landed.Commits)) {
+		if !slices.Contains(all, n) {
+			all = append(all, n)
+		}
+	}
+	if len(landed.Commits) == 0 { // nobody has a version to stay on
+		return Step{Do: Bring, Boxes: all}
+	}
+	next := slices.IndexFunc(turn, func(b Box) bool { return !has(b) })
+	if next < 0 {
+		next = len(turn)
+	}
+	for _, b := range turn[next:] {
+		if has(b) && !b.New {
+			return Step{Do: Halt, Stop: Stop{Box: b.Name, Why: Disagrees}}
+		}
+	}
+
+	// The last one that got it, and the new ones around it: they had it before their turn. Those
+	// before were well for their window, or the last one wouldn't have it.
+	from := next
+	for from > 0 {
+		from--
+		if !turn[from].New {
+			break
+		}
+	}
+	step := Step{Do: Wait}
+	for _, b := range turn[from:next] {
+		if b.Without {
+			continue
+		}
+		left, stop := w.look(now, p, landed, b, seen[b.Name])
+		if stop != nil {
+			return Step{Do: Halt, Stop: *stop}
+		}
+		if left > 0 {
+			step.Boxes, step.Left = append(step.Boxes, b.Name), max(step.Left, left)
+		}
+	}
+	switch {
+	case len(step.Boxes) > 0:
+		return step
+	case next < len(turn) && slices.ContainsFunc(turn[next+1:], func(b Box) bool { return !has(b) }):
+		return Step{Do: Bring, Boxes: []string{turn[next].Name}}
+	case len(landed.Commits) != len(p.Boxes) || slices.ContainsFunc(p.Boxes, func(b Box) bool { return !has(b) }):
+		// The last one that is waited for, and all that have nothing to do for it.
+		return Step{Do: Bring, Boxes: all}
+	}
+	return Step{Do: Done}
+}
+
+// look is how long b has to be well still, or why the change stops there.
+func (w *Watch) look(now time.Time, p Plan, landed Landed, b Box, s Seen) (left time.Duration, stop *Stop) {
+	x := w.of[b.Name]
+	if x == nil {
+		x = &watched{ill: now}
+		w.of[b.Name] = x
+	}
+	halt := func(why Why, unit string) (time.Duration, *Stop) { return 0, &Stop{b.Name, unit, why} }
+	late := func(why Why, unit string) (time.Duration, *Stop) {
+		if !x.well.IsZero() {
+			x.well, x.ill = time.Time{}, now
+		}
+		if now.Sub(x.ill) >= p.Grace {
+			return halt(why, unit)
+		}
+		return p.Window, nil
+	}
+	switch {
+	case !s.CanReport:
+		return halt(NoToken, "")
+	case s.Twice:
+		return halt(Twice, "")
+	case !s.Heard:
+		return late(Silent, "")
+	case s.Hash != landed.Hash || s.Term != landed.Term || s.Number != landed.Number:
+		if x.wasWell && x.hash == landed.Hash || s.Term > landed.Term || s.Term == landed.Term && s.Number >= landed.Number {
+			return halt(WentBack, "")
+		}
+		return late(NotTaken, "")
+	}
+	bad := ""
+	for _, u := range b.Runs {
+		switch at := s.Units[u]; {
+		case at.Refused == p.Commit:
+			return halt(Refused, u)
+		case bad == "" && (at.Commit != p.Commit || !at.Healthy):
+			bad = u
+		}
+	}
+	for _, u := range b.Stops {
+		if bad == "" && s.Units[u].Commit != "" {
+			bad = u
+		}
+	}
+	switch {
+	case bad != "" && x.wasWell:
+		return halt(Unwell, bad)
+	case bad != "" || !s.OK:
+		return late(NotTaken, bad)
+	}
+	if x.well.IsZero() || x.boot != s.Boot { // one that started again has its units started again
+		x.well = now
+	}
+	x.wasWell, x.hash, x.boot = true, s.Hash, s.Boot
+	return max(p.Window-now.Sub(x.well), 0), nil
+}
