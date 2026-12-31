@@ -40,7 +40,7 @@ func TestAStartTellsOfAMachineWithoutLimits(t *testing.T) {
 		}
 		var log []string
 		// What comes after it is of no matter here: there is no main.
-		startSigning(ctx, r, signingKeys{}, repo, func(f string, _ ...any) { log = append(log, f) }) //nolint:errcheck
+		startSigning(ctx, r, signingKeys{}, nil, repo, func(f string, _ ...any) { log = append(log, f) }) //nolint:errcheck
 		if slices.Contains(log, noLimits) != tells {
 			t.Errorf("%s: %q", with, log)
 		}

@@ -210,7 +210,7 @@ func runServe(args []string) int {
 		return 1
 	}
 	defer deps.Store.Close()
-	if warn, err := startSigning(ctx, rem, keys, deps.Repo, tokens.Logf); err != nil {
+	if warn, err := startSigning(ctx, rem, keys, builder.WhoAtStart(deps.Store), deps.Repo, tokens.Logf); err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve: go-aheads:", err)
 		return 1
 	} else if warn != "" {
@@ -255,6 +255,7 @@ func runServe(args []string) int {
 	var instanceAPI http.Handler
 	if book != nil {
 		svc.Changes, svc.Builder.TooOld, svc.UnitsOf = book.Changes, book.TooOld, book.UnitsOf
+		followed(svc.Builder, rem, book, inst.Status)
 		instances.Requests, instances.Front = svc, elsewhere(frontOrigin)
 		instanceAPI = instances.Handler()
 	}
