@@ -22,6 +22,9 @@ type Given struct {
 	Unkept map[string]Marks `json:"unkept"` // as in Change; null: not known
 	// Files are all files that the round began with, for `cuttle remove`; null: not known.
 	Files []string `json:"files"`
+	// Stays are those in units that stay on main also when the round's tree is without them,
+	// and those that the tree never had; null: not known.
+	Stays []string `json:"stays"`
 }
 
 // FilesIn are the files under dir, by their paths from there.

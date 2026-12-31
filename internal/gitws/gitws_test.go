@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -245,6 +246,45 @@ func TestExportIngestRoundTrip(t *testing.T) {
 	msg, _ := r.run(ctx, nil, nil, "log", "-1", "--format=%B", ing.Commit)
 	if string(msg) != "Round of request "+id1+"\n\n" {
 		t.Errorf("message %q", msg)
+	}
+}
+
+// Stays are the files that Ingest leaves when an agent's tree has no unit any more.
+func TestStaysIsWhatIngestKeeps(t *testing.T) {
+	r, main := newRepo(t, map[string]string{
+		"system.yaml": "x: 1\n", ".gitignore": "x\n", "units/lift/nautilus.yaml": "name: lift\nserve:\n  auth:\n    password-file: secrets/pw\n",
+		"units/lift/main.st": "x\n", "units/lift/secrets/pw": "x\n", "units/lift/.gitignore": "x\n", "units/lift/sub/.env.local": "x\n",
+		"units/tank/nautilus.yaml": "name: tank\n", "units/tank/hmi/build/app.js": "x\n", "units/tank/hmi/app.js": "x\n", "units/tank/audit/1": "x\n",
+		"units/tank/retain.json": "{}\n", "units/tank/hmi/node_modules/a.js": "x\n", "units/fan/nautilus.yaml": "name: fan\n",
+	})
+	link := r.blobID([]byte("/etc/passwd"))
+	r.writeBlob(ctx, []byte("/etc/passwd"), link)
+	main = seed(t, r, main, nil, map[string]entry{"units/pump/leak.st": {mode: "120000", oid: link}})
+	got, err := r.Stays(ctx, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := export(t, r, main)
+	if err := os.RemoveAll(filepath.Join(dir, "units")); err != nil {
+		t.Fatal(err)
+	}
+	ing, err := r.Ingest(ctx, id1, main, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ents, err := r.lsTree(ctx, ing.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := []string{}
+	for p := range ents {
+		if strings.HasPrefix(p, "units/") {
+			left = append(left, p)
+		}
+	}
+	slices.Sort(left)
+	if !slices.Equal(got, left) || len(left) != 8 {
+		t.Errorf("Stays says  %v\nIngest left %v", got, left)
 	}
 }
 

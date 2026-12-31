@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -781,6 +782,33 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	}
 	ing.Commit, ing.Tree = c, tree
 	return ing, nil
+}
+
+// Stays implements builder.Workspace. It goes by the rules by which Ingest takes a deletion.
+func (r *Repo) Stays(ctx context.Context, commit string) ([]string, error) {
+	if err := checkOID("commit", commit); err != nil {
+		return nil, err
+	}
+	ents, err := r.lsTree(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	yml, err := r.unitYAML(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	named := map[string]string{}
+	for m, data := range yml {
+		maps.Copy(named, pointedFiles(m, data))
+	}
+	out := []string{}
+	for p, e := range ents {
+		if _, is := under(named, p); strings.HasPrefix(p, "units/") && (is || !exported(p, e) || path.Base(p) == "QUESTIONS.md" || Skip(p) || builder.Protected(p)) {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // Export implements builder.Workspace. It writes commit's regular files

@@ -70,12 +70,16 @@ func TestRemoveNew(t *testing.T) {
 	refuse("units/lift/new.st", "v0.0.9-other gave the round")
 	say(system.Given{Cuttle: cuttleVersion()})
 	refuse("units/lift/new.st", "didn't say")
-	say(system.Given{Cuttle: cuttleVersion(), Files: old})
+	say(system.Given{Cuttle: cuttleVersion(), Files: old, Units: []string{"lift"}})
+	refuse("units/lift", "didn't say what has to stay")
+	say(system.Given{Cuttle: cuttleVersion(), Files: old, Units: []string{"lift"}, Stays: []string{"units/LIFT/hmi/build/a.js"}})
+	refuse("units/lift", `holds "units/LIFT/hmi/build/a.js", which only a person can take away`)
+	say(system.Given{Cuttle: cuttleVersion(), Files: old, Units: []string{"lift"}, Stays: []string{"units/lifter/.gitignore", "units/lift.x"}})
 	for p, why := range map[string]string{
 		"units/lift/main.st": "was there when the round began", "units/lift/MAIN.st": "was there when the round began",
 		"units/lift/l.st": "is no file", "units/link/main.st": "is no folder", "units/link/new.st": "is no folder", "out/outside": "is no folder",
 		"../outside": "no plain path", filepath.Join(top, "outside"): "no plain path", "units/../units/lift/new.st": "no plain path", "": "no plain path", ".": "no plain path",
-		"units": "is no file", "units/lift/sub": "is no file", "units/link": "is no file", "units/lift/far": "is no file", "units/lift/": "no plain path", "units/": "no plain path", "out": "is no file", "units/lift/none.st": "there is no", "none/a": "there is no", "-rf": "there is no", "units/*": "there is no",
+		"units": "is no file", "units/lift/sub": "is no file", "units/link": "is no file", "units/lift/far": "is no file", "units/lift//": "no plain path", "units/lift/new.st/": "no plain path", "units/fresh": "is no unit", "units/": "no plain path", "out": "is no file", "units/lift/none.st": "there is no", "none/a": "there is no", "-rf": "there is no", "units/*": "there is no",
 	} {
 		refuse(p, why)
 	}
@@ -92,7 +96,7 @@ func TestRemoveNew(t *testing.T) {
 	}
 	// A whole unit goes, also what was there before, and nothing that a link in it names.
 	put(filepath.Join(root, "units/lifter/a.st"))
-	if err := removeNew(root, given, "units/lift"); err != nil {
+	if err := removeNew(root, given, "units/lift/"); err != nil {
 		t.Error(err)
 	}
 	if got := files(); got != "out system.yaml units/lifter/a.st units/link" {
@@ -102,6 +106,12 @@ func TestRemoveNew(t *testing.T) {
 		t.Error("its folder is still there")
 	}
 	if _, err := os.Stat(filepath.Join(top, "outside")); err != nil {
+		t.Error(err)
+	}
+	// So does one that an earlier round made.
+	put(filepath.Join(root, "units/lifter/nautilus.yaml"))
+	say(system.Given{Cuttle: cuttleVersion(), Files: old, Units: []string{"lift"}, Stays: []string{}})
+	if err := removeNew(root, given, "units/lifter"); err != nil {
 		t.Error(err)
 	}
 }
@@ -124,7 +134,7 @@ func TestRemoveOfAPart(t *testing.T) {
 	}
 	defer os.Chmod(sub, 0o700) //nolint:errcheck // for the folder's own clean-up
 	at := filepath.Join(t.TempDir(), "check.json")
-	b, err := json.Marshal(system.Given{Cuttle: cuttleVersion(), Files: []string{}})
+	b, err := json.Marshal(system.Given{Cuttle: cuttleVersion(), Files: []string{}, Units: []string{"lift"}, Stays: []string{}})
 	if err == nil {
 		err = os.WriteFile(at, b, 0o600)
 	}

@@ -71,6 +71,9 @@ func removeNew(root, given, p string) error {
 	if g.Files == nil {
 		return errors.New("this round didn't say what was there before")
 	}
+	if in, name := path.Split(strings.TrimSuffix(p, "/")); in == "units/" && name != "" {
+		p = strings.TrimSuffix(p, "/")
+	}
 	if !filepath.IsLocal(p) || strings.Contains(p, `\`) || path.Clean(p) != p || p == "." {
 		return fmt.Errorf("%q is no plain path from the root of the tree", p)
 	}
@@ -99,6 +102,17 @@ func removeNew(root, given, p string) error {
 		return notThere(p, err)
 	}
 	if in, name := path.Split(p); fi.IsDir() && in == "units/" && name != "" {
+		if _, err := r.Lstat(p + "/nautilus.yaml"); err != nil && !slices.Contains(g.Units, name) {
+			return fmt.Errorf("%q is no unit: it has no nautilus.yaml", p)
+		}
+		if g.Stays == nil {
+			return errors.New("this round didn't say what has to stay")
+		}
+		for _, f := range g.Stays {
+			if len(f) > len(p) && strings.EqualFold(f[:len(p)+1], p+"/") {
+				return fmt.Errorf("%q holds %q, which only a person can take away, and as long as it is there the unit can't go. Leave the unit and its line in system.yaml as they are, and name that file in your summary", p, f)
+			}
+		}
 		if err := r.RemoveAll(p); err != nil { // a link in it goes, what it names stays
 			return &partError{p, err}
 		}
