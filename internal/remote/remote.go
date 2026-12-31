@@ -61,6 +61,7 @@ type Remote struct {
 	sign     *signing  // nil: no go-aheads (Sign)
 	unsigned *unsigned // WithoutKey
 	before   []string  // runLimited: what comes before git's own arguments
+	memory   int       // runLimited: the most memory of git, in KB
 	most     int       // the most bytes that are taken of what git prints
 	look     int       // the most memory of a git that asks for refs or reads a go-ahead, in KB
 	fetch    int       // and of one that fetches a whole version
@@ -297,6 +298,7 @@ type gitErr struct {
 	text string
 	code int
 	over bool // git printed more than is taken
+	none bool // git didn't run: the text is this machine's, and no answer
 }
 
 func (e *gitErr) Error() string { return e.text }
@@ -320,22 +322,27 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		return "", &gitErr{text: gitws.ErrTooMuch.Error(), code: -1, over: true}
 	}
 	if err != nil {
-		code := -1
+		code, none := -1, true
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			code = ee.ExitCode()
+			code, none = ee.ExitCode(), false
 		}
 		if told {
-			code = -1 // git may have ended because its helper did, which is no answer
+			// Git may have ended because its helper did, which is no answer. It ran, though: Wait has
+			// no ExitError for one that ended with 0 after it was told.
+			code, none = -1, false
 		}
 		if r.before != nil && gitws.NoRun(code) {
-			code = -1 // the shell's: it says nothing of what git was asked
+			code, none = -1, true // the shell's: it says nothing of what git was asked
 		}
 		txt := strings.TrimSpace(errb.String() + "\n" + out.String())
 		if txt == "" {
 			txt = err.Error()
 		}
-		return out.String(), &gitErr{text: r.scrubbed(txt), code: code}
+		if r.memory > 0 && strings.Contains(strings.ToLower(txt), "out of memory") {
+			txt += fmt.Sprintf("\nCuttle gives git at most %d MB of memory to talk to a git server, whatever this machine has", r.memory>>10)
+		}
+		return out.String(), &gitErr{text: r.scrubbed(txt), code: code, none: none}
 	}
 	return out.String(), nil
 }
@@ -347,6 +354,9 @@ func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) 
 
 // refusal sorts git's failure text: what a retry can't fix is a refusal.
 func refusal(e *gitErr) error {
+	if e.none {
+		return e
+	}
 	t := strings.ToLower(e.text)
 	// Another push moved the ref between this one's read and its write: most likely our
 	// own, which ended after its time was up. The next try reads the ref again.
@@ -540,7 +550,7 @@ func (r *Remote) DeleteBranch(ctx context.Context, id string) error {
 }
 
 func (r *Remote) push(ctx context.Context, refspec string) error {
-	_, err := r.run(ctx, "push", "--porcelain", "--no-verify", "--no-follow-tags", r.cfg.URL, refspec)
+	_, err := r.runPush(ctx, "--no-follow-tags", r.cfg.URL, refspec)
 	if err != nil {
 		return refusal(err.(*gitErr))
 	}

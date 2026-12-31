@@ -47,8 +47,10 @@ const (
 	maxErrors = 64 << 10 // and of its errors
 
 	// serverSide is for a server on this machine's disk, whose side git starts by itself: the limits on
-	// memory are for the side that reads. Over https it says nothing.
+	// memory are for the side that reads. pushedSide is the same for a push. Over https git would warn of them at each
+	// call: runLimited leaves them out there.
 	serverSide = "--upload-pack=" + gitws.LiftMemory + "; git-upload-pack"
+	pushedSide = "--receive-pack=" + gitws.LiftMemory + "; git-receive-pack"
 )
 
 // GoStore is the system repo as the go-aheads need it: gitws.Repo.
@@ -490,12 +492,12 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 	if !oidRe.MatchString(k.oid) || main != "" && (!oidRe.MatchString(main) || last.oid == "") {
 		return errors.New("remote: bad go-ahead") // never main with a lease on nothing
 	}
-	args := []string{"push", "--porcelain", "--no-verify", "--no-follow-tags", "--atomic",
+	args := []string{"--no-follow-tags", "--atomic",
 		"--force-with-lease=" + goRef + ":" + last.oid, r.cfg.URL, k.oid + ":" + goRef}
 	if main != "" {
 		args = append(args, main+":"+mainRef)
 	}
-	_, err := r.run(ctx, args...)
+	_, err := r.runPush(ctx, args...)
 	if err == nil {
 		s.notTaken = ""
 		return s.landed(ctx, k)
@@ -850,7 +852,7 @@ func (r *Remote) mainReached(ctx context.Context, commit, main string) (bool, er
 		}
 		return false, unseen(ctx, err, unfetched)
 	}
-	if _, err := r.run(ctx, at, "cat-file", "-e", commit+"^{commit}"); err != nil {
+	if _, err := r.runLimited(ctx, r.fetch, fetchBlocks, at, "cat-file", "-e", commit+"^{commit}"); err != nil {
 		if ctx.Err() != nil {
 			return false, unseen(ctx, ctx.Err(), here)
 		}
@@ -1002,7 +1004,7 @@ func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
 
 // atomic asks the server for atomic push with the go-ahead that it has. Nothing moves.
 func (r *Remote) atomic(ctx context.Context, oid string) error {
-	_, err := r.run(ctx, "push", "--porcelain", "--dry-run", "--no-verify", "--atomic", "--force-with-lease="+goRef+":"+oid, r.cfg.URL, oid+":"+goRef)
+	_, err := r.runPush(ctx, "--dry-run", "--atomic", "--force-with-lease="+goRef+":"+oid, r.cfg.URL, oid+":"+goRef)
 	if err == nil {
 		return nil
 	}
@@ -1138,10 +1140,22 @@ func (r *Remote) runLimited(ctx context.Context, memory, blocks int, a ...string
 	if err != nil {
 		return "", &gitErr{text: err.Error(), code: -1}
 	}
+	if r.scheme != "file" {
+		a = slices.DeleteFunc(slices.Clone(a), func(s string) bool { return s == serverSide || s == pushedSide })
+	}
 	limited := *r
-	limited.git, limited.before = sh, before
-	return limited.run(ctx, append([]string{"-c", "pack.threads=1"}, a...)...)
+	limited.git, limited.before, limited.memory = sh, before, memory
+	return limited.run(ctx, append([]string{"-c", "pack.threads=1", "-c", "pack.windowMemory=64m", "-c", "pack.deltaCacheSize=32m"}, a...)...)
 }
+
+// runPush is git push, whose git first reads all the refs that the server names: under the limit on memory of a fetch,
+// which leaves room to pack a version.
+func (r *Remote) runPush(ctx context.Context, a ...string) (string, error) {
+	return r.runLimited(ctx, r.fetch, 0, append([]string{"push", "--porcelain", "--no-verify", pushedSide}, a...)...)
+}
+
+// LimitsHold reports whether this machine holds git to a limit on its memory (gitws.LimitsHold).
+func (r *Remote) LimitsHold(ctx context.Context) bool { return gitws.LimitsHold(ctx, r.git) }
 
 // KeyPlace refuses a key's file that is in one of the dirs, or in a folder that leads
 // there through a link.
