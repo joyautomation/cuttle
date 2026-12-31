@@ -203,6 +203,9 @@ func TestAPushHasALimitOnMemory(t *testing.T) {
 			if seen++; !strings.Contains(strings.Join(argv, " "), "ulimit -S -d 32768;") {
 				t.Errorf("a push with no limit on its memory, or with one on the server's files: %q", argv)
 			}
+			if !strings.Contains(strings.Join(argv, " "), " -c pack.windowMemory=64m -c pack.deltaCacheSize=32m ") {
+				t.Errorf("a push that packs with all the memory it may have: %q", argv)
+			}
 		}
 	}
 	for _, n := range order {

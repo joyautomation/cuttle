@@ -47,17 +47,20 @@ func Limits(git string, memory, file int) (name string, before []string, err err
 }
 
 // LimitsHold reports whether this machine holds git to the limit on memory of Limits. Some take the limit and don't: macOS,
-// Linux before 4.7, and some sandboxes. A git that doesn't run at all is not told here.
+// Linux before 4.7, and some sandboxes. It says no as well when git fails without a limit too, which shows nothing.
 func LimitsHold(ctx context.Context, git string) bool {
 	name, args, err := Limits(git, 4<<10, 0)
 	if err != nil {
 		return true
 	}
-	c := exec.CommandContext(ctx, name, append(args, "hash-object", "--stdin")...)
-	c.Dir = "/"
-	c.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
-	c.Stdin = io.LimitReader(zeros{}, 16<<20) // git reads all of it into its memory
-	return c.Run() != nil
+	runs := func(name string, args ...string) bool {
+		c := exec.CommandContext(ctx, name, append(args, "hash-object", "--stdin")...)
+		c.Dir = "/"
+		c.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+		c.Stdin = io.LimitReader(zeros{}, 16<<20) // git reads all of it into its memory
+		return c.Run() == nil
+	}
+	return !runs(name, args...) && runs(git) || ctx.Err() != nil
 }
 
 type zeros struct{}

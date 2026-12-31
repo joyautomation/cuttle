@@ -299,6 +299,7 @@ type gitErr struct {
 	code int
 	over bool // git printed more than is taken
 	none bool // git didn't run: the text is this machine's, and no answer
+	own  bool // git came to Cuttle's own limit on its memory: no answer of the server's either
 }
 
 func (e *gitErr) Error() string { return e.text }
@@ -339,12 +340,21 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		if txt == "" {
 			txt = err.Error()
 		}
-		if r.memory > 0 && strings.Contains(strings.ToLower(txt), "out of memory") {
-			txt += fmt.Sprintf("\nCuttle gives git at most %d MB of memory to talk to a git server, whatever this machine has", r.memory>>10)
+		own := r.memory > 0 && outOfMemory(errb.String())
+		if own { // first, as the card cuts the end
+			txt = fmt.Sprintf("Cuttle gives git at most %d MB of memory to talk to a git server, whatever this machine has\n", r.memory>>10) + txt
 		}
-		return out.String(), &gitErr{text: r.scrubbed(txt), code: code, none: none}
+		return out.String(), &gitErr{text: r.scrubbed(txt), code: code, none: none, own: own}
 	}
 	return out.String(), nil
+}
+
+// outOfMemory reports whether git ended for want of memory, by its own last word: the server's lines, which can say
+// anything, have "remote:" in front.
+func outOfMemory(errs string) bool {
+	return slices.ContainsFunc(strings.Split(errs, "\n"), func(l string) bool {
+		return strings.HasPrefix(strings.ToLower(l), "fatal: out of memory")
+	})
 }
 
 // lsRemote asks the server for the refs of these names.
@@ -354,7 +364,7 @@ func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) 
 
 // refusal sorts git's failure text: what a retry can't fix is a refusal.
 func refusal(e *gitErr) error {
-	if e.none {
+	if e.none || e.own {
 		return e
 	}
 	t := strings.ToLower(e.text)
