@@ -11,6 +11,7 @@
 1 cmd/cuttle TestStartPlantProbeIsBounded
 1 cmd/cuttle TestAStopBeforeTheFirstSaveKeepsTheVersionAndTheList
 1 cmd/cuttle TestTheUnitsKeepToTheCheckedNaut
+1 cmd/cuttle TestSevenRequestsFromNothing
 1 internal/serve TestNautHostRestartKeepsRetainAndTracksPort
 1 internal/serve TestAFailedApplyKeepsSavedValues
 1 internal/serve TestASecondUndoOfTheSameNotes

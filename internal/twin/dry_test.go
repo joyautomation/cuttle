@@ -81,6 +81,13 @@ func dryExport(t *testing.T, manifest string) string {
 	return d
 }
 
+// nautSave writes a save as naut does, the copy of what it was given too: beside it, and then in its
+// place at once. A file that is seen while it is written would count as naut's own save.
+func nautSave(st, b string) {
+	os.WriteFile(filepath.Join(st, "retain.json.tmp"), []byte(b), 0o600)
+	os.Rename(filepath.Join(st, "retain.json.tmp"), filepath.Join(st, "retain.json"))
+}
+
 // saves is naut: it takes the project's file into its state folder, and then its own save takes
 // that one's place.
 func saves(say, first string) func(string, io.Writer) bool {
@@ -91,11 +98,10 @@ func saves(say, first string) func(string, io.Writer) bool {
 		if string(b) != drySaved {
 			return true // it didn't get what the unit has saved
 		}
-		os.WriteFile(filepath.Join(st, "retain.json"), b, 0o600)
+		nautSave(st, string(b))
 		io.WriteString(out, say)
 		time.Sleep(100 * time.Millisecond)
-		os.WriteFile(filepath.Join(st, "new"), []byte(first), 0o600)
-		os.Rename(filepath.Join(st, "new"), filepath.Join(st, "retain.json"))
+		nautSave(st, first)
 		return false
 	}
 }
@@ -125,7 +131,7 @@ func TestCheckSaved(t *testing.T) {
 		"ends right after its save": {naut: func(s string, out io.Writer) bool { saves(said+dryLoad, drySaved)(s, out); return true }},
 		"never saves": {naut: func(s string, out io.Writer) bool {
 			os.MkdirAll(filepath.Join(s, "state"), 0o700)
-			os.WriteFile(filepath.Join(s, "state", "retain.json"), []byte(drySaved), 0o600)
+			nautSave(filepath.Join(s, "state"), drySaved)
 			io.WriteString(out, said+dryLoad)
 			return false
 		}, why: contract.SavedNoSave},
@@ -185,11 +191,10 @@ func TestCheckPutBackOfAUnitThatSavesNothing(t *testing.T) {
 		given = string(b)
 		st := filepath.Join(scratch, "state")
 		os.MkdirAll(st, 0o700)
-		os.WriteFile(filepath.Join(st, "retain.json"), b, 0o600)
+		nautSave(st, string(b))
 		io.WriteString(out, dryLoad)
 		time.Sleep(100 * time.Millisecond)
-		os.WriteFile(filepath.Join(st, "new"), []byte(`{"tags":{"SP":71.5}}`), 0o600)
-		os.Rename(filepath.Join(st, "new"), filepath.Join(st, "retain.json"))
+		nautSave(st, `{"tags":{"SP":71.5}}`)
 		return false
 	}}
 	m := &Manager{Runner: r, Naut: "/nonexistent/naut", StateDir: t.TempDir(), saveLimit: 5 * time.Second}
