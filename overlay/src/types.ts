@@ -39,7 +39,7 @@ export interface Round {
 	cost_usd: number; turns: number; minutes: number; exit_code: number; timed_out: boolean; over_budget?: boolean;
 	/** the steps that the round proposes instead of a change, what stands above them, and why a list that came wasn't taken */
 	plan?: string[]; plan_note?: string; plan_refused?: string;
-	questions: string[]; questions_background?: string; questions_contained?: boolean; final?: Final; moves?: string; commit: string; tree: string; gate: GateResult[];
+	questions: string[]; questions_background?: string; questions_contained?: boolean; left_out?: string[]; left_out_more?: number; final?: Final; moves?: string; commit: string; tree: string; gate: GateResult[];
 	/** the runner token's name (Cuttle's); agent and model are runner says */
 	runner?: string;
 	/** why a runner lost this round: lease-lost, released, revoked, restart */

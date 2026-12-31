@@ -69,11 +69,11 @@ const (
 var SubscriptionVersions = []string{"2.1.346"}
 
 // Tools is the CLI's tool set; AllowedTools are the permissions. Bash runs
-// only naut check, naut test and `cuttle check` as it stands there: no other command of
-// cuttle's, and no argument.
+// only naut check, naut test, `cuttle check` as it stands there, without an argument, and
+// `cuttle remove`, which itself refuses all but a file that the round made.
 var (
 	Tools        = []string{"Bash", "Read", "Edit", "Write", "Glob", "Grep"}
-	AllowedTools = []string{"Bash(naut check:*)", "Bash(naut test:*)", "Bash(cuttle check)", "Read", "Edit", "Write", "Glob", "Grep"}
+	AllowedTools = []string{"Bash(naut check:*)", "Bash(naut test:*)", "Bash(cuttle check)", "Bash(cuttle remove:*)", "Read", "Edit", "Write", "Glob", "Grep"}
 )
 
 // Claude runs the claude CLI as the agent.

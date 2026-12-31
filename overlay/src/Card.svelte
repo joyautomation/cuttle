@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
-	import { askedBeside, besideText, drawingLine, drawingNotes } from './card';
+	import { askedBeside, besideText, leftOutOf, type LeftOut, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -288,6 +288,10 @@
 	{#if l.tick}{@const t = l.tick}<label class="back"><input type="checkbox" aria-label={l.label} checked={draft.back[k] === t} disabled={wait || settling} onchange={(e) => tickBack(k, t, e.currentTarget.checked)} />{l.put}</label>{/if}
 	{#if first && draft.unticked[k]}<p class="why" role="status">{untickedText(l)}</p>{/if}
 {/snippet}
+{#snippet leftOut(l?: LeftOut)}
+	{#if l}<p class="notice">{l.say}</p><div class="said">{#each l.names as n}<div>{n}</div>{/each}</div>{/if}
+{/snippet}
+
 {#snippet undo()}
 	{#if undos.length}<div class="undo" role="note" aria-label="What a revert takes out">{#each undos as l}<p class={l.amber ? 'flag amber' : ''}>{#each l.parts as p}{#if typeof p === 'string'}{p}{:else}<a href="#/requests/{encodeURIComponent(p.id)}">{p.title}</a>{/if}{/each}</p>{/each}</div>{/if}
 {/snippet}
@@ -368,6 +372,7 @@
 		<section aria-label="Questions">
 			<h3>Questions</h3>
 			{#if round?.questions_background}<Prose text={round.questions_background} />{/if}
+			{@render leftOut(leftOutOf(round))}
 			{#each questions as q, i}
 				<label><Prose text={q} /><textarea rows="2" bind:value={draft.answers[i]}></textarea></label>
 			{/each}
@@ -384,6 +389,7 @@
 			<h3>Questions beside the change</h3>
 			<p class="notice">{beside.say}{#if d.state === 'review'}{' '}To answer, comment with the question's number: that starts another round.{/if}</p>
 			{#if beside.background}<div class="said"><Prose text={beside.background} /></div>{/if}
+			{@render leftOut(beside.left)}
 			{#each beside.questions as q, i}<h4>Question {i + 1}</h4><div class="said"><Prose text={q} /></div>{/each}
 		</section>
 	{/if}

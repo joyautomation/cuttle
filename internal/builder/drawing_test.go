@@ -132,6 +132,7 @@ func TestTheDrawingRoundIsSetAside(t *testing.T) {
 		{"nobody looked at one of them", "rm " + warnFile + "; touch units/lift/PARTLY", store.DrawingUnseen},
 		{"nothing changed", "true", store.DrawingNothing},
 		{"it asks", "printf '1. Is the pipe meant so?\\n' > QUESTIONS.md", store.DrawingAsked},
+		{"it asks, with an empty file", "printf 'PROGRAM T\\nEND_PROGRAM\\n' > units/lift/programs/t.st; printf '1. Is the pipe meant so?\\n' > QUESTIONS.md", store.DrawingAsked},
 		{"the agent fails", "exit 3", store.DrawingNoResult},
 		{"it takes the change back", "rm -r units/lift/hmi; echo 'PROGRAM main END_PROGRAM' > units/lift/programs/main.st", store.DrawingUndone},
 		{"over budget", "rm " + warnFile + "; echo '@budget'", store.DrawingShort},
@@ -170,7 +171,7 @@ func TestTheDrawingRoundIsSetAside(t *testing.T) {
 					t.Errorf("flag %s of the round that isn't shown", k)
 				}
 			}
-			if want := []string{id + " " + l.Commit}; !slices.Equal(e.ws.back, want) {
+			if want := []string{id + " " + l.Commit}; !slices.Equal(slices.Compact(slices.Clone(e.ws.back)), want) {
 				t.Errorf("the branch: %q, want %q", e.ws.back, want)
 			}
 			if last := e.gate.runs[len(e.gate.runs)-1]; last.Round != 1 || last.Look || e.twins.started[id] != 1 {
@@ -178,6 +179,9 @@ func TestTheDrawingRoundIsSetAside(t *testing.T) {
 			}
 			if (len(l.Questions) == 1) != (c.why == store.DrawingAsked) || l.Final.Summary != "the whole change" {
 				t.Errorf("questions %q, summary %q", l.Questions, l.Final.Summary)
+			}
+			if (len(l.LeftOut) == 1) != (c.what == "it asks, with an empty file") {
+				t.Errorf("left out: %q", l.LeftOut)
 			}
 			// The two rounds' cost stays on the record.
 			if c.why == store.DrawingFailed && (l.CostUSD < 0.29 || l.CostUSD > 0.31) {

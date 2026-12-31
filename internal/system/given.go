@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -19,6 +20,22 @@ type Given struct {
 	Cuttle string           `json:"cuttle"`
 	Units  []string         `json:"units"`  // those with a manifest
 	Unkept map[string]Marks `json:"unkept"` // as in Change; null: not known
+	// Files are all files that the round began with, for `cuttle remove`; null: not known.
+	Files []string `json:"files"`
+}
+
+// FilesIn are the files under dir, by their paths from there.
+func FilesIn(dir string) ([]string, error) {
+	out := []string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		out = append(out, filepath.ToSlash(rel))
+		return err
+	})
+	return out, err
 }
 
 // maxGiven bounds the file that ReadGiven reads. The unpacker of a round takes no larger one.
