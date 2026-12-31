@@ -529,7 +529,7 @@ func TestNoCopyAndNoMarkPutNothingBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(s.h.retainPath("u"), []byte(stateB), 0o600)
-	if u, err := s.h.StartBack(s.h.Ctx, "u", "c9", reconcile.Kept{None: true}); err != nil || u != nil && u.Back || s.has() != stateB {
+	if u, _, err := s.h.StartBack(s.h.Ctx, "u", "c9", reconcile.Kept{None: true}); err != nil || u != nil && u.Back || s.has() != stateB {
 		t.Fatalf("%+v %v, runs on %s", u, err, s.has())
 	}
 }

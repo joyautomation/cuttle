@@ -18,12 +18,15 @@ type keepHost struct {
 	kept      Kept
 	got       []Kept // what each roll-back was given
 	well      int
-	lost      []string // each ask for what wasn't taken over
-	cut       bool     // Cuttle ends while it is asked
-	staysOnly bool     // it takes all of it over, and a saved value wins over a new initial one
-	lostNone  bool     // the version that starts takes all of it over
-	gives     bool     // it has something to give back
-	givesNot  error    // why that didn't go
+	lost      []string         // each ask for what wasn't taken over
+	cut       bool             // Cuttle ends while it is asked
+	staysOnly bool             // it takes all of it over, and a saved value wins over a new initial one
+	lostNone  bool             // the version that starts takes all of it over
+	gives     bool             // it has something to give back
+	givesNot  error            // why that didn't go
+	undone    *contract.Undone // what a roll-back says, nil: that all is back
+	silent    bool             // it says nothing
+	backNone  bool             // it made no copy
 }
 
 func (k *keepHost) TryKeep(u string) error {
@@ -36,11 +39,17 @@ func (k *keepHost) StartKeep(ctx context.Context, u, c string, need bool) (Kept,
 	}
 	return k.kept, k.Start(ctx, u, c)
 }
-func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contract.Undone, error) {
+func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contract.Undone, bool, error) {
 	k.got = append(k.got, x)
 	k.calls = append(k.calls, "back "+u+" "+c)
 	k.run[u] = c
-	return &contract.Undone{Back: true}, nil
+	if k.silent {
+		return nil, k.backNone, nil
+	}
+	if k.undone != nil {
+		return k.undone, k.backNone, nil
+	}
+	return &contract.Undone{Back: true}, k.backNone, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
 func (k *keepHost) GiveBack(u, c string, _ Kept) (bool, error) {
@@ -113,6 +122,35 @@ func TestARollBackGetsTheCopyOfItsOwnStart(t *testing.T) {
 	}
 }
 
+// The result has it in one word when the old values are not back, whatever became of the unit.
+func TestTheResultSaysThatTheOldValuesAreNotBack(t *testing.T) {
+	others := []contract.UndoneLine{{Kind: contract.UndoneOthers}}
+	for name, c := range map[string]struct {
+		commit  string
+		earlier string // why an earlier put-back wasn't finished
+		undone  contract.Undone
+		nothing bool // to say of what was undone
+		want    bool
+	}{
+		"it is well": {commit: "b"},
+		"it is well, an earlier put-back wasn't finished": {commit: "b", earlier: "no room", want: true},
+		"rolled back":                                         {commit: "bad", undone: contract.Undone{Back: true}},
+		"rolled back, and not put back":                       {commit: "bad", want: true},
+		"rolled back to what was there, another version's":    {commit: "bad", undone: contract.Undone{Back: true, Lines: others}},
+		"the same, and that is what an earlier failure left":  {commit: "bad", earlier: "no room", undone: contract.Undone{Back: true, Lines: others}, want: true},
+		"rolled back, nothing to say":                         {commit: "bad", nothing: true},
+		"rolled back, now all is, and that changed something": {commit: "bad", earlier: "no room", undone: contract.Undone{Back: true, Lines: []contract.UndoneLine{{Kind: contract.UndoneRest}}}},
+		"rolled back, now all is":                             {commit: "bad", earlier: "no room", undone: contract.Undone{Back: true}},
+	} {
+		h, r := keepRig("a")
+		h.kept.NotBack, h.undone, h.silent = c.earlier, &c.undone, c.nothing
+		res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: c.commit, Prev: "a", Changed: restartFiles})
+		if err != nil || res.Units[0].NotBack != c.want || res.Units[0].RolledBack != (c.commit == "bad") {
+			t.Errorf("%s: %+v %v", name, res, err)
+		}
+	}
+}
+
 // A start that failed with nothing to go back to gives back what it took: after the stop, which brings what the
 // version saved. Not when Cuttle ends, which says nothing of the version, and not beside a roll-back.
 func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
@@ -157,6 +195,9 @@ func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
 		}
 		if e := res.Units[0].Error; e == "" || !strings.HasSuffix(e, c.want) || strings.Contains(e, "put back") != (c.want != "") {
 			t.Errorf("%s: the result says %q", name, e)
+		}
+		if res.Units[0].NotBack != (c.want != "") {
+			t.Errorf("%s: %+v", name, res.Units[0])
 		}
 	}
 	h, r := keepRig("")
@@ -213,6 +254,18 @@ func TestNoCopyNoChange(t *testing.T) {
 		res, _ = r.Apply(context.Background(), req)
 		if ua := res.Units[0]; ua.OK || !ua.Untouched || ua.Commit != "bad" || !reflect.DeepEqual(h.calls, []string{"try u"}) {
 			t.Fatalf("no room: %+v, calls %q", ua, h.calls)
+		}
+	}
+}
+
+// A roll-back starts the unit whatever the disk takes, and the result says that there is no copy.
+func TestARollBackWithoutACopySaysSo(t *testing.T) {
+	for _, none := range []bool{false, true} {
+		h, r := keepRig("a")
+		h.backNone = none
+		res, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "bad", Prev: "a", Changed: restartFiles})
+		if ua := res.Units[0]; ua.OK || !ua.RolledBack || ua.NoCopy != none {
+			t.Errorf("none %v: %+v", none, ua)
 		}
 	}
 }
