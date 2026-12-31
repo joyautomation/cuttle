@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +48,8 @@ var roles = words("setpoint state output input")
 
 var standsOrder = strings.Fields("init min max tag match priority on-delay off-delay")
 var standsKinds = strings.Fields("setpoint alarm rule defaults state output input tag")
+
+var decimal = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 
 func words(s string) map[string]bool {
 	m := map[string]bool{}
@@ -483,6 +486,12 @@ func nodeText(n *yaml.Node) string {
 	if tag != "!!str" {
 		if n.Style&yaml.TaggedStyle != 0 {
 			return tag + " " + n.Value
+		}
+		if (tag == "!!int" || tag == "!!float") && !decimal.MatchString(n.Value) { // 0x10, 010, 1_000: the number that naut takes
+			var v any
+			if n.Decode(&v) == nil {
+				return fmt.Sprint(v)
+			}
 		}
 		return n.Value
 	}

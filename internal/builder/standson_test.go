@@ -79,6 +79,7 @@ func TestStandsOn(t *testing.T) {
 			[]string{"+setpoint A (m) init=7", "+setpoint B (m) init=7 max=7"}, nil},
 		"texts and structs": {nil, files{"nautilus.yaml": "tags:\n  - { name: A, role: state, init: \"62\" }\n  - { name: B, role: state, type: Pump, init: { Run: false, Hz: 1.50 } }\n  - { name: C, role: state, init: [1, 2] }\n  - { name: D, role: state, init: }\n  - { name: E, role: state, init: 'on it' }\n"},
 			[]string{`+state A init="62"`, "+state B init={Hz: 1.50, Run: false} type=Pump", "+state C init=[1, 2]", "+state D init=null", "+state E init=on it"}, nil},
+		"numbers as naut takes them": {nil, files{"nautilus.yaml": "tags: [{ name: A, role: state, init: [0x10, 010, 1_000, 1e-3, -4.50, 0.0, .5] }]"}, []string{"+state A init=[16, 8, 1000, 0.001, -4.50, 0.0, 0.5]"}, nil},
 		"alarms": {files{"nautilus.yaml": "alarms: { defs: [{ tag: High, priority: high, on-delay: 5s }] }"},
 			files{"nautilus.yaml": "alarm-files: [al.yaml]\nalarms: { defaults: { on-delay: 1s }, defs: [{ tag: High, name: Too high, priority: high, on-delay: 9s }] }", "al.yaml": "[{ match: { type: Pump, member: Fault }, priority: low }, { id: LOW, tag: Low }]"},
 			[]string{"+alarm LOW tag=Low", "~alarm High on-delay=9s<5s", "+rule  match={member: Fault, type: Pump} priority=low", "+defaults  on-delay=1s"}, []string{"The unit has alarm rules."}},

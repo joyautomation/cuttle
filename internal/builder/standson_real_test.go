@@ -53,7 +53,7 @@ tags:
   - { name: Small, role: setpoint, init: 1e-3 }
   - { name: Auto, role: setpoint, init: true }
   - { name: Note, role: state, init: "62" }
-  - { name: Level, role: state, init: 2.0, unit: m }
+  - { name: Level, role: state, init: 2.0, unit: m, desc: "Level of the tank" }
   - { name: Valve1, role: output, init: false }
   - { name: P1, role: state, type: Pump, init: { Run: true, Hz: 12.5 } }
   - { name: Bank, role: state, type: "ARRAY[1..2] OF REAL", init: [1.5, 2.5] }
@@ -273,9 +273,16 @@ func TestStandsOnAsNautReadsIt(t *testing.T) {
 	}
 	var state struct{ Tags map[string]any }
 	get("/api/state", &state)
+	var meta struct {
+		Tags map[string]struct{ Unit, Desc string }
+	}
+	get("/api/meta", &meta)
 	for _, d := range u.rows {
 		if !roles[d.kind] {
 			continue
+		}
+		if m := meta.Tags[d.name]; m.Unit != d.sets["unit"] || m.Desc != d.desc {
+			t.Errorf("%s: unit and description are %+v for naut, and %q and %q in the list", d.name, m, d.sets["unit"], d.desc)
 		}
 		now, ok := state.Tags[d.name]
 		want := setIn(d, "init")

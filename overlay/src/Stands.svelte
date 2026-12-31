@@ -36,7 +36,7 @@
 			{#if u.more}<p class="amber">And {u.more} that don't fit here: see the change below.</p>{/if}
 		</div>
 	{/each}
-	<p><small>Numbers inside programs, types and screens, scan times and the settings of drivers aren't in this list. Read those in the change below.</small></p>
+	<p><small>Not in this list: numbers inside programs, types and screens, scan times, and settings of drivers, of alarm handling and of what the unit sends to others. Read those in the change below.</small></p>
 </section>
 
 <style>
