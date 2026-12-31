@@ -40,6 +40,9 @@ func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(strin
 		Known: knownTo(reg),
 		Signed: func(ctx context.Context) (report.Signed, error) {
 			rec, err := r.Landed(ctx)
+			if errors.Is(err, remote.ErrNoGoAhead) {
+				return report.Signed{}, report.ErrNoneSigned
+			}
 			if err != nil {
 				return report.Signed{}, err
 			}

@@ -504,7 +504,11 @@ func TestUnitsOf(t *testing.T) {
 	if got, err := d.UnitsOf(t.Context(), "b"); err != nil || len(got) != 0 {
 		t.Errorf("nothing signed for it: %v %v", got, err)
 	}
-	d.err = errors.New("no go-ahead")
+	d.err = ErrNoneSigned
+	if _, err := d.UnitsOf(t.Context(), "c"); err == nil || api.AsError(err).Code != api.CodeNoGoAhead {
+		t.Errorf("none yet: %v", err)
+	}
+	d.err = errors.New("no go-ahead that can be read")
 	if _, err := d.UnitsOf(t.Context(), "c"); err == nil || api.AsError(err).Code != api.CodeInternal {
 		t.Errorf("no go-ahead: %v", err)
 	}

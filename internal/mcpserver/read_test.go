@@ -150,7 +150,7 @@ func hostile(v reflect.Value, field string) {
 
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
-	"area", "equipment", "kind", "by", "via_agent", "filed_on", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
+	"area", "equipment", "kind", "by", "via_agent", "filed_on", "plan_filed_on", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
 	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "old_values_could_not_be_put_back", "no_instance_runs", "approved_by", "request"}
 
 // checkWords walks an answer: others' words only where they may be, and no
@@ -423,6 +423,11 @@ func TestGetRequest(t *testing.T) {
 	if v.FiledOn != "" {
 		t.Errorf("filed here, and filed_on is %q", v.FiledOn)
 	}
+	e.f.detail.PlanFrom = "plc-3"
+	if e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v); v.PlanFiledOn != "plc-3" || v.FiledOn != "" {
+		t.Errorf("a step of plc-3's plan: %q %q", v.PlanFiledOn, v.FiledOn)
+	}
+	e.f.detail.PlanFrom = ""
 	e.f.detail.FromInstance, e.f.detail.By = "plc-2", "admin on plc-2"
 	if e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v); v.FiledOn != "plc-2" || v.Text.By != "admin on plc-2" {
 		t.Errorf("from plc-2: %q, its text by %+v", v.FiledOn, v.Text)

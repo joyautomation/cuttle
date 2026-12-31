@@ -280,14 +280,24 @@ func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) 
 		return api.CreateResponse{}, err
 	}
 	where.Instance, where.Unit = on, unit
-	st, err := stage(s.Attachments, in.Attachments)
-	if err != nil {
-		return api.CreateResponse{}, err
-	}
 	r := store.Request{Title: title(text), Text: text, By: by, Via: c.Token, State: store.Queued, Where: where,
 		Refs: append([]store.Ref(nil), in.Refs...), Service: c.Service, FromInstance: c.Instance, Personal: in.Personal}
 	if err := startsRound(c, &r); err != nil {
 		return api.CreateResponse{}, err
+	}
+	if c.From == authz.Follower {
+		if err := s.mayStage(r, len(in.Attachments)); err != nil {
+			return api.CreateResponse{}, err
+		}
+	}
+	st, err := stage(s.Attachments, in.Attachments)
+	if err != nil {
+		return api.CreateResponse{}, err
+	}
+	if c.From == authz.Follower {
+		for i := range st.atts {
+			st.atts[i].SHA256 = st.sums[i]
+		}
 	}
 	var check func() error
 	var filed func(string)
@@ -648,6 +658,13 @@ func (s *Service) Get(ctx context.Context, c api.Caller, id string) (api.Detail,
 func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (api.Detail, error) {
 	d := s.bare(c, r)
 	d.Can = s.can(c, r)
+	if r.OfPlan != nil {
+		if wish, err := s.Store.Get(r.OfPlan.Wish); err != nil {
+			s.Logf("service: %s: where its plan came from is unread: %v", r.ID, err)
+		} else {
+			d.PlanFrom = wish.FromInstance
+		}
+	}
 	if err := s.planView(ctx, &d, c, r); err != nil {
 		s.Logf("service: %s: how far its plan is, is unread: %v", r.ID, err)
 	}

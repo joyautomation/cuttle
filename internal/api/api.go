@@ -209,6 +209,9 @@ type Detail struct {
 	// PlanView is set while the request waits for the approval of a list of steps, and once it
 	// is planned. Next, Again and Why are for a person alone.
 	PlanView *PlanView `json:"plan_view,omitempty"`
+	// PlanFrom is on a plan's step: the instance that filed the plan's request (its
+	// FromInstance). The step is the approver's own all the same.
+	PlanFrom string `json:"plan_from,omitempty"`
 	// Undo is what reverting takes out and leaves, for a person: on a change that can be
 	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
 	Undo *Undo `json:"undo,omitempty"`

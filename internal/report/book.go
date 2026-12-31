@@ -234,11 +234,17 @@ func same(a, b Report) bool {
 	return reflect.DeepEqual(a, b)
 }
 
+// ErrNoneSigned is Signed's error while there is no go-ahead yet.
+var ErrNoneSigned = errors.New("report: no go-ahead yet")
+
 // UnitsOf are the units that the newest go-ahead gives an instance that follows this builder.
 // An instance that it doesn't name is refused, and so is the builder's own name. With no
 // go-ahead that can be read, nothing is known of any.
 func (b *Book) UnitsOf(ctx context.Context, instance string) (map[string]bool, error) {
 	sg, err := b.Signed(ctx)
+	if errors.Is(err, ErrNoneSigned) {
+		return nil, &api.Error{Code: api.CodeNoGoAhead, Message: "the builder has no go-ahead yet, so it doesn't know this instance's units"}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the newest go-ahead can't be read: %w", err)
 	}

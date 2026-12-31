@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -315,10 +317,102 @@ func TestAnInstanceFilesTheSameAgain(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(s.Attachments, ".stage-*")); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
 	}
-	os.Remove(filepath.Join(s.Attachments, first.ID, "a1"))
-	if _, err := sameBytes(filepath.Join(s.Attachments, first.ID, "a1"), filepath.Join(s.Attachments, first.ID, "a2")); err == nil {
-		t.Error("a file that is gone was compared")
+	for _, a := range e.get(first.ID).Attachments {
+		if len(a.SHA256) != 64 {
+			t.Errorf("%s has the hash %q", a.ID, a.SHA256)
+		}
 	}
+	// One from before the hashes is never the same.
+	e.ends(first.ID, store.Queued, func(r *store.Request) { r.Attachments[0].SHA256 = "" })
+	clk.add(-refileTime)
+	same("without a hash", plc2, in(nil), false)
+	res, err := s.Create(e.ctx, front, api.CreateInput{Text: "a person's", Attachments: []api.Upload{txt("a.txt", "x")}})
+	if err != nil || e.get(res.ID).Attachments[0].SHA256 != "" {
+		t.Errorf("a person's file: %+v %v", e.get(res.ID).Attachments, err)
+	}
+}
+
+// What a box at its limit sends again holds up nobody: no file that was filed is read, and none
+// of the new ones is when no answer can be the request that was filed before.
+func TestABoxAtItsLimitHoldsUpNobody(t *testing.T) {
+	e, s := followerSetup(t)
+	fileClock(e, s)
+	in := func(text, body string) api.CreateInput {
+		return api.CreateInput{Text: text, Attachments: []api.Upload{txt("a.txt", body)}}
+	}
+	var last string
+	for i := range MaxInstanceOpen {
+		res, err := s.Create(e.ctx, plc2, in("same", fmt.Sprintf("body %d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = res.ID
+		// Whoever opens this one waits for good.
+		p := filepath.Join(s.Attachments, res.ID, "a1")
+		if err := errors.Join(os.Remove(p), syscall.Mkfifo(p, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		if res, err := s.Create(e.ctx, plc2, in("same", fmt.Sprintf("body %d", MaxInstanceOpen-1))); err != nil || res.ID != last || res.Already == "" {
+			done <- fmt.Errorf("the last one again: %+v %w", res, err)
+			return
+		}
+		if _, err := s.Create(e.ctx, plc2, in("same", "body x")); code(err) != api.CodeTooManyOpen {
+			done <- fmt.Errorf("another file: %w", err)
+			return
+		}
+		_, err := s.Create(e.ctx, front, api.CreateInput{Text: "a person's"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("a person's request waits for the files of the box")
+	}
+	for name, x := range map[string]api.CreateInput{
+		"other words": in("other", "x"), "more files": {Text: "same", Attachments: []api.Upload{txt("a.txt", "x"), txt("b.txt", "x")}},
+	} {
+		read := &reads{}
+		x.Attachments[0].Body = read
+		if _, err := s.Create(e.ctx, plc2, x); code(err) != api.CodeTooManyOpen || read.n != 0 {
+			t.Errorf("%s: %v, and its file was read %d times", name, err, read.n)
+		}
+	}
+}
+
+type reads struct{ n int }
+
+func (r *reads) Read([]byte) (int, error) { r.n++; return 0, io.EOF }
+
+// What an instance is told of a wait is a code, never the builder's words: they name people,
+// runners and labels.
+func TestAnInstanceIsToldACode(t *testing.T) {
+	e, s := followerSetup(t)
+	e.b.Tokens = &fakeTokens{callers: []runnerapi.Caller{{TokenID: "rt-1", Name: "mine", Owner: "admin", Auth: runnerapi.AuthSubscription, Scope: runnerapi.ScopePersonal}}}
+	res, err := s.Create(e.ctx, plc2, api.CreateInput{Text: "x", Unit: "well"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	is := func(want string) {
+		t.Helper()
+		d, err := s.Get(e.ctx, front, res.ID)
+		if err != nil || d.Waiting == nil || d.Waiting.Why != want || d.Waiting.Text == "" || d.Waiting.Text == want {
+			t.Fatalf("the builder's card: %+v %v", d.Waiting, err)
+		}
+		if got, err := s.Filed(e.ctx, plc2); err != nil || len(got) != 1 || got[0].Waiting != want {
+			t.Errorf("not %q: %+v %v", want, got, err)
+		}
+	}
+	is(api.WaitRunner)
+	if _, err := s.Pickup(e.ctx, front, res.ID, api.PickupBody{Text: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	is(api.WaitYourRunner)
 }
 
 // An instance sees its own requests, and of each its state and title.
@@ -438,6 +532,12 @@ func TestAPlanFromAnInstancesWish(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := e.get(d.Plan.Steps[0].Request)
+	if c, err := s.Get(e.ctx, front, step.ID); err != nil || c.PlanFrom != "plc-2" || c.FromInstance != "" {
+		t.Errorf("the step's card: from %q, plan from %q, %v", c.FromInstance, c.PlanFrom, err)
+	}
+	if d.PlanFrom != "" || d.FromInstance != "plc-2" {
+		t.Errorf("the plan's card: %q %q", d.PlanFrom, d.FromInstance)
+	}
 	if step.FromInstance != "" || step.By != "admin" || step.Personal || step.Where != (store.Where{Instance: "plc-2", Unit: "well"}) {
 		t.Errorf("the step: %+v", step)
 	}

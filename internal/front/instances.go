@@ -201,6 +201,13 @@ func (h *Instances) create(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	// The files can take minutes: the token may have been revoked since.
+	if again, ok := h.caller(w, r, authz.Create); !ok {
+		return
+	} else if again != c {
+		instanceErr(w, http.StatusUnauthorized, runnerapi.CodeUnauthenticated, "unknown or revoked instance token")
+		return
+	}
 	res, err := h.Requests.Create(r.Context(), c, in)
 	if err != nil {
 		h.fail(w, err)

@@ -101,21 +101,9 @@ func (s *Service) filedAlready(f filer, r store.Request, st *staged) (*store.Req
 		if err != nil {
 			return nil, err
 		}
-		if was.State.Terminal() || was.Text != r.Text || was.Where.Unit != r.Where.Unit || was.Personal != r.Personal || s.Now().Sub(was.CreatedAt) >= refileTime {
-			continue
+		if s.sameWords(was, r) && (f.instance == "" || sameFiles(was, st)) {
+			return &was, nil
 		}
-		if f.instance != "" {
-			if was.Where.Page != r.Where.Page || was.Where.Element != r.Where.Element || was.Where.File != r.Where.File {
-				continue
-			}
-			if same, err := s.sameFiles(was, st); err != nil || !same {
-				if err != nil {
-					return nil, err
-				}
-				continue
-			}
-		}
-		return &was, nil
 	}
 	return nil, nil
 }

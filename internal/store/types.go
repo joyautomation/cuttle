@@ -318,6 +318,9 @@ type Attachment struct {
 	Size int64          `json:"size"`
 	Kind AttachmentKind `json:"kind"`
 	URL  string         `json:"url"`
+	// SHA256 is there on a file of an instance's request, so that the same one sent again is
+	// known without reading it.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // RoundKind says what started a round.

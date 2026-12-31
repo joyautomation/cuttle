@@ -25,6 +25,7 @@ const (
 	CodeTooManyOpen   = "too_many_open"  // 409: its open requests are at the limit
 	CodeTooManyToday  = "too_many_today" // 409: so are those of the day
 	CodeWrongInstance = "wrong_instance" // 403: the newest go-ahead doesn't name it, or it is the builder
+	CodeNoGoAhead     = "no_go_ahead"    // 409: the builder has none yet that says what is whose
 	CodeBusy          = "busy"           // 503: too many calls of it at once, or one too soon
 )
 
@@ -42,6 +43,7 @@ var statuses = map[string]int{
 	CodeTooManyOpen:     http.StatusConflict,
 	CodeTooManyToday:    http.StatusConflict,
 	CodeWrongInstance:   http.StatusForbidden,
+	CodeNoGoAhead:       http.StatusConflict,
 	CodeBusy:            http.StatusServiceUnavailable,
 }
 

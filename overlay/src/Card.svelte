@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, filedOn, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
+	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, filedOn, planFiledOn, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { askedBeside, besideText, leftOutOf, type LeftOut, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
@@ -330,7 +330,7 @@
 	{#if d.refs?.length}
 		<p class="refs" aria-label="Filed for">Filed by {clean(d.service || d.by)} for {#each d.refs as r, i}{i ? ', ' : ''}<code>{clean(r.kind)}:{clean(r.id)}</code>{/each}</p>
 	{:else if d.of_plan}
-		<p class="refs" aria-label="Filed by">Filed by Cuttle for {clean(d.by)}: step {d.of_plan.step} of {d.of_plan.of} of <a href="#/requests/{encodeURIComponent(d.of_plan.wish)}">a plan</a></p>
+		<p class="refs" aria-label="Filed by">Filed by Cuttle for {clean(d.by)}: step {d.of_plan.step} of {d.of_plan.of} of <a href="#/requests/{encodeURIComponent(d.of_plan.wish)}">a plan</a>{#if d.plan_from}. {planFiledOn(d)}{/if}</p>
 	{:else if d.from_instance}
 		<p class="refs" aria-label="Filed by">{filedOn(d)}</p>
 	{:else if d.via}

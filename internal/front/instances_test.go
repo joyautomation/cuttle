@@ -546,3 +546,49 @@ func TestAnInstancesPageReachesNoBuilder(t *testing.T) {
 		t.Errorf("reached: %v", e.svc.calls[n:])
 	}
 }
+
+// A token that is revoked, or loses its right, while the files come in files nothing.
+func TestARevokeDuringTheUpload(t *testing.T) {
+	e := instSetup(t)
+	look := e.h.Lookup
+	for name, c := range map[string]struct {
+		then func(string) (runnertoken.Token, error)
+		want int
+	}{
+		"still good": {look, 201},
+		"revoked":    {func(string) (runnertoken.Token, error) { return runnertoken.Token{}, runnertoken.ErrUnknown }, 401},
+		"no right": {func(b string) (runnertoken.Token, error) {
+			tk, err := look(b)
+			tk.Requests = false
+			return tk, err
+		}, 403},
+		"another's": {func(b string) (runnertoken.Token, error) {
+			tk, err := look(b)
+			tk.Name = "plc-3"
+			return tk, err
+		}, 401},
+	} {
+		e.h.Lookup, e.reqs.callers = look, nil
+		b, ct := multipartBody(map[string]string{"text": "x"})
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8081"+FiledPath, io.MultiReader(io.LimitReader(b, 20), meanwhile(func() { e.h.Lookup = c.then }), b))
+		r.Header.Set("Authorization", "Bearer "+e.files)
+		r.Header.Set("Content-Type", ct)
+		e.h.Handler().ServeHTTP(w, r)
+		calls := 1 // MayFile, before the body
+		if c.want == 201 {
+			calls = 2
+		}
+		if w.Code != c.want || len(e.reqs.callers) != calls {
+			t.Errorf("%s: %d %s, %d calls", name, w.Code, w.Body, len(e.reqs.callers))
+		}
+		if left, _ := os.ReadDir(e.h.SpoolDir); len(left) != 0 {
+			t.Errorf("%s: left in the spool: %v", name, left)
+		}
+	}
+}
+
+// meanwhile runs when all before it was read, and has nothing to read itself.
+type meanwhile func()
+
+func (f meanwhile) Read([]byte) (int, error) { f(); return 0, io.EOF }

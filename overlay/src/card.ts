@@ -1062,6 +1062,12 @@ export function endedText(d: Detail): string | undefined {
 	return x.withdrawn ? `Withdrawn by ${clean(x.by)} ${sentence(x.withdrawn)}` : `Rejected by ${clean(x.by)}.`;
 }
 
+/** Before the approval of a plan that another instance asked for: whose its steps are then. */
+export const stepsAreYours = (d: Pick<Detail, 'from_instance'>): string | undefined =>
+	d.from_instance ? `This was filed on ${clean(d.from_instance)}. If you approve the list, its steps are filed as your own requests: your own runner may work them on your account, without a pick-up.` : undefined;
+/** On a step of such a plan. */
+export const planFiledOn = (d: Pick<Detail, 'plan_from'>): string | undefined =>
+	d.plan_from ? `The plan came from a request that was filed on ${clean(d.plan_from)}. Only that it came from ${clean(d.plan_from)} is proven, not who wrote it.` : undefined;
 /** Where a request came from that another instance filed. Its token shows which instance it was, and nothing shows who. */
 export const filedOn = (d: Pick<Detail, 'from_instance' | 'by' | 'where'>): string | undefined => {
 	if (!d.from_instance) return undefined;

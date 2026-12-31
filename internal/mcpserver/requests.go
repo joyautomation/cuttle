@@ -67,6 +67,7 @@ type requestView struct {
 	By          string      `json:"by"`
 	Via         string      `json:"via_agent,omitempty"`
 	FiledOn     string      `json:"filed_on,omitempty"`
+	PlanFiledOn string      `json:"plan_filed_on,omitempty"` // api.Detail.PlanFrom
 	PickedBy    string      `json:"picked_by,omitempty"`
 	Personal    bool        `json:"personal,omitempty"`
 	CreatedAt   time.Time   `json:"created_at"`
@@ -313,6 +314,9 @@ const startsFresh = "If this is approved, these units start from their initial v
 // filedOn tells an agent what filed_on means.
 const filedOn = "filed_on names another instance, at whose page the request was filed. That instance's token shows that it came from there. Who wrote it, and what it says, is only that instance's word."
 
+// planFiledOn tells an agent what a person is told on the cards of a plan and of its steps.
+const planFiledOn = "On a request with filed_on that proposes a plan, the steps are filed as the requests of whoever approves the plan, and that person's own runner may work them. plan_filed_on is on such a step: the plan came from a request that was filed at that instance, of which only the instance is proven."
+
 func (a requestArgs) subject() string { return a.ID }
 func (a diffArgs) subject() string    { return a.ID }
 
@@ -351,7 +355,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 	add(s, m, &mcp.Tool{
 		Name: "get_request",
 		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, the plan of a request that became a list of steps, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
-			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. " + filedOn + " Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
+			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. " + filedOn + " " + planFiledOn + " Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
 			"The questions wait for an answer only in the state questions. In any other they stand beside the change: the agent asked them in the round questions_asked_in_round, and they are not waiting for an answer. A comment answers them, not answer_questions, and one may have done so already: see comments. " +
 			"truncated means something was cut or left out: the whole card is on Cuttle's front page.",
 		Annotations: readOnly("Read a request"),
@@ -432,7 +436,7 @@ type movesView struct {
 // viewRequest fills the card's view, the most telling part first: what
 // doesn't fit is the oldest comments and answers.
 func viewRequest(d api.Detail) requestView {
-	v := requestView{ID: d.ID, State: d.State, Round: d.Round, Unit: name(d.Where.Unit), Page: name(d.Where.Page), By: name(d.By), Via: name(d.Via), FiledOn: name(d.FromInstance),
+	v := requestView{ID: d.ID, State: d.State, Round: d.Round, Unit: name(d.Where.Unit), Page: name(d.Where.Page), By: name(d.By), Via: name(d.Via), FiledOn: name(d.FromInstance), PlanFiledOn: name(d.PlanFrom),
 		PickedBy: name(d.PickedBy), Personal: d.Personal, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Commit: d.Commit, Merge: d.Merge,
 		RevertOf: string(d.RevertOf), Reverts: d.Reverts, Attachments: len(d.Attachments),
 		Questions: []question{}, Assumptions: []words{}, Overrides: []words{}, Flags: []flagView{}, Gate: []gateView{}, Files: []fileView{},

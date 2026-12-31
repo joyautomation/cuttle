@@ -1,11 +1,8 @@
 package builder
 
 import (
-	"bytes"
 	"context"
-	"io"
-	"os"
-	"path/filepath"
+	"slices"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
@@ -114,51 +111,38 @@ func (s *Service) Filed(ctx context.Context, c api.Caller) ([]api.FiledRequest, 
 	return out, nil
 }
 
-// sameFiles says whether was has the files of st, in their order and to the byte.
-func (s *Service) sameFiles(was store.Request, st *staged) (bool, error) {
-	if len(was.Attachments) != len(st.atts) {
-		return false, nil
-	}
-	for i, a := range was.Attachments {
-		if b := st.atts[i]; a.Name != b.Name || a.Mime != b.Mime || a.Kind != b.Kind || a.Size != b.Size {
-			return false, nil
-		}
-	}
-	for i, a := range was.Attachments {
-		same, err := sameBytes(filepath.Join(s.Attachments, was.ID, a.ID), filepath.Join(st.dir, st.atts[i].ID))
-		if err != nil || !same {
-			return false, err
-		}
-	}
-	return true, nil
+// sameFiles says whether was has the files of st, in their order and to the byte. It goes by
+// what was kept of each when it was filed and reads none: the caller holds createMu.
+func sameFiles(was store.Request, st *staged) bool {
+	return slices.EqualFunc(was.Attachments, st.atts, func(a, b store.Attachment) bool {
+		return a.Name == b.Name && a.Mime == b.Mime && a.Kind == b.Kind && a.Size == b.Size && a.SHA256 != "" && a.SHA256 == b.SHA256
+	})
 }
 
-func sameBytes(a, b string) (bool, error) {
-	x, err := os.Open(a)
+// sameWords says whether an open request was can be r, filed again: all but its files.
+func (s *Service) sameWords(was, r store.Request) bool {
+	return !was.State.Terminal() && was.Text == r.Text && was.Where.Unit == r.Where.Unit && was.Personal == r.Personal && s.Now().Sub(was.CreatedAt) < refileTime &&
+		(r.FromInstance == "" || was.Where.Page == r.Where.Page && was.Where.Element == r.Where.Element && was.Where.File == r.Where.File)
+}
+
+// mayStage refuses r of an instance at its limit before any of its files is written or read,
+// unless a request with the same words and as many files was filed a moment ago.
+func (s *Service) mayStage(r store.Request, files int) error {
+	f := filerOf(r)
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	no := s.mayFile(f, nil)
+	if no == nil {
+		return nil
+	}
+	x, err := s.index(f)
 	if err != nil {
-		return false, err
+		return err
 	}
-	defer x.Close()
-	y, err := os.Open(b)
-	if err != nil {
-		return false, err
-	}
-	defer y.Close()
-	p, q := make([]byte, 64<<10), make([]byte, 64<<10)
-	for {
-		n, err := io.ReadFull(x, p)
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return false, err
-		}
-		m, err := io.ReadFull(y, q)
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return false, err
-		}
-		if !bytes.Equal(p[:n], q[:m]) {
-			return false, nil
-		}
-		if n < len(p) {
-			return true, nil
+	for _, id := range x.open {
+		if was, err := s.Store.Get(id); err == nil && len(was.Attachments) == files && s.sameWords(was, r) {
+			return nil
 		}
 	}
+	return no
 }

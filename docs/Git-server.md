@@ -359,7 +359,9 @@ cuttle instance-token revoke --state ~/state --name plc-2
 cuttle instance-token add --state ~/state --name plc-2 --requests --out plc-2.token
 ```
 
-2. Put the new file in the place of the old one on the instance. The old token is refused from the moment that it is revoked.
+2. Put the new file in the place of the old one on the instance. The old token is refused from the moment that it is revoked,
+   also for a request whose files are still on their way. A machine with a new token under the same name lists the titles that the
+   old one filed: for another machine take another name.
 3. The proxy at the runners' address must let uploads of about 220 MB through (ten files of 20 MB and a picture of the screen).
 
 **To take the right away,** do the same without `--requests`. `cuttle instance-token list` shows which tokens have it.
@@ -370,15 +372,17 @@ cuttle instance-token add --state ~/state --name plc-2 --requests --out plc-2.to
 - **Limits, for each instance:** 10 open requests and 20 a day (UTC), whichever of its tokens filed them and after a restart too, and
   two uploads at once. The same words and files from the same page within 10 minutes are one request.
 - **A stolen box** can file that many, and each can cost a round of the agent. It sees the titles and states of the requests that it
-  filed itself, and nothing of any other. It can't approve, answer, comment or read a card.
+  filed itself, and nothing of any other. It can't approve, answer, comment or read a card. It can also fill the builder's disk by up to about 4.4 GB a day with files.
 - **A password typed on a stolen box is stolen.** Whoever types the builder's sign-in token into a page that such a box drew gives it
   the right to approve. Look at the address before you sign in.
 - **Use another host for the builder than for the instance.** Browsers share cookies between the ports of one host, so on one host
   "it can't approve" doesn't hold.
 - **Which runner works it:** a pool runner. A person's own runner takes it only once that person has picked it up on the builder, and
-  then it works from that person's words.
+  then it works from that person's words. **A plan is different:** if the agent proposes a list of steps, whoever approves the list
+  files its steps as their own requests, so their own runner may work them without a pick-up. The card says so before the approval.
 - **Before you go back to an older Cuttle on the builder,** revoke the tokens with this right and remove their entries: a Cuttle from
-  before it refuses the whole file `instances.json`, and with it every report.
+  before it refuses the whole file `instances.json`, and with it every report. Finish or reject the open requests of instances first:
+  an older Cuttle drops the mark that says where they came from, and it doesn't come back.
 
 ### Join again
 

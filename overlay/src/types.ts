@@ -213,6 +213,8 @@ export interface PlanView {
 }
 export interface Detail {
 	plan?: Plan; of_plan?: { wish: string; step: number; of: number; skipped?: number[] }; plan_view?: PlanView;
+	/** on a plan's step: the instance at whose page the plan's request was filed */
+	plan_from?: string;
 	id: string; title: string; text: string; by: string; created_at: string; updated_at: string;
 	/** the personal access token whose agent filed it for by; absent when filed by hand */
 	via?: string;
