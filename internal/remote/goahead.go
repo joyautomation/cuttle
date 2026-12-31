@@ -249,17 +249,16 @@ type known struct {
 	hash string
 }
 
-// names reports whether k says that each of the instances runs commit, and nothing else.
-func (k known) names(commit string, instances []string) bool {
-	if k.oid == "" || len(k.rec.Instances) != len(instances) {
-		return false
-	}
-	for _, n := range instances {
-		if i, ok := k.rec.For(n); !ok || i.Commit != commit {
-			return false
-		}
-	}
-	return true
+// names reports whether k has each of these instances run its version, and names no other.
+func (k known) names(all []goahead.Instance) bool {
+	return k.oid != "" && slices.EqualFunc(k.rec.Instances, all, func(a, b goahead.Instance) bool {
+		return a.Name == b.Name && a.Commit == b.Commit
+	})
+}
+
+// mixed reports whether k names more than one version.
+func (k known) mixed() bool {
+	return slices.ContainsFunc(k.rec.Instances, func(i goahead.Instance) bool { return i.Commit != k.rec.Instances[0].Commit })
 }
 
 // mine opens a go-ahead that this Cuttle saved.
@@ -391,11 +390,11 @@ func (s *signing) landed(ctx context.Context, k known) error {
 	return nil
 }
 
-// next is the go-ahead that has every instance run commit: last itself when it says just
+// next is the go-ahead that has all run what targets gave for commit: last itself when it says just
 // that, else the one that waits already to follow it, or a new one. It is saved before it is
 // returned. The server was read before (settle), so one that waits and doesn't fit hasn't
 // landed; it is kept, since it still may.
-func (s *signing) next(ctx context.Context, last known, commit string, instances []string) (known, error) {
+func (s *signing) next(ctx context.Context, last known, commit string, all []goahead.Instance) (known, error) {
 	saved, err := s.store.GoRefs(ctx)
 	if err != nil {
 		return known{}, err
@@ -404,9 +403,11 @@ func (s *signing) next(ctx context.Context, last known, commit string, instances
 	if err != nil {
 		return known{}, unsignable(err)
 	}
-	rec := goahead.Record{Term: max(last.rec.Term, 1), Complete: true}
-	for _, n := range instances {
-		rec.Instances = append(rec.Instances, goahead.Instance{Name: n, Commit: commit, Files: files})
+	rec := goahead.Record{Term: max(last.rec.Term, 1), Complete: true, Instances: slices.Clone(all)}
+	for i := range rec.Instances {
+		if rec.Instances[i].Commit == commit {
+			rec.Instances[i].Files = files
+		}
 	}
 	if s.same(last, rec) {
 		return last, nil // it landed, and main didn't
@@ -442,11 +443,7 @@ func (s *signing) next(ctx context.Context, last known, commit string, instances
 	if err != nil {
 		return known{}, err
 	}
-	parents := []string{commit}
-	if last.oid != "" {
-		parents = []string{last.oid, commit}
-	}
-	oid, err := s.store.WriteGoAhead(ctx, data, sig, parents)
+	oid, err := s.store.WriteGoAhead(ctx, data, sig, parents(last, commit, all))
 	if err != nil {
 		return known{}, err
 	}
@@ -591,8 +588,9 @@ func (r *Remote) today(ctx context.Context, commit, why string, logf func(string
 }
 
 // pushSigned is PushMain with a key: nil only when the server has main at commit and a
-// go-ahead that names it, or takes no go-ahead and there is one instance.
-func (r *Remote) pushSigned(ctx context.Context, commit string) error {
+// go-ahead that names it, or takes no go-ahead and there is one instance. Only the instances that
+// to has are brought to commit; the same commit again, with more of them, brings those there too.
+func (r *Remote) pushSigned(ctx context.Context, commit string, to may) error {
 	s := r.sign
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -607,10 +605,11 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	}
 	last, err := r.settle(ctx, srv, several)
 	if err == nil {
-		if srv.main == commit && last.names(commit, instances) {
+		all := targets(last, commit, instances, to)
+		if srv.main == commit && last.names(all) {
 			return nil
 		}
-		err = r.pushBoth(ctx, &srv, last, commit, instances)
+		err = r.pushBoth(ctx, &srv, last, commit, all, several)
 	}
 	var bad *unsignableError
 	if !several && srv.main == commit && errors.As(err, &bad) {
@@ -638,9 +637,11 @@ func severalNeedIt(no *notTakenError) error {
 
 // pushBoth follows last on the server with main at commit and its go-ahead. srv.main moves
 // with what it did.
-func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, instances []string) error {
+func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, all []goahead.Instance, several bool) error {
 	s := r.sign
-	several := s.several(ctx, instances)
+	if !anyAt(all, commit) {
+		return stop("no instance may have this version yet, so main doesn't go to the git server")
+	}
 	if last.oid == "" && srv.main != commit {
 		if several {
 			return r.firstByHand()
@@ -651,7 +652,7 @@ func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit str
 		s.step("main alone")
 		srv.main = commit
 	}
-	k, err := s.next(ctx, last, commit, instances)
+	k, err := s.next(ctx, last, commit, all)
 	if err != nil {
 		return err
 	}
@@ -702,6 +703,9 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 // ready looks, before a change lands on main (now at head), whether the push after it can
 // work: the server's go-ahead is the last one of this Cuttle. One that is missing for a
 // main that both have is put there.
+//
+// It runs at every start and before each change, and knows nothing of who may have head. So a
+// go-ahead that brought head to some of the instances, or that names several versions, stays as it is.
 func (r *Remote) ready(ctx context.Context, head string) error {
 	s := r.sign
 	s.mu.Lock()
@@ -716,7 +720,8 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 		return err
 	}
 	last, err := r.settle(ctx, srv, several)
-	if err != nil || last.names(head, instances) {
+	all := targets(last, head, instances, everyone)
+	if err != nil || last.names(all) {
 		return err
 	}
 	if srv.main != head {
@@ -725,7 +730,10 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 		}
 		return nil
 	}
-	k, err := s.next(ctx, last, head, instances)
+	if anyAt(last.rec.Instances, head) || last.mixed() {
+		return nil
+	}
+	k, err := s.next(ctx, last, head, all)
 	if err != nil {
 		var ref *builder.RefusedError
 		if !several && errors.As(err, &ref) {

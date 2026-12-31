@@ -1,0 +1,307 @@
+package remote
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/goahead"
+)
+
+const (
+	threeInstances = "version: 1\ninstances: [{name: plc-1}, {name: plc-2}, {name: plc-3}]\nassign: []\nroles: [{role: builder, on: plc-1}]\n"
+	withoutThree   = "version: 1\ninstances: [{name: plc-1}, {name: plc-2}]\nassign: []\nroles: [{role: builder, on: plc-1}]\n"
+	fourInstances  = "version: 1\ninstances: [{name: plc-1}, {name: plc-2}, {name: plc-3}, {name: plc-4}]\nassign: []\nroles: [{role: builder, on: plc-1}]\n"
+)
+
+func only(names ...string) may { return func(n string) bool { return slices.Contains(names, n) } }
+
+// names checks that the server has main, and a go-ahead that has just these instances run these versions,
+// with the hash that each version has; and that one fetch of it brings the last one and every version.
+func (g *goFixture) names(main string, want map[string]string) {
+	g.t.Helper()
+	if got := g.at(mainRef); got != main {
+		g.t.Fatalf("the server's main is %q, want %s", got, main)
+	}
+	tip := g.at(goRef)
+	r, _ := g.record(g.remote, tip)
+	got := map[string]string{}
+	for _, i := range r.Instances {
+		got[i.Name] = i.Commit
+		sum, err := g.repo.FilesSum(ctx, i.Commit)
+		g.ok(err)
+		if i.Files != sum {
+			g.t.Errorf("for %s: the hash %s, want %s", i.Name, i.Files, sum)
+		}
+	}
+	if !maps.Equal(got, want) {
+		g.t.Fatalf("number %d names %v, want %v", r.Number, got, want)
+	}
+	parents := strings.Fields(g.server("rev-parse", tip+"^@"))
+	if r.Prev != "" {
+		if _, data := g.record(g.remote, parents[0]); goahead.Hash(data) != r.Prev {
+			g.t.Errorf("its first parent isn't the one before it")
+		}
+		parents = parents[1:]
+	}
+	versions := slices.Compact(slices.Sorted(maps.Values(want)))
+	slices.Sort(parents)
+	if !slices.Equal(parents, versions) {
+		g.t.Errorf("its parents are the versions %v, want %v", parents, versions)
+	}
+	if g.goRefs()["go"] != tip {
+		g.t.Errorf("saved as last: %s, the server has %s", g.goRefs()["go"], tip)
+	}
+}
+
+func (g *goFixture) rollout(to ...string) error { return g.r.pushSigned(ctx, g.main, only(to...)) }
+
+func all(names, commit string) map[string]string {
+	m := map[string]string{}
+	for _, n := range strings.Fields(names) {
+		m[n] = commit
+	}
+	return m
+}
+
+func TestOneInstanceAtATime(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	g.names(v1, all("plc-1 plc-2 plc-3", v1))
+	v2 := g.merge("f", "two")
+
+	// Nobody may have it: main stays too.
+	g.refused(g.rollout(), "no instance may have this version yet")
+	g.names(v1, all("plc-1 plc-2 plc-3", v1))
+
+	g.ok(g.rollout("plc-1"))
+	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+	// Nothing but a push with more of them brings it further: no start, no look before a change, and no push again.
+	tip := g.at(goRef)
+	for range 2 {
+		if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil {
+			t.Fatal(warn, err)
+		}
+		g.ok(g.r.CheckMain(ctx, g.main))
+		g.ok(g.rollout("plc-1"))
+		g.ok(g.rollout())
+		g.open()
+	}
+	if g.at(goRef) != tip {
+		t.Fatal("another go-ahead was made")
+	}
+	g.ok(g.rollout("plc-3")) // plc-1 isn't taken back
+	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v2})
+
+	// Another version before all have this one: who may not have it stays where it is.
+	v3 := g.merge("f", "three")
+	g.ok(g.rollout("plc-1"))
+	g.names(v3, map[string]string{"plc-1": v3, "plc-2": v1, "plc-3": v2})
+
+	g.ok(g.r.PushMain(ctx, v3)) // today's push has them all
+	g.names(v3, all("plc-1 plc-2 plc-3", v3))
+	g.has(v3)
+}
+
+// The go-ahead names several versions and none is main: a main that somebody let in by hand brings nobody to it.
+func TestAMainByHandWidensNothing(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("f", "two")
+	g.ok(g.rollout("plc-1"))
+	v3 := g.merge("f", "three")
+	g.server("fetch", "-q", g.sys, v3+":refs/heads/main")
+	g.open()
+	g.ok(g.r.CheckMain(ctx, v3))
+	g.names(v3, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+	g.ok(g.rollout("plc-1"))
+	g.names(v3, map[string]string{"plc-1": v3, "plc-2": v1, "plc-3": v1})
+}
+
+func TestAnInstanceThatIsTakenOutGoesLast(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("system.yaml", withoutThree)
+	g.ok(g.rollout("plc-1", "plc-3"))
+	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+	g.ok(g.rollout("plc-1", "plc-2"))
+	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v2, "plc-3": v1})
+	g.ok(g.rollout("plc-3"))
+	g.names(v2, all("plc-1 plc-2", v2))
+}
+
+// One from the middle of the list, so that the go-ahead still has them by name.
+func TestAnInstanceFromTheMiddleIsTakenOut(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("system.yaml", strings.Replace(threeInstances, "{name: plc-2}, ", "", 1))
+	g.ok(g.rollout("plc-1"))
+	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+	g.ok(g.r.PushMain(ctx, v2))
+	g.names(v2, all("plc-1 plc-3", v2))
+}
+
+// git leaves a parent out that is there twice, so that it is looked at here.
+func TestEachVersionIsAParentOnce(t *testing.T) {
+	t.Parallel()
+	named := []goahead.Instance{{Name: "a", Commit: "2"}, {Name: "b", Commit: "1"}, {Name: "c", Commit: "1"}, {Name: "d", Commit: "2"}}
+	if p := parents(known{oid: "last"}, "2", named); !slices.Equal(p, []string{"last", "2", "1"}) {
+		t.Errorf("%v", p)
+	}
+	if p := parents(known{}, "2", named[:1]); !slices.Equal(p, []string{"2"}) {
+		t.Errorf("the first: %v", p)
+	}
+}
+
+func TestAnInstanceThatComesIsNamedAtItsVersion(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("system.yaml", fourInstances)
+	g.ok(g.rollout("plc-1"))
+	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1, "plc-4": v2})
+}
+
+// Today's push, with Cuttle ended after any step of it: every instance has the one version or every one the other.
+func TestACrashLeavesAllAtOneVersion(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"given up", "written", "pending", "pushed", "saved"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			g := newGoFixture(t, threeInstances)
+			g.ok(g.r.CheckMain(ctx, g.main))
+			has := g.main
+			if step == "given up" { // another version waits
+				g.hook("pre-receive", "exit 1")
+				if g.r.PushMain(ctx, g.merge("f", "refused")) == nil {
+					t.Fatal("it went through")
+				}
+				g.hook("pre-receive", "")
+			}
+			v2 := g.merge("f", "two")
+			g.r.sign.step = func(s string) {
+				if s == step {
+					panic(step)
+				}
+			}
+			func() {
+				defer func() {
+					if x := recover(); x != step {
+						t.Fatalf("no crash there: %v", x)
+					}
+				}()
+				g.r.PushMain(ctx, v2)
+			}()
+			if step == "pushed" || step == "saved" {
+				has = v2
+			}
+			for range 2 {
+				g.open()
+				if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil {
+					t.Fatal(warn, err)
+				}
+				g.ok(g.r.CheckMain(ctx, g.main))
+				g.names(has, all("plc-1 plc-2 plc-3", has))
+			}
+			g.ok(g.r.PushMain(ctx, v2))
+			g.names(v2, all("plc-1 plc-2 plc-3", v2))
+			g.has(v2)
+		})
+	}
+}
+
+// Cuttle ends after any step of any push of a change that goes to one instance at a time, and starts
+// again. What the server has then names nobody that it wasn't to, and goes on from there.
+func TestACrashAtEachStepOfOneAtATime(t *testing.T) {
+	t.Parallel()
+	order := []string{"plc-1", "plc-2", "plc-3"}
+	for n := 1; n <= 3; n++ { // the push that brings it to the n-th
+		for _, step := range []string{"given up", "written", "pending", "pushed", "saved"} {
+			if step == "given up" && n == 3 {
+				continue // no other one could wait then: the last push names everybody
+			}
+			t.Run(fmt.Sprintf("%d/%s", n, step), func(t *testing.T) {
+				t.Parallel()
+				g := newGoFixture(t, threeInstances)
+				g.ok(g.r.CheckMain(ctx, g.main))
+				v1 := g.main
+				if step == "given up" && n == 1 { // another version waits
+					g.hook("pre-receive", "exit 1")
+					g.merge("f", "refused")
+					if g.rollout("plc-1") == nil {
+						t.Fatal("it went through")
+					}
+					g.hook("pre-receive", "")
+				}
+				v2 := g.merge("f", "two")
+				state := func(k int) map[string]string { // the first k have it
+					m := all("plc-1 plc-2 plc-3", v1)
+					for _, x := range order[:k] {
+						m[x] = v2
+					}
+					return m
+				}
+				for k := 1; k < n; k++ {
+					g.ok(g.rollout(order[:k]...))
+				}
+				if step == "given up" && n > 1 { // one that names the next two waits
+					g.hook("pre-receive", "exit 1")
+					if g.rollout("plc-1", "plc-2", "plc-3") == nil {
+						t.Fatal("it went through")
+					}
+					g.hook("pre-receive", "")
+				}
+				g.r.sign.step = func(s string) {
+					if s == step {
+						panic(step)
+					}
+				}
+				func() {
+					defer func() {
+						if x := recover(); x != step {
+							t.Fatalf("no crash there: %v", x)
+						}
+					}()
+					g.rollout(order[:n]...)
+				}()
+				waits := g.goRefs()["pending"]
+				landed := step == "pushed" || step == "saved"
+				before, main := n-1, v2
+				if landed {
+					before = n
+				} else if n == 1 {
+					main = v1
+				}
+				for range 2 { // two starts, with a look before a change
+					g.open()
+					if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil {
+						t.Fatal(warn, err)
+					}
+					g.ok(g.r.CheckMain(ctx, g.main))
+					g.names(main, state(before))
+				}
+				g.ok(g.rollout(order[:n]...))
+				g.names(v2, state(n))
+				if step != "given up" && step != "written" && g.at(goRef) != waits {
+					t.Errorf("it pushed %s, not the one that it had saved, %s", g.at(goRef), waits)
+				}
+				for k := n + 1; k <= 3; k++ {
+					g.ok(g.rollout(order[:k]...))
+					g.names(v2, state(k))
+				}
+				g.has(v2)
+			})
+		}
+	}
+}
