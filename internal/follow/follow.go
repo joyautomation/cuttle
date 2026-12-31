@@ -73,6 +73,7 @@ type Follower struct {
 	tipBad  string // the one that was refused, or failed
 	tries   int
 	due     time.Time
+	wary    bool   // the wait until due is for whatever the server names, not for tipBad alone
 	said    string // the trouble that was logged last
 
 	mu   sync.Mutex
@@ -298,7 +299,7 @@ func (f *Follower) ask(ctx context.Context) (heard bool) {
 		f.heard("")
 		return true
 	}
-	if tip == f.tipBad && time.Now().Before(f.due) {
+	if (f.wary || tip == f.tipBad) && time.Now().Before(f.due) {
 		f.tell(func(n *api.Follows) { // the server is heard, whatever it has
 			if n.Refused != "" {
 				n.HeardAt = now()
@@ -306,7 +307,7 @@ func (f *Follower) ask(ctx context.Context) (heard bool) {
 		})
 		return f.News().Refused != ""
 	}
-	if tip != f.tipBad {
+	if tip != f.tipBad && !f.wary {
 		f.tries = 0
 	}
 	err = f.take(ctx, tip)
@@ -318,6 +319,7 @@ func (f *Follower) ask(ctx context.Context) (heard bool) {
 		f.heard("")
 		return true
 	case errors.As(err, &no), errors.As(err, &bad):
+		f.wary = true
 		f.again(tip)
 		if f.News().Refused != err.Error() {
 			f.Logf("cuttle serve: WARNING: the git server's go-ahead is not obeyed, and the units run on: %v", err)
@@ -331,7 +333,9 @@ func (f *Follower) ask(ctx context.Context) (heard bool) {
 	return false
 }
 
-// again sets when the go-ahead at tip is tried next.
+// again sets when the go-ahead at tip is tried next. Once something was refused, or came to a fetch of
+// all that is below it and wasn't obeyed, that holds for any other tip too (wary): only the go-ahead is signed, not
+// the commit that it is in, so a server can name a new one at each question. It ends when a go-ahead is obeyed.
 func (f *Follower) again(tip string) {
 	f.tipBad = tip
 	f.due = time.Now().Add(min(f.Poll<<min(f.tries, 10), longest))
@@ -355,7 +359,7 @@ func (f *Follower) heard(refused string) {
 // take looks at the server's go-ahead, and obeys it if it is a newer one that holds in every
 // way. tip is the commit that the server named: only what a fetch gave of just that one counts,
 // since a server can name a new go-ahead and still give the old one. nil: it is obeyed, or was before.
-func (f *Follower) take(ctx context.Context, tip string) error {
+func (f *Follower) take(ctx context.Context, tip string) (err error) {
 	at, rec, sig, err := f.Server.Look(ctx)
 	if err != nil {
 		return err
@@ -382,6 +386,17 @@ func (f *Follower) take(ctx context.Context, tip string) error {
 	if err := f.Repo.SweepFetch(ctx); err != nil {
 		return err
 	}
+	defer func() {
+		if err == nil {
+			f.wary, f.tries = false, 0
+			return
+		}
+		f.wary = true
+		// At once, and also when ctx has ended: until the next try it would lie there.
+		if err := f.Repo.SweepFetch(context.WithoutCancel(ctx)); err != nil {
+			f.Logf("cuttle serve: what was fetched and isn't obeyed can't all be removed: %v", err)
+		}
+	}()
 	if err := f.Server.Fetch(ctx); err != nil {
 		return err
 	}
@@ -580,9 +595,6 @@ func (f *Follower) moves(ctx context.Context, c string, sys *system.System) erro
 // obey saves that r is the go-ahead obeyed. From then on nothing older is, whatever happens
 // to this process before a unit has it.
 func (f *Follower) obey(ctx context.Context, tip string, rec, sig []byte, r goahead.Record, next goahead.State, files map[string]string) error {
-	if err := f.Repo.KeepFetched(ctx, tip); err != nil {
-		return err
-	}
 	s := f.st.clone()
 	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
 	need := map[string]string{}
@@ -599,6 +611,9 @@ func (f *Follower) obey(ctx context.Context, tip string, rec, sig []byte, r goah
 	}
 	need[c] = h
 	s.Files = need
+	if err := f.Repo.KeepFetched(ctx, tip); err != nil {
+		return err
+	}
 	if err := f.Dir.save(&s); err != nil {
 		return fmt.Errorf("the go-ahead number %d can't be saved, so it isn't obeyed: %w", r.Number, err)
 	}

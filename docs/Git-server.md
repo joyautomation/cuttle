@@ -271,6 +271,11 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   `main`. At its next look the replaced builder sees the new one and puts nothing there any more.
 - **The server names a newer go-ahead and gives the old one**, as a mirror that is behind can: the units run on, the page says
   so, and the instance asks again, at most 5 minutes apart, until it gets the one that was named.
+- **After a refusal the instance waits before it fetches again**, a little longer each time and at most 5 minutes, whatever the
+  server names by then. So a right go-ahead that comes after a refused one can take up to 5 minutes, and one more `--poll`,
+  until it is fetched. The same holds after a fetch that broke off. The wait ends for good with the next one that is obeyed.
+- **What isn't obeyed doesn't stay on the disk.** It is fetched apart from what the units run, and removed when it is refused. While
+  it is looked at it can take up to 2 GB, so leave that much free.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
   go-ahead comes.
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units

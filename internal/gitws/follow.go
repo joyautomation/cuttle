@@ -23,8 +23,25 @@ const (
 	obeyed = "refs/cuttle/follow/obeyed"
 )
 
-// SweepFetch removes what a fetch that was killed left behind: git never does, and a lock
-// of a ref would stop every later fetch. No git may run on the repo meanwhile.
+// IncomingObjects is where a fetch into the bare repo gitDir puts its objects: apart from the repo's own, which
+// it only reads. A server can put anything below a go-ahead, as often as it likes, so that nothing of it may get
+// into the repo before the go-ahead is obeyed. Then what isn't obeyed is removed as one folder, which needs no
+// room on the disk and touches nothing that a unit runs.
+func IncomingObjects(gitDir string) string { return filepath.Join(gitDir, "incoming") }
+
+// OpenFollowing is Open for the repo of an instance that follows another one: what was fetched can be read
+// before it is kept.
+func OpenFollowing(ctx context.Context, dir, scratch string, logf func(format string, a ...any)) (*Repo, error) {
+	r, err := Open(ctx, dir, scratch, logf)
+	if err != nil {
+		return nil, err
+	}
+	r.incoming = true
+	return r, os.MkdirAll(IncomingObjects(r.dir), 0o700)
+}
+
+// SweepFetch removes all that was fetched and not kept, and what a fetch that was killed left behind: git never
+// does, and a lock of a ref would stop every later fetch. No fetch may run on the repo meanwhile.
 func (r *Repo) SweepFetch(ctx context.Context) error {
 	var errs []error
 	for _, ref := range []string{Incoming, obeyed} {
@@ -43,7 +60,8 @@ func (r *Repo) SweepFetch(ctx context.Context) error {
 		}
 	}
 	_, err = r.run(ctx, nil, nil, "update-ref", "--no-deref", "-d", Incoming)
-	return errors.Join(append(errs, err)...)
+	in := IncomingObjects(r.dir)
+	return errors.Join(append(errs, err, os.RemoveAll(in), os.MkdirAll(in, 0o700))...)
 }
 
 // Fetched is the commit at Incoming.
@@ -55,8 +73,44 @@ func (r *Repo) Fetched(ctx context.Context) (string, error) {
 	return oid, checkOID("go-ahead", oid)
 }
 
-// KeepFetched puts the fetched go-ahead commit, and all that came with it, on the disk, and
-// then the ref on it. A fetch leaves packs, whose folder git doesn't sync: so all of the
+// keepPacks moves what was fetched to the repo's own objects. A fetch leaves nothing but packs (remote.Reader).
+// Git looks for a pack by its index, so that comes last.
+func (r *Repo) keepPacks() error {
+	in, own := IncomingObjects(r.dir), filepath.Join(r.dir, "objects", "pack")
+	ents, err := os.ReadDir(in)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if e.Name() != "pack" && e.Name() != "info" {
+			return fmt.Errorf("gitws: a fetch left %s, which isn't a pack", filepath.Join(in, e.Name()))
+		}
+	}
+	files, err := os.ReadDir(filepath.Join(in, "pack"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // all of it was here
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(own, 0o700); err != nil {
+		return err
+	}
+	for _, index := range []bool{false, true} {
+		for _, e := range files {
+			if (path.Ext(e.Name()) == ".idx") != index || !strings.HasPrefix(e.Name(), "pack-") {
+				continue
+			}
+			if err := os.Rename(filepath.Join(in, "pack", e.Name()), filepath.Join(own, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// KeepFetched puts the fetched go-ahead commit, and all that came with it, on the disk and among the repo's own
+// objects, and then the ref on it. A fetch leaves packs, whose folder git doesn't sync: so all of the
 // disk is synced, not object by object.
 func (r *Repo) KeepFetched(ctx context.Context, commit string) error {
 	if err := checkOID("go-ahead", commit); err != nil {
@@ -64,6 +118,12 @@ func (r *Repo) KeepFetched(ctx context.Context, commit string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := Sync(r.dir); err != nil { // the packs, before they get their place
+		return err
+	}
+	if err := r.keepPacks(); err != nil {
+		return err
+	}
 	if err := Sync(r.dir); err != nil {
 		return err
 	}

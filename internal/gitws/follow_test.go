@@ -114,3 +114,56 @@ func TestSweepFetch(t *testing.T) {
 		t.Error("a name for a commit")
 	}
 }
+
+// What lies among the fetched objects is read before it is kept, moves when it is, and goes with a sweep.
+func TestIncomingObjects(t *testing.T) {
+	r, _ := newRepo(t, assign("a"))
+	f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, own := filepath.Join(IncomingObjects(r.dir), "pack"), filepath.Join(r.dir, "objects", "pack")
+	// fetched is a commit that only a pack among the incoming objects has.
+	fetched := func(on string) string {
+		t.Helper()
+		src, _ := newRepo(t, assign("a"))
+		c := seed(t, src, "", assign(on), nil)
+		if err := os.MkdirAll(in, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := src.run(ctx, nil, []byte(c+"\n"), "pack-objects", "--quiet", "--revs", filepath.Join(in, "pack")); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := fetched("b")
+	if !f.HasCommit(ctx, c) || r.HasCommit(ctx, c) {
+		t.Error("it must be read by the one that follows, and not be among the repo's own")
+	}
+	if err := f.SweepFetch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.HasCommit(ctx, c) {
+		t.Error("it is still there after a sweep")
+	}
+	c = fetched("c")
+	if err := f.KeepFetched(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SweepFetch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !r.HasCommit(ctx, c) {
+		t.Error("what was kept is gone")
+	}
+	if l, _ := filepath.Glob(filepath.Join(own, "*.idx")); len(l) != 1 {
+		t.Errorf("indexes: %v", l)
+	}
+	// Something that no fetch leaves is no reason to take a go-ahead whose objects may not all be here.
+	if err := os.Mkdir(filepath.Join(IncomingObjects(r.dir), "ab"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.KeepFetched(ctx, c); err == nil || !strings.Contains(err.Error(), "isn't a pack") {
+		t.Errorf("a loose object: %v", err)
+	}
+}
