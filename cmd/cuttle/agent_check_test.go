@@ -266,7 +266,7 @@ echo '@cost 0.01'
 			continue
 		}
 		for _, d := range s.Diagnostics {
-			f := system.Finding{Warning: d.Severity == store.SevWarning, File: d.File, ID: d.ID, Message: d.Message}
+			f := system.Finding{Warning: d.Severity == store.SevWarning, Note: d.Severity == store.SevInfo, File: d.File, ID: d.ID, Message: d.Message}
 			gate = append(gate, f.String())
 			ids[d.ID] = true
 		}

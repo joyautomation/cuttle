@@ -431,7 +431,8 @@ that units on other instances can run it.
   and look before you approve.
 - **Browser on the same machine only.** This page is for a browser on the machine that runs Cuttle. Reaching the plant screens from another machine is not covered yet: each is on a port of its own. [docs/MCP-setup.md](docs/MCP-setup.md)'s ways (Tailscale, a token copied with `scp`) connect an agent to the front's address; they do not open the plant screens.
 - **A unit without `retain:` saves no values.** If its `nautilus.yaml` has no `retain:` section, a value that you write
-  on the unit is back at its initial value after every restart. The example's three field units are such.
+  on the unit is back at its initial value after every restart. The example's three field units are such. The checks on
+  the card warn of each setpoint that a change brings into such a unit, and only count those that were there before.
 - **Keep few tabs in view.** With six or more tabs or windows of Cuttle visible at once, a page may not load, and a
   press on a button such as **Approve** may answer "No answer from Cuttle". Hidden tabs are fine.
 - **Saved values can be lost when a change gives a tag another type.** If the saved value (a setpoint, say) doesn't fit

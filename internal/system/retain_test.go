@@ -1,6 +1,7 @@
 package system
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -141,6 +142,200 @@ func TestOnlyWhatAChangeBringsMustBeKept(t *testing.T) {
 				t.Errorf("without a change: fails %q, warns %q", fails, warns)
 			}
 		})
+	}
+}
+
+// Setpoints without a place to be saved in are a warning when the change brings them, and else a
+// note with their number; never in the way of what fails.
+func TestSetpointsThatNothingKeeps(t *testing.T) {
+	sp := func(names ...string) (s string) {
+		for _, n := range names {
+			s += "  - { name: " + n + ", role: setpoint, init: 1 }\n"
+		}
+		return s
+	}
+	long := strings.Repeat("n", 60)
+	for name, c := range map[string]struct {
+		top, tags, more string
+		warns, fails    string // what comes after the last colon
+		says            string
+		n               int // of setpoints, 0 for 1
+	}{
+		"no section":            {"", sp("SP"), "", "SP", "", "retain: {} (naut saves nothing without it)", 0},
+		"an empty key":          {"retain:\n", sp("SP"), "", "SP", "", "(in place of the empty retain:", 0},
+		"another file":          {"retain: { file: x.json }\n", sp("SP"), "", "SP", "", "Cuttle takes only retain.json", 0},
+		"a place":               {RetainLines + "\n", sp("SP"), sp("Two"), "", "", "", 0},
+		"no setpoint":           {"", "  - { name: A, role: state, init: 1 }\n  - { name: B, init: 1 }\n  - { name: O, role: output }\n", "", "", "", "", 0},
+		"the role in any case":  {"", "  - { name: SP, role: SetPoint, init: 1 }\n", "", "SP", "", "", 0},
+		"not kept, it says":     {"", "  - { name: SP, role: setpoint, init: 1, retain: false }\n", "", "SP", "", "", 0},
+		"a tag file":            {"", sp("SP"), sp("Two", "SP"), "SP, Two", "", "", 2},
+		"marked too, said once": {"", "  - { name: M, role: setpoint, init: 1, retain: true }\n" + sp("SP"), "", "SP", "M", "", 0},
+		"only a marked one":     {"", "  - { name: M, role: setpoint, init: 1, retain: true }\n", "", "", "M", "", 0},
+		"as many as are named":  {"", sp("A", "B", "C", "D", "E", "F", "G", "H"), "", "A, B, C, D, E, F, G, H", "", "", 8},
+		"one more":              {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), "", "A, B, C, D, E, F, G, H and more", "", "", 9},
+		"many more":             {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), sp("J", "K"), "A, B, C, D, E, F, G, H and more", "", "", 11},
+		"names of a usual size": {"", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighAlarm", "Tank5_LevelHighAlarm", "Tank6_LevelHighAlarm", "Tank7_LevelHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm, Tank4_LevelHighAlarm, Tank5_LevelHighAlarm, Tank6_LevelHighAlarm, Tank7_LevelHighAlarm", "", "", 7},
+		"and with another file": {"retain: { file: x.json }\n", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm, Tank4_LevelHighAlarm", "", "", 4},
+		"a long name is cut":    {"", sp(long), "", long[:40] + "…", "", "", 0},
+		"past the cap on marks": {"", sp("SP"), "", "SP", "!", "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"system.yaml": keepSys, "units/lift/nautilus.yaml": "name: lift\n" + c.top + "tag-files: [more.yaml]\ntags:\n" + c.tags, "units/lift/more.yaml": cmp.Or(c.more, "[]\n")}
+			if c.fails == "!" {
+				var b strings.Builder
+				for i := range maxMarks + 1 {
+					fmt.Fprintf(&b, "VAR_GLOBAL RETAIN a%d : INT; END_VAR\n", i)
+				}
+				files["units/lift/a.st"] = b.String()
+			}
+			dir := repo(t, files)
+			for what, ch := range map[string]Change{"brought": {Unkept: map[string]Marks{}}, "before isn't known": {}} {
+				fs, err := CheckChange(dir, ch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var warns, fails, notes string
+				for _, f := range fs {
+					said := f.Message[strings.LastIndex(f.Message, ": ")+2:]
+					switch {
+					case f.Note:
+						if notes += said; !f.Warning || f.ID != IDSetpoints || !strings.HasPrefix(f.String(), "note: units: ") {
+							t.Errorf("%s: %+v", what, f)
+						}
+					case f.ID == IDSetpoints:
+						if warns += said; !f.Warning || f.Unit != "lift" || f.File != "units/lift/nautilus.yaml" || !strings.Contains(f.Message, c.says) || !strings.Contains(f.Message, "That can be meant.") {
+							t.Errorf("%s: %+v", what, f)
+						}
+					case f.ID != IDRetain || f.Warning == (ch.Unkept != nil):
+						t.Errorf("%s: %+v", what, f)
+					case c.fails == "!":
+						fails = "!"
+					default:
+						fails += said
+					}
+				}
+				want, note := c.warns, ""
+				if ch.Unkept == nil && want != "" {
+					want, note = "", fmt.Sprintf("%d, in lift", cmp.Or(c.n, 1))
+				}
+				if warns != want || fails != c.fails || notes != note {
+					t.Errorf("%s: warns %q, want %q; fails %q, want %q; notes %q, want %q", what, warns, want, fails, c.fails, notes, note)
+				}
+			}
+		})
+	}
+}
+
+// The warning is for what the change brings. What was so before, or may have been, is in the count.
+func TestOnlySetpointsThatAChangeBringsAreWarnedOf(t *testing.T) {
+	sp := func(top string, names ...string) string {
+		s := "name: u\n" + top + "tags:\n  - { name: S, role: state, init: 1 }\n"
+		for _, n := range names {
+			s += "  - { name: " + n + ", role: setpoint, init: 1 }\n"
+		}
+		return s
+	}
+	var over []string // one more than are told apart
+	for i := range maxMarks + 1 {
+		over = append(over, fmt.Sprintf("P%d", i))
+	}
+	const other, marked = "server: { addr: \"localhost:80\" }\n", "  - { name: A, role: setpoint, init: 1, retain: true }\n"
+	two := "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}, {unit: tank, on: a}]\n"
+	for name, c := range map[string]struct {
+		before, after string // the lift's manifest, "" for none; the tank has Old, which nothing keeps, before and after
+		warns, note   string
+	}{
+		"another part of the unit":      {sp("", "A", "B"), sp(other, "A", "B"), "", "3, in lift, tank"},
+		"a new one":                     {sp("", "A"), sp("", "A", "B"), "B", "2, in lift, tank"},
+		"a new unit":                    {"", sp("", "A", "B"), "A, B", "1, in tank"},
+		"the section goes":              {sp(RetainLines+"\n", "A", "B"), sp("", "A", "B"), "A, B", "1, in tank"},
+		"another file":                  {sp(RetainLines+"\n", "A"), sp("retain: { file: x.json }\n", "A"), "A", "1, in tank"},
+		"the section comes":             {sp("", "A"), sp(RetainLines+"\n", "A", "B"), "", "1, in tank"},
+		"it was a state":                {sp(""), strings.Replace(sp(""), "state", "setpoint", 1), "S", "1, in tank"},
+		"one goes":                      {sp("", "A", "B"), sp("", "A"), "", "2, in lift, tank"},
+		"the name of the other":         {sp(""), sp("", "Old"), "Old", "1, in tank"},
+		"a mark goes that kept nothing": {sp("") + marked, sp("", "A"), "", "2, in lift, tank"},
+		"the mark and the section go":   {sp(RetainLines+"\n") + marked, sp("", "A"), "A", "1, in tank"},
+		"before can't be read":          {"name: [\n", sp("", "A"), "", "2, in lift, tank"},
+		"a tag file before can't be":    {sp("tag-files: [gone.yaml]\n", "A"), sp("", "A", "B"), "", "3, in lift, tank"},
+		"too many before":               {sp("", over...), sp("", "A"), "", "2, in lift, tank"},
+		"too many before and after":     {sp("", over...), sp(other, over...), "", fmt.Sprintf("more than %d, in lift, tank", maxMarks+1)},
+		"up to the cap, and a new one":  {sp("", over[:maxMarks-1]...), sp("", over[:maxMarks]...), over[maxMarks-1], fmt.Sprintf("%d, in lift, tank", maxMarks)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"system.yaml": two, "units/tank/nautilus.yaml": sp("", "Old")}
+			if c.before != "" {
+				files["units/lift/nautilus.yaml"] = c.before
+			}
+			was, err := Unkept(repo(t, files))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files["units/lift/nautilus.yaml"] = c.after
+			fs, err := CheckChange(repo(t, files), Change{Unkept: was})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var warns, note string
+			for i, f := range fs {
+				said := f.Message[strings.LastIndex(f.Message, ": ")+2:]
+				switch {
+				case f.ID != IDSetpoints || !f.Warning:
+					t.Errorf("%+v", f)
+				case f.Note && i == len(fs)-1:
+					note = said
+				case f.Unit != "lift":
+					t.Errorf("%+v", f)
+				default:
+					warns += said
+				}
+			}
+			if warns != c.warns || note != c.note {
+				t.Errorf("warns %q, want %q; note %q, want %q", warns, c.warns, note, c.note)
+			}
+		})
+	}
+}
+
+// A library can mark a setpoint too. It is named once, where the mark is.
+func TestASetpointThatALibraryMarksIsNamedOnce(t *testing.T) {
+	const two = "name: lift\ntags: [{ name: SP, role: setpoint, init: 1 }, { name: Two, role: setpoint, init: 1 }]\n"
+	var many strings.Builder
+	for i := range maxMarks {
+		fmt.Fprintf(&many, "VAR_GLOBAL RETAIN a%d : INT; END_VAR\n", i)
+	}
+	for name, c := range map[string]struct{ manifest, warned, more string }{
+		"beside another": {two, "Two", ""},
+		"alone":          {strings.Replace(two, ", { name: Two, role: setpoint, init: 1 }", "", 1), "", ""},
+		// Then no mark is named.
+		"too many marks": {two, "SP, Two", many.String()},
+	} {
+		fs, err := CheckChange(repo(t, map[string]string{"system.yaml": keepSys, "units/lift/nautilus.yaml": c.manifest,
+			"units/lift/lib.st": "VAR_GLOBAL RETAIN Sp : REAL; END_VAR\n" + c.more}), Change{Unkept: map[string]Marks{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := map[string]string{}
+		for _, f := range fs {
+			said[f.ID] += f.Message[strings.LastIndex(f.Message, ": ")+2:]
+		}
+		if (len(said[IDRetain]) != 2) != (c.more != "") || said[IDSetpoints] != c.warned {
+			t.Errorf("%s: %q", name, fs)
+		}
+	}
+}
+
+// A folder without a manifest is no unit yet: what comes with the manifest is new.
+func TestAUnitsFolderWithoutAManifestKeptNothing(t *testing.T) {
+	files := map[string]string{"system.yaml": keepSys, "units/lift/README.md": "soon\n"}
+	was, err := Unkept(repo(t, files))
+	if err != nil || len(was) != 0 {
+		t.Fatalf("%v %v", was, err)
+	}
+	files["units/lift/nautilus.yaml"] = "name: lift\ntags: [{ name: SP, role: setpoint, init: 1 }]\n"
+	fs, err := CheckChange(repo(t, files), Change{Unkept: was})
+	if err != nil || len(fs) != 1 || fs[0].ID != IDSetpoints || fs[0].Note {
+		t.Errorf("%+v %v", fs, err)
 	}
 }
 
