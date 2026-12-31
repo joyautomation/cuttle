@@ -3,6 +3,7 @@ package follow
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -230,6 +231,76 @@ func TestItCatchesUpOverAGap(t *testing.T) {
 	b.runs("tank=" + b.main)
 	if n := f.News(); n.Number != 6 || n.Trouble != "" {
 		t.Errorf("news: %+v", n)
+	}
+}
+
+// A box that was off holds each go-ahead that it missed to what one that saw it come would have: a term
+// belongs to the key that had it first. Else nothing of them is taken.
+func TestATermHasOneKeyOverAGap(t *testing.T) {
+	t.Parallel()
+	type by struct {
+		key    string
+		term   uint64
+		giveUp bool // the number before it was given up
+	}
+	for name, c := range map[string]struct {
+		seen, missed []by // before the box is off, and while it is; the last one is what it finds
+		why          string
+	}{
+		"the first has an obeyed term":       {nil, []by{{"c", 1, false}, {"a", 1, false}, {"a", 1, false}}, "number 2, which came before it, doesn't hold: term 1 belongs to another"},
+		"the last has an obeyed term":        {nil, []by{{"a", 1, false}, {"c", 1, false}, {"a", 1, false}}, "number 3, which came before it, doesn't hold: term 1 belongs to another"},
+		"the last has the term of the first": {nil, []by{{"a", 2, false}, {"c", 2, false}, {"a", 3, false}}, "number 3, which came before it, doesn't hold: term 2 belongs to another"},
+		"after a number that was given up":   {nil, []by{{"a", 1, false}, {"c", 1, true}, {"a", 1, false}}, "number 4, which came before it, doesn't hold: term 1 belongs to another"},
+		"the newest has a term of the gap":   {nil, []by{{"a", 2, false}, {"c", 2, false}}, "is refused: term 2 belongs to another"},
+		"a term that was over":               {[]by{{"c", 2, false}}, []by{{"a", 1, false}, {"c", 2, false}}, "number 3, which came before it, doesn't hold: its term 1 is over"},
+		"new keys with new terms":            {nil, []by{{"a", 1, false}, {"c", 2, false}, {"c", 2, true}, {"a", 3, false}}, ""},
+		"a new key at the end":               {nil, []by{{"a", 1, true}, {"c", 2, false}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBox(t)
+			a := b.key
+			other, err := goahead.NewKey("c", a.System)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.also = []goahead.PublicKey{other.Public()}
+			b.fresh()
+			terms := map[uint64]string{1: a.ID()}
+			sign := func(all []by) {
+				for _, x := range all {
+					b.version(map[string]string{"units/tank/x.st": fmt.Sprint(b.last.Number)})
+					if b.key = a; x.key == "c" {
+						b.key = other
+					}
+					b.sign(func(r *goahead.Record) {
+						if r.Builder, r.Term = x.key, x.term; x.giveUp {
+							r.Number++
+						}
+					})
+					terms[x.term] = b.key.ID()
+				}
+				b.key = a
+			}
+			sign(c.seen)
+			f := b.start()
+			was, before := b.main, b.saved().Seen
+			b.runs("tank=" + was)
+			sign(c.missed)
+			b.turn(f)
+			if c.why == "" {
+				b.runs("tank=" + b.main)
+				if got := b.saved().Seen; got.Number != b.last.Number || !maps.Equal(got.Terms, terms) {
+					t.Errorf("saved %+v, the terms are %v", got, terms)
+				}
+				return
+			}
+			b.refused(f, c.why)
+			b.runs("tank=" + was)
+			if got := b.saved().Seen; got.Hash != before.Hash || !maps.Equal(got.Terms, before.Terms) {
+				t.Errorf("saved %+v, before %+v", got, before)
+			}
+		})
 	}
 }
 

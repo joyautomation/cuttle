@@ -399,7 +399,7 @@ func (f *Follower) take(ctx context.Context, tip string) error {
 		return errors.New("the git server's go-ahead changed while it was fetched")
 	}
 	if hash != base.Hash {
-		if err := f.follows(ctx, tip, r, base); err != nil {
+		if next, err = f.follows(ctx, tip, r, hash, base); err != nil {
 			return err
 		}
 	}
@@ -410,43 +410,61 @@ func (f *Follower) take(ctx context.Context, tip string) error {
 	return f.obey(ctx, tip, rec, sig, r, next, files)
 }
 
-// follows refuses r, at commit tip, unless the hashes in it and in the go-ahead records before
-// it lead back to base. The numbers alone say nothing: one that was given up is left out, and
-// two builders that sign with one key both count on.
-func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, base goahead.State) error {
+// follows refuses r, at commit tip and with the hash hash, unless the hashes in it and in the go-ahead
+// records before it lead back to base. The numbers alone say nothing: one that was given up is left out,
+// and two builders that sign with one key both count on. Each record on the way is held to what an instance
+// that saw it come would have held it to, so that a term has one key. It gives the state after r.
+func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, hash string, base goahead.State) (goahead.State, error) {
+	type link struct {
+		goahead.Record
+		hash string
+	}
+	way := []link{{r, hash}} // the newest first
 	for r.Prev != base.Hash {
 		broken := refuse("the go-ahead number %d doesn't follow number %d, the newest one here: the ones before it lead elsewhere", r.Number, base.Number)
 		if r.Prev == "" {
-			return broken
+			return base, broken
 		}
 		parents, err := f.Repo.Parents(ctx, tip)
 		if err != nil {
-			return err
+			return base, err
 		}
 		found := false
 		for _, p := range parents {
 			rec, sig, err := f.Repo.ReadGoAhead(ctx, p)
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return base, ctx.Err()
 			}
 			if err != nil || goahead.Hash(rec) != r.Prev {
 				continue // the version, or not the one that is meant
 			}
 			b, err := f.id.keys.Open(rec, sig)
 			if err != nil {
-				return err
+				return base, err
 			}
 			if b.Number >= r.Number || b.Term > r.Term || b.Number <= base.Number {
-				return broken
+				return base, broken
 			}
+			way = append(way, link{b, r.Prev})
 			tip, r, found = p, b, true
 			break
 		}
 		if !found {
-			return broken
+			return base, broken
 		}
 	}
-	return nil
+	s := base
+	var no *goahead.Refused
+	for i, l := range slices.Backward(way) {
+		next, err := s.Next(l.Record, l.hash)
+		if i > 0 && errors.As(err, &no) {
+			return base, refuse("the go-ahead number %d, which came before it, doesn't hold: %s", l.Number, no.Why)
+		} else if err != nil {
+			return base, err
+		}
+		s = next
+	}
+	return s, nil
 }
 
 // check exports each version that r has for this instance and refuses r unless it may run
