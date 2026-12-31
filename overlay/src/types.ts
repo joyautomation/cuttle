@@ -226,6 +226,8 @@ export interface Detail {
 	refs: Ref[];
 	/** the service token's name, for a request a service filed; by is then "service:<name>" */
 	service?: string;
+	/** the instance that follows this one and whose page it was filed at; by is then "admin on <instance>" */
+	from_instance?: string;
 	/** who picked up this shared request: it is theirs now, worked from pickup_text */
 	picked_by?: string; picked_at?: string; pickup_text?: string;
 	/** its requester's "only my runner": only they answer and comment until they share it */
@@ -313,6 +315,8 @@ export interface Summary {
 	created_at: string; updated_at: string; unit: string; flags_count: number;
 	/** the personal access token whose agent filed it for by */
 	via?: string;
+	/** Detail.from_instance */
+	from_instance?: string;
 	/** waiting.why */
 	waiting?: string;
 	picked_by?: string;

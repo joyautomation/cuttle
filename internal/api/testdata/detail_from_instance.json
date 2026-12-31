@@ -1,0 +1,12 @@
+{
+  "id": "r-20261231-0004", "title": "Show the run hours", "text": "Show the run hours next to the pump.", "by": "admin on plc-2",
+  "from_instance": "plc-2",
+  "created_at": "2026-12-31T14:00:00Z", "updated_at": "2026-12-31T14:00:00Z", "state": "queued", "refs": [],
+  "where": {"instance": "plc-2", "unit": "well-1", "page": "/pumps"},
+  "attachments": [], "base": "", "branch": "", "rounds": [], "answers": [], "comments": [], "flags": [],
+  "round": 0, "timed_out": false, "cost_usd": 0,
+  "diff": {"screens": [], "logic": [], "tests": [], "config": [], "system": []},
+  "twins": [],
+  "waiting": {"why": "runner", "text": "waiting for a pool runner: it was filed on plc-2, so a person's own runner takes it only when that person has picked it up"},
+  "can": ["pickup"]
+}

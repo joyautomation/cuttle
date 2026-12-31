@@ -234,6 +234,34 @@ func same(a, b Report) bool {
 	return reflect.DeepEqual(a, b)
 }
 
+// UnitsOf are the units that the newest go-ahead gives an instance that follows this builder.
+// An instance that it doesn't name is refused, and so is the builder's own name. With no
+// go-ahead that can be read, nothing is known of any.
+func (b *Book) UnitsOf(ctx context.Context, instance string) (map[string]bool, error) {
+	sg, err := b.Signed(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the newest go-ahead can't be read: %w", err)
+	}
+	commit, named := sg.Commits[instance]
+	if !named || instance == sg.Builder {
+		return nil, &api.Error{Code: api.CodeWrongInstance, Message: "the newest go-ahead doesn't name this instance as one that follows"}
+	}
+	its := map[string]bool{}
+	if commit == "" { // named, and nothing is signed for it yet
+		return its, nil
+	}
+	homes, err := b.Homes(ctx, commit)
+	if err != nil {
+		return nil, fmt.Errorf("the units of the version %s can't be read: %w", commit, err)
+	}
+	for u, on := range homes {
+		if on == instance {
+			its[u] = true
+		}
+	}
+	return its, nil
+}
+
 // save writes what is known now. That it fails loses only what a restart would show.
 func (b *Book) save() {
 	b.saving.Lock()

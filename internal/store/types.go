@@ -66,6 +66,10 @@ type Request struct {
 	// Service is the name of the service token that filed the request,
 	// "" for a person's. It alone may read the request on the service API.
 	Service string `json:"service,omitempty"`
+	// FromInstance is the instance that follows this builder and filed the request with its
+	// token, "" for one filed here. Every rule about such requests reads this, and none reads By
+	// ("admin on plc-2"): who it was there is that instance's word.
+	FromInstance string `json:"from_instance,omitempty"`
 	// PickedBy is the person who picked up this shared request: from then on it is theirs, and
 	// only their personal runners work it, from PickupText, their own
 	// words. Text and the attachments stay for the card, and never reach

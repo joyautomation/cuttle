@@ -62,15 +62,18 @@ func startsRound(c api.Caller, r *store.Request) error {
 // An agent's text also loses every character that shows nothing (visible): the
 // runner's agent would read what the card can't show. Its blank lines in a row
 // become one, so that its last line can't stand screens below the others.
+//
+// An instance's text is that box's word, so all of this holds for it but the rule on keys: a
+// person at its page is told of a key as one at the front is, on the card.
 func said(c api.Caller, text string, max int) (string, error) {
-	if c.From != authz.Agent {
+	if c.From != authz.Agent && c.From != authz.Follower {
 		return cleanText(text, max, true), nil
 	}
 	if n := utf8.RuneCountInString(text); n > max {
 		return "", verr(fmt.Sprintf("the text has %d characters, and at most %d are taken", n, max))
 	}
 	text = blankLines.ReplaceAllString(cleanText(visible(text), max, true), "\n\n")
-	if holdsKey(text) {
+	if c.From == authz.Agent && holdsKey(text) {
 		return "", verr("the text holds something shaped like a key or token, so none of it was taken: it would stay in the repo for good. Say where the key is kept, not what it is")
 	}
 	return text, nil
@@ -80,15 +83,15 @@ func said(c api.Caller, text string, max int) (string, error) {
 // blank too; U+2800 is a Braille cell with no dots.
 var blankLines = regexp.MustCompile(`\n(?:[\t\p{Z}\x{2800}]*\n){2,}`)
 
-// refileTime is how long an agent's request stands in for the same one filed
+// refileTime is how long an agent's or an instance's request stands in for the same one filed
 // again: a client that gave up on a call often repeats it, though the first
 // was filed.
 const refileTime = 10 * time.Minute
 
 // filedAlready is the open request that f filed in the last refileTime with
-// r's text, unit and Personal, nil if none. One from a moment the clock hasn't
+// r's text, unit and Personal, and for an instance its page, element and files (st) too, nil if none. One from a moment the clock hasn't
 // reached (it was set back) counts as filed just now. The caller holds createMu.
-func (s *Service) filedAlready(f filer, r store.Request) (*store.Request, error) {
+func (s *Service) filedAlready(f filer, r store.Request, st *staged) (*store.Request, error) {
 	x, err := s.index(f)
 	if err != nil {
 		return nil, err
@@ -98,9 +101,21 @@ func (s *Service) filedAlready(f filer, r store.Request) (*store.Request, error)
 		if err != nil {
 			return nil, err
 		}
-		if !was.State.Terminal() && was.Text == r.Text && was.Where.Unit == r.Where.Unit && was.Personal == r.Personal && s.Now().Sub(was.CreatedAt) < refileTime {
-			return &was, nil
+		if was.State.Terminal() || was.Text != r.Text || was.Where.Unit != r.Where.Unit || was.Personal != r.Personal || s.Now().Sub(was.CreatedAt) >= refileTime {
+			continue
 		}
+		if f.instance != "" {
+			if was.Where.Page != r.Where.Page || was.Where.Element != r.Where.Element || was.Where.File != r.Where.File {
+				continue
+			}
+			if same, err := s.sameFiles(was, st); err != nil || !same {
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
+		return &was, nil
 	}
 	return nil, nil
 }

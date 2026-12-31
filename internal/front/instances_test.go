@@ -2,6 +2,7 @@ package front
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -12,13 +13,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/proxy"
 	"github.com/joyautomation/cuttle/internal/report"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
+	"github.com/joyautomation/cuttle/internal/store"
 )
 
 // fakeReports notes who reported.
@@ -39,30 +43,74 @@ type instEnv struct {
 	*agentEnv
 	h       *Instances
 	reports *fakeReports
-	tok     string // plc-2's
+	tok     string // plc-2's, which reports only
+	files   string // plc-4's, which may file requests too
+	reqs    *fakeFiled
+}
+
+// fakeFiled notes what an instance filed and asked for.
+type fakeFiled struct {
+	mu      sync.Mutex
+	callers []api.Caller
+	in      api.CreateInput
+	body    string // of the first file
+	may     error
+	err     error
+	was     store.State
+	during  func()
+}
+
+func (f *fakeFiled) MayFile(_ context.Context, c api.Caller) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.callers = append(f.callers, c)
+	return f.may
+}
+
+func (f *fakeFiled) Create(_ context.Context, c api.Caller, in api.CreateInput) (api.CreateResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.callers, f.in = append(f.callers, c), in
+	if len(in.Attachments) > 0 {
+		b, _ := io.ReadAll(in.Attachments[0].Body)
+		f.body = string(b)
+	}
+	if f.during != nil {
+		f.mu.Unlock()
+		f.during()
+		f.mu.Lock()
+	}
+	return api.CreateResponse{ID: "r-20261231-0001", Already: f.was}, f.err
+}
+
+func (f *fakeFiled) Filed(_ context.Context, c api.Caller) ([]api.FiledRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.callers = append(f.callers, c)
+	return []api.FiledRequest{{ID: "r-20261231-0001", Title: "T", State: store.Queued}}, f.err
 }
 
 func instSetup(t *testing.T) *instEnv {
 	t.Helper()
-	e := &instEnv{agentEnv: agentSetup(t), reports: &fakeReports{}}
-	e.tok = e.issue(t, "plc-2")
+	e := &instEnv{agentEnv: agentSetup(t), reports: &fakeReports{}, reqs: &fakeFiled{}}
+	e.tok, e.files = e.issue(t, "plc-2", false), e.issue(t, "plc-4", true)
 	reg := runnertoken.OpenInstanceRegistry(e.state)
-	e.h = &Instances{Reports: e.reports, Lookup: func(b string) (string, error) {
+	e.h = &Instances{Reports: e.reports, Requests: e.reqs, SpoolDir: t.TempDir(), Front: "https://builder.example", Lookup: func(b string) (runnertoken.Token, error) {
 		tk, err := reg.Lookup(b)
 		if err != nil && !errors.Is(err, runnertoken.ErrUnknown) {
 			err = ErrTokenFile
 		}
-		return tk.Name, err
+		return tk, err
 	}}
 	e.f.Instances = RunnerLocal(e.h.Handler())
 	e.srv = newServer(t, e.f)
 	return e
 }
 
-func (e *instEnv) issue(t *testing.T, name string) string {
+func (e *instEnv) issue(t *testing.T, name string, requests bool) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "it")
-	if _, err := runnertoken.AddInstance(e.state, name, out, time.Now()); err != nil {
+	if _, err := runnertoken.AddInstance(e.state, name, requests, out, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	return readTok(t, out)
@@ -97,8 +145,8 @@ func pathsOf(pattern string) (methods []string, path string) {
 }
 
 // Every route of every handler tree, on the front, on the runners' listener, on an instance's
-// own front and on a unit's port: the instance token gets nothing that nobody gets, but for the
-// one route that is its own. A new route is in it as soon as it is in its tree's list.
+// own front and on a unit's port: an instance token gets nothing that nobody gets, but for the
+// one route that is its own, and with the right to requests the two for those. A new route is in it as soon as it is in its tree's list.
 func TestInstanceTokenAtEveryRoute(t *testing.T) {
 	e := instSetup(t)
 	all := append(e.f.routes(), (&Runner{}).routes()...)
@@ -106,6 +154,10 @@ func TestInstanceTokenAtEveryRoute(t *testing.T) {
 	all = append(all, runnerOnlyRoutes(http.NotFoundHandler(), http.NotFoundHandler())...)
 	if len(all) < 25 {
 		t.Fatalf("only %d routes", len(all))
+	}
+	revoked := e.issue(t, "plc-5", true)
+	if err := runnertoken.RevokeInstance(e.state, "plc-5", time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	leaked, reached := false, 0
 	naut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,11 +191,27 @@ func TestInstanceTokenAtEveryRoute(t *testing.T) {
 			l.h.ServeHTTP(w, r)
 			return w.Code
 		}
-		own := 0
+		own, filed := 0, 0
 		for _, rt := range all {
 			methods, path := pathsOf(rt.pattern)
 			for _, m := range methods {
 				got, nobody := call(m, path, e.tok), call(m, path, "")
+				if l.takes && path == FiledPath && (m == "POST" || m == "GET") {
+					e.h.listed = nil
+					// 400: past the check of who calls, "{}" is no request.
+					want := map[string]int{"POST": 400, "GET": 200}[m]
+					filed++
+					if with, gone := call(m, path, e.files), call(m, path, revoked); with != want || got != 403 || nobody != 401 || gone != 401 {
+						t.Errorf("%s: %s %s: %d with the right, %d without, %d revoked, %d for nobody", where, m, path, with, got, gone, nobody)
+					}
+					continue
+				}
+				if gone := call(m, path, revoked); gone < 400 && gone != nobody {
+					t.Errorf("%s: %s %s: %d for a revoked one, %d for nobody", where, m, path, gone, nobody)
+				}
+				if with := call(m, path, e.files); with != got {
+					t.Errorf("%s: %s %s: %d with the right to requests, %d without", where, m, path, with, got)
+				}
 				if l.takes && m == "POST" && path == report.Path {
 					if own++; got != http.StatusNoContent || nobody != http.StatusUnauthorized {
 						t.Errorf("%s: its own route: %d, without a token %d", where, got, nobody)
@@ -155,6 +223,9 @@ func TestInstanceTokenAtEveryRoute(t *testing.T) {
 		}
 		if l.takes != (own > 0) {
 			t.Errorf("%s: its own route was tried %d times", where, own)
+		}
+		if l.takes != (filed > 0) {
+			t.Errorf("%s: the routes for requests were tried %d times", where, filed)
 		}
 	}
 	if len(e.svc.calls)+len(e.in.calls)+len(e.callers) != 0 {
@@ -174,7 +245,7 @@ func TestInstanceTokenAtEveryRoute(t *testing.T) {
 // No other credential opens the route, and none of a wrong shape.
 func TestWhoMayReport(t *testing.T) {
 	e := instSetup(t)
-	other := e.issue(t, "plc-3")
+	other := e.issue(t, "plc-3", false)
 	post := func(bearer string, hdr map[string]string) int {
 		return e.call(t, "POST", report.Path, bearer, strings.NewReader("{}"), hdr).StatusCode
 	}
@@ -229,7 +300,7 @@ func TestWhoMayReport(t *testing.T) {
 	if got := post(e.tok, nil); got != 401 {
 		t.Errorf("revoked: %d", got)
 	}
-	next := e.issue(t, "plc-2")
+	next := e.issue(t, "plc-2", false)
 	if a, b := post(next, nil), post(e.tok, nil); a != 204 || b != 401 {
 		t.Errorf("replaced: the new one %d, the old one %d", a, b)
 	}
@@ -273,7 +344,7 @@ func TestRoutesAreInTheLists(t *testing.T) {
 // An error of ours is logged once a minute, and each report gets its answer.
 func TestInstanceErrorsLoggedOnce(t *testing.T) {
 	n := 0
-	h := (&Instances{Reports: &fakeReports{err: errors.New("no go-ahead yet")}, Lookup: func(string) (string, error) { return "b", nil },
+	h := (&Instances{Reports: &fakeReports{err: errors.New("no go-ahead yet")}, Lookup: func(string) (runnertoken.Token, error) { return runnertoken.Token{Name: "b"}, nil },
 		Logf: func(string, ...any) { n++ }}).Handler()
 	for range 3 {
 		r := httptest.NewRequest("POST", report.Path, strings.NewReader("{}"))
@@ -285,5 +356,193 @@ func TestInstanceErrorsLoggedOnce(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("%d lines", n)
+	}
+}
+
+// file posts a request to the instance API.
+func (e *instEnv) file(t *testing.T, bearer string, parts map[string]string, hdr map[string]string, files ...[3]string) (int, string) {
+	t.Helper()
+	body, ct := multipartBody(parts, files...)
+	h := map[string]string{"Content-Type": ct}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	r := e.call(t, "POST", FiledPath, bearer, body, h)
+	b, _ := io.ReadAll(r.Body)
+	return r.StatusCode, string(b)
+}
+
+func TestAnInstanceFilesOverHTTP(t *testing.T) {
+	e := instSetup(t)
+	good := map[string]string{"text": "Trip", "unit": "well", "where": `{"instance":"x","unit":"y","page":"/pumps","element":"b"}`}
+	code, body := e.file(t, e.files, good, nil, [3]string{"attachments", "a.txt", "text/plain"}, [3]string{"attachments", "b.csv", "text/csv"})
+	var got api.FiledResponse
+	if code != 201 || json.Unmarshal([]byte(body), &got) != nil || got != (api.FiledResponse{ID: "r-20261231-0001", Front: "https://builder.example"}) {
+		t.Fatalf("%d %s", code, body)
+	}
+	plc4 := api.Caller{From: authz.Follower, Instance: "plc-4"}
+	if in := e.reqs.in; len(e.reqs.callers) != 2 || e.reqs.callers[0] != plc4 || e.reqs.callers[1] != plc4 ||
+		in.Text != "Trip" || in.Unit != "well" || in.Where.Page != "/pumps" || len(in.Attachments) != 2 || e.reqs.body != "PAYLOAD" || in.Personal || in.Refs != nil {
+		t.Errorf("by %+v: %+v %q", e.reqs.callers, e.reqs.in, e.reqs.body)
+	}
+	if left, _ := os.ReadDir(e.h.SpoolDir); len(left) != 0 {
+		t.Errorf("left in the spool: %v", left)
+	}
+	e.reqs.was = store.Working
+	if code, body = e.file(t, e.files, good, nil); code != 200 || !strings.Contains(body, `"already":true`) || !strings.Contains(body, "r-20261231-0001") {
+		t.Errorf("filed before: %d %s", code, body)
+	}
+	e.reqs.callers, e.reqs.was = nil, ""
+	for name, c := range map[string]struct {
+		bearer string
+		parts  map[string]string
+		hdr    map[string]string
+		want   int
+	}{
+		"only my runner": {e.files, map[string]string{"text": "x", "personal": "false"}, nil, 400}, "refs": {e.files, map[string]string{"text": "x", "refs": "[]"}, nil, 400},
+		"no text": {e.files, map[string]string{"unit": "well"}, nil, 400}, "a long unit": {e.files, map[string]string{"text": "x", "unit": strings.Repeat("a", maxUnit+1)}, nil, 413},
+		"no right": {e.tok, good, nil, 403}, "nobody": {"", good, nil, 401}, "a runner": {e.rtTok, good, nil, 401}, "a service": {e.svcTok, good, nil, 401},
+		"a person's agent": {e.patTok, good, nil, 401}, "a session": {"", good, map[string]string{"Cookie": sessionCookie() + "=" + e.f.newSession(), ReqHeader: "1"}, 401},
+		"a page": {e.files, good, map[string]string{"Origin": frontO}, 403}, "a page's fetch": {e.files, good, map[string]string{"Sec-Fetch-Site": "none"}, 403},
+	} {
+		was := len(e.reqs.callers)
+		if code, body := e.file(t, c.bearer, c.parts, c.hdr); code != c.want {
+			t.Errorf("%s: %d %s, not %d", name, code, body, c.want)
+		}
+		if n := len(e.reqs.callers) - was; c.bearer != e.files && n != 0 || n > 1 {
+			t.Errorf("%s: %d calls got through", name, n)
+		}
+	}
+	// A page and a service can't send what is an instance's.
+	if b, ct := multipartBody(map[string]string{"text": "x", "unit": "well"}); e.call(t, "POST", "/_cuttle/service/v1/requests", e.svcTok, b, map[string]string{"Content-Type": ct}).StatusCode != 400 {
+		t.Error("a service names a unit")
+	}
+
+	// One that would be refused isn't read.
+	e.reqs.may = &api.Error{Code: api.CodeTooManyOpen, Message: "x"}
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "http://127.0.0.1:8081"+FiledPath, pr) // nothing ever comes
+	r.Header.Set("Authorization", "Bearer "+e.files)
+	if e.h.Handler().ServeHTTP(w, r); w.Code != 409 || !strings.Contains(w.Body.String(), api.CodeTooManyOpen) {
+		t.Errorf("at the limit: %d %s", w.Code, w.Body)
+	}
+	e.reqs.may, e.reqs.err = nil, errors.New("/home/x is full")
+	if code, body := e.file(t, e.files, good, nil); code != 500 || strings.Contains(body, "/home") {
+		t.Errorf("trouble of its own: %d %s", code, body)
+	}
+	e.reqs.err = nil
+	e.h.Requests = nil
+	if code, _ := e.file(t, e.files, good, nil); code != 403 {
+		t.Errorf("nothing takes them: %d", code)
+	}
+}
+
+// Two uploads of one instance at once and a list a second, and another instance has its own.
+func TestAnInstanceWaitsItsTurn(t *testing.T) {
+	e := instSetup(t)
+	other := e.issue(t, "plc-3", true)
+	in, out := make(chan bool, 3), make(chan bool)
+	e.reqs.during = func() { in <- true; <-out }
+	done := make(chan int, 2)
+	one := map[string]string{"text": "x"}
+	for range 2 {
+		go func() {
+			body, ct := multipartBody(one)
+			r := httptest.NewRequest("POST", "http://127.0.0.1:8081"+FiledPath, body)
+			r.Header.Set("Authorization", "Bearer "+e.files)
+			r.Header.Set("Content-Type", ct)
+			w := httptest.NewRecorder()
+			e.h.Handler().ServeHTTP(w, r)
+			done <- w.Code
+		}()
+		<-in
+	}
+	if code, body := e.file(t, e.files, one, nil); code != 503 || !strings.Contains(body, `"busy"`) {
+		t.Errorf("the third: %d %s", code, body)
+	}
+	e.reqs.during = nil
+	if code, _ := e.file(t, other, one, nil); code != 201 {
+		t.Errorf("another instance's: %d", code)
+	}
+	close(out)
+	if a, b := <-done, <-done; a != 201 || b != 201 {
+		t.Errorf("the two: %d %d", a, b)
+	}
+	if code, _ := e.file(t, e.files, one, nil); code != 201 {
+		t.Errorf("after them: %d", code)
+	}
+
+	at := time.Now()
+	e.h.now = func() time.Time { return at }
+	list := func(tok string) *http.Response { return e.call(t, "GET", FiledPath, tok, nil, nil) }
+	r := list(e.files)
+	var got api.FiledList
+	if err := json.NewDecoder(r.Body).Decode(&got); r.StatusCode != 200 || err != nil || len(got.Requests) != 1 || got.Front != "https://builder.example" {
+		t.Errorf("the list: %d %+v %v", r.StatusCode, got, err)
+	}
+	if r := list(e.files); r.StatusCode != 503 || r.Header.Get("Retry-After") == "" {
+		t.Errorf("at once again: %d", r.StatusCode)
+	}
+	if r := list(other); r.StatusCode != 200 {
+		t.Errorf("another instance's list: %d", r.StatusCode)
+	}
+	at = at.Add(listOften)
+	if r := list(e.files); r.StatusCode != 200 {
+		t.Errorf("a second later: %d", r.StatusCode)
+	}
+}
+
+// The builder takes a browser's call only from its own origins: with a good session, from the
+// page of an instance on a sibling host (the same site, so SameSite lets the cookie through) or
+// on another port of the builder's own host, nothing is filed or decided.
+func TestAnInstancesPageReachesNoBuilder(t *testing.T) {
+	e := instSetup(t)
+	const id = "/_cuttle/api/requests/r1"
+	cookie := sessionCookie() + "=" + e.f.newSession()
+	call := func(front, method, path, origin, site string) int {
+		h := map[string]string{"Cookie": cookie, ReqHeader: "1", "Content-Type": "application/json"}
+		if origin != "" {
+			h["Origin"] = origin
+		}
+		if site != "" {
+			h["Sec-Fetch-Site"] = site
+		}
+		req := httptest.NewRequest(method, front+path, strings.NewReader("{}"))
+		for k, v := range h {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		e.f.Handler().ServeHTTP(w, req)
+		return w.Code
+	}
+	was := e.f.Origins
+	defer func() { e.f.Origins = was }()
+	const builder = "http://builder.plant.example:8080"
+	e.f.Origins = func() authz.Origins { return authz.Origins{Front: builder} }
+	if code := call(builder, "GET", "/_cuttle/api/requests", "", "same-origin"); code != 200 {
+		t.Fatalf("the builder's own page: %d", code)
+	}
+	n := len(e.svc.calls)
+	for _, origin := range []string{"http://plc-2.plant.example:8080", "http://builder.plant.example:8081", "https://builder.plant.example:8080", "http://plant.example:8080", "null"} {
+		for _, op := range []string{"/approve", "/answer", "/comment", "/reject", "/revert", "/stop", "/pickup", "/apply-now", "/plan", ""} {
+			method, path := "POST", id+op
+			if op == "" {
+				path = "/_cuttle/api/requests"
+			}
+			if code := call(builder, method, path, origin, "same-site"); code != 403 {
+				t.Errorf("%s from %s: %d", op, origin, code)
+			}
+		}
+		if code := call(builder, "GET", id, origin, "same-site"); code != 403 {
+			t.Errorf("a card read from %s: %d", origin, code)
+		}
+	}
+	if code := call(builder, "GET", id, "", "same-site"); code != 403 {
+		t.Errorf("a read with no Origin from the same site: %d", code)
+	}
+	if len(e.svc.calls) != n {
+		t.Errorf("reached: %v", e.svc.calls[n:])
 	}
 }

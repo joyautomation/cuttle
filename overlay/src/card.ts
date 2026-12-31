@@ -1062,6 +1062,15 @@ export function endedText(d: Detail): string | undefined {
 	return x.withdrawn ? `Withdrawn by ${clean(x.by)} ${sentence(x.withdrawn)}` : `Rejected by ${clean(x.by)}.`;
 }
 
+/** Where a request came from that another instance filed. Its token shows which instance it was, and nothing shows who. */
+export const filedOn = (d: Pick<Detail, 'from_instance' | 'by' | 'where'>): string | undefined => {
+	if (!d.from_instance) return undefined;
+	const on = clean(d.from_instance), end = ` on ${on}`, by = clean(d.by);
+	const who = by.endsWith(end) ? by.slice(0, -end.length) : by;
+	return `Filed on ${on}, ${d.where.unit ? `at the page ${clean(d.where.page)} of ${clean(d.where.unit)}` : 'at its front page'}. `
+		+ `Its token shows that it came from ${on}. That ${who} wrote it is only ${on}'s word. Where it was filed limits nothing: the change can touch any unit.`;
+};
+
 /** Who did something: "admin", or "admin, via agent (laptop)" for what their agent did. */
 export const byVia = (by: string, via?: string): string => (via ? `${clean(by)}, via agent (${clean(via)})` : clean(by));
 

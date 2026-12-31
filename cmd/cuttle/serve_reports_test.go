@@ -96,7 +96,7 @@ func TestReportOf(t *testing.T) {
 
 func TestKnownTo(t *testing.T) {
 	state := t.TempDir()
-	if _, err := runnertoken.AddInstance(state, "b", filepath.Join(t.TempDir(), "b"), time.Now()); err != nil {
+	if _, err := runnertoken.AddInstance(state, "b", false, filepath.Join(t.TempDir(), "b"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	known := knownTo(runnertoken.OpenInstanceRegistry(state))
@@ -114,5 +114,18 @@ func TestKnownTo(t *testing.T) {
 	}
 	if !known("b") {
 		t.Error("a file that can't be read counts as no token")
+	}
+}
+
+// Another machine is only given an address that it can open.
+func TestElsewhere(t *testing.T) {
+	for in, want := range map[string]bool{
+		"https://cuttle.example": true, "http://192.168.1.5:8080": true, "http://[fd00::1]:8080": true,
+		"http://127.0.0.1:8080": false, "http://127.0.0.2": false, "http://localhost:8080": false, "http://LOCALHOST": false,
+		"http://[::1]:8080": false, "http://0.0.0.0:8080": false, "": false,
+	} {
+		if got := elsewhere(in); (got == in && in != "") != want || !want && got != "" {
+			t.Errorf("%q: %q", in, got)
+		}
 	}
 }

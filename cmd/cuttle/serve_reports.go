@@ -9,7 +9,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/http"
+	"net"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -25,9 +27,9 @@ import (
 	"github.com/joyautomation/cuttle/internal/system"
 )
 
-// newBook is where the reports go, and the handler that takes them. Both nil on a Cuttle that
+// newBook is where the reports go, and what serves the instance API. Both nil on a Cuttle that
 // signs nothing: no instance can follow it.
-func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(string, ...any)) (*report.Book, http.Handler) {
+func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(string, ...any)) (*report.Book, *front.Instances) {
 	r, ok := rem.(*remote.Remote)
 	if !ok || !r.Signs() {
 		return nil, nil
@@ -48,13 +50,25 @@ func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(strin
 			return s, nil
 		}}
 	b.Open(state)
-	return b, (&front.Instances{Reports: b, Logf: logf, Lookup: func(bearer string) (string, error) {
+	return b, &front.Instances{Reports: b, Logf: logf, SpoolDir: filepath.Join(state, "spool"), Lookup: func(bearer string) (runnertoken.Token, error) {
 		t, err := reg.Lookup(bearer)
 		if err != nil && !errors.Is(err, runnertoken.ErrUnknown) {
 			err = fmt.Errorf("%w: %v", front.ErrTokenFile, err)
 		}
-		return t.Name, err
-	}}).Handler()
+		return t, err
+	}}
+}
+
+// elsewhere is the front's origin when another machine can open it, "" for one on loopback.
+func elsewhere(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || strings.EqualFold(u.Hostname(), "localhost") {
+		return ""
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return ""
+	}
+	return origin
 }
 
 // knownTo says whether an instance has a token. While the tokens can't be read, all count as

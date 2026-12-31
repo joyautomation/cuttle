@@ -58,6 +58,9 @@ type Service struct {
 	// Changes, when there is one, reads what the other instances report now, and gives what they
 	// say of one change (report.Book). Only a person at the front is told it.
 	Changes func(ctx context.Context) func(merge string, away []contract.Elsewhere) (said []api.ReportedChange, on []string)
+	// UnitsOf, when there is one, are the units that the newest go-ahead gives an instance that
+	// follows (report.Book). Nil: no instance files anything here.
+	UnitsOf func(ctx context.Context, instance string) (map[string]bool, error)
 	// LostValues are the values behind u.Lost and u.Stays (the runtime). Nil: there are none.
 	LostValues func(ctx context.Context, u contract.UnitApply) api.LostUnit
 
@@ -75,6 +78,8 @@ var (
 	_ api.Service = (*Service)(nil)
 	_ api.Intake  = (*Service)(nil)
 	_ EventSink   = (*Service)(nil)
+
+	_ api.FollowerIntake = (*Service)(nil)
 )
 
 // NewService makes the Service and wires it in: it becomes st.OnChange
@@ -177,12 +182,12 @@ func only(c api.Caller, kinds ...authz.Kind) error {
 
 // wellFormed checks that a caller holds what its kind always has, and
 // nothing of another's: a unit caller names its unit; a service caller its
-// token, and no user; an agent both a user and its personal token's name,
+// token, and no user; an instance its own name alone; an agent both a user and its personal token's name,
 // which becomes commit text (withVia).
 // Only an agent has a token name, so what an agent did can't pass as its
 // person's own hand by a caller half filled in.
 func wellFormed(c api.Caller) bool {
-	if (c.Token != "") != (c.From == authz.Agent) {
+	if (c.Token != "") != (c.From == authz.Agent) || (c.Instance != "") != (c.From == authz.Follower) {
 		return false
 	}
 	switch c.From {
@@ -192,6 +197,8 @@ func wellFormed(c api.Caller) bool {
 		return c.Service != "" && c.User == ""
 	case authz.Agent:
 		return c.User != "" && runnertoken.ValidName(c.Token) && c.Unit == "" && c.Service == ""
+	case authz.Follower:
+		return runnertoken.ValidName(c.Instance) && c.User == "" && c.Unit == "" && c.Service == ""
 	}
 	return true
 }
@@ -218,14 +225,15 @@ func (s *Service) get(id string) (store.Request, error) {
 // name takes. Refs come from a service only.
 // An agent's has no page and no attachments either: it
 // names a running unit, or none, and is filed by its person, with Via.
+// An instance's (api.FollowerIntake) has its page, and is filed by "admin on <instance>".
 func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) (api.CreateResponse, error) {
-	if err := only(c, authz.Front, authz.Unit, authz.Service, authz.Agent); err != nil {
+	if err := only(c, authz.Front, authz.Unit, authz.Service, authz.Agent, authz.Follower); err != nil {
 		return api.CreateResponse{}, err
 	}
-	by, unit := c.User, c.Unit
+	by, unit, on := c.User, c.Unit, s.InstanceName
 	if in.Personal {
 		// Only a person has a runner of their own.
-		if c.From == authz.Service {
+		if c.From == authz.Service || c.From == authz.Follower {
 			return api.CreateResponse{}, verr("only a person's request can be personal")
 		}
 		if err := person(c); err != nil {
@@ -252,6 +260,11 @@ func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) 
 			return api.CreateResponse{}, verr("no such unit is running")
 		}
 		in.Where, unit = api.WhereInput{}, in.Unit
+	} else if c.From == authz.Follower {
+		if err := s.itsUnit(ctx, c.Instance, in.Unit); err != nil {
+			return api.CreateResponse{}, err
+		}
+		by, unit, on = InstanceBy(c.Instance), in.Unit, c.Instance
 	} else if in.Unit != "" {
 		return api.CreateResponse{}, verr("the unit comes from the page, not from the request")
 	}
@@ -266,13 +279,13 @@ func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) 
 	if err != nil {
 		return api.CreateResponse{}, err
 	}
-	where.Instance, where.Unit = s.InstanceName, unit
+	where.Instance, where.Unit = on, unit
 	st, err := stage(s.Attachments, in.Attachments)
 	if err != nil {
 		return api.CreateResponse{}, err
 	}
 	r := store.Request{Title: title(text), Text: text, By: by, Via: c.Token, State: store.Queued, Where: where,
-		Refs: append([]store.Ref(nil), in.Refs...), Service: c.Service, Personal: in.Personal}
+		Refs: append([]store.Ref(nil), in.Refs...), Service: c.Service, FromInstance: c.Instance, Personal: in.Personal}
 	if err := startsRound(c, &r); err != nil {
 		return api.CreateResponse{}, err
 	}
@@ -281,9 +294,9 @@ func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) 
 	var first *store.Request // what c filed a moment ago with the same words
 	if f := filerOf(r); f != (filer{}) {
 		check = func() error {
-			if f.agentOf != "" {
+			if f.agentOf != "" || f.instance != "" {
 				var err error
-				if first, err = s.filedAlready(f, r); err != nil {
+				if first, err = s.filedAlready(f, r, st); err != nil {
 					return err
 				}
 				if first != nil {
@@ -329,13 +342,15 @@ const (
 )
 
 // filer is who a counted request is filed by: a service, or a person
-// through an agent. The zero filer is a person's own hand, not counted.
-type filer struct{ service, agentOf string }
+// through an agent, or an instance, whichever of its tokens did. The zero filer is a person's own hand, not counted.
+type filer struct{ service, agentOf, instance string }
 
 func filerOf(r store.Request) filer {
 	switch {
 	case r.Service != "":
 		return filer{service: r.Service}
+	case r.FromInstance != "":
+		return filer{instance: r.FromInstance}
 	case r.Via != "":
 		return filer{agentOf: r.By}
 	}
@@ -347,6 +362,9 @@ func filerOf(r store.Request) filer {
 func (f filer) limits() (open, day int, who string) {
 	if f.service != "" {
 		return MaxServiceOpen, MaxServicePerDay, "this service has"
+	}
+	if f.instance != "" {
+		return MaxInstanceOpen, MaxInstancePerDay, "this instance has"
 	}
 	return MaxAgentOpen, MaxAgentPerDay, "this person's agents have"
 }
@@ -422,11 +440,15 @@ func (s *Service) mayFile(f filer, refs []store.Ref) error {
 		}
 	}
 	x.open = still
+	tooOpen, tooMany := api.CodeWrongState, api.CodeWrongState
+	if f.instance != "" {
+		tooOpen, tooMany = api.CodeTooManyOpen, api.CodeTooManyToday
+	}
 	if len(x.open) >= maxOpen {
-		return &api.Error{Code: api.CodeWrongState, Message: fmt.Sprintf("%s %d open requests, the most allowed", who, len(x.open))}
+		return &api.Error{Code: tooOpen, Message: fmt.Sprintf("%s %d open requests, the most allowed", who, len(x.open))}
 	}
 	if x.n >= maxDay {
-		return &api.Error{Code: api.CodeWrongState, Message: fmt.Sprintf("%s filed %d requests today, the most allowed in a day", who, x.n)}
+		return &api.Error{Code: tooMany, Message: fmt.Sprintf("%s filed %d requests today, the most allowed in a day", who, x.n)}
 	}
 	return nil
 }
@@ -591,7 +613,7 @@ func summary(r store.Request) api.Summary {
 	if r.Apply != nil {
 		away = r.Apply.Elsewhere
 	}
-	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via,
+	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via, FromInstance: r.FromInstance,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r), PlanNow: planNow(r)}
 }
 

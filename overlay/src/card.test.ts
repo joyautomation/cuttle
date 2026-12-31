@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { stateLabel } from './panel';
 import { askedBeside, besideText, drawingLine, drawingNotes, leftOutOf } from './card';
-import { changeLines, reportedState } from './card';
+import { changeLines, filedOn, reportedState } from './card';
 import type { ReportedChange } from './types';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
 import type { ReportedInstance, Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
@@ -1469,5 +1469,17 @@ describe('a unit that the change adds', () => {
 		expect(newFailed({ apply_runs: [other, { unit: 'tank', commit: 'c2', has: true }] }, ['tank'], u({}))).toBe(''); // a later apply mended it
 		expect(newFailed({ undo: { of: { id: 'r-1', title: '' }, later: [], out: true } as unknown as Detail['undo'] }, ['tank'], u({}))).toBe(''); // it was reverted
 		for (const [units, o] of [[['fan'], {}], [['tank'], { ok: true }], [['tank'], { commit: 'c1' }], [['tank'], { rolled_back: true }]] as const) expect(newFailed({}, [...units], u(o))).toBe('');
+	});
+});
+
+describe('a request that another instance filed', () => {
+	const d = JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/detail_from_instance.json`, 'utf8')) as Detail;
+	it('says what the token shows and what it does not', () => {
+		expect(filedOn(d)).toBe("Filed on plc-2, at the page /pumps of well-1. Its token shows that it came from plc-2. That admin wrote it is only plc-2's word. Where it was filed limits nothing: the change can touch any unit.");
+		expect(filedOn({ ...d, where: { ...d.where, unit: '' } })).toContain('Filed on plc-2, at its front page. ');
+		expect(filedOn({ ...d, by: 'x\u202e' })).toContain('That x wrote it');
+	});
+	it('says nothing of one that was filed here', () => {
+		expect(filedOn({ ...d, from_instance: undefined })).toBeUndefined();
 	});
 });

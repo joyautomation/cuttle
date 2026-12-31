@@ -42,6 +42,16 @@ func TestInstanceTokenCLI(t *testing.T) {
 	if code := run("list", "--state", state); code != 0 || strings.Count(o.String(), "plc-2") != 2 {
 		t.Errorf("list: %d %s", code, o.String())
 	}
+	// The right to requests is asked for by name, and the list shows who has it.
+	if code := run("add", "--state", state, "--name", "plc-4", "--requests", "--out", filepath.Join(dir, "d")); code != 0 || !strings.Contains(o.String(), "20 a day") {
+		t.Errorf("add --requests: %d %s %s", code, o.String(), e.String())
+	}
+	run("list", "--state", state)
+	for _, l := range strings.Split(o.String(), "\n") {
+		if f := strings.Fields(l); len(f) > 1 && f[0] != "INSTANCE" && (f[1] == "yes") != (f[0] == "plc-4") {
+			t.Errorf("the list: %s", l)
+		}
+	}
 	reg := runnertoken.OpenInstanceRegistry(state)
 	if _, err := reg.Lookup(tok); err == nil || !reg.Named("plc-2") || reg.Named("plc-3") {
 		t.Errorf("the registry: %v", err)

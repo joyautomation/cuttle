@@ -980,6 +980,11 @@ func mayTakePersonal(c runnerapi.Caller, leases int, r store.Request) error {
 	if r.Service != "" {
 		return fmt.Errorf("a personal runner works only its owner's own requests: %s was filed by service %q", r.ID, r.Service)
 	}
+	// Nor is an instance's, before a person here picks it up: a stolen box can't spend anyone's
+	// subscription.
+	if r.FromInstance != "" && r.PickedBy == "" {
+		return fmt.Errorf("a personal runner works only its owner's own requests: %s was filed on the instance %q", r.ID, r.FromInstance)
+	}
 	if owner == "" {
 		return fmt.Errorf("a personal runner works only its owner's own requests: the token %s has no owner", c.Name)
 	}

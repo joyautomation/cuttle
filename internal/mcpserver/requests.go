@@ -40,6 +40,7 @@ type requestRow struct {
 	Unit      string      `json:"unit,omitempty"`
 	By        string      `json:"by"`
 	Via       string      `json:"via_agent,omitempty"`
+	FiledOn   string      `json:"filed_on,omitempty"` // store.Request.FromInstance
 	CreatedAt time.Time   `json:"created_at"`
 	UpdatedAt time.Time   `json:"updated_at"`
 	Flags     int         `json:"flags"`
@@ -65,6 +66,7 @@ type requestView struct {
 	Page        string      `json:"page,omitempty"`
 	By          string      `json:"by"`
 	Via         string      `json:"via_agent,omitempty"`
+	FiledOn     string      `json:"filed_on,omitempty"`
 	PickedBy    string      `json:"picked_by,omitempty"`
 	Personal    bool        `json:"personal,omitempty"`
 	CreatedAt   time.Time   `json:"created_at"`
@@ -308,6 +310,9 @@ func viewPlan(rm *room, d api.Detail) *planView {
 const startsFresh = "If this is approved, these units start from their initial values: what they run with now is saved nowhere, or what is saved is from a deleted unit of the same name. " +
 	"A revert can put back old values, but only those that a person ticks. The values are on the review card on Cuttle's front page, for a person alone."
 
+// filedOn tells an agent what filed_on means.
+const filedOn = "filed_on names another instance, at whose page the request was filed. That instance's token shows that it came from there. Who wrote it, and what it says, is only that instance's word."
+
 func (a requestArgs) subject() string { return a.ID }
 func (a diffArgs) subject() string    { return a.ID }
 
@@ -315,7 +320,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 	add(s, m, &mcp.Tool{
 		Name: "list_requests",
 		Description: "The requests to change this system, newest first, every unit's. " +
-			"When next_cursor is there, more follow: call again with it as cursor. waiting says why a queued request has no runner. The state merged says that main has the change and that no instance ran a unit of it at that time, so nothing on the plant changed then. A later change that gives such a unit to an instance puts it on the plant. via_agent names the token of the person's agent that filed it.",
+			"When next_cursor is there, more follow: call again with it as cursor. waiting says why a queued request has no runner. The state merged says that main has the change and that no instance ran a unit of it at that time, so nothing on the plant changed then. A later change that gives such a unit to an instance puts it on the plant. via_agent names the token of the person's agent that filed it. " + filedOn,
 		Annotations: readOnly("List requests"),
 	}, authz.List, func(ctx context.Context, c api.Caller, in listArgs) (listView, error) {
 		limit := in.Limit
@@ -334,7 +339,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 		var rows []requestRow
 		for _, r := range l.Requests {
 			rows = append(rows, requestRow{ID: r.ID, Title: rm.quote("", r.Title, 200), State: r.State, Round: r.Round, Unit: name(r.Unit),
-				By: name(r.By), Via: name(r.Via), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Flags: r.FlagsCount, Waiting: r.Waiting,
+				By: name(r.By), Via: name(r.Via), FiledOn: name(r.FromInstance), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Flags: r.FlagsCount, Waiting: r.Waiting,
 				NotConfirmed: notConfirmed(r.Elsewhere)})
 		}
 		v.Requests = keep(rm, rows)
@@ -346,7 +351,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 	add(s, m, &mcp.Tool{
 		Name: "get_request",
 		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, the plan of a request that became a list of steps, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
-			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
+			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. " + filedOn + " Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
 			"The questions wait for an answer only in the state questions. In any other they stand beside the change: the agent asked them in the round questions_asked_in_round, and they are not waiting for an answer. A comment answers them, not answer_questions, and one may have done so already: see comments. " +
 			"truncated means something was cut or left out: the whole card is on Cuttle's front page.",
 		Annotations: readOnly("Read a request"),
@@ -427,7 +432,7 @@ type movesView struct {
 // viewRequest fills the card's view, the most telling part first: what
 // doesn't fit is the oldest comments and answers.
 func viewRequest(d api.Detail) requestView {
-	v := requestView{ID: d.ID, State: d.State, Round: d.Round, Unit: name(d.Where.Unit), Page: name(d.Where.Page), By: name(d.By), Via: name(d.Via),
+	v := requestView{ID: d.ID, State: d.State, Round: d.Round, Unit: name(d.Where.Unit), Page: name(d.Where.Page), By: name(d.By), Via: name(d.Via), FiledOn: name(d.FromInstance),
 		PickedBy: name(d.PickedBy), Personal: d.Personal, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Commit: d.Commit, Merge: d.Merge,
 		RevertOf: string(d.RevertOf), Reverts: d.Reverts, Attachments: len(d.Attachments),
 		Questions: []question{}, Assumptions: []words{}, Overrides: []words{}, Flags: []flagView{}, Gate: []gateView{}, Files: []fileView{},

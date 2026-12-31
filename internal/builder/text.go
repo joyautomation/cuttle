@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -734,6 +735,7 @@ func Record(r store.Request) []byte {
 		Title       string             `json:"title"`
 		By          string             `json:"by"`
 		Via         string             `json:"via,omitempty"`
+		From        string             `json:"from_instance,omitempty"`
 		At          string             `json:"at"`
 		Where       store.Where        `json:"where"`
 		Attachments []recordAttachment `json:"attachments"`
@@ -744,7 +746,7 @@ func Record(r store.Request) []byte {
 		PickedBy    string             `json:"picked_by,omitempty"`
 		Rounds      []roundMeta        `json:"rounds"`
 		Decision    *store.Decision    `json:"decision"`
-	}{ID: r.ID, Title: r.Title, By: r.By, Via: r.Via, At: r.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), Where: r.Where,
+	}{ID: r.ID, Title: r.Title, By: r.By, Via: r.Via, From: r.FromInstance, At: r.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), Where: r.Where,
 		Attachments: forRecord(r.Attachments), Base: r.Base, RevertOf: r.RevertOf, Refs: r.Refs, OfPlan: r.OfPlan, PickedBy: r.PickedBy, Decision: r.Decision}
 	for _, x := range r.Rounds {
 		meta.Rounds = append(meta.Rounds, roundMeta{x.N, x.Kind, x.Runner, x.Agent, x.Model, x.CostUSD, x.Minutes, x.Commit, x.Gate, x.Final})
@@ -756,10 +758,11 @@ func Record(r store.Request) []byte {
 	b.WriteString("\n---\n\n# ")
 	b.WriteString(oneLine(r.Title))
 	b.WriteString("\n\n")
-	if r.Via != "" {
+	notByHand := cmp.Or(r.Via, r.FromInstance)
+	if notByHand != "" {
 		b.WriteString("> ")
 	}
-	b.WriteString(quoteVia(r.Text, r.Via, "> "))
+	b.WriteString(quoteVia(r.Text, notByHand, "> "))
 	b.WriteString("\n")
 	if r.PickedBy != "" {
 		fmt.Fprintf(&b, "\n## Picked up by %s\n\n%s\n", r.PickedBy, r.PickupText)
@@ -814,7 +817,7 @@ func Record(r store.Request) []byte {
 }
 
 // quoteVia starts each line of text after the first with mark, if an agent
-// wrote it (via). Without it a line of an agent's could read as Cuttle's own
+// wrote it (via), or an instance sent it. Without it a line of an agent's could read as Cuttle's own
 // "- admin (round 1): ...", words by hand that no hand wrote. A person's text
 // stays as it is: Land wants the same bytes of a record staged before Via.
 func quoteVia(text, via, mark string) string {

@@ -313,6 +313,9 @@ func (b *Builder) waiting(v waitView, r store.Request, viewer string) *api.Waiti
 		}
 		return say(api.WaitRunner, "waiting for a pool runner: %s %s, so %s own runner can't work it", who, did, whose)
 	}
+	if r.FromInstance != "" && r.PickedBy == "" {
+		return say(api.WaitRunner, "waiting for a pool runner: it was filed on %s, so a person's own runner takes it only when that person has picked it up", r.FromInstance)
+	}
 	return say(api.WaitRunner, "waiting for a runner")
 }
 
