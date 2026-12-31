@@ -173,7 +173,7 @@ Follow AGENTS.md at the root of the tree. In short:
 When the request needs a unit that isn't there yet:
 - Assign it: in system.yaml, add { unit: <name>, on: <instance> } under assign. A unit that no instance has never runs, and the checks refuse it.
 - Simulate it: no real driver, device or address in nautilus.yaml. A program with a task of its own plays the equipment and moves the values, so that a person can watch the unit work. Give a tag that this program writes the role state: with no driver, nothing feeds an input.
-- Test it: a file <something>_test.yaml in the unit, with a test for each thing that the request says the unit does.
+- Test it: a file <something>_test.yaml in the unit, with a test for each thing that the request says the unit does. The checks refuse a new unit without a test.
 
 ## What moves
 

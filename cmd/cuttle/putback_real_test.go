@@ -130,6 +130,17 @@ func (l *realLift) login() {
 // reverts files the revert of id, and gives it once its card says what can be put back.
 func (l *realLift) reverts(id string) string {
 	l.t.Helper()
+	made := l.revert(id)
+	waitFor(l.t, "the check of the saved values", 60*time.Second, func() bool {
+		u := l.lost(made)
+		return len(u.Values) > 0 && u.PutWhy != api.PutChecking
+	})
+	return made
+}
+
+// revert files the revert of id and waits for its card.
+func (l *realLift) revert(id string) string {
+	l.t.Helper()
 	l.login()
 	st, b := l.c.do("POST", "/_cuttle/api/requests/"+id+"/revert", "application/json", nil)
 	var made api.CreateResponse
@@ -137,10 +148,6 @@ func (l *realLift) reverts(id string) string {
 		l.t.Fatalf("revert: %d %s", st, b)
 	}
 	l.until(made.ID, store.Review)
-	waitFor(l.t, "the check of the saved values", 60*time.Second, func() bool {
-		u := l.lost(made.ID)
-		return len(u.Values) > 0 && u.PutWhy != api.PutChecking
-	})
 	return made.ID
 }
 
@@ -604,6 +611,7 @@ func TestTheRevertsCardAfterAKillInTheChangesApply(t *testing.T) {
 		"sed -i 's/type: REAL, init: 50.0/type: DINT, init: 50/; s/name: Out, role: output, type: REAL/name: Out, role: output, type: DINT/' units/lift/nautilus.yaml\n"+
 		"mkdir -p units/tank && sed 's/name: lift/name: tank/' units/lift/nautilus.yaml > units/tank/nautilus.yaml\n"+
 		"printf 'PROGRAM PSt\\nVAR Few : ARRAY[0..3] OF REAL; Nth : INT := 99; END_VAR\\nOut := REAL_TO_DINT(Few[Nth]);\\nEND_PROGRAM\\n' > units/tank/main.st\n"+
+		"echo 'tests: [{ name: before the first scan, scans: 0 }]' > units/tank/tank_test.yaml\n"+ // its first scan faults
 		"sed -i 's/assign: .*/assign: [{unit: lift, on: a}, {unit: tank, on: a}]/' system.yaml\n"+
 		"echo '@cost 0.01'\n")
 	defer func() { l.down() }()
