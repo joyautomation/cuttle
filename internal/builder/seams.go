@@ -21,6 +21,9 @@ type Workspace interface {
 	// Export writes commit's tree to dst (missing or empty) as plain
 	// files: no .git, no symlinks, and no .cuttle/.
 	Export(ctx context.Context, commit, dst string) error
+	// Stays are commit's files in units/ that Ingest keeps although the agent's tree is without
+	// them: protected ones, the output of tools, and what Export doesn't write.
+	Stays(ctx context.Context, commit string) ([]string, error)
 	// Ingest copies the agent's tree dir into a commit on req/<id> whose
 	// parent is parent, under the rules QUESTIONS.md is read
 	// out and never committed. If nothing changed, Commit is parent.

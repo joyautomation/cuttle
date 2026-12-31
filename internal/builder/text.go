@@ -192,7 +192,7 @@ When the request needs a unit that isn't there yet:
 When the request takes a unit away: delete all of units/<name>, its tests too, and take its line under assign out of system.yaml. The checks refuse it when a file or the line is left, or when the unit has tests and the same change adds a unit. When something new is to take the place of a unit with tests, take the old unit away and say in the summary that the new one needs a request of its own.
 `)
 	if check {
-		fmt.Fprintf(&b, "Take the folder away with `%s units/<name>`: that is all of it at once, and the only way that you have to delete what was there before.\n", RemoveCommand)
+		fmt.Fprintf(&b, "Take the folder away with `%s units/<name>`: that is all of it at once, and the only way that you have to delete what was there before. Use it only for a unit that the request takes away. When it refuses, do as it says.\n", RemoveCommand)
 	}
 	b.WriteString(`Mend the units that read its tags in the same change. Don't take a unit away that the request doesn't tell you to.
 

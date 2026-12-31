@@ -100,6 +100,7 @@ func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
 	files = clone(files)
 	files["units/lift/nautilus.yaml"] = old + "  - { name: New, role: state, init: 1, retain: true }\n"
 	files["units/fresh/nautilus.yaml"] = "name: fresh\n"
+	files["units/fresh/.gitignore"] = "x\n"
 	parent := e.ws.put(base, files, "round", nil)
 	dir := t.TempDir()
 	export := filepath.Join(dir, "export")
@@ -118,12 +119,16 @@ func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
 	}
 	b, _ := os.ReadFile(p)
 	var raw map[string]any
-	if err := json.Unmarshal(b, &raw); err != nil || len(raw) != 4 || strings.Contains(string(b), "a secret of nobody") {
+	if err := json.Unmarshal(b, &raw); err != nil || len(raw) != 5 || strings.Contains(string(b), "a secret of nobody") {
 		t.Errorf("%v: %s", err, b)
 	}
 	g, err := system.ReadGiven(p)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Ingest compares with parent, so that says what stays.
+	if !reflect.DeepEqual(g.Stays, []string{"units/fresh/.gitignore"}) {
+		t.Errorf("what stays: %v", g.Stays)
 	}
 	if g.Cuttle != "test" || strings.Contains(strings.Join(g.Units, " "), "fresh") || !reflect.DeepEqual(g.Unkept["lift"], system.Marks{Names: []string{"Old"}}) {
 		t.Errorf("%s", b)

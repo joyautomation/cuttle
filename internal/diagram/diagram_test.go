@@ -86,6 +86,8 @@ func (w *ws) File(ctx context.Context, commit, p string, max int64) ([]byte, err
 	return []byte(b), nil
 }
 
+func (w *ws) Stays(context.Context, string) ([]string, error) { return []string{}, nil }
+
 func (w *ws) Export(ctx context.Context, commit, dst string) error {
 	w.mu.Lock()
 	w.exports++

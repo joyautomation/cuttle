@@ -111,6 +111,18 @@ func (w *memWS) Head(ctx context.Context) (string, error) {
 	return w.main, nil
 }
 
+func (w *memWS) Stays(_ context.Context, commit string) ([]string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := []string{}
+	for p := range w.commits[commit].files {
+		if strings.HasPrefix(p, "units/") && Protected(p) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (w *memWS) Export(ctx context.Context, commit, dst string) error {
 	w.mu.Lock()
 	c, ok := w.commits[commit]

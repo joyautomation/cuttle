@@ -79,6 +79,10 @@ func (b *Builder) writeGiven(ctx context.Context, base, parent, export, p string
 	if err != nil {
 		return err
 	}
+	stays, err := b.WS.Stays(ctx, parent)
+	if err != nil {
+		return err
+	}
 	if base != parent {
 		tmp := filepath.Join(filepath.Dir(export), "base")
 		defer os.RemoveAll(tmp)
@@ -94,7 +98,7 @@ func (b *Builder) writeGiven(ctx context.Context, base, parent, export, p string
 	if err != nil {
 		return err
 	}
-	g.Files = began
+	g.Files, g.Stays = began, stays
 	j, err := json.Marshal(g)
 	if err != nil {
 		return err

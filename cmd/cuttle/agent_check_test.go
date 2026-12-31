@@ -371,7 +371,7 @@ echo '@cost 0.01'
 // away that was there before, all of it, and the card has the red flag for it.
 func TestAnAgentTakesAUnitAway(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign:\n  - {unit: lift, on: a}\n  - {unit: tank, on: a}\n", map[string]string{
-		"units/lift/nautilus.yaml": "name: lift\n", "units/tank/nautilus.yaml": "name: tank\n", "units/tank/programs/main.st": "PROGRAM main\nEND_PROGRAM\n", "units/tank/a_test.yaml": "tests: []\n"})
+		"units/lift/nautilus.yaml": "name: lift\n", "units/lift/.gitignore": "x\n", "units/tank/nautilus.yaml": "name: tank\n", "units/tank/programs/main.st": "PROGRAM main\nEND_PROGRAM\n", "units/tank/a_test.yaml": "tests: []\n"})
 	e.cuttle = filepath.Join(e.bin, "cuttle-same")
 	if out, err := exec.Command("go", "build", "-ldflags", "-X main.versionForTests=v0.0.1-same", "-o", e.cuttle, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
@@ -380,7 +380,8 @@ func TestAnAgentTakesAUnitAway(t *testing.T) {
 grep -q 'cuttle remove units/<name>' && echo "the brief NAMES it"
 cuttle remove units/tank/programs/main.st 2>&1 | sed 's/^/SAID /'
 cuttle remove units/tank/programs 2>&1 | sed 's/^/SAID /'
-cuttle remove units/tank 2>&1 | sed 's/^/SAID /'
+cuttle remove units/lift 2>&1 | sed 's/^/SAID /'
+cuttle remove units/tank/ 2>&1 | sed 's/^/SAID /'
 [ -e units/tank ] && echo "STILL there"
 sed -i '/unit: tank/d' system.yaml
 echo '@cost 0.01'
@@ -405,10 +406,15 @@ echo '@cost 0.01'
 		said = append(said, strings.Split(ev.Text, "\n")...)
 	}
 	for _, want := range []string{"the brief NAMES it", `SAID cuttle remove: NOTHING was removed: "units/tank/programs/main.st" was there when the round began`,
-		`SAID cuttle remove: NOTHING was removed: "units/tank/programs" is no file, and no whole unit`, "SAID cuttle remove: units/tank is gone"} {
+		`SAID cuttle remove: NOTHING was removed: "units/tank/programs" is no file, and no whole unit`, "SAID cuttle remove: units/tank/ is gone"} {
 		if !slices.Contains(said, want) {
 			t.Errorf("no line %q in %q", want, said)
 		}
+	}
+	if !slices.ContainsFunc(said, func(l string) bool {
+		return strings.HasPrefix(l, `SAID cuttle remove: NOTHING was removed: "units/lift" holds "units/lift/.gitignore", which only a person can take away`)
+	}) {
+		t.Errorf("lift has a file that stays, and nothing said so: %q", said)
 	}
 	if slices.Contains(said, "STILL there") {
 		t.Error("the unit is still there")
