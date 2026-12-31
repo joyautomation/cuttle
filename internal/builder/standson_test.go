@@ -14,6 +14,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/example"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
 // standsLines is one line for each value: +, ~ or - for new, changed and gone.
@@ -264,11 +265,12 @@ func TestStandsOnTakesLittle(t *testing.T) {
 		files  map[string]string
 		value  string
 		unread string
+		most   uint64 // MiB allocated in all
 	}{
-		"one long value": {map[string]string{"nautilus.yaml": one}, tooLong, ""},
-		"many long ones": {map[string]string{"nautilus.yaml": many}, "[xxx", ""},
-		"very many rows": {files, "", fmt.Sprintf("Not read: the tags and alarms after the first %d.", maxStandsRead)},
-		"one large file": {map[string]string{"nautilus.yaml": "tag-files: [a.yaml]", "a.yaml": rows + rows}, "", `Not read: "a.yaml" is no plain file, or too large.`},
+		"one long value": {map[string]string{"nautilus.yaml": one}, tooLong, "", 40},
+		"many long ones": {map[string]string{"nautilus.yaml": many}, "[xxx", "", 250},
+		"very many rows": {files, "", fmt.Sprintf("Not read: the tags and alarms after the first %d.", maxStandsRead), 680},
+		"one large file": {map[string]string{"nautilus.yaml": "tag-files: [a.yaml]", "a.yaml": rows + rows}, "", `Not read: "a.yaml" is no plain file, or too large.`, 40},
 	} {
 		var a, b runtime.MemStats
 		runtime.ReadMemStats(&a)
@@ -277,8 +279,9 @@ func TestStandsOnTakesLittle(t *testing.T) {
 		took := time.Since(from)
 		runtime.ReadMemStats(&b)
 		t.Logf("%s: %v, %d MiB", name, took, (b.TotalAlloc-a.TotalAlloc)>>20)
-		if took > 20*time.Second || (b.TotalAlloc-a.TotalAlloc)>>20 > 1500 {
-			t.Errorf("%s: %v, %d MiB", name, took, (b.TotalAlloc-a.TotalAlloc)>>20)
+		// The bound is what is allocated: how long it takes says more of the machine. The time is for what hangs.
+		if took > 5*time.Minute || (b.TotalAlloc-a.TotalAlloc)>>20 > c.most {
+			t.Errorf("%s: %v, %d MiB of %d", name, took, (b.TotalAlloc-a.TotalAlloc)>>20, c.most)
 		}
 		if c.value != "" && !strings.HasPrefix(got.Values[0].Sets[0].Now, c.value) {
 			t.Errorf("%s: %+v", name, got.Values[0])
@@ -286,6 +289,11 @@ func TestStandsOnTakesLittle(t *testing.T) {
 		if c.unread != "" && !slices.Contains(got.Unread, c.unread) {
 			t.Errorf("%s: %q", name, got.Unread)
 		}
+	}
+	// Rows past the bound become no value.
+	var l rowsRead
+	if err := yamlfile.Unmarshal([]byte(rows), &l); err != nil || len(l) != maxStandsRead+1 {
+		t.Errorf("%d rows, %v", len(l), err)
 	}
 	// All the values and all the files of a unit have a bound too.
 	last := func(l []api.StandsValue) string { return l[len(l)-1].Sets[0].Now }

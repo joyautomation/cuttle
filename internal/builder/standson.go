@@ -487,6 +487,19 @@ func standsRank(k string) int {
 	return len(standsOrder)
 }
 
+// rowsRead is a list of tags, alarms or rules: the first ones, and one more when there are more than are read. A file
+// can have very many, and each becomes a map.
+type rowsRead []map[string]yaml.Node
+
+func (l *rowsRead) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.SequenceNode && len(n.Content) > maxStandsRead+1 {
+		c := *n
+		c.Content = c.Content[:maxStandsRead+1]
+		n = &c
+	}
+	return n.Decode((*[]map[string]yaml.Node)(l))
+}
+
 // readValues reads the unit whose files get gives, by their names in its folder, up to a size.
 func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 	u := unitValues{parts: map[string]string{}, files: map[string]bool{}, read: map[string]bool{}}
@@ -565,7 +578,7 @@ func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 			}
 		}
 	}
-	tags := func(file string, list []map[string]yaml.Node) {
+	tags := func(file string, list rowsRead) {
 		for _, t := range list {
 			d := x.row(t, file)
 			d.kind, d.name = d.sets["role"], x.name(t["name"])
@@ -620,7 +633,7 @@ func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 			if !ok {
 				continue
 			}
-			var list []map[string]yaml.Node
+			var list rowsRead
 			if n.Decode(&list) != nil {
 				bad("alarms."+key, manifestName)
 				continue
@@ -633,20 +646,20 @@ func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 		}
 	}
 	named("tag-files", func(name string) {
-		var list []map[string]yaml.Node
+		var list rowsRead
 		if load(name, &list) {
 			tags(name, list)
 		}
 	})
 	if n, ok := m["tags"]; ok {
-		var list []map[string]yaml.Node
+		var list rowsRead
 		if n.Decode(&list) != nil {
 			bad("tags", manifestName)
 		}
 		tags(manifestName, list)
 	}
 	named("alarm-files", func(name string) {
-		var list []map[string]yaml.Node
+		var list rowsRead
 		if !load(name, &list) {
 			return
 		}
