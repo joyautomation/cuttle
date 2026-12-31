@@ -61,7 +61,8 @@ describe('blocks: lines that go on', () => {
 
 describe('blocks: what stands under an item', () => {
 	it('does not glue a table, a quote or a plus item into the item above', () => {
-		expect(blocks('- a\n| x | y |\n|---|---|').map((b) => b.t)).toEqual(['li', 'p']);
+		expect(blocks('- a\n| x | y |\n|---|---|').map((b) => b.t)).toEqual(['li', 'table']);
+		expect(blocks('- a\n| x | y |').map((b) => b.t)).toEqual(['li', 'p']);
 		expect(blocks('- a\n> said')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '> said' }]);
 		expect(blocks('- a\n+ b')).toEqual([{ t: 'li', text: 'a' }, { t: 'p', text: '+ b' }]);
 	});
@@ -75,5 +76,29 @@ describe('blocks: what stands under an item', () => {
 	});
 	it('shows a line of backticks that opens no code block', () => {
 		expect(blocks('```x``` is the tag. Latch?\n\nmore')).toEqual([{ t: 'p', text: '```x``` is the tag. Latch?' }, { t: 'p', text: 'more' }]);
+	});
+});
+
+describe('blocks: tables', () => {
+	const of = (s: string) => blocks(s);
+	const table = (head: string[], ...rows: string[][]) => ({ t: 'table', head, rows });
+	it('takes a line of cells with a line of dashes under it, wherever it stands', () => {
+		expect(of('Alarms:\n| Alarm | When |\n|:---|---:|\n| `High` | LT-301 is **good** |\n| Lost | |\nThe end.')).toEqual([
+			{ t: 'p', text: 'Alarms:' }, table(['Alarm', 'When'], ['`High`', 'LT-301 is **good**'], ['Lost', '']), { t: 'p', text: 'The end.' }]);
+		expect(of('a | b\n--|--\n1. x | y')).toEqual([table(['a', 'b'], ['1. x', 'y'])]);
+		expect(of('  | a |\r\n  |---|\r\n  | x |\r\n\r\n| y |')).toEqual([table(['a'], ['x']), { t: 'p', text: '| y |' }]);
+	});
+	it('ends at a heading, an item, a fence and a line without cells', () => {
+		for (const [end, t] of [['# x | y', 'h'], ['- x | y', 'li'], ['* x | y', 'li'], ['x', 'p'], ['```\n|', 'code']]) expect(of(`|a|b|\n|-|-|\n|1|2|\n${end}`).map((b) => b.t)).toEqual(['table', t]);
+	});
+	it('loses no word: too many cells, too few, and a pipe in a cell', () => {
+		expect(of('|a|b|\n|-|-|\n|1|2|3|4|\n|1|\n|x \\| y|`p\\|q`|\n|1|2\\|')).toEqual([table(['a', 'b'], ['1', '2 | 3 | 4'], ['1', ''], ['x | y', '`p|q`'], ['1', '2|'])]);
+	});
+	it('is text without the dashes, with another count of them, or in a fence', () => {
+		for (const s of ['| a | b |\n| c | d |', '|a|b|\n|-|', '|a|b|\n|-|x|', 'a\n---', 'a\n|-|', '|a|\n---', '|a|b|\n|-| |']) expect(of(s).map((b) => b.t)).not.toContain('table');
+		expect(of('```\n|a|b|\n|-|-|\n```')).toEqual([{ t: 'code', text: '|a|b|\n|-|-|' }]);
+	});
+	it('has no hidden characters', () => {
+		expect(of('|a\u202eb|\n|-|\n|c\u001b[31md\u2066|')).toEqual([table(['ab'], ['cd'])]);
 	});
 });

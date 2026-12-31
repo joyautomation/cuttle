@@ -221,7 +221,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (b.do === 'stop') { Object.assign(p, { now: 'stopped', why: 'Stopped by admin.' }); Object.assign(v, { resume: 2, edit: [3], end: true }); }
 			if (b.do === 'end') { p.now = 'ended'; delete p.why; delete v.edit; delete v.next; delete v.end; }
 			if (b.do === 'skip') { st.skipped = true; v.edit = v.edit.filter((n) => n !== b.step); }
-			if (b.do === 'reword') { st.text = b.text; delete st.request; v.states[b.step - 1] = ''; v.again = undefined; } },
+			if (b.do === 'reword') { st.text = b.text; delete st.request; v.states[b.step - 1] = ''; v.again = undefined; v.reworded = [b.step]; } },
 		'apply-now': (d, b) => Object.assign(d, { can: undefined, apply_now: undefined, decision: { ...d.decision, apply_now: { by: 'admin', at: '2026-12-15T16:10:00Z', why: b.why, along: b.along } } }),
 		'apply-again': (d) => Object.assign(d, { state: 'applying', can: undefined, apply_again: undefined, apply_runs: undefined, again: { by: 'admin', at: '2026-12-15T16:20:00Z' } }),
 		stop: (d, b) => withdrawn[b.phase]

@@ -198,6 +198,8 @@ export interface PlanView {
 	waiting?: string; waiting_step?: number;
 	/** the open step of a stopped plan: filing that lets the plan run again */
 	resume?: number;
+	/** the steps, from 1, that don't have the agent's words: whoever approved the plan changed them */
+	reworded?: number[];
 	/** the steps that can be skipped or reworded now, from 1 */
 	edit?: number[];
 	/** the reader can end the plan now */

@@ -703,3 +703,37 @@ func TestAStepThatWaitsForARunner(t *testing.T) {
 	e.ends(one, store.Review, nil)
 	see("", 0)
 }
+
+// The card marks a step whose words a person changed, whenever that was: what the agent assumed is older.
+func TestAPlanSaysWhichStepsWereReworded(t *testing.T) {
+	e, s, id := planEnv(t)
+	// Changed as the list was approved: the first two change places, and the third gets other words.
+	d, err := s.ApprovePlan(e.ctx, front, id, api.PlanBody{Round: 1, Steps: []string{threeSteps[1], threeSteps[0], "Other words."}})
+	if err != nil || !slices.Equal(d.PlanView.Reworded, []int{3}) {
+		t.Fatalf("%v %+v", err, d.PlanView)
+	}
+	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanStop}); err != nil {
+		t.Fatal(err)
+	}
+	reword := func(n int, text string, want ...int) {
+		t.Helper()
+		if d, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanReword, Step: n, Text: text}); err != nil || !slices.Equal(d.PlanView.Reworded, want) {
+			t.Errorf("%v %+v", err, d.PlanView)
+		}
+	}
+	reword(2, "New words.", 2, 3)
+	reword(3, threeSteps[2], 2) // the agent's again
+	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanEnd}); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.Get(e.ctx, front, id); err != nil || !slices.Equal(d.PlanView.Reworded, []int{2}) {
+		t.Errorf("an ended plan: %v %+v", err, d.PlanView)
+	}
+	// Without the round that proposed the list, nobody knows.
+	r := e.get(id)
+	r.Plan.Round = 9
+	e.put(r)
+	if d, err := s.Get(e.ctx, front, id); err != nil || d.PlanView.Reworded != nil {
+		t.Errorf("%v %+v", err, d.PlanView)
+	}
+}

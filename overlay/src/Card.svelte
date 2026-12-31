@@ -12,6 +12,7 @@
 	import Stands from './Stands.svelte';
 	import { stepRequests } from './plan';
 	import Prose from './Prose.svelte';
+	import { olderThanSteps } from './plan';
 	import DiagramView from './DiagramView.svelte';
 	import TwinNotes from './TwinNotes.svelte';
 	import type { AgentEvent, Detail, FileDiff, InstanceEvent, LostResponse, Steer } from './types';
@@ -337,7 +338,7 @@
 	{#if round?.final}
 		<section aria-label="What the agent says">
 			<h3>Summary</h3><Prose text={round.final.summary} />
-			{#if round.final.assumptions.length}<h3>Assumptions</h3>{#each round.final.assumptions as a}<Prose text={'- ' + a} />{/each}{/if}
+			{#if round.final.assumptions.length}<h3>Assumptions</h3>{#if olderThanSteps(d)}<p class="notice">{olderThanSteps(d)}</p>{/if}{#each round.final.assumptions as a}<Prose text={'- ' + a} />{/each}{/if}
 			{#if round.final.overrides.length}<h3>Overrides</h3>{#each round.final.overrides as a}<Prose text={'- ' + a} />{/each}{/if}
 		</section>
 	{/if}

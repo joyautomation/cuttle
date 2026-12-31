@@ -11,21 +11,45 @@ export type Block =
 	| { t: 'p'; text: string }
 	| { t: 'h'; text: string }
 	| { t: 'li'; text: string }
-	| { t: 'code'; text: string };
+	| { t: 'code'; text: string }
+	| { t: 'table'; head: string[]; rows: string[][] };
+
+/** The cells of a table's line. A "\\|" is a pipe in a cell, as in Markdown, also between backticks. */
+function cells(line: string): string[] {
+	const s = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+	return s.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
+}
+
+/** The table that starts at lines[i]: a line of cells, a line of dashes with as many, and the lines with a "|" under it.
+ * A line with more cells than the head keeps them, in its last one: nothing that the agent wrote gets lost. */
+function tableAt(lines: string[], i: number): { head: string[]; rows: string[][] } | undefined {
+	const rule = clean(lines[i + 1]), head = cells(clean(lines[i]));
+	if (!lines[i].includes('|') || !rule.includes('|') || !/^[\s|:-]+$/.test(rule)) return undefined;
+	const dashes = cells(rule);
+	if (dashes.length !== head.length || !dashes.every((c) => /^:?-+:?$/.test(c))) return undefined;
+	const rows: string[][] = [];
+	for (let k = i + 2; k < lines.length; k++) {
+		const line = clean(lines[k]);
+		if (!line.includes('|') || /^\s*(#{1,6}\s|[-*]\s|`{3})/.test(line)) break;
+		const c = cells(line), n = head.length;
+		rows.push(c.length > n ? [...c.slice(0, n - 1), c.slice(n - 1).join(' | ')] : [...c, ...Array<string>(n - c.length).fill('')]);
+	}
+	return { head, rows };
+}
 
 /** Split agent markdown into plain blocks. Markup is kept as visible text:
- * no links, no images, no HTML. Only headings, list items and code fences
- * get their own block so the card reads well. */
+ * no links, no images, no HTML. Only headings, list items, tables and code
+ * fences get their own block so the card reads well. */
 export function blocks(src: string): Block[] {
 	const out: Block[] = [];
 	const lines = src.replace(/\r\n?/g, '\n').split('\n');
 	let fence: string[] | null = null;
 	let mark = ''; // the backticks that opened it
 	let para: string[] = [];
-	let item: Block | null = null; // the list item that the next line may continue
+	let item: { t: 'li'; text: string } | null = null; // the list item that the next line may continue
 	const flush = () => { if (para.length) out.push({ t: 'p', text: para.join(' ') }); para = []; item = null; };
-	for (const raw of lines) {
-		const line = clean(raw);
+	for (let i = 0; i < lines.length; i++) {
+		const line = clean(lines[i]);
 		// Backticks with more backticks behind them are text, not a fence.
 		const ticks = (fence ? /^(`{3,})\s*$/ : /^(`{3,})[^`]*$/).exec(line)?.[1];
 		if (ticks && (!fence || ticks.startsWith(mark))) {
@@ -34,6 +58,8 @@ export function blocks(src: string): Block[] {
 			continue;
 		}
 		if (fence) { fence.push(line); continue; }
+		const table = tableAt(lines, i);
+		if (table) { flush(); out.push({ t: 'table', ...table }); i += 1 + table.rows.length; continue; }
 		const h = /^#{1,6}\s+(.*)$/.exec(line);
 		const li = /^\s*[-*]\s+(.*)$/.exec(line);
 		if (h) { flush(); out.push({ t: 'h', text: h[1] }); }

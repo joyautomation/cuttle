@@ -125,6 +125,8 @@ test('a stopped plan: the step again, in other words, or left out', async ({ pag
 	await fits(page);
 	await plan.getByRole('button', { name: 'Save step 2' }).click();
 	await expect(items.nth(1)).toContainText('Add one well pump.');
+	await expect(plan.getByText('Reworded by admin')).toHaveCount(1);
+	await expect(items.nth(1)).toContainText('Reworded by admin');
 	await expect(box).toHaveCount(0);
 	const leave = plan.getByRole('button', { name: 'Leave out step 3', exact: true });
 	await leave.click();
@@ -199,6 +201,10 @@ test('ending a plan is asked twice; an ended one offers nothing', async ({ page 
 	expect(sent()).toEqual([['plan-steer', { do: 'end' }]]);
 	const ended = await open(page, 'r-planended');
 	await expect(ended).toContainText('Left out');
+	await expect(ended.getByRole('listitem').nth(1)).toContainText('Reworded by admin');
+	const says = page.getByRole('region', { name: 'What the agent says' });
+	await expect(says).toContainText('The agent wrote these before step 2 was reworded. Some may not hold any more: what counts is the text of each step.');
+	await expect(says).toContainText('Two well pumps, which change over');
 	await expect(ended.getByRole('button')).toHaveCount(0);
 });
 
@@ -224,4 +230,26 @@ test('a step says which plan it is of', async ({ page }) => {
 	const by = page.getByLabel('Filed by');
 	await expect(by).toHaveText('Filed by Cuttle for admin: step 3 of 3 of a plan');
 	await expect(by.getByRole('link')).toHaveAttribute('href', '#/requests/r-20261209-0010');
+});
+
+test('the tables of a summary are read on a phone', async ({ page }) => {
+	const long = 'P301_FailStartAlm_P302_FailStartAlm_LSH302_High_LT301_Level_LeadStartSP';
+	fake.state.details['r-planended'].rounds.at(-1).final.summary = `Alarms:\n| Alarm | Comes while |\n|---|---|\n| ${long} | LT-301 is good and **LT301_Level** is at or above HighLevelSP |\n| <b>x</b> | |\n\n`
+		+ '| Tag | From | To | Unit | Meaning |\n|--|--|--|--|--|\n' + `| LT301_Level | 0 | 6 | m | The level in the wet well, as the transmitter gives it |\n| ${long} | 1 | 2 | | y |`;
+	await open(page, 'r-planended');
+	const tables = page.getByRole('region', { name: 'What the agent says' }).getByRole('table');
+	await expect(tables).toHaveCount(2);
+	await expect(tables.nth(0).getByRole('row')).toHaveCount(3);
+	await expect(tables.nth(0).getByRole('cell').nth(2)).toHaveText(/<b>x<\/b>$/);
+	await expect(tables.nth(1).getByRole('columnheader')).toHaveText(['Tag', 'From', 'To', 'Unit', 'Meaning']);
+	await fits(page);
+	const inside = () => page.evaluate(() => [...document.querySelectorAll('article.card table')].every((t) => { const r = t.getBoundingClientRect(), p = t.parentElement!.getBoundingClientRect(); return r.right <= p.right + 1 && t.scrollWidth <= t.clientWidth + 1; }));
+	expect(await inside()).toBe(true);
+	// Five columns: each row is a block, and each cell says which it is.
+	const cell = tables.nth(1).getByRole('cell').nth(3);
+	expect(await cell.innerText()).toMatch(/^Unit\s+m$/);
+	expect((await cell.boundingBox())!.width).toBeGreaterThan(200);
+	if (process.env.SHOT) await page.getByRole('region', { name: 'What the agent says' }).screenshot({ path: process.env.SHOT });
+	await page.setViewportSize({ width: 1280, height: 900 });
+	expect(await inside()).toBe(true);
 });
