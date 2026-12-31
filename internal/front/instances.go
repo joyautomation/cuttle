@@ -88,7 +88,7 @@ func (h *Instances) routes() []route {
 }
 
 // FiledPath takes an instance's requests: POST files one, GET lists those that it filed.
-const FiledPath = report.Prefix + "requests"
+const FiledPath = report.FiledPath
 
 // token is the good token of a call. Without one the answer is written, and ok is false.
 func (h *Instances) token(w http.ResponseWriter, r *http.Request) (t runnertoken.Token, ok bool) {

@@ -1,8 +1,8 @@
-import { awayText, reportedText } from './card';
+import { awayText, reportedText, safeHref } from './card';
 import { ApiError } from './api';
 import { clean } from './safe';
 import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
-import type { AgentEvent, ListResponse, StateEvent, Summary, InstanceEvent } from './types';
+import type { AgentEvent, BuilderPage, ListResponse, StateEvent, Summary, InstanceEvent } from './types';
 
 /** Apply a request.state event to the panel's list. An unknown id means a new
  * request: the caller refetches the list (returns null). What a row waited for
@@ -49,6 +49,22 @@ export const RETRY = 3000;
 /** The server answered, and said no. */
 export const refused = (e: unknown) => e instanceof ApiError && e.status < 500;
 
+/** Why an instance has no list to show from the builder that it passes requests on to, in the server's words. */
+export const farTrouble = (e: unknown): string =>
+	e instanceof ApiError && ['no_builder', 'no_answer', 'not_taken', 'busy'].includes(e.body.code) ? clean(e.message) : '';
+/** Nobody let this instance pass requests on: they are made on the builder, and that is no trouble. */
+export const noRight = (e: unknown): boolean => e instanceof ApiError && e.body.code === 'no_right';
+/** Where the builder's card of a request is, and on which host: the address comes from another machine. */
+export function farCard(b: BuilderPage | undefined, id: string): string | undefined {
+	return b?.front && safeHref(b.front) ? `${new URL(b.front).origin}/_cuttle/#/requests/${encodeURIComponent(id)}` : undefined;
+}
+export const farHost = (b?: BuilderPage): string => (b?.front && safeHref(b.front) ? new URL(b.front).host : '');
+/** What a request that this instance filed is, in a row of its list. */
+export const farState = (r: Summary): string =>
+	[stateLabel(clean(r.state)), ...(r.state === 'queued' && r.waiting ? [r.waiting === 'runner' ? 'waits for a pool runner, or for a person on the builder to pick it up' : waitsFor(r.waiting)] : [])].join(' · ');
+/** The builder sends an instance's pages no events. */
+export const FAR_RELOAD = 15_000;
+
 /** A runner that comes or goes sends no event of its own: while a row is queued, the list is read again. */
 const QUEUED_RELOAD = 30_000;
 
@@ -88,6 +104,7 @@ export function startFeed(o: FeedOpts): () => void {
 	// Since the page was shown again the list has not been read: a read that fails is asked again, as no
 	// event may come to ask it.
 	let stale = false;
+	let far = false; // the list is the builder's: it is read again and again, also when it had no answer
 	async function load() {
 		if (inflight) { again = true; return; }
 		recheck?.(); recheck = null;
@@ -95,17 +112,20 @@ export function startFeed(o: FeedOpts): () => void {
 		try {
 			const r = await o.list();
 			if (stopped) return;
+			far = !!r.builder;
 			rows = r.requests;
 			stale = false;
 			o.onRows(rows, !!r.next_cursor);
 			// An event landed while the list was in flight: the list may predate it.
 			if (touched) again = true;
 		} catch (e) {
+			far ||= !!farTrouble(e) || noRight(e);
 			// The stream's state shows an outage. An answer that says no is not asked for again.
 			if (stale && !stopped && !refused(e)) recheck = schedule(() => { recheck = null; void load(); }, RETRY);
 		} finally { inflight = false; }
 		if (stopped) return;
 		if (again) { again = false; void load(); }
+		else if (!recheck && far) recheck = schedule(() => { recheck = null; void load(); }, FAR_RELOAD);
 		else if (!recheck && rows.some((r) => r.state === 'queued')) recheck = schedule(() => { recheck = null; void load(); }, QUEUED_RELOAD);
 	}
 

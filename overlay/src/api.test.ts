@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, isUnauth, loginUrl, makeClient, originOf } from './api';
+import { ApiError, isUnauth, loginUrl, makeClient, NoAnswer, originOf } from './api';
 
 const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
 
@@ -36,6 +36,15 @@ describe('client', () => {
 		const e = await makeClient('', f as never).get('r1').catch((x) => x);
 		expect(e).toBeInstanceOf(ApiError);
 		expect(e.body.current.round).toBe(2);
+	});
+});
+
+describe('no answer', () => {
+	it('is said when the builder behind this instance gave none, and only then', async () => {
+		const answer = (status: number, code: string) => makeClient('', (async () => new Response(JSON.stringify({ error: { code, message: 'm' } }), { status })) as never)
+			.create({ text: 't', where: { page: '/' }, files: [] }).catch((x) => x);
+		expect(await answer(504, 'no_answer')).toBeInstanceOf(NoAnswer);
+		expect(await answer(503, 'no_builder')).toBeInstanceOf(ApiError);
 	});
 });
 

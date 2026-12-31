@@ -27,6 +27,12 @@ const (
 	CodeWrongInstance = "wrong_instance" // 403: the newest go-ahead doesn't name it, or it is the builder
 	CodeNoGoAhead     = "no_go_ahead"    // 409: the builder has none yet that says what is whose
 	CodeBusy          = "busy"           // 503: too many calls of it at once, or one too soon
+
+	// From an instance to its pages, about the builder that it passes requests on to.
+	CodeNoBuilder = "no_builder" // 503: the builder can't be reached, and nothing was sent
+	CodeNoAnswer  = "no_answer"  // 504: it didn't answer, and may or may not have the request
+	CodeNotTaken  = "not_taken"  // 409: it takes no request from this instance
+	CodeNoRight   = "no_right"   // 409: the instance's token is for reports only, as nobody gave it more
 )
 
 var statuses = map[string]int{
@@ -45,6 +51,10 @@ var statuses = map[string]int{
 	CodeWrongInstance:   http.StatusForbidden,
 	CodeNoGoAhead:       http.StatusConflict,
 	CodeBusy:            http.StatusServiceUnavailable,
+	CodeNoBuilder:       http.StatusServiceUnavailable,
+	CodeNoAnswer:        http.StatusGatewayTimeout,
+	CodeNotTaken:        http.StatusConflict,
+	CodeNoRight:         http.StatusConflict,
 }
 
 // Error is a failure the client sees. Its body is ErrorBody.

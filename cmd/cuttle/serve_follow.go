@@ -157,12 +157,15 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	status := func(ctx context.Context) api.InstanceStatus {
 		st, n := inst.Status(ctx), fo.News()
 		if reports != nil {
-			n.Reports = reports.News()
+			n.Reports, n.Requests = reports.News(), true
 		}
 		st.Follows, st.Runners = &n, []api.RunnerStatus{}
 		return st
 	}
 	svc := &follow.Service{Status: status}
+	if reports != nil {
+		svc.Filer = filerOf(reports)
+	}
 	fr := &front.Front{Service: svc, Token: token, Name: name, User: "admin", Origins: inst.Origins, Instance: status,
 		Assets: front.AssetHandler(overlay.Dist()), SpoolDir: filepath.Join(state, "spool"),
 		Secure: strings.HasPrefix(at.origin, "https://"), Logf: logf}
@@ -172,7 +175,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	}
 	signIn.Store(fr)
 	srv := &http.Server{Handler: fr.Handler(), ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
+		ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
 
 	var all sync.WaitGroup
 	defer all.Wait() // before inst.Close stops the units, so nothing starts one after it

@@ -1,0 +1,7 @@
+{
+  "requests": [
+    {"id": "r-20261231-0004", "title": "Show the run hours", "state": "queued", "round": 0, "cost_usd": 0, "by": "", "created_at": "2026-12-31T14:00:00Z", "updated_at": "2026-12-31T14:00:00Z", "unit": "well-1", "flags_count": 0, "waiting": "runner"},
+    {"id": "r-20261230-0002", "title": "Rename the pump", "state": "review", "round": 0, "cost_usd": 0, "by": "", "created_at": "2026-12-30T09:00:00Z", "updated_at": "2026-12-30T10:00:00Z", "unit": "", "flags_count": 0}
+  ],
+  "builder": {"front": "https://cuttle.example"}
+}

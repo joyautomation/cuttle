@@ -5,6 +5,7 @@
 # Run by another job, which fails if they don't pass there.
 TestDiagramFrameInBrowser: run by the overlay job
 TestRefreshWithAWorkerInBrowser: run by the overlay job
+TestRequestsFromAnInstancesPageInBrowser: run by the overlay job
 TestGateRunsAUnitWithTheLimitOn: run by the ubuntu-limit job
 TestGuestFromTheSetup: run by the guest workflow
 TestFirewallFromTheSetup: run by the guest workflow

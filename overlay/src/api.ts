@@ -39,7 +39,8 @@ export interface Client {
 	events(id: string): Promise<EventsResponse>;
 	/** The old values behind the names in Detail.apply's lost. */
 	lost(id: string): Promise<LostResponse>;
-	create(f: { text: string; where: Where; files: File[]; crop?: Blob }): Promise<{ id: string }>;
+	/** before: nothing was filed, id is the same request, sent a moment ago */
+	create(f: { text: string; where: Where; files: File[]; crop?: Blob }): Promise<{ id: string; before?: boolean }>;
 	answer(id: string, answers: { q: string; a: string }[]): Promise<Detail>;
 	/** round: the one that the card showed, whose questions a number in the text means. */
 	comment(id: string, text: string, round?: number): Promise<Detail>;
@@ -79,7 +80,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		const ac = new AbortController();
 		const t = setTimeout(() => ac.abort(), limit);
 		try { return await call<T>(p, { method: 'POST', ...init, signal: ac.signal }); }
-		catch (e) { throw ac.signal.aborted && !(e instanceof ApiError) ? new NoAnswer() : e; }
+		catch (e) { throw (e instanceof ApiError ? e.body.code === 'no_answer' : ac.signal.aborted) ? new NoAnswer() : e; }
 		finally { clearTimeout(t); }
 	}
 	async function call<T>(p: string, init: RequestInit = {}): Promise<T> {

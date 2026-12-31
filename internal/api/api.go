@@ -96,6 +96,8 @@ type CreateResponse struct {
 	// Already is set when nothing was filed: an agent or an instance filed the same a
 	// moment ago, and this is the state that request, ID, is in now.
 	Already store.State `json:"-"`
+	// Before: Already, for a page of an instance that passes requests on.
+	Before bool `json:"before,omitempty"`
 }
 
 // ListQuery is GET /requests?cursor=&limit=.
@@ -144,6 +146,15 @@ type Summary struct {
 type ListResponse struct {
 	Requests   []Summary `json:"requests"`
 	NextCursor string    `json:"next_cursor,omitempty"`
+	// Builder is there on an instance that passes requests on: Requests are then those that it
+	// filed, with nothing but what FiledRequest has.
+	Builder *BuilderPage `json:"builder,omitempty"`
+}
+
+// BuilderPage is where the requests that an instance filed are read and decided.
+type BuilderPage struct {
+	// Front is FiledList.Front.
+	Front string `json:"front,omitempty"`
 }
 
 // Detail is GET /requests/{id}, and the answer to every POST on a request.
@@ -738,7 +749,7 @@ type InstanceStatus struct {
 	// NautRepointed or NautChanged. Until a restart, failed checks can't be approved.
 	NautMoved string `json:"naut_moved,omitempty"`
 	// Follows is there on an instance that runs what another one, the builder, has signed.
-	// Requests are made and approved on the builder then, and not here.
+	// Requests are approved on the builder then, and not here.
 	Follows *Follows `json:"follows,omitempty"`
 	// Instances are the ones that follow this builder, by name, as they report themselves.
 	// They are on GET /instance and its event only, which no unit's page can read.
@@ -854,6 +865,8 @@ type Follows struct {
 	NextTry *time.Time `json:"next_try,omitempty"`
 	// Reports is there when this instance tells the builder what it runs.
 	Reports *Reports `json:"reports,omitempty"`
+	// Requests: this instance passes the requests of its pages on to the builder.
+	Requests bool `json:"requests,omitempty"`
 }
 
 // Reports is how a following instance's reports to the builder go.

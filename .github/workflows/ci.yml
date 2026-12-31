@@ -434,3 +434,10 @@ jobs:
         env:
           CUTTLE_TEST_BROWSER: "1"
         run: go test -count=1 -run 'DiagramFrame|DiagramAsset|WorkerInBrowser' ./internal/front ./internal/proxy
+      # Two real serves and a browser on two hosts. Their agent runs under bubblewrap (see go-part).
+      - if: steps.has.outputs.yes
+        run: bash .github/apt-install.sh bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 && bash .github/test-machine.sh
+      - if: steps.has.outputs.yes
+        env:
+          CUTTLE_TEST_BROWSER: "1"
+        run: go test -count=1 -timeout 10m -run 'InstancesPageInBrowser' ./cmd/cuttle

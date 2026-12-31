@@ -11,14 +11,23 @@ import (
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
-// Service is what a following instance answers on the API: how its units are, and nothing of
-// requests. Those are made, checked and approved on the builder.
+// Service is what a following instance answers on the API: how its units are. Requests are
+// checked and approved on the builder. With a Filer its pages can file them there, and see
+// what became of those.
 type Service struct {
 	Status func(ctx context.Context) api.InstanceStatus
+	// Filer passes requests on to the builder. Nil: none can be made here.
+	Filer Filer
 
 	mu   sync.Mutex
 	seq  uint64
 	subs map[chan api.StreamEvent]bool
+}
+
+// Filer is report.Filer.
+type Filer interface {
+	Create(ctx context.Context, unit string, in api.CreateInput) (api.FiledResponse, error)
+	Filed(ctx context.Context) (api.FiledList, error)
 }
 
 var _ api.Service = (*Service)(nil)
@@ -37,7 +46,11 @@ func (s *Service) Publish(st api.InstanceStatus) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seq++
-	e := api.StreamEvent{Seq: strconv.FormatUint(s.seq, 10), Name: api.EventInstance, Instance: &st}
+	s.send(api.StreamEvent{Seq: strconv.FormatUint(s.seq, 10), Name: api.EventInstance, Instance: &st})
+}
+
+// send gives e to every page that is open. s.mu is held.
+func (s *Service) send(e api.StreamEvent) {
 	for ch := range s.subs {
 		select {
 		case ch <- e:
@@ -74,12 +87,42 @@ func (s *Service) Subscribe(ctx context.Context, c api.Caller, last string) (<-c
 	return ch, nil
 }
 
-func (*Service) Create(context.Context, api.Caller, api.CreateInput) (api.CreateResponse, error) {
-	return api.CreateResponse{}, no()
+// Create implements api.Service: it files the request on the builder. The unit is the one
+// whose page the call came from.
+func (s *Service) Create(ctx context.Context, c api.Caller, in api.CreateInput) (api.CreateResponse, error) {
+	if s.Filer == nil || c.From != authz.Front && c.From != authz.Unit {
+		return api.CreateResponse{}, no()
+	}
+	r, err := s.Filer.Create(ctx, c.Unit, in)
+	if err != nil {
+		return api.CreateResponse{}, err
+	}
+	// The builder sends no events here: the open pages read their list again.
+	s.mu.Lock()
+	s.send(api.StreamEvent{Name: api.EventReset})
+	s.mu.Unlock()
+	return api.CreateResponse{ID: r.ID, Before: r.Already}, nil
 }
 
-func (*Service) List(context.Context, api.Caller, api.ListQuery) (api.ListResponse, error) {
-	return api.ListResponse{}, no()
+// List implements api.Service: what this instance filed. A unit's page gets its own unit's,
+// as on the builder.
+func (s *Service) List(ctx context.Context, c api.Caller, _ api.ListQuery) (api.ListResponse, error) {
+	if s.Filer == nil || c.From != authz.Front && c.From != authz.Unit {
+		return api.ListResponse{}, no()
+	}
+	l, err := s.Filer.Filed(ctx)
+	if err != nil {
+		return api.ListResponse{}, err
+	}
+	out := api.ListResponse{Requests: []api.Summary{}, Builder: &api.BuilderPage{Front: l.Front}}
+	for _, r := range l.Requests {
+		if c.From == authz.Unit && r.Unit != c.Unit {
+			continue
+		}
+		out.Requests = append(out.Requests, api.Summary{ID: r.ID, Title: r.Title, State: r.State, Unit: r.Unit,
+			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Waiting: r.Waiting})
+	}
+	return out, nil
 }
 
 func (*Service) Get(context.Context, api.Caller, string) (api.Detail, error) {
