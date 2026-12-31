@@ -115,7 +115,7 @@ func (s *Service) Filed(ctx context.Context, c api.Caller) ([]api.FiledRequest, 
 // what was kept of each when it was filed and reads none: the caller holds createMu.
 func sameFiles(was store.Request, st *staged) bool {
 	return slices.EqualFunc(was.Attachments, st.atts, func(a, b store.Attachment) bool {
-		return a.Name == b.Name && a.Mime == b.Mime && a.Kind == b.Kind && a.Size == b.Size && a.SHA256 != "" && a.SHA256 == b.SHA256
+		return a.Name == b.Name && a.Mime == b.Mime && a.Kind == b.Kind && a.Size == b.Size && a.SHA256 == b.SHA256
 	})
 }
 
