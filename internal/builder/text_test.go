@@ -142,6 +142,9 @@ func TestBriefNamesTheAllowedCommands(t *testing.T) {
 	if s := Brief(r, r.Rounds[0], "", "", false, false, false); strings.Contains(s, CheckCommand) || strings.Contains(s, RemoveCommand) {
 		t.Errorf("%s or %s stands in the brief of a runner that can't be told of it", CheckCommand, RemoveCommand)
 	}
+	if !strings.Contains(brief, "\nTake the folder away with `"+RemoveCommand+" units/<name>`: ") {
+		t.Error("the brief doesn't say how to take a unit away")
+	}
 	var named []string
 	for _, m := range regexp.MustCompile("(?m)^- `(naut [a-z]+) units/<unit>`$").FindAllStringSubmatch(brief, -1) {
 		named = append(named, m[1]+":*")

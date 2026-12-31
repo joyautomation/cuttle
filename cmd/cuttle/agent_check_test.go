@@ -26,6 +26,12 @@ import (
 // said runs cuttle check here and returns its exit code and all that it printed.
 func said(t *testing.T, args ...string) (int, string) {
 	t.Helper()
+	return printed(t, func() int { return runCheck(args) })
+}
+
+// printed is what run returns and prints.
+func printed(t *testing.T, run func() int) (int, string) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +41,7 @@ func said(t *testing.T, args ...string) (int, string) {
 	defer func() { os.Stdout, os.Stderr = o, e }()
 	got := make(chan string)
 	go func() { b, _ := io.ReadAll(r); got <- string(b) }()
-	code := runCheck(args)
+	code := run()
 	w.Close()
 	return code, <-got
 }
@@ -358,5 +364,57 @@ echo '@cost 0.01'
 	}
 	if files := git("ls-tree", "-r", "--name-only", "req/"+id); strings.Contains(files, "trial.st") || !strings.Contains(files, "units/lift/nautilus.yaml") {
 		t.Errorf("the branch has\n%s", files)
+	}
+}
+
+// Through a real serve, runner, sandbox and git, by the commands that the real agent has: a request takes a unit
+// away that was there before, all of it, and the card has the red flag for it.
+func TestAnAgentTakesAUnitAway(t *testing.T) {
+	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign:\n  - {unit: lift, on: a}\n  - {unit: tank, on: a}\n", map[string]string{
+		"units/lift/nautilus.yaml": "name: lift\n", "units/tank/nautilus.yaml": "name: tank\n", "units/tank/programs/main.st": "PROGRAM main\nEND_PROGRAM\n", "units/tank/a_test.yaml": "tests: []\n"})
+	e.cuttle = filepath.Join(e.bin, "cuttle-same")
+	if out, err := exec.Command("go", "build", "-ldflags", "-X main.versionForTests=v0.0.1-same", "-o", e.cuttle, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	agent := e.script("agent", `#!/bin/sh
+grep -q 'cuttle remove units/<name>' && echo "the brief NAMES it"
+cuttle remove units/tank/programs/main.st 2>&1 | sed 's/^/SAID /'
+cuttle remove units/tank/programs 2>&1 | sed 's/^/SAID /'
+cuttle remove units/tank 2>&1 | sed 's/^/SAID /'
+[ -e units/tank ] && echo "STILL there"
+sed -i '/unit: tank/d' system.yaml
+echo '@cost 0.01'
+`)
+	e.serve(nil)
+	token := filepath.Join(e.tmp, "r.token")
+	if out, err := exec.Command(e.cuttle, "runner-token", "add", "--state", e.state, "--name", "r", "--out", token).CombinedOutput(); err != nil {
+		t.Fatalf("runner-token add: %v\n%s", err, out)
+	}
+	start(t, "r", nil, e.cuttle, "runner", "--server", e.origin, "--token-file", token, "--fake-agent", agent, "--naut", e.naut, "--state", filepath.Join(e.tmp, "r-state"))
+	c, id := e.fileText("Take the unit tank away.")
+	var d api.Detail
+	waitFor(t, "the round's end", 2*time.Minute, func() bool {
+		d = c.detail(id)
+		return d.State == store.Questions || d.State == store.Review || d.State == store.Failed
+	})
+	if d.State != store.Review || len(d.Rounds) != 1 || !slices.ContainsFunc(d.Flags, func(f store.Flag) bool { return f.Kind == store.FlagUnitRemoved && f.Severity == store.Red }) {
+		t.Errorf("%s, %d rounds, flags %+v, checks %+v", d.State, len(d.Rounds), d.Flags, d.Rounds[0].Gate)
+	}
+	var said []string
+	for _, ev := range c.events(id).Events {
+		said = append(said, strings.Split(ev.Text, "\n")...)
+	}
+	for _, want := range []string{"the brief NAMES it", `SAID cuttle remove: NOTHING was removed: "units/tank/programs/main.st" was there when the round began`,
+		`SAID cuttle remove: NOTHING was removed: "units/tank/programs" is no file, and no whole unit`, "SAID cuttle remove: units/tank is gone"} {
+		if !slices.Contains(said, want) {
+			t.Errorf("no line %q in %q", want, said)
+		}
+	}
+	if slices.Contains(said, "STILL there") {
+		t.Error("the unit is still there")
+	}
+	out, err := exec.Command("git", "-C", e.repo, "ls-tree", "-r", "--name-only", "req/"+id).CombinedOutput()
+	if err != nil || strings.Contains(string(out), "units/tank") || !strings.Contains(string(out), "units/lift/nautilus.yaml") {
+		t.Errorf("the branch has, %v\n%s", err, out)
 	}
 }
