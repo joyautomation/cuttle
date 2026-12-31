@@ -86,7 +86,7 @@ type requestView struct {
 	NotBack []string `json:"old_values_could_not_be_put_back,omitempty"`
 	// NotConfirmed are units of the change that another instance runs.
 	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
-	// NoneRuns are units of the change that no instance runs.
+	// NoneRuns are units of the change that no instance ran when it was merged.
 	NoneRuns []string `json:"no_instance_runs,omitempty"`
 
 	Title        *words       `json:"title,omitempty"`
@@ -307,7 +307,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 	add(s, m, &mcp.Tool{
 		Name: "list_requests",
 		Description: "The requests to change this system, newest first, every unit's. " +
-			"When next_cursor is there, more follow: call again with it as cursor. waiting says why a queued request has no runner. The state merged says that main has the change and that no instance runs a unit of it, so nothing on the plant changed. via_agent names the token of the person's agent that filed it.",
+			"When next_cursor is there, more follow: call again with it as cursor. waiting says why a queued request has no runner. The state merged says that main has the change and that no instance ran a unit of it at that time, so nothing on the plant changed then. A later change that gives such a unit to an instance puts it on the plant. via_agent names the token of the person's agent that filed it.",
 		Annotations: readOnly("List requests"),
 	}, authz.List, func(ctx context.Context, c api.Caller, in listArgs) (listView, error) {
 		limit := in.Limit

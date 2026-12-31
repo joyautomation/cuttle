@@ -107,7 +107,7 @@
 			{/each}
 		</ol>
 		{#if waitsElsewhere(view)}<p>A step that waits only for other instances to confirm it counts as applied.</p>{/if}
-		{#if onlyMerged(view)}<p>A step that says Merged changed only units that no instance runs. The plan goes on after it.</p>{/if}
+		{#if onlyMerged(view)}<p>A step that says Merged changed only units that no instance ran then. The plan goes on after it.</p>{/if}
 		{#if view.end}
 			<div class="actions">
 				{#if sure}

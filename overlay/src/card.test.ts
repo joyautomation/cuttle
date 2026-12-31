@@ -95,7 +95,7 @@ describe('a revert whose checks failed', () => {
 	});
 	it('says who approved it so, until it is on the plant and after', () => {
 		const d = fx('detail_overrode');
-		for (const state of ['approved', 'applying', 'applied'] as const) expect(overrodeText({ ...d, state })).toMatch(/^Approved by admin although checks failed \(lift-station: .+, \d errors?.*\)\.$/);
+		for (const state of ['approved', 'applying', 'applied', 'merged'] as const) expect(overrodeText({ ...d, state })).toMatch(/^Approved by admin although checks failed \(lift-station: .+, \d errors?.*\)\.$/);
 		expect(overrodeText({ ...d, state: 'apply-failed' })).toBeUndefined();
 		expect(overrodeText(fx('detail_applied'))).toBeUndefined();
 	});
@@ -1051,8 +1051,8 @@ describe('units that another instance runs', () => {
 		const a = { ...apply, ok: false, elsewhere: away }, g = { phase: 'waiting', branch: 'b', announced: true, detail: 'Other instances can run this change already (pump on plc-2 not confirmed): x' };
 		expect(resultHead(a, 'unconfirmed', g)).toEqual({ tone: 'notice', text: `${g.detail}.`, whole: true });
 		expect(resultHead(a, 'unconfirmed', { ...g, main_pushed: true })).toEqual({ tone: 'notice', text: 'Merged; pump on plc-2 not confirmed.' });
-		expect(resultHead({ ...a, unassigned: ['tank'] }, 'unconfirmed', g).text).toBe(`${g.detail}. No instance runs tank.`);
-		expect(resultHead({ ...a, unassigned: ['tank'] }, 'unconfirmed', { ...g, main_pushed: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance runs tank.');
+		expect(resultHead({ ...a, unassigned: ['tank'] }, 'unconfirmed', g).text).toBe(`${g.detail}. No instance ran tank when this was merged.`);
+		expect(resultHead({ ...a, unassigned: ['tank'] }, 'unconfirmed', { ...g, main_pushed: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance ran tank when this was merged.');
 		expect(resultHead({ ...a, elsewhere: undefined }, 'apply-failed', g).text).toBe('Not applied to any unit.');
 	});
 	it('does not say that a stop takes the go-ahead back', () => {
@@ -1065,24 +1065,24 @@ describe('units that another instance runs', () => {
 	it('never says every unit when nothing runs one of them, or when there was none', () => {
 		const idle = { unassigned: ['tank', 'fan'] };
 		expect(resultHead(apply)).toEqual({ tone: 'notice', text: 'There was no unit to apply it to.' });
-		expect(resultHead({ ...apply, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
-		expect(resultHead({ ...some, ...idle, none_here: true })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
-		expect(resultHead({ ...some, units: [...some.units, { unit: 'pump', action: 'restart', ok: true } as never], ...idle })).toEqual({ tone: 'notice', text: 'Applied to every assigned unit. No instance runs tank, fan.' });
+		expect(resultHead({ ...apply, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance ran tank, fan when this was merged.' });
+		expect(resultHead({ ...some, ...idle, none_here: true })).toEqual({ tone: 'notice', text: 'Merged. No instance ran tank, fan when this was merged.' });
+		expect(resultHead({ ...some, units: [...some.units, { unit: 'pump', action: 'restart', ok: true } as never], ...idle })).toEqual({ tone: 'notice', text: 'Applied to every assigned unit. No instance ran tank, fan when this was merged.' });
 		// Cuttle ended in the middle, and its next start did it: the unit has the change, and nothing says that the apply went well.
-		const now = 'Every unit that is to run here is on this version now. No instance runs tank, fan.';
+		const now = 'Every unit that is to run here is on this version now. No instance ran tank, fan when this was merged.';
 		expect(resultHead({ ...some, ...idle })).toEqual({ tone: 'notice', text: now });
 		expect(resultHead({ ...some, units: [{ unit: 'pump', action: 'start', ok: true } as never], at_start: true, ...idle }).text).toBe(now);
-		expect(resultHead({ ...some, ...idle, ok: false })).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance runs tank, fan.' });
-		expect(resultHead({ ...some, ...idle, elsewhere: away }).text).toBe('Applied here; pump on plc-2 not confirmed. No instance runs tank, fan.');
-		expect(resultHead({ ...apply, ...idle, elsewhere: away, none_here: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance runs tank, fan.');
+		expect(resultHead({ ...some, ...idle, ok: false })).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance ran tank, fan when this was merged.' });
+		expect(resultHead({ ...some, ...idle, elsewhere: away }).text).toBe('Applied here; pump on plc-2 not confirmed. No instance ran tank, fan when this was merged.');
+		expect(resultHead({ ...apply, ...idle, elsewhere: away, none_here: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance ran tank, fan when this was merged.');
 	});
 	it('a change that is only merged can be reverted, and its revert put on the plant is not said to run there', () => {
 		const d = fx('detail_ahead_again');
 		delete d.again; delete d.apply!.elsewhere;
 		Object.assign(d.apply!, { ok: true, none_here: true, unassigned: ['tank'] });
-		expect(aheadLines(d)!.lines[0]).toMatch(/sent this revert to the plant on .*No instance runs tank\.$/);
+		expect(aheadLines(d)!.lines[0]).toMatch(/sent this revert to the plant on .*No instance ran tank when this was merged\.$/);
 		d.state = 'merged';
-		expect(aheadLines(d)!.lines[0]).toMatch(/sent this to the plant on .*No instance runs tank\.$/);
+		expect(aheadLines(d)!.lines[0]).toMatch(/sent this to the plant on .*No instance ran tank when this was merged\.$/);
 		expect(canRevert({ ...d, merge: 'm' })).toBe(true);
 		expect(stateLabel('merged')).toBe('Merged');
 	});
@@ -1227,7 +1227,7 @@ describe('what other instances report of a change', () => {
 		expect(resultHead(a, 'applied-here', undefined, ['plc-2'])).toEqual({ tone: 'notice', text: 'Applied here; reported running on plc-2.' });
 		// The good report has its own line, outside the red one.
 		expect(resultHead({ ...a, ok: false }, 'apply-failed', undefined, ['plc-2'])).toEqual({ tone: 'bad', text: 'Not applied to any unit.' });
-		expect(resultHead({ ...a, ok: false, units: [{} as never], unassigned: ['tank'] }, 'apply-failed', undefined, ['plc-2'])).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance runs tank.' });
+		expect(resultHead({ ...a, ok: false, units: [{} as never], unassigned: ['tank'] }, 'apply-failed', undefined, ['plc-2'])).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance ran tank when this was merged.' });
 		expect(resultHead(a, 'applied-here', undefined, []).text).toContain('not confirmed');
 	});
 });

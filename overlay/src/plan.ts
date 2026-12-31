@@ -27,7 +27,7 @@ export function planProblem(steps: string[]): string | undefined {
 const elsewhere = ['applied-here', 'unconfirmed'];
 /** Some step counts as applied while other instances haven't confirmed it. */
 export const waitsElsewhere = (v: PlanView) => !!v.states?.some((s) => elsewhere.includes(s));
-/** Some step changed only units that no instance runs. */
+/** Some step changed only units that no instance ran when it was merged. */
 export const onlyMerged = (v?: PlanView) => !!v?.states?.includes('merged');
 
 const count = (n: number) => (n === 1 ? '1 step' : `${n} steps`);
@@ -47,7 +47,7 @@ export function moved(steps: string[], i: number, by: -1 | 1): string[] {
 export function planSays(d: Detail): string {
 	const p = d.plan!;
 	switch (p.now) {
-		case 'runs': return 'Cuttle files the next step by itself when the one before it is applied.';
+		case 'runs': return 'Cuttle files the next step by itself when the one before it is applied or merged.';
 		case 'stopped': return `The plan is stopped: Cuttle files nothing. ${p.why ?? ''}`.trim();
 		case 'done': return onlyMerged(d.plan_view) ? 'Every step was applied, merged or left out.' : 'Every step was applied or left out.';
 		case 'ended': return 'The plan was ended: nothing that is left is filed.';

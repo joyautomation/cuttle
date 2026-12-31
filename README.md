@@ -413,9 +413,10 @@ the agent name a unit on another instance as not confirmed, never as applied. A 
 that units on other instances can run it.
 
 A change can touch only units that `system.yaml` gives to no instance. The card and the agent then say **merged**, not
-applied, and name them. A program that waits for `applied` over MCP must take `merged` too. A service still reads
-`applied` there: it says that Cuttle has finished with the change. The result's list `unassigned` says which units
-nothing runs, so look at it before you call a unit changed.
+applied, and name them. If a later change gives such a unit to an instance, it runs there with this change in it, and
+the card of this one still says merged. A program that waits for `applied` over MCP must take `merged` too. A service
+still reads `applied` there: it says that Cuttle has finished with the change. The result's list `unassigned` says
+which units nothing ran at that time, so look at it before you call a unit changed.
 
 ## What does not work yet
 

@@ -898,7 +898,7 @@ export const awayText = (e: Elsewhere[]): string =>
 	`${e.map((x) => (x.removed ? `${clean(x.unit)} (removed from ${clean(x.on)})` : `${clean(x.unit)} on ${clean(x.on)}`)).join(', ')} not confirmed`;
 
 /** Names the units of a change that nothing runs. */
-const idleText = (units: string[]): string => `No instance runs ${units.map(clean).join(', ')}.`;
+const idleText = (units: string[]): string => `No instance ran ${units.map(clean).join(', ')} when this was merged.`;
 
 /** In place of "not confirmed", while each instance says now that it runs the change and is well. Its word: never "applied". */
 export const reportedText = (on: string[]): string => `reported running on ${on.length < 3 ? on.map(clean).join(' and ') : `${on.length} instances`}`;

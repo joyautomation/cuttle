@@ -106,6 +106,9 @@ func TestAChangeOfAUnitThatNobodyRuns(t *testing.T) {
 	if d, err := s.Get(e.ctx, front, id); err != nil || d.State != store.Merged {
 		t.Errorf("the card: %v %s", err, d.State)
 	}
+	if l, err := s.List(e.ctx, front, api.ListQuery{Limit: 10}); err != nil || len(l.Requests) != 1 || l.Requests[0].State != store.Merged {
+		t.Errorf("the list: %v %+v", err, l.Requests)
+	}
 	// With no unit at all the card still gets a list.
 	if _, err := e.st.Update(id, func(r *store.Request) error { r.Apply.Units = nil; return nil }); err != nil {
 		t.Fatal(err)
@@ -306,17 +309,18 @@ func TestAServiceGetsTheUnitsThatNobodyRuns(t *testing.T) {
 	}
 	r := e.get(made.ID)
 	r.State, r.Merge = store.Applied, "c"
-	r.SetResult(contract.ApplyResult{Commit: "c", OK: true, NoneHere: true, Unassigned: []string{"spare"}})
+	r.SetResult(contract.ApplyResult{Commit: "c", OK: true, NoneHere: true, Unassigned: []string{"spare", "sp\nare\u202e"}})
 	e.put(r)
+	want := []string{"spare", Name("sp\nare\u202e")} // a folder's name can hold any letters
 	st, err := s.Request(e.ctx, reef, made.ID)
-	if err != nil || st.State != store.Applied || !st.Apply.OK || !slices.Equal(st.Apply.Unassigned, []string{"spare"}) {
+	if err != nil || st.State != store.Applied || !st.Apply.OK || !slices.Equal(st.Apply.Unassigned, want) {
 		t.Errorf("%v %+v %+v", err, st, st.Apply)
 	}
 	lc, err := s.Lifecycle(e.ctx, reef, made.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if last := lc.Events[len(lc.Events)-1]; lc.State != store.Applied || last.Kind != api.LifeApplied || last.OK == nil || !*last.OK || !slices.Equal(last.Unassigned, []string{"spare"}) {
+	if last := lc.Events[len(lc.Events)-1]; lc.State != store.Applied || last.Kind != api.LifeApplied || last.OK == nil || !*last.OK || !slices.Equal(last.Unassigned, want) {
 		t.Errorf("%s %+v", lc.State, last)
 	}
 	if v, err := s.InstanceV1(e.ctx, reef); err != nil || len(v.Requests) != 1 || v.Requests[0].State != store.Applied {
