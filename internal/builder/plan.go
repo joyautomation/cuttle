@@ -44,7 +44,7 @@ const (
 
 When the request is too big for one change, write %s at the root of the tree and change nothing else. A person edits and approves the list, and each step then becomes a request of its own, built after the one before it is on the plant.
 - Write one numbered item (1., 2., 3.) per step, at most %d, in the order to build them. Each is about one unit and one concern, and leaves a plant that works.
-- A step's text is all that its agent gets: it sees neither this request, nor its attachments, nor the other steps. Say in plain sentences what the step has to do, with the names, sizes and limits that it needs, in at most %d characters. Say what, not how.
+- A step's text is all that its agent gets: it sees neither this request, nor its attachments, nor the other steps. Say in plain sentences what the step has to do, with the names, sizes and limits that it needs, in at most %d characters. Keep the person's own words for those, so that they can be found again. Say what, not how.
 - When something important is open, ask first, in QUESTIONS.md and without a plan: a plan beside questions is thrown away. Write it in the round after the answers.
 - Never write a plan beside a change: the checks refuse it. A request that fits in one change needs no plan.
 `
