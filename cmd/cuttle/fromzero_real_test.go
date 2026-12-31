@@ -4,10 +4,13 @@ package main
 // cuttle serve with the real naut; a script stands in for the agent.
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +19,9 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/store"
 )
+
+// pagePart is a file that a file of naut's page loads.
+var pagePart = regexp.MustCompile(`["'/]([A-Za-z0-9_-]+\.js)["']`)
 
 // Each request builds on what the one before it left, passes the checks at the first try, and runs. Each
 // revert, the newest first, gives back the very files of before, and the last one a plant with no unit.
@@ -57,23 +63,75 @@ func TestSevenRequestsFromNothing(t *testing.T) {
 	}
 	set := func(tag, v string) { t.Helper(); l.write(fmt.Sprintf(`{"name":%q,"value":%s}`, tag, v)) }
 
+	get := func(path string) []byte {
+		t.Helper()
+		resp, err := http.Get("http://" + nautAddr(t, l.one()) + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %v", path, resp.StatusCode, err)
+		}
+		return b
+	}
+	// alarm waits until naut's alarm is there, or is no longer.
+	alarm := func(id string, want bool) {
+		t.Helper()
+		waitFor(t, fmt.Sprintf("alarm %s %v", id, want), 30*time.Second, func() bool {
+			var v struct {
+				Alarms []struct {
+					ID   string
+					Cond bool
+				}
+			}
+			if err := json.Unmarshal(get("/api/alarms"), &v); err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range v.Alarms {
+				if a.ID == id {
+					return a.Cond == want
+				}
+			}
+			return !want
+		})
+	}
+	// page is the program of the unit's page: app.js and all that it loads. The drawing is in it.
+	page := func() string {
+		t.Helper()
+		var all strings.Builder
+		todo := []string{"app.js"}
+		for i := 0; i < len(todo); i++ {
+			js := string(get("/" + todo[i]))
+			all.WriteString(js + "\n")
+			for _, m := range pagePart.FindAllStringSubmatch(js, -1) {
+				if f := "_app/" + m[1]; !slices.Contains(todo, f) {
+					todo = append(todo, f)
+				}
+			}
+		}
+		return all.String()
+	}
+
 	steps := []struct {
 		text string
+		adds string // a tag that it brings
 		runs func() // what the plant does now that it didn't before
 	}{
-		{"I have a drinking water tank, 5 m high. The town draws from it. Show me the level.", func() {
+		{"I have a drinking water tank, 5 m high. The town draws from it. Show me the level.", "Level", func() {
 			set("Draw", "0")
 			set("SimLevel", "2.5")
 			is("Level", "2.5")
 		}},
-		{"Two pumps fill it, 40 litres a second each. Let me start and stop them.", func() {
+		{"Two pumps fill it, 40 litres a second each. Let me start and stop them.", "P1_Hand", func() {
 			is(pump2, "false")
 			set("P2_Hand", "true")
 			is(pump2, "true")
 			set("P2_Hand", "false")
 			is(pump2, "false")
 		}},
-		{"Keep it between 3 and 4 metres with one pump, and take turns.", func() {
+		{"Keep it between 3 and 4 metres with one pump, and take turns.", "Auto", func() {
 			set("SimLevel", "2")
 			is(pump1, "true")
 			set("SimLevel", "4.5")
@@ -82,7 +140,7 @@ func TestSevenRequestsFromNothing(t *testing.T) {
 			is(pump2, "true")
 			is(pump1, "false")
 		}},
-		{"If a pump doesn't start, use the other.", func() {
+		{"If a pump doesn't start, use the other.", "P1_Failed", func() {
 			set("SimP1_Stuck", "true")
 			set("SimP2_Stuck", "true")
 			set("SimLevel", "2")
@@ -95,24 +153,56 @@ func TestSevenRequestsFromNothing(t *testing.T) {
 			is("P2_Failed", "false")
 			set("Reset", "false")
 		}},
-		{"Warn me when it is too low or too high.", func() {
+		{"Warn me when it is too low or too high.", "TooLow", func() {
 			set("SimLevel", "1")
 			is("TooLow", "true")
+			alarm("TANK_LOW", true)
+			alarm("TANK_HIGH", false)
+			set("SimLevel", "4.7")
+			is("TooHigh", "true")
+			alarm("TANK_HIGH", true)
+			alarm("TANK_LOW", false)
 		}},
-		{"It must never overflow, and don't trust a dead level sensor.", func() {
+		{"It must never overflow, and don't trust a dead level sensor.", "LevelBad", func() {
 			set("Auto", "false")
 			set("P1_Hand", "true")
 			set("SimLevel", "3")
 			is(pump1, "true")
 			set("SimLevelDead", "true")
 			is(pump1, "false")
+			alarm("LEVEL_BAD", true)
 			set("SimLevelDead", "false")
 			is(pump1, "true")
+			alarm("LEVEL_BAD", false)
+			// Nobody draws, and both pumps are left on by hand: in five seconds they fill the last bit.
+			set("P2_Hand", "true")
+			is(pump2, "true")
+			set("SimLevel", "4.78125")
+			is(pump1, "false")
+			is(pump2, "false")
+			if v := l.tag("tags", "Level"); !strings.HasPrefix(v, "4.8") {
+				t.Errorf("the pumps stopped at %s m", v)
+			}
+			set("SimLevel", "4.75") // a little lower isn't enough, or they would start and stop all the time
+			is("Level", "4.75")
+			if v := l.tag("tags", pump1); v != "false" {
+				t.Errorf("at 4.75 m again the pump runs: %s", v)
+			}
+			set("SimLevel", "4.5")
+			is(pump1, "true")
+			is(pump2, "true")
 			set("P1_Hand", "false")
+			set("P2_Hand", "false")
 		}},
-		{"Draw it.", func() {
+		{"Draw it.", "LevelPct", func() {
 			set("SimLevel", "5")
 			is("LevelPct", "100")
+			js := page()
+			for _, want := range []string{`id:"TK1",component:"Tank"`, `levelPct:"LevelPct"`} {
+				if !strings.Contains(js, want) {
+					t.Errorf("the unit's page, %d bytes, doesn't have %s", len(js), want)
+				}
+			}
 		}},
 	}
 
@@ -176,6 +266,9 @@ func TestSevenRequestsFromNothing(t *testing.T) {
 	}
 	for n := len(steps) - 1; n >= 0; n-- {
 		what := "revert of: " + steps[n].text
+		if l.tag("tags", steps[n].adds) == "null" {
+			t.Errorf("%s: the running unit has no %s before it", what, steps[n].adds)
+		}
 		id := l.revert(ids[n])
 		passed(what, l.c.detail(id))
 		applied(what, id)
@@ -183,11 +276,13 @@ func TestSevenRequestsFromNothing(t *testing.T) {
 		if !slices.Equal(got, before[n]) {
 			t.Fatalf("%s: main has other files than before it:\n%s\nbefore:\n%s", what, strings.Join(got, "\n"), strings.Join(before[n], "\n"))
 		}
-		if !slices.Contains(records, ".cuttle/requests/"+ids[n]+".md") {
-			t.Errorf("%s: its record is gone: %q", what, records)
+		for i, id := range ids {
+			if !slices.Contains(records, ".cuttle/requests/"+id+".md") {
+				t.Errorf("%s: the record of %q is gone: %q", what, steps[i].text, records)
+			}
 		}
-		if n > 0 {
-			l.one()
+		if n > 0 { // the unit that runs is the one of before too
+			is(steps[n].adds, "null")
 		}
 	}
 	if ps := controllers(t, l.state); len(ps) != 0 {

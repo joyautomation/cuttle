@@ -175,14 +175,22 @@ X
 elif asked 'It must never overflow'; then
   tag 'name: LevelBad, role: state, type: BOOL, init: false, desc: "The level sensor gives no value"'
   tag 'name: SimLevelDead, role: setpoint, type: BOOL, init: false, desc: "Simulation: the level sensor gives no value"'
-  sed -i 's/^Level := .*/LevelBad := SimLevelDead;\nIF NOT LevelBad THEN Level := LIMIT(0.0, SimLevel, 5.0); END_IF;/; s/_Run := NOT/_Run := NOT LevelBad AND Level < 4.8 AND NOT/' $u/control.st
+  tag 'name: Full, role: state, type: BOOL, init: false, desc: "The level reached 4.8 m, and no pump runs until it is under 4.6 m"'
+  sed -i 's/^Level := .*/LevelBad := SimLevelDead;\nIF NOT LevelBad THEN Level := LIMIT(0.0, SimLevel, 5.0); END_IF;\nIF Level >= 4.8 THEN Full := TRUE; ELSIF Level < 4.6 THEN Full := FALSE; END_IF;/; s/_Run := NOT/_Run := NOT LevelBad AND NOT Full AND NOT/' $u/control.st
+  sed -i 's/^  defs:/&\n    - { id: LEVEL_BAD, tag: LevelBad, name: Level sensor gives no value, priority: high, on-delay: 2s }/' $u/nautilus.yaml
   cat > $u/safe_test.yaml <<'X'
 tests:
-  - name: no pump runs over 4.8 m, not by hand either
+  - name: over 4.8 m no pump runs until it is under 4.6 m, not by hand either
     given: { SimLevel: 4.9, Draw: 0.0, Auto: false, P1_Hand: true, P2_Hand: true }
     steps:
       - advance: 1s
         expect: [NOT P1_Run, NOT P2_Run]
+      - given: { SimLevel: 4.7 }
+        advance: 1s
+        expect: [NOT P1_Run, NOT P2_Run]
+      - given: { SimLevel: 4.5 }
+        advance: 1s
+        expect: [P1_Run, P2_Run]
   - name: a dead sensor stops the pumps
     given: { SimLevel: 2.0 }
     steps:
