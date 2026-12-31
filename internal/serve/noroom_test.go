@@ -62,6 +62,8 @@ func TestNoRoomInTheMiddleOfAPutBack(t *testing.T) {
 		"the copy fits":      {nil, "c1>c2 start, c2>c1 failed, c1>c2 notrun"},
 		"only its mark fits": {[]string{kindFailed}, "c1>c2 start, c2>c1 nocopy, c1>c2 notrun"},
 		"not even its mark":  {[]string{kindFailed, kindNoCopy}, "c1>c2 start"},
+		"the copy fits, and not that it says nothing":      {[]string{kindNotRun}, "c1>c2 start"},
+		"only its mark fits, and not that it says nothing": {[]string{kindFailed, kindNotRun}, "c1>c2 start"},
 	} {
 		setUp := func(t *testing.T, s *savedHost) (on *bool) {
 			on = new(bool)
@@ -84,7 +86,7 @@ func TestNoRoomInTheMiddleOfAPutBack(t *testing.T) {
 			s.revertHistory()
 			setUp(t, s)
 			ua := s.apply("c2", "", nil)
-			if ua.OK || !strings.Contains(ua.Error, "before this start could not be put back: ") || !strings.HasSuffix(ua.Error, errFull.Error()) || strings.Contains(ua.Error, s.h.StateDir) {
+			if ua.OK || !ua.NotBack || !strings.Contains(ua.Error, "before this start could not be put back: ") || !strings.HasSuffix(ua.Error, errFull.Error()) || strings.Contains(ua.Error, s.h.StateDir) {
 				t.Errorf("%+v", ua)
 			}
 			if s.saved() != stateB || wrote(s.h.copies("u")) != "c2" || !strings.HasSuffix(s.kinds(), c.marks) {
@@ -94,7 +96,7 @@ func TestNoRoomInTheMiddleOfAPutBack(t *testing.T) {
 				t.Error("the card of c4 says that the values are its own")
 			}
 			ua = s.apply("c4", "", nil)
-			if !ua.OK || s.has() != freshStart || !hasLine(ua.Lost, contract.LostRemade) || hasLine(ua.Lost, contract.LostNotBack) || !s.hasCopy(stateA) {
+			if !ua.OK || ua.NotBack || s.has() != freshStart || !hasLine(ua.Lost, contract.LostRemade) || hasLine(ua.Lost, contract.LostNotBack) || !s.hasCopy(stateA) {
 				t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
 			}
 		})
@@ -103,7 +105,7 @@ func TestNoRoomInTheMiddleOfAPutBack(t *testing.T) {
 			s.runsA()
 			setUp(t, s)
 			ua := s.apply("c2", "c1", nil)
-			if !ua.RolledBack || s.has() != stateB || ua.Undone == nil || ua.Undone.Back || !s.hasCopy(stateA) {
+			if !ua.RolledBack || !ua.NotBack || s.has() != stateB || ua.Undone == nil || ua.Undone.Back || !s.hasCopy(stateA) {
 				t.Fatalf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
 			}
 			if wrote(s.h.copies("u")) != "c1" || !s.hasCopy(stateB) {
@@ -113,6 +115,89 @@ func TestNoRoomInTheMiddleOfAPutBack(t *testing.T) {
 				t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
 			}
 		})
+	}
+}
+
+// The disk takes neither a copy of what c2 left nor its mark, and would take the old values: they stay out, as
+// they would count as c2's.
+func TestOldValuesStayOutWhenNothingCanSayWhoseTheyAre(t *testing.T) {
+	for _, next := range []string{"c4", "c2"} {
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.revertHistory()
+		s.failedSaves()
+		on := false
+		alsoOnStep(t, "noted", func() { on = true })
+		alsoOnStep(t, "put back", func() { on = false })
+		refuses(t, &on, func(path string) bool {
+			return strings.HasSuffix(path, "."+kindFailed+".json") || strings.HasSuffix(path, "."+kindNoCopy+".json")
+		})
+		ua := s.apply("c2", "", nil)
+		if ua.OK || !ua.NotBack || !strings.Contains(ua.Error, "could not be put back: what the failed version saved can't be copied: ") || strings.Contains(ua.Error, s.h.StateDir) {
+			t.Errorf("%+v", ua)
+		}
+		if s.saved() != stateB || wrote(s.h.copies("u")) != "c2" || !s.hasCopy(stateA) {
+			t.Errorf("saved %q (%s)", s.saved(), s.kinds())
+		}
+		if next == "c2" {
+			s.r.Host = sickHost{s.h, nil}
+		}
+		// c2 too tells what of the earlier unit it didn't take over: its first result was of a failed start.
+		ua = s.apply(next, "", nil)
+		if want := map[string]string{"c4": freshStart, "c2": stateB}[next]; !ua.OK || ua.NotBack || s.has() != want || !hasLine(ua.Lost, contract.LostRemade) || !s.hasCopy(stateA) {
+			t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+		}
+	}
+}
+
+// The mark can't be written, and what the copy of the failed version's values holds is nowhere else: it stays.
+func TestACopyThatIsTheOnlyOneStays(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.failedSaves()
+	if ua := s.apply("c2", "c1", nil); !ua.RolledBack || s.saved() != stateA {
+		t.Fatalf("%+v", ua)
+	}
+	c, on := s.h.newest("u"), true
+	if c.kind != kindFailed {
+		t.Fatalf("this shows nothing: %s", s.kinds())
+	}
+	refuses(t, &on, func(path string) bool { return strings.HasSuffix(path, "."+kindNotRun+".json") })
+	kinds := s.kinds()
+	if s.h.stillOf("u", c); s.kinds() != kinds || !s.hasCopy(stateB) {
+		t.Errorf("%s, not %s", s.kinds(), kinds)
+	}
+}
+
+// The old version had saved nothing, and what c2 left can neither be taken away nor read: that it can't be read
+// doesn't say that it is gone.
+func TestAFileThatCannotBeReadIsNotTakenForPutBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	h := &NautHost{StateDir: t.TempDir(), Sup: NewSupervisor(nil)}
+	path := h.retainPath("u")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Dir(path), 0o700))
+	_, err := h.keepBefore("u", "c1", kindStart, false)
+	must(err)
+	k, err := h.keepBefore("u", "c2", kindStart, true)
+	must(err)
+	must(os.WriteFile(path, []byte(stateB), 0o600))
+	must(os.WriteFile(filepath.Join(h.beforeDir("u"), noteFile), []byte(k.Copy), 0o600))
+	_, err = h.addCopy("u", "c1", kindFailed, false)
+	must(err)
+	must(os.Chmod(path, 0))
+	must(os.Chmod(filepath.Dir(path), 0o500))
+	t.Cleanup(func() { os.Chmod(filepath.Dir(path), 0o700) })
+	back, err := h.finishRestore("u")
+	if back || err == nil || wrote(h.copies("u")) != "c2" {
+		t.Errorf("back %v, %v, the file counts as %s's", back, err, wrote(h.copies("u")))
 	}
 }
 
@@ -134,7 +219,7 @@ func TestAPutBackThatIsThereIsDone(t *testing.T) {
 	})
 	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
 	ua := s.apply("c2", "", nil)
-	if ua.OK || !there || !strings.HasSuffix(ua.Error, "are back in their place") || !strings.Contains(b.String(), "a power cut now can undo that") {
+	if ua.OK || ua.NotBack || !there || !strings.HasSuffix(ua.Error, "are back in their place") || !strings.Contains(b.String(), "a power cut now can undo that") {
 		t.Errorf("%+v, there %v: %s", ua, there, b.String())
 	}
 	s.backToA("after the failure")
@@ -168,7 +253,7 @@ func TestAPutBackThatTheDiskDoesNotLetFinish(t *testing.T) {
 		says := func(t *testing.T, s *savedHost, ua contract.UnitApply) {
 			t.Helper()
 			_, after, ok := strings.Cut(ua.Error, "; the values that were saved before an earlier start that failed could not be put back: ")
-			if ua.OK || !ok || !strings.HasSuffix(after, reason) || strings.Contains(after, "damaged") || strings.Contains(after, s.h.StateDir) ||
+			if ua.OK || !ua.NotBack || !ok || !strings.HasSuffix(after, reason) || strings.Contains(after, "damaged") || strings.Contains(after, s.h.StateDir) ||
 				strings.HasPrefix(after, "their copy can't be read: ") != (why == "unreadable") {
 				t.Errorf("%+v (%s)", ua, s.kinds())
 			}
@@ -215,7 +300,7 @@ func TestAPutBackThatTheDiskDoesNotLetFinish(t *testing.T) {
 				s.killedWhole(at, "c1")
 				ua := next(t, s, s.back)
 				want := map[bool]string{true: stateA, false: stateB}[heals]
-				if !ua.RolledBack || ua.Undone == nil || ua.Undone.Back != heals || s.has() != want || !strings.Contains(fmt.Sprint(ua.Undone.Lines), "[SP]") || !s.hasCopy(stateA) || !s.hasCopy(stateB) {
+				if !ua.RolledBack || ua.NotBack == heals || ua.Undone == nil || ua.Undone.Back != heals || s.has() != want || !strings.Contains(fmt.Sprint(ua.Undone.Lines), "[SP]") || !s.hasCopy(stateA) || !s.hasCopy(stateB) {
 					t.Errorf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
 				}
 			})
@@ -232,7 +317,7 @@ func TestAPutBackThatTheDiskDoesNotLetFinish(t *testing.T) {
 				s.killedWhole(at, "c1")
 				s.r.Host = sickHost{s.h, nil}
 				ua := next(t, s, func() contract.UnitApply { return s.apply("c2", "", nil) })
-				if !ua.OK || s.has() != stateB || !hasLine(ua.Lost, contract.LostNotBack) || ua.Lost.At.IsZero() {
+				if !ua.OK || !ua.NotBack || s.has() != stateB || !hasLine(ua.Lost, contract.LostNotBack) || ua.Lost.At.IsZero() {
 					t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
 				}
 			})

@@ -441,7 +441,7 @@ func viewRequest(d api.Detail) requestView {
 			if has(contract.LostUntold) {
 				v.OldUnsure = append(v.OldUnsure, name(u.Unit))
 			}
-			if has(contract.LostNotBack) {
+			if u.NotBack || has(contract.LostNotBack) { // the line alone: a result of an older Cuttle
 				v.NotBack = append(v.NotBack, name(u.Unit))
 			}
 		}

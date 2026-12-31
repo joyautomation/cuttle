@@ -348,7 +348,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 				return r.rollback(ctx, ua, back, err, &k)
 			}
 			ua = fail(err)
-			ua.Error += r.giveBack(unit, req.Commit, &k)
+			r.giveBack(&ua, req.Commit, &k)
 			return ua
 		}
 		return r.settle(ctx, ua, req.Commit, back, &k)
@@ -465,6 +465,7 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 		if kp, ok := r.Host.(Keeper); ok {
 			kp.Well(ua.Unit)
 			if k != nil {
+				ua.NotBack = k.NotBack != ""
 				var cut error
 				if ua.Lost, ua.Stays, cut = kp.Lost(ctx, ua.Unit, commit, *k); cut != nil {
 					// The version is well. But a result without the list would stay for good.
@@ -480,7 +481,8 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 		if serr := r.Host.Stop(ua.Unit); serr != nil {
 			log.Printf("cuttle: reconcile: %s: stopping the unhealthy unit: %v", ua.Unit, serr)
 		}
-		ua.OK, ua.Error = false, "unhealthy after start: "+err.Error()+r.giveBack(ua.Unit, commit, k)
+		ua.OK, ua.Error = false, "unhealthy after start: "+err.Error()
+		r.giveBack(&ua, commit, k)
 		return ua
 	}
 	if k == nil {
@@ -513,6 +515,8 @@ func (r *Reconciler) putBack(ctx context.Context, ua contract.UnitApply, prev st
 	var err error
 	if kp, ok := r.Host.(Keeper); ok && k != nil {
 		ua.Undone, err = kp.StartBack(ctx, ua.Unit, prev, *k)
+		// What an earlier failure left was put back if it is another version's.
+		ua.NotBack = ua.Undone != nil && (!ua.Undone.Back || k.NotBack != "" && slices.ContainsFunc(ua.Undone.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.UndoneOthers }))
 	} else {
 		err = r.Host.Start(ctx, ua.Unit, prev)
 	}
@@ -529,21 +533,22 @@ func (r *Reconciler) putBack(ctx context.Context, ua contract.UnitApply, prev st
 }
 
 // giveBack ends a start on commit that failed with nothing to go back to. When Cuttle is ending that says
-// nothing of the version: the next start tries it again. It returns what the result says of it.
-func (r *Reconciler) giveBack(unit, commit string, k *Kept) string {
+// nothing of the version: the next start tries it again. It adds to ua what the result says of it.
+func (r *Reconciler) giveBack(ua *contract.UnitApply, commit string, k *Kept) {
 	kp, ok := r.Host.(Keeper)
 	if !ok || k == nil || r.ending() {
-		return ""
+		return
 	}
-	switch back, err := kp.GiveBack(unit, commit, *k); {
+	switch back, err := kp.GiveBack(ua.Unit, commit, *k); {
 	case back:
-		return "; the values that were saved before this start are back in their place"
+		ua.Error += "; the values that were saved before this start are back in their place"
 	case err != nil:
-		return "; the values that were saved before this start could not be put back: " + err.Error()
+		ua.NotBack = true
+		ua.Error += "; the values that were saved before this start could not be put back: " + err.Error()
 	case k.NotBack != "":
-		return "; the values that were saved before an earlier start that failed could not be put back: " + k.NotBack
+		ua.NotBack = true
+		ua.Error += "; the values that were saved before an earlier start that failed could not be put back: " + k.NotBack
 	}
-	return ""
 }
 
 func (r *Reconciler) stop(unit string) {

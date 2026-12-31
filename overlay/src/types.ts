@@ -111,6 +111,8 @@ export interface UnitApply {
 	not_tried?: boolean;
 	/** it was started, and no copy of its saved values could be made before */
 	no_copy?: boolean;
+	/** what the unit had saved before a version that failed is not back in its place; undone, lost or error say more */
+	not_back?: boolean;
 	undone?: Undone;
 	lost?: Lost;
 	/** what it goes on with although the change gave it a new initial value; nothing is lost */

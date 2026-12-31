@@ -972,10 +972,11 @@ func TestNobodyElseGetsWhatAnApplySaysOfSavedValues(t *testing.T) {
 	named := []contract.UndoneLine{{Kind: contract.LostGone, Names: []string{"SecretName"}, More: 2}}
 	at := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
 	full := contract.UnitApply{Unit: "lift", OK: true, Commit: "c", Undone: &contract.Undone{At: at, Lines: named},
-		Lost: &contract.Lost{N: 3, At: at, Lines: append(slices.Clone(named), contract.UndoneLine{Kind: contract.LostUntold}, contract.UndoneLine{Kind: contract.LostNotBack})}, Stays: &contract.Lost{At: at, Lines: named},
+		Lost: &contract.Lost{N: 3, At: at, Lines: append(slices.Clone(named), contract.UndoneLine{Kind: contract.LostUntold, Names: []string{"SecretName"}, More: 2},
+			contract.UndoneLine{Kind: contract.LostNotBack, Names: []string{"SecretName"}, More: 2})}, NotBack: true, Stays: &contract.Lost{At: at, Lines: named},
 		PutBack: named, SetInit: named}
 	plain := full
-	plain.Unit, plain.Lost = "pump", &contract.Lost{At: at, Lines: named}
+	plain.Unit, plain.NotBack, plain.Lost = "pump", false, &contract.Lost{At: at, Lines: named}
 	if _, err := e.st.Update(x, func(r *store.Request) error {
 		r.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{full, plain}}
 		r.Stays = []contract.UnitStays{{Unit: "lift", At: at, Lines: named}}
@@ -993,7 +994,7 @@ func TestNobodyElseGetsWhatAnApplySaysOfSavedValues(t *testing.T) {
 			t.Errorf("%s: %s", what, b)
 		}
 		want := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostUntold}, {Kind: contract.LostNotBack}}}
-		if len(us) != 2 || !reflect.DeepEqual(us[0].Lost, want) || us[1].Lost != nil || us[0].Commit != "c" || !us[0].OK {
+		if len(us) != 2 || !reflect.DeepEqual(us[0].Lost, want) || us[1].Lost != nil || !us[0].NotBack || us[1].NotBack || us[0].Commit != "c" || !us[0].OK {
 			t.Errorf("%s: %+v", what, us)
 		}
 	}

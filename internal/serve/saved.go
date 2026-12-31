@@ -842,6 +842,9 @@ func (h *NautHost) finishRestore(unit string) (bool, error) {
 		if !aside {
 			// The file is still the failed version's. From here on it is the old one's again.
 			if _, err := h.addCopy(unit, c.from, kindFailed, false); err != nil {
+				if !named(h.newest(unit)) { // the old values would count as the failed version's
+					return fmt.Errorf("what the failed version saved can't be copied: %w", err)
+				}
 				log.Printf("cuttle: %s: what the failed version saved could not be copied: %v", unit, err)
 			}
 		}
@@ -893,11 +896,24 @@ func (h *NautHost) isBack(unit string, last savedCopy) bool {
 	return err == nil && nerr == nil && !bytes.Equal(left, now)
 }
 
-// stillOf takes back that the saved file is of the version last.to again: the one that failed left it.
+// stillOf takes back that the saved file is of the version last.to again: the one that failed left it. Without
+// room for a mark that says so, last goes, which said the other: what it holds is in the saved file too.
 func (h *NautHost) stillOf(unit string, last savedCopy) {
-	name := fmt.Sprintf("%06d.%s.%s.%s.json", last.n+1, last.to, last.from, kindNotRun)
-	if err := writeSynced(filepath.Join(h.beforeDir(unit), name), nil); err != nil {
-		log.Printf("cuttle: WARNING: %s: %v", unit, err)
+	dir := h.beforeDir(unit)
+	err := writeSynced(filepath.Join(dir, fmt.Sprintf("%06d.%s.%s.%s.json", last.n+1, last.to, last.from, kindNotRun)), nil)
+	if err == nil {
+		return
+	}
+	path := filepath.Join(dir, last.name)
+	left, lerr := readSavedFile(path)
+	now, nerr := h.readSaved(unit)
+	if last.kind == kindNoCopy || lerr == nil && nerr == nil && bytes.Equal(left, now) {
+		if err = os.Remove(path); err == nil {
+			err = syncDir(dir)
+		}
+	}
+	if err != nil {
+		log.Printf("cuttle: WARNING: %s: its saved values are those that a version that failed left, and that can't be noted: %v", unit, err)
 	}
 }
 
