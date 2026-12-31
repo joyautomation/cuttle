@@ -75,8 +75,7 @@ func (b *Builder) mayRollout(ctx context.Context, all []store.Request, r store.R
 		if o.Stopped() {
 			return "it has stopped", nil
 		}
-		// Before main is pushed a stop would have that push refused, which ends the request. Stop has a phase for it.
-		if !canBring(r) && !(r.State == store.Applying && pushed(r)) {
+		if !canStop(r) {
 			return "it isn't on its way to the other instances yet", nil
 		}
 		return "", nil
@@ -101,6 +100,12 @@ func (b *Builder) mayRollout(ctx context.Context, all []store.Request, r store.R
 		return b.above(ctx, r)
 	}
 	return "nothing can do that", nil
+}
+
+// canStop: r is on its way to the other instances, or at the units here with main pushed. Before that a stop would have
+// the push refused, which ends the request. Stop has a phase for it.
+func canStop(r store.Request) bool {
+	return canBring(r) || r.State == store.Applying && pushed(r)
 }
 
 // newTry: trying r again takes a version of its own.
@@ -187,7 +192,9 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 		}
 	}
 	out, err := b.Store.Update(id, func(x *store.Request) error {
-		if !x.Rollout.Open() || x.State != r.State || rolloutSeen(x.Rollout) != body.Seen {
+		// The state isn't compared: the units here can be through just now, and that is no reason to let it go on
+		// when a person says stop. When they didn't take it, that left a stop, which the card didn't show.
+		if !x.Rollout.Open() || rolloutSeen(x.Rollout) != body.Seen {
 			return &store.WrongStateError{State: x.Shown(), Why: whyMoved}
 		}
 		o := x.Rollout

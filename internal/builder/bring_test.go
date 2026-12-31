@@ -207,6 +207,7 @@ func (w *world) turn() {
 	if err := w.b.bringOn(w.ctx); err != nil {
 		w.t.Fatal(err)
 	}
+	w.wayOn()
 	w.ck.add(15 * time.Second)
 }
 

@@ -6,11 +6,13 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/store"
 )
@@ -45,6 +47,25 @@ func (w *world) refusedClick(id, do string) {
 	}
 	if w.main() != main || rolloutSeen(w.get(id).Rollout) != seen {
 		w.t.Errorf("%s did something", do)
+	}
+}
+
+// wayOn wants something that brings each open rollout further: Cuttle itself, a revert that is approved, or a click.
+func (w *world) wayOn() {
+	w.t.Helper()
+	if !w.b.leads() {
+		return
+	}
+	all := w.all()
+	for _, r := range all {
+		if !r.Rollout.Open() || !r.State.Terminal() || canBring(r) || goingOut(all, r) {
+			continue
+		}
+		d, err := w.service().Get(w.ctx, front, r.ID)
+		w.ok(err)
+		if d.ApplyAgain == nil && (d.RolloutOffer == nil || len(d.RolloutOffer.Can) == 0 && d.RolloutOffer.NotAgain == "") {
+			w.t.Fatalf("%s, %s: nothing brings it further, and the card offers and says nothing: %+v", r.ID, r.State, r.Rollout)
+		}
 	}
 }
 
@@ -271,6 +292,38 @@ func TestApplyAgainGoesOn(t *testing.T) {
 }
 
 // An older change that some unit didn't take isn't put on the plant while a newer one is on its way.
+// Nobody could work out the instances as it was given up. The units here take it at the second try, and then it stands
+// still until a new try, which works them out.
+func TestTryAgainWithoutAListOfInstances(t *testing.T) {
+	w := newWorld(t)
+	w.failed = true
+	h := w.approved(map[string]string{every: "h"})
+	w.isStopped(h, "a", rollout.OwnFailed)
+	_, err := w.st.Update(h, func(x *store.Request) error {
+		x.Rollout.Tries[0].Boxes, x.Rollout.Stop.Box = nil, ""
+		return nil
+	})
+	w.ok(err)
+	w.failed = false
+	seen := w.get(h).Results
+	_, err = w.service().ApplyAgain(w.ctx, front, h, api.ApplyAgainBody{Result: &seen})
+	w.ok(err)
+	w.turns(20 * time.Minute)
+	w.want(h, store.Applied)
+	w.stopped(h, "", rollout.OwnFailed)
+	w.brought("a " + h)
+	w.press(h, api.RolloutAgain)
+	w.nowAt(h)
+	w.turns(30 * time.Minute)
+	w.brought("a "+h, "b again", "a again", "c again") // the units here have those files already, so nobody waits for them
+	if d := w.at["c again"].Sub(w.at["b again"]); d < 5*time.Minute {
+		t.Errorf("c came %s after b", d)
+	}
+	if o := w.get(h).Rollout; o.End != store.RolloutDone || len(o.Tries) != 2 {
+		t.Errorf("%+v", o)
+	}
+}
+
 func TestNoOlderOneDuringARollout(t *testing.T) {
 	w := newWorld(t)
 	w.failed = true
@@ -388,6 +441,64 @@ func TestWhenARolloutCanBeStopped(t *testing.T) {
 	}
 	w.fr.signs = false
 	w.refusedClick(h, api.RolloutStop)
+}
+
+// movesOn is a store in which something else is written just before a click's write.
+type movesOn struct {
+	store.Store
+	first func()
+}
+
+func (m movesOn) Update(id string, fn func(*store.Request) error) (store.Request, error) {
+	m.first()
+	return m.Store.Update(id, fn)
+}
+
+// whileApplying does something while the units here are at it.
+type whileApplying struct {
+	*world
+	do func()
+}
+
+func (a whileApplying) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
+	a.do()
+	return a.world.Apply(ctx, req)
+}
+
+// The units here are through between a person's look and the write of the stop: it stops all the same. When they
+// didn't take it, the stop that this left is what counts.
+func TestAStopAsTheUnitsHereAreThrough(t *testing.T) {
+	for _, to := range []store.State{store.Applied, store.ApplyFailed} {
+		w := newWorld(t)
+		h, clicked := w.approved(map[string]string{every: "h"}), false
+		w.b.Applier = whileApplying{w, func() {
+			clicked = true
+			w.want(h, store.Applying)
+			seen, moved := w.offer(h).Seen, error(nil)
+			w.b.Store = movesOn{w.st, sync.OnceFunc(func() {
+				_, moved = w.st.Transition(h, to, func(*store.Request) error { return nil })
+			})}
+			_, err := w.b.Rollout(w.ctx, h, "admin", api.RolloutBody{Do: api.RolloutStop, Seen: seen})
+			w.ok(moved)
+			if to == store.Applied {
+				w.ok(err)
+				w.stopped(h, "", rollout.ByHand)
+				return
+			}
+			if code(err) != api.CodeWrongState {
+				t.Errorf("%v", err)
+			}
+			w.stopped(h, "a", rollout.OwnFailed)
+		}}
+		for range 20 {
+			if w.b.Step(w.ctx); clicked { //nolint:errcheck // its own end of the apply comes second here
+				break
+			}
+		}
+		if !clicked {
+			t.Fatal("no apply")
+		}
+	}
 }
 
 func TestOnlyAPersonStopsARollout(t *testing.T) {
