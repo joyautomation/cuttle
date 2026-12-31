@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -37,6 +38,11 @@ const (
 
 	lookTime   = 30 * time.Second
 	lookBlocks = 20 << 10 // of 512 bytes: 10 MB, the largest file that a look may write
+
+	// pushMost is what the files that git writes during a push may have in all, looked at each pushLook: what comes
+	// within one look is not held. An honest push writes none: what it sends goes through a pipe.
+	pushMost = 64 << 20
+	pushLook = time.Second
 
 	fetchTime   = 10 * time.Minute
 	fetchBlocks = 4 << 20 // 2 GB, the largest file that a fetch of a whole version may write
@@ -1149,9 +1155,69 @@ func (r *Remote) runLimited(ctx context.Context, memory, blocks int, a ...string
 }
 
 // runPush is git push, whose git first reads all the refs that the server names: under the limit on memory of a fetch,
-// which leaves room to pack a version.
+// which leaves room to pack a version. Git reads the system repo and never writes to it: what it writes goes to a folder
+// that is removed after the push, no file of it is larger than one of a look, and all have pushMost at most. A server on this machine's disk would
+// be held to that size too, so there it isn't set.
 func (r *Remote) runPush(ctx context.Context, a ...string) (string, error) {
-	return r.runLimited(ctx, r.fetch, 0, append([]string{"push", "--porcelain", "--no-verify", pushedSide}, a...)...)
+	dir, err := os.MkdirTemp(r.cfg.Scratch, "push-")
+	if err != nil {
+		return "", &gitErr{text: err.Error(), code: -1, none: true}
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Mkdir(filepath.Join(dir, "pack"), 0o700); err != nil { // git takes it for granted
+		return "", &gitErr{text: err.Error(), code: -1, none: true}
+	}
+	apart, blocks := *r, lookBlocks
+	apart.objects = dir
+	if r.scheme == "file" {
+		blocks = 0
+	}
+	pushing, end := context.WithCancel(ctx)
+	defer end()
+	tooMuch := make(chan bool, 1)
+	go func() { tooMuch <- fills(pushing, end, dir, r.pushLook) }()
+	out, err := apart.runLimited(pushing, r.fetch, blocks, append([]string{"push", "--porcelain", "--no-verify", pushedSide}, a...)...)
+	end()
+	if <-tooMuch && err != nil {
+		// The server may have taken the push by then. Nothing that it said is passed on, as no answer may be read in it.
+		return "", &gitErr{text: fmt.Sprintf("Cuttle ended this push: git may write %d MB in all for what a git server sends, and this server sent more", pushMost>>20), code: -1, own: true}
+	}
+	return out, err
+}
+
+// fills looks at what the files in dir have in all until ctx ends. Above pushMost it calls end, and says so.
+func fills(ctx context.Context, end func(), dir string, each time.Duration) bool {
+	t := time.NewTicker(each)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			if size(dir, pushMost) > pushMost {
+				end()
+				return true
+			}
+		}
+	}
+}
+
+// size is the room that the files and folders below dir take, each at least a block of the disk. It stops counting
+// above most. What is gone meanwhile counts for nothing.
+func size(dir string, most int64) (sum int64) {
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error { //nolint:errcheck // the walk gives none
+		if err != nil {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
+			sum += max(fi.Size(), 4<<10)
+		}
+		if sum > most {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return sum
 }
 
 // LimitsHold reports whether this machine holds git to a limit on its memory (gitws.LimitsHold).
