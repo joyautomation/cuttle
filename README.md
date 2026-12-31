@@ -412,6 +412,10 @@ the agent name a unit on another instance as not confirmed, never as applied. A 
 `applied` must also take `applied-here` and `unconfirmed`. `unconfirmed` says that no unit here was given the change, and
 that units on other instances can run it.
 
+A change that goes from one instance to the next is `applying` for a service until the last one has it, and
+`apply-failed` while it stands still on the way. That isn't always the last state: when a person has it tried again it is
+`applying` once more, and then `applied`.
+
 A change can touch only units that `system.yaml` gives to no instance. The card and the agent then say **merged**, not
 applied, and name them. If a later change gives such a unit to an instance, it runs there with this change in it, and
 the card of this one still says merged. A program that waits for `applied` over MCP must take `merged` too. A service
