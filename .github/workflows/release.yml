@@ -102,7 +102,7 @@ jobs:
           name: check
           path: ${{ runner.temp }}/check
       # What `cuttle serve` needs to start.
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bash .github/apt-install.sh bubblewrap
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The sandbox's limits need the user's systemd, which a job's shell
       # hasn't been told of.

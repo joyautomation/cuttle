@@ -48,8 +48,9 @@ jobs:
       - run: node --test .github/release-licenses-test.mjs
       - run: bash .github/test-skips-test.sh
       - run: bash .github/test-parts-test.sh
+      - run: bash .github/apt-install-test.sh
       # A test program that only lists its tests starts under bubblewrap too.
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bash .github/apt-install.sh bubblewrap
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: WITHOUT_CHROME=1 bash .github/test-parts.sh list >"$RUNNER_TEMP/list.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -77,7 +78,7 @@ jobs:
       # The sandbox tests run under real bubblewrap and fail, not
       # skip, in CI. Ubuntu 24.04 blocks unprivileged user namespaces
       # through AppArmor unless this sysctl is off.
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bash .github/apt-install.sh bubblewrap
       # The Runner needs --bind-fd and --ro-bind-fd (tested with 0.9.0).
       - run: bwrap --version
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -142,7 +143,7 @@ jobs:
         with:
           go-version: '1.27.x'
           check-latest: true
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bash .github/apt-install.sh bubblewrap
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/test-machine.sh
       - run: |
@@ -212,7 +213,7 @@ jobs:
           node-version: 22
       - if: matrix.part == 1
         run: go vet ./...
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bash .github/apt-install.sh bubblewrap
       - run: bwrap --version
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/arm64-chrome.sh
@@ -284,7 +285,7 @@ jobs:
         with:
           go-version: '1.27.x'
           check-latest: true
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap apport
+      - run: bash .github/apt-install.sh bubblewrap apport
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/test-machine.sh
       - run: mkdir "$RUNNER_TEMP/bin" && cp "$CUTTLE_TEST_NAUT" "$RUNNER_TEMP/bin/naut" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -315,7 +316,7 @@ jobs:
         with:
           go-version: '1.27.x'
           check-latest: true
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bash .github/apt-install.sh bubblewrap
       - if: runner.arch == 'ARM64'
         uses: actions/setup-node@v4
         with:
