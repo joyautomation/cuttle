@@ -71,7 +71,7 @@
       "questions": [],
       "final": {
         "summary": "This is three units of work, so I propose three steps.",
-        "assumptions": [],
+        "assumptions": ["Two well pumps, which change over after each start."],
         "overrides": [],
         "units_changed": []
       },
@@ -111,6 +111,9 @@
       "2026-12-09T18:30:01Z",
       "2026-12-10T07:12:40Z",
       ""
+    ],
+    "reworded": [
+      2
     ]
   },
   "plan": {
@@ -124,7 +127,7 @@
         "request": "r-20261209-0011"
       },
       {
-        "text": "Add two well pumps to the unit tank. One starts at 40 %, both at 25 %, and they stop at 85 %.\nThey change over after each start.",
+        "text": "Add one well pump to the unit tank. It starts at 40 % and stops at 85 %.",
         "request": "r-20261209-0013",
         "earlier": [
           "r-20261209-0012"

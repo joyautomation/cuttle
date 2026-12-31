@@ -657,6 +657,9 @@ type PlanView struct {
 	End bool `json:"end,omitempty"`
 	// Unsure are the steps, from 1, whose saved request may be another's: States has none for them.
 	Unsure []int `json:"unsure,omitempty"`
+	// Reworded are the steps, from 1, whose text isn't one that the agent proposed: whoever approved the
+	// plan changed it, before or after. What the agent says of the plan, as its assumptions, is older.
+	Reworded []int `json:"reworded,omitempty"`
 	// Next is the step that can be filed now, from 1; 0 for none. Again: it was filed, and
 	// ended without the step on main.
 	Next  int  `json:"next,omitempty"`

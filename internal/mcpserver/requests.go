@@ -260,7 +260,9 @@ type stepView struct {
 	Request string      `json:"request,omitempty"`
 	State   store.State `json:"state,omitempty"`
 	Skipped bool        `json:"skipped,omitempty"`
-	Text    *words      `json:"text,omitempty"`
+	// Reworded: a person changed the agent's words.
+	Reworded bool   `json:"reworded,omitempty"`
+	Text     *words `json:"text,omitempty"`
 }
 
 // planIs says what Cuttle does with an approved plan.
@@ -281,8 +283,11 @@ func viewPlan(rm *room, d api.Detail) *planView {
 	if p := d.Plan; p != nil {
 		v.ApprovedBy, v.Note = name(p.By), "A person approved this list. Each step is a request of its own, and only a person changes the plan, on the card."
 		v.Now = planIs[p.Now]
+		if len(d.PlanView.Reworded) > 0 {
+			v.Note += " A person changed the words of the steps that say reworded: the agent's summary and assumptions are from before that, and Cuttle doesn't know which of them still hold."
+		}
 		for i, s := range p.Steps {
-			x := stepView{Number: i + 1, Skipped: s.Skipped, Text: rm.quote(p.By, s.Text, 2000)}
+			x := stepView{Number: i + 1, Skipped: s.Skipped, Reworded: slices.Contains(d.PlanView.Reworded, i+1), Text: rm.quote(p.By, s.Text, 2000)}
 			if i < len(d.PlanView.States) && d.PlanView.States[i] != "" {
 				x.Request, x.State = name(s.Request), d.PlanView.States[i]
 			}

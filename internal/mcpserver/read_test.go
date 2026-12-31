@@ -432,8 +432,15 @@ func TestGetRequestSaysWhoseThePlanIs(t *testing.T) {
 	e.f.detail = d
 	v = requestView{}
 	s = e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v)
-	if p := v.Plan; p == nil || p.ApprovedBy != "bob" || p.Now != planIs[store.PlanStopped] || strings.Contains(s, "Stopped by") || *p.Steps[0].Text != (words{By: "bob", Text: "Add a tank."}) || p.Steps[0].Request != "r-2" || p.Steps[0].State != store.Applied || p.Steps[1].Request != "" {
+	if p := v.Plan; p == nil || p.ApprovedBy != "bob" || p.Now != planIs[store.PlanStopped] || strings.Contains(s, "Stopped by") || *p.Steps[0].Text != (words{By: "bob", Text: "Add a tank."}) || p.Steps[0].Request != "r-2" || p.Steps[0].State != store.Applied || p.Steps[1].Request != "" || strings.Contains(s, "reworded") {
 		t.Errorf("approved: %s", s)
+	}
+	d.PlanView.Reworded = []int{2}
+	e.f.detail = d
+	v = requestView{}
+	s = e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v)
+	if p := v.Plan; p == nil || p.Steps[0].Reworded || !p.Steps[1].Reworded || !strings.Contains(p.Note, "assumptions are from before that") {
+		t.Errorf("reworded: %s", s)
 	}
 }
 

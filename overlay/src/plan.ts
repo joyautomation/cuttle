@@ -64,3 +64,11 @@ export function openStep(d: Detail): number | undefined {
 
 /** The requests that an approved plan's steps are and were: what becomes of them changes the plan's card. */
 export const stepRequests = (d: Detail | null): string[] => d?.plan?.steps.flatMap((s) => [...(s.request ? [s.request] : []), ...(s.earlier ?? [])]) ?? [];
+
+/** Stands with the agent's assumptions once a person changed a step: which of them still hold, Cuttle can't know. */
+export function olderThanSteps(d: Detail): string | undefined {
+	const n = (d.plan && d.plan_view?.reworded) || [];
+	if (!n.length) return undefined;
+	const which = n.length === 1 ? `step ${n[0]} was` : `steps ${n.slice(0, -1).join(', ')} and ${n.at(-1)} were`;
+	return `The agent wrote these before ${which} reworded. Some may not hold any more: what counts is the text of each step.`;
+}

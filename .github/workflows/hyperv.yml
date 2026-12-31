@@ -39,10 +39,10 @@ jobs:
           if ($r) { exit 1 }
   autoinstall:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: command -v cloud-init || (sudo apt-get update -qq && sudo apt-get install -y -qq cloud-init)
+      - run: command -v cloud-init || bash .github/apt-install.sh cloud-init
       - run: bash hyperv/autoinstall-test.sh
