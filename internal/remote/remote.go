@@ -11,7 +11,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -30,6 +29,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/cuttle/internal/gitws"
 )
 
 // Config is one remote.
@@ -62,6 +62,9 @@ type Remote struct {
 	sign     *signing  // nil: no go-aheads (Sign)
 	unsigned *unsigned // WithoutKey
 	before   []string  // runLimited: what comes before git's own arguments
+	most     int       // the most bytes that are taken of what git prints
+	look     int       // the most memory of a git that asks for refs or reads a go-ahead, in KB
+	fetch    int       // and of one that fetches a whole version
 	objects  string    // Reader.Fetch: where git writes objects, "" for the repo's own folder
 
 	trace func(argv, env []string) // tests: every git call
@@ -113,7 +116,7 @@ func New(cfg Config) (*Remote, error) {
 	if _, err := readToken(cfg.TokenFile); err != nil {
 		return nil, err
 	}
-	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme}
+	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
 			return nil, err
@@ -140,7 +143,8 @@ func New(cfg Config) (*Remote, error) {
 	}
 	// The askpass script holds paths only, never the token.
 	r.ask = filepath.Join(cfg.Scratch, "askpass.sh")
-	script := "#!/bin/sh\nexec " + shQuote(r.cfg.Exe) + " git-askpass \"$@\"\n"
+	// It starts Cuttle, for a git that can be under a limit on memory that isn't meant for that.
+	script := "#!/bin/sh\n" + gitws.LiftMemory + "\nexec " + shQuote(r.cfg.Exe) + " git-askpass \"$@\"\n"
 	if err := os.WriteFile(r.ask, []byte(script), 0o700); err != nil {
 		return nil, err
 	}
@@ -293,6 +297,7 @@ func (r *Remote) args(a ...string) []string {
 type gitErr struct {
 	text string
 	code int
+	over bool // git printed more than is taken
 }
 
 func (e *gitErr) Error() string { return e.text }
@@ -306,17 +311,24 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		r.trace(append([]string{r.git}, cmd.Args[1:]...), cmd.Env)
 	}
 	cmd.Dir = r.cfg.Scratch
-	var out, errb bytes.Buffer
+	out, errb := gitws.Output{Most: r.most}, gitws.Output{Most: maxErrors, Drop: true}
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	// Git's https helper holds the pipes and outlives a git that was killed: without
 	// this the time limit is none. A push that it still ends does no harm: the remote
 	// moves a ref only from where that push read it (see refusal).
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if out.Over {
+		return "", &gitErr{text: gitws.ErrTooMuch.Error(), code: -1, over: true}
+	}
+	if err != nil {
 		code := -1
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			code = ee.ExitCode()
+		}
+		if r.before != nil && gitws.NoRun(code) {
+			code = -1 // the shell's: it says nothing of what git was asked
 		}
 		txt := strings.TrimSpace(errb.String() + "\n" + out.String())
 		if txt == "" {
@@ -325,6 +337,11 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		return out.String(), &gitErr{text: r.scrubbed(txt), code: code}
 	}
 	return out.String(), nil
+}
+
+// lsRemote asks the server for the refs of these names.
+func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) {
+	return r.runLimited(ctx, r.look, lookBlocks, append([]string{"ls-remote", serverSide, r.cfg.URL}, names...)...)
 }
 
 // refusal sorts git's failure text: what a retry can't fix is a refusal.
@@ -414,7 +431,7 @@ func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
 	if !oidRe.MatchString(head) {
 		return "", errors.New("remote: bad head")
 	}
-	out, err := r.run(ctx, "ls-remote", r.cfg.URL, "refs/heads/main")
+	out, err := r.lsRemote(ctx, mainRef)
 	if err != nil {
 		return "", refusal(err.(*gitErr))
 	}
@@ -449,7 +466,7 @@ func (r *Remote) MainHolds(ctx context.Context, commit string) (bool, error) {
 	if !oidRe.MatchString(commit) {
 		return false, errors.New("remote: bad commit")
 	}
-	out, err := r.run(ctx, "ls-remote", r.cfg.URL, "refs/heads/main")
+	out, err := r.lsRemote(ctx, mainRef)
 	if err != nil {
 		return false, refusal(err.(*gitErr))
 	}

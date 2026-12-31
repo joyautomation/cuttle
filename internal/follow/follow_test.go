@@ -325,6 +325,59 @@ func TestTheWayBackGoesByTheHashes(t *testing.T) {
 	b.runs("tank=" + c1)
 }
 
+// A go-ahead has a parent for the one before it and one for each version that it names. A server can give it any
+// number: no more of them are looked at.
+func TestNoMoreParentsAreLookedAtThanItHas(t *testing.T) {
+	t.Parallel()
+	for _, before := range []int{2, 3} { // it names a version for each of two instances
+		b := newBox(t)
+		c1 := b.main
+		f := b.start()
+		b.down = true
+		b.version(map[string]string{"units/tank/x.st": "2"})
+		b.sign(nil)
+		c3 := b.version(map[string]string{"units/tank/x.st": "3"})
+		rec, sig, err := b.key.Sign(b.record())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parents []string
+		for range before {
+			parents = append(parents, b.junk())
+		}
+		b.put(rec, sig, append(parents, b.lastC, b.main)...)
+		b.down = false
+		b.turn(f)
+		if before == 2 {
+			b.runs("tank=" + c3)
+		} else {
+			b.refused(f, "lead elsewhere")
+			b.runs("tank=" + c1)
+		}
+	}
+}
+
+// A git that can't be run on the way back says nothing of the go-aheads there: that is trouble here, and no refusal.
+func TestAGitThatDoesNotRunRefusesNothing(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	f := b.start()
+	b.down = true
+	b.version(map[string]string{"units/tank/x.st": "2"})
+	b.sign(nil)
+	c3 := b.version(map[string]string{"units/tank/x.st": "3"})
+	b.sign(nil)
+	b.down, b.noGit = false, 2 // the first is the newest one
+	b.turn(f)
+	b.runs("tank=" + c1)
+	if n := f.News(); n.Trouble == "" || strings.Contains(n.Trouble+strings.Join(b.log, " "), "lead elsewhere") || b.noGit != 0 {
+		t.Errorf("news: %+v, %q", n, b.log)
+	}
+	b.turn(f)
+	b.runs("tank=" + c3)
+}
+
 // A fetch that breaks off is tried again by itself, at the same go-ahead, and not at once.
 func TestAFetchThatBreaksOffIsTriedAgain(t *testing.T) {
 	t.Parallel()

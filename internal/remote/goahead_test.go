@@ -899,7 +899,7 @@ func TestTheLookHasALimitOnSize(t *testing.T) {
 	if at, rec, _, err := g.r.fetchGoAhead(ctx); err != nil || rec != nil || at != g.at(goRef) {
 		t.Errorf("a record that is too large was read: %d bytes at %s, %v", len(rec), at, err)
 	}
-	_, err := g.r.runLimited(ctx, lookBlocks, "hash-object", "--stdin-paths")
+	_, err := g.r.runLimited(ctx, g.r.look, lookBlocks, "hash-object", "--stdin-paths")
 	if err != nil {
 		t.Fatal(err)
 	}

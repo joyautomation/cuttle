@@ -13,6 +13,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/gitws"
 	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/system"
 )
@@ -445,10 +446,15 @@ func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, ha
 			return base, err
 		}
 		found := false
-		for _, p := range parents {
+		// The builder gives it a parent for the one before it and one for each version that it names. More is
+		// a server's, and none is looked at.
+		for _, p := range parents[:min(len(parents), 1+len(r.Instances))] {
 			rec, sig, err := f.Repo.ReadGoAhead(ctx, p)
 			if ctx.Err() != nil {
 				return base, ctx.Err()
+			}
+			if errors.Is(err, gitws.ErrNotRun) {
+				return base, err
 			}
 			if err != nil || goahead.Hash(rec) != r.Prev {
 				continue // the version, or not the one that is meant
