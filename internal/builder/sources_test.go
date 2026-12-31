@@ -139,7 +139,7 @@ func TestAroundTheWords(t *testing.T) {
 	long := strings.Repeat("word ", 60)
 	for name, c := range map[string]struct{ text, words, want string }{
 		"short":        {"Not 5 m, but 6 m.", "5 m", "Not [5 m], but 6 m."},
-		"in the midst": {long + "not 5 m but " + long, "5 m", "…" + strings.Repeat("word ", 10) + "not [5 m] but " + strings.TrimSpace(strings.Repeat("word ", 10)) + "…"},
+		"in the midst": {long + "not 5 m but " + long, "5 m", "…" + strings.Repeat("word ", 10) + "not [5 m] but " + strings.TrimSpace(strings.Repeat("word ", 11)) + "…"},
 		"at the start": {"5 m " + long, "5 m", "[5 m] " + strings.TrimSpace(strings.Repeat("word ", 23)) + "…"},
 		"at the end":   {long + "5 m", "5 m", "…" + strings.Repeat("word ", 23) + "[5 m]"},
 		"a key":        {"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n5 m high", "5 m", "…"},

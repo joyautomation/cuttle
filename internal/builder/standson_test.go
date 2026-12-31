@@ -416,7 +416,7 @@ func TestStandsOnPicksUnitsWithValues(t *testing.T) {
 	was := map[string]string{"units/zm/nautilus.yaml": "name: z", "units/zt/nautilus.yaml": "tag-files: [./t.yaml]", "units/zt/t.yaml": "[]",
 		"units/za/nautilus.yaml": "alarm-files: [a.yaml]", "units/za/a.yaml": "[]", "units/zu/nautilus.yaml": "alarms: { tuning: u.yaml }", "units/zb/nautilus.yaml": "tag-files: 5"}
 	is := map[string]string{"units/zm/nautilus.yaml": "tags: [{ name: A, role: state, init: 1 }]", "units/zt/t.yaml": "- { name: A, role: state, init: 1 }",
-		"units/za/a.yaml": "- { tag: A, priority: low }", "units/zu/u.yaml": "x", "units/zb/x": "", "units/zz/x": "no unit yet", "units/new/nautilus.yaml": "name: n"}
+		"units/za/a.yaml": "- { tag: A, priority: low }", "units/zu/u.yaml": "x", "units/zb/x": "", "units/zz/x": "no unit yet", "units/new/nautilus.yaml": "tags: [{ name: A, role: state, init: 1 }]"}
 	for i := range maxStandsUnits {
 		was[fmt.Sprintf("units/a%02d/nautilus.yaml", i)] = "tag-files: [t.yaml]"
 		is[fmt.Sprintf("units/a%02d/notes.yaml", i)] = "x"
