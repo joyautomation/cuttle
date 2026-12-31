@@ -579,7 +579,8 @@ func TestARevokeDuringTheUpload(t *testing.T) {
 		if c.want == 201 {
 			calls = 2
 		}
-		if w.Code != c.want || len(e.reqs.callers) != calls {
+		var one any // a second answer after the first doesn't parse
+		if w.Code != c.want || len(e.reqs.callers) != calls || json.Unmarshal(w.Body.Bytes(), &one) != nil {
 			t.Errorf("%s: %d %s, %d calls", name, w.Code, w.Body, len(e.reqs.callers))
 		}
 		if left, _ := os.ReadDir(e.h.SpoolDir); len(left) != 0 {

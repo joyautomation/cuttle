@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/follow"
 	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/remote"
 	"github.com/joyautomation/cuttle/internal/report"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -34,6 +38,21 @@ func TestUntickedReports(t *testing.T) {
 	}
 	if once := st(api.HeardOnce, now, ""); unticked(once).Instances[0].At == nil || first.Instances[0].At == nil {
 		t.Error("the time is gone where it is shown, or from the status itself")
+	}
+}
+
+// A builder that has signed nothing yet is told from one whose go-ahead can't be read.
+func TestSignedOf(t *testing.T) {
+	if _, err := signedOf(goahead.Record{}, fmt.Errorf("x: %w", remote.ErrNoGoAhead)); !errors.Is(err, report.ErrNoneSigned) {
+		t.Errorf("none yet: %v", err)
+	}
+	other := errors.New("x")
+	if _, err := signedOf(goahead.Record{}, other); err != other {
+		t.Errorf("unread: %v", err)
+	}
+	s, err := signedOf(goahead.Record{Builder: "a", Number: 3, Instances: []goahead.Instance{{Name: "b", Commit: "c1"}}}, nil)
+	if err != nil || s.Builder != "a" || s.Number != 3 || len(s.Commits) != 1 || s.Commits["b"] != "c1" {
+		t.Errorf("%+v %v", s, err)
 	}
 }
 

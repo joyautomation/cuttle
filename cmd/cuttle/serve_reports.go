@@ -20,6 +20,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/follow"
 	"github.com/joyautomation/cuttle/internal/front"
 	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/remote"
 	"github.com/joyautomation/cuttle/internal/report"
 	"github.com/joyautomation/cuttle/internal/runner"
@@ -39,18 +40,7 @@ func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(strin
 	b := &report.Book{Logf: logf, Homes: homes(repo), After: repo.After,
 		Known: knownTo(reg),
 		Signed: func(ctx context.Context) (report.Signed, error) {
-			rec, err := r.Landed(ctx)
-			if errors.Is(err, remote.ErrNoGoAhead) {
-				return report.Signed{}, report.ErrNoneSigned
-			}
-			if err != nil {
-				return report.Signed{}, err
-			}
-			s := report.Signed{System: rec.System, Builder: rec.Builder, Term: rec.Term, Number: rec.Number, Commits: map[string]string{}}
-			for _, i := range rec.Instances {
-				s.Commits[i.Name] = i.Commit
-			}
-			return s, nil
+			return signedOf(r.Landed(ctx))
 		}}
 	b.Open(state)
 	return b, &front.Instances{Reports: b, Logf: logf, SpoolDir: filepath.Join(state, "spool"), Lookup: func(bearer string) (runnertoken.Token, error) {
@@ -178,4 +168,19 @@ func reportOf(fo *follow.Follower, st api.InstanceStatus, naut string) report.Re
 		p.Units = append(p.Units, report.Unit{Unit: u.Unit, Commit: u.Commit, Healthy: u.Healthy, Refused: refused[u.Unit]})
 	}
 	return p
+}
+
+// signedOf is what the reports need of the go-ahead that landed last.
+func signedOf(rec goahead.Record, err error) (report.Signed, error) {
+	if errors.Is(err, remote.ErrNoGoAhead) {
+		return report.Signed{}, report.ErrNoneSigned
+	}
+	if err != nil {
+		return report.Signed{}, err
+	}
+	s := report.Signed{System: rec.System, Builder: rec.Builder, Term: rec.Term, Number: rec.Number, Commits: map[string]string{}}
+	for _, i := range rec.Instances {
+		s.Commits[i.Name] = i.Commit
+	}
+	return s, nil
 }
