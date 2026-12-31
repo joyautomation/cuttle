@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +66,31 @@ func TestTestsGoOnlyWithTheirUnit(t *testing.T) {
 		}
 		if allOK(st) || !said || n != 1 {
 			t.Errorf("%s: want %q: %+v", c.what, c.why, st)
+		}
+	}
+}
+
+// Whether a unit is there can be unknown. Then the checks end with an error, wherever they ask it.
+func TestAUnitThatCannotBeLookedForEndsTheChecks(t *testing.T) {
+	const sys = "version: 1\ninstances: [{name: x}]\nassign: [%s]\n"
+	for what, c := range map[string]struct{ assign, changed string }{
+		"an assigned unit, as system.yaml changed": {"{unit: a, on: x}", "system.yaml"},
+		"a unit whose tests go":                    {"{unit: a, on: x}", "units/a/a_test.yaml"},
+		"a unit that may be covered":               {"", "units/a/main.st"},
+	} {
+		g, exp := setup(t, nil)
+		if err := os.WriteFile(filepath.Join(exp, "system.yaml"), fmt.Appendf(nil, sys, c.assign), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(exp, "units")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(exp, "units"), nil, 0o644); err != nil { // units/a can't be looked for in a file
+			t.Fatal(err)
+		}
+		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Changed: []string{c.changed}})
+		if err == nil || !strings.Contains(err.Error(), "gate: unit a: ") {
+			t.Errorf("%s: %v %+v", what, err, st)
 		}
 	}
 }

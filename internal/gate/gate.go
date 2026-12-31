@@ -190,7 +190,14 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		}
 		var extra []string
 		for u := range assigned {
-			if !have[u] && validUnit(u) && unitPresent(spec.Dir, u) {
+			if have[u] || !validUnit(u) {
+				continue
+			}
+			is, err := unitPresent(spec.Dir, u)
+			if err != nil {
+				return nil, err
+			}
+			if is {
 				extra = append(extra, u)
 			}
 		}
@@ -278,7 +285,12 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		var order []string
 		for _, p := range spec.Changed {
 			u := builder.UnitOf(p)
-			if u == "" || !validUnit(u) || unitPresent(spec.Dir, u) || !isSuitePath(u, p) {
+			if u == "" || !validUnit(u) || !isSuitePath(u, p) {
+				continue
+			}
+			if is, err := unitPresent(spec.Dir, u); err != nil {
+				return nil, err
+			} else if is {
 				continue
 			}
 			if _, ok := gone[u]; !ok {
@@ -327,8 +339,12 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		if u != "" && checked[u] {
 			continue
 		}
-		if u != "" && validUnit(u) && assigned != nil && !assigned[u] && !unitPresent(spec.Dir, u) {
-			continue
+		if u != "" && validUnit(u) && assigned != nil && !assigned[u] {
+			if is, err := unitPresent(spec.Dir, u); err != nil {
+				return nil, err
+			} else if !is {
+				continue
+			}
 		}
 		unchecked = append(unchecked, p)
 	}
@@ -395,9 +411,17 @@ func staysWhy(spec builder.GateSpec, u string, assigned map[string]bool) string 
 	return ""
 }
 
-func unitPresent(export, u string) bool {
+// unitPresent reports whether anything is at units/<u>. An answer other than yes and "does not exist" is an
+// error: nothing may be judged by it.
+func unitPresent(export, u string) (bool, error) {
 	_, err := os.Lstat(filepath.Join(export, "units", u))
-	return err == nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("gate: unit %s: %w", u, err)
+	}
+	return true, nil
 }
 
 // assignedUnits is system.AssignedUnits, a variable so a test can force a panic.
