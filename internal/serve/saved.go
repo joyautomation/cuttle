@@ -616,8 +616,21 @@ func (h *NautHost) goBack(ctx context.Context, unit, commit string, k reconcile.
 
 // whole: c can be read, and isn't cut off or damaged. Whether naut takes it is naut's to say.
 func (h *NautHost) whole(unit string, c savedCopy) bool {
-	b, err := readSavedFile(filepath.Join(h.beforeDir(unit), c.name))
-	return err == nil && (len(b) == 0 || json.Valid(b))
+	_, err := h.readCopy(unit, c.name)
+	return err == nil
+}
+
+// readCopy reads a copy that is to be put back. Its error says of it why it can't be, as a result says it:
+// errDamaged, or what the disk said.
+func (h *NautHost) readCopy(unit, name string) ([]byte, error) {
+	b, err := readSavedFile(filepath.Join(h.beforeDir(unit), name))
+	if err != nil {
+		return nil, fmt.Errorf("their copy can't be read: %w", err)
+	}
+	if len(b) > 0 && !json.Valid(b) {
+		return nil, errDamaged
+	}
+	return b, nil
 }
 
 // onlyTried says why the values in cs[o] can't be taken for the version that saved them, "" when they can:
@@ -801,7 +814,7 @@ func (h *NautHost) plain(err error) error {
 
 // finishRestore puts back the copy that the note names, also when Cuttle died in the middle
 // of it. Each step can be done twice. It reports whether a copy was put back, and why the one that is named
-// was not: errDamaged, or what the disk said.
+// was not. The saved file then counts as the failed version's, which left it.
 func (h *NautHost) finishRestore(unit string) (bool, error) {
 	note := filepath.Join(h.beforeDir(unit), noteFile)
 	name := h.named(unit, noteFile)
@@ -812,17 +825,19 @@ func (h *NautHost) finishRestore(unit string) (bool, error) {
 	err := func() error {
 		cs := h.copies(unit)
 		c := cs[slices.IndexFunc(cs, func(c savedCopy) bool { return c.name == name })]
+		// named: a mark after c says that the file is the old version's again.
+		named := func(last savedCopy) bool { return last.n != c.n && last.to == c.from && last.kind != kindStart }
 		last := cs[len(cs)-1]
-		aside := last.n != c.n && last.to == c.from && last.kind != kindStart
-		b, err := readSavedFile(filepath.Join(h.beforeDir(unit), name))
-		if err != nil || len(b) > 0 && !json.Valid(b) { // before the failed version's file gets the old one's name
+		aside := named(last)
+		b, err := h.readCopy(unit, name)
+		if err != nil { // before the failed version's file gets the old one's name
 			if aside && h.isBack(unit, last) {
 				return nil
 			}
 			if aside {
 				h.stillOf(unit, last)
 			}
-			return errors.Join(errDamaged, err)
+			return err
 		}
 		if !aside {
 			// The file is still the failed version's. From here on it is the old one's again.
@@ -831,26 +846,40 @@ func (h *NautHost) finishRestore(unit string) (bool, error) {
 			}
 		}
 		testHookStep("set aside")
-		if len(b) == 0 { // the old version had saved nothing
-			if err := os.Remove(h.retainPath(unit)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			return syncDir(filepath.Dir(h.retainPath(unit)))
+		if err = h.putSaved(unit, b); err == nil {
+			return nil
 		}
-		return writeSynced(h.retainPath(unit), b)
+		if now, rerr := h.readSaved(unit); rerr == nil && bytes.Equal(now, b) {
+			log.Printf("cuttle: WARNING: %s: its saved values are put back, and a power cut now can undo that: %v", unit, err)
+			return nil
+		}
+		// Without room for the copy above or its mark, the file never got the old one's name.
+		if last := h.newest(unit); named(last) {
+			h.stillOf(unit, last)
+		}
+		return err
 	}()
 	testHookStep("put back")
 	if err != nil {
 		log.Printf("cuttle: WARNING: %s: its saved values from before the change that failed could not be put back (%v): it starts on what that version left. The copy is %s", unit, err, filepath.Join(h.beforeDir(unit), name))
 	}
 	os.Remove(note)
-	if errors.Is(err, errDamaged) {
-		err = errDamaged
-	}
 	return err == nil, err
 }
 
-// errDamaged: a copy that was to be put back can't be read, or isn't whole.
+// putSaved makes b the saved file. Empty: the version had saved nothing, so there is none.
+func (h *NautHost) putSaved(unit string, b []byte) error {
+	path := h.retainPath(unit)
+	if len(b) > 0 {
+		return writeSynced(path, b)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// errDamaged: a copy that was to be put back isn't whole.
 var errDamaged = errors.New("their copy is damaged")
 
 // isBack: Cuttle was killed after the put-back that made the copy last, of what the failed version left, had

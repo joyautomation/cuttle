@@ -169,7 +169,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		}
 	}()
 	defer h.logRead(unit)
-	if k.NotBack {
+	if k.NotBack != "" {
 		defer func() { // beside whatever else there is, and not kept in the list
 			if err != nil {
 				return

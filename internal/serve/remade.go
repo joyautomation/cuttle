@@ -235,9 +235,9 @@ func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) (bool, error)
 	if k.Copy != c.name && !(k.Own && c.recent(time.Now())) {
 		return false, nil
 	}
-	if !h.whole(unit, c) {
-		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: their copy %s can't be read or is damaged", unit, c.name)
-		return false, errDamaged
+	if _, err := h.readCopy(unit, c.name); err != nil {
+		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. The copy is %s", unit, err, c.name)
+		return false, h.plain(err)
 	}
 	if err := writeSynced(filepath.Join(h.beforeDir(unit), noteFile), []byte(c.name)); err != nil {
 		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. They are in the copy %s", unit, err, c.name)

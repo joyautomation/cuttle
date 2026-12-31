@@ -82,6 +82,8 @@ type requestView struct {
 	SavedValues string   `json:"saved_values,omitempty"`
 	// OldUnsure are units that were started with what was saved before, which can be an earlier unit's.
 	OldUnsure []string `json:"may_run_with_values_of_a_deleted_unit,omitempty"`
+	// NotBack are units whose values from before a version that failed could not be put back.
+	NotBack []string `json:"old_values_could_not_be_put_back,omitempty"`
 	// NotConfirmed are units of the change that another instance runs.
 	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
 
@@ -433,8 +435,14 @@ func viewRequest(d api.Detail) requestView {
 			v.Applied = &ok
 		}
 		for _, u := range d.Apply.Units {
-			if u.Lost != nil && slices.ContainsFunc(u.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.LostUntold }) {
+			has := func(kind string) bool {
+				return u.Lost != nil && slices.ContainsFunc(u.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == kind })
+			}
+			if has(contract.LostUntold) {
 				v.OldUnsure = append(v.OldUnsure, name(u.Unit))
+			}
+			if has(contract.LostNotBack) {
+				v.NotBack = append(v.NotBack, name(u.Unit))
 			}
 		}
 	}

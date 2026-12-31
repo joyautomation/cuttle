@@ -162,7 +162,7 @@ const (
 	// that Cuttle knew: it ended since.
 	LostBefore = "lost-before"
 	// LostNotBack: Cuttle was killed while it put back what was saved before a version that failed, and could
-	// not finish that at this start: the copy is damaged.
+	// not finish that at this start: the copy is damaged or can't be read, or the values can't be written.
 	LostNotBack = "lost-not-back"
 )
 

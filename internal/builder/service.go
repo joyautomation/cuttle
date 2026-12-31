@@ -758,12 +758,19 @@ func (s *Service) hideKeys(ctx context.Context, r store.Request, commit string, 
 
 // lessSaved is u for everybody but a person at the front. What was undone, lost, kept or put back says
 // which values there are, which alarms are shelved and what is substituted now. Left is that the unit may
-// run with the values of a deleted one, which names nothing.
+// run with the values of a deleted one, and that a put-back could not be finished: they name nothing.
 func lessSaved(u contract.UnitApply) contract.UnitApply {
-	untold := u.Lost != nil && slices.ContainsFunc(u.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.LostUntold })
+	var left []contract.UndoneLine
+	if u.Lost != nil {
+		for _, l := range u.Lost.Lines {
+			if l.Kind == contract.LostUntold || l.Kind == contract.LostNotBack {
+				left = append(left, contract.UndoneLine{Kind: l.Kind})
+			}
+		}
+	}
 	u.Undone, u.Lost, u.Stays, u.PutBack, u.SetInit = nil, nil, nil, nil, nil
-	if untold {
-		u.Lost = &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostUntold}}}
+	if left != nil {
+		u.Lost = &contract.Lost{Lines: left}
 	}
 	return u
 }

@@ -674,7 +674,7 @@ describe('lostText', () => {
 	it('says that the values could not be put back', () => {
 		const t = lostText(unit([{ kind: 'lost-not-back' }]))!;
 		expect(t.head).toBe('What lift had saved before a version that failed could not be put back.');
-		expect(t.lines).toEqual([{ text: 'Cuttle was stopped while it put back what lift had saved before a version that failed. It could not finish that, because the copy is damaged. Check the setpoints of lift.' }]);
+		expect(t.lines).toEqual([{ text: 'Cuttle was stopped while it put back what lift had saved before a version that failed. It could not finish that: the copy is damaged or can\'t be read, or the values could not be written. Check the setpoints of lift.' }]);
 		expect(t.end).toBeUndefined();
 		expect(lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-not-back' }]))!.lines).toHaveLength(2);
 	});

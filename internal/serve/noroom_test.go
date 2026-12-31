@@ -1,0 +1,309 @@
+package serve
+
+// A put-back that the disk doesn't let through: no room for the old values, or their copy can't be read.
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+)
+
+// refuses has the disk take no write of these from now on, while on.
+func refuses(t *testing.T, on *bool, which func(path string) bool) {
+	testHookWrite = func(path string) error {
+		if *on && which(path) {
+			return fmt.Errorf("%s: %w", path, errFull)
+		}
+		return nil
+	}
+	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
+}
+
+// alsoOnStep runs f at each such step, beside what is there for the steps already.
+func alsoOnStep(t *testing.T, step string, f func()) {
+	was := testHookStep
+	testHookStep = func(s string) {
+		if was(s); s == step {
+			f()
+		}
+	}
+	t.Cleanup(func() { testHookStep = func(string) {} })
+}
+
+// killedWhole is killedBack without the damage.
+func (s *savedHost) killedWhole(at, prev string) {
+	s.t.Helper()
+	s.failedSaves()
+	alsoOnStep(s.t, at, func() { panic("died") })
+	func() {
+		defer func() {
+			if recover() == nil {
+				s.t.Fatal("it didn't die")
+			}
+		}()
+		s.apply("c2", prev, nil)
+	}()
+	testHookStep = func(string) {}
+	s.again()
+}
+
+// The old values can't be written back over what c2 left, whether that got into a copy or only its mark, or
+// not even that. The file is c2's then, and not the old version's.
+func TestNoRoomInTheMiddleOfAPutBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		kinds []string // that aren't written
+		marks string   // what the give-back leaves
+	}{
+		"the copy fits":      {nil, "c1>c2 start, c2>c1 failed, c1>c2 notrun"},
+		"only its mark fits": {[]string{kindFailed}, "c1>c2 start, c2>c1 nocopy, c1>c2 notrun"},
+		"not even its mark":  {[]string{kindFailed, kindNoCopy}, "c1>c2 start"},
+	} {
+		setUp := func(t *testing.T, s *savedHost) (on *bool) {
+			on = new(bool)
+			s.failedSaves()
+			alsoOnStep(t, "noted", func() { *on = true })
+			alsoOnStep(t, "put back", func() { *on = false })
+			refuses(t, on, func(path string) bool {
+				for _, k := range c.kinds {
+					if strings.HasSuffix(path, "."+k+".json") {
+						return true
+					}
+				}
+				return path == s.h.retainPath("u")
+			})
+			return on
+		}
+		t.Run("a unit made again, "+name, func(t *testing.T) {
+			s := newSavedHost(t)
+			s.wasDeleted()
+			s.revertHistory()
+			setUp(t, s)
+			ua := s.apply("c2", "", nil)
+			if ua.OK || !strings.Contains(ua.Error, "before this start could not be put back: ") || !strings.HasSuffix(ua.Error, errFull.Error()) || strings.Contains(ua.Error, s.h.StateDir) {
+				t.Errorf("%+v", ua)
+			}
+			if s.saved() != stateB || wrote(s.h.copies("u")) != "c2" || !strings.HasSuffix(s.kinds(), c.marks) {
+				t.Errorf("saved %q (%s)", s.saved(), s.kinds())
+			}
+			if remade, _ := s.h.SavedByEarlier(s.h.Ctx, "u", "c4", "c4"); !remade {
+				t.Error("the card of c4 says that the values are its own")
+			}
+			ua = s.apply("c4", "", nil)
+			if !ua.OK || s.has() != freshStart || !hasLine(ua.Lost, contract.LostRemade) || hasLine(ua.Lost, contract.LostNotBack) || !s.hasCopy(stateA) {
+				t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+			}
+		})
+		t.Run("a roll-back, "+name, func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			setUp(t, s)
+			ua := s.apply("c2", "c1", nil)
+			if !ua.RolledBack || s.has() != stateB || ua.Undone == nil || ua.Undone.Back || !s.hasCopy(stateA) {
+				t.Fatalf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
+			}
+			if wrote(s.h.copies("u")) != "c1" || !s.hasCopy(stateB) {
+				t.Errorf("c1 runs on c2's values without a copy of them (%s)", s.kinds())
+			}
+			if ua := s.apply("c5", "c1", nil); !ua.OK || s.has() != stateB || hasLine(ua.Lost, contract.LostNotBack) || hasLine(ua.Lost, contract.LostRemade) {
+				t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+			}
+		})
+	}
+}
+
+// The values got to their place, and the disk had something to say after.
+func TestAPutBackThatIsThereIsDone(t *testing.T) {
+	s := newSavedHost(t)
+	s.wasDeleted()
+	s.revertHistory()
+	s.failedSaves()
+	b, there := logs(t), false
+	alsoOnStep(t, "set aside", func() {
+		testHookWrite = func(path string) error {
+			if path != s.h.retainPath("u") {
+				return nil
+			}
+			there = os.WriteFile(path, []byte(stateA), 0o600) == nil
+			return errFull
+		}
+	})
+	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
+	ua := s.apply("c2", "", nil)
+	if ua.OK || !there || !strings.HasSuffix(ua.Error, "are back in their place") || !strings.Contains(b.String(), "a power cut now can undo that") {
+		t.Errorf("%+v, there %v: %s", ua, there, b.String())
+	}
+	s.backToA("after the failure")
+}
+
+// Cuttle was killed in a put-back, and the next one has no room to finish it, or can't read the copy. That is
+// said with the reason, whatever starts then, and the values aren't taken for the old version's.
+func TestAPutBackThatTheDiskDoesNotLetFinish(t *testing.T) {
+	for _, why := range []string{"no room", "unreadable"} {
+		// next has one start with that fault.
+		next := func(t *testing.T, s *savedHost, start func() contract.UnitApply) contract.UnitApply {
+			t.Helper()
+			if why == "no room" {
+				on := true
+				refuses(t, &on, func(path string) bool { return path == s.h.retainPath("u") })
+				alsoOnStep(t, "put back", func() { on = false })
+				return start()
+			}
+			if os.Geteuid() == 0 {
+				t.Skip("root reads every file")
+			}
+			name := s.h.named("u", noteFile)
+			path := filepath.Join(s.h.beforeDir("u"), name)
+			if err := os.Chmod(path, 0); err != nil || name == "" {
+				t.Fatal(name, err)
+			}
+			alsoOnStep(t, "put back", func() { os.Chmod(path, 0o600) })
+			return start()
+		}
+		reason := map[string]string{"no room": errFull.Error(), "unreadable": "permission denied"}[why]
+		says := func(t *testing.T, s *savedHost, ua contract.UnitApply) {
+			t.Helper()
+			_, after, ok := strings.Cut(ua.Error, "; the values that were saved before an earlier start that failed could not be put back: ")
+			if ua.OK || !ok || !strings.HasSuffix(after, reason) || strings.Contains(after, "damaged") || strings.Contains(after, s.h.StateDir) ||
+				strings.HasPrefix(after, "their copy can't be read: ") != (why == "unreadable") {
+				t.Errorf("%+v (%s)", ua, s.kinds())
+			}
+		}
+		for _, at := range []string{"noted", "set aside"} {
+			// The failed version has its first copy still, and that can be read again when it fails again.
+			heals := why == "unreadable" && at == "noted"
+			remade := func(t *testing.T) *savedHost {
+				s := newSavedHost(t)
+				s.wasDeleted()
+				s.revertHistory()
+				s.killedWhole(at, "")
+				s.revertHistory()
+				return s
+			}
+			t.Run(why+", "+at+", made again, it fails again", func(t *testing.T) {
+				s := remade(t)
+				ua := next(t, s, func() contract.UnitApply { return s.apply("c2", "", nil) })
+				if heals {
+					if ua.OK || !strings.HasSuffix(ua.Error, "are back in their place") {
+						t.Errorf("%+v (%s)", ua, s.kinds())
+					}
+					s.backToA("after the second failure")
+					return
+				}
+				says(t, s, ua)
+				if wrote(s.h.copies("u")) != "c2" {
+					t.Errorf("the file counts as another version's (%s)", s.kinds())
+				}
+				if ua := s.apply("c4", "", nil); !ua.OK || s.has() != freshStart || !hasLine(ua.Lost, contract.LostRemade) || hasLine(ua.Lost, contract.LostNotBack) {
+					t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+				}
+			})
+			t.Run(why+", "+at+", made again, reverted", func(t *testing.T) {
+				s := remade(t)
+				ua := next(t, s, func() contract.UnitApply { return s.apply("c4", "", nil) })
+				if !ua.OK || s.has() != freshStart || !hasLine(ua.Lost, contract.LostRemade) || !hasLine(ua.Lost, contract.LostNotBack) || !s.hasCopy(stateA) {
+					t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+				}
+			})
+			t.Run(why+", "+at+", rolled back", func(t *testing.T) {
+				s := newSavedHost(t)
+				s.runsA()
+				s.killedWhole(at, "c1")
+				ua := next(t, s, s.back)
+				want := map[bool]string{true: stateA, false: stateB}[heals]
+				if !ua.RolledBack || ua.Undone == nil || ua.Undone.Back != heals || s.has() != want || !strings.Contains(fmt.Sprint(ua.Undone.Lines), "[SP]") || !s.hasCopy(stateA) || !s.hasCopy(stateB) {
+					t.Errorf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
+				}
+			})
+			t.Run(why+", "+at+", another version's process can't start", func(t *testing.T) {
+				s := newSavedHost(t)
+				s.runsA()
+				s.killedWhole(at, "c1")
+				alsoOnStep(t, "copied", func() { s.h.Sup.Pool = nil })
+				says(t, s, next(t, s, func() contract.UnitApply { return s.apply("c1", "", nil) }))
+			})
+			t.Run(why+", "+at+", the failed one is well now", func(t *testing.T) {
+				s := newSavedHost(t)
+				s.runsA()
+				s.killedWhole(at, "c1")
+				s.r.Host = sickHost{s.h, nil}
+				ua := next(t, s, func() contract.UnitApply { return s.apply("c2", "", nil) })
+				if !ua.OK || s.has() != stateB || !hasLine(ua.Lost, contract.LostNotBack) || ua.Lost.At.IsZero() {
+					t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+				}
+			})
+		}
+	}
+	t.Run("in one go, unreadable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads every file")
+		}
+		s := newSavedHost(t)
+		s.wasDeleted()
+		s.revertHistory()
+		s.failedSaves()
+		var path string
+		alsoOnStep(t, "aside", func() {
+			for _, c := range s.h.copies("u") {
+				if c.from == "c1" && c.size > 0 {
+					path = filepath.Join(s.h.beforeDir("u"), c.name)
+				}
+			}
+			os.Chmod(path, 0)
+		})
+		t.Cleanup(func() { os.Chmod(path, 0o600) })
+		ua := s.apply("c2", "", nil)
+		if ua.OK || !strings.Contains(ua.Error, "before this start could not be put back: their copy can't be read: ") || strings.Contains(ua.Error, "damaged") || strings.Contains(ua.Error, s.h.StateDir) {
+			t.Errorf("%+v", ua)
+		}
+	})
+}
+
+// There was no room for a copy of what the failed version left, only for its mark, when Cuttle was killed: with
+// the old values' copy damaged, nothing tells that they are back.
+func TestAMarkAloneDoesNotSayThatTheValuesAreBack(t *testing.T) {
+	s := newSavedHost(t)
+	s.wasDeleted()
+	s.revertHistory()
+	on := true
+	refuses(t, &on, func(path string) bool { return strings.HasSuffix(path, "."+kindFailed+".json") })
+	s.killedBack("set aside", "")
+	s.revertHistory()
+	if !strings.HasSuffix(s.kinds(), "c2>c1 "+kindNoCopy) {
+		t.Fatalf("this shows nothing: %s", s.kinds())
+	}
+	ua := s.apply("c4", "", nil)
+	if !ua.OK || s.has() != freshStart || !hasLine(ua.Lost, contract.LostNotBack) || !hasLine(ua.Lost, contract.LostRemade) {
+		t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+	}
+}
+
+// The copy to put back is what a version that failed had saved, and the newest one. Nothing was set aside for it
+// yet, so that the saved file is another one doesn't say that the values are back.
+func TestAPutBackThatIsNotBegunIsNotTakenForDone(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.failedSaves()
+	if ua := s.apply("c2", "c1", nil); !ua.RolledBack {
+		t.Fatalf("%+v", ua)
+	}
+	c := s.h.newest("u")
+	if c.from != "c2" || c.kind != kindFailed {
+		t.Fatalf("this shows nothing: %s", s.kinds())
+	}
+	s.damage("c2")
+	if err := os.WriteFile(filepath.Join(s.h.beforeDir("u"), noteFile), []byte(c.name), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kinds, saved := s.kinds(), s.saved()
+	if back, err := s.h.finishRestore("u"); back || !errors.Is(err, errDamaged) {
+		t.Errorf("back %v, %v", back, err)
+	}
+	if s.kinds() != kinds || s.saved() != saved {
+		t.Errorf("saved %q, not %q (%s, not %s)", s.saved(), saved, s.kinds(), kinds)
+	}
+}

@@ -100,9 +100,9 @@ type Kept struct {
 	Remade bool
 	// Untold: whether that is so couldn't be told, or not be acted on, so it started with what is saved.
 	Untold bool
-	// NotBack: a put-back that an earlier Cuttle began could not be finished, as the copy is damaged. Set also
-	// when the start failed.
-	NotBack bool
+	// NotBack: why a put-back that an earlier Cuttle began could not be finished, "" when there was none or
+	// it was. Set also when the start failed.
+	NotBack string
 }
 
 // Gap is a time that main was without a unit. Before is the last version of main that still had it, Back
@@ -332,7 +332,9 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		ua.Action = contract.ActionStart
 		if old := req.Stay[unit]; old != "" {
 			// The old version wrote what is saved, so this is a start like any other of it. Never
-			// OK: the instance would note that every unit runs Commit.
+			// OK: the instance would note that every unit runs Commit. No put-back can be under way here,
+			// which StartBack would not tell of: Cuttle was killed in that one, so its apply has no result,
+			// and is tried again instead.
 			ua.OK, ua.NotTried, ua.Error = false, true, "not tried again at Cuttle's start: the unit didn't take it before"
 			return r.putBack(ctx, ua, old, &Kept{})
 		}
@@ -538,8 +540,8 @@ func (r *Reconciler) giveBack(unit, commit string, k *Kept) string {
 		return "; the values that were saved before this start are back in their place"
 	case err != nil:
 		return "; the values that were saved before this start could not be put back: " + err.Error()
-	case k.NotBack:
-		return "; the values that were saved before an earlier start that failed could not be put back: their copy is damaged"
+	case k.NotBack != "":
+		return "; the values that were saved before an earlier start that failed could not be put back: " + k.NotBack
 	}
 	return ""
 }
