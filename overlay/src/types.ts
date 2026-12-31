@@ -174,6 +174,15 @@ export interface Plan {
 }
 /** A change of an approved plan. All but stop need one that isn't running. */
 export type Steer = { do: 'stop' | 'end' } | { do: 'skip'; step: number; last: string } | { do: 'reword'; step: number; last: string; text: string };
+/** What the change sets in one unit, read by Cuttle from its manifest; unread: what the list lacks. */
+export interface StandsOn { unit: string; new?: boolean; values?: StandsValue[]; more?: number; unread?: string[] }
+export interface StandsValue {
+	kind: string; name?: string; desc?: string; unit?: string; file: string; is: 'added' | 'modified' | 'deleted';
+	/** its keys as the manifest calls them, each value as YAML in one line; for a modified one those that changed */
+	sets: { key: string; now?: string; was?: string }[];
+	/** how many keys are left out */
+	more?: number;
+}
 export interface PlanView {
 	/** what one step's request may cost with all its rounds, as the runner counts it */
 	budget_usd: number;
@@ -187,6 +196,10 @@ export interface PlanView {
 	resume?: number;
 	/** the steps that can be skipped or reworded now, from 1 */
 	edit?: number[];
+	/** the reader can end the plan now */
+	end?: boolean;
+	/** the steps, from 1, whose saved request may be another's: states has '' for them */
+	unsure?: number[];
 	/** the step that can be filed now, from 1; again: once more, as it ended without it on main */
 	next?: number; again?: boolean; why?: string;
 }
@@ -221,6 +234,7 @@ export interface Detail {
 	also_puts?: AlsoPut[];
 	/** on a change that can be reverted, and on a revert in review or one that failed for an overlap */
 	undo?: Undo;
+	stands_on?: StandsOn[];
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */

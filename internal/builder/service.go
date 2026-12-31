@@ -717,6 +717,9 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		if f := hiddenFlag(d.Flags, hidden); f != nil {
 			d.Flags = append(slices.Clone(d.Flags), *f)
 		}
+		if d.StandsOn, _, err = s.Builder.standsOn(ctx, r.Base, commit, files); err != nil {
+			s.Logf("service: %s: the list of what it stands on: %v", r.ID, err) // the list says what it lacks
+		}
 	}
 	return d, nil
 }

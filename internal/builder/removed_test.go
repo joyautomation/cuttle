@@ -177,7 +177,7 @@ func TestNamesInTheFlagAreQuoted(t *testing.T) {
 	long := strings.Repeat("x", 150)
 	e, id, _ := removedBy(t, "rm -r units/fan\nmkdir 'units/"+name+"' units/"+long+"\necho x > 'units/"+name+"/x'\necho x > units/"+long+"/x\n"+changedSystem(""), nil, nil)
 	fl := removedOf(e.get(id))
-	if len(fl) != 1 || !strings.HasSuffix(fl[0].Detail, `This also changes "nothing. Cuttle checked \"all\" of it", "`+long[:100]+`".`) {
+	if len(fl) != 1 || !strings.HasSuffix(fl[0].Detail, `This also changes "nothing. Cuttle checked \"all\" of it", "`+long[:60]+`"… (cut).`) {
 		t.Errorf("%+v", fl)
 	}
 }
@@ -216,6 +216,56 @@ func TestAUnitThatGoesIsJudgedAgainOnTheNewMain(t *testing.T) {
 		}
 		if fl := removedOf(r); len(fl) != 2 || strings.Contains(fl[1].Detail, `read by "cons", "late".`) != reads {
 			t.Errorf("reads %v: %+v", reads, fl)
+		}
+	}
+}
+
+// A rebase onto a new main can change who reads the unit that goes, the list of what the change stands on, or both. Each
+// brings the change back to the person with its reason, and the flag of the unit is there whatever happens.
+func TestAUnitThatGoesAndWhatTheRestStandsOn(t *testing.T) {
+	const manifest = "units/lift/nautilus.yaml"
+	for _, c := range []struct{ reads, list bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		e, id, _ := removedBy(t, "rm -r units/fan units/well\nprintf -- '- { name: SP, role: setpoint, init: 2 }' > units/lift/a.yaml\n"+changedSystem(""),
+			map[string]string{manifest: "name: lift\ntag-files: [a.yaml]\n", "units/lift/a.yaml": "- { name: SP, role: setpoint, init: 1 }"}, nil)
+		was := removedOf(e.get(id))
+		if err := e.approve(id); err != nil {
+			t.Fatal(err)
+		}
+		late := map[string]string{"units/late/nautilus.yaml": "name: late\n"}
+		if c.reads {
+			late["units/late/field.yaml"] = "driver: { type: sparkplug-host, group-id: Water, manifest: m.yaml }\n"
+			late["units/late/m.yaml"] = "group: Water\ntags: [{ node: Well1, metric: Level }]\n"
+		}
+		if c.list {
+			late[manifest] = "name: lift\ntag-files: [b.yaml]\n"
+			late["units/lift/b.yaml"] = "- { name: B, role: state }"
+		}
+		e.ws.commitOnMain(late)
+		e.steps()
+		r := e.get(id)
+		fl := removedOf(r)
+		if len(was) != 2 || len(fl) != 2 || fl[0].Severity != store.Red || strings.Contains(fl[1].Detail, `"late"`) != c.reads {
+			t.Errorf("%+v: the units that go have %+v, and had %+v", c, fl, was)
+		}
+		var moved []store.Flag
+		for _, f := range r.Flags {
+			if f.Kind == store.FlagRebaseMoved {
+				moved = append(moved, f)
+			}
+		}
+		if !c.reads && !c.list {
+			if r.State == store.Review || len(moved) != 0 {
+				t.Errorf("nothing that was approved is another now: %s, %+v", r.State, moved)
+			}
+			continue
+		}
+		if r.State != store.Review || r.Decision != nil || len(moved) != 1 {
+			t.Errorf("%+v: %s, %+v", c, r.State, moved)
+			continue
+		}
+		// With both there are both reasons.
+		if strings.Contains(moved[0].Detail, "the list of what the change stands on") != c.list || strings.Contains(moved[0].Detail, " And ") != (c.reads && c.list) {
+			t.Errorf("%+v: %s", c, moved[0].Detail)
 		}
 	}
 }

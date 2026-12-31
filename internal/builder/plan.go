@@ -398,8 +398,13 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 	for i, st := range r.Plan.Steps {
 		var state store.State
 		filed := ""
-		if x := by[st.Request]; x != nil && stepIs(r, i, *x) == its {
-			state, filed = x.Shown(), x.CreatedAt.UTC().Format(time.RFC3339)
+		if x := by[st.Request]; x != nil && !st.Skipped {
+			switch stepIs(r, i, *x) {
+			case its:
+				state, filed = x.Shown(), x.CreatedAt.UTC().Format(time.RFC3339)
+			case unsure:
+				v.Unsure = append(v.Unsure, i+1)
+			}
 		}
 		v.States, v.Filed = append(v.States, state), append(v.Filed, filed)
 		if state == store.Queued {
@@ -420,10 +425,14 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 		waits := !n.stop && !n.done && v.States[n.i] != "" && !by[r.Plan.Steps[n.i].Request].State.Terminal() // for that step's own end
 		switch _, bad := s.troubles.Load(r.ID); {
 		case r.Plan.Now == store.PlanDone: // it offers nothing: when a step was taken out, the loop stops it first
+			v.Why = ""
+			if bad && moves(r, all) {
+				v.Why = notSaved
+			}
 		case r.Plan.Now == store.PlanRuns && bad && n.file && !n.again:
 			v.Why = fmt.Sprintf("Cuttle couldn't file step %d, and its log says why. It tries again every minute.", n.i+1)
 		case r.Plan.Now == store.PlanRuns && bad && moves(r, all):
-			v.Why = "Cuttle couldn't save how the plan stands, and its log says why. It tries again every minute."
+			v.Why = notSaved
 		case r.Plan.Now == store.PlanRuns && n.again:
 			v.Why = endedHow(n.i, *by[r.Plan.Steps[n.i].Request]) + " Cuttle is about to stop the plan."
 		case r.Plan.Now == store.PlanRuns && n.file:
@@ -437,6 +446,12 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 				v.Why = r.Plan.By + " approved this plan: only they file its steps."
 			}
 		default:
+			if slices.Contains(v.Unsure, n.i+1) && n.stop {
+				if v.Why = settle(n.i, *by[r.Plan.Steps[n.i].Request], all); r.Plan.Why != n.why {
+					v.Why = n.why + " " + v.Why
+				}
+			}
+			v.End = !n.done // the loop is about to say that it is done
 			if n.file {
 				v.Next, v.Again = n.i+1, n.again
 			} else if waits {
@@ -450,6 +465,24 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 		}
 	}
 	return nil
+}
+
+const notSaved = "Cuttle couldn't save how the plan stands, and its log says why. It tries again every minute."
+
+// settle is what a person does about x, which may be step i or not. fixed holds the step to it.
+func settle(i int, x store.Request, all []store.Request) string {
+	switch {
+	case !x.State.Terminal():
+		return "Finish or reject that request first."
+	case untaken(x, all):
+		return "The plant didn't take that request's change. Try it again on its card, or revert it."
+	}
+	return fmt.Sprintf("Reword step %d to have it filed, or leave it out.", i+1)
+}
+
+// untaken: main has the change of x and the plant doesn't, so that Try again can still run it.
+func untaken(x store.Request, all []store.Request) bool {
+	return x.State == store.ApplyFailed && onMain(all, x, 20)
 }
 
 // planNow is Plan.Now for the list, which also shows a plan that never ran as stopped.
@@ -475,6 +508,9 @@ func fixed(wish store.Request, all []store.Request, i int) string {
 	case stepIs(wish, i, *x) != its:
 		if !x.State.Terminal() { // it may be the step after all, and then two would be open
 			return "request " + x.ID + ", which is saved for it, is still open: finish or withdraw that first"
+		}
+		if stepIs(wish, i, *x) == unsure && untaken(*x, all) {
+			return "request " + x.ID + ", which is saved for it, is on main: revert it first"
 		}
 		return ""
 	case !x.State.Terminal():

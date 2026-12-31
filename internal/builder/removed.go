@@ -120,9 +120,6 @@ func goneFrom(dir string, units []string) (gone []string) {
 	return gone
 }
 
-// inQuotes is a name that can be the agent's: in quotes and not long, so that nobody takes it for Cuttle's words.
-func inQuotes(name string) string { return fmt.Sprintf("%.100q", name) }
-
 // readersOf is system.Readers. sure is false when a unit couldn't be read.
 func readersOf(dir, unit string) (readers []string, sure bool) {
 	defer func() { // the files are an agent's, from earlier on

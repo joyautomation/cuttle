@@ -194,6 +194,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-planopen', fixture('detail_planned_open'));
 	add('r-planstopped', fixture('detail_planned_stopped'));
 	add('r-planended', fixture('detail_planned_ended'));
+	add('r-stands', fixture('detail_stands'));
+	add('r-standsmany', fixture('detail_stands'), { stands_on: [{ unit: 'tank', new: true, values: Array.from({ length: 300 }, (_, i) => ({ kind: 'setpoint', name: `Limit${i}${i ? '' : '\u202e' + 'x'.repeat(60)}`, desc: W('d'), unit: 'm', file: 'nautilus.yaml', is: 'added', sets: [{ key: 'init', now: i ? '1.0' : 'y'.repeat(200) }] })), more: 40, unread: [W('unread')] }] });
+	add('r-standslong', fixture('detail_stands'), { stands_on: ['a', 'b', 'c'].map((unit) => ({ unit, values: Array.from({ length: 6 }, (_, i) => ({ kind: 'setpoint', name: 'n'.repeat(60) + i, desc: `"${'d'.repeat(200)}"`, file: 'nautilus.yaml', is: 'modified', sets: Array.from({ length: 12 }, (_, k) => ({ key: `k${k}`, now: 'v'.repeat(200), was: 'w'.repeat(200) })), more: 9 })), unread: Array.from({ length: 13 }, () => `Not read: "${'x'.repeat(60)}"… (cut), under tag-files, is no file of the unit.`) })) });
+	add('r-planunsure', fixture('detail_planned_unsure'));
 	add('r-step', fixture('detail_step'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
 	add('r-withdrawn', fixture('detail_withdrawn'));
@@ -206,8 +210,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	const ACTS = {
 		plan: (d, b) => Object.assign(d, { state: 'planned', plan: { now: 'runs', by: 'admin', at: '', round: b.round, steps: b.steps.map((text, i) => ({ text, ...(i ? {} : { request: 'r-step' }) })) }, plan_view: { budget_usd: 10, states: b.steps.map((_, i) => (i ? '' : 'queued')), filed: b.steps.map((_, i) => (i ? '' : '2026-12-09T18:30:01Z')) } }),
 		'plan-steer': (d, b) => { const p = d.plan, v = d.plan_view, st = p.steps[b.step - 1];
-			if (b.do === 'stop') { Object.assign(p, { now: 'stopped', why: 'Stopped by admin.' }); Object.assign(v, { resume: 2, edit: [3] }); }
-			if (b.do === 'end') { p.now = 'ended'; delete p.why; delete v.edit; delete v.next; }
+			if (b.do === 'stop') { Object.assign(p, { now: 'stopped', why: 'Stopped by admin.' }); Object.assign(v, { resume: 2, edit: [3], end: true }); }
+			if (b.do === 'end') { p.now = 'ended'; delete p.why; delete v.edit; delete v.next; delete v.end; }
 			if (b.do === 'skip') { st.skipped = true; v.edit = v.edit.filter((n) => n !== b.step); }
 			if (b.do === 'reword') { st.text = b.text; delete st.request; v.states[b.step - 1] = ''; v.again = undefined; } },
 		'apply-now': (d, b) => Object.assign(d, { can: undefined, apply_now: undefined, decision: { ...d.decision, apply_now: { by: 'admin', at: '2026-12-15T16:10:00Z', why: b.why, along: b.along } } }),
