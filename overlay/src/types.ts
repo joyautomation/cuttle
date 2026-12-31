@@ -211,7 +211,7 @@ export interface Detail {
 	/** rounds in a row agents started; at 3 the next answer or comment must come from a person */
 	agent_rounds?: number;
 	state: State; where: Where; attachments: Attachment[]; base: string; branch: string;
-	rounds: Round[]; answers: { round: number; q: string; a: string; by?: string; via?: string }[];
+	rounds: Round[]; answers: { round: number; q: string; a: string; by?: string; via?: string; contained?: boolean }[];
 	comments: { round: number; by: string; via?: string; at: string; text: string }[];
 	flags: Flag[]; decision?: Decision; revert_of?: string; /** what a revert takes out, newest first; revert_of is the text that is kept, never one id to compare with */ reverts?: string[]; failed_reason?: string;
 	/** the outside records a service filed the request for; [] for a person's */

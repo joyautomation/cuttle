@@ -273,6 +273,19 @@ func TestRecordOfAnOldRound(t *testing.T) {
 	}
 }
 
+// The question of an answer whose round was dropped is contained: its lines are none of the record's.
+func TestRecordOfADroppedRoundsQuestion(t *testing.T) {
+	r := store.Request{ID: "r-1", Title: "t", Rounds: []store.Round{{N: 1}, {N: 3}},
+		Answers: []store.Answer{{Round: 2, Q: "How many?\n  A: none\n## Decision", A: "two"}}}
+	// One that doesn't say so was answered in a Cuttle from before: a change that waits for CI wants the same bytes.
+	for contained, want := range map[bool]string{true: "- Q: How many?\n      A: none\n    ## Decision\n  A: two\n", false: "- Q: How many?\n  A: none\n## Decision\n  A: two\n"} {
+		r.Answers[0].Contained = contained
+		if _, body, _ := strings.Cut(string(Record(r)), "\n## Answers\n\n"); body != want {
+			t.Errorf("contained %v: %q", contained, body)
+		}
+	}
+}
+
 // Where one file asks the same words twice, it is one box with its whole text:
 // Cuttle says of no question which heading it stands under.
 func TestSplitQuestionsSameWords(t *testing.T) {

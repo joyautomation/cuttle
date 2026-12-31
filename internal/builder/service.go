@@ -946,7 +946,7 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 				continue
 			}
 			filled[k]++
-			got = append(got, store.Answer{Round: l.N, Q: same[min(n, len(same)-1)], A: a, By: c.User, Via: c.Token})
+			got = append(got, store.Answer{Round: l.N, Q: same[min(n, len(same)-1)], A: a, By: c.User, Via: c.Token, Contained: l.QuestionsContained})
 		}
 		for k, same := range asked {
 			if len(same) > 1 && given[k] > 0 && (given[k] != len(same) || filled[k] != len(same)) {
