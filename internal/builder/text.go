@@ -234,8 +234,8 @@ Say that you couldn't run them only after you tried them in exactly this way, an
 
 // nautPages names what the agent can look up. A page is of the naut that Cuttle is built for: a newer one can do more.
 const nautPages = `To look up what naut can do (read-only, long: search them):
-- %s: every function and function block, with its inputs, outputs and types.
-- %s: naut's own alarms, for alarms: in nautilus.yaml. The alarm bar of a page shows these.
+- %s: every function and function block (also the clock and time), with its inputs, outputs and types.
+- %s: naut's own alarms, for alarms: in nautilus.yaml. The alarm banner (AlarmBanner) of a page shows these.
 Search there before you say that naut can't do something, and before you build what it may have. Both are of Nautilus %s: when naut check says otherwise, it is right. A command that they name isn't one that you may run.
 `
 
