@@ -98,6 +98,44 @@ describe('blocks: tables', () => {
 		for (const s of ['| a | b |\n| c | d |', '|a|b|\n|-|', '|a|b|\n|-|x|', 'a\n---', 'a\n|-|', '|a|\n---', '|a|b|\n|-| |']) expect(of(s).map((b) => b.t)).not.toContain('table');
 		expect(of('```\n|a|b|\n|-|-|\n```')).toEqual([{ t: 'code', text: '|a|b|\n|-|-|' }]);
 	});
+	it('is no table in a heading or an item', () => {
+		expect(of('- Level | alarm\n---|---').map((b) => b.t)).toEqual(['li']);
+		expect(of('## Level | alarm\n---|---').map((b) => b.t)).toEqual(['h', 'p']);
+	});
+	const words = (s: string) => s.match(/\w+/g) ?? [];
+	const drawn = (bs: ReturnType<typeof blocks>) => bs.flatMap((b) => (b.t === 'table' ? [...b.head, ...b.rows.flat()] : [b.text])).flatMap(words);
+	const cellsOf = (bs: ReturnType<typeof blocks>) => bs.reduce((n, b) => n + (b.t === 'table' ? (b.rows.length + 1) * b.head.length : 0), 0);
+	const row = (n: number, c = 'x') => '|' + `${c}|`.repeat(n);
+	const made = (cols: number, rows: number, c = 'x') => [row(cols, 'h'), row(cols, '-'), ...Array<string>(rows).fill(row(cols, c))].join('\n');
+	it('stays text, whole, above a bound, and is a table up to it', () => {
+		for (const s of [made(12, 49), made(3, 199), `|${'n'.repeat(197)}|b|c|\n|-|-|-|\n` + Array<string>(20).fill('|1|2|3|').join('\n'), made(4, 0)]) expect(of(s).map((b) => b.t)).toEqual(['table']);
+		for (const s of [made(13, 1), made(12, 50), made(3, 200), `|${'n'.repeat(201)}|b|\n|-|-|\n|1|2|`]) {
+			expect(of(s).map((b) => b.t)).not.toContain('table');
+			expect(drawn(of(s))).toEqual(words(s));
+		}
+	});
+	it('counts all the tables of a text together', () => {
+		const s = Array<string>(40).fill(made(4, 9)).join('\n\nand\n\n'), bs = of(s);
+		expect(bs.filter((b) => b.t === 'table')).toHaveLength(15);
+		expect(cellsOf(bs)).toBe(600);
+		expect(drawn(bs)).toEqual(words(s));
+	});
+	it('draws no more than in proportion to what is written, in however many texts', () => {
+		const short = `|${'n'.repeat(60)}|b|c|d|\n|-|-|-|-|\n`;
+		expect(of(short + '|\n'.repeat(3)).map((b) => b.t)).toEqual(['table']);
+		expect(of(short + '|\n'.repeat(40)).map((b) => b.t)).not.toContain('table');
+		const named = `|${'n'.repeat(180)}|b|c|d|\n|-|-|-|-|\n`; // each name is there once more in each row
+		expect(of(named + '|1|2|3|4|\n'.repeat(5)).map((b) => b.t)).toEqual(['table']);
+		expect(of(named + '|1|2|3|4|\n'.repeat(100)).map((b) => b.t)).not.toContain('table');
+		expect(of(made(12, 0) + '\n|'.repeat(20)).map((b) => b.t)).not.toContain('table');
+	});
+	it('takes a long text at once', () => {
+		for (const s of ['a|'.repeat(1000) + '\n' + '-|'.repeat(1000) + '\n' + '|\n'.repeat(1900), 'a|b\n-|-\n'.repeat(2000), '-|-\n'.repeat(4000)]) {
+			const t = performance.now();
+			expect(cellsOf(of(s))).toBeLessThanOrEqual(600);
+			expect(performance.now() - t).toBeLessThan(1000);
+		}
+	});
 	it('has no hidden characters', () => {
 		expect(of('|a\u202eb|\n|-|\n|c\u001b[31md\u2066|')).toEqual([table(['ab'], ['cd'])]);
 	});

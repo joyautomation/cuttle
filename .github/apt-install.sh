@@ -12,5 +12,5 @@ try() { apt "$update" update && apt "$install" install -y "$@"; }
 
 try "$@" && exit 0
 echo "::warning::apt-get failed or took too long; trying once more" >&2
-sudo timeout -k 10 60 dpkg --configure -a || true # a try that was ended can leave a package half installed
+sudo DEBIAN_FRONTEND=noninteractive timeout -k 10 60 dpkg --configure -a || true # a try that was ended can leave a package half installed
 try "$@"

@@ -723,6 +723,10 @@ func TestAPlanSaysWhichStepsWereReworded(t *testing.T) {
 	}
 	reword(2, "New words.", 2, 3)
 	reword(3, threeSteps[2], 2) // the agent's again
+	// Left out, it still is one: the assumptions were written before that.
+	if d, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanSkip, Step: 2}); err != nil || !d.Plan.Steps[1].Skipped || !slices.Equal(d.PlanView.Reworded, []int{2}) {
+		t.Errorf("%v %+v", err, d.PlanView)
+	}
 	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanEnd}); err != nil {
 		t.Fatal(err)
 	}

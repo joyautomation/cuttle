@@ -253,3 +253,77 @@ test('the tables of a summary are read on a phone', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 900 });
 	expect(await inside()).toBe(true);
 });
+
+// The person decides by what is on the screen: nothing that the agent wrote may be there and not be seen.
+const unseen = (page: Page, text: string) => page.getByRole('region', { name: 'What the agent says' }).evaluate((region, text) => {
+	const seen = new Set<string>();
+	const walk = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
+	for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+		const range = document.createRange();
+		range.selectNodeContents(n);
+		let r = range.getBoundingClientRect(), left = r.left, top = r.top, right = Math.min(r.right, innerWidth), bottom = r.bottom, gone = false;
+		for (let e = n.parentElement; e && e !== document.body; e = e.parentElement) {
+			const c = getComputedStyle(e), b = e.getBoundingClientRect();
+			gone ||= c.visibility !== 'visible' || Number(c.opacity) < 0.5 || c.clipPath !== 'none';
+			if (/hidden|clip/.test(c.overflow)) { // what scrolls can be read
+				 left = Math.max(left, b.left); top = Math.max(top, b.top); right = Math.min(right, b.right); bottom = Math.min(bottom, b.bottom);
+			}
+		}
+		if (!gone && right - left > 3 && bottom - top > 8) for (const w of n.textContent!.match(/\w+/g) ?? []) seen.add(w);
+	}
+	return (text.match(/\w+/g) ?? []).filter((w) => !seen.has(w));
+}, text);
+
+test('every word of a text with a table is seen on a phone', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' }); // a card that fades in isn't seen yet
+	const texts = {
+		'four columns, no rows': 'Before.\n| This change | removes the | high level | alarm of the tank |\n|--|--|--|--|\n\nAfter.',
+		'names of empty and missing cells': '|One|Two|Three|Four|Five|\n|-|-|-|-|-|\n|a|||||\n|b|\n|c|d|',
+		'three columns, no rows': '|Uno|Dos|Tres|\n|-|-|-|',
+		'more cells than names': '|One|Two|Three|Four|\n|-|-|-|-|\n|a|b|c|d|e|f|',
+		'thirteen columns': `|${Array.from({ length: 13 }, (_, i) => `name${i}`).join('|')}|\n${'|-'.repeat(13)}|\n|x|`,
+		'a long name': `|${'long '.repeat(45)}end|b|c|d|\n|-|-|-|-|\n|1|2|3|4|`,
+		'after an item and a heading': '- item | cell\n---|---\n## head | line\n---|---\nrest | row',
+	};
+	for (const [what, text] of Object.entries(texts)) {
+		fake.state.details['r-planended'].rounds.at(-1).final.summary = text;
+		await page.goto('about:blank');
+		await open(page, 'r-planended');
+		expect(await unseen(page, text), what).toEqual([]);
+		await fits(page);
+	}
+});
+
+// A few KB that draw as a table of millions of pixels would keep a person from the buttons, or end the tab.
+test('no text of an agent makes a card that is too much for a phone', async ({ page }) => {
+	const wide = 'a|'.repeat(1000) + '\n' + '-|'.repeat(1000) + '\n' + '|\n'.repeat(1900);
+	const names = `${Array<string>(4).fill('n'.repeat(900)).join('|')}\n-|-|-|-\n` + '|\n'.repeat(2000);
+	const under = `|${'n'.repeat(180)}|${'b|'.repeat(11)}\n${'|-'.repeat(12)}|\n` + '|\n'.repeat(48);
+	const full = `|${'h|'.repeat(12)}\n${'|-'.repeat(12)}|\n` + `${'|1'.repeat(12)}|\n`.repeat(48);
+	const empty = `|${'h|'.repeat(12)}\n${'|-'.repeat(12)}|\n` + `${'|'.repeat(13)}\n`.repeat(48);
+	const height = () => page.evaluate(() => document.documentElement.scrollHeight);
+	const say = async (summary: string) => { fake.state.details['r-planended'].rounds.at(-1).final.summary = summary; await page.goto('about:blank'); const t = Date.now(); await open(page, 'r-planended'); return { ms: Date.now() - t, px: await height() }; };
+	// A list is what the same number of letters could always draw.
+	const plain = await say('- a\n'.repeat(2000));
+	for (const [what, text] of Object.entries({ wide, names, under: `${under}\n\n`.repeat(16), full: `${full}\n\n`.repeat(6) })) {
+		const { ms, px } = await say(text.slice(0, 8000));
+		if (process.env.SHOW) console.log(what, ms, px, 'a list:', plain);
+		expect(px, what).toBeLessThan(2 * plain.px);
+		expect(ms, what).toBeLessThan(5000);
+	}
+	// Questions: 16 KB, in as many texts as the agent likes.
+	const d = fake.state.details['r-planended'], was = structuredClone(d);
+	for (const [what, one] of Object.entries({ under, full, empty })) {
+		Object.assign(d, structuredClone(was), { state: 'questions', can: ['answer'] });
+		const n = Math.floor((16 << 10) / one.length);
+		d.rounds.at(-1).questions = Array<string>(n).fill(one);
+		await page.goto('about:blank');
+		const t = Date.now();
+		await page.goto(`${fake.front}/_cuttle/#/requests/r-planended`);
+		await expect(page.getByRole('region', { name: 'Questions', exact: true }).getByRole('textbox')).toHaveCount(n);
+		const px = await height();
+		if (process.env.SHOW) console.log('questions', what, n, Date.now() - t, px);
+		expect(px, what).toBeLessThan(8 * plain.px);
+		expect(Date.now() - t, what).toBeLessThan(8000);
+	}
+});

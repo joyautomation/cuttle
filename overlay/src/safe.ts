@@ -20,21 +20,35 @@ function cells(line: string): string[] {
 	return s.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
 }
 
+// A table draws more than its text holds: a short line gets all its cells, and on a phone each cell its column's
+// name. So a few KB could make a page that no browser shows, or that nobody scrolls to the end of. What is above
+// these bounds stays plain text, whole.
+const MOST_COLUMNS = 12, LONGEST_HEAD = 200;
+const MOST_CELLS = 600; // of all the tables in one text, their heads too
+
 /** The table that starts at lines[i]: a line of cells, a line of dashes with as many, and the lines with a "|" under it.
- * A line with more cells than the head keeps them, in its last one: nothing that the agent wrote gets lost. */
-function tableAt(lines: string[], i: number): { head: string[]; rows: string[][] } | undefined {
-	const rule = clean(lines[i + 1]), head = cells(clean(lines[i]));
-	if (!lines[i].includes('|') || !rule.includes('|') || !/^[\s|:-]+$/.test(rule)) return undefined;
+ * A line with more cells than the head keeps them, in its last one: nothing that the agent wrote gets lost.
+ * room is how many cells it may have. */
+function tableAt(lines: string[], i: number, room: number): { head: string[]; rows: string[][] } | undefined {
+	if (!lines[i].includes('|')) return undefined;
+	const rule = clean(lines[i + 1]), head = cells(clean(lines[i])), names = head.join('').length;
+	if (!rule.includes('|') || !/^[\s|:-]+$/.test(rule) || head.length > Math.min(MOST_COLUMNS, room) || names > LONGEST_HEAD) return undefined;
 	const dashes = cells(rule);
 	if (dashes.length !== head.length || !dashes.every((c) => /^:?-+:?$/.test(c))) return undefined;
 	const rows: string[][] = [];
+	let size = lines[i].length + rule.length;
 	for (let k = i + 2; k < lines.length; k++) {
 		const line = clean(lines[k]);
 		if (!line.includes('|') || /^\s*(#{1,6}\s|[-*]\s|`{3})/.test(line)) break;
 		const c = cells(line), n = head.length;
+		if ((rows.length + 2) * n > room) return undefined;
+		size += line.length;
 		rows.push(c.length > n ? [...c.slice(0, n - 1), c.slice(n - 1).join(' | ')] : [...c, ...Array<string>(n - c.length).fill('')]);
 	}
-	return { head, rows };
+	// The bounds above are for one text, and a card has many questions. This one holds for their sum: a table draws
+	// no more than in proportion to what is written in it. One with something in each cell and names of up to 20
+	// characters is always within it.
+	return rows.length * (20 * head.length + names) > 20 * size ? undefined : { head, rows };
 }
 
 /** Split agent markdown into plain blocks. Markup is kept as visible text:
@@ -45,6 +59,7 @@ export function blocks(src: string): Block[] {
 	const lines = src.replace(/\r\n?/g, '\n').split('\n');
 	let fence: string[] | null = null;
 	let mark = ''; // the backticks that opened it
+	let room = MOST_CELLS;
 	let para: string[] = [];
 	let item: { t: 'li'; text: string } | null = null; // the list item that the next line may continue
 	const flush = () => { if (para.length) out.push({ t: 'p', text: para.join(' ') }); para = []; item = null; };
@@ -58,10 +73,10 @@ export function blocks(src: string): Block[] {
 			continue;
 		}
 		if (fence) { fence.push(line); continue; }
-		const table = tableAt(lines, i);
-		if (table) { flush(); out.push({ t: 'table', ...table }); i += 1 + table.rows.length; continue; }
 		const h = /^#{1,6}\s+(.*)$/.exec(line);
 		const li = /^\s*[-*]\s+(.*)$/.exec(line);
+		const table = h || li ? undefined : tableAt(lines, i, room);
+		if (table) { flush(); out.push({ t: 'table', ...table }); i += 1 + table.rows.length; room -= (table.rows.length + 1) * table.head.length; continue; }
 		if (h) { flush(); out.push({ t: 'h', text: h[1] }); }
 		else if (li) { flush(); out.push(item = { t: 'li', text: li[1] }); }
 		else if (line.trim() === '') flush();

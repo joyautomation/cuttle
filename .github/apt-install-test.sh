@@ -10,6 +10,7 @@ exec env "$@"
 S
 cat >"$dir/bin/dpkg" <<'S'
 #!/bin/bash
+[ "${DEBIAN_FRONTEND:-}" = noninteractive ] || { echo "asks" >>"$LOG"; exit 1; }
 echo "dpkg $*" >>"$LOG"
 S
 # MODE: one letter for each call in turn: o works, f fails, h hangs. After the last one: o.
