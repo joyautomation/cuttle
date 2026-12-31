@@ -1,6 +1,11 @@
 package gitws
 
 import (
+	"bytes"
+	"compress/flate"
+	"crypto/sha1"
+	"encoding/binary"
+	"hash/adler32"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -8,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func assign(on string) map[string]string {
@@ -269,6 +275,141 @@ func TestAKeptVersionIsNoLargerThanItCame(t *testing.T) {
 	}
 	if !r.HasCommit(ctx, c) || r.HasCommit(ctx, junk) {
 		t.Error("the version must be here, and the junk not")
+	}
+}
+
+// The server chooses how its pack holds the signed objects, and so how large it is. What is kept is as large as git
+// makes it here.
+func TestTheServerDoesNotChooseTheRoomOfAVersion(t *testing.T) {
+	src, c := newRepo(t, map[string]string{"system.yaml": "assign: []\n", "units/a/text": strings.Repeat("IF a THEN b := c; END_IF;\n", 20_000)})
+	c = seed(t, src, c, map[string]string{"units/a/more": "x\n"}, nil)
+	revs := []byte(c + "\n")
+	kept := map[string]int64{}
+	for _, how := range []string{"as git packs", "not compressed", "padded"} {
+		r, _ := newRepo(t, assign("a"))
+		f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, own := filepath.Join(IncomingObjects(r.dir), "pack"), filepath.Join(r.dir, "objects", "pack")
+		if err := os.MkdirAll(in, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		switch how {
+		case "padded":
+			paddedPack(t, src, f, c, filepath.Join(in, "pack-x.pack"), 1<<20)
+		default:
+			level := map[string]string{"as git packs": "-1", "not compressed": "0"}[how]
+			if _, err := src.run(ctx, nil, revs, "-c", "pack.compression="+level, "pack-objects", "--no-reuse-object", "--quiet", "--revs", filepath.Join(in, "pack")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if came := packSize(t, in); (came > 400_000) != (how != "as git packs") {
+			t.Fatalf("the control, %s: %d bytes came", how, came)
+		}
+		if err := f.KeepFetched(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.SweepFetch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.run(ctx, nil, nil, "rev-list", "--objects", "--missing=error", c); err != nil {
+			t.Errorf("%s: it isn't whole: %v", how, err)
+		}
+		if kept[how] = packSize(t, own); kept[how] > 10_000 || kept[how] != kept["as git packs"] {
+			t.Errorf("%s: %d bytes are kept, and %d of one as git packs", how, kept[how], kept["as git packs"])
+		}
+	}
+}
+
+// paddedPack writes at p what commit in src leads to, each object whole in a zlib stream that begins with empty blocks:
+// pad bytes in all.
+func paddedPack(t *testing.T, src, to *Repo, commit, p string, pad int) {
+	t.Helper()
+	out, err := src.run(ctx, nil, nil, "rev-list", "--objects", commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := strings.Split(strings.TrimSpace(string(out)), "\n")
+	b := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32([]byte("PACK"), 2), uint32(len(list)))
+	for _, l := range list {
+		id, _, _ := strings.Cut(l, " ")
+		kind, err := src.line(ctx, "cat-file", "-t", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := src.run(ctx, nil, nil, "cat-file", kind, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := len(data)
+		head := map[string]byte{"commit": 1, "tree": 2, "blob": 3}[kind]<<4 | byte(size&15)
+		for size >>= 4; size > 0; size >>= 7 {
+			b, head = append(b, head|0x80), byte(size&0x7f)
+		}
+		b = append(b, head, 0x78, 0x01)
+		for range pad / len(list) / 5 {
+			b = append(b, 0, 0, 0, 0xff, 0xff)
+		}
+		var z bytes.Buffer
+		w, _ := flate.NewWriter(&z, flate.BestCompression)
+		w.Write(data)
+		w.Close()
+		b = binary.BigEndian.AppendUint32(append(b, z.Bytes()...), adler32.Checksum(data))
+	}
+	sum := sha1.Sum(b)
+	if err := os.WriteFile(p, append(b, sum[:]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := to.run(ctx, nil, nil, "index-pack", "--strict", p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The git that packs a version has its limits, and one that came to them changes nothing: the next sweep takes what is
+// left, and the version can be kept after that.
+func TestTheGitThatPacksHasLimits(t *testing.T) {
+	r, c1 := newRepo(t, assign("a"))
+	f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.KeepFetched(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	big := raw(t, r, "", strings.Repeat("a", 64<<20))
+	memory, long := f.keepMemory, f.keepTime
+	for _, c := range []struct {
+		memory int
+		time   time.Duration
+		says   string
+	}{{32 << 10, long, "emory"}, {memory, time.Millisecond, "took longer than 1ms"}} {
+		f.keepMemory, f.keepTime = c.memory, c.time
+		if err := f.KeepFetched(ctx, big); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%d KB, %v: %v", c.memory, c.time, err)
+		}
+		if got, err := r.line(ctx, "rev-parse", obeyed); err != nil || got != c1 {
+			t.Errorf("obeyed is %s %v", got, err)
+		}
+		if err := f.SweepFetch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if l, _ := filepath.Glob(filepath.Join(r.dir, "objects", "pack", "*")); len(l) != 3 { // c1's
+			t.Errorf("%d KB, %v: it left %v", c.memory, c.time, l)
+		}
+	}
+	// A file that is larger than the limit goes through in pieces.
+	f.keepMemory, f.keepTime = 48<<10, long
+	blob, err := r.run(ctx, nil, bytes.Repeat([]byte("b"), 64<<20), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.KeepFetched(ctx, raw(t, r, "100644 blob "+strings.TrimSpace(string(blob))+"\tf\n", "x")); err != nil {
+		t.Errorf("a file larger than the limit: %v", err)
+	}
+	f.keepMemory, f.keepTime = memory, long
+	if err := f.KeepFetched(ctx, big); err != nil {
+		t.Errorf("under the real limits: %v", err)
 	}
 }
 

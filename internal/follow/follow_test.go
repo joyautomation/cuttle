@@ -29,7 +29,8 @@ func TestItRunsWhatIsSignedForIt(t *testing.T) {
 		t.Errorf("the same go-ahead was applied %d times", len(b.plant.reqs))
 	}
 	c2 := b.version(map[string]string{"units/tank/x.st": "new"})
-	b.sign(nil)
+	was := b.last.Instances[0]
+	b.sign(func(r *goahead.Record) { r.Instances[0] = was }) // the instance a stays on the version before
 	b.turn(f)
 	b.runs("tank=" + c2)
 	if s := b.saved(); s.Seen.Number != 2 || s.Units["tank"].Good != c2 || len(s.Files) != 2 {
@@ -507,6 +508,18 @@ func TestStartWithoutTheServer(t *testing.T) {
 	b.down, b.plant.runs = true, map[string]string{}
 	f = b.start()
 	b.runs("tank=" + b.main)
+	// The start's own fetch broke off: it is tried again at once, and the page names no time.
+	b.version(map[string]string{"units/tank/x.st": "2"})
+	b.sign(nil)
+	c1 := f.News().Commit
+	b.down, b.cut, b.plant.runs = false, 1, map[string]string{}
+	f = b.start()
+	b.runs("tank=" + c1)
+	if n := f.news; !n.WithoutServer || n.NextTry != nil || !f.due.IsZero() { // News leaves out a time that is over
+		t.Errorf("after a fetch that broke off at the start: %+v, due %v", n, f.due)
+	}
+	b.down, b.plant.runs = true, map[string]string{}
+	f = b.start()
 	if n := f.News(); !n.WithoutServer {
 		t.Errorf("news: %+v", n)
 	}

@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/yamlfile"
@@ -102,19 +103,25 @@ func (r *Repo) packKept(ctx context.Context, commit string) (dir string, err err
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	name, args, err := Limits(r.git, keepMemory, 0)
+	name, args, err := Limits(r.git, r.keepMemory, 0)
 	if err != nil {
 		return "", fmt.Errorf("gitws: %w", err)
 	}
-	// One that is all here gives no pack. The server chooses what its deltas rest on. One that rests on what isn't kept
-	// is lost, so git looks for others: without them each version of a file would be stored whole.
+	// One that is all here gives no pack. The server chooses how its packs hold an object, and so how much room that
+	// takes, whatever is signed: git packs each anew, and none of the server's bytes are taken over. It looks for its
+	// own deltas too: without them each version of a file would be stored whole. A file over bigFileThreshold goes
+	// through in pieces, without one: a version can have an old one of any size, and what a fetch takes must fit here.
 	_, err = r.runAs(ctx, name, args, 4<<10, nil, strings.NewReader(revs), "-c", "pack.threads=1", "-c", "pack.deltaCacheSize=32m",
-		"pack-objects", "--quiet", "--revs", "--non-empty", "--window=10", "--window-memory=64m", filepath.Join(dir, "pack"))
+		"-c", "core.bigFileThreshold=16m",
+		"pack-objects", "--quiet", "--revs", "--non-empty", "--no-reuse-object", "--window=10", "--window-memory=64m", filepath.Join(dir, "pack"))
 	return dir, err
 }
 
 // keepMemory is the most memory, in KB, of the git that packs a version: what a fetch of it may take.
 const keepMemory = 512 << 10
+
+// keepTime is how long that may take: as long as a fetch.
+const keepTime = 10 * time.Minute
 
 // movePacks moves the packs in from to the repo's own. Git looks for a pack by its index, so that comes last.
 func (r *Repo) movePacks(from string) error {
@@ -148,7 +155,13 @@ func (r *Repo) KeepFetched(ctx context.Context, commit string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	dir, err := r.packKept(ctx, commit)
+	short, cancel := context.WithTimeout(ctx, r.keepTime)
+	dir, err := r.packKept(short, commit)
+	late := short.Err() != nil && ctx.Err() == nil
+	cancel()
+	if err != nil && late {
+		return fmt.Errorf("gitws: packing the version %s took longer than %v: %w", commit, r.keepTime, context.DeadlineExceeded)
+	}
 	if err != nil {
 		return err
 	}

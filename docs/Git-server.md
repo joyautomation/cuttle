@@ -274,9 +274,10 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
 - **After a refusal the instance waits before it fetches again**, a little longer each time and at most 5 minutes, whatever the
   server names by then. So a right go-ahead that comes after a refused one can take up to 5 minutes, and one more `--poll`,
   until it is fetched. The same holds after a fetch that broke off. The wait ends for good with the next one that is obeyed.
-- **Only the versions that are obeyed stay on the disk**, each with its history. A go-ahead is fetched apart from what the units run,
-  its version is packed out of that, and the rest is removed. While it is looked at it can take about 4.5 GB, and what is new in the
-  version once more, so leave that much free.
+- **Only the versions that are obeyed stay on the disk**, each with its history. A go-ahead is fetched apart from what the units run.
+  Cuttle packs its version anew out of that and removes the rest. While it is looked at it can take about 4.5 GB, and
+  what is new in the version once more, so leave that much free. For good, each version that is obeyed takes the room of the
+  files that it changed: each of them whole, compressed, also when only a line of it changed.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
   go-ahead comes.
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units

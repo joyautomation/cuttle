@@ -231,6 +231,7 @@ func (f *Follower) begin(ctx context.Context, word bool) {
 	if !heard {
 		// What was cut off by the wait isn't a failure: Run goes on with it at once.
 		f.due = time.Time{}
+		f.tell(func(n *api.Follows) { n.NextTry = nil })
 		if !word && !startsWithoutServer() {
 			f.holds(hearHold, "The git server doesn't answer, and this instance waits for it. To start the units on the saved version without it: cuttle instance confirm --state "+quote(f.Dir))
 			return
