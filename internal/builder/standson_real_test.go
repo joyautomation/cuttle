@@ -418,6 +418,9 @@ func TestStandsOnKnowsNautsKeys(t *testing.T) {
 		for _, k := range slices.Sorted(maps.Keys(c.has)) {
 			if !c.knows[k] {
 				unknown = append(unknown, k)
+				if standsRank(k) == len(standsOrder) && c.what != "manifest" && c.what != "alarms" {
+					t.Errorf("%s: %q isn't in standsOrder, so a made-up key can push it off the card", c.what, k)
+				}
 			}
 		}
 		if want := slices.Sorted(maps.Keys(words(c.named))); !slices.Equal(unknown, want) {

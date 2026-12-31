@@ -93,6 +93,10 @@ type Workspace interface {
 // a regular file within the size limit.
 var ErrNotFile = errors.New("not a regular file within the size limit")
 
+// ErrBadName is Workspace.File's error for a path that no file of a unit may have (a colon, a .git in it). Another
+// try has the same answer.
+var ErrBadName = errors.New("not a name for a file")
+
 // ErrSlowIngest is Ingest's error for a tree that it couldn't take in within its time limit.
 // Its words are the reason that the request shows.
 var ErrSlowIngest = errors.New("reading the change's files and writing them to the system repo took too long. Many or large files do that, or a slow disk. Try again, or ask for a change with fewer")

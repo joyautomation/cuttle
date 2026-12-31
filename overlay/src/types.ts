@@ -234,7 +234,7 @@ export interface Detail {
 	also_puts?: AlsoPut[];
 	/** on a change that can be reverted, and on a revert in review or one that failed for an overlap */
 	undo?: Undo;
-	stands_on?: StandsOn[];
+	stands_on?: StandsOn[]; /** units that weren't read */ stands_more?: number;
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */

@@ -1335,9 +1335,13 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 	// before the send-back, the newer rebase compares against a round no
 	// one approved. It clears only when the decision names the round being
 	// rebased (the one before this new round).
-	if prev := len(x.Rounds) - 2; flagged(x.Flags, store.FlagRebaseMoved) && prev >= 0 &&
-		(x.Decision == nil || x.Decision.Round != x.Rounds[prev].N) {
-		moved = true
+	// So do its reasons.
+	var unmet store.Flag
+	own := moved
+	if prev := len(x.Rounds) - 2; prev >= 0 && (x.Decision == nil || x.Decision.Round != x.Rounds[prev].N) {
+		if i := slices.IndexFunc(x.Flags, func(f store.Flag) bool { return f.Kind == store.FlagRebaseMoved }); i >= 0 {
+			moved, unmet = true, x.Flags[i]
+		}
 	}
 	saw := map[string]bool{}
 	for _, p := range seen {
@@ -1347,7 +1351,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 	for _, p := range changed {
 		if !saw[p] {
 			unseen = append(unseen, p)
-			moved = true
+			moved, own = true, true
 		}
 	}
 	for _, f := range x.Flags {
@@ -1363,8 +1367,20 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 		} else {
 			detail += ": its flags changed"
 		}
-		fresh = append(fresh, store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red,
-			Detail: detail + ". Approve this round to merge it.", Paths: unseen})
+		detail += ". Approve this round to merge it."
+		switch {
+		case unmet.Detail == "":
+		case !own || strings.Contains(unmet.Detail, detail):
+			detail = unmet.Detail
+		default:
+			detail = alsoWhy(detail, unmet.Detail)
+		}
+		for _, p := range unmet.Paths {
+			if !slices.Contains(unseen, p) && slices.Contains(changed, p) {
+				unseen = append(unseen, p)
+			}
+		}
+		fresh = append(fresh, store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red, Detail: detail, Paths: unseen})
 	}
 	return fresh
 }

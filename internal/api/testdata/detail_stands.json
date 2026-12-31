@@ -454,5 +454,6 @@
         "The unit has alarm rules. A rule makes an alarm of each tag that fits it, and those alarms aren't listed."
       ]
     }
-  ]
+  ],
+  "stands_more": 2
 }

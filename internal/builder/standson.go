@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,12 +32,14 @@ import (
 
 const (
 	manifestName   = "nautilus.yaml"
-	maxStandsFiles = 50  // that one manifest names, read for one card
-	maxStandsRows  = 300 // of one unit, on the card
-	maxStandsText  = 200 // characters of one value
-	maxStandsName  = 60  // characters of one name or key
-	maxStandsSets  = 12  // keys of one tag or alarm: an alarm has no more that count
-	maxStandsNotes = 12  // sentences on what couldn't be read, of one unit
+	maxStandsFiles = 50   // that one manifest names, read for one card
+	maxStandsRows  = 300  // of one unit, on the card
+	maxStandsText  = 200  // characters of one value
+	maxStandsName  = 60   // characters of one name or key
+	maxStandsSets  = 12   // keys of one tag or alarm: an alarm has no more that count
+	maxStandsNotes = 12   // sentences on what couldn't be read, of one unit
+	maxStandsUnits = 50   // read for one card
+	maxStandsCard  = 1200 // values of all its units
 
 	// What one version of a unit may take to read.
 	maxStandsBytes = 4 << 20  // its files
@@ -44,7 +47,7 @@ const (
 	maxStandsValue = 64 << 10 // one value as text
 	maxStandsTexts = 4 << 20  // all of them
 
-	keptStands = 32 // lists that are kept
+	keptStands = 32 // cards whose lists are kept
 )
 
 // tooLong stands for a value that is over the bounds. A text of the change has quotes when it has spaces.
@@ -66,7 +69,10 @@ var elsewhere = map[string]bool{".st": true, ".ld": true, ".fbd": true, ".sfc": 
 
 var roles = words("setpoint state output input")
 
-var standsOrder = strings.Fields("init min max tag match priority on-delay off-delay")
+// standsOrder has every key of a tag or an alarm that naut knows. A made-up one, which naut refuses, comes after
+// them, so that it is never the one with a meaning that is cut.
+var standsOrder = strings.Fields("init min max tag match priority on-delay off-delay " +
+	"ack-required alias area auto-clear class enable logix retain role shelve site suppress-when type unit")
 var standsKinds = strings.Fields("setpoint alarm rule defaults state output input tag")
 
 var decimal = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
@@ -97,17 +103,24 @@ type unitValues struct {
 	read   map[string]bool   // the files, from the unit's folder
 	reqs   string            // the file of its requirements
 	notes  []string          // what of it couldn't be read, the first maxStandsNotes
+	absent []string          // the same for files that aren't there: they come after the others
 	more   int               // how many more
 	failed error             // the last failure that another try may not have
 }
 
-func (u *unitValues) note(format string, a ...any) {
-	if len(u.notes) == maxStandsNotes {
+func (u *unitValues) note(format string, a ...any) { u.noteIn(&u.notes, format, a...) }
+
+func (u *unitValues) noteIn(l *[]string, format string, a ...any) {
+	if len(*l) == maxStandsNotes {
 		u.more++
 		return
 	}
-	u.notes = append(u.notes, fmt.Sprintf(format, a...))
+	*l = append(*l, fmt.Sprintf(format, a...))
 }
+
+// unread is what couldn't be read. A name that leads nowhere is easy to write many times, so it never takes the
+// place of a file that is there.
+func (u *unitValues) unread() []string { return slices.Concat(u.notes, u.absent) }
 
 // names says whether naut reads the file for a part that this list doesn't have.
 func (u *unitValues) names(file string) bool {
@@ -121,17 +134,31 @@ type standsUnit struct {
 	sum string
 }
 
-// standsCache keeps the last lists: commits don't change, and an open card asks again and again. One list is
-// made at a time.
+// standsList is a card's: units has those with something to say, more is how many units weren't read. sum differs
+// when anything in it does.
+type standsList struct {
+	units []api.StandsOn
+	more  int
+	sum   string
+}
+
+// standsCache keeps the lists of the last cards: commits don't change, and an open card asks again and again. One
+// card's are made at a time.
 type standsCache struct {
 	mu   sync.Mutex
-	is   map[[3]string]standsUnit
-	keys [][3]string // oldest first
+	is   map[[2]string]standsList
+	keys [][2]string // oldest first
 }
 
 // standsOn lists by unit what the change from base to commit sets anew, changes or takes away. files is its diff.
-// sum differs when anything in the lists does. With an error the lists say what they lack.
-func (b *Builder) standsOn(ctx context.Context, base, commit string, files []api.FileDiff) (out []api.StandsOn, sum string, err error) {
+// Units that are there already come first. With an error the lists say what they lack.
+func (b *Builder) standsOn(ctx context.Context, base, commit string, files []api.FileDiff) (standsList, error) {
+	c, key := &b.stands, [2]string{base, commit}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if l, ok := c.is[key]; ok {
+		return l, nil
+	}
 	changed := map[string]map[string]api.Change{} // by unit, by the file's name in it: how
 	for _, f := range files {
 		if u := UnitOf(f.Path); u != "" {
@@ -141,25 +168,49 @@ func (b *Builder) standsOn(ctx context.Context, base, commit string, files []api
 			changed[u][strings.TrimPrefix(f.Path, "units/"+u+"/")] = f.Change
 		}
 	}
+	var old, added []string
 	for _, u := range slices.Sorted(maps.Keys(changed)) {
-		s, uerr := b.standsOfUnit(ctx, base, commit, u, changed[u])
-		if uerr != nil {
-			err = uerr
+		if changed[u][manifestName] == api.Added {
+			added = append(added, u)
+		} else {
+			old = append(old, u)
+		}
+	}
+	var l standsList
+	units := append(old, added...)
+	if n := len(units) - maxStandsUnits; n > 0 {
+		l.more, l.sum = n, strings.Join(units[maxStandsUnits:], " ")+"\n"
+		units = units[:maxStandsUnits]
+	}
+	var failed error
+	for _, u := range units {
+		if ctx.Err() != nil {
+			return l, ctx.Err()
+		}
+		s, err := b.standsOfUnit(ctx, base, commit, u, changed[u], min(maxStandsRows, maxStandsCard/len(units)))
+		if err != nil {
+			failed = err
 		}
 		if s.on != nil {
-			out, sum = append(out, *s.on), sum+u+" "+s.sum+"\n"
+			l.units, l.sum = append(l.units, *s.on), l.sum+u+" "+s.sum+"\n"
 		}
 	}
-	return out, sum, err
+	if failed != nil {
+		return l, failed // and it isn't kept
+	}
+	if c.is == nil {
+		c.is = map[[2]string]standsList{}
+	}
+	if len(c.keys) == keptStands {
+		delete(c.is, c.keys[0])
+		c.keys = slices.Delete(c.keys, 0, 1)
+	}
+	c.is[key], c.keys = l, append(c.keys, key)
+	return l, nil
 }
 
-func (b *Builder) standsOfUnit(ctx context.Context, base, commit, unit string, changed map[string]api.Change) (standsUnit, error) {
-	c, key := &b.stands, [3]string{base, commit, unit}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if s, ok := c.is[key]; ok {
-		return s, nil
-	}
+// standsOfUnit is the list of one unit, with up to most values.
+func (b *Builder) standsOfUnit(ctx context.Context, base, commit, unit string, changed map[string]api.Change, most int) (standsUnit, error) {
 	read := func(commit string) unitValues {
 		return readValues(func(name string, most int64) ([]byte, error) {
 			data, err := b.WS.File(ctx, commit, "units/"+unit+"/"+name, most)
@@ -174,22 +225,11 @@ func (b *Builder) standsOfUnit(ctx context.Context, base, commit, unit string, c
 		})
 	}
 	was, is := read(base), read(commit)
-	s := standsOf(was, is, changed)
+	s := standsOf(was, is, changed, most)
 	if s.on != nil {
 		s.on.Unit = unit
 	}
-	if err := errors.Join(was.failed, is.failed); err != nil {
-		return s, err // and it isn't kept
-	}
-	if c.is == nil {
-		c.is = map[[3]string]standsUnit{}
-	}
-	if len(c.keys) == keptStands {
-		delete(c.is, c.keys[0])
-		c.keys = slices.Delete(c.keys, 0, 1)
-	}
-	c.is[key], c.keys = s, append(c.keys, key)
-	return s, nil
+	return s, errors.Join(was.failed, is.failed)
 }
 
 // standsMoved says why the approval of the change from base to commit, for what the card listed then, doesn't
@@ -199,8 +239,8 @@ func (b *Builder) standsMoved(ctx context.Context, base, commit, newBase, newCom
 	if err != nil {
 		return "", err
 	}
-	_, was, err1 := b.standsOn(ctx, base, commit, old)
-	_, is, err2 := b.standsOn(ctx, newBase, newCommit, diffs)
+	was, err1 := b.standsOn(ctx, base, commit, old)
+	is, err2 := b.standsOn(ctx, newBase, newCommit, diffs)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -208,7 +248,7 @@ func (b *Builder) standsMoved(ctx context.Context, base, commit, newBase, newCom
 		b.Logf("builder: the list of what a change stands on: %v", err)
 		return "the values that the change stands on couldn't all be read again", nil
 	}
-	if was != is {
+	if was.sum != is.sum {
 		return "the list of what the change stands on isn't the one that was approved", nil
 	}
 	return "", nil
@@ -219,25 +259,34 @@ func standsFlag(fl []store.Flag, why string) []store.Flag {
 	why = "rebasing onto main changed what was reviewed: " + why + ". Approve this round to merge it."
 	for i, f := range fl {
 		if f.Kind == store.FlagRebaseMoved {
-			fl[i].Detail = f.Detail + " And " + why
+			fl[i].Detail = alsoWhy(f.Detail, why)
 			return fl
 		}
 	}
 	return append(fl, store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red, Detail: why})
 }
 
+// alsoWhy puts another reason behind detail, once.
+func alsoWhy(detail, why string) string {
+	if strings.Contains(detail, why) {
+		return detail
+	}
+	return detail + " And " + why
+}
+
 var errHoldsKey = errors.New("it holds a private key")
 
-// standsOf compares the two versions of a unit.
-func standsOf(was, is unitValues, changed map[string]api.Change) standsUnit {
-	if !is.there && len(is.notes) == 0 { // taken away, or no unit yet
+// standsOf compares the two versions of a unit, for a list of up to most values.
+func standsOf(was, is unitValues, changed map[string]api.Change, most int) standsUnit {
+	notes := is.unread()
+	if !is.there && len(notes) == 0 { // taken away, or no unit yet
 		return standsUnit{}
 	}
-	s := &api.StandsOn{New: !was.there && len(was.notes) == 0}
+	s := &api.StandsOn{New: !was.there && len(was.unread()) == 0}
 	say := func(format string, a ...any) { s.Unread = append(s.Unread, fmt.Sprintf(format, a...)) }
 	// Without a part that couldn't be read, what is only there isn't gone.
-	rows := compareRows(was.rows, is.rows, len(is.notes) == 0)
-	if len(was.notes) > 0 {
+	rows := compareRows(was.rows, is.rows, len(notes) == 0)
+	if len(was.unread()) > 0 {
 		say("Not all that the unit had before could be read, so a value that is listed as new may not be, and one that is gone may not be listed.")
 	}
 	var parts, out []string
@@ -274,57 +323,71 @@ func standsOf(was, is unitValues, changed map[string]api.Change) standsUnit {
 	if len(gone) > 0 {
 		say("Deleted files that weren't read for this list: %s.", cutList(gone))
 	}
-	if len(rows)+len(s.Unread)+len(is.notes) == 0 {
+	if len(rows)+len(s.Unread)+len(notes) == 0 {
 		return standsUnit{}
 	}
 	if len(rows) > 0 && slices.ContainsFunc(is.rows, func(d declared) bool { return d.kind == "rule" }) {
 		say("The unit has alarm rules. A rule makes an alarm of each tag that fits it, and those alarms aren't listed.")
 	}
-	listed := func(kinds string) bool {
-		return slices.ContainsFunc(rows, func(v api.StandsValue) bool { return v.Is != api.Deleted && words(kinds)[v.Kind] })
+	has := func(kinds string) bool {
+		return slices.ContainsFunc(rows, func(l standsRow) bool { return l.v.Is != api.Deleted && words(kinds)[l.v.Kind] })
 	}
-	if is.tuning != "" && listed("alarm rule defaults") {
+	if is.tuning != "" && has("alarm rule defaults") {
 		say("The unit has an alarm tuning file, %s. It can replace each delay that is listed here, and isn't read for this list.", inQuotes(is.tuning))
 	}
-	if i := slices.IndexFunc(is.rows, func(d declared) bool { return d.kind == "defaults" }); i >= 0 && listed("alarm rule") {
+	if i := slices.IndexFunc(is.rows, func(d declared) bool { return d.kind == "defaults" }); i >= 0 && has("alarm rule") {
 		var l []string
 		v := is.rows[i].view(declared{})
 		for _, x := range v.Sets[:min(len(v.Sets), maxStandsSets)] {
 			l = append(l, shownName(x.Key)+" "+shownValue(x.Now, maxStandsName))
 		}
+		if n := len(v.Sets) - maxStandsSets; n > 0 {
+			l = append(l, fmt.Sprintf("and %d more", n))
+		}
 		say("The unit has alarm defaults: %s. An alarm or rule that doesn't say one of these for itself gets it, also where the list doesn't show it.", strings.Join(l, ", "))
 	}
 	// The sentences above are Cuttle's own few. One for each bad name comes after them, and not without end.
-	if n := max(0, maxStandsNotes-len(s.Unread)); len(is.notes) > n {
-		is.notes, is.more = is.notes[:n], is.more+len(is.notes)-n
+	if n := max(0, maxStandsNotes-len(s.Unread)); len(notes) > n {
+		notes, is.more = notes[:n], is.more+len(notes)-n
 	}
-	s.Unread = append(s.Unread, is.notes...)
+	s.Unread = append(s.Unread, notes...)
 	if is.more > 0 {
 		say("And %d more that couldn't be read.", is.more)
 	}
-	slices.SortStableFunc(rows, func(a, b api.StandsValue) int {
-		return slices.Index(standsKinds, a.Kind) - slices.Index(standsKinds, b.Kind)
+	// What a unit that is there gets changed comes first: many new values don't push it off the list.
+	last := func(l standsRow) int {
+		if l.v.Is == api.Added {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(rows, func(a, b standsRow) int {
+		return cmp.Or(last(a)-last(b), slices.Index(standsKinds, a.v.Kind)-slices.Index(standsKinds, b.v.Kind))
 	})
 	h := sha256.New()
-	json.NewEncoder(h).Encode([]any{s, rows}) //nolint:errcheck // strings and numbers, into a hash
-	if n := len(rows) - maxStandsRows; n > 0 {
-		rows, s.More = rows[:maxStandsRows], n
+	enc := json.NewEncoder(h)
+	enc.Encode(s) //nolint:errcheck // strings and numbers, into a hash; so are the rows
+	for _, l := range rows {
+		enc.Encode([]any{l.v, l.all}) //nolint:errcheck
 	}
-	for i := range rows {
-		v := &rows[i]
+	if n := len(rows) - most; n > 0 {
+		rows, s.More = rows[:most], n
+	}
+	for _, l := range rows {
+		v := l.v
 		v.Name, v.File, v.Unit = shownName(v.Name), shownName(v.File), shownValue(v.Unit, maxStandsName)
 		if v.Desc != "" {
 			v.Desc = inQuotesTo(v.Desc, maxStandsText)
 		}
 		if n := len(v.Sets) - maxStandsSets; n > 0 {
-			v.Sets, v.More = v.Sets[:maxStandsSets], n
+			v.Sets, v.More = slices.Clone(v.Sets[:maxStandsSets]), n
 		}
 		for j := range v.Sets {
 			x := &v.Sets[j]
 			x.Key, x.Now, x.Was = shownName(x.Key), shownValue(x.Now, maxStandsText), shownValue(x.Was, maxStandsText)
 		}
+		s.Values = append(s.Values, v)
 	}
-	s.Values = rows
 	return standsUnit{on: s, sum: hex.EncodeToString(h.Sum(nil))}
 }
 
@@ -401,9 +464,16 @@ func odd(s string) bool {
 	})
 }
 
+// standsRow is a value of the list. all is every key that it has, also one that the change leaves alone and the card
+// doesn't show: a new start value was approved with the limits as they are.
+type standsRow struct {
+	v   api.StandsValue
+	all string
+}
+
 // compareRows gives the rows of is that aren't in was as they are, and with gone those that are only in was.
 // A name that is there twice is naut's to refuse: each counts here.
-func compareRows(was, is []declared, gone bool) []api.StandsValue {
+func compareRows(was, is []declared, gone bool) []standsRow {
 	same, left := map[string]int{}, map[string][]declared{}
 	for _, d := range is {
 		same[d.all()]++
@@ -416,7 +486,7 @@ func compareRows(was, is []declared, gone bool) []api.StandsValue {
 		left[d.key] = append(left[d.key], d)
 	}
 	// What is left in same has no equal before.
-	var out []api.StandsValue
+	var out []standsRow
 	for i := len(is) - 1; i >= 0; i-- { // from the end: of two that are the same, the first was there
 		d := is[i]
 		a := d.all()
@@ -429,14 +499,14 @@ func compareRows(was, is []declared, gone bool) []api.StandsValue {
 			old, left[d.key] = l[len(l)-1], l[:len(l)-1]
 		}
 		if v := d.view(old); len(v.Sets) > 0 || v.Is == api.Added {
-			out = append(out, v)
+			out = append(out, standsRow{v, a})
 		}
 	}
 	slices.Reverse(out)
 	for _, d := range was {
 		if l := left[d.key]; gone && len(l) > 0 {
 			left[d.key] = l[1:]
-			out = append(out, declared{}.view(l[0]))
+			out = append(out, standsRow{declared{}.view(l[0]), l[0].all()})
 		}
 	}
 	return out
@@ -515,7 +585,7 @@ func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 			}
 			u.there = true
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrNotFile) && !errors.Is(err, errHoldsKey) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrNotFile) && !errors.Is(err, ErrBadName) && !errors.Is(err, errHoldsKey) {
 			u.failed = err
 			u.note("Not read: %s couldn't be read.", inQuotes(name))
 			return false
@@ -524,7 +594,11 @@ func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 			err = room.Unmarshal(data, into)
 		}
 		if err != nil {
-			u.note("Not read: %s %s.", inQuotes(name), whyUnread(err))
+			to := &u.notes
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrBadName) {
+				to = &u.absent
+			}
+			u.noteIn(to, "Not read: %s %s.", inQuotes(name), whyUnread(err))
 			return false
 		}
 		if moreDocuments(data) {
@@ -562,11 +636,22 @@ func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 			bad(key, manifestName)
 			return
 		}
+		none, first := 0, ""
+		defer func() {
+			switch {
+			case none == 1:
+				u.noteIn(&u.absent, "Not read: %s, under %s, is no file of the unit.", inQuotes(first), key)
+			case none > 1:
+				u.noteIn(&u.absent, "Not read: %d names under %s that are no file of the unit, the first is %s.", none, key, inQuotes(first))
+			}
+		}()
 		for _, f := range list {
 			name := path.Clean(f)
 			switch {
 			case f == "" || !fs.ValidPath(name) || len(name) > 1024 || strings.ContainsFunc(name, unicode.IsControl):
-				u.note("Not read: %s, under %s, is no file of the unit.", inQuotes(f), key)
+				if none++; none == 1 {
+					first = f
+				}
 			case u.read[name]:
 			case full:
 				return
@@ -700,6 +785,8 @@ func whyUnread(err error) string {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return "isn't there"
+	case errors.Is(err, ErrBadName):
+		return "has a name that Cuttle takes for no file"
 	case errors.Is(err, ErrNotFile):
 		return "is no plain file, or too large"
 	case errors.Is(err, errHoldsKey):

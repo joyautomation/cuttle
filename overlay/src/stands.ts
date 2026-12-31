@@ -41,11 +41,19 @@ export function standsHead(u: StandsOn): string {
 
 const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0);
 
+/** With many units each one's sentences are folded too, and the units after the first ones as a whole: those that the change adds come last. */
+export const few = 3, unitsOpen = 8;
+/** What a unit's fold holds. */
+export function foldText(values: number, unread: number): string {
+	const v = values ? `Show ${values}` : '', n = unread ? `${unread === 1 ? 'a note' : `${unread} notes`} on what the list lacks` : '';
+	return v && n ? `${v}, and ${n}` : v || `Show ${n}`;
+}
+
 /** How many values of each unit stand open: a long list, or one with long texts, must not push the change away. */
 export function openRows(all: StandsOn[]): number[] {
 	return all.map((u) => {
 		let left = 800, n = 0;
-		if (all.length <= 3) for (const v of (u.values ?? []).slice(0, 5)) if ((left -= long(v)) >= 0) n++; else break;
+		if (all.length <= few) for (const v of (u.values ?? []).slice(0, 5)) if ((left -= long(v)) >= 0) n++; else break;
 		return n;
 	});
 }

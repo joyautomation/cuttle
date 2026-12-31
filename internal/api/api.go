@@ -208,8 +208,10 @@ type Detail struct {
 	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
 	Undo *Undo `json:"undo,omitempty"`
 	// StandsOn is what the change sets, by unit, read by Cuttle from the units' manifests. A unit
-	// is in it when a value is new, changed or gone, or when something couldn't be read.
-	StandsOn []StandsOn `json:"stands_on,omitempty"`
+	// is in it when a value is new, changed or gone, or when something couldn't be read. Units
+	// that the change adds come last. StandsMore is how many units more it touches, which weren't read.
+	StandsOn   []StandsOn `json:"stands_on,omitempty"`
+	StandsMore int        `json:"stands_more,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
 	// it, one line, when that lets a revert through. Empty for an agent.
 	GitFix string `json:"git_fix,omitempty"`
@@ -219,8 +221,8 @@ type Detail struct {
 type StandsOn struct {
 	Unit string `json:"unit"`
 	New  bool   `json:"new,omitempty"` // there was no such unit before
-	// Values are the setpoints first, then the alarms, then the other tags. More is how many
-	// are left out.
+	// Values are those changed or gone before the new ones, and in both the setpoints first, then
+	// the alarms, then the other tags. More is how many are left out.
 	Values []StandsValue `json:"values,omitempty"`
 	More   int           `json:"more,omitempty"`
 	// Unread is what the list lacks, in sentences with names out of the change.

@@ -1,11 +1,12 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { clean } from './safe';
-	import { kindOf, mayKeep, nameOf, openRows, setLines, standsHead } from './stands';
+	import { few, foldText, kindOf, mayKeep, nameOf, openRows, setLines, standsHead, unitsOpen } from './stands';
 	import type { StandsOn, StandsValue } from './types';
 
-	// The values that the change sets, as Cuttle read them. What it couldn't read stands above the list, never in the fold.
-	let { units }: { units: StandsOn[] } = $props();
+	// The values that the change sets, as Cuttle read them. What it couldn't read stands above the list, and in the fold only when there are many units.
+	let { units, more = 0 }: { units: StandsOn[]; more?: number } = $props();
+	const many = $derived(units.length > few);
 	const open = $derived(openRows(units));
 	const IS = { added: '', modified: 'changed', deleted: 'gone' };
 </script>
@@ -18,26 +19,39 @@
 	</li>
 {/snippet}
 
+{#snippet notes(u: StandsOn)}
+	{#if u.unread?.length}<ul class="unread" aria-label="Not in this list">{#each u.unread as n}<li>{clean(n)}</li>{/each}</ul>{/if}
+{/snippet}
+
+{#snippet unit(u: StandsOn, most: number)}
+	{@const values = u.values ?? []}
+	{@const rest = values.length - most}
+	{@const fits = most === 5}
+	{@const folded = many && !!u.unread?.length}
+	<div role="group" aria-label="Values of {clean(u.unit)}">
+		<p class="head"><b>{clean(u.unit)}</b>: {standsHead(u)}</p>
+		{#if !folded}{@render notes(u)}{/if}
+		{#if most && values.length}<ul>{#each values.slice(0, rest > 1 || !fits ? most : values.length) as v}{@render row(v)}{/each}</ul>{/if}
+		{#if folded || rest > 1 || rest && !fits}
+			<details><summary><Icon name="chevron-right" size={18} />{most ? `${rest} more` : foldText(values.length, folded ? u.unread!.length : 0)}</summary>
+				{#if folded}{@render notes(u)}{/if}
+				<ul>{#each values.slice(most) as v}{@render row(v)}{/each}</ul>
+			</details>
+		{/if}
+		{#if u.more}<p class="amber">And {u.more} that don't fit here: see the change below.</p>{/if}
+	</div>
+{/snippet}
+
 <section aria-label="What this stands on">
 	<h3>What this stands on</h3>
 	<p>Cuttle read these values from the change itself. It can't tell whether they are right for the plant.{#if mayKeep(units)}{' '}A unit that ran before can keep a value it has saved instead of a new start value.{/if}</p>
-	{#each units as u, at (u.unit)}
-		{@const values = u.values ?? []}
-		{@const most = open[at]}
-		{@const rest = values.length - most}
-		{@const fits = most === 5}
-		<div role="group" aria-label="Values of {clean(u.unit)}">
-			<p class="head"><b>{clean(u.unit)}</b>: {standsHead(u)}</p>
-			{#if u.unread?.length}<ul class="unread" aria-label="Not in this list">{#each u.unread as n}<li>{clean(n)}</li>{/each}</ul>{/if}
-			{#if most && values.length}<ul>{#each values.slice(0, rest > 1 || !fits ? most : values.length) as v}{@render row(v)}{/each}</ul>{/if}
-			{#if rest > 1 || rest && !fits}
-				<details><summary><Icon name="chevron-right" size={18} />{most ? `${rest} more` : `Show ${rest}`}</summary>
-					<ul>{#each values.slice(most) as v}{@render row(v)}{/each}</ul>
-				</details>
-			{/if}
-			{#if u.more}<p class="amber">And {u.more} that don't fit here: see the change below.</p>{/if}
-		</div>
-	{/each}
+	{#each units.slice(0, unitsOpen) as u, at (u.unit)}{@render unit(u, open[at])}{/each}
+	{#if units.length > unitsOpen}
+		<details><summary><Icon name="chevron-right" size={18} />{units.length === unitsOpen + 1 ? '1 more unit' : `${units.length - unitsOpen} more units`}</summary>
+			{#each units.slice(unitsOpen) as u (u.unit)}{@render unit(u, 0)}{/each}
+		</details>
+	{/if}
+	{#if more}<p class="amber">The change touches {more === 1 ? 'one more unit' : `${more} more units`}, and Cuttle didn't read {more === 1 ? 'its' : 'their'} values: see the change below.</p>{/if}
 	<p><small>Not in this list: numbers inside programs, types and screens, scan times, and settings of drivers, of alarm handling and of what the unit sends to others. Read those in the change below.</small></p>
 </section>
 

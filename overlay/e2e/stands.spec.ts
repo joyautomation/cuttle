@@ -28,6 +28,7 @@ test('new and changed values, and what the list lacks', async ({ page }) => {
 	await tank.getByText('3 more').click();
 	await expect(tank.getByText('Pump1_RunCmd')).toBeVisible();
 	await expect(tank).toContainText("And 3 that don't fit here");
+	await expect(list).toContainText('The change touches 2 more units');
 	// Above the change.
 	const diff = page.getByRole('region', { name: /^Diff: / }).first();
 	expect((await list.boundingBox())!.y).toBeLessThan((await diff.boundingBox())!.y);
@@ -54,6 +55,19 @@ test('long texts leave the change within reach', async ({ page }) => {
 	expect((await list.boundingBox())!.height).toBeLessThan(6 * 844);
 	await list.getByText('Show 6').first().click();
 	await expect(list.getByText('and 9 more: see the change below').first()).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('very many units leave the change within reach', async ({ page }) => {
+	const list = await open(page, 'r-standsunits');
+	expect((await list.boundingBox())!.height).toBeLessThan(3 * 844);
+	await expect(list.getByText('Show 6, and 13 notes on what the list lacks')).toHaveCount(50);
+	await expect(list.getByText('Show 6, and 13 notes on what the list lacks').filter({ visible: true })).toHaveCount(8);
+	await expect(list).toContainText("The change touches 9 more units, and Cuttle didn't read their values");
+	await list.getByText('Show 6').first().click();
+	await expect(list.getByLabel('Not in this list').first()).toBeVisible();
+	await list.getByText('42 more units').click();
+	await expect(list.getByRole('group', { name: 'Values of u49' })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 

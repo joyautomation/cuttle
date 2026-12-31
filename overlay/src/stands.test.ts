@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { mayKeep, nameOf, openRows, setLines, standsHead } from './stands';
+import { foldText, mayKeep, nameOf, openRows, setLines, standsHead } from './stands';
 import type { Detail, StandsValue } from './types';
 
 const units = (JSON.parse(readFileSync('../internal/api/testdata/detail_stands.json', 'utf8')) as Detail).stands_on!;
@@ -30,6 +30,7 @@ test('the line above a list counts what is cut too', () => {
 	expect(units[1].values!.filter((v) => !v.name).map(nameOf)).toEqual(['Alarm rule', 'Alarm defaults']);
 	const many = { unit: 'a', values: Array(9).fill(units[0].values![0]) };
 	expect([1, 3, 4].map((n) => openRows(Array(n).fill(many)))).toEqual([[5], [5, 5, 5], [0, 0, 0, 0]]);
+	expect([foldText(3, 0), foldText(3, 1), foldText(0, 1), foldText(0, 4)]).toEqual(['Show 3', 'Show 3, and a note on what the list lacks', 'Show a note on what the list lacks', 'Show 4 notes on what the list lacks']);
 	// Long texts take the room of more values, and one that is too long by itself is folded too.
 	const big = (n: number) => of('added', [{ key: 'init', now: 'x'.repeat(n) }]);
 	expect(openRows([{ unit: 'a', values: [big(300), big(300), big(300)] }, { unit: 'b', values: [big(900), big(1)] }, { unit: 'c' }])).toEqual([2, 0, 0]);
