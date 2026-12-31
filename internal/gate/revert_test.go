@@ -329,6 +329,49 @@ func TestAnAddedUnitMustBeAssigned(t *testing.T) {
 	}
 }
 
+// A unit that the change adds must have a test case, and the finding says how. One that was
+// there before, and one that a revert brings back, only gets the warning.
+func TestAnAddedUnitMustHaveATest(t *testing.T) {
+	none, hidden := unitFiles(nil), unitFiles(map[string]string{".hid/u_test.yaml": "x"})
+	empty := unitFiles(map[string]string{"u_test.yaml": "tests: []", "test.exit": "1", "stderr": "u_test.yaml: no tests declared"})
+	for _, c := range []struct {
+		what   string
+		files  map[string]string
+		added  []string
+		revert bool
+		id     string
+		sev    store.DiagSeverity
+		told   bool
+	}{
+		{"added", none, []string{"a", "u"}, false, "cuttle/no-tests", store.SevError, true},
+		{"added, a suite where naut doesn't look", hidden, []string{"u"}, false, "cuttle/no-tests", store.SevError, true},
+		{"added, a suite without a case", empty, []string{"u"}, false, "cuttle/nothing-tested", store.SevError, true},
+		{"added, with a case", unitFiles(map[string]string{"u_test.yaml": "x", "test.json": passEv}), []string{"u"}, false, "", "", false},
+		{"there before", none, nil, false, "cuttle/no-tests", store.SevWarning, false},
+		{"another one is added", none, []string{"a"}, false, "cuttle/no-tests", store.SevWarning, false},
+		{"there before, a suite without a case", empty, nil, false, "cuttle/nothing-tested", store.SevError, false},
+		{"a revert", none, []string{"u"}, true, "cuttle/no-tests", store.SevWarning, false},
+		{"a revert, a suite without a case", empty, []string{"u"}, true, "cuttle/nothing-tested", store.SevError, false},
+	} {
+		g, exp := setup(t, map[string]map[string]string{"u": c.files})
+		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"u"}, Changed: []string{"units/u/nautilus.yaml"}, Added: c.added, Revert: c.revert})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := steps(st, store.StepTest, "u")
+		if ts == nil || ts.OK != (c.sev != store.SevError) || ts.CanOverride() || (c.id == "") != (len(ts.Diagnostics) == 0) {
+			t.Errorf("%s: %+v", c.what, st)
+			continue
+		}
+		if c.id == "" {
+			continue
+		}
+		if d := ts.Diagnostics[0]; d.ID != c.id || d.Severity != c.sev || strings.Contains(d.Message, "add a file <something>_test.yaml") != c.told {
+			t.Errorf("%s: %+v", c.what, d)
+		}
+	}
+}
+
 // What the change marks to be kept and nothing keeps fails; what was so before, and what a
 // revert brings back, only warns.
 func TestAValueThatNothingKeeps(t *testing.T) {

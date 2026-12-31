@@ -62,7 +62,7 @@ func TestTheRulesComeFromACompleteCheck(t *testing.T) {
 		"channels/undeclared": unit("", "main.st",
 			"PROGRAM main\nVAR rd : READ; x : REAL; END_VAR\nrd(REQ := FALSE, ID := 'line9', VAR_1 := 'Remote', RD_1 := x);\nEND_PROGRAM\n"),
 	}
-	gate := func(t *testing.T, files map[string]string) (*store.GateStep, []store.GateStep) {
+	gateAs := func(t *testing.T, files map[string]string, spec builder.GateSpec) (*store.GateStep, []store.GateStep) {
 		root := t.TempDir()
 		exp := filepath.Join(root, "export")
 		for name, body := range files {
@@ -74,11 +74,15 @@ func TestTheRulesComeFromACompleteCheck(t *testing.T) {
 		}
 		os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: 1\ninstances: [{name: a}]\nassign: [{unit: u, on: a}]\n"), 0o644)
 		g := &Gate{Naut: naut, Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true}, Scratch: filepath.Join(root, "scratch"), Timeout: 3 * time.Minute}
-		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"u"}, Changed: []string{"units/u/main.st"}, Revert: true})
+		spec.Dir, spec.Units, spec.Changed = exp, []string{"u"}, []string{"units/u/main.st"}
+		st, err := g.Run(context.Background(), spec)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return steps(st, store.StepCheck, "u"), st
+	}
+	gate := func(t *testing.T, files map[string]string) (*store.GateStep, []store.GateStep) {
+		return gateAs(t, files, builder.GateSpec{Revert: true})
 	}
 	for id, files := range cases {
 		t.Run(id, func(t *testing.T) {
@@ -132,6 +136,35 @@ func TestTheRulesComeFromACompleteCheck(t *testing.T) {
 			}
 			if d := findDiag(*s, projectNotChecked); c.notice && (c.ok || c.finished) && (d == nil || !strings.Contains(d.Message, `"sub"`)) {
 				t.Errorf("the notice: %+v", s.Diagnostics)
+			}
+		})
+	}
+
+	// What naut takes for a test case is what a unit that the change adds must have one of.
+	const one = "tests:\n  - { name: a, scans: 1, expect: { Level: 0 } }\n"
+	for _, c := range []struct {
+		what  string
+		files map[string]string
+		id    string // "": it passes
+	}{
+		{"no suite", unit(""), "cuttle/no-tests"},
+		{"a suite where naut doesn't look", unit("", ".t/u_test.yaml", one), "cuttle/no-tests"},
+		{"a suite by another name", unit("", "test.yaml", one, "u_test.yml", one), "cuttle/no-tests"},
+		{"an empty file", unit("", "u_test.yaml", ""), "cuttle/nothing-tested"},
+		{"an empty list", unit("", "u_test.yaml", "tests: []\n"), "cuttle/nothing-tested"},
+		{"an empty suite beside a good one", unit("", "a_test.yaml", one, "u_test.yaml", "tests: []\n"), "cuttle/nothing-tested"},
+		{"a case without a step", unit("", "u_test.yaml", "tests: [{ name: a }]\n"), "cuttle/nothing-tested"},
+		{"a case", unit("", "u_test.yaml", one), ""},
+		{"a case, deeper", unit("", "t/deep/u_test.yaml", one), ""},
+	} {
+		t.Run("a new unit, "+c.what, func(t *testing.T) {
+			s, all := gateAs(t, c.files, builder.GateSpec{Added: []string{"u"}})
+			ts := steps(all, store.StepTest, "u")
+			if s == nil || !s.OK || ts == nil || ts.OK != (c.id == "") {
+				t.Fatalf("%+v", all)
+			}
+			if d := findDiag(*ts, c.id); c.id != "" && (d == nil || d.Severity != store.SevError || !strings.Contains(d.Message, newNeedsTest)) {
+				t.Errorf("%+v", ts.Diagnostics)
 			}
 		})
 	}

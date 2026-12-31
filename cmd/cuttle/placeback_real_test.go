@@ -25,6 +25,8 @@ const (
 		"  - { name: Setpoint, role: setpoint, type: REAL, init: 50.0 }\n  - { name: Cmd, role: setpoint, type: INT, init: 1 }\n" +
 		"  - { name: Mode, role: state, type: INT, init: 1, retain: true }\ndriver:\n  type: memory\n"
 	placeProgram = "PROGRAM PSt\nMode := Cmd;\nEND_PROGRAM\n"
+	// The test that a new unit must have. It holds for a program that faults in its first scan too.
+	newLiftTest = "echo 'tests: [{ name: before the first scan, scans: 0 }]' > units/lift/lift_test.yaml\n"
 )
 
 // retainFlags are the flags of the card that are about kept values.
@@ -47,7 +49,7 @@ func TestAUnitThatGetsItsPlaceBackHasTheRedFlag(t *testing.T) {
 	other := "sed -i 's/^retain: {}$/retain: {file: other.json}/; s/, retain: true//' units/lift/nautilus.yaml\n"
 	gone := "rm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n"
 	remake := "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + placeManifest + "X\n" +
-		"cat > units/lift/main.st <<'X'\n" + placeProgram + "X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
+		"cat > units/lift/main.st <<'X'\n" + placeProgram + "X\n" + newLiftTest + "sed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
 	for _, c := range []struct{ name, away, again string }{
 		{"the section", marks, back},
 		{"the file", other, "sed -i 's/^retain: .*$/retain: {}/' units/lift/nautilus.yaml\n"},
@@ -239,11 +241,11 @@ func TestAUnitMadeAgainThatIsSickLosesNoValues(t *testing.T) {
 	const sick = "PROGRAM PSt\nVAR Few : ARRAY[0..3] OF REAL; Nth : INT := 99; END_VAR\nMode := REAL_TO_INT(Few[Nth]);\nEND_PROGRAM\n"
 	comes := func(manifest, program string) string {
 		return "mkdir -p units/lift\ncat > units/lift/nautilus.yaml <<'X'\n" + manifest + "X\ncat > units/lift/main.st <<'X'\n" + program +
-			"X\nsed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
+			"X\n" + newLiftTest + "sed -i 's/assign: \\[\\]/assign: [{unit: lift, on: a}]/' system.yaml\n"
 	}
-	agent := "#!/bin/sh\nif [ -d units/lift ]; then\nrm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n" +
-		"elif grep -q '^# tried' system.yaml; then\n" + comes(placeManifest, placeProgram) +
-		"else\necho '# tried' >> system.yaml\n" + comes(strings.Replace(placeManifest, "init: 50.0", "init: 55.0", 1), sick) + "fi\necho '@cost 0.01'\n"
+	agent := "#!/bin/sh\nB=$(cat)\nif [ -d units/lift ]; then\nrm -r units/lift\nsed -i 's/{unit: lift, on: a}//' system.yaml\n" +
+		"elif case \"$B\" in *\"the old one again\"*) ;; *) false ;; esac; then\n" + comes(placeManifest, placeProgram) +
+		"else\n" + comes(strings.Replace(placeManifest, "init: 50.0", "init: 55.0", 1), sick) + "fi\necho '@cost 0.01'\n"
 	l := realLiftToStart(t, agent, placeManifest, placeProgram)
 	l.up()
 	defer func() { l.down() }()
@@ -253,18 +255,22 @@ func TestAUnitMadeAgainThatIsSickLosesNoValues(t *testing.T) {
 	}
 	l.write(`{"name":"Setpoint","value":61.5}`)
 	waitFor(t, "the saved value", 30*time.Second, saved)
+	var id string
 	for _, step := range []struct {
-		text  string
+		text  string // "": revert the last one
 		state store.State
 		card  string
 	}{
 		{"delete it", store.Applied, ""},
 		{"make another", store.ApplyFailed, contract.SavedRemade},
-		{"delete that", store.Applied, ""},
+		{"", store.Applied, ""}, // the revert of that: a request can't take a unit's tests away
 		{"the old one again", store.Applied, contract.SavedDown},
 	} {
-		var id string
-		l.c, id = l.fileRequestText(step.text)
+		if step.text == "" {
+			id = l.revert(id)
+		} else {
+			l.c, id = l.fileRequestText(step.text)
+		}
 		if d := l.until(id, store.Review); len(d.Rounds) != 1 { // a further one has the agent make something else
 			t.Fatalf("%s: the checks sent it back: %+v", step.text, d.Rounds[0].Gate)
 		}

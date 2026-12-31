@@ -179,7 +179,7 @@ func TestCanOverride(t *testing.T) {
 	add(StepCheck, false, "cuttle/no-json", "cuttle/nothing-checked", "cuttle/not-clean", "cuttle/timeout", "cuttle/output-too-large",
 		"cuttle/screens", "cuttle/unchecked", "cuttle/bad-unit-name", "cuttle/unit-not-a-directory")
 	add(StepTest, true, "cuttle/test-failed")
-	add(StepTest, false, "cuttle/tests-removed", "cuttle/nothing-tested", "cuttle/suite-empty", "cuttle/no-json", "cuttle/not-clean",
+	add(StepTest, false, "cuttle/tests-removed", "cuttle/no-tests", "cuttle/nothing-tested", "cuttle/suite-empty", "cuttle/no-json", "cuttle/not-clean",
 		"cuttle/timeout", "cuttle/output-too-large")
 	add(StepCuttleCheck, true, "cuttle/remote-unresolved", "cuttle/remote-ambiguous", "cuttle/remote-unsupported")
 	add(StepCuttleCheck, false, "cuttle/import-manifest", "cuttle/system-schema", "cuttle/runner-labels", "cuttle/unit-missing",

@@ -19,7 +19,8 @@ import (
 // beside it, which the reviewer gets with the change. Approved, the unit runs.
 func TestFromNothingToTheFirstUnit(t *testing.T) {
 	e := newE2E(t)
-	e.script("naut", servingNaut(t))
+	e.script("naut", strings.Replace(servingNaut(t), "run) ",
+		`test) echo '{"suite":"tank_test.yaml","name":"the level","passed":true,"status":"passed"}' ;;`+"\nrun) ", 1))
 	if err := os.RemoveAll(e.repo); err != nil { // the harness's own, which has a unit
 		t.Fatal(err)
 	}
@@ -31,6 +32,7 @@ cat >/dev/null
 mkdir -p units/tank/programs
 echo 'name: tank' > units/tank/nautilus.yaml
 printf 'PROGRAM main\nEND_PROGRAM\n' > units/tank/programs/main.st
+echo 'tests: [{ name: the level, scans: 1 }]' > units/tank/tank_test.yaml
 printf 'assign:\n  - { unit: tank, on: dev-1 }\n' >> system.yaml
 printf '1. How wide is the tank? Proposal: 8 m\n' > QUESTIONS.md
 echo '@cost 0.01'

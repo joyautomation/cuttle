@@ -61,13 +61,17 @@ type testEvent struct {
 	Status      string `json:"status"`
 }
 
+// newNeedsTest tells the agent, and a person, what a unit that the change adds is missing.
+const newNeedsTest = "This unit is new, and a new unit needs a test: add a file <something>_test.yaml to it, with a test for each thing that the request says the unit does"
+
 // maxFailed is how many failed cases of a unit the card lists.
 const maxFailed = 50
 
 // testStep runs naut test on one unit. changed is every path the change
 // touches; export is the export root. A revert may take suites away: Cuttle makes its
-// content, and it is what was there before.
-func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed []string, revert bool) (store.GateStep, error) {
+// content, and it is what was there before. isNew: the change adds the unit, and no revert
+// does, so it must have a test case.
+func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed []string, isNew, revert bool) (store.GateStep, error) {
 	step := store.GateStep{Unit: unit, Step: store.StepTest, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	add := func(sev store.DiagSeverity, id, msg string) {
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: sev, ID: id, Message: msg})
@@ -92,8 +96,11 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 		return step, fmt.Errorf("gate: list suites of %s: %w", unit, err)
 	}
 	if len(suites) == 0 {
-		if step.OK {
-			add(store.SevWarning, "cuttle/no-tests", "the unit has no *_test.yaml suites, so nothing was tested")
+		const none = "the unit has no *_test.yaml suites, so nothing was tested"
+		if isNew {
+			add(store.SevError, "cuttle/no-tests", none+". "+newNeedsTest)
+		} else if step.OK {
+			add(store.SevWarning, "cuttle/no-tests", none)
 		}
 		return step, nil
 	}
@@ -145,7 +152,11 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 		return step, nil
 	}
 	if n == 0 {
-		add(store.SevError, "cuttle/nothing-tested", fmt.Sprintf("naut test ran no test case although the unit has %d suite file(s) (exit %d)%s", len(suites), o.code, o.detail))
+		msg := fmt.Sprintf("naut test ran no test case although the unit has %d suite file(s) (exit %d)%s", len(suites), o.code, o.detail)
+		if isNew {
+			msg += ". " + newNeedsTest
+		}
+		add(store.SevError, "cuttle/nothing-tested", msg)
 		return step, nil
 	}
 	// A suite file the change touched must still hold test cases.

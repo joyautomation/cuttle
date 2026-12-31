@@ -825,7 +825,9 @@ func emptyDiff() api.Diff {
 
 // DiffKind names the group of api.Diff a path belongs in: units/<u>/hmi
 // is screens, units/<u>/programs logic, units/<u>/tests and every suite of
-// naut test tests, anything else in a unit config, and everything outside units/ the system.
+// naut test tests, whatever they hold. Any other file of a unit, as in its root, goes by
+// what it is: a program, a drawing for a screen, or else config. Everything outside units/
+// is the system.
 func DiffKind(p string) string {
 	if UnitOf(p) == "" {
 		return "system"
@@ -833,17 +835,23 @@ func DiffKind(p string) string {
 	if IsSuite(p) {
 		return "tests"
 	}
-	parts := strings.SplitN(path.Clean(p), "/", 4)
-	if len(parts) < 4 {
-		return "config"
+	if parts := strings.SplitN(path.Clean(p), "/", 4); len(parts) == 4 {
+		switch parts[2] {
+		case "hmi":
+			return "screens"
+		case "programs":
+			return "logic"
+		case "tests":
+			return "tests"
+		}
 	}
-	switch parts[2] {
-	case "hmi":
-		return "screens"
-	case "programs":
+	low := strings.ToLower(p)
+	switch path.Ext(low) {
+	case ".st", ".ld", ".fbd", ".sfc":
 		return "logic"
-	case "tests":
-		return "tests"
+	}
+	if strings.HasSuffix(low, ".mimic.json") {
+		return "screens"
 	}
 	return "config"
 }

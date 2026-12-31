@@ -237,7 +237,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		}
 		ts := store.GateStep{OK: true}
 		if !spec.Look {
-			if ts, err = g.testStep(ctx, u, udir, spec.Dir, spec.Changed, spec.Revert); err != nil {
+			if ts, err = g.testStep(ctx, u, udir, spec.Dir, spec.Changed, !spec.Revert && slices.Contains(spec.Added, u), spec.Revert); err != nil {
 				return nil, err
 			}
 			steps = append(steps, ts)
