@@ -14,6 +14,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -507,4 +508,133 @@ func TestAPlanThatCannotFile(t *testing.T) {
 	if d, _ := s.Get(e.ctx, front, id); strings.Contains(d.PlanView.Why, "couldn't") {
 		t.Errorf("the card still says so: %+v", d.PlanView)
 	}
+}
+
+// The builder's loop files step 1 before the approval has its answer: the card shows it all the same.
+func TestApprovalShowsWhatTheLoopFiled(t *testing.T) {
+	e, s, id := planEnv(t)
+	was, once := e.st.OnChange, sync.Once{}
+	e.st.OnChange = func(c store.Change) {
+		was(c)
+		if c.New.ID == id && c.New.State == store.Planned {
+			once.Do(func() {
+				s.createMu.Lock() // ApprovePlan waits for it
+				go func() { defer s.createMu.Unlock(); s.runPlan(id) }()
+			})
+		}
+	}
+	d, err := s.ApprovePlan(e.ctx, front, id, api.PlanBody{Round: 1, Steps: threeSteps})
+	if err != nil || d.PlanView.States[0] != store.Queued || d.Plan.Steps[0].Request == "" || d.PlanView.Why != "" || len(e.all()) != 2 {
+		t.Errorf("%v %+v %+v", err, d.Plan, d.PlanView)
+	}
+}
+
+// A request that may be the step, or took its id, holds the step as long as it is open.
+func TestAnOpenRequestInAStepsPlaceHoldsIt(t *testing.T) {
+	for name, f := range map[string]func(*store.Request){
+		"unsure":  func(r *store.Request) { r.OfPlan, r.Text = nil, "other words" },
+		"not its": func(r *store.Request) { r.OfPlan, r.Via = nil, "laptop" },
+	} {
+		e, s, id, one := runEnv(t)
+		if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanStop}); err != nil {
+			t.Fatal(err)
+		}
+		e.ends(one, store.Review, f)
+		for _, do := range []string{api.PlanSkip, api.PlanReword} {
+			if _, err := e.steer(s, id, api.PlanSteerBody{Do: do, Step: 1, Last: one, Text: "x"}); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), one+", which is saved for it, is still open") {
+				t.Errorf("%s, %s: %v", name, do, err)
+			}
+		}
+		if d, _ := s.Get(e.ctx, front, id); !slices.Equal(d.PlanView.Edit, []int{2, 3}) || d.Plan.Steps[0].Request != one {
+			t.Errorf("%s: %+v %+v", name, d.Plan, d.PlanView)
+		}
+		e.ends(one, store.Rejected, nil)
+		if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanReword, Step: 1, Last: one, Text: "x"}); err != nil {
+			t.Errorf("%s, when it has ended: %v", name, err)
+		}
+	}
+}
+
+func TestADonePlanStaysTrue(t *testing.T) {
+	e, s, id, one := runEnv(t)
+	e.ends(one, store.Applied, func(r *store.Request) { r.Merge = "m" })
+	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanStop}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{2, 3} {
+		if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanSkip, Step: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanEnd}); code(err) != api.CodeWrongState || e.get(id).Plan.Now != store.PlanDone {
+		t.Fatalf("ended: %v %+v", err, e.get(id).Plan)
+	}
+	// A revert takes step 1 out, and before the loop looks the step is reworded: nothing is filed for it by itself.
+	e.put(store.Request{ID: "r-20200101-0001", State: store.Applied, Merge: "n", RevertOf: store.Reverts(one), By: "admin"})
+	if d, _ := s.Get(e.ctx, front, id); d.Plan.Now != store.PlanDone || d.PlanView.Next != 0 || len(d.PlanView.Edit) != 0 {
+		t.Errorf("a done plan offers %+v", d.PlanView)
+	}
+	n := len(e.all())
+	d, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanReword, Step: 1, Last: one, Text: "x"})
+	if err != nil || d.Plan.Now != store.PlanStopped || d.Plan.Why != "Step 1 isn't filed." || d.PlanView.Next != 1 || e.look() || len(e.all()) != n {
+		t.Errorf("%v %+v %+v, %d requests more", err, d.Plan, d.PlanView, len(e.all())-n)
+	}
+	// So too while a revert of a step before it hides that.
+	if _, err := e.st.Update(id, func(r *store.Request) error {
+		r.Plan.Now, r.Plan.Steps[0].Request, r.Plan.Steps[2].Skipped = store.PlanDone, one, false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.put(store.Request{ID: "r-20200101-0001", State: store.Review, RevertOf: store.Reverts(one), By: "admin"})
+	if p := e.get(id).Plan; !e.look() || len(e.all()) != n || e.get(id).Plan.Why != "Step 3 isn't filed." {
+		t.Errorf("%+v, then %+v", p, e.get(id).Plan)
+	}
+}
+
+// Between a step's end and the loop's look, and when the write of a stop fails, the card doesn't speak of a filing.
+func TestWhatAPlansCardSaysBeforeAStop(t *testing.T) {
+	e, s, id, one := runEnv(t)
+	e.ends(one, store.Rejected, nil)
+	why := func() string {
+		d, err := s.Get(e.ctx, front, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.PlanView.Why
+	}
+	if got := why(); got != "Step 1 was rejected. Cuttle is about to stop the plan." {
+		t.Errorf("before the look: %q", got)
+	}
+	s.troubles.Store(id, s.Now())
+	if got := why(); !strings.HasPrefix(got, "Cuttle couldn't save how the plan stands") {
+		t.Errorf("after a failed stop: %q", got)
+	}
+	e.ends(one, store.Review, nil) // nothing is left to try
+	if got := why(); got != "" {
+		t.Errorf("a trouble that is over: %q", got)
+	}
+}
+
+// The plan's card and the row of its step have the same reason.
+func TestAStepThatWaitsForARunner(t *testing.T) {
+	e, s, id, one := runEnv(t)
+	tok := &fakeTokens{revoked: map[string]bool{}, callers: []runnerapi.Caller{e.run.c}}
+	e.b.Tokens = tok
+	ck := e.clock()
+	ck.add(e.b.Times.TTL + time.Second)
+	see := func(want string, step int) {
+		t.Helper()
+		d, err := s.Get(e.ctx, front, id)
+		if err != nil || d.PlanView.Waiting != want || d.PlanView.WaitingStep != step {
+			t.Errorf("%v %+v, want %q", err, d.PlanView, want)
+		}
+		l, err := s.List(e.ctx, front, api.ListQuery{})
+		if i := slices.IndexFunc(l.Requests, func(x api.Summary) bool { return x.ID == one }); err != nil || i < 0 || l.Requests[i].Waiting != want {
+			t.Errorf("the row: %v %+v", err, l.Requests)
+		}
+	}
+	see(api.WaitRunner, 1)
+	e.ends(one, store.Review, nil)
+	see("", 0)
 }

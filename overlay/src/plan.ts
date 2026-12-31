@@ -59,3 +59,6 @@ export function openStep(d: Detail): number | undefined {
 	const i = d.plan_view?.states?.findIndex((s) => !ended.includes(s)) ?? -1;
 	return i < 0 ? undefined : i + 1;
 }
+
+/** The requests that an approved plan's steps are and were: what becomes of them changes the plan's card. */
+export const stepRequests = (d: Detail | null): string[] => d?.plan?.steps.flatMap((s) => [...(s.request ? [s.request] : []), ...(s.earlier ?? [])]) ?? [];

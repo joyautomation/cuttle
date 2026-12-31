@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { rowNotes, stateLabel } from './panel';
-import { approveLabel, fileLabel, moved, openStep, planProblem, planSays, proposed, stepsEdited, toSend, waitsElsewhere } from './plan';
+import { approveLabel, fileLabel, moved, openStep, planProblem, planSays, proposed, stepRequests, stepsEdited, toSend, waitsElsewhere } from './plan';
 import type { Detail, Summary } from './types';
 
 const fx = (n: string): Detail => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8'));
@@ -46,6 +46,14 @@ test('what an approved plan does, and which step is open', () => {
 	expect(['detail_planned_open', 'detail_planned_stopped', 'detail_planned', 'detail_planned_ended'].map((n) => openStep(fx(n)))).toEqual([2, 2, undefined, undefined]);
 	const v = (s: string) => ({ budget_usd: 10, states: [s] });
 	expect(['applied', 'applied-here', 'unconfirmed'].map((s) => waitsElsewhere(v(s)))).toEqual([false, true, true]);
+});
+
+test('the requests that the steps are and were', () => {
+	expect(stepRequests(null)).toEqual([]);
+	expect(stepRequests(fx('detail_plan'))).toEqual([]);
+	const d = fx('detail_planned_open');
+	d.plan!.steps[1].earlier = ['r-1'];
+	expect(stepRequests(d)).toEqual(['r-20261209-0011', 'r-20261209-0012', 'r-1']);
 });
 
 test('what the person wrote and Cuttle does not have', () => {

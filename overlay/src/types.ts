@@ -181,6 +181,8 @@ export interface PlanView {
 	states?: string[];
 	/** when each was filed */
 	filed?: string[];
+	/** why the queued step waiting_step, from 1, has no runner to take it: a Summary's waiting */
+	waiting?: string; waiting_step?: number;
 	/** the open step of a stopped plan: filing that lets the plan run again */
 	resume?: number;
 	/** the steps that can be skipped or reworded now, from 1 */

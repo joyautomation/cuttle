@@ -255,6 +255,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	state.moveNaut = (kind) => { state.naut = kind; for (const r of streams) r.write(`event: instance\ndata: ${JSON.stringify({ instance: 'dev-1', runners: [], units: [], naut_moved: kind })}\n\n`); };
 	state.saved = (not_copied, kept) => { for (const r of streams) r.write(`event: instance\ndata: ${JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: '', not_copied, kept }] })}\n\n`); };
 	state.tell = (id) => { const d = details[id]; for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id, state: d.state, round: d.round })}\n\n`); };
+	/** the event of a request alone, also of one that has no card here */
+	state.moved = (id, to) => { for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id, state: to, round: 1 })}\n\n`); };
 	const pageFor = (twin) => `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="margin:0"><div data-mimic-file="lift.mimic.json" style="width:min(600px,100%);height:400px">
 <div data-eq-id="pump-2" style="position:absolute;left:100px;top:100px;width:80px;height:80px;background:#69c">pump</div></div>
 <script type="module" src="${front}/_cuttle/overlay.js${twin ? '?mode=twin' : ''}"></script></body>`;
@@ -326,6 +328,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (m[2] === 'lost') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(m[1] === 'r-revlost' ? state.revertedAnswer : m[1] === 'r-stays' && state.staysAnswer || state.lostAnswer)); return; }
 			if (m[2] === 'revert' && state.refuseRevert) { Object.assign(details[m[1]], state.refuseRevert); res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'wrong_state', message: "store: request is applied: it can't be taken out alone: a later change overlaps with it" } })); return; }
 			if (m[2] === 'revert') { const chunks = []; for await (const c of req) chunks.push(c); const body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); state.decisions.push({ id: m[1], action: 'revert', origin, ...(body.together ? { together: body.together } : {}) }); res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-rev"}'); return; }
+			if (m[2] === 'plan-steer' && state.refuseSteer) { for await (const _ of req); const [status, code, message] = state.refuseSteer; res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code, message } })); return; }
 			if (m[2] === 'plan-step') { const chunks = []; for await (const c of req) chunks.push(c); state.decisions.push({ id: m[1], action: m[2], origin, body: Buffer.concat(chunks).toString() }); const p = details[m[1]]; p.plan.now = 'runs'; delete p.plan.why; p.plan_view = { budget_usd: 10, states: p.plan_view.states, filed: p.plan_view.filed }; res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"r-step"}'); return; }
 			if (m[1] === 'r-revlost' && m[2] === 'approve') { // it knows the ticks of now only
 				const chunks = []; for await (const c of req) chunks.push(c);

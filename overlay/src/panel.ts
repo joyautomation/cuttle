@@ -28,13 +28,15 @@ const WAITS: Record<string, string> = {
 	labels_file: 'the labels file is broken', labels: 'no runner with its labels', your_runner: 'waiting for its own runner',
 	blocked: 'its runner is blocked', runner: 'no runner for it',
 };
+/** Why a queued request has no runner, in a few words. */
+export const waitsFor = (why: string) => WAITS[why] ?? 'waiting for a runner';
 const REMOTE: Record<string, string> = { ci: 'waiting for CI', push: 'waiting to push' };
 /** What a row of the list adds to its state: whose it is, and what it waits for. */
 const PLAN_NOW = { runs: 'its steps are being built', stopped: 'the plan is stopped', done: 'the plan is done', ended: 'the plan was ended' };
 export function rowNotes(r: Summary): string[] {
 	const out: string[] = [];
 	if (r.picked_by) out.push(`picked up by ${clean(r.picked_by)}`);
-	if (r.state === 'queued' && r.waiting) out.push(WAITS[r.waiting] ?? 'waiting for a runner');
+	if (r.state === 'queued' && r.waiting) out.push(waitsFor(r.waiting));
 	if (r.state === 'questions' && r.plan) out.push('a plan to approve');
 	if (r.plan_now) out.push(PLAN_NOW[r.plan_now]);
 	if (r.remote_wait) out.push(r.remote_no_ci && r.remote_wait === 'ci' ? 'waiting for the remote' : REMOTE[r.remote_wait] ?? 'waiting for the remote');

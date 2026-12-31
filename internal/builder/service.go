@@ -626,7 +626,7 @@ func (s *Service) Get(ctx context.Context, c api.Caller, id string) (api.Detail,
 func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (api.Detail, error) {
 	d := s.bare(r)
 	d.Can = s.can(c, r)
-	if err := s.planView(&d, c, r); err != nil {
+	if err := s.planView(ctx, &d, c, r); err != nil {
 		s.Logf("service: %s: how far its plan is, is unread: %v", r.ID, err)
 	}
 	if only(c, authz.Agent) == nil {
