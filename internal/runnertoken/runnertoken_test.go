@@ -388,3 +388,51 @@ func TestServiceTokenHasNoScope(t *testing.T) {
 		t.Error("a service token with a scope loaded")
 	}
 }
+
+// The right to requests is an instance token's alone, and one without it is written as before it.
+func TestTheRightToRequests(t *testing.T) {
+	state, dir := t.TempDir(), t.TempDir()
+	if _, err := AddInstance(state, "plc-2", false, filepath.Join(dir, "a"), t0); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(state, InstanceFileName)
+	if raw, _ := os.ReadFile(p); strings.Contains(string(raw), "requests") {
+		t.Errorf("an older cuttle refuses this file: %s", raw)
+	}
+	if _, err := AddInstance(state, "plc-3", true, filepath.Join(dir, "b"), t0); err != nil {
+		t.Fatal(err)
+	}
+	reg := OpenInstanceRegistry(state)
+	for f, want := range map[string]bool{"a": false, "b": true} {
+		tok, _ := os.ReadFile(filepath.Join(dir, f))
+		if got, err := reg.Lookup(strings.TrimSpace(string(tok))); err != nil || got.Requests != want {
+			t.Errorf("%s: %+v %v", f, got, err)
+		}
+	}
+	if _, err := Add(state, Spec{Name: "box", Auth: runnerapi.AuthAPIKey}, filepath.Join(dir, "r"), t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddService(state, "reef", filepath.Join(dir, "s"), t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddPAT(state, "laptop", "", 30, filepath.Join(dir, "p"), t0); err != nil {
+		t.Fatal(err)
+	}
+	for name, list := range map[string]func(string) ([]Token, error){FileName: List, ServiceFileName: ListServices, PATFileName: ListPATs} {
+		p := filepath.Join(state, name)
+		raw, _ := os.ReadFile(p)
+		var f file
+		if err := json.Unmarshal(raw, &f); err != nil || len(f.Tokens) != 1 {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := list(state); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		f.Tokens[0].Requests = true
+		b, _ := json.Marshal(f)
+		os.WriteFile(p, b, 0o600)
+		if _, err := list(state); err == nil {
+			t.Errorf("%s takes an entry with the right", name)
+		}
+	}
+}

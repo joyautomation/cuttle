@@ -238,9 +238,12 @@ func runServe(args []string) int {
 		return 1
 	}
 	// Before the builder's loop, which asks it before a merge.
-	book, instanceAPI := newBook(rem, deps.Repo, *state, tokens.Logf)
+	book, instances := newBook(rem, deps.Repo, *state, tokens.Logf)
+	var instanceAPI http.Handler
 	if book != nil {
-		svc.Changes, svc.Builder.TooOld = book.Changes, book.TooOld
+		svc.Changes, svc.Builder.TooOld, svc.UnitsOf = book.Changes, book.TooOld, book.UnitsOf
+		instances.Requests, instances.Front = svc, elsewhere(frontOrigin)
+		instanceAPI = instances.Handler()
 	}
 	var dev devRunner
 	if fake {

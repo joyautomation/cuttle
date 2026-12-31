@@ -108,6 +108,11 @@ const (
 	// person, and never decides anything: approve, reject, stop and revert
 	// stay with the person on the front page.
 	Agent Kind = "agent"
+	// Follower is an instance that follows this builder, holding an instance token that was
+	// given the right to requests. It calls the instance API (/_cuttle/instance/v1/), with a
+	// bearer and no browser headers. It may file requests and list those that it filed, and
+	// nothing else: they are read, answered and decided on the builder's own page.
+	Follower Kind = "follower"
 )
 
 // rights is the rule table Twin origins get nothing.
@@ -126,6 +131,8 @@ var rights = map[Kind]map[Action]bool{
 	Service: {Create: true, Get: true, Events: true, Instance: true},
 	// Each right comes with the MCP tool that uses it.
 	Agent: {Instance: true, List: true, Get: true, ReadUnit: true, Create: true, Answer: true, Comment: true},
+	// List is of its own requests, in a narrow view (api.FollowerIntake).
+	Follower: {Create: true, List: true},
 }
 
 // Listener is the listener a call arrived on.
@@ -213,6 +220,9 @@ func Check(r Req) (Grant, error) {
 	if r.Listener.Kind == Service {
 		return checkService(r)
 	}
+	if r.Listener.Kind == Follower {
+		return checkFollower(r)
+	}
 	if r.Bearer != "" {
 		return refuse(CodeUnauthenticated, "a token reaches no API route")
 	}
@@ -264,6 +274,21 @@ func checkService(r Req) (Grant, error) {
 		return refuse(CodeForbidden, "%s is not allowed for a service", r.Action)
 	}
 	return Grant{From: Service}, nil
+}
+
+// checkFollower decides a call about requests on the instance API. A browser never makes one,
+// and a session cookie is no right there.
+func checkFollower(r Req) (Grant, error) {
+	if r.Origin != "" || r.FetchSite != "" {
+		return refuse(CodeWrongOrigin, "the instance API isn't for browsers")
+	}
+	if r.Bearer != Follower {
+		return refuse(CodeUnauthenticated, "no instance token")
+	}
+	if !rights[Follower][r.Action] {
+		return refuse(CodeForbidden, "%s is not allowed for an instance", r.Action)
+	}
+	return Grant{From: Follower}, nil
 }
 
 // checkAgent decides a tool call on the MCP server. Every one is a POST,

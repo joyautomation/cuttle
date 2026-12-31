@@ -2,7 +2,8 @@ package main
 
 // cuttle instance-token add|list|revoke: the only writer of <state>/instances.json, on the
 // builder. serve reads it, and never writes it. With an instance token an instance tells the
-// builder what it runs, and does nothing else.
+// builder what it runs. With one made with --requests it also files requests and lists its own.
+// The right is never changed on a token: another token takes its place.
 
 import (
 	"flag"
@@ -12,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
 )
 
@@ -23,7 +25,7 @@ func init() {
 
 func instanceToken(args []string, stdout, stderr io.Writer) int {
 	usage := func() int {
-		fmt.Fprintln(stderr, "usage: cuttle instance-token add --state <the builder's dir> --name <instance> --out <file>")
+		fmt.Fprintln(stderr, "usage: cuttle instance-token add --state <the builder's dir> --name <instance> --out <file> [--requests]")
 		fmt.Fprintln(stderr, "       cuttle instance-token list --state <the builder's dir>")
 		fmt.Fprintln(stderr, "       cuttle instance-token revoke --state <the builder's dir> --name <instance>")
 		return 2
@@ -36,6 +38,7 @@ func instanceToken(args []string, stdout, stderr io.Writer) int {
 	state := fs.String("state", "", "the builder's cuttle serve state directory")
 	name := fs.String("name", "", "the instance's name, as in system.yaml")
 	out := fs.String("out", "", "add: the file to write the token to (created, mode 0600; never printed)")
+	requests := fs.Bool("requests", false, "add: people at that instance's pages may file requests with it too")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -60,24 +63,31 @@ func instanceToken(args []string, stdout, stderr io.Writer) int {
 		if *name == "" || *out == "" {
 			return usage()
 		}
-		t, err := runnertoken.AddInstance(*state, *name, *out, time.Now())
+		t, err := runnertoken.AddInstance(*state, *name, *requests, *out, time.Now())
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprintf(stdout, "instance %s: token written to %s\nIt is secret. Carry it to %s, mode 0600, and give it to cuttle serve --follow there with --report and --report-token-file.\n", t.Name, *out, t.Name)
+		if t.Requests {
+			fmt.Fprintf(stdout, "It may file requests here, up to %d a day, and list those. It approves nothing.\n", builder.MaxInstancePerDay)
+		}
 	case "list":
 		ts, err := runnertoken.ListInstances(*state)
 		if err != nil {
 			return fail(err)
 		}
 		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "INSTANCE\tCREATED\tREVOKED")
+		fmt.Fprintln(w, "INSTANCE\tREQUESTS\tCREATED\tREVOKED")
 		for _, t := range ts {
 			rev := "-"
 			if t.RevokedAt != nil {
 				rev = t.RevokedAt.Format(time.RFC3339)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\n", t.Name, t.CreatedAt.Format(time.RFC3339), rev)
+			may := "no"
+			if t.Requests {
+				may = "yes"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Name, may, t.CreatedAt.Format(time.RFC3339), rev)
 		}
 		w.Flush()
 	case "revoke":

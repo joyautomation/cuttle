@@ -150,7 +150,7 @@ func hostile(v reflect.Value, field string) {
 
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
-	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
+	"area", "equipment", "kind", "by", "via_agent", "filed_on", "plan_filed_on", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
 	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "old_values_could_not_be_put_back", "no_instance_runs", "approved_by", "request"}
 
 // checkWords walks an answer: others' words only where they may be, and no
@@ -420,6 +420,18 @@ func TestGetRequest(t *testing.T) {
 		v.Via != "laptop" || v.Answers[0].Via != "desk" || v.Comments[0].Via != "shop" || v.Comments[1].Via != "" {
 		t.Errorf("%s", s)
 	}
+	if v.FiledOn != "" {
+		t.Errorf("filed here, and filed_on is %q", v.FiledOn)
+	}
+	e.f.detail.PlanFrom = "plc-3"
+	if e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v); v.PlanFiledOn != "plc-3" || v.FiledOn != "" {
+		t.Errorf("a step of plc-3's plan: %q %q", v.PlanFiledOn, v.FiledOn)
+	}
+	e.f.detail.PlanFrom = ""
+	e.f.detail.FromInstance, e.f.detail.By = "plc-2", "admin on plc-2"
+	if e.into(cs, "get_request", map[string]any{"id": "r-1"}, &v); v.FiledOn != "plc-2" || v.Text.By != "admin on plc-2" {
+		t.Errorf("from plc-2: %q, its text by %+v", v.FiledOn, v.Text)
+	}
 	if c := e.f.callers[0]; c.User != "admin" || c.From != "agent" || c.Token != "laptop" {
 		t.Errorf("the caller: %+v", c)
 	}
@@ -487,11 +499,11 @@ func TestListRequests(t *testing.T) {
 		return api.Summary{ID: fmt.Sprintf("r-%d", i), Title: title, State: store.Queued, By: "admin", Unit: "lift", Waiting: api.WaitRunner, FlagsCount: 2}
 	}
 	e.f.list = api.ListResponse{Requests: []api.Summary{row(2, "two"), row(1, "one")}, NextCursor: "r-1"}
-	e.f.list.Requests[0].Via = "laptop"
+	e.f.list.Requests[0].Via, e.f.list.Requests[1].FromInstance = "laptop", "plc-2"
 	e.f.list.Requests[1].State, e.f.list.Requests[1].Elsewhere = store.Unconfirmed, []contract.Elsewhere{{Unit: "pump", On: "plc-2"}}
 	var v listView
 	e.into(cs, "list_requests", nil, &v)
-	if len(v.Requests) != 2 || v.Requests[0].Title.Text != "two" || v.Requests[0].Waiting != "runner" || v.Requests[0].Flags != 2 || v.Requests[0].Via != "laptop" || v.Requests[1].Via != "" || v.NextCursor != "r-1" || e.f.query.Limit != defaultRequests {
+	if len(v.Requests) != 2 || v.Requests[0].Title.Text != "two" || v.Requests[0].Waiting != "runner" || v.Requests[0].Flags != 2 || v.Requests[0].Via != "laptop" || v.Requests[1].Via != "" || v.Requests[0].FiledOn != "" || v.Requests[1].FiledOn != "plc-2" || v.NextCursor != "r-1" || e.f.query.Limit != defaultRequests {
 		t.Errorf("%+v, asked %+v", v, e.f.query)
 	}
 	if len(v.Requests[0].NotConfirmed) != 0 || len(v.Requests[1].NotConfirmed) != 1 || v.Requests[1].NotConfirmed[0] != (contract.Elsewhere{Unit: "pump", On: "plc-2"}) {

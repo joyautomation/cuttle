@@ -274,8 +274,8 @@ func TestWithoutAKeyThePushIsTodays(t *testing.T) {
 func TestLanded(t *testing.T) {
 	t.Parallel()
 	g := newGoFixture(t, twoInstances)
-	if _, err := g.r.Landed(ctx); err == nil {
-		t.Error("one landed before any push")
+	if _, err := g.r.Landed(ctx); !errors.Is(err, ErrNoGoAhead) {
+		t.Errorf("before any push: %v", err)
 	}
 	first := g.main
 	g.ok(g.r.PushMain(ctx, first))
@@ -292,8 +292,8 @@ func TestLanded(t *testing.T) {
 	if r, err := g.r.Landed(ctx); err != nil || r.Number != 2 || r.Instances[1].Commit != g.main {
 		t.Errorf("%+v %v", r, err)
 	}
-	if _, err := newFixture(t, nil).r.Landed(ctx); err == nil {
-		t.Error("one landed where nothing is signed")
+	if _, err := newFixture(t, nil).r.Landed(ctx); err == nil || errors.Is(err, ErrNoGoAhead) {
+		t.Errorf("where nothing is signed: %v", err)
 	}
 }
 
@@ -963,7 +963,7 @@ func TestMainNeverGoesWithALeaseOnNothing(t *testing.T) {
 	t.Parallel()
 	g := newGoFixture(t, oneInstance)
 	c := g.merge("f", "one")
-	k, err := g.r.sign.next(ctx, known{}, c, []string{"plc-1"})
+	k, err := g.r.sign.next(ctx, known{}, c, targets(known{}, c, []string{"plc-1"}, everyone))
 	g.ok(err)
 	if err := g.r.pushGo(ctx, k, known{}, c, false); err == nil || g.at(mainRef) == c {
 		t.Errorf("%v", err)

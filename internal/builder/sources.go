@@ -109,12 +109,12 @@ func escaped(s string, most int) string {
 func squeezed(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
 
 // personWrote is what a person wrote on r before round n: never an agent's or a service's text. notText: r's own
-// text is an agent's.
+// text is an agent's. The text of an instance's request isn't a person's either: that one wrote it is that box's word.
 func personWrote(r store.Request, n int, notText bool, plan string) []written {
 	var out []written
 	add := func(place, text, asked string) { out = append(out, writtenAs(text, place, plan, asked)) }
 	// Who picked it up wrote what the agent got (forRound), whoever filed it.
-	if r = forRound(r); !notText && r.RevertOf == "" && (r.PickedBy != "" || r.Service == "" && r.Via == "") {
+	if r = forRound(r); !notText && r.RevertOf == "" && (r.PickedBy != "" || r.Service == "" && r.FromInstance == "" && r.Via == "") {
 		add(api.InRequest, r.Text, "")
 	}
 	for _, a := range r.Answers {

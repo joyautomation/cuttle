@@ -9,7 +9,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/http"
+	"net"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/follow"
 	"github.com/joyautomation/cuttle/internal/front"
 	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/remote"
 	"github.com/joyautomation/cuttle/internal/report"
 	"github.com/joyautomation/cuttle/internal/runner"
@@ -25,9 +28,9 @@ import (
 	"github.com/joyautomation/cuttle/internal/system"
 )
 
-// newBook is where the reports go, and the handler that takes them. Both nil on a Cuttle that
+// newBook is where the reports go, and what serves the instance API. Both nil on a Cuttle that
 // signs nothing: no instance can follow it.
-func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(string, ...any)) (*report.Book, http.Handler) {
+func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(string, ...any)) (*report.Book, *front.Instances) {
 	r, ok := rem.(*remote.Remote)
 	if !ok || !r.Signs() {
 		return nil, nil
@@ -37,24 +40,28 @@ func newBook(rem builder.Remote, repo *gitws.Repo, state string, logf func(strin
 	b := &report.Book{Logf: logf, Homes: homes(repo), After: repo.After,
 		Known: knownTo(reg),
 		Signed: func(ctx context.Context) (report.Signed, error) {
-			rec, err := r.Landed(ctx)
-			if err != nil {
-				return report.Signed{}, err
-			}
-			s := report.Signed{System: rec.System, Builder: rec.Builder, Term: rec.Term, Number: rec.Number, Commits: map[string]string{}}
-			for _, i := range rec.Instances {
-				s.Commits[i.Name] = i.Commit
-			}
-			return s, nil
+			return signedOf(r.Landed(ctx))
 		}}
 	b.Open(state)
-	return b, (&front.Instances{Reports: b, Logf: logf, Lookup: func(bearer string) (string, error) {
+	return b, &front.Instances{Reports: b, Logf: logf, SpoolDir: filepath.Join(state, "spool"), Lookup: func(bearer string) (runnertoken.Token, error) {
 		t, err := reg.Lookup(bearer)
 		if err != nil && !errors.Is(err, runnertoken.ErrUnknown) {
 			err = fmt.Errorf("%w: %v", front.ErrTokenFile, err)
 		}
-		return t.Name, err
-	}}).Handler()
+		return t, err
+	}}
+}
+
+// elsewhere is the front's origin when another machine can open it, "" for one on loopback.
+func elsewhere(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || strings.EqualFold(u.Hostname(), "localhost") {
+		return ""
+	}
+	if ip := net.ParseIP(u.Hostname()); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return ""
+	}
+	return origin
 }
 
 // knownTo says whether an instance has a token. While the tokens can't be read, all count as
@@ -161,4 +168,19 @@ func reportOf(fo *follow.Follower, st api.InstanceStatus, naut string) report.Re
 		p.Units = append(p.Units, report.Unit{Unit: u.Unit, Commit: u.Commit, Healthy: u.Healthy, Refused: refused[u.Unit]})
 	}
 	return p
+}
+
+// signedOf is what the reports need of the go-ahead that landed last.
+func signedOf(rec goahead.Record, err error) (report.Signed, error) {
+	if errors.Is(err, remote.ErrNoGoAhead) {
+		return report.Signed{}, report.ErrNoneSigned
+	}
+	if err != nil {
+		return report.Signed{}, err
+	}
+	s := report.Signed{System: rec.System, Builder: rec.Builder, Term: rec.Term, Number: rec.Number, Commits: map[string]string{}}
+	for _, i := range rec.Instances {
+		s.Commits[i.Name] = i.Commit
+	}
+	return s, nil
 }
