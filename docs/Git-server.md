@@ -285,8 +285,8 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   starts. When the machine's own hard limit on memory for data is lower, Cuttle can't talk to the git server, and says so.
 - **What a git server makes git write during a push** is held to 64 MB in all, which Cuttle looks at each second. Above that
   it ends the push, says so, and tries again later. An ordinary git server makes it write nothing.
-- **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
-  go-ahead comes.
+- **A unit doesn't take a version:** it goes back to the one before, and that version isn't tried on it again, also when a
+  newer go-ahead names it or the instance starts again. The next other version is.
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units
   stop, and where.
 - **A unit can't move to another instance yet**, and an instance that has units can't be renamed. The old one could be cut off

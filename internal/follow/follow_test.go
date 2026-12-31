@@ -618,11 +618,34 @@ func TestAUnitThatDoesNotTakeAVersion(t *testing.T) {
 	if r := b.plant.reqs[len(b.plant.reqs)-1]; r.Stay["tank"] != c1 || len(r.Back) != 0 {
 		t.Errorf("asked for %+v", r)
 	}
-	// A newer go-ahead for the same version does.
+	// Nor does a newer go-ahead for the same version, and a start after it. Another version is tried.
 	b.plant.bad = map[string]bool{}
 	b.sign(nil)
+	asked := len(b.plant.reqs)
 	b.turn(f)
-	b.runs("tank=" + c2)
+	b.runs("tank=" + c1)
+	if s, r := f.Obeys(); len(b.plant.reqs) != asked || s.Number != 3 || r["tank"] != c2 {
+		t.Errorf("%d applies more; obeys %+v, refused %v", len(b.plant.reqs)-asked, s, r)
+	}
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs("tank=" + c1)
+	c3 := b.version(nil)
+	b.sign(nil)
+	b.kill = "applying"
+	if !b.turn(f) {
+		t.Fatal("it applied nothing")
+	}
+	// From the save on nothing says that the unit refused, also before it has the version.
+	if u := b.saved().Units["tank"]; u != (unit{Good: c1}) {
+		t.Errorf("saved: %+v", u)
+	}
+	b.kill = ""
+	f = b.start()
+	b.runs("tank=" + c3)
+	if _, r := f.Obeys(); len(r) != 0 {
+		t.Errorf("refused %v", r)
+	}
 }
 
 // The process dies at every step of taking a new version. The next one, with the server or

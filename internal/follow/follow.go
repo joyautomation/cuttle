@@ -612,14 +612,16 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 	s := f.st.clone()
 	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
 	need := map[string]string{}
+	c, h, _ := target(r, f.id.instance)
 	for n, u := range s.Units {
-		u.Refused = "" // it is tried again
+		if u.Refused != c { // another version is tried
+			u.Refused = ""
+		}
 		s.Units[n] = u
 		if h, ok := s.Files[u.Good]; ok {
 			need[u.Good] = h
 		}
 	}
-	c, h, _ := target(r, f.id.instance)
 	if was, ok := need[c]; ok && was != h {
 		return refuse("it has another hash for the files of %s than the go-ahead before it", c)
 	}
@@ -631,8 +633,13 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 	if err := f.Dir.save(&s); err != nil {
 		return fmt.Errorf("the go-ahead number %d can't be saved, so it isn't obeyed: %w", r.Number, err)
 	}
+	// A go-ahead with the version that the units had already is news for other instances: no unit is touched for it.
+	if !f.st.obeys() {
+		f.applied = false
+	} else if was, _, _ := target(f.st.rec, f.id.instance); was != c {
+		f.applied = false
+	}
 	f.setState(s)
-	f.applied = false
 	f.Logf("cuttle serve: obeying the go-ahead number %d of %s, by %s: version %s", r.Number, r.At, r.Builder, c)
 	return nil
 }
