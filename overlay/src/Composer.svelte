@@ -8,8 +8,10 @@
 	import type { Summary, Where } from './types';
 
 	// front: on the front's own page, which shows no plant: there is nothing to point at, and the form is part of the page.
-	let { client, onsent, onclose, front = false, placeholder = 'What should change?', holds = $bindable(false) }: { client: Client; onsent: (id: string) => void; onclose: () => void; front?: boolean; placeholder?: string; /** there is something in it to lose */ holds?: boolean } = $props();
+	let { client, onsent, onclose, front = false, placeholder = 'What should change?', holds = $bindable(false) }: { client: Client; onsent: (id: string, before?: boolean) => void; onclose: () => void; front?: boolean; placeholder?: string; /** there is something in it to lose */ holds?: boolean } = $props();
 
+	// The builder's answers, which this instance has put into words.
+	const SAID = new Set<string>(['no_builder', 'not_taken', 'no_right', 'too_many_open', 'too_many_today', 'busy']);
 	let text = $state('');
 	let files = $state<File[]>([]);
 	let errors = $state<string[]>([]);
@@ -57,8 +59,8 @@
 		busy = true;
 		errors = []; needSignIn = false; newest = undefined;
 		try {
-			const { id } = await client.create({ text, where, files });
-			onsent(id);
+			const { id, before } = await client.create({ text, where, files });
+			onsent(id, before);
 		} catch (e) {
 			if (isUnauth(e)) needSignIn = true;
 			else if (e instanceof NoAnswer) {
@@ -66,7 +68,7 @@
 				reading = true;
 				await readList();
 				reading = false;
-			} else errors = [e instanceof ApiError ? `${e.body.code}: ${e.message}` : 'could not reach Cuttle'];
+			} else errors = [e instanceof ApiError ? (SAID.has(e.body.code) ? e.message : `${e.body.code}: ${e.message}`) : 'could not reach Cuttle'];
 		} finally {
 			busy = false;
 		}

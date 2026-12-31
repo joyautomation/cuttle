@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
-import { applyState, needsYou, RETRY, rowNotes, startFeed } from './panel';
-import type { Summary } from './types';
+import { readFileSync } from 'node:fs';
+import { applyState, FAR_RELOAD, farCard, farHost, farState, farTrouble, needsYou, noRight, RETRY, rowNotes, startFeed } from './panel';
+import type { ListResponse, Summary } from './types';
 
 const row = (id: string, state: Summary['state'] = 'working'): Summary => ({
 	id, title: id, state, round: 1, cost_usd: 0, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0,
@@ -258,5 +259,39 @@ describe('a change on other instances', () => {
 			expect(n).toBe(reads);
 			stop();
 		}
+	});
+});
+
+describe('an instance that passes its requests on', () => {
+	const l = JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/list_builder.json`, 'utf8')) as ListResponse;
+	it('links to the card on the builder, by http(s) only, and names the host', () => {
+		expect([farCard(l.builder, l.requests[0].id), farHost(l.builder)]).toEqual(['https://cuttle.example/_cuttle/#/requests/r-20261231-0004', 'cuttle.example']);
+		for (const b of [undefined, {}, { front: 'javascript:alert(1)' }, { front: 'x' }]) expect([farCard(b, 'r-1'), farHost(b)]).toEqual([undefined, '']);
+	});
+	it('says which runner a request waits for', () => {
+		expect(l.requests.map(farState)).toEqual(['Queued · waits for a pool runner, or for a person on the builder to pick it up', 'Ready for review']);
+		expect(farState({ ...l.requests[0], waiting: 'labels' })).toBe('Queued · no runner with its labels');
+	});
+	it('knows the builder\'s troubles from its own', () => {
+		const e = (code: string) => new ApiError(503, { code: code as never, message: 'why' });
+		expect(['no_builder', 'not_taken', 'busy', 'internal', 'wrong_state'].map((c) => farTrouble(e(c)))).toEqual(['why', 'why', 'why', '', '']);
+		expect(farTrouble(new Error('x'))).toBe('');
+		expect(['no_right', 'not_taken'].map((c) => [farTrouble(e(c)), noRight(e(c))])).toEqual([['', true], ['why', false]]);
+	});
+	it.each(['not_taken', 'no_right'])('reads the list again and again, also after %s', async (first) => {
+		const answers = [() => Promise.reject(new ApiError(409, { code: first as never, message: 'why' })), () => Promise.resolve(l), () => Promise.reject(new TypeError('network')), () => Promise.resolve({ requests: [] })];
+		const timers: { fn: () => void; ms: number }[] = [];
+		let n = 0;
+		const stop = startFeed({ base: '', list: () => answers[n++]() as Promise<ListResponse>, onRows: () => {}, onDown: () => {}, ES: FakeES as never, schedule: (fn, ms) => { timers.push({ fn, ms }); return () => {}; } });
+		const flush = () => new Promise((r) => setTimeout(r, 0));
+		for (let i = 1; i <= 3; i++) {
+			await flush();
+			const mine = timers.filter((t) => t.ms === FAR_RELOAD);
+			expect([n, mine.length]).toEqual([i, i]);
+			mine.at(-1)!.fn();
+		}
+		await flush();
+		expect(timers.filter((t) => t.ms === FAR_RELOAD)).toHaveLength(3); // a list of its own is not read again
+		stop();
 	});
 });

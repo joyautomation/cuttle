@@ -330,11 +330,16 @@ export interface Summary {
 	/** of a request that became a plan */
 	plan_now?: Plan['now'];
 }
-export interface ListResponse { requests: Summary[]; next_cursor?: string }
+/** builder: there on an instance that passes its requests on. The rows are then those that it filed, with no round, cost or name. */
+export interface ListResponse { requests: Summary[]; next_cursor?: string; builder?: BuilderPage }
+/** front: the origin of the builder's own page, absent when only the builder's machine can open it */
+export interface BuilderPage { front?: string }
 
 export type ErrorCode =
 	| 'stale_round' | 'wrong_origin' | 'wrong_state' | 'unauthenticated' | 'forbidden'
-	| 'validation' | 'not_found' | 'too_large' | 'bad_type' | 'internal';
+	| 'validation' | 'not_found' | 'too_large' | 'bad_type' | 'internal' | 'busy'
+	// of an instance about the builder that it passes requests on to
+	| 'too_many_open' | 'too_many_today' | 'no_builder' | 'no_answer' | 'not_taken' | 'no_right';
 export interface ErrorBody {
 	error: { code: ErrorCode; message: string; current?: { round: number; commit: string; tree: string } };
 }
@@ -401,6 +406,8 @@ export interface ReportedChange {
 export interface Follows {
 	builder?: string; number?: number; made?: string; commit?: string; not_named?: boolean; heard_at?: string; without_server?: boolean;
 	waiting?: string; refused?: string; trouble?: string; next_try?: string; reports?: { taken_at?: string; trouble?: string };
+	/** it passes the requests of its pages on to the builder */
+	requests?: boolean;
 }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }

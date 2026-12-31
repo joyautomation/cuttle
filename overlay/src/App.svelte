@@ -30,8 +30,8 @@
 	function onkey(e: KeyboardEvent) {
 		if (!twin && wantsToggle(e)) open = !open;
 	}
-	function onsent(id: string) {
-		sent = id;
+	function onsent(id: string, before = false) {
+		sent = before ? `This is request ${id}, which was sent a moment ago` : `Request ${id} sent`;
 		open = false;
 		setTimeout(() => (sent = ''), 6000);
 	}
@@ -46,7 +46,7 @@
 <button class="fab" onclick={() => (open = !open)}><Icon name="plus" size={16} /> Request</button>
 {#if logic}<LogicViewer {client} onclose={() => (logic = false)} />{/if}
 {#if listing}<Panel {client} onclose={() => (listing = false)} />{/if}
-{#if sent}<div class="toast" role="status">Request {sent} sent</div>{/if}
+{#if sent}<div class="toast" role="status">{sent}</div>{/if}
 {#if open}<Composer {client} {onsent} onclose={() => (open = false)} />{/if}
 {/if}
 

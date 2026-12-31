@@ -8,9 +8,9 @@
 	import { stepsEdited } from './plan';
 	import { aheadNotice, reportedState, followLines, reportedLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
-	import { refused, RETRY, rowNotes, startFeed } from './panel';
+	import { farCard, farHost, farState, farTrouble, noRight, refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
-	import type { AgentEvent, AheadRevert, Summary, UnitStatus, InstanceEvent, StartFailed, Follows, ReportedInstance } from './types';
+	import type { AgentEvent, AheadRevert, BuilderPage, Summary, UnitStatus, InstanceEvent, StartFailed, Follows, ReportedInstance } from './types';
 
 	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
@@ -38,7 +38,12 @@
 	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
 	let name = $state(''); // this instance's; '' until it is read
-	let follows = $state<Follows>(); // this instance has no requests: they are on the builder
+	let follows = $state<Follows>(); // requests are worked and approved on the builder, not here
+	let builder = $state<BuilderPage>(); // the list is of requests that this instance passed on to it
+	let trouble = $state(''); // why the builder's list can't be had now
+	let onlyReports = $state(false); // its token isn't for requests: no way into the form, and one that is open stays
+	let sentNote = $state('');
+	const mayFile = $derived(!follows || !!follows.requests);
 	let others = $state<ReportedInstance[]>([]); // what the instances that follow this one say of themselves
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
 	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'merged', 'apply-failed'];
@@ -58,7 +63,7 @@
 	const ofPlan = (of: string) => steps.includes(of) || (!!steps.length && !rows.some((r) => r.id === of));
 	let heard = $state(0); // instance events
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list(), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list().then((r) => { builder = r.builder; trouble = ''; onlyReports = false; return r; }, (e) => { trouble = farTrouble(e); if (noRight(e)) { onlyReports = true; builder = undefined; rows = []; } throw e; }), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -68,12 +73,17 @@
 	const id = $derived(/^#\/requests\/([^/]+)$/.exec(hash)?.[1] ? decodeURIComponent(/^#\/requests\/([^/]+)$/.exec(hash)![1]) : '');
 	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return `${r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}` : ''}/${told}`; })()); // the list is capped: told counts for a request it doesn't hold too
 	const NEW = '#/new';
-	const writing = $derived(hash === NEW && !follows);
+	const writing = $derived(hash === NEW && mayFile);
 	let begun = $state(false); // the form stays, hidden, while the list or a card is looked at: its text and an unanswered send are kept
 	let holds = $state(false); // there is something in that form
-	$effect(() => { if (writing) begun = true; });
-	function onsent(sent: string) {
+	$effect(() => { if (writing) { begun = true; sentNote = ''; } });
+	function onsent(sent: string, before = false) {
 		begun = false;
+		if (follows) { // its card is on the builder
+			sentNote = before ? `This is request ${sent}, which was sent a moment ago.` : `Request ${sent} is on the builder.`;
+			if (location.hash === NEW) location.hash = '#/';
+			return;
+		}
 		if (location.hash === NEW) location.hash = `#/requests/${encodeURIComponent(sent)}`;
 	}
 	// Units that couldn't start count: they are there.
@@ -108,17 +118,21 @@
 				{#each others as o (o.name)}<div class:gone={o.heard !== 'now'}><b>{clean(o.name)}</b>{#each reportedLines(o) as l (l.text)}<p class:bad={l.bad}>{l.text}</p>{/each}</div>{/each}
 			</div>
 		{/if}
-		{#if !follows}<a class="new" class:cur={writing} href={NEW}><Icon name="plus" size={16} /> Request</a>{/if}
+		{#if sentNote}<p class="now" role="status">{sentNote}</p>{/if}
+		{#if trouble}<p class="ahead" role="alert">{trouble}{rows.length ? '. This is how it was before' : ''}</p>{/if}
+		{#if mayFile && !onlyReports}<a class="new" class:cur={writing} href={NEW}><Icon name="plus" size={16} /> Request</a>{/if}
 		{#if empty}
 			<div class="now" role="note" aria-label="Empty plant"><p><b>This plant is empty. What should it be?</b></p>
 				<p>No unit runs on {clean(name)} yet. Start with one thing, such as a tank and its level. Send the next request when the first is applied: each starts from the plant as it is then.</p></div>
 		{/if}
-		{#each rows as r (r.id)}
-			<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[reportedState(r, r.state), ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}{r.from_instance ? ` · filed on ${clean(r.from_instance)}` : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>
-		{:else}<p class="now">{follows ? 'Requests are made and approved on the builder.' : 'No requests yet'}</p>{/each}
+		{#if builder}<p class="now">{farHost(builder) ? `Requests are read and approved on the builder, ${farHost(builder)}.` : 'Requests are read and approved on the builder.'} These were filed here:</p>{/if}
+		{#each rows as r (r.id)}{@const card = farCard(builder, r.id)}
+			{#if builder}{#if card}<a href={card} target="_blank" rel="noopener noreferrer">{clean(r.title)}<small>{farState(r)}</small></a>{:else}<p class="now">{clean(r.title)}<small class="far">{farState(r)}</small></p>{/if}
+			{:else}<a href="#/requests/{encodeURIComponent(r.id)}" class:cur={r.id === id}>{r.title}<small>{[reportedState(r, r.state), ...rowNotes(r)].join(' · ')} · round {r.round}{r.via ? ' · via agent' : ''}{r.from_instance ? ` · filed on ${clean(r.from_instance)}` : ''}</small>{#if drafts.get(r.id)?.noAnswer}<small class="err">no answer to your last action</small>{/if}</a>{/if}
+		{:else}<p class="now">{trouble ? 'What was filed here isn\'t known now.' : builder ? 'None yet' : follows ? 'Requests are made and approved on the builder.' : 'No requests yet'}</p>{/each}
 	</nav>
 	<section>{#if id}<a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{#key id}<Card {client} {id} {tick} {naut} {heard} live={live[id] ?? []} draft={draftOf(id)} {shown} bind:steps />{/key}<a class="back end" href="#/"><Icon name="arrow-left" size={18} /> All requests</a>{:else if !follows && !writing && rows.length}<p class="hint">Pick a request.</p>{/if}
-		{#if begun && !follows}<div hidden={!writing}><a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a><Composer client={filing} front bind:holds placeholder={empty ? 'A tank with a level, 5 m high' : undefined} {onsent} onclose={() => (location.hash = '#/')} /></div>{/if}</section>
+		{#if begun && mayFile}<div hidden={!writing}><a class="back" href="#/"><Icon name="arrow-left" size={18} /> All requests</a><Composer client={filing} front bind:holds placeholder={empty ? 'A tank with a level, 5 m high' : undefined} {onsent} onclose={() => (location.hash = '#/')} /></div>{/if}</section>
 </main>
 
 <style>
@@ -140,5 +154,5 @@
 	.ended { margin: 0; padding: 12px 16px; background: #3a1f1d; color: #ffb4ab; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; } .ended a { color: inherit; font-weight: 600; }
 	nav a.new { display: flex; align-items: center; gap: 8px; min-height: 48px; box-sizing: border-box; font-weight: 600; color: #e8e6e0; background: #2a2a27; } nav a.new.cur { background: #3a3a35; } .now p { margin: 0 0 8px; }
 	nav a { transition: background-color 120ms; } nav a.cur { background: #232321; }
-	@media (prefers-reduced-motion: reduce) { nav a { transition: none; } } small { opacity: 0.7; font-size: 13px; } .err { color: #ff8a80; padding: 0 16px; } .hint { padding: 16px; opacity: 0.7; }
+	@media (prefers-reduced-motion: reduce) { nav a { transition: none; } } small { opacity: 0.7; font-size: 13px; } small.far { display: block; } .err { color: #ff8a80; padding: 0 16px; } .hint { padding: 16px; opacity: 0.7; }
 </style>

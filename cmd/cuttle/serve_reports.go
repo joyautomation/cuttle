@@ -151,6 +151,11 @@ func (f reportFlags) sender(fs *flag.FlagSet, logf func(string, ...any)) (*repor
 		Token: func() (string, error) { return runner.ReadInstanceTokenFile(*f.tokenFile) }}, nil
 }
 
+// filerOf passes requests on to the builder that s reports to, with the same token.
+func filerOf(s *report.Sender) *report.Filer {
+	return &report.Filer{Server: s.Server, HTTP: s.HTTP, Token: s.Token}
+}
+
 // reportOf is what the instance says of itself: st is its status as it is now.
 func reportOf(fo *follow.Follower, st api.InstanceStatus, naut string) report.Report {
 	obeys, refused := fo.Obeys()

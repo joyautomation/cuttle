@@ -209,7 +209,8 @@ is the builder now, and it goes on refusing.
 A second machine runs its own units with `cuttle serve --follow <the git server>`. It asks the server for a new go-ahead every
 10 seconds, checks it with keys that you carried there, and brings its units to the version that it names. It never pushes,
 and it needs no way to the builder, unless you want the builder to
-[show what it runs](#let-the-builder-show-what-it-runs). Requests are made and approved on the builder.
+[show what it runs](#let-the-builder-show-what-it-runs). Requests are approved on the
+builder. The instance's pages can [send them there](#let-the-builder-take-requests-from-it).
 
 ### Set one up
 
@@ -349,8 +350,9 @@ changes its state by a report, and nothing on the plant is done for one.
 
 ### Let the builder take requests from it
 
-The builder can take requests that an instance files for the people at its pages. The instance's own page has no
-**+ Request** yet: this is the builder's side of it. Requests are still read, answered and approved on the builder's page only.
+People can write requests on the instance's own pages, with **+ Request** on its front page and on the pages of its units. The
+instance sends them to the builder over the address and with the token that it reports with (`--report`), so nothing else has to be
+set up on it. Its pages also list what was filed there. Requests are read, answered and approved on the builder's page only.
 
 1. Give the instance a token with that right. The right is never added to a token that exists, so an older token has to go first:
 
@@ -363,6 +365,15 @@ cuttle instance-token add --state ~/state --name plc-2 --requests --out plc-2.to
    also for a request whose files are still on their way. A machine with a new token under the same name lists the titles that the
    old one filed: for another machine take another name.
 3. The proxy at the runners' address must let uploads of about 220 MB through (ten files of 20 MB and a picture of the screen).
+
+4. Reload the instance's front page. It has **+ Request** within about 20 seconds. As long as the token hasn't the right, it says that
+   requests are made on the builder.
+
+- **When the builder can't be reached,** the page says so, and the text and the files stay in it until it is closed. The instance keeps
+  no request and sends none later.
+- **The list** shows a request's title and state, about 20 seconds old at most, and links to its card on the builder. There is a link only if the builder has a
+  `--front-origin` that other machines can open. The page names that host: look at it before you sign in there.
+- **A unit's page** lists what was filed from that unit's pages. The front page lists all that was filed on the instance.
 
 **To take the right away,** do the same without `--requests`. `cuttle instance-token list` shows which tokens have it.
 
