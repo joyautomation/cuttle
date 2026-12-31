@@ -1,0 +1,135 @@
+package serve
+
+// What a disk damaged: the note that a start wrote down beside its copy, and the copy itself.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/cuttle/internal/contract"
+)
+
+// c5 started on nothing, so no list says that it had a result: its note alone does.
+func TestThatAVersionWasWellIsNotedOverADamagedNote(t *testing.T) {
+	for _, c := range []struct {
+		note  string
+		again bool
+	}{{`{"commit":"c5","fr`, true}, {`{"commit":"c5","fr`, false}, {"", true}, {"\x00\x00\x00\x00", true}} {
+		t.Run(fmt.Sprintf("%q, a restart: %v", c.note, c.again), func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			s.bare("", "c3")
+			if ua := s.apply("c3", "c1", nil); !ua.OK {
+				t.Fatalf("%+v", ua)
+			}
+			damaged := false
+			onStep(t, "copied", func() {
+				if n := s.h.newest("u"); n.to == "c5" {
+					damaged = os.WriteFile(s.h.notePath("u", n.n), []byte(c.note), 0o600) == nil
+				}
+			})
+			if ua := s.apply("c5", "c3", nil); !ua.OK || !damaged {
+				t.Fatalf("%+v, damaged %v", ua, damaged)
+			}
+			s.saves(stateB)
+			if err := s.h.Stop("u"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(s.h.lostPath("u", s.h.newest("u").n)); err == nil {
+				t.Fatal("this shows nothing: it has a list")
+			}
+			if c.again {
+				s.again()
+				s.bare("", "c3")
+			}
+			s.othersValues(s.back(), "c5", "SP")
+		})
+	}
+}
+
+// The values of a unit that was deleted, in a copy that can't be read, don't go back when the unit that was
+// made again fails: neither when that is found before, nor when Cuttle finishes what it has begun.
+func TestADamagedCopyIsNotGivenBack(t *testing.T) {
+	for _, at := range []string{"aside", "noted"} {
+		t.Run(at, func(t *testing.T) {
+			s := newSavedHost(t)
+			s.wasDeleted()
+			s.revertHistory()
+			b := logs(t)
+			var steps []string
+			testHookStep = func(step string) {
+				if step == at {
+					s.damage("c1")
+				}
+				if step == "noted" || step == "put back" {
+					steps = append(steps, step)
+				}
+			}
+			t.Cleanup(func() { testHookStep = func(string) {} })
+			ua := s.apply("c2", "", nil)
+			if ua.OK || strings.Contains(ua.Error, "back in their place") {
+				t.Errorf("%+v", ua)
+			}
+			if want := map[string]string{"aside": "", "noted": "noted put back"}[at]; strings.Join(steps, " ") != want {
+				t.Errorf("steps %q, not %q", steps, want)
+			}
+			if strings.HasPrefix(s.saved(), `{"tags":{"SP":7`) || wrote(s.h.copies("u")) != "c2" || strings.Contains(s.kinds(), kindFailed) {
+				t.Errorf("saved %q (%s)", s.saved(), s.kinds())
+			}
+			if !strings.Contains(b.String(), "damaged") {
+				t.Errorf("nothing says it: %s", b.String())
+			}
+		})
+	}
+}
+
+// Cuttle was killed before c3's old values were out of the way, so c4 finds them. It lost nothing that c3 had,
+// and c3's files can't be had: what its start wrote down is enough to say so.
+func TestAResultAsksForNoFilesOfTheVersionBefore(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.bare("", "c3")
+	s.dead("c3", "c1")
+	s.leftover(stateA)
+	s.bare("c3", "c4")
+	ua := s.apply("c4", "", nil)
+	if c := s.h.newest("u"); c.from != "c3" || !c.values() {
+		t.Fatalf("this shows nothing: %s", s.kinds())
+	}
+	if !ua.OK || ua.Lost != nil {
+		t.Errorf("%+v, lost %+v", ua, ua.Lost)
+	}
+}
+
+// Neither the failed version nor the one to go back to can be started: no result says what was set aside, so
+// the next one does.
+func TestARollBackThatFailedSaidNothing(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.bare("", "c3")
+	s.dead("c3", "c1", "c3")
+	if _, err := s.h.StartKeep(s.h.Ctx, "u", "c5", false); err != nil {
+		t.Fatal(err)
+	}
+	s.again() // before it saved anything
+	export := s.h.Export
+	s.h.Export = func(ctx context.Context, commit, dir string) error {
+		return errors.Join(export(ctx, commit, dir), os.Remove(filepath.Join(dir, "units", "u", "nautilus.yaml")))
+	}
+	ua := s.apply("c2", "", map[string]string{"u": "c6"})
+	if ua.OK || ua.RolledBack || lineOf(ua.Undone, contract.UndoneInitial) != nil {
+		t.Fatalf("%+v, undone %+v", ua, ua.Undone)
+	}
+	if c := s.h.newest("u"); c.to != "c5" || c.values() {
+		t.Fatalf("this shows nothing: %s", s.kinds())
+	}
+	s.h.Export = export
+	if ua := s.apply("c4", "", nil); !ua.OK || !hasLine(ua.Lost, contract.LostAside) {
+		t.Errorf("%+v, lost %+v (%s)", ua, ua.Lost, s.kinds())
+	}
+}

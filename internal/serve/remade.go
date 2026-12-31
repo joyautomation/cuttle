@@ -226,6 +226,10 @@ func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) bool {
 	if k.Copy != c.name && !(k.Own && c.recent(time.Now())) {
 		return false
 	}
+	if !h.whole(unit, c) {
+		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: their copy %s can't be read or is damaged", unit, c.name)
+		return false
+	}
 	if err := writeSynced(filepath.Join(h.beforeDir(unit), noteFile), []byte(c.name)); err != nil {
 		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. They are in the copy %s", unit, err, c.name)
 		return false
@@ -246,14 +250,11 @@ func (h *NautHost) pruneNotes(unit string) {
 	}
 }
 
-// noteOn changes the note of the start that made the newest copy, and makes one if there is none. One that
-// can't be read stays as it is.
+// noteOn changes the note of the start that made the newest copy, and makes one if there is none, or if it
+// can't be read: as it is that one says nothing, and would hide what comes now.
 func (h *NautHost) noteOn(unit string, set func(*startNote)) {
 	c := h.newest(unit)
 	if c.n == 0 {
-		return
-	}
-	if b, err := readRegular(h.notePath(unit, c.n)); err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !json.Valid(b) {
 		return
 	}
 	n := h.noteOf(unit, c)

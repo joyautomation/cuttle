@@ -813,6 +813,9 @@ func (h *NautHost) finishRestore(unit string) bool {
 		if err != nil {
 			return err
 		}
+		if len(b) > 0 && !json.Valid(b) { // before the failed version's file gets the old one's name
+			return errors.New("it is damaged")
+		}
 		cs := h.copies(unit)
 		c := cs[slices.IndexFunc(cs, func(c savedCopy) bool { return c.name == name })]
 		last := cs[len(cs)-1]
