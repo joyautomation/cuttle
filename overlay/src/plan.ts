@@ -27,6 +27,8 @@ export function planProblem(steps: string[]): string | undefined {
 const elsewhere = ['applied-here', 'unconfirmed'];
 /** Some step counts as applied while other instances haven't confirmed it. */
 export const waitsElsewhere = (v: PlanView) => !!v.states?.some((s) => elsewhere.includes(s));
+/** Some step changed only units that no instance ran when it was merged. */
+export const onlyMerged = (v?: PlanView) => !!v?.states?.includes('merged');
 
 const count = (n: number) => (n === 1 ? '1 step' : `${n} steps`);
 const dollars = (v: PlanView) => `$${v.budget_usd.toFixed(2).replace(/\.00$/, '')}`;
@@ -45,9 +47,9 @@ export function moved(steps: string[], i: number, by: -1 | 1): string[] {
 export function planSays(d: Detail): string {
 	const p = d.plan!;
 	switch (p.now) {
-		case 'runs': return 'Cuttle files the next step by itself when the one before it is applied.';
+		case 'runs': return 'Cuttle files the next step by itself when the one before it is applied or merged.';
 		case 'stopped': return `The plan is stopped: Cuttle files nothing. ${p.why ?? ''}`.trim();
-		case 'done': return 'Every step was applied or left out.';
+		case 'done': return onlyMerged(d.plan_view) ? 'Every step was applied, merged or left out.' : 'Every step was applied or left out.';
 		case 'ended': return 'The plan was ended: nothing that is left is filed.';
 		default: return 'No step is filed until you say so. From then on Cuttle files the next ones by itself.';
 	}
@@ -55,7 +57,7 @@ export function planSays(d: Detail): string {
 
 /** The step whose request is open, from 1. It goes on when the plan is stopped. */
 export function openStep(d: Detail): number | undefined {
-	const ended = ['', 'applied', 'applied-here', 'unconfirmed', 'rejected', 'failed', 'apply-failed'];
+	const ended = ['', 'applied', 'applied-here', 'unconfirmed', 'merged', 'rejected', 'failed', 'apply-failed'];
 	const i = d.plan_view?.states?.findIndex((s) => !ended.includes(s)) ?? -1;
 	return i < 0 ? undefined : i + 1;
 }

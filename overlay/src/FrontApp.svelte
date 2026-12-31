@@ -41,7 +41,7 @@
 	let follows = $state<Follows>(); // this instance has no requests: they are on the builder
 	let others = $state<ReportedInstance[]>([]); // what the instances that follow this one say of themselves
 	// The states in which a revert goes onto the plant first, or stops doing so. Asking costs a health check of every unit.
-	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'apply-failed'];
+	const ABOUT_AHEAD = ['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'merged', 'apply-failed'];
 	let asks = 0;
 	let instStale = false; // not read since the page was shown again
 	let instRetry: ReturnType<typeof setTimeout> | undefined;

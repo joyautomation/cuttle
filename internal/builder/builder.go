@@ -2064,7 +2064,7 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 	for i, f := range d {
 		paths[i] = f.Path
 	}
-	away, none := system.Elsewhere(prev, next, b.Instance, touches(paths))
+	away, local := system.Elsewhere(prev, next, b.Instance, touches(paths))
 	idle, err := system.Unassigned(prev, next, Units(paths), func(unit string) (bool, error) {
 		_, err := b.WS.File(ctx, r.Merge, "units/"+unit+"/nautilus.yaml", maxKeyFile)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -2078,7 +2078,14 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 	if err != nil {
 		return nil, fmt.Errorf("looking for the units that the change leaves without an instance: %w", err)
 	}
-	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere, res.Unassigned = away, none, idle }, nil
+	// Without the system.yaml from before, a unit that it now gives to this instance isn't seen.
+	none := !local && (len(away) > 0 || len(idle) > 0 && prev != nil)
+	return func(res *contract.ApplyResult) {
+		// An apply brings every unit here to the merge, also one that was behind or down. With none
+		// elsewhere, none here reads as "merged": nothing on the plant changed.
+		acted := slices.ContainsFunc(res.Units, func(u contract.UnitApply) bool { return u.Action != contract.ActionNone })
+		res.Elsewhere, res.NoneHere, res.Unassigned = away, none && (len(away) > 0 || !acted), idle
+	}, nil
 }
 
 // touches says of a unit whether a change of these paths alters what it runs.

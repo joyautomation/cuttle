@@ -82,7 +82,7 @@
 	// What Cuttle's last start did is not in the request: only an ended one can have it.
 	let inst = $state<InstanceEvent>();
 	// So can a revert that is on the plant before its push: it is still applying.
-	const ended = $derived(d?.state === 'applied' || d?.state === 'applied-here' || d?.state === 'unconfirmed' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
+	const ended = $derived(d?.state === 'applied' || d?.state === 'applied-here' || d?.state === 'unconfirmed' || d?.state === 'merged' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
 	const loadInst = () => client.instance().then((i) => (inst = i), () => {});
 	$effect(() => { void id; void tick; void heard; if (ended) void untrack(loadInst); });
 	const sinceStart = $derived(ended ? startLines(id, inst) : []);

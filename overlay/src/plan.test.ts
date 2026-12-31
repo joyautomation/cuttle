@@ -46,6 +46,10 @@ test('what an approved plan does, and which step is open', () => {
 	expect(['detail_planned_open', 'detail_planned_stopped', 'detail_planned', 'detail_planned_ended'].map((n) => openStep(fx(n)))).toEqual([2, 2, undefined, undefined]);
 	const v = (s: string) => ({ budget_usd: 10, states: [s] });
 	expect(['applied', 'applied-here', 'unconfirmed'].map((s) => waitsElsewhere(v(s)))).toEqual([false, true, true]);
+	expect(openStep({ ...fx('detail_planned'), plan_view: v('merged') })).toBeUndefined();
+	const done = { ...fx('detail_planned'), plan_view: v('merged') }; done.plan!.now = 'done';
+	expect(planSays(done)).toBe('Every step was applied, merged or left out.');
+	expect(planSays({ ...done, plan_view: v('applied') })).toBe('Every step was applied or left out.');
 });
 
 test('the requests that the steps are and were', () => {

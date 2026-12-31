@@ -20,7 +20,7 @@ export const needsYou = (s: string) => s === 'review' || s === 'questions';
 
 const LABELS: Record<string, string> = {
 	queued: 'Queued', working: 'Working', questions: 'Has questions', gating: 'Checking', review: 'Ready for review',
-	approved: 'Approved', applying: 'Applying', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed', planned: 'Planned',
+	approved: 'Approved', applying: 'Applying', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', merged: 'Merged', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed', planned: 'Planned',
 };
 export const stateLabel = (s: string) => LABELS[s] ?? s;
 
