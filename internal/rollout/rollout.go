@@ -35,7 +35,9 @@ type Box struct {
 	// the change names it already.
 	New bool
 	// Runs are its units that the change starts or alters, and Stops those that it takes away, against
-	// what the instance runs and not what was signed for it. With neither nobody waits for it.
+	// what the instance ran, and not what was signed for it, when this try of the change began. They
+	// are saved then and stay as they are: worked out again, one that has the change by now would have
+	// nothing to do, and nobody would wait for it. With neither nobody does.
 	Runs, Stops []string
 	// Without: a person said to go on without waiting for it.
 	Without bool

@@ -334,3 +334,16 @@ func TestAnEarlierRefusal(t *testing.T) {
 	x.off["a"] = func(s *Seen) { s.Units["u-a"] = Unit{Commit: "v2", Healthy: true, Refused: "v0"} }
 	x.brings(window, "a", "b")
 }
+
+// The builder starts again in the middle of a window: the plan is the saved one, and that instance is waited for.
+func TestAStartOfTheBuilderBringsNobodyFurther(t *testing.T) {
+	x := newPlant(t, "a", "b", "idle-")
+	x.brings(0, "a")
+	x.after(window / 2)
+	x.w = Watch{}
+	if s := x.next(); s.Do != Wait || !slices.Equal(s.Boxes, []string{"a"}) || s.Left != window {
+		t.Errorf("%+v", s)
+	}
+	x.off["a"] = func(s *Seen) { s.Units["u-a"] = Unit{Commit: "v1", Healthy: true, Refused: "v2"} }
+	x.ends(0, Halt, Stop{Box: "a", Unit: "u-a", Why: Refused})
+}
