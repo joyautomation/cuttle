@@ -350,7 +350,7 @@ func (r *Repo) env(extra []string) []string {
 		env = append(env, "GIT_ATTR_SOURCE="+r.emptyTree)
 	}
 	if r.incoming {
-		env = append(env, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(IncomingObjects(r.dir)))
+		env = append(env, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+QuotePath(IncomingObjects(r.dir)))
 	}
 	return append(env, extra...)
 }

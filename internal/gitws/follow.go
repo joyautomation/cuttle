@@ -20,13 +20,14 @@ import (
 const (
 	// Incoming is where a fetch puts the server's go-ahead, before anything of it is checked.
 	Incoming = "refs/cuttle/follow/incoming"
-	// obeyed is the go-ahead that this instance obeys. It keeps the commits here.
+	// obeyed is the version that this instance obeys, with all of its history here. A fetch leaves out what it leads
+	// to. It isn't the commit of the go-ahead: that leads to whatever the server has put beside it.
 	obeyed = "refs/cuttle/follow/obeyed"
 )
 
 // IncomingObjects is where a fetch into the bare repo gitDir puts its objects: apart from the repo's own, which
 // it only reads. A server can put anything below a go-ahead, as often as it likes, so that nothing of it may get
-// into the repo before the go-ahead is obeyed. Then what isn't obeyed is removed as one folder, which needs no
+// into the repo, but for the version that is obeyed (KeepFetched). The rest is removed as one folder, which needs no
 // room on the disk and touches nothing that a unit runs.
 func IncomingObjects(gitDir string) string { return filepath.Join(gitDir, "incoming") }
 
@@ -45,8 +46,8 @@ func OpenFollowing(ctx context.Context, dir, scratch string, logf func(format st
 // does, and a lock of a ref would stop every later fetch. No fetch may run on the repo meanwhile.
 func (r *Repo) SweepFetch(ctx context.Context) error {
 	var errs []error
-	for _, ref := range []string{Incoming, obeyed} {
-		if err := os.Remove(filepath.Join(r.dir, ref+".lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for _, f := range []string{Incoming, obeyed, "packed-refs"} {
+		if err := os.Remove(filepath.Join(r.dir, f+".lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}
@@ -55,8 +56,15 @@ func (r *Repo) SweepFetch(ctx context.Context) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		errs = append(errs, err)
 	}
+	names := map[string]bool{}
 	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), "tmp_") || strings.HasPrefix(e.Name(), ".tmp-") {
+		names[e.Name()] = true
+	}
+	for _, e := range ents {
+		// A pack without its index is one whose move was cut short (movePacks): git doesn't see it.
+		ext := path.Ext(e.Name())
+		cut := (ext == ".pack" || ext == ".rev") && strings.HasPrefix(e.Name(), "pack-") && !names[strings.TrimSuffix(e.Name(), ext)+".idx"]
+		if cut || strings.HasPrefix(e.Name(), "tmp_") || strings.HasPrefix(e.Name(), ".tmp-") {
 			errs = append(errs, os.Remove(filepath.Join(packs, e.Name())))
 		}
 	}
@@ -75,23 +83,43 @@ func (r *Repo) Fetched(ctx context.Context) (string, error) {
 	return oid, checkOID("go-ahead", oid)
 }
 
-// keepPacks moves what was fetched to the repo's own objects. A fetch leaves nothing but packs (remote.Reader).
-// Git looks for a pack by its index, so that comes last.
-func (r *Repo) keepPacks() error {
-	in, own := IncomingObjects(r.dir), filepath.Join(r.dir, "objects", "pack")
-	ents, err := os.ReadDir(in)
+// packKept makes one pack, in a folder of its own among the fetched objects, of commit and all that it leads to, but
+// for what the version obeyed before leads to: that is here. The server's own packs are never kept, since only
+// the version is signed, by its id, and a server can put anything beside it.
+func (r *Repo) packKept(ctx context.Context, commit string) (dir string, err error) {
+	before, err := r.line(ctx, "for-each-ref", "--format=%(objectname)", obeyed)
 	if err != nil {
-		return err
+		return "", err
 	}
-	for _, e := range ents {
-		if e.Name() != "pack" && e.Name() != "info" {
-			return fmt.Errorf("gitws: a fetch left %s, which isn't a pack", filepath.Join(in, e.Name()))
-		}
+	revs := commit + "\n"
+	if before != "" {
+		revs += "^" + before + "\n"
 	}
-	files, err := os.ReadDir(filepath.Join(in, "pack"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil // all of it was here
+	dir = filepath.Join(IncomingObjects(r.dir), "keep")
+	if err := os.RemoveAll(dir); err != nil {
+		return "", err
 	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	name, args, err := Limits(r.git, keepMemory, 0)
+	if err != nil {
+		return "", fmt.Errorf("gitws: %w", err)
+	}
+	// One that is all here gives no pack. The server chooses what its deltas rest on. One that rests on what isn't kept
+	// is lost, so git looks for others: without them each version of a file would be stored whole.
+	_, err = r.runAs(ctx, name, args, 4<<10, nil, strings.NewReader(revs), "-c", "pack.threads=1", "-c", "pack.deltaCacheSize=32m",
+		"pack-objects", "--quiet", "--revs", "--non-empty", "--window=10", "--window-memory=64m", filepath.Join(dir, "pack"))
+	return dir, err
+}
+
+// keepMemory is the most memory, in KB, of the git that packs a version: what a fetch of it may take.
+const keepMemory = 512 << 10
+
+// movePacks moves the packs in from to the repo's own. Git looks for a pack by its index, so that comes last.
+func (r *Repo) movePacks(from string) error {
+	own := filepath.Join(r.dir, "objects", "pack")
+	files, err := os.ReadDir(from)
 	if err != nil {
 		return err
 	}
@@ -100,10 +128,10 @@ func (r *Repo) keepPacks() error {
 	}
 	for _, index := range []bool{false, true} {
 		for _, e := range files {
-			if (path.Ext(e.Name()) == ".idx") != index || !strings.HasPrefix(e.Name(), "pack-") {
+			if (path.Ext(e.Name()) == ".idx") != index {
 				continue
 			}
-			if err := os.Rename(filepath.Join(in, "pack", e.Name()), filepath.Join(own, e.Name())); err != nil {
+			if err := os.Rename(filepath.Join(from, e.Name()), filepath.Join(own, e.Name())); err != nil {
 				return err
 			}
 		}
@@ -111,19 +139,23 @@ func (r *Repo) keepPacks() error {
 	return nil
 }
 
-// KeepFetched puts the fetched go-ahead commit, and all that came with it, on the disk and among the repo's own
-// objects, and then the ref on it. A fetch leaves packs, whose folder git doesn't sync: so all of the
-// disk is synced, not object by object.
+// KeepFetched puts the version commit, which a signed go-ahead names, and all that it leads to on the disk and among
+// the repo's own objects, and then the ref on it. Nothing else of what was fetched is kept. Git doesn't
+// sync the folder of a pack: so all of the disk is synced, not object by object.
 func (r *Repo) KeepFetched(ctx context.Context, commit string) error {
-	if err := checkOID("go-ahead", commit); err != nil {
+	if err := checkOID("version", commit); err != nil {
 		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := Sync(r.dir); err != nil { // the packs, before they get their place
+	dir, err := r.packKept(ctx, commit)
+	if err != nil {
 		return err
 	}
-	if err := r.keepPacks(); err != nil {
+	if err := Sync(r.dir); err != nil { // the pack, before it gets its place
+		return err
+	}
+	if err := r.movePacks(dir); err != nil {
 		return err
 	}
 	if err := Sync(r.dir); err != nil {

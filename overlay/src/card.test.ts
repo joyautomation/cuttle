@@ -1099,6 +1099,11 @@ describe('a following instance', () => {
 		expect(followLines({ ...f, waiting: 'W', not_named: true, without_server: true, refused: 'R', trouble: 'T' }).bad.map((x) => x.slice(0, 14)))
 			.toEqual(['No unit is sta', 'The system doe', 'Started withou', 'The newest go-', 'Nothing newer ']);
 	});
+	it('says when it tries again', () => {
+		const { bad } = followLines({ ...f, refused: 'R', next_try: '2026-12-09T18:17:30Z' });
+		expect(bad).toHaveLength(2);
+		expect(bad[1]).toMatch(/^Cuttle tries again on .*\d.*\. Until then it may not fetch what the git server has, even a newer go-ahead\.$/);
+	});
 });
 
 describe('what another instance reports', () => {

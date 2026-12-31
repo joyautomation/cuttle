@@ -128,7 +128,11 @@ func (f *Follower) Open() error {
 func (f *Follower) News() api.Follows {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.news
+	n := f.news
+	if n.NextTry != nil && !n.NextTry.After(time.Now()) {
+		n.NextTry = nil
+	}
+	return n
 }
 
 // Obeys is the go-ahead that this instance obeys, zero for none, and the version that each unit
@@ -317,6 +321,7 @@ func (f *Follower) ask(ctx context.Context) (heard bool) {
 	switch {
 	case err == nil:
 		f.tipDone, f.tipBad = tip, ""
+		f.tell(func(n *api.Follows) { n.NextTry = nil })
 		f.heard("")
 		return true
 	case errors.As(err, &no), errors.As(err, &bad):
@@ -341,6 +346,8 @@ func (f *Follower) again(tip string) {
 	f.tipBad = tip
 	f.due = time.Now().Add(min(f.Poll<<min(f.tries, 10), longest))
 	f.tries++
+	due := f.due.UTC().Truncate(time.Second)
+	f.tell(func(n *api.Follows) { n.NextTry = &due })
 }
 
 func now() *time.Time { t := time.Now().UTC().Truncate(time.Second); return &t }
@@ -388,14 +395,14 @@ func (f *Follower) take(ctx context.Context, tip string) (err error) {
 		return err
 	}
 	defer func() {
+		f.wary = err != nil
 		if err == nil {
-			f.wary, f.tries = false, 0
-			return
+			f.tries = 0
 		}
-		f.wary = true
-		// At once, and also when ctx has ended: until the next try it would lie there.
+		// At once, and also when ctx has ended: until the next try it would lie there. The version that is obeyed
+		// has its place by now.
 		if err := f.Repo.SweepFetch(context.WithoutCancel(ctx)); err != nil {
-			f.Logf("cuttle serve: what was fetched and isn't obeyed can't all be removed: %v", err)
+			f.Logf("cuttle serve: what was fetched and isn't needed can't all be removed: %v", err)
 		}
 	}()
 	if err := f.Server.Fetch(ctx); err != nil {
@@ -423,7 +430,7 @@ func (f *Follower) take(ctx context.Context, tip string) (err error) {
 	if err != nil {
 		return err
 	}
-	return f.obey(ctx, tip, rec, sig, r, next, files)
+	return f.obey(ctx, rec, sig, r, next, files)
 }
 
 // follows refuses r, at commit tip and with the hash hash, unless the hashes in it and in the go-ahead
@@ -600,7 +607,7 @@ func (f *Follower) moves(ctx context.Context, c string, sys *system.System) erro
 
 // obey saves that r is the go-ahead obeyed. From then on nothing older is, whatever happens
 // to this process before a unit has it.
-func (f *Follower) obey(ctx context.Context, tip string, rec, sig []byte, r goahead.Record, next goahead.State, files map[string]string) error {
+func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, next goahead.State, files map[string]string) error {
 	s := f.st.clone()
 	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
 	need := map[string]string{}
@@ -617,7 +624,7 @@ func (f *Follower) obey(ctx context.Context, tip string, rec, sig []byte, r goah
 	}
 	need[c] = h
 	s.Files = need
-	if err := f.Repo.KeepFetched(ctx, tip); err != nil {
+	if err := f.Repo.KeepFetched(ctx, c); err != nil {
 		return err
 	}
 	if err := f.Dir.save(&s); err != nil {

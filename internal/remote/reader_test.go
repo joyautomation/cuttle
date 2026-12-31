@@ -97,10 +97,11 @@ func TestReader(t *testing.T) {
 	if err := repo.KeepFetched(ctx, want); err != nil {
 		t.Fatal(err)
 	}
-	packs("own 1, incoming 0")
+	packs("own 1, incoming 1")
 	if err := repo.SweepFetch(ctx); err != nil {
 		t.Fatal(err)
 	}
+	packs("own 1, incoming 0")
 	// All of it is here, held by what is obeyed alone.
 	git(t, dir, "gc", "-q", "--prune=now")
 	git(t, dir, "fsck", "--strict")

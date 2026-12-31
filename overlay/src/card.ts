@@ -464,6 +464,7 @@ export function followLines(f: Follows, units: UnitStatus[] = []): { now: string
 	if (f.refused) bad.push(`The newest go-ahead is not obeyed, and the units run on. ${clean(f.refused)}`);
 	for (const u of units) if (u.last_apply && !u.last_apply.ok) bad.push(`${clean(u.unit)} didn't take the version that is obeyed. ${u.healthy && u.commit ? `It runs ${clean(u.commit).slice(0, 12)}` : 'It is down'}. It isn't tried again before a newer go-ahead.`);
 	if (f.trouble) bad.push(`Nothing newer can be fetched or applied now. ${clean(f.trouble)}`);
+	if (f.next_try) bad.push(`Cuttle tries again on ${when(f.next_try)}. Until then it may not fetch what the git server has, even a newer go-ahead.`);
 	if (f.reports?.trouble) bad.push(`The builder hasn't taken a report of this instance since ${f.reports.taken_at ? when(f.reports.taken_at) : 'Cuttle started'}. The units run on. ${clean(f.reports.trouble)}`);
 	return { now, bad };
 }
