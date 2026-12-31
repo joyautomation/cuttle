@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/joyautomation/cuttle/internal/goahead"
 	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
@@ -66,10 +67,11 @@ func (r *Repo) SweepFetch(ctx context.Context) error {
 
 // Fetched is the commit at Incoming.
 func (r *Repo) Fetched(ctx context.Context) (string, error) {
-	oid, err := r.line(ctx, "rev-parse", "--verify", "--end-of-options", Incoming+"^{commit}")
+	out, err := r.runFew(ctx, 100, "rev-parse", "--verify", "--end-of-options", Incoming+"^{commit}")
 	if err != nil {
 		return "", err
 	}
+	oid := strings.TrimSpace(string(out))
 	return oid, checkOID("go-ahead", oid)
 }
 
@@ -138,18 +140,19 @@ func (r *Repo) KeepFetched(ctx context.Context, commit string) error {
 	return nil
 }
 
-// Parents are commit's parents, in order.
+// Parents are the parents, in order, of a commit that a server gave. The builder's go-ahead has one for the go-ahead
+// before it and one for each version that it names, which takes less room than naming them does.
 func (r *Repo) Parents(ctx context.Context, commit string) ([]string, error) {
 	if err := checkOID("commit", commit); err != nil {
 		return nil, err
 	}
-	l, err := r.line(ctx, "rev-list", "--parents", "-n", "1", "--end-of-options", commit)
+	out, err := r.runFew(ctx, goahead.MaxRecord, "rev-list", "--parents", "-n", "1", "--end-of-options", commit)
 	if err != nil {
 		return nil, err
 	}
-	f := strings.Fields(l)
+	f := strings.Fields(string(out))
 	if len(f) == 0 || f[0] != commit {
-		return nil, fmt.Errorf("gitws: rev-list answered %q", l)
+		return nil, errors.New("gitws: rev-list answered something else")
 	}
 	return f[1:], nil
 }

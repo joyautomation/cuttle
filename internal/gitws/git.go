@@ -97,7 +97,9 @@ type Repo struct {
 
 	onSecondTry func() // tests only: called when a revert gets its second try
 
-	noWork   bool // init only: git refuses a work tree with --bare
+	noWork     bool // init only: git refuses a work tree with --bare
+	readMemory int  // the most memory of a git that reads what a server gave, in KB (runFew)
+
 	incoming bool // git also reads what a fetch has put into IncomingObjects (OpenFollowing)
 	// emptyTree is the empty tree's id, the only source of attributes:
 	// git reads a bare repo's from HEAD otherwise, and main's
@@ -203,7 +205,7 @@ func OpenToRead(ctx context.Context, dir, scratch string) (*Repo, error) {
 	if scratch, err = filepath.Abs(scratch); err != nil {
 		return nil, err
 	}
-	r := &Repo{git: git, dir: dir, scratch: scratch,
+	r := &Repo{git: git, dir: dir, scratch: scratch, readMemory: ReadMemory,
 		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxYAML: DefaultMaxYAML, MaxFiles: DefaultMaxFiles,
 		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, IngestTimeout: DefaultIngestTimeout, Now: time.Now, sync: syncPath,
 		durable: map[string]bool{}, synced: map[string]time.Time{}}
@@ -384,8 +386,14 @@ func (r *Repo) run(ctx context.Context, extra []string, stdin []byte, args ...st
 
 // runFrom is run with stdin to be read as git takes it.
 func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, args ...string) ([]byte, error) {
+	return r.runAs(ctx, r.git, nil, 0, extra, stdin, args...)
+}
+
+// runAs is runFrom by the command name, with before ahead of git's own arguments, and with at most most bytes
+// taken of what git prints, 0 for any number.
+func (r *Repo) runAs(ctx context.Context, name string, before []string, most int, extra []string, stdin io.Reader, args ...string) ([]byte, error) {
 	argv := r.argv(args...)
-	cmd := exec.CommandContext(ctx, r.git, argv...)
+	cmd := exec.CommandContext(ctx, name, slices.Concat(before, argv)...)
 	cmd.Env = r.env(extra)
 	cmd.Dir = r.work()
 	if r.trace != nil {
@@ -398,10 +406,13 @@ func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, arg
 	// write of that ref, or every removal of one. It is killed when it hasn't ended after waitDelay.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = waitDelay
-	var out, errb whole
+	out, errb := Output{Most: most}, Output{Most: most, Drop: true}
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
-	if out.cut || errb.cut {
+	if out.Over {
+		return nil, fmt.Errorf("gitws: git %s: %w", args[0], ErrTooMuch)
+	}
+	if out.Cut || errb.Cut {
 		// Said here, since os/exec tells it only of a git that exited with 0, and some
 		// callers take what git printed before it exited with 1 for an answer.
 		return nil, fmt.Errorf("gitws: git %s: %w", strings.Join(args, " "), errors.Join(exec.ErrWaitDelay, ctx.Err()))
@@ -409,6 +420,9 @@ func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, arg
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
+			if before != nil && NoRun(ee.ExitCode()) {
+				return nil, fmt.Errorf("gitws: %w: %s", ErrNotRun, strings.TrimSpace(errb.String()))
+			}
 			return out.Bytes(), &gitError{args: args, code: ee.ExitCode(), stderr: errb.String()}
 		}
 		return nil, err
@@ -419,19 +433,6 @@ func (r *Repo) runFrom(ctx context.Context, extra []string, stdin io.Reader, arg
 // waitDelay is how long whatever git started may hold git's output open once git has ended or was
 // stopped. Longer than a busy machine needs to read the last of it. Variable for tests.
 var waitDelay = 10 * time.Second
-
-// whole is a buffer for a command's output. cut says that the output was given up before its end.
-type whole struct {
-	bytes.Buffer
-	cut bool
-}
-
-// ReadFrom is what os/exec's copy of the output comes to.
-func (w *whole) ReadFrom(r io.Reader) (int64, error) {
-	n, err := w.Buffer.ReadFrom(r)
-	w.cut = err != nil
-	return n, err
-}
 
 // argv is a git command line with the hardening flags.
 func (r *Repo) argv(args ...string) []string {

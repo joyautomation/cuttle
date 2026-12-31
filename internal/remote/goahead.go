@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -41,6 +40,15 @@ const (
 
 	fetchTime   = 10 * time.Minute
 	fetchBlocks = 4 << 20 // 2 GB, the largest file that a fetch of a whole version may write
+	// fetchMemory is the most memory of such a fetch, in KB: some millions of objects.
+	fetchMemory = 512 << 10
+
+	maxOutput = 1 << 20  // the most bytes that are taken of what git prints: many times what any answer here needs
+	maxErrors = 64 << 10 // and of its errors
+
+	// serverSide is for a server on this machine's disk, whose side git starts by itself: the limits on
+	// memory are for the side that reads. Over https it says nothing.
+	serverSide = "--upload-pack=" + gitws.LiftMemory + "; git-upload-pack"
 )
 
 // GoStore is the system repo as the go-aheads need it: gitws.Repo.
@@ -203,7 +211,7 @@ func stop(format string, a ...any) error {
 type refs struct{ main, goAhead string }
 
 func (r *Remote) serverRefs(ctx context.Context) (refs, error) {
-	out, err := r.run(ctx, "ls-remote", r.cfg.URL, mainRef, goRef)
+	out, err := r.lsRemote(ctx, mainRef, goRef)
 	if err != nil {
 		return refs{}, refusal(err.(*gitErr))
 	}
@@ -777,7 +785,7 @@ func unread(ctx context.Context, err error) error {
 	case ctx.Err() != nil: // no answer in time
 	case errors.As(err, &ref):
 		look.Why = "the git server didn't let Cuttle read the repository, or it isn't there"
-	case !errors.As(err, &ge):
+	case !errors.As(err, &ge) || ge.over:
 		look.Why = "Cuttle can't read what the git server answered"
 	case ge.code < 0:
 		look.Why = here
@@ -835,8 +843,8 @@ func (r *Remote) mainReached(ctx context.Context, commit, main string) (bool, er
 	}
 	defer os.RemoveAll(dir)
 	at := "--git-dir=" + dir
-	if _, err := r.runLimited(ctx, fetchBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
-		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+mainRef+":refs/look"); err != nil {
+	if _, err := r.runLimited(ctx, r.fetch, fetchBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
+		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", serverSide, r.cfg.URL, "+"+mainRef+":refs/look"); err != nil {
 		if ctx.Err() != nil {
 			return false, &builder.LookError{Why: "the git server's main has commits that aren't here, and fetching them took too long", Err: err}
 		}
@@ -919,7 +927,13 @@ func (r *Remote) tells(ctx context.Context, rec goahead.Record, commit string) (
 
 // holds reports whether commit is top or below it. Both are here.
 func (r *Remote) holds(ctx context.Context, top, commit string, at ...string) (bool, error) {
-	_, err := r.run(ctx, append(at, "merge-base", "--is-ancestor", commit, top)...)
+	run := r.run
+	if len(at) > 0 { // what a server gave
+		run = func(ctx context.Context, a ...string) (string, error) {
+			return r.runLimited(ctx, r.fetch, fetchBlocks, a...)
+		}
+	}
+	_, err := run(ctx, append(at, "merge-base", "--is-ancestor", commit, top)...)
 	if err == nil {
 		return true, nil
 	}
@@ -1069,15 +1083,15 @@ func (r *Remote) fetchGoAhead(ctx context.Context) (commit string, record, signa
 	defer os.RemoveAll(dir)
 	at := "--git-dir=" + dir
 	// The shell's limit on a file's size holds for all that git starts, and the pack is one file.
-	if _, err := r.runLimited(ctx, lookBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
-		"fetch", "--quiet", "--depth=1", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.cfg.URL, "+"+goRef+":refs/look"); err != nil {
+	if _, err := r.runLimited(ctx, r.look, lookBlocks, at, "-c", "fetch.unpackLimit=1", "-c", "transfer.fsckObjects=true",
+		"fetch", "--quiet", "--depth=1", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", serverSide, r.cfg.URL, "+"+goRef+":refs/look"); err != nil {
 		return "", nil, nil, refusal(err.(*gitErr))
 	}
-	if commit, err = r.run(ctx, at, "rev-parse", "--verify", "refs/look"); err != nil {
+	if commit, err = r.runLimited(ctx, r.look, lookBlocks, at, "rev-parse", "--verify", "refs/look"); err != nil {
 		return "", nil, nil, err
 	}
 	commit = strings.TrimSpace(commit)
-	out, err := r.run(ctx, at, "ls-tree", "-r", "-l", "-z", "--full-tree", "refs/look")
+	out, err := r.runLimited(ctx, r.look, lookBlocks, at, "ls-tree", "-l", "-z", "--full-tree", "refs/look")
 	if err != nil {
 		return commit, nil, nil, unlessJunk(ctx, err)
 	}
@@ -1097,7 +1111,7 @@ func (r *Remote) fetchGoAhead(ctx context.Context) (commit string, record, signa
 		if n, err := strconv.Atoi(f[3]); err != nil || n > most {
 			return commit, nil, nil, nil
 		}
-		data, err := r.run(ctx, at, "cat-file", "blob", f[2])
+		data, err := r.runLimited(ctx, r.look, lookBlocks, at, "cat-file", "blob", f[2])
 		if err != nil {
 			return commit, nil, nil, unlessJunk(ctx, err)
 		}
@@ -1106,26 +1120,27 @@ func (r *Remote) fetchGoAhead(ctx context.Context) (commit string, record, signa
 	return commit, got[goahead.RecordFile], got[goahead.SignatureFile], nil
 }
 
-// unlessJunk is nil when git itself said no to reading what was fetched: it is no
+// unlessJunk is nil when git itself said no to reading what was fetched, or had more to say of it than is taken: it is no
 // go-ahead at all, and trying again changes nothing. A git that was ended says nothing.
 func unlessJunk(ctx context.Context, err error) error {
 	var ge *gitErr
-	if ctx.Err() == nil && errors.As(err, &ge) && ge.code > 0 {
+	if ctx.Err() == nil && errors.As(err, &ge) && (ge.code > 0 || ge.over) {
 		return nil
 	}
 	return err
 }
 
-// runLimited is run under a limit, in blocks of 512 bytes, on the size of any file that git writes.
-func (r *Remote) runLimited(ctx context.Context, blocks int, a ...string) (string, error) {
-	sh, err := exec.LookPath("sh")
+// runLimited is run under limits on the memory of git, in KB, and on the size of any file that it writes, in blocks
+// of 512 bytes (gitws.Limits). Git takes one thread to unpack: it would start more on a machine with more cores, and
+// the room for the stack of each counts.
+func (r *Remote) runLimited(ctx context.Context, memory, blocks int, a ...string) (string, error) {
+	sh, before, err := gitws.Limits(r.git, memory, blocks)
 	if err != nil {
 		return "", &gitErr{text: err.Error(), code: -1}
 	}
 	limited := *r
-	limited.git = sh
-	limited.before = []string{"-c", "ulimit -f " + strconv.Itoa(blocks) + " && exec \"$0\" \"$@\"", r.git}
-	return limited.run(ctx, a...)
+	limited.git, limited.before = sh, before
+	return limited.run(ctx, append([]string{"-c", "pack.threads=1"}, a...)...)
 }
 
 // KeyPlace refuses a key's file that is in one of the dirs, or in a folder that leads

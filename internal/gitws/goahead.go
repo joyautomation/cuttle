@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/joyautomation/cuttle/internal/goahead"
@@ -203,19 +204,52 @@ func (r *Repo) WriteGoAhead(ctx context.Context, record, signature []byte, paren
 // errNotGoAhead is a commit that isn't in a go-ahead's form.
 var errNotGoAhead = errors.New("it isn't in the form of a go-ahead")
 
-// ReadGoAhead gives the two files of the go-ahead commit, which must hold nothing else.
-// Whether they are to be believed is for goahead.Keys.
+// maxGoList is more than git's list of a go-ahead's two files takes.
+const maxGoList = 1 << 10
+
+// ReadGoAhead gives the two files of the go-ahead commit, which must hold nothing else. The commit can be a
+// server's, with anything in it, so that no more than the two is ever read. Whether they are to be believed is for
+// goahead.Keys.
 func (r *Repo) ReadGoAhead(ctx context.Context, commit string) (record, signature []byte, err error) {
-	ents, err := r.lsTree(ctx, commit)
+	if err := checkOID("commit", commit); err != nil {
+		return nil, nil, err
+	}
+	out, err := r.runFew(ctx, maxGoList, "ls-tree", "-l", "-z", "--full-tree", "--end-of-options", commit)
+	if errors.Is(err, ErrTooMuch) {
+		return nil, nil, errNotGoAhead
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(ents) != 2 || ents[goahead.RecordFile].mode != modeFile || ents[goahead.SignatureFile].mode != modeFile {
+	ents := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(ents) != 2 {
 		return nil, nil, errNotGoAhead
 	}
-	if record, err = r.File(ctx, commit, goahead.RecordFile, goahead.MaxRecord); err != nil {
-		return nil, nil, err
+	for _, e := range ents {
+		meta, name, _ := strings.Cut(e, "\t")
+		f := strings.Fields(meta) // mode, type, id, size ("-" for a tree)
+		to, most := &record, goahead.MaxRecord
+		switch name {
+		case goahead.RecordFile:
+		case goahead.SignatureFile:
+			to, most = &signature, goahead.MaxSignature
+		default:
+			return nil, nil, errNotGoAhead
+		}
+		if len(f) != 4 || f[0] != modeFile || *to != nil {
+			return nil, nil, errNotGoAhead
+		}
+		if n, err := strconv.Atoi(f[3]); err != nil || n > most {
+			return nil, nil, errNotGoAhead
+		}
+		if err := checkOID("blob", f[2]); err != nil {
+			return nil, nil, err
+		}
+		data, err := r.runFew(ctx, most, "cat-file", "blob", f[2])
+		if err != nil {
+			return nil, nil, err
+		}
+		*to = append([]byte{}, data...) // never nil: one file twice is no go-ahead
 	}
-	signature, err = r.File(ctx, commit, goahead.SignatureFile, goahead.MaxSignature)
-	return record, signature, err
+	return record, signature, nil
 }
