@@ -121,7 +121,7 @@ const failedStep = (f: FailedStep) => `${f.unit ? f.unit + ': ' : ''}${STEP[f.st
 /** Who took which failed checks upon themselves, once it is approved. A failed apply has words of its own. */
 export function overrodeText(d: Detail): string | undefined {
 	const o = d.decision?.overrode;
-	if (!o || !['approved', 'applying', 'applied', 'applied-here', 'unconfirmed'].includes(d.state)) return undefined;
+	if (!o || !['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'merged'].includes(d.state)) return undefined;
 	return clean(`Approved by ${d.decision!.by} although checks failed (${o.failed.map(failedStep).join('; ')}).`);
 }
 const STEP: Record<string, string> = { check: 'naut check', test: 'tests', 'cuttle-check': 'the check of the system' };
@@ -213,7 +213,7 @@ export function mergeEvents(have: AgentEvent[], more: AgentEvent[], max = 200): 
 }
 
 /** Can the reviewer file a revert? After a merge, whatever the apply result. */
-export const canRevert = (d: Detail): boolean => ['applied', 'applied-here', 'unconfirmed', 'apply-failed'].includes(d.state) && !!d.merge;
+export const canRevert = (d: Detail): boolean => ['applied', 'applied-here', 'unconfirmed', 'merged', 'apply-failed'].includes(d.state) && !!d.merge;
 
 /** As undoMost in the server: how many changes one revert takes at the most. */
 const MOST_TOGETHER = 8;
@@ -242,7 +242,7 @@ export function undoLines(d: Detail): { amber?: boolean; parts: UndoPart[] }[] {
 	const its = !!d.revert_of && !canRevert(d), many = !!u.with?.length, one = refs([...(u.with ?? []), u.of]); // its: this is the card of the revert
 	if (u.out) {
 		if (!u.gone) return [{ parts: its ? ['Main no longer has ', ...one, '.'] : ['Main no longer has this change.'] }];
-		if (u.gone_state === 'applied') return [{ parts: [...(its ? [...one, many ? ' were' : ' was', ' already taken out by '] : ['Already taken out by ']), ...refs([u.gone]), '.'] }];
+		if (u.gone_state === 'applied' || u.gone_state === 'merged') return [{ parts: [...(its ? [...one, many ? ' were' : ' was', ' already taken out by '] : ['Already taken out by ']), ...refs([u.gone]), '.'] }];
 		return [{ amber: true, parts: [...(its ? [...one, many ? ' were' : ' was', ' taken out on main by '] : ['Taken out on main by ']), ...refs([u.gone]),
 			u.gone_state === 'apply-failed' ? ", but the plant didn't take that revert" : ", but that revert isn't confirmed on the whole plant yet",
 			`. The plant may still run ${its ? (many ? 'them' : 'it') : 'this change'}: see the card of that revert.`] }];
@@ -382,7 +382,7 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 		return { red: true, lines: [`${by} is putting this revert on the plant before the git server has it (since ${when(a.at)}).`, ...(d.waiting ? [sentence(d.waiting.text)] : [])] };
 	}
 	if (!a.applied_at) return undefined;
-	const away = d.apply?.elsewhere?.length ? ` ${awayText(d.apply.elsewhere)}.` : '';
+	const away = d.apply?.elsewhere?.length ? ` ${awayText(d.apply.elsewhere)}.` : d.apply?.none_here && d.apply.unassigned?.length ? ` ${idleText(d.apply.unassigned)}` : '';
 	if (d.state !== 'applying') return { red: false, lines: [`${by} ${d.apply?.ok && !away ? 'put this on' : 'sent this to'} the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.${d.apply?.ok ? '' : ' It did not go onto every unit: the result below says which.'}${away}`] };
 	if (d.again) {
 		return { red: true, lines: [`${clean(d.again.by)} is putting this revert on the plant once more (since ${when(d.again.at)}).`,
@@ -897,6 +897,9 @@ export const unitSaid = (u: UnitApply): string => (u.action === 'none' && u.ok ?
 export const awayText = (e: Elsewhere[]): string =>
 	`${e.map((x) => (x.removed ? `${clean(x.unit)} (removed from ${clean(x.on)})` : `${clean(x.unit)} on ${clean(x.on)}`)).join(', ')} not confirmed`;
 
+/** Names the units of a change that nothing runs. */
+const idleText = (units: string[]): string => `No instance ran ${units.map(clean).join(', ')} when this was merged.`;
+
 /** In place of "not confirmed", while each instance says now that it runs the change and is well. Its word: never "applied". */
 export const reportedText = (on: string[]): string => `reported running on ${on.length < 3 ? on.map(clean).join(' and ') : `${on.length} instances`}`;
 /** A request's state in the list and on its card, given the words for it. */
@@ -937,7 +940,7 @@ export function changeLines(d: Detail): { text: string; bad: boolean }[] {
  * With shown "unconfirmed" and nothing tried here, the push ended after other instances were told of the change: until main is there too,
  * the server's words are the first line. */
 export function resultHead(a: Apply, shown?: string, g?: RemoteGate, on?: string[]): { tone: 'ok' | 'bad' | 'notice'; text: string; whole?: boolean } {
-	const idle = a.unassigned?.length ? `No instance runs ${a.unassigned.map(clean).join(', ')}.` : '';
+	const idle = a.unassigned?.length ? idleText(a.unassigned) : '';
 	const and = (t: string) => (idle ? `${t} ${idle}` : t);
 	const away = a.elsewhere?.length ? (on?.length ? reportedText(on) : awayText(a.elsewhere)) : '';
 	if (shown === 'unconfirmed' && !a.ok && a.elsewhere?.length) {
@@ -950,8 +953,13 @@ export function resultHead(a: Apply, shown?: string, g?: RemoteGate, on?: string
 		return { tone: 'notice', text: and(a.none_here ? `Merged; ${away}.` : `Applied here; ${away}.`) };
 	}
 	if (!a.ok) return { tone: 'bad', text: and(`${failed}.`) };
-	// Nothing was done to any unit here: all that the change can be said to be is merged.
-	if (idle) return { tone: 'notice', text: and(a.units.every((u) => u.action === 'none') ? 'Merged.' : 'Applied to every assigned unit.') };
+	if (idle) {
+		// None of the units here has anything of it: all that the change can be said to be is merged.
+		if (a.none_here || !a.units.length) return { tone: 'notice', text: and('Merged.') };
+		// Nothing was done now, or Cuttle ended in the middle and its next start did it: only what runs is known. So
+		// it is with a result from before none_here was given here.
+		return { tone: 'notice', text: and(a.at_start || a.units.every((u) => u.action === 'none') ? 'Every unit that is to run here is on this version now.' : 'Applied to every assigned unit.') };
+	}
 	return !a.units.length ? { tone: 'notice', text: 'There was no unit to apply it to.' } : { tone: 'ok', text: 'Applied to every unit.' };
 }
 

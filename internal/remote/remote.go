@@ -58,13 +58,15 @@ type Remote struct {
 	git    string
 	ask    string // the askpass script
 
-	sign     *signing  // nil: no go-aheads (Sign)
-	unsigned *unsigned // WithoutKey
-	before   []string  // runLimited: what comes before git's own arguments
-	most     int       // the most bytes that are taken of what git prints
-	look     int       // the most memory of a git that asks for refs or reads a go-ahead, in KB
-	fetch    int       // and of one that fetches a whole version
-	objects  string    // Reader.Fetch: where git writes objects, "" for the repo's own folder
+	sign     *signing      // nil: no go-aheads (Sign)
+	unsigned *unsigned     // WithoutKey
+	before   []string      // runLimited: what comes before git's own arguments
+	memory   int           // runLimited: the most memory of git, in KB
+	most     int           // the most bytes that are taken of what git prints
+	look     int           // the most memory of a git that asks for refs or reads a go-ahead, in KB
+	fetch    int           // and of one that fetches a whole version
+	objects  string        // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
+	pushLook time.Duration // how often a push's folder is looked at
 
 	trace func(argv, env []string) // tests: every git call
 }
@@ -115,7 +117,7 @@ func New(cfg Config) (*Remote, error) {
 	if _, err := readToken(cfg.TokenFile); err != nil {
 		return nil, err
 	}
-	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory}
+	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
 			return nil, err
@@ -150,10 +152,10 @@ func New(cfg Config) (*Remote, error) {
 	return r, nil
 }
 
-var lookRe = regexp.MustCompile(`^look-[0-9]+$`) // as scratchRepo names them
+var lookRe = regexp.MustCompile(`^(?:look|push)-[0-9]+$`) // as scratchRepo and runPush name them
 
-// sweepLooks removes what looks left in scratch that a kill of Cuttle cut off. Its caller holds
-// the lock on the state folder, and no look has begun. Only folders right in scratch go, and no link is
+// sweepLooks removes what looks and pushes left in scratch that a kill of Cuttle cut off. Its caller holds
+// the lock on the state folder, and none has begun. Only folders right in scratch go, and no link is
 // followed. What can't be removed is left for the next start: it is in nobody's way.
 func sweepLooks(scratch string) {
 	if fi, err := os.Lstat(scratch); err != nil || !fi.IsDir() {
@@ -297,6 +299,8 @@ type gitErr struct {
 	text string
 	code int
 	over bool // git printed more than is taken
+	none bool // git didn't run: the text is this machine's, and no answer
+	own  bool // git came to a limit of Cuttle's, on its memory or on what a push writes: no answer of the server's either
 }
 
 func (e *gitErr) Error() string { return e.text }
@@ -320,24 +324,64 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		return "", &gitErr{text: gitws.ErrTooMuch.Error(), code: -1, over: true}
 	}
 	if err != nil {
-		code := -1
+		code, none := -1, true
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			code = ee.ExitCode()
+			code, none = ee.ExitCode(), false
 		}
 		if told {
-			code = -1 // git may have ended because its helper did, which is no answer
+			// Git may have ended because its helper did, which is no answer. It ran, though: Wait has
+			// no ExitError for one that ended with 0 after it was told.
+			code, none = -1, false
 		}
 		if r.before != nil && gitws.NoRun(code) {
-			code = -1 // the shell's: it says nothing of what git was asked
+			code, none = -1, true // the shell's: it says nothing of what git was asked
 		}
 		txt := strings.TrimSpace(errb.String() + "\n" + out.String())
 		if txt == "" {
 			txt = err.Error()
 		}
-		return out.String(), &gitErr{text: r.scrubbed(txt), code: code}
+		own := r.memory > 0 && outOfMemory(errb.String())
+		if own { // first, as the card cuts the end
+			txt = fmt.Sprintf("Cuttle gives git at most %d MB of memory to talk to a git server, whatever this machine has\n", r.memory>>10) + txt
+		} else if r.memory > 0 && r.scheme != "file" && tooLarge(errb.String()) {
+			txt = fmt.Sprintf("Cuttle lets git write no file over %d MB for what a git server sends\n", lookBlocks>>11) + txt
+		}
+		return out.String(), &gitErr{text: r.scrubbed(txt), code: code, none: none, own: own}
 	}
 	return out.String(), nil
+}
+
+// firstError is git's first line that says why it failed, in small letters. What a server said is never in front of it:
+// it comes after "remote:", or in a line of git's that quotes it and after that, as it can have more lines, which look
+// like git's. With such a line first there is none.
+func firstError(errs string) string {
+	for l := range strings.Lines(strings.ToLower(errs)) {
+		if !strings.HasPrefix(l, "fatal:") && !strings.HasPrefix(l, "error:") &&
+			!(strings.HasPrefix(l, "git") && strings.Contains(l, ": error while loading shared libraries:")) {
+			continue
+		}
+		for _, quotes := range []string{"fatal: remote error:", "error: remote unpack", "error: unable to parse remote", "error: invalid ref status from remote"} {
+			if strings.HasPrefix(l, quotes) {
+				return ""
+			}
+		}
+		return strings.TrimSpace(l)
+	}
+	return ""
+}
+
+// outOfMemory reports whether git ended for want of memory: for its data, a thread, a process, a mapped file or a library.
+func outOfMemory(errs string) bool {
+	l := firstError(errs)
+	return slices.ContainsFunc([]string{"out of memory", "cannot allocate memory", "resource temporarily unavailable", "failed to map segment"},
+		func(p string) bool { return strings.Contains(l, p) })
+}
+
+// tooLarge reports whether a helper of git ended as a file that it wrote came to the limit on size (SIGXFSZ).
+func tooLarge(errs string) bool {
+	l := firstError(errs)
+	return strings.HasPrefix(l, "error: git-") && strings.HasSuffix(l, " died of signal 25")
 }
 
 // lsRemote asks the server for the refs of these names.
@@ -347,6 +391,9 @@ func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) 
 
 // refusal sorts git's failure text: what a retry can't fix is a refusal.
 func refusal(e *gitErr) error {
+	if e.none || e.own {
+		return e
+	}
 	t := strings.ToLower(e.text)
 	// Another push moved the ref between this one's read and its write: most likely our
 	// own, which ended after its time was up. The next try reads the ref again.
@@ -540,7 +587,7 @@ func (r *Remote) DeleteBranch(ctx context.Context, id string) error {
 }
 
 func (r *Remote) push(ctx context.Context, refspec string) error {
-	_, err := r.run(ctx, "push", "--porcelain", "--no-verify", "--no-follow-tags", r.cfg.URL, refspec)
+	_, err := r.runPush(ctx, "--no-follow-tags", r.cfg.URL, refspec)
 	if err != nil {
 		return refusal(err.(*gitErr))
 	}

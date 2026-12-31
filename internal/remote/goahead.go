@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -38,6 +39,11 @@ const (
 	lookTime   = 30 * time.Second
 	lookBlocks = 20 << 10 // of 512 bytes: 10 MB, the largest file that a look may write
 
+	// pushMost is what the files that git writes during a push may have in all, looked at each pushLook: what comes
+	// within one look is not held. An honest push writes none: what it sends goes through a pipe.
+	pushMost = 64 << 20
+	pushLook = time.Second
+
 	fetchTime   = 10 * time.Minute
 	fetchBlocks = 4 << 20 // 2 GB, the largest file that a fetch of a whole version may write
 	// fetchMemory is the most memory of such a fetch, in KB: some millions of objects.
@@ -47,8 +53,10 @@ const (
 	maxErrors = 64 << 10 // and of its errors
 
 	// serverSide is for a server on this machine's disk, whose side git starts by itself: the limits on
-	// memory are for the side that reads. Over https it says nothing.
+	// memory are for the side that reads. pushedSide is the same for a push. Over https git would warn of them at each
+	// call: runLimited leaves them out there.
 	serverSide = "--upload-pack=" + gitws.LiftMemory + "; git-upload-pack"
+	pushedSide = "--receive-pack=" + gitws.LiftMemory + "; git-receive-pack"
 )
 
 // GoStore is the system repo as the go-aheads need it: gitws.Repo.
@@ -490,12 +498,12 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 	if !oidRe.MatchString(k.oid) || main != "" && (!oidRe.MatchString(main) || last.oid == "") {
 		return errors.New("remote: bad go-ahead") // never main with a lease on nothing
 	}
-	args := []string{"push", "--porcelain", "--no-verify", "--no-follow-tags", "--atomic",
+	args := []string{"--no-follow-tags", "--atomic",
 		"--force-with-lease=" + goRef + ":" + last.oid, r.cfg.URL, k.oid + ":" + goRef}
 	if main != "" {
 		args = append(args, main+":"+mainRef)
 	}
-	_, err := r.run(ctx, args...)
+	_, err := r.runPush(ctx, args...)
 	if err == nil {
 		s.notTaken = ""
 		return s.landed(ctx, k)
@@ -850,7 +858,7 @@ func (r *Remote) mainReached(ctx context.Context, commit, main string) (bool, er
 		}
 		return false, unseen(ctx, err, unfetched)
 	}
-	if _, err := r.run(ctx, at, "cat-file", "-e", commit+"^{commit}"); err != nil {
+	if _, err := r.runLimited(ctx, r.fetch, fetchBlocks, at, "cat-file", "-e", commit+"^{commit}"); err != nil {
 		if ctx.Err() != nil {
 			return false, unseen(ctx, ctx.Err(), here)
 		}
@@ -1002,7 +1010,7 @@ func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
 
 // atomic asks the server for atomic push with the go-ahead that it has. Nothing moves.
 func (r *Remote) atomic(ctx context.Context, oid string) error {
-	_, err := r.run(ctx, "push", "--porcelain", "--dry-run", "--no-verify", "--atomic", "--force-with-lease="+goRef+":"+oid, r.cfg.URL, oid+":"+goRef)
+	_, err := r.runPush(ctx, "--dry-run", "--atomic", "--force-with-lease="+goRef+":"+oid, r.cfg.URL, oid+":"+goRef)
 	if err == nil {
 		return nil
 	}
@@ -1138,10 +1146,82 @@ func (r *Remote) runLimited(ctx context.Context, memory, blocks int, a ...string
 	if err != nil {
 		return "", &gitErr{text: err.Error(), code: -1}
 	}
+	if r.scheme != "file" {
+		a = slices.DeleteFunc(slices.Clone(a), func(s string) bool { return s == serverSide || s == pushedSide })
+	}
 	limited := *r
-	limited.git, limited.before = sh, before
-	return limited.run(ctx, append([]string{"-c", "pack.threads=1"}, a...)...)
+	limited.git, limited.before, limited.memory = sh, before, memory
+	return limited.run(ctx, append([]string{"-c", "pack.threads=1", "-c", "pack.windowMemory=64m", "-c", "pack.deltaCacheSize=32m"}, a...)...)
 }
+
+// runPush is git push, whose git first reads all the refs that the server names: under the limit on memory of a fetch,
+// which leaves room to pack a version. Git reads the system repo and never writes to it: what it writes goes to a folder
+// that is removed after the push, no file of it is larger than one of a look, and all have pushMost at most. A server on this machine's disk would
+// be held to that size too, so there it isn't set.
+func (r *Remote) runPush(ctx context.Context, a ...string) (string, error) {
+	dir, err := os.MkdirTemp(r.cfg.Scratch, "push-")
+	if err != nil {
+		return "", &gitErr{text: err.Error(), code: -1, none: true}
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Mkdir(filepath.Join(dir, "pack"), 0o700); err != nil { // git takes it for granted
+		return "", &gitErr{text: err.Error(), code: -1, none: true}
+	}
+	apart, blocks := *r, lookBlocks
+	apart.objects = dir
+	if r.scheme == "file" {
+		blocks = 0
+	}
+	pushing, end := context.WithCancel(ctx)
+	defer end()
+	tooMuch := make(chan bool, 1)
+	go func() { tooMuch <- fills(pushing, end, dir, r.pushLook) }()
+	out, err := apart.runLimited(pushing, r.fetch, blocks, append([]string{"push", "--porcelain", "--no-verify", pushedSide}, a...)...)
+	end()
+	if <-tooMuch && err != nil {
+		// The server may have taken the push by then. Nothing that it said is passed on, as no answer may be read in it.
+		return "", &gitErr{text: fmt.Sprintf("Cuttle ended this push: git may write %d MB in all for what a git server sends, and this server sent more", pushMost>>20), code: -1, own: true}
+	}
+	return out, err
+}
+
+// fills looks at what the files in dir have in all until ctx ends. Above pushMost it calls end, and says so.
+func fills(ctx context.Context, end func(), dir string, each time.Duration) bool {
+	t := time.NewTicker(each)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			if size(dir, pushMost) > pushMost {
+				end()
+				return true
+			}
+		}
+	}
+}
+
+// size is the room that the files and folders below dir take, each at least a block of the disk. It stops counting
+// above most. What is gone meanwhile counts for nothing.
+func size(dir string, most int64) (sum int64) {
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error { //nolint:errcheck // the walk gives none
+		if err != nil {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
+			sum += max(fi.Size(), 4<<10)
+		}
+		if sum > most {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return sum
+}
+
+// LimitsHold reports whether this machine holds git to a limit on its memory (gitws.LimitsHold).
+func (r *Remote) LimitsHold(ctx context.Context) bool { return gitws.LimitsHold(ctx, r.git) }
 
 // KeyPlace refuses a key's file that is in one of the dirs, or in a folder that leads
 // there through a link.

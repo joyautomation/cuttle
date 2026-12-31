@@ -112,8 +112,16 @@ func TestExampleScreenHasNoUnpipedSymbol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var unkept []string
 	for _, f := range fs {
+		if f.ID == IDSetpoints && f.Warning { // its field units have no retain:, and the README says so
+			unkept = append(unkept, f.Unit)
+			continue
+		}
 		t.Errorf("%s", f)
+	}
+	if want := []string{"booster-1", "well-1", "well-2"}; !slices.Equal(unkept, want) {
+		t.Errorf("setpoints that nothing keeps in %q, want %q", unkept, want)
 	}
 }
 

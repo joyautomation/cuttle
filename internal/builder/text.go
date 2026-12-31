@@ -166,7 +166,7 @@ Follow AGENTS.md at the root of the tree. In short:
 	} else {
 		b.WriteString(smallRule)
 	}
-	b.WriteString(`- End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed, ## What moves.
+	b.WriteString(`- End with a final message in this shape: ## Summary, ## Assumptions, ## Overrides, ## Units changed, ## What moves, ## Where values come from.
 
 ## A new unit
 
@@ -192,6 +192,16 @@ signal lost gets a line for each input that can stop something, a contact as muc
 <from> is one word: asked (you asked it), said (the person said it) or assumed (neither). A case that can't come up here gets its line too: assumed, and why it can't. When the person has to decide a case, ask it like any other question.
 Answer all five in every round, for the change as a whole, and look again at what an earlier request assumed: what did no harm can be wrong once something is controlled by it.
 When nothing moves, write one line instead: - nothing moves | <why>. The reviewer sees each case without a line as not said.
+
+## Where values come from
+
+Cuttle lists for the reviewer each value that your change sets anew or changes in a manifest, a tag file or an alarm file: start values, limits, alarm priorities, delays. Say where you have each from, one line for each, last in the message:
+- <unit> | <name> | said | <the person's own words>
+- <unit> | <name> | answered | <the answer's own words>
+- <unit> | <name> | assumed | <why this value>
+<name> is the name of the tag. For an alarm write alarm and its id, or alarm defaults, or alarm rules. A line is for all that the tag or alarm sets. When its parts come from different places, name the keys: HighSP: min, max. Names with the same source can share a line, with commas between them.
+For said and answered copy the words letter by letter, the few around the value, out of the request, an answer or a comment. One word or number alone counts only when it is the whole answer or comment. Cuttle looks for them in what a person wrote, and what it doesn't find there reads as assumed. An answer that takes your proposal says nothing of its own: that value is assumed, and the why is what your proposal rests on. In a step of a plan quote the step's text all the same: Cuttle looks whether a person wrote those words on the plan.
+Do this in every round, for the change as a whole. A value without a line reads "no source given". To assume is fine, to leave it unsaid is not.
 `)
 	if plan {
 		fmt.Fprintf(&b, planRules, PlanFile, maxPlanSteps, maxStepText)
@@ -310,10 +320,10 @@ const (
 // the agent's word, kept as plain text. A message not in the shape becomes
 // the summary.
 func ParseFinal(text string) *store.FinalMessage {
+	f := &store.FinalMessage{Assumptions: []string{}, Overrides: []string{}, UnitsChanged: []string{}, Sources: []string{}}
 	if len(text) > maxFinal {
-		text = text[:maxFinal]
+		text, f.SourcesCut = text[:maxFinal], true // they come last
 	}
-	f := &store.FinalMessage{Assumptions: []string{}, Overrides: []string{}, UnitsChanged: []string{}}
 	var section string
 	var summary []string
 	found := false
@@ -336,6 +346,9 @@ func ParseFinal(text string) *store.FinalMessage {
 			case "what moves":
 				section, found = "moves", true
 				continue
+			case "where values come from":
+				section, found = "sources", true
+				continue
 			}
 		}
 		item := strings.TrimSpace(strings.TrimLeft(t, "-*"))
@@ -350,6 +363,12 @@ func ParseFinal(text string) *store.FinalMessage {
 			f.UnitsChanged = appendItem(f.UnitsChanged, item)
 		case "moves":
 			parseMove(f, item)
+		case "sources":
+			if len(f.Sources) == maxSourceLines {
+				f.SourcesCut = true
+			} else if item != "" {
+				f.Sources = append(f.Sources, cap(item, maxItem))
+			}
 		}
 	}
 	if !found {

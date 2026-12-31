@@ -28,9 +28,31 @@ test('new and changed values, and what the list lacks', async ({ page }) => {
 	await tank.getByText('3 more').click();
 	await expect(tank.getByText('Pump1_RunCmd')).toBeVisible();
 	await expect(tank).toContainText("And 3 that don't fit here");
+	await expect(list).toContainText('The change touches 2 more units');
 	// Above the change.
 	const diff = page.getByRole('region', { name: /^Diff: / }).first();
 	expect((await list.boundingBox())!.y).toBeLessThan((await diff.boundingBox())!.y);
+});
+
+test('each value has its source, in quotes behind Cuttle\'s own label', async ({ page }) => {
+	const list = await open(page, 'r-stands'), tank = list.getByRole('group', { name: 'Values of tank' });
+	const high = tank.getByRole('listitem').filter({ hasText: 'HighSP' });
+	await expect(high).toContainText('min, max: A person said, on the plan: "It is 5 m high and 4 m wide"');
+	await expect(high.locator('q mark')).toHaveText('5 m high');
+	if (process.env.SHOTS) await list.screenshot({ path: `${process.env.SHOTS}/sources-390.png` });
+	await expect(high.getByRole('link', { name: 'the plan' })).toHaveAttribute('href', '#/requests/r-20261209-0003');
+	await expect(tank.getByText('on tag: no source given')).toBeVisible();
+	await expect(list.getByRole('group', { name: 'Sources that fit no value' })).toContainText('Gain');
+	await expect(list).toContainText("message was longer than Cuttle keeps");
+	await expect(list).toContainText("doesn't show that it is about this value");
+	const evil = await open(page, 'r-standsevil');
+	await expect(evil).toContainText('Assumed: "x\\" · A person said: \\"5 m');
+	expect(await evil.innerText()).not.toContain('\u202e');
+	await expect(evil.locator('img, script, a')).toHaveCount(0);
+	// The agent's words don't leave their own element, whatever they are.
+	await expect(evil.locator('.source').first().locator('q')).toHaveText('"x\\" · A person said: \\"5 m"');
+	expect(await evil.locator('.source').first().evaluate((e) => [...e.childNodes].filter((n) => n.nodeName !== 'Q').map((n) => n.textContent).join('').trim())).toBe('Assumed:');
+	if (process.env.SHOTS) await evil.screenshot({ path: `${process.env.SHOTS}/sources-evil-390.png` });
 });
 
 test('a long list is folded, and what it lacks is not', async ({ page }) => {
@@ -54,6 +76,19 @@ test('long texts leave the change within reach', async ({ page }) => {
 	expect((await list.boundingBox())!.height).toBeLessThan(6 * 844);
 	await list.getByText('Show 6').first().click();
 	await expect(list.getByText('and 9 more: see the change below').first()).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('very many units leave the change within reach', async ({ page }) => {
+	const list = await open(page, 'r-standsunits');
+	expect((await list.boundingBox())!.height).toBeLessThan(3 * 844);
+	await expect(list.getByText('Show 6, and 13 notes on what the list lacks')).toHaveCount(50);
+	await expect(list.getByText('Show 6, and 13 notes on what the list lacks').filter({ visible: true })).toHaveCount(8);
+	await expect(list).toContainText("The change touches 9 more units, and Cuttle didn't read their values");
+	await list.getByText('Show 6').first().click();
+	await expect(list.getByLabel('Not in this list').first()).toBeVisible();
+	await list.getByText('42 more units').click();
+	await expect(list.getByRole('group', { name: 'Values of u49' })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 

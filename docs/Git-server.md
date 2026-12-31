@@ -278,6 +278,13 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   Cuttle packs its version anew out of that and removes the rest. While it is looked at it can take about 4.5 GB, and
   what is new in the version once more, so leave that much free. For good, each version that is obeyed takes the room of the
   files that it changed: each of them whole, compressed, also when only a line of it changed.
+- **Git may take only so much memory for what a git server gives:** 128 MB to ask for refs and to read a go-ahead, 512 MB to
+  fetch a version or to push. That is for each process of git, and there can be four at once. A server that gives more than that
+  isn't read, and the page or the log names that limit. There is no setting for it. An ordinary system
+  repo stays far below. The limit needs Linux 4.7 or newer: on a machine that doesn't keep it, Cuttle warns in its log when it
+  starts. When the machine's own hard limit on memory for data is lower, Cuttle can't talk to the git server, and says so.
+- **What a git server makes git write during a push** is held to 64 MB in all, which Cuttle looks at each second. Above that
+  it ends the push, says so, and tries again later. An ordinary git server makes it write nothing.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
   go-ahead comes.
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units

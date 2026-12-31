@@ -347,6 +347,9 @@ func systemStep(export string, ch system.Change) (step store.GateStep, err error
 		if f.Warning {
 			sev = store.SevWarning
 		}
+		if f.Note {
+			sev = store.SevInfo
+		}
 		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: sev, ID: f.ID, File: clip(f.File, 500), Message: clip(f.Message, maxMessage)})
 	}
 	step.OK = system.Errors(fs) == 0

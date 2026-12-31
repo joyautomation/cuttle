@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/goahead"
@@ -177,15 +175,23 @@ func TestTheSameGoAhead(t *testing.T) {
 	}
 }
 
-// script makes a git of these lines. A test beside this one that starts a program can hold the
-// new file open for a moment, and until then it can't be run ("text file busy").
+// writeScript writes a program that can be run at once. A test beside this one that starts a program would hold the
+// new file open for a moment, and until then it can't be run ("text file busy"): so none starts while it is written.
+func writeScript(t *testing.T, p, lines string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(p, []byte("#!/bin/sh\n"+lines), 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// script makes a git of these lines.
 func (g *goFixture) script(lines string) string {
 	g.t.Helper()
 	p := filepath.Join(g.t.TempDir(), "git")
-	g.ok(os.WriteFile(p, []byte("#!/bin/sh\n"+lines), 0o755))
-	for errors.Is(exec.Command(p, "--version").Run(), syscall.ETXTBSY) {
-		time.Sleep(time.Millisecond)
-	}
+	writeScript(g.t, p, lines)
 	return p
 }
 
@@ -378,8 +384,8 @@ func TestALookThatFailsSaysWhy(t *testing.T) {
 	})
 }
 
-// A kill of Cuttle inside a look leaves its folder. The next start removes it, and nothing else.
-func TestAStartRemovesWhatALookLeft(t *testing.T) {
+// A kill of Cuttle inside a look or a push leaves its folder. The next start removes it, and nothing else.
+func TestAStartRemovesWhatALookOrAPushLeft(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, nil)
 	scratch, out := f.r.cfg.Scratch, t.TempDir()
@@ -395,7 +401,7 @@ func TestAStartRemovesWhatALookLeft(t *testing.T) {
 		return dir
 	}
 	there := func(p string) bool { _, err := os.Lstat(p); return err == nil }
-	left := put(filepath.Join(scratch, "look-123"))
+	left, pushed := put(filepath.Join(scratch, "look-123")), put(filepath.Join(scratch, "push-123"))
 	inside := put(filepath.Join(out, "look-5"))
 	if err := os.Symlink(inside, filepath.Join(left, "link")); err != nil {
 		t.Fatal(err)
@@ -411,8 +417,8 @@ func TestAStartRemovesWhatALookLeft(t *testing.T) {
 	if _, err := New(f.r.cfg); err != nil {
 		t.Fatal(err)
 	}
-	if there(left) {
-		t.Error("a look's folder is still there")
+	if there(left) || there(pushed) {
+		t.Error("the folder of a look or a push is still there")
 	}
 	for _, p := range keep {
 		if !there(p) {

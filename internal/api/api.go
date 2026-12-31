@@ -208,8 +208,14 @@ type Detail struct {
 	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
 	Undo *Undo `json:"undo,omitempty"`
 	// StandsOn is what the change sets, by unit, read by Cuttle from the units' manifests. A unit
-	// is in it when a value is new, changed or gone, or when something couldn't be read.
-	StandsOn []StandsOn `json:"stands_on,omitempty"`
+	// is in it when a value is new, changed or gone, or when something couldn't be read. Units
+	// that the change adds come last. StandsMore is how many units more it touches, which weren't read.
+	StandsOn   []StandsOn `json:"stands_on,omitempty"`
+	StandsMore int        `json:"stands_more,omitempty"`
+	// SourcesOther are lines of the agent on where values came from that fit no value of the list, in quotes.
+	// SourcesCut: its message was longer than Cuttle keeps, so a value without a source can have had one.
+	SourcesOther []string `json:"sources_other,omitempty"`
+	SourcesCut   bool     `json:"sources_cut,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
 	// it, one line, when that lets a revert through. Empty for an agent.
 	GitFix string `json:"git_fix,omitempty"`
@@ -219,8 +225,8 @@ type Detail struct {
 type StandsOn struct {
 	Unit string `json:"unit"`
 	New  bool   `json:"new,omitempty"` // there was no such unit before
-	// Values are the setpoints first, then the alarms, then the other tags. More is how many
-	// are left out.
+	// Values are those changed or gone before the new ones, and in both the setpoints first, then
+	// the alarms, then the other tags. More is how many are left out.
 	Values []StandsValue `json:"values,omitempty"`
 	More   int           `json:"more,omitempty"`
 	// Unread is what the list lacks, in sentences with names out of the change.
@@ -240,7 +246,46 @@ type StandsValue struct {
 	// Sets are its keys as the manifest calls them, and for a modified one those that changed.
 	Sets []StandsSet `json:"sets"`
 	More int         `json:"more,omitempty"` // how many keys are left out
+	// Sources are where the agent says that it came from. A value that is gone needs none. None at all for a revert and
+	// for a change from before agents were asked.
+	Sources []StandsSource `json:"sources,omitempty"`
 }
+
+// StandsSource is where a value came from. It says nothing of whether the value is right, and changes nothing.
+type StandsSource struct {
+	// Keys are those that it is for, none for all of them, or for all that no other one names.
+	Keys []string `json:"keys,omitempty"`
+	// From is FromPerson when a person wrote Words, by Cuttle's own look, FromAssumed else, and "" when the
+	// agent gave no source.
+	From string `json:"from,omitempty"`
+	// Words are the person's own for FromPerson, with Before and After as they stand around them, and else the agent's:
+	// what it quotes, or why it assumes. All of these, and Asked, are escaped as inside quotes, which they don't have.
+	Words  string `json:"words,omitempty"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+	// Asked is the agent's question, when Words are one word and the whole answer to it.
+	Asked string `json:"asked,omitempty"`
+	// Place is where the words stand, for FromPerson, and Plan the request with the plan when they stand there.
+	Place string `json:"place,omitempty"`
+	Plan  string `json:"plan,omitempty"`
+	// Why says of FromAssumed what else there is to say: one of the Assumed*, or "".
+	Why string `json:"why,omitempty"`
+}
+
+// StandsSource.From, Place and Why.
+const (
+	FromPerson  = "person"
+	FromAssumed = "assumed"
+
+	InRequest = "request"
+	InAnswer  = "answer"
+	InComment = "comment"
+
+	AssumedNotFound = "not-found" // the agent says that a person wrote Words, and Cuttle didn't find them
+	AssumedShort    = "short"     // Words are one word that a person wrote somewhere, and no whole answer or comment
+	AssumedProposal = "proposal"  // a person took what the agent proposed, by an answer
+	AssumedNoWhy    = "no-why"
+)
 
 // StandsSet is one key's value now and before, as YAML in one line, "" for none. A text of more than one
 // word has quotes, here and in Name and Desc.
@@ -306,7 +351,7 @@ type Undo struct {
 	// With are the others that a revert of several takes out, newest first.
 	With []UndoRef `json:"with,omitempty"`
 	// Out: main no longer has the change, and nothing else is said but Gone, the revert that
-	// took it out, if a request did, and GoneState, that one's state. Only "applied" says that
+	// took it out, if a request did, and GoneState, that one's state. Only "applied" and "merged" say that
 	// the plant doesn't run the change any more.
 	Out       bool     `json:"out,omitempty"`
 	Gone      *UndoRef `json:"gone,omitempty"`
@@ -929,6 +974,9 @@ type ApplyView struct {
 	// Elsewhere are units of the change that another instance runs: not confirmed, so OK
 	// is false.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
+	// Unassigned are units of the change that no instance runs. They don't make OK false: State
+	// "applied" says that Cuttle has finished with the change, not that a unit of it changed.
+	Unassigned []string `json:"unassigned,omitempty"`
 }
 
 // UnitApplyView is one unit of ApplyView.
@@ -950,9 +998,9 @@ const (
 	LifeApproved = "approved" // at, round, by: the approver
 	LifeRejected = "rejected" // at, round (the reason is a person's text: left out)
 	LifeMerged   = "merged"   // commit: main's commit that holds the change
-	LifeApplied  = "applied"  // commit, ok, elsewhere
+	LifeApplied  = "applied"  // commit, ok, elsewhere, unassigned
 	// LifeUnconfirmed stands for LifeApplied where no unit of this instance was tried, and
-	// units that another instance runs can have the change: commit, elsewhere.
+	// units that another instance runs can have the change: commit, elsewhere, unassigned.
 	LifeUnconfirmed = "unconfirmed"
 )
 
@@ -971,6 +1019,8 @@ type LifecycleEvent struct {
 	Commit    string             `json:"commit,omitempty"`
 	// Elsewhere: of LifeApplied and LifeUnconfirmed, the units that another instance runs.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
+	// Unassigned: of the same two, the units that no instance runs.
+	Unassigned []string `json:"unassigned,omitempty"`
 }
 
 // LifecycleResponse is a service's GET /requests/{id}/events.

@@ -151,7 +151,7 @@ func hostile(v reflect.Value, field string) {
 // nameKeys are the fields that hold a name others gave, cleaned to a line.
 var nameKeys = []string{"name", "type", "engineering_unit", "quality", "tag", "id", "priority", "state", "acknowledged_by", "shelved_by", "site",
 	"area", "equipment", "kind", "by", "via_agent", "task", "program", "language", "unit", "on", "page", "picked_by", "waiting", "path", "paths", "file",
-	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "old_values_could_not_be_put_back", "approved_by", "request"}
+	"starts_from_initial_values", "may_run_with_values_of_a_deleted_unit", "old_values_could_not_be_put_back", "no_instance_runs", "approved_by", "request"}
 
 // checkWords walks an answer: others' words only where they may be, and no
 // key, hidden character or name as a JSON key anywhere.
@@ -962,6 +962,23 @@ func TestViewOfAUnitOnAnotherInstance(t *testing.T) {
 	d.State = store.Unconfirmed
 	if v := viewRequest(d); v.Applied != nil || len(v.NotConfirmed) != 1 {
 		t.Errorf("not pushed, and out: applied %v, not confirmed %v", v.Applied, v.NotConfirmed)
+	}
+}
+
+// Nor that a change to a unit that no instance runs was.
+func TestViewOfAUnitThatNobodyRuns(t *testing.T) {
+	d := hostileDetail()
+	d.State, d.Apply = store.Merged, &contract.ApplyResult{OK: true, NoneHere: true, Unassigned: []string{"spare"}}
+	if v := viewRequest(d); v.State != store.Merged || v.Applied != nil || !slices.Equal(v.NoneRuns, []string{"spare"}) {
+		t.Errorf("only that: %s, applied %v, %v", v.State, v.Applied, v.NoneRuns)
+	}
+	d.State, d.Apply = store.Applied, &contract.ApplyResult{OK: true, Unassigned: []string{"spare"}}
+	if v := viewRequest(d); v.Applied == nil || !*v.Applied || len(v.NoneRuns) != 1 {
+		t.Errorf("and one here: applied %v, %v", v.Applied, v.NoneRuns)
+	}
+	d.State, d.Apply = store.ApplyFailed, &contract.ApplyResult{NoneHere: true, Unassigned: []string{"spare"}}
+	if v := viewRequest(d); v.Applied == nil || *v.Applied {
+		t.Errorf("a failed try: applied %v", v.Applied)
 	}
 }
 

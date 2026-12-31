@@ -1342,9 +1342,13 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 	// before the send-back, the newer rebase compares against a round no
 	// one approved. It clears only when the decision names the round being
 	// rebased (the one before this new round).
-	if prev := len(x.Rounds) - 2; flagged(x.Flags, store.FlagRebaseMoved) && prev >= 0 &&
-		(x.Decision == nil || x.Decision.Round != x.Rounds[prev].N) {
-		moved = true
+	// So do its reasons.
+	var unmet store.Flag
+	own := moved
+	if prev := len(x.Rounds) - 2; prev >= 0 && (x.Decision == nil || x.Decision.Round != x.Rounds[prev].N) {
+		if i := slices.IndexFunc(x.Flags, func(f store.Flag) bool { return f.Kind == store.FlagRebaseMoved }); i >= 0 {
+			moved, unmet = true, x.Flags[i]
+		}
 	}
 	saw := map[string]bool{}
 	for _, p := range seen {
@@ -1354,7 +1358,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 	for _, p := range changed {
 		if !saw[p] {
 			unseen = append(unseen, p)
-			moved = true
+			moved, own = true, true
 		}
 	}
 	for _, f := range x.Flags {
@@ -1370,8 +1374,20 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 		} else {
 			detail += ": its flags changed"
 		}
-		fresh = append(fresh, store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red,
-			Detail: detail + ". Approve this round to merge it.", Paths: unseen})
+		detail += ". Approve this round to merge it."
+		switch {
+		case unmet.Detail == "":
+		case !own || strings.Contains(unmet.Detail, detail):
+			detail = unmet.Detail
+		default:
+			detail = alsoWhy(detail, unmet.Detail)
+		}
+		for _, p := range unmet.Paths {
+			if !slices.Contains(unseen, p) && slices.Contains(changed, p) {
+				unseen = append(unseen, p)
+			}
+		}
+		fresh = append(fresh, store.Flag{Kind: store.FlagRebaseMoved, Severity: store.Red, Detail: detail, Paths: unseen})
 	}
 	return fresh
 }
@@ -1885,8 +1901,8 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 	return g, nil
 }
 
-// unkeptBefore is system.Unkept of base, which it exports to tmp for that. Most changes leave
-// nothing unkept in after, their own export: then base isn't looked at. A panic on a file that
+// unkeptBefore is system.Unkept of base, which it exports to tmp for that. When nothing is
+// unkept in after, the change's own export, base isn't looked at. A panic on a file that
 // the agent shaped is the gate's to report, which reads the same files: here it means that
 // what was before isn't known.
 func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (was map[string]system.Marks, err error) {
@@ -2041,7 +2057,7 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 	for i, f := range d {
 		paths[i] = f.Path
 	}
-	away, none := system.Elsewhere(prev, next, b.Instance, touches(paths))
+	away, local := system.Elsewhere(prev, next, b.Instance, touches(paths))
 	idle, err := system.Unassigned(prev, next, Units(paths), func(unit string) (bool, error) {
 		_, err := b.WS.File(ctx, r.Merge, "units/"+unit+"/nautilus.yaml", maxKeyFile)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -2055,7 +2071,14 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 	if err != nil {
 		return nil, fmt.Errorf("looking for the units that the change leaves without an instance: %w", err)
 	}
-	return func(res *contract.ApplyResult) { res.Elsewhere, res.NoneHere, res.Unassigned = away, none, idle }, nil
+	// Without the system.yaml from before, a unit that it now gives to this instance isn't seen.
+	none := !local && (len(away) > 0 || len(idle) > 0 && prev != nil)
+	return func(res *contract.ApplyResult) {
+		// An apply brings every unit here to the merge, also one that was behind or down. With none
+		// elsewhere, none here reads as "merged": nothing on the plant changed.
+		acted := slices.ContainsFunc(res.Units, func(u contract.UnitApply) bool { return u.Action != contract.ActionNone })
+		res.Elsewhere, res.NoneHere, res.Unassigned = away, none && (len(away) > 0 || !acted), idle
+	}, nil
 }
 
 // touches says of a unit whether a change of these paths alters what it runs.

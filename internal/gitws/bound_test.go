@@ -1,6 +1,7 @@
 package gitws
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -229,5 +230,63 @@ func TestQuotePath(t *testing.T) {
 		if _, err := r.run(ctx, []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + QuotePath(filepath.Join(dir, "objects"))}, nil, "cat-file", "-e", c); err != nil {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+// This machine holds git to its limit. A git that takes more than it may, as one does where the limit isn't held, is
+// told.
+func TestLimitsHold(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !LimitsHold(ctx, git) {
+		t.Error("the limit on memory isn't held here")
+	}
+	free := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(free, []byte("#!/bin/sh\n"+LiftMemory+"\nexec "+git+" \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if LimitsHold(ctx, free) {
+		t.Error("a git with no limit isn't told")
+	}
+	if LimitsHold(ctx, "/bin/false") {
+		t.Error("a git that fails anyway counts as one that is held")
+	}
+	over, cancel := context.WithCancel(ctx)
+	cancel()
+	if !LimitsHold(over, git) {
+		t.Error("the end of Cuttle is taken for a machine without limits")
+	}
+}
+
+// A git under limits is the process that Cuttle started, and not a child of it: so it leads the group that is ended with it.
+func TestAGitUnderLimitsIsTheProcessItself(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(script, []byte("echo $$ $1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name, args, err := Limits("sh", ReadMemory, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(name, append(args, script, "x")...)
+	out, err := c.Output()
+	if err != nil || string(out) != fmt.Sprintf("%d x\n", c.Process.Pid) {
+		t.Errorf("%q %v, want the process %d", out, err, c.Process.Pid)
+	}
+}
+
+// More errors than are kept don't end git.
+func TestGitsErrorsAreCut(t *testing.T) {
+	r, _ := newRepo(t, map[string]string{"system.yaml": "x"})
+	r.git = filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(r.git, []byte("#!/bin/sh\nhead -c 1000000 /dev/zero | tr '\\0' e >&2 || exit 9\necho out\nexit 7\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.runFew(ctx, 100, "x")
+	var ge *gitError
+	if !errors.As(err, &ge) || ge.code != 7 || len(ge.stderr) != 100 || string(out) != "out\n" {
+		t.Errorf("%q %.200v", out, err)
 	}
 }
