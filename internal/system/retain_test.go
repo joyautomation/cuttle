@@ -297,6 +297,48 @@ func TestOnlySetpointsThatAChangeBringsAreWarnedOf(t *testing.T) {
 	}
 }
 
+// A library can mark a setpoint too. It is named once, where the mark is.
+func TestASetpointThatALibraryMarksIsNamedOnce(t *testing.T) {
+	const two = "name: lift\ntags: [{ name: SP, role: setpoint, init: 1 }, { name: Two, role: setpoint, init: 1 }]\n"
+	var many strings.Builder
+	for i := range maxMarks {
+		fmt.Fprintf(&many, "VAR_GLOBAL RETAIN a%d : INT; END_VAR\n", i)
+	}
+	for name, c := range map[string]struct{ manifest, warned, more string }{
+		"beside another": {two, "Two", ""},
+		"alone":          {strings.Replace(two, ", { name: Two, role: setpoint, init: 1 }", "", 1), "", ""},
+		// Then no mark is named.
+		"too many marks": {two, "SP, Two", many.String()},
+	} {
+		fs, err := CheckChange(repo(t, map[string]string{"system.yaml": keepSys, "units/lift/nautilus.yaml": c.manifest,
+			"units/lift/lib.st": "VAR_GLOBAL RETAIN Sp : REAL; END_VAR\n" + c.more}), Change{Unkept: map[string]Marks{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := map[string]string{}
+		for _, f := range fs {
+			said[f.ID] += f.Message[strings.LastIndex(f.Message, ": ")+2:]
+		}
+		if (len(said[IDRetain]) != 2) != (c.more != "") || said[IDSetpoints] != c.warned {
+			t.Errorf("%s: %q", name, fs)
+		}
+	}
+}
+
+// A folder without a manifest is no unit yet: what comes with the manifest is new.
+func TestAUnitsFolderWithoutAManifestKeptNothing(t *testing.T) {
+	files := map[string]string{"system.yaml": keepSys, "units/lift/README.md": "soon\n"}
+	was, err := Unkept(repo(t, files))
+	if err != nil || len(was) != 0 {
+		t.Fatalf("%v %v", was, err)
+	}
+	files["units/lift/nautilus.yaml"] = "name: lift\ntags: [{ name: SP, role: setpoint, init: 1 }]\n"
+	fs, err := CheckChange(repo(t, files), Change{Unkept: was})
+	if err != nil || len(fs) != 1 || fs[0].ID != IDSetpoints || fs[0].Note {
+		t.Errorf("%+v %v", fs, err)
+	}
+}
+
 // A source that can't be read is said, and fails nothing.
 func TestASourceTooLargeToReadIsSaid(t *testing.T) {
 	files := map[string]string{"system.yaml": keepSys, "units/lift/nautilus.yaml": "name: lift\n", "units/lift/big.st": strings.Repeat("x", maxFile+1)}

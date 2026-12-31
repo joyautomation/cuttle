@@ -1,6 +1,7 @@
 package system
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -57,6 +58,9 @@ func Unkept(dir string) (map[string]Marks, error) {
 	for _, u := range c.unitDirs() {
 		if !nameRe.MatchString(u) {
 			continue
+		}
+		if _, err := c.root.Lstat("units/" + u + "/nautilus.yaml"); errors.Is(err, fs.ErrNotExist) {
+			continue // it is no unit yet
 		}
 		info := c.loadUnit(u)
 		m := Marks{Names: info.marked, Setpoints: info.setpoints, Unknown: !info.ok || info.place != "" && (info.tooMany || info.tagsUnread || len(info.unread) > 0)}
@@ -335,16 +339,26 @@ func (c *checker) unkept(u string, info *unitInfo, before map[string]Marks, warn
 	if info.place == "" {
 		return
 	}
-	if brought := broughtSetpoints(u, info, before); warnings && len(brought) > 0 {
+	if warnings {
+		marked := map[string]bool{} // by a library's VAR_GLOBAL RETAIN too, in any case: IDRetain names those
+		if !info.tooMany {
+			for _, n := range info.marked {
+				marked[strings.ToLower(n)] = true
+			}
+		}
 		var names []string
-		for _, n := range brought {
-			names = append(names, clipText(n, 40))
+		for _, n := range broughtSetpoints(u, info, before) {
+			if !marked[strings.ToLower(n)] {
+				names = append(names, clipText(n, 40))
+			}
 		}
 		names, more := named(names)
 		// It says that this can be meant, so that an agent doesn't add the line unasked: with it
 		// a unit can start with values that were saved long ago. Short, so that the names have room.
-		c.warn(u, mf, IDSetpoints, "with this change these setpoints go back to their initial values at every restart. That can be meant. To keep what is entered, nautilus.yaml has at its top level: %s (%s). They are: %s%s",
-			RetainLines, info.place, strings.Join(names, ", "), more)
+		if len(names) > 0 {
+			c.warn(u, mf, IDSetpoints, "with this change these setpoints go back to their initial values at every restart. That can be meant. To keep what is entered, nautilus.yaml has at its top level: %s (%s). They are: %s%s",
+				RetainLines, info.place, strings.Join(names, ", "), more)
+		}
 	}
 	say := c.add
 	if warnings {
