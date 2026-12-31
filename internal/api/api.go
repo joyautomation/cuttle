@@ -653,8 +653,10 @@ const (
 
 // RolloutOffer is what the card offers for a change that is on its way, or stopped there.
 type RolloutOffer struct {
-	Seen string   `json:"seen"` // goes back in RolloutBody
-	Can  []string `json:"can,omitempty"`
+	// RevertLost: it was stopped by the approval of a revert (rollout.stop.revert), which has none any more.
+	RevertLost bool     `json:"revert_lost,omitempty"`
+	Seen       string   `json:"seen"` // goes back in RolloutBody
+	Can        []string `json:"can,omitempty"`
 	// NotAgain is why a stopped one can't be tried again.
 	NotAgain string `json:"not_again,omitempty"`
 }

@@ -242,20 +242,115 @@ func TestTheWindowStartsAgain(t *testing.T) {
 	}
 }
 
-// Each silence has the whole of Grace.
+// Each silence has the whole of Grace, until it was looked at for Grace and two windows in all.
 func TestSilenceIsCountedFromItsStart(t *testing.T) {
 	x := newPlant(t, "a", "b")
 	x.brings(0, "a")
-	for range 3 {
-		x.off["a"] = func(s *Seen) { s.Heard = false }
-		if s, _ := x.after(grace - tick); s.Do != Wait {
-			t.Fatalf("%+v", s)
-		}
-		delete(x.off, "a")
-		x.after(tick)
+	x.off["a"] = func(s *Seen) { s.Heard = false }
+	if s, _ := x.after(grace - tick); s.Do != Wait {
+		t.Fatalf("%+v", s)
 	}
+	delete(x.off, "a")
+	x.after(tick)
 	x.off["a"] = func(s *Seen) { s.Heard = false }
 	x.ends(grace, Halt, Stop{Box: "a", Why: Silent})
+}
+
+// One that is silent, or ill, for half a minute in every five never has its window. That ends.
+func TestOneThatComesAndGoes(t *testing.T) {
+	for why, off := range map[Why]func(*Seen){Silent: func(s *Seen) { s.Heard = false }, NotTaken: func(s *Seen) { s.OK = false }} {
+		x := newPlant(t, "a", "b")
+		x.brings(0, "a")
+		start := x.now
+		for {
+			delete(x.off, "a")
+			if s, _ := x.after(window - time.Minute); s.Do != Wait {
+				t.Fatalf("%s: %+v", why, s)
+			}
+			x.off["a"] = off
+			s, _ := x.after(time.Minute)
+			if d := x.now.Sub(start); s.Do == Halt {
+				if s.Stop != (Stop{Box: "a", Why: why}) || d < grace+2*window || d > grace+3*window {
+					t.Errorf("%+v after %v", s, d)
+				}
+				break
+			} else if d > time.Hour {
+				t.Fatalf("%s: never", why)
+			}
+		}
+	}
+}
+
+// What an instance does after its window counts too: before the next one gets the change, and before the end. Only what is
+// known to be wrong stops it, and one that nobody hears by then is named at the end.
+func TestAfterItsWindow(t *testing.T) {
+	unit := func(u Unit) func(*Seen) { return func(s *Seen) { s.Units["u-a"] = u } }
+	for name, c := range map[string]struct {
+		off     func(*Seen)
+		want    Why // "": it goes on
+		unheard bool
+	}{
+		"refused":           {unit(Unit{Commit: "v1", Healthy: true, Refused: "v2"}), Refused, false},
+		"off the version":   {unit(Unit{Commit: "v1", Healthy: true}), Unwell, false},
+		"down":              {unit(Unit{}), Unwell, false},
+		"another go-ahead":  {func(s *Seen) { s.Hash = "x" }, WentBack, false},
+		"a newer one":       {func(s *Seen) { s.Number++; s.Hash = "x" }, WentBack, false},
+		"a newer term":      {func(s *Seen) { s.Term++; s.Number = 1 }, WentBack, false},
+		"the one before":    {func(s *Seen) { s.Number--; s.Hash = "h" }, "", false}, // it hasn't fetched the last one yet
+		"unhealthy":         {unit(Unit{Commit: "v2"}), "", false},
+		"silent":            {func(s *Seen) { s.Heard = false }, "", true},
+		"two of it":         {func(s *Seen) { s.Twice = true }, "", true},
+		"silent and off it": {func(s *Seen) { s.Heard = false; s.Units = nil }, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stop := Stop{Box: "a", Why: c.want}
+			if c.want == Refused || c.want == Unwell {
+				stop.Unit = "u-a"
+			}
+			for _, end := range []bool{false, true} { // before c, and before the end
+				x := newPlant(t, "a", "b", "c")
+				x.brings(0, "a")
+				x.brings(window, "b")
+				if end {
+					x.brings(window, "a", "b", "c")
+				}
+				x.off["a"] = c.off
+				if c.want != "" {
+					x.ends(window, Halt, stop)
+					continue
+				}
+				if !end {
+					x.brings(window, "a", "b", "c")
+				}
+				s, at := x.after(time.Hour)
+				if s.Do != Done || at != window || slices.Equal(s.Unheard, []string{"a"}) != c.unheard || !c.unheard && s.Unheard != nil {
+					t.Errorf("%+v after %v", s, at)
+				}
+			}
+		})
+	}
+}
+
+// A unit that the change takes away runs again.
+func TestAUnitThatIsBackAfterTheWindow(t *testing.T) {
+	x := newPlant(t, "a-", "b", "c")
+	x.p.Boxes[0].Stops = []string{"gone"}
+	x.brings(0, "a")
+	x.brings(window, "b")
+	x.off["a"] = func(s *Seen) { s.Units["gone"] = Unit{Commit: "v1", Healthy: true} }
+	x.ends(window, Halt, Stop{Box: "a", Unit: "gone", Why: Unwell})
+}
+
+// A new one has the change before its turn. That it isn't there yet stops nothing until then, and that it refused it does.
+func TestANewOneBeforeItsTurn(t *testing.T) {
+	x := newPlant(t, "a", "b", "n+", "c")
+	x.brings(0, "a")
+	x.off["n"] = func(s *Seen) { s.Units = nil }
+	x.brings(window, "b")
+	x = newPlant(t, "a", "b", "c", "n+")
+	x.brings(0, "a")
+	x.off["n"] = func(s *Seen) { s.Units["u-n"] = Unit{Refused: "v2"} }
+	x.ends(window, Halt, Stop{Box: "n", Unit: "u-n", Why: Refused})
 }
 
 func TestGoOnWithout(t *testing.T) {
@@ -267,7 +362,11 @@ func TestGoOnWithout(t *testing.T) {
 	x.p.Boxes[1].Without = true
 	x.w = Watch{}
 	x.brings(0, "a", "b", "c") // a was well for its window, or b wouldn't have the change
-	x.ends(window, Done, Stop{})
+	if s, at := x.after(time.Hour); s.Do != Done || at != window || !slices.Equal(s.Unheard, []string{"b"}) {
+		t.Errorf("%+v after %v", s, at)
+	}
+	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{Commit: "v1", Healthy: true} } // back, and not there yet
+	x.ends(0, Done, Stop{})
 
 	b := Box{Name: "b", Runs: []string{"u"}}
 	for _, why := range []Why{ByHand, NoToken, Silent, NotTaken, Refused, Unwell, WentBack, Twice, Disagrees} {
@@ -405,7 +504,8 @@ func TestOneThatDoesNotGoBack(t *testing.T) {
 
 				x = start()
 				x.p.Boxes[1].Without = true
-				if s, at := x.after(time.Hour); s.Do == Halt || s.Do == Wait || at != least {
+				// Nobody waits for it. A refusal is known all the same.
+				if s, at := x.after(time.Hour); (s.Do == Halt) != (name == "refused") || s.Do == Wait || at != least {
 					t.Errorf("without it: %+v after %v", s, at)
 				}
 			})
@@ -436,4 +536,27 @@ func TestAStartAmongThoseThatGoBack(t *testing.T) {
 	x.off["a"] = func(s *Seen) { s.Heard = false }
 	x.brings(least, "c")
 	x.ends(grace, Halt, Stop{Box: "a", Why: Silent})
+}
+
+// Many that go back one after the other take longer than one may be looked at. The first of them is judged anew when all have
+// it: that it is silent for a moment then stops nothing.
+func TestManyThatGoBack(t *testing.T) {
+	var names []string
+	for i := range 20 {
+		names = append(names, fmt.Sprintf("b%02d!", i))
+	}
+	x := newPlant(t, append(names, "z")...)
+	x.brings(0, "b00")
+	for i := 1; i < len(names); i++ {
+		x.brings(least, strings.Trim(names[i], "!"))
+	}
+	x.next()
+	x.off["b00"] = func(s *Seen) { s.Heard = false }
+	if s, _ := x.after(tick); s.Do != Wait {
+		t.Fatalf("%+v", s)
+	}
+	delete(x.off, "b00")
+	if s, _ := x.after(time.Hour); s.Do != Bring {
+		t.Errorf("%+v", s)
+	}
 }

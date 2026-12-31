@@ -1,3 +1,4 @@
+import { when } from './card';
 import { clean } from './safe';
 import type { Detail, Rollout, RolloutBox, RolloutBrief, RolloutPlanBox, RolloutStop } from './types';
 
@@ -14,7 +15,7 @@ export const briefText = (b: RolloutBrief): string =>
 export function stopText(s: RolloutStop, own: string): string {
 	const on = clean(s.box ?? ''), unit = s.unit ? clean(s.unit) : 'a unit';
 	switch (s.why) {
-		case 'by-hand': return `${s.by ? clean(s.by) : 'Somebody'} stopped it.`;
+		case 'by-hand': return s.revert ? `${s.by ? clean(s.by) : 'Somebody'} approved ${clean(s.revert)}, which takes this out, so it stopped.` : `${s.by ? clean(s.by) : 'Somebody'} stopped it.`;
 		case 'own-failed': return on ? `It stopped at ${on}, the builder itself: its units didn't take the change, or the push to the git server ended.`
 			: 'It stopped before it went to any other instance: what it does to each of them could not be worked out.';
 		case 'no-token': return `It stopped at ${on}, which can't report: it has no token, so nobody would know how it does there.`;
@@ -24,6 +25,7 @@ export function stopText(s: RolloutStop, own: string): string {
 		case 'unwell': return `It stopped at ${on}: ${unit} ran the change well, and doesn't any more.`;
 		case 'went-back': return `It stopped at ${on}, which had this change and now follows another go-ahead.`;
 		case 'twice': return `It stopped at ${on}: two programs report under that name.`;
+		case 'not-signed': return `It stopped before ${on}, as its go-ahead was refused${s.said ? `: ${clean(s.said)}` : ''}`.trim().replace(/([^.!?])$/, '$1.');
 		case 'disagrees': return `It stopped at ${on}, which was named before its turn.`;
 	}
 	return on ? `It stopped at ${on === own ? `${on}, the builder itself` : on}.` : 'It stopped.';
@@ -54,6 +56,7 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 	if (s) {
 		notes.push(stopText(s, own));
 		if (s.why === 'by-hand' && s.next) notes.push(has.has(s.next) ? `${clean(s.next)} was on its way just then, and got the change.` : `If ${clean(s.next)} was on its way just then, it may still get the change.`);
+		if (d.rollout_offer?.revert_lost && s.revert) notes.push(`${clean(s.revert)} isn't approved any more. This stays stopped until somebody approves a revert of it or, with no revert open, tries it again.`);
 		notes.push('Nothing else lands until this is tried again or reverted.');
 	} else if (next.length) notes.push('The next instance gets it once the one before has run it well for a while. Until the last one has it, nothing else lands but a revert of this.');
 	const o = d.rollout_offer, can: RolloutView['can'] = {};
@@ -65,6 +68,13 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 		can.again = `It goes on from where it stopped${later.length ? `, and then to ${names(later)}` : ''}, one instance after the other. An instance that refused it is given the same files once more.`;
 	}
 	return { head: s ? `Stopped. ${count}.` : `${count}, on its way to the next.`, stopped: !!s, lines, notes, can };
+}
+
+/** What a change that went to every instance leaves open, undefined for nothing. */
+export function unheardText(d: Detail): string | undefined {
+	const u = d.rollout?.end === 'done' ? d.rollout.unheard ?? [] : [];
+	if (!u.length) return undefined;
+	return `It went to every instance, but when it ended ${names(u.map((x) => `${clean(x.name)} ${x.since ? `had not been heard since ${when(x.since)}` : 'was not heard at all'}`))}. So nobody knows whether it runs well there.`;
 }
 
 const span = (s: number): string => { const [n, unit] = s >= 3600 && s % 3600 === 0 ? [s / 3600, 'hour'] : s >= 60 && s % 60 === 0 ? [s / 60, 'minute'] : [s, 'second']; return `${n} ${unit}${n === 1 ? '' : 's'}`; };

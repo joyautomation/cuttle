@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { briefText, rolloutOf, rolloutPlanOf, stopText } from './rollout';
+import { briefText, rolloutOf, rolloutPlanOf, stopText, unheardText } from './rollout';
 import type { Detail } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -77,6 +77,19 @@ describe('before the approval', () => {
 		expect(rolloutPlanOf({ ...d, rollout_plan: { ...d.rollout_plan!, boxes: [] } })!.hand!.commits).toHaveLength(2);
 		expect(rolloutPlanOf({ ...d, rollout_plan: undefined })).toBeUndefined();
 		expect(rolloutPlanOf({ ...d, state: 'approved' })).toBeUndefined();
+	});
+	it('says that the approval of a revert stopped it, and that this one has none any more', () => {
+		const v = rolloutOf(fx('detail_stopped_revert'))!;
+		expect(v.notes[0]).toBe('admin approved r-20261210-0009, which takes this out, so it stopped.');
+		expect(v.notes).toContain("r-20261210-0009 isn't approved any more. This stays stopped until somebody approves a revert of it or, with no revert open, tries it again.");
+		expect(rolloutOf({ ...fx('detail_stopped_revert'), rollout_offer: { seen: 'x' } })!.notes.join()).not.toContain('any more');
+	});
+	it('gives the words of a refused go-ahead', () => {
+		expect(rolloutOf(fx('detail_not_signed'))!.notes[0]).toBe('It stopped before plc-2, as its go-ahead was refused: another builder took over: the git server has its go-ahead.');
+	});
+	it('names at the end those that nobody heard', () => {
+		expect(unheardText(fx('detail_rolled_out'))).toMatch(/^It went to every instance, but when it ended plc-2 had not been heard since .+ and plc-4 was not heard at all\. So nobody/);
+		expect(unheardText(fx('detail_stopped'))).toBeUndefined();
 	});
 	it('says what became of the one that was on its way at a stop', () => {
 		expect(rolloutOf(fx('detail_stopped'))!.notes[1]).toBe('plc-2 was on its way just then, and got the change.');

@@ -22,6 +22,14 @@ type Rollout struct {
 	// Has are the instances that had the current try's commit when that was last looked up. It is for
 	// showing only. Who may have the change next is decided by the go-ahead that landed.
 	Has []string `json:"has,omitempty"`
+	// Unheard are, at the end "done", the instances that have the change and that nobody heard then.
+	Unheard []RolloutUnheard `json:"unheard,omitempty"`
+}
+
+// RolloutUnheard is one instance that nobody heard, and since when, nil: that isn't known.
+type RolloutUnheard struct {
+	Name  string     `json:"name"`
+	Since *time.Time `json:"since,omitempty"`
 }
 
 // RolloutTry is one time that the change is sent round.
@@ -41,6 +49,10 @@ type RolloutStop struct {
 	At time.Time `json:"at"`
 	// Next is the instance whose turn it was when a person stopped it: its go-ahead can have been on its way.
 	Next string `json:"next,omitempty"`
+	// Revert is the request that takes the change out and that By approved with this stop.
+	Revert string `json:"revert,omitempty"`
+	// Said is what the git server or this Cuttle said, with rollout.NotSigned.
+	Said string `json:"said,omitempty"`
 }
 
 // RolloutEnd is how a rollout ended, "" while it hasn't.

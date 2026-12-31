@@ -176,6 +176,7 @@ type Builder struct {
 	roundSaid  string    // its last error that was logged
 	bringTries int       // failed pushes of a go-ahead in a row
 	bringDue   time.Time // when the next one may be tried
+	newerSince time.Time // since when an instance obeys a go-ahead that the git server can't be asked about (landedSince)
 
 	holdEnd time.Time // when the last step's hold ends, zero if it held nothing (under mu)
 }
@@ -808,6 +809,9 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		if gerr == nil {
 			_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
 				noTrouble(x)
+				if x.Rollout.Open() {
+					x.Rollout.End = store.RolloutNever // it was never pushed, so the next approval takes it along
+				}
 				x.SetResult(contract.ApplyResult{Commit: m, OK: false, Units: []contract.UnitApply{}})
 				return nil
 			}))

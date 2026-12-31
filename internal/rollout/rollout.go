@@ -61,10 +61,11 @@ type Landed struct {
 
 // Seen is what is known of an instance now. For the builder's own it is what its units do.
 type Seen struct {
-	CanReport bool // it has a token
-	Heard     bool // lately, since this Cuttle started
-	Twice     bool // two programs report as it
-	OK        bool // it says that nothing is wrong with it
+	CanReport bool      // it has a token
+	Heard     bool      // lately, since this Cuttle started
+	At        time.Time // of its last report, zero: none is known
+	Twice     bool      // two programs report as it
+	OK        bool      // it says that nothing is wrong with it
 	Boot      string
 	// Of the go-ahead that it obeys.
 	Term, Number uint64
@@ -92,7 +93,8 @@ const (
 	Unwell    Why = "unwell"     // a unit was well with the change, and isn't any more
 	WentBack  Why = "went-back"  // it had obeyed the go-ahead, and obeys another one
 	Twice     Why = "twice"
-	Disagrees Why = "disagrees" // the go-ahead names an instance before its turn
+	NotSigned Why = "not-signed" // its go-ahead was refused for good. Next never says this
+	Disagrees Why = "disagrees"  // the go-ahead names an instance before its turn
 )
 
 // Stop is where and why a change stopped. It is saved with the request before anything else is signed.
@@ -125,6 +127,8 @@ type Step struct {
 	Boxes []string // with Bring: those that may have it now. With Wait: those that are waited for
 	Stop  Stop
 	Left  time.Duration // with Wait: of the window; the whole of it while one isn't well
+	// Unheard, with Done: those that have the change and that nobody hears now, so nobody knows how they do.
+	Unheard []string
 }
 
 // Watch remembers since when each instance is well. It isn't saved: after a start of the builder
@@ -141,6 +145,8 @@ type watched struct {
 	hash    string    // of the go-ahead that it obeyed when it was well
 	boot    string
 	wasWell bool
+	since   time.Time // when it was first looked at, in this phase
+	more    bool      // the phase: Back ones that still run the bad change were left
 }
 
 // Next says what comes next for p, whose change hasn't stopped. now has to be a time with a
@@ -208,7 +214,7 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 				q.Grace = p.Least
 			}
 		}
-		left, stop := w.look(now, q, landed, b, seen[b.Name])
+		left, stop := w.look(now, q, landed, b, seen[b.Name], moreBack)
 		if stop != nil && b.Back && moreBack {
 			continue // the next one runs the bad change still
 		}
@@ -219,31 +225,82 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 			step.Boxes, step.Left = append(step.Boxes, b.Name), max(step.Left, left)
 		}
 	}
-	switch {
-	case len(step.Boxes) > 0:
+	if len(step.Boxes) > 0 {
 		return step
+	}
+	if !moreBack { // else the next one runs the bad change still
+		for i, b := range turn {
+			if !has(b) {
+				continue
+			}
+			if stop := against(p.Commit, landed, b, seen[b.Name], i < from && !b.Without); stop != nil {
+				return Step{Do: Halt, Stop: *stop}
+			}
+		}
+	}
+	switch {
 	case next < len(turn) && slices.ContainsFunc(turn[next+1:], func(b Box) bool { return !has(b) }):
 		return Step{Do: Bring, Boxes: []string{turn[next].Name}}
 	case len(landed.Commits) != len(p.Boxes) || slices.ContainsFunc(p.Boxes, func(b Box) bool { return !has(b) }):
 		// The last one that is waited for, and all that have nothing to do for it.
 		return Step{Do: Bring, Boxes: all}
 	}
-	return Step{Do: Done}
+	step = Step{Do: Done}
+	for _, b := range turn {
+		if s := seen[b.Name]; !s.Heard || s.Twice {
+			step.Unheard = append(step.Unheard, b.Name)
+		}
+	}
+	return step
+}
+
+// against is what speaks against going on, of an instance that has the change and isn't waited for: it had its window, or it
+// got the change before its turn. passed: it was well with it. One that isn't heard now says nothing.
+func against(commit string, landed Landed, b Box, s Seen, passed bool) *Stop {
+	if !s.Heard || s.Twice {
+		return nil
+	}
+	for _, u := range b.Runs {
+		if s.Units[u].Refused == commit {
+			return &Stop{b.Name, u, Refused}
+		}
+	}
+	if s.Term > landed.Term || s.Term == landed.Term && (s.Number > landed.Number || s.Number == landed.Number && s.Hash != landed.Hash) {
+		return &Stop{b.Name, "", WentBack}
+	}
+	if !passed {
+		return nil
+	}
+	for _, u := range b.Runs {
+		if s.Units[u].Commit != commit {
+			return &Stop{b.Name, u, Unwell}
+		}
+	}
+	for _, u := range b.Stops {
+		if s.Units[u].Commit != "" {
+			return &Stop{b.Name, u, Unwell}
+		}
+	}
+	return nil
 }
 
 // look is how long b has to be well still, or why the change stops there.
-func (w *Watch) look(now time.Time, p Plan, landed Landed, b Box, s Seen) (left time.Duration, stop *Stop) {
+func (w *Watch) look(now time.Time, p Plan, landed Landed, b Box, s Seen, more bool) (left time.Duration, stop *Stop) {
 	x := w.of[b.Name]
 	if x == nil {
-		x = &watched{ill: now}
+		x = &watched{ill: now, since: now, more: more}
 		w.of[b.Name] = x
+	}
+	if x.more != more {
+		x.more, x.since = more, now
 	}
 	halt := func(why Why, unit string) (time.Duration, *Stop) { return 0, &Stop{b.Name, unit, why} }
 	late := func(why Why, unit string) (time.Duration, *Stop) {
 		if !x.well.IsZero() {
 			x.well, x.ill = time.Time{}, now
 		}
-		if now.Sub(x.ill) >= p.Grace {
+		// One that is well now and then gets a new grace each time, but not for ever.
+		if now.Sub(x.ill) >= p.Grace || now.Sub(x.since) >= p.Grace+2*p.Window {
 			return halt(why, unit)
 		}
 		return p.Window, nil

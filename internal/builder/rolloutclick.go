@@ -28,7 +28,7 @@ func rolloutSeen(o *store.Rollout) string {
 // again. A stop for any other reason ends by going on where it stood.
 func refusedBy(s rollout.Stop, own string) bool {
 	switch s.Why {
-	case rollout.ByHand, rollout.NoToken, rollout.Silent:
+	case rollout.ByHand, rollout.NoToken, rollout.Silent, rollout.NotSigned:
 		return false
 	}
 	return s.Box != own
@@ -55,6 +55,9 @@ func (b *Builder) RolloutOffer(ctx context.Context, r store.Request) (*api.Rollo
 		} else if do == api.RolloutAgain && o.Stopped() {
 			offer.NotAgain = why
 		}
+	}
+	if o.Stopped() && o.Stop.Revert != "" {
+		offer.RevertLost = !goingOut(all, r)
 	}
 	return offer, nil
 }

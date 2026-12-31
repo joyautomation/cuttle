@@ -88,8 +88,10 @@ func (b *Builder) boxesOf(ctx context.Context, commit string, bad []string, last
 			return nil, err
 		}
 		wanted := next.UnitsOn(i.Name)
+		// One that is on its way to the bad change says that it runs the version before it still.
+		toBad := named && slices.Contains(bad, signed)
 		for _, u := range wanted {
-			if b.alters(ctx, runs[u], commit, u) {
+			if b.alters(ctx, runs[u], commit, u) || toBad && b.alters(ctx, signed, commit, u) {
 				x.Runs = append(x.Runs, u)
 			}
 		}
@@ -98,9 +100,20 @@ func (b *Builder) boxesOf(ctx context.Context, commit string, bad []string, last
 				x.Stops = append(x.Stops, u)
 			}
 		}
+		if toBad {
+			sys, err := b.System(signed)
+			if err != nil {
+				return nil, fmt.Errorf("reading system.yaml of the version that %s has: %w", i.Name, err)
+			}
+			for _, u := range sys.UnitsOn(i.Name) {
+				if !slices.Contains(wanted, u) && !slices.Contains(x.Stops, u) {
+					x.Stops = append(x.Stops, u)
+				}
+			}
+		}
 		slices.Sort(x.Runs)
 		slices.Sort(x.Stops)
-		x.Back = named && slices.Contains(bad, signed) && len(x.Runs)+len(x.Stops) > 0
+		x.Back = toBad && len(x.Runs)+len(x.Stops) > 0
 		switch {
 		case i.Name == b.Instance: // it has the change before anybody is told of it
 			own = append(own, x)

@@ -6,7 +6,7 @@
 	import { askedBeside, besideText, leftOutOf, type LeftOut, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
-	import { rolloutOf, rolloutPlanOf } from './rollout';
+	import { rolloutOf, rolloutPlanOf, unheardText } from './rollout';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Plan from './Plan.svelte';
@@ -215,6 +215,7 @@
 	let sureAgain = $state(''); // the offer that the second step is about
 	const applyAgain = () => { const o = again; sureAgain = ''; return o && act(() => client.applyAgain(d!.id, o.result)); };
 	const going = $derived(d ? rolloutOf(d) : undefined);
+	const unheard = $derived(d ? unheardText(d) : undefined);
 	const planned = $derived(d ? rolloutPlanOf(d) : undefined);
 	let sureRoll = $state(''); // the offer that the second step is about, and which click
 	const roll = (what: 'stop' | 'without' | 'again') => { const o = d?.rollout_offer; sureRoll = ''; return o && act(() => client.rollout(d!.id, what, o.seen)); };
@@ -449,6 +450,7 @@
 			{#if stop}<button disabled={wait} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stopLabel(d!, stop)}</button><small>{stopWhat(d!, stop)}</small>{/if}
 		</section>
 	{/if}
+	{#if unheard}<p class="flag amber" role="note" aria-label="Not heard at the end">{unheard}</p>{/if}
 	{#if going}
 		{@const seen = d.rollout_offer?.seen ?? ''}
 		<section class="actions" aria-label="From one instance to the next">

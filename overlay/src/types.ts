@@ -281,7 +281,7 @@ export interface Detail {
 	apply_again?: AgainOffer; apply_runs?: AgainOffer['units'];
 	rollout?: Rollout;
 	/** what a person can do about it now: seen goes back with the click; not_again: why it can't be tried again */
-	rollout_offer?: { seen: string; can?: ('stop' | 'without' | 'again' | string)[]; not_again?: string };
+	rollout_offer?: { seen: string; revert_lost?: boolean; can?: ('stop' | 'without' | 'again' | string)[]; not_again?: string };
 	/** in review: how it would go from one instance to the next */
 	rollout_plan?: RolloutPlan;
 	/** what the instances of apply.elsewhere say of the change, for a person at the front; reported_on: as in Summary */
@@ -320,9 +320,9 @@ export interface Waiting {
 /** An instance that a change goes to: the units that it starts or alters there, and those that it takes away. new: it wasn't in the system before; back: it
  * has what this revert takes out; without: a person said not to wait for it. */
 export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; back?: boolean; without?: boolean }
-export interface RolloutStop { box?: string; unit?: string; why: string; by?: string; at: string; next?: string }
+export interface RolloutStop { box?: string; unit?: string; why: string; by?: string; at: string; next?: string; revert?: string; said?: string }
 /** How a merged change goes from one instance to the next. Only the last try counts; its first box is the builder. end is absent until it is over. */
-export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; by?: string; at: string }[]; stop?: RolloutStop; end?: 'done' | 'reverted' | 'never'; has?: string[] }
+export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; by?: string; at: string }[]; stop?: RolloutStop; end?: 'done' | 'reverted' | 'never'; has?: string[]; unheard?: { name: string; since?: string }[] }
 export interface RolloutPlanBox { name: string; own?: boolean; back?: boolean; runs?: string[]; stops?: string[]; trouble?: 'no-token' | 'twice' | 'silent' | string }
 export interface HandCommit { commit: string; author?: string; subject?: string }
 export interface RolloutPlan { boxes: RolloutPlanBox[]; window_s: number; back_s: number; ends?: string; by_hand?: HandCommit[]; by_hand_more?: number; by_hand_units?: string[]; by_hand_shared?: boolean }

@@ -1131,6 +1131,19 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)
 	var overrode *store.Overrode
 	var cut []string
+	resume := func() {}
+	if r, err := s.get(id); err != nil {
+		return api.Detail{}, err
+	} else if notForPicker(c, &r) == nil && r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil {
+		if resume, err = s.Builder.stopFor(r, c.User); err != nil {
+			return api.Detail{}, err
+		}
+	}
+	defer func() {
+		if !approved {
+			resume()
+		}
+	}()
 	d, err := s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
 		if err := notForPicker(c, r); err != nil {
 			return err

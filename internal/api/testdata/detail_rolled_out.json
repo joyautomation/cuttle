@@ -355,6 +355,7 @@
       }
     ],
     "end": "done",
+    "unheard": [{"name": "plc-2", "since": "2026-12-10T10:20:00Z"}, {"name": "plc-4"}],
     "has": [
       "dev-1",
       "plc-2",

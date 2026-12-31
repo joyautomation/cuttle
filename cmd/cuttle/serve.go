@@ -219,7 +219,7 @@ func runServe(args []string) int {
 		return 1
 	}
 	defer deps.Store.Close()
-	if warn, err := startSigning(ctx, rem, keys, builder.WhoAtStart(deps.Store), deps.Repo, tokens.Logf); err != nil {
+	if warn, err := startSigning(ctx, rem, keys, builder.WhoAtStart(deps.Store, deps.Repo), deps.Repo, tokens.Logf); err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve: go-aheads:", err)
 		return 1
 	} else if warn != "" {

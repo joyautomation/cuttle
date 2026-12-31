@@ -355,12 +355,14 @@ func TestARolloutBeginsWithTheMerge(t *testing.T) {
 				ck.add(time.Minute)
 			}
 			r := e.want(id, store.ApplyFailed)
-			if !r.Rollout.Stopped() || r.Rollout.Stop.Why != rollout.OwnFailed || r.Shown() != store.ApplyFailed {
+			// It was never pushed, so the next approval takes it along, and it doesn't hold that up.
+			if r.Rollout == nil || r.Rollout.End != store.RolloutNever || r.Shown() != store.ApplyFailed {
 				t.Fatalf("%s, %+v", r.Shown(), r.Rollout)
 			}
 			if !unknown {
+				r.Rollout.End = ""
 				begun(t, r)
-			} else if o := r.Rollout.Try(); o.Commit != r.Merge || o.Boxes != nil || r.Rollout.Stop.Box != "" {
+			} else if o := r.Rollout.Try(); o.Commit != r.Merge || o.Boxes != nil {
 				t.Errorf("%+v", r.Rollout)
 			}
 		})
