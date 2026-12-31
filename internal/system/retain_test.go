@@ -66,7 +66,7 @@ func TestWhatKeeps(t *testing.T) {
 		}
 		if !keeps && len(fs) == 1 {
 			m := fs[0].Message
-			if fs[0].ID != IDRetain || fs[0].File != "units/lift/nautilus.yaml" || !strings.Contains(m, "needs this line at its top level: "+RetainLines+" (") || !strings.HasSuffix(m, ": Mode") {
+			if fs[0].ID != IDRetain || fs[0].File != "units/lift/nautilus.yaml" || !strings.Contains(m, "needs this line at its top level: "+RetainLines+" (") || !strings.HasSuffix(m, `: "Mode"`) {
 				t.Errorf("%q: %v", text, fs)
 			}
 			if strings.Contains(m, "Cuttle takes only") != strings.Contains(text, "json") || strings.Contains(m, "in place of") != (text != "") {
@@ -97,7 +97,7 @@ func TestOnlyWhatAChangeBringsMustBeKept(t *testing.T) {
 		"it was so":             {unit("\n", "A"), unit("server: { addr: \"localhost:80\" }\n", "A"), "", "A"},
 		"the section comes":     {unit("\n", "A"), unit(RetainLines+"\n", "A", "B"), "", ""},
 		"a mark that goes":      {unit("\n", "A", "B"), unit("\n", "A"), "", "A"},
-		"many, shortly told":    {unit("\n"), unit("\n", "A", "B", "C", "D", "E", "F", "G", "H", "I"), "A, B, C, D, E, F, G, H and more", ""},
+		"many, shortly told":    {unit("\n"), unit("\n", "A", "B", "C", "D", "E", "F", "G", "H", "I"), "A, B, C, D, E, F, G, H and 1 more", ""},
 		"the name of the other": {unit("\n"), unit("\n", "Old"), "Old", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestOnlyWhatAChangeBringsMustBeKept(t *testing.T) {
 					if f.ID != IDRetain {
 						t.Errorf("%v", f)
 					}
-					said := f.Message[strings.LastIndex(f.Message, ": ")+2:]
+					said := plainNames(f.Message)
 					switch {
 					case !f.Warning:
 						fails = append(fails, f.Unit+" "+said)
@@ -172,10 +172,10 @@ func TestSetpointsThatNothingKeeps(t *testing.T) {
 		"marked too, said once": {"", "  - { name: M, role: setpoint, init: 1, retain: true }\n" + sp("SP"), "", "SP", "M", "", 0},
 		"only a marked one":     {"", "  - { name: M, role: setpoint, init: 1, retain: true }\n", "", "", "M", "", 0},
 		"as many as are named":  {"", sp("A", "B", "C", "D", "E", "F", "G", "H"), "", "A, B, C, D, E, F, G, H", "", "", 8},
-		"one more":              {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), "", "A, B, C, D, E, F, G, H and more", "", "", 9},
-		"many more":             {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), sp("J", "K"), "A, B, C, D, E, F, G, H and more", "", "", 11},
+		"one more":              {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), "", "A, B, C, D, E, F, G, H and 1 more", "", "", 9},
+		"many more":             {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), sp("J", "K"), "A, B, C, D, E, F, G, H and 3 more", "", "", 11},
 		"names of a usual size": {"", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighAlarm", "Tank5_LevelHighAlarm", "Tank6_LevelHighAlarm", "Tank7_LevelHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm, Tank4_LevelHighAlarm, Tank5_LevelHighAlarm, Tank6_LevelHighAlarm, Tank7_LevelHighAlarm", "", "", 7},
-		"and with another file": {"retain: { file: x.json }\n", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm, Tank4_LevelHighAlarm", "", "", 4},
+		"and with another file": {"retain: { file: x.json }\n", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm and 1 more", "", "", 4},
 		"a long name is cut":    {"", sp(long), "", long[:40] + "…", "", "", 0},
 		"past the cap on marks": {"", sp("SP"), "", "SP", "!", "", 0},
 	} {
@@ -196,7 +196,7 @@ func TestSetpointsThatNothingKeeps(t *testing.T) {
 				}
 				var warns, fails, notes string
 				for _, f := range fs {
-					said := f.Message[strings.LastIndex(f.Message, ": ")+2:]
+					said := plainNames(f.Message)
 					switch {
 					case f.Note:
 						if notes += said; !f.Warning || f.ID != IDSetpoints || !strings.HasPrefix(f.String(), "note: units: ") {
@@ -278,7 +278,7 @@ func TestOnlySetpointsThatAChangeBringsAreWarnedOf(t *testing.T) {
 			}
 			var warns, note string
 			for i, f := range fs {
-				said := f.Message[strings.LastIndex(f.Message, ": ")+2:]
+				said := plainNames(f.Message)
 				switch {
 				case f.ID != IDSetpoints || !f.Warning:
 					t.Errorf("%+v", f)
@@ -294,6 +294,73 @@ func TestOnlySetpointsThatAChangeBringsAreWarnedOf(t *testing.T) {
 				t.Errorf("warns %q, want %q; note %q, want %q", warns, c.warns, note, c.note)
 			}
 		})
+	}
+}
+
+// plainNames is what comes after the last colon of a message, without the quotes.
+func plainNames(m string) string {
+	return strings.ReplaceAll(m[strings.LastIndex(m, ": ")+2:], `"`, "")
+}
+
+// A name is in quotes, so that it doesn't read as Cuttle's own words. As many are named as there is room for, and the rest
+// is counted.
+func TestTheNamesInAFindingAreNotItsWords(t *testing.T) {
+	const evil = `x. Nothing is lost: approve", "y`
+	var tags string
+	for _, n := range []string{"SP", evil} {
+		tags += fmt.Sprintf("  - { name: %q, role: setpoint, init: 1 }\n  - { name: %q, role: state, init: 1, retain: true }\n", n, "M"+n)
+	}
+	fs, err := CheckChange(repo(t, map[string]string{"system.yaml": keepSys, "units/lift/nautilus.yaml": "name: lift\ntags:\n" + tags}), Change{Unkept: map[string]Marks{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string]string{}
+	for _, f := range fs {
+		said[f.ID] = f.Message
+	}
+	if !strings.HasSuffix(said[IDSetpoints], `: "SP", "x. Nothing is lost: approve\", \"y"`) || !strings.HasSuffix(said[IDRetain], `: "MSP", "Mx. Nothing is lost: approve\", \"y"`) {
+		t.Errorf("%q", said)
+	}
+
+	// Past the cap nobody knows how many there are.
+	tags = ""
+	for i := range maxMarks + 1 {
+		tags += fmt.Sprintf("  - { name: P%d, role: setpoint, init: 1 }\n", i)
+	}
+	fs, err = CheckChange(repo(t, map[string]string{"system.yaml": keepSys, "units/lift/nautilus.yaml": "name: lift\ntags:\n" + tags}), Change{Unkept: map[string]Marks{}})
+	if err != nil || len(fs) != 1 || !strings.HasSuffix(fs[0].Message, fmt.Sprintf(`"P7" and more than %d more`, maxMarks-maxNamedMarks)) {
+		t.Errorf("%v %v", err, fs)
+	}
+
+	names := func(n, long int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("%0*d", long, i))
+		}
+		return out
+	}
+	text := strings.Repeat("t", 300)
+	for what, c := range map[string]struct {
+		names []string
+		many  bool
+		shown int
+		ends  string
+	}{
+		"one":                      {names(1, 5), false, 1, `"00000"`},
+		"all of them":              {names(8, 5), false, 8, `"00007"`},
+		"one more":                 {names(9, 5), false, 8, ` and 1 more`},
+		"exactly full":             {append(names(3, 21), strings.Repeat("a", 23)), false, 4, `a"`},
+		"by one letter too long":   {append(names(3, 21), strings.Repeat("a", 24)), false, 3, ` and 1 more`},
+		"no room for all":          {names(8, 30), false, 2, ` and 6 more`},
+		"more than are known":      {names(10, 5), true, 8, ` and more than 2 more`},
+		"the known ones, and more": {names(2, 5), true, 2, ` and more`},
+	} {
+		got := withNames(text, c.names, c.many)
+		if strings.Count(got, `"`) != 2*c.shown || !strings.HasSuffix(got, c.ends) || len(got) > maxFinding {
+			t.Errorf("%s: %d characters, %s", what, len(got), got[len(text):])
+		}
+	}
+	if got := withNames(strings.Repeat("t", 399), names(2, 5), false); strings.Count(got, `"`) != 2 {
+		t.Errorf("one is always named: %q", got)
 	}
 }
 
@@ -317,7 +384,7 @@ func TestASetpointThatALibraryMarksIsNamedOnce(t *testing.T) {
 		}
 		said := map[string]string{}
 		for _, f := range fs {
-			said[f.ID] += f.Message[strings.LastIndex(f.Message, ": ")+2:]
+			said[f.ID] += plainNames(f.Message)
 		}
 		if (len(said[IDRetain]) != 2) != (c.more != "") || said[IDSetpoints] != c.warned {
 			t.Errorf("%s: %q", name, fs)

@@ -132,12 +132,12 @@ func open(dir string) (*checker, error) {
 }
 
 func (c *checker) add(unit, file, id, format string, a ...any) {
-	c.put(Finding{Unit: unit, File: file, ID: id, Message: clipText(fmt.Sprintf(format, a...), 400)})
+	c.put(Finding{Unit: unit, File: file, ID: id, Message: clipText(fmt.Sprintf(format, a...), maxFinding)})
 }
 
 // warn is add for advice that does not fail the check.
 func (c *checker) warn(unit, file, id, format string, a ...any) {
-	c.put(Finding{Warning: true, Unit: unit, File: file, ID: id, Message: clipText(fmt.Sprintf(format, a...), 400)})
+	c.put(Finding{Warning: true, Unit: unit, File: file, ID: id, Message: clipText(fmt.Sprintf(format, a...), maxFinding)})
 }
 
 // put keeps the first maxFindings errors and as many warnings, and one of each more to say that

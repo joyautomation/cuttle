@@ -32,7 +32,7 @@ type Adapter interface {
 // Job is one round's work.
 type Job struct {
 	Dir     string // the agent's plain tree (no .git), the only writable path
-	Context string // a host dir bound read-only at /cuttle: context.md, naut-guide.md and attachments/
+	Context string // a host dir bound read-only at /cuttle: context.md, naut-*.md and attachments/
 	Brief   string
 	Model   string
 	// BudgetUSD is the round's budget, above 0: the builder sets it to the
