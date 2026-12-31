@@ -110,6 +110,8 @@ func TestStandsOn(t *testing.T) {
 			files{"nautilus.yaml": parts, "tests/tune.md": "1", "programs/io.yaml": "1", "w_test.yaml": "1", "hmi/plant.yaml": "1", "hmi/asset-types/P.asset.yaml": "1", "hmi/x.json": "1", "tests/eip.json": "1"},
 			files{"nautilus.yaml": parts, "tests/tune.md": "2", "programs/io.yaml": "2", "w_test.yaml": "2", "hmi/plant.yaml": "2", "hmi/asset-types/P.asset.yaml": "2", "hmi/x.json": "2", "tests/eip.json": "2"}, nil,
 			[]string{byHand + `"hmi/asset-types/P.asset.yaml", "hmi/plant.yaml", "programs/io.yaml", "tests/eip.json", "tests/tune.md", "w_test.yaml".`}},
+		"a new part, with its file among the tests": {files{"nautilus.yaml": "name: a"}, files{"nautilus.yaml": "io-list: tests/io.yaml", "tests/io.yaml": "1"}, nil,
+			[]string{`New or changed in the manifest, and not read for this list: "io-list".`, byHand + `"tests/io.yaml".`}},
 		"a part goes, with its file": {files{"nautilus.yaml": "io-list: { file: io.yaml, bind: false }\nalarms: { tuning: tests/t.yaml }", "io.yaml": "1", "tests/t.yaml": "1"}, files{"nautilus.yaml": "name: a"}, nil,
 			[]string{`Taken out of the manifest, and not read for this list: "alarms.tuning", "io-list".`, `Deleted files that weren't read for this list: "io.yaml", "tests/t.yaml".`}},
 		"a part goes, beside a file that can't be read": {files{"nautilus.yaml": "io-list: io.yaml"}, files{"nautilus.yaml": "tag-files: [a.yaml]"}, nil, []string{`Taken out of the manifest, and not read for this list: "io-list".`, `Not read: "a.yaml" isn't there.`}},
@@ -284,6 +286,15 @@ func TestStandsOnTakesLittle(t *testing.T) {
 		if c.unread != "" && !slices.Contains(got.Unread, c.unread) {
 			t.Errorf("%s: %q", name, got.Unread)
 		}
+	}
+	// All the values and all the files of a unit have a bound too.
+	last := func(l []api.StandsValue) string { return l[len(l)-1].Sets[0].Now }
+	if got := stands(t, nil, map[string]string{"nautilus.yaml": many})[0]; last(got.Values) != tooLong {
+		t.Errorf("the last of many long values: %s", last(got.Values))
+	}
+	half := "# " + strings.Repeat("x", maxStandsBytes*2/3) + "\n- { name: "
+	if got := stands(t, nil, map[string]string{"nautilus.yaml": "tag-files: [a.yaml, b.yaml]", "a.yaml": half + "A }", "b.yaml": half + "B }"})[0]; len(got.Values) != 1 || len(got.Unread) != 1 {
+		t.Errorf("two large files: %+v", got)
 	}
 	// What is too long to show is still compared as a whole.
 	if got := stands(t, map[string]string{"nautilus.yaml": one}, map[string]string{"nautilus.yaml": one + "name: b\n"}); len(got) != 0 {
