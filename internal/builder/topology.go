@@ -93,7 +93,7 @@ func (b *Builder) tooNew(ctx context.Context, prev, next *system.System) (string
 }
 
 // topology is what the change from base to commit does to the units of the instances, for
-// the person who decides. "" when no unit stops anywhere, or it can't be read (the checks
+// the person who decides. "" when no unit stops anywhere and none is put on one, or it can't be read (the checks
 // say that).
 func (b *Builder) topology(ctx context.Context, base, commit string, changed []string) (string, error) {
 	if b.System == nil || !slices.Contains(changed, "system.yaml") {
@@ -107,10 +107,17 @@ func (b *Builder) topology(ctx context.Context, base, commit string, changed []s
 		return "", nil
 	}
 	var say []string
+	if puts := newlyOn(prev, next); len(puts) > 0 {
+		some := strings.Join(puts[:min(len(puts), 20)], ", ")
+		if len(puts) > 20 {
+			some += fmt.Sprintf(" and %d more", len(puts)-20)
+		}
+		say = append(say, "New in it: "+some)
+	}
 	if stops := system.Stops(prev, next); len(stops) > 0 {
 		say = append(say, "THESE UNITS STOP: "+strings.Join(stops[:min(len(stops), 20)], ", "))
 		if len(stops) > 20 {
-			say[0] += fmt.Sprintf(" and %d more", len(stops)-20)
+			say[len(say)-1] += fmt.Sprintf(" and %d more", len(stops)-20)
 		}
 	}
 	why, err := b.cantFollow(ctx, base, commit)
@@ -121,6 +128,16 @@ func (b *Builder) topology(ctx context.Context, base, commit string, changed []s
 		say = append(say, "This can't be merged: "+why)
 	}
 	return strings.Join(say, ". "), nil
+}
+
+// newlyOn are the units that next puts on an instance and prev has on none, each with its instance.
+func newlyOn(prev, next *system.System) (out []string) {
+	for _, a := range next.Assign {
+		if prev.On(a.Unit) == "" {
+			out = append(out, inQuotes(a.Unit)+" on "+inQuotes(a.On))
+		}
+	}
+	return out
 }
 
 // withTopology adds what topology says to the flag on system.yaml.

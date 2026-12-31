@@ -724,6 +724,20 @@ test('new initial values without effect are said before the approval and after i
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test('a unit that the change adds: nothing ran before', async ({ page }) => {
+	for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+		await page.setViewportSize(size);
+		for (const id of ['r-newunit', 'r-newfailed']) {
+			await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+			await expect(page.getByLabel('Checks', { exact: true })).toContainText('tank is new. The same agent wrote the logic and the tests');
+			if (id === 'r-newunit') await expect(page.getByLabel('Twins', { exact: true })).toContainText('nothing runs that you could compare its twin with');
+			else await expect(page.getByLabel('Result', { exact: true })).toContainText('tank is new, so there is no version to go back to. A revert takes it out.');
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${id}-${size.width}.png`, fullPage: true });
+		}
+	}
+});
+
 test('a round for the drawing: why there was one, and why it is not shown', async ({ page }) => {
 	for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
 		await page.setViewportSize(size);

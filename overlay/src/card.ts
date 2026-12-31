@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
+import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -953,6 +953,24 @@ export function resultHead(a: Apply, shown?: string, g?: RemoteGate, on?: string
 	if (idle) return { tone: 'notice', text: and(a.units.every((u) => u.action === 'none') ? 'Merged.' : 'Applied to every assigned unit.') };
 	return !a.units.length ? { tone: 'notice', text: 'There was no unit to apply it to.' } : { tone: 'ok', text: 'Applied to every unit.' };
 }
+
+/** The units that a change adds. A revert that brings one back is no such change: it ran before. */
+export function newUnits(d: Pick<Detail, 'diff' | 'revert_of'>): string[] {
+	if (d.revert_of) return [];
+	const units = KINDS.flatMap((k) => d.diff[k]).flatMap((f) => (f.change === 'added' && /^units\/([^/]+)\/nautilus\.yaml$/.exec(f.path)?.[1]) || []);
+	return [...new Set(units)].sort();
+}
+const isNew = (units: string[]) => `${some(units.map(clean))} ${units.length === 1 ? 'is' : 'are'} new`;
+/** Beside the checks of a change that adds units. */
+export const newChecks = (units: string[]): string => `${isNew(units)}. The same agent wrote the logic and the tests, so green means that the change agrees with itself, not that it is your plant.`;
+/** Beside the twins, for those of the new units that have one. */
+export function newTwin(units: string[], twins: Twin[]): string {
+	const its = units.filter((u) => twins.some((t) => t.unit === u && t.url));
+	return its.length ? `${isNew(its)}: nothing runs that you could compare ${its.length === 1 ? 'its twin' : 'their twins'} with. Judge ${its.length === 1 ? 'it' : 'them'} by ${its.length === 1 ? 'itself' : 'themselves'}.` : '';
+}
+/** Below the result of a unit whose first start failed. */
+export const newFailed = (units: string[], u: UnitApply): string => (units.includes(u.unit) && !u.ok && !u.commit && !u.rolled_back
+	? `${clean(u.unit)} is new, so there is no version to go back to. A revert takes it out.` : '');
 
 /** Whose result it is when Cuttle ended in the middle of the apply. */
 export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'

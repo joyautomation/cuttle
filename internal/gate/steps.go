@@ -62,7 +62,7 @@ type testEvent struct {
 }
 
 // newNeedsTest tells the agent, and a person, what a unit that the change adds is missing.
-const newNeedsTest = "This unit is new, and a new unit needs a test: add a file <something>_test.yaml to it, with a test for each thing that the request says the unit does"
+const newNeedsTest = "This unit is new, and a new unit needs a test that naut runs: put right the suite file that is named above, if one is, or add a file <something>_test.yaml to the unit, with a test for each thing that the request says it does"
 
 // maxFailed is how many failed cases of a unit the card lists.
 const maxFailed = 50

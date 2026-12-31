@@ -4,7 +4,7 @@
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { askedBeside, besideText, drawingLine, drawingNotes } from './card';
-	import { changeLines, reportedState } from './card';
+	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
@@ -216,6 +216,7 @@
 	const forDrawing = $derived(d ? drawingLine(d) : undefined);
 	const drawn = $derived(d ? drawingNotes(d) : undefined);
 	const reqs = $derived(round ? gateByReq(round.gate) : []);
+	const added = $derived(d ? newUnits(d) : []);
 	const unseen = $derived(screenNotices(round));
 	const moves = $derived(d?.moves ? movesOf(d.moves) : undefined);
 	const beside = $derived(d ? askedBeside(d) : undefined);
@@ -414,6 +415,7 @@
 	{#if reqs.length}
 		<section aria-label="Checks">
 			<h3>Checks by requirement</h3>
+			{#if added.length}<p class="notice">{newChecks(added)}</p>{/if}
 			{#each reqs as r}
 				<div class="req">
 					<b>{clean(r.req) || 'No requirement cited'}</b>
@@ -504,6 +506,7 @@
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(unitSaid(u))}{u.error ? ` (${clean(u.error)})` : ''}</p>
 					{@const runs = runsNow(d, u.unit, inst)}
 					{#if runs}<p class="unit">{runs}</p>{/if}
+					{#if newFailed(added, u)}<p class="unit">{newFailed(added, u)}</p>{/if}
 					{@const undone = undoneText(u)}
 					{#if undone}
 						<div class="notice" role="note" aria-label="Saved values of {clean(u.unit)}">
@@ -546,6 +549,7 @@
 	{#if d.twins.length}
 		<section aria-label="Twins"><h3>Try it</h3>
 			{#each d.twins as t}{#if safeHref(t.url)}<a href={safeHref(t.url)} target="_blank" rel="noopener">Twin of {clean(t.unit)}</a>{' '}{/if}{/each}
+			{#if newTwin(added, d.twins)}<p class="notice">{newTwin(added, d.twins)}</p>{/if}
 			<TwinNotes twins={d.twins} />
 		</section>
 	{/if}

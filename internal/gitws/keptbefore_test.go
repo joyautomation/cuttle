@@ -61,7 +61,7 @@ func TestAUnitGetsItsPlaceBack(t *testing.T) {
 		"by a merge key":             {main: lift("b: &b { retain: {} }\n<<: *b\n", bare), red: unknown},
 		"nothing after it, now":      {main: lift(empty, "retain:\n"), red: before},
 		"a file, now":                {main: lift(bare, "retain: { file: x }\n"), red: before},
-		"deleted and made again":     {main: lift(empty, ""), red: before},
+		"deleted and made again":     {main: lift(empty, ""), red: "sets: retain (" + keyMeans["retain"] + ")" + placeBefore.words()},
 		"deleted, and back without":  {main: lift(empty, "", bare), red: before},
 		"deleted, never had one":     {main: lift(bare, "", "name: x\n")},
 		"it doesn't parse":           {main: lift("a: [\n", bare), red: unknown},

@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
@@ -96,8 +97,10 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		return nil, err
 	}
 	changed := map[string]bool{}
+	added := map[string]bool{}
 	for _, c := range names {
 		changed[c.path] = true
+		added[c.path] = c.change == api.Added
 	}
 	a, err := r.unitYAML(ctx, from)
 	if err != nil {
@@ -191,6 +194,15 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		}
 		if len(keys) > 0 {
 			sort.Strings(keys)
+			if added[p] && added[unit+"/nautilus.yaml"] {
+				for i, k := range keys {
+					if means := keyMeans[k]; means != "" {
+						keys[i] += " (" + means + ")"
+					}
+				}
+				out = append(out, builder.KeyChange{Path: p, Why: "sets: " + strings.Join(keys, ", ") + why, New: true})
+				continue
+			}
 			out = append(out, builder.KeyChange{Path: p, Why: "changed: " + strings.Join(keys, ", ") + why})
 		}
 	}
@@ -219,6 +231,12 @@ func (r *Repo) ManifestKeys(ctx context.Context, from, to string) ([]builder.Key
 		out = append(out, builder.KeyChange{Path: c, Why: hits[c]})
 	}
 	return out, nil
+}
+
+// keyMeans says what a key that a new unit sets is for, where that is one thing.
+var keyMeans = map[string]string{
+	"journal": "where naut writes the history of alarms",
+	"retain":  "which values naut keeps over a restart",
 }
 
 // topRetain is the path in keys.vals of a manifest's retain: section.

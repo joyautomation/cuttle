@@ -1395,3 +1395,30 @@ describe('the round for the drawing', () => {
 		expect(drawingLine(fx('detail_review'))).toBeUndefined();
 	});
 });
+
+import { newChecks, newFailed, newTwin, newUnits } from './card';
+import type { FileDiff } from './types';
+describe('a unit that the change adds', () => {
+	const file = (path: string, change: FileDiff['change'] = 'added') => ({ path, change, unified: '', binary: false }) as unknown as FileDiff;
+	const diff = (...config: FileDiff[]) => ({ screens: [], logic: [], tests: [], config, system: [file('system.yaml', 'modified')] }) as Detail['diff'];
+	it('is one whose manifest is added, and not by a revert', () => {
+		const d = diff(file('units/tank/nautilus.yaml'), file('units/tank/more.yaml'), file('units/lift/nautilus.yaml', 'modified'), file('units/lift/x/nautilus.yaml'), file('units/fan/nautilus.yaml'));
+		expect(newUnits({ diff: d })).toEqual(['fan', 'tank']);
+		expect(newUnits({ diff: d, revert_of: 'r-1' })).toEqual([]);
+		expect(newUnits({ diff: diff() })).toEqual([]);
+	});
+	it('has nothing that its checks and its twin are held against', () => {
+		expect(newChecks(['tank'])).toMatch(/^tank is new\. .*agrees with itself, not that it is your plant\.$/);
+		expect(newChecks(['fan', 'ta\u202enk'])).toMatch(/^fan, tank are new\. /);
+		const twin = (unit: string, url = 'https://x') => ({ unit, url });
+		expect(newTwin(['tank'], [twin('tank'), twin('lift')])).toBe('tank is new: nothing runs that you could compare its twin with. Judge it by itself.');
+		expect(newTwin(['fan', 'tank'], [twin('tank'), twin('fan')])).toBe('fan, tank are new: nothing runs that you could compare their twins with. Judge them by themselves.');
+		expect(newTwin(['tank'], [twin('lift')])).toBe('');
+		expect(newTwin(['tank'], [twin('tank', '')])).toBe(''); // there is none, and its note says why
+	});
+	it('has no version to go back to when it fails', () => {
+		const u = (o: object) => ({ unit: 'tank', action: 'start', ok: false, error: 'x', commit: '', rolled_back: false, at: '', ...o }) as Parameters<typeof newFailed>[1];
+		expect(newFailed(['tank'], u({}))).toBe('tank is new, so there is no version to go back to. A revert takes it out.');
+		for (const [units, o] of [[['fan'], {}], [['tank'], { ok: true }], [['tank'], { commit: 'c1' }], [['tank'], { rolled_back: true }]] as const) expect(newFailed([...units], u(o))).toBe('');
+	});
+});
