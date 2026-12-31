@@ -38,6 +38,7 @@ type box struct {
 	main        string              // its commit
 	last        goahead.Record      // the newest record, and its commit and hash
 	lastC, prev string
+	also        []goahead.PublicKey // other builders whose keys the box carries
 
 	state string
 	plant *plant
@@ -98,7 +99,7 @@ func (b *box) fresh() {
 }
 
 func (b *box) join() Join {
-	return Join{System: b.key.System, Instance: "b", Builders: []goahead.PublicKey{b.key.Public()}, Made: time.Now(),
+	return Join{System: b.key.System, Instance: "b", Builders: append([]goahead.PublicKey{b.key.Public()}, b.also...), Made: time.Now(),
 		Last: Last{Term: b.last.Term, Number: b.last.Number, Hash: b.prev, Key: b.last.Key}}
 }
 

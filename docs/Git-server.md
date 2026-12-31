@@ -247,7 +247,8 @@ manifest keep a unit from naming paths on the machine.**
 ### What it obeys, and what not
 
 It runs a version only if a carried key signed it for this instance, the go-ahead is newer than every one before and follows
-them without a gap, and the files are exactly the signed ones, at every start of a unit. It also refuses a version that
+them without a gap, and the files are exactly the signed ones, at every start of a unit. If it was off, it holds each
+go-ahead that it missed to the same rules, also to the one that a term belongs to one builder's key. It also refuses a version that
 `cuttle check` refuses, even a signed one. **Whatever is refused, or can't be reached, leaves the units running as they are.**
 
 - **The server is gone:** the units run on. After a restart it waits 15 seconds for the server and then starts them on the
