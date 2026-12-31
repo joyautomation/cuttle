@@ -34,7 +34,10 @@ func TestReaders(t *testing.T) {
 		}), "prod", []string{"a", "cons"}, true},
 		"one that can't be read":   {with(func(m map[string]string) { m["units/bad/nautilus.yaml"] = "{" }), "prod", []string{"cons"}, false},
 		"an import without a file": {with(func(m map[string]string) { delete(m, "units/cons/sparkplug_manifest.yaml") }), "prod", nil, false},
-		"an import by OPC UA":      {with(func(m map[string]string) { m["units/cons/field.yaml"] = "driver: {type: opcua-client}\n" }), "prod", nil, false},
+		"an import without a group": {with(func(m map[string]string) {
+			m["units/cons/field.yaml"] = "driver: {type: sparkplug-host, manifest: sparkplug_manifest.yaml}\n"
+		}), "prod", nil, false},
+		"an import by OPC UA": {with(func(m map[string]string) { m["units/cons/field.yaml"] = "driver: {type: opcua-client}\n" }), "prod", nil, false},
 	} {
 		got, sure, err := Readers(repo(t, c.files), c.unit)
 		if err != nil || sure != c.sure || !slices.Equal(got, c.want) {
