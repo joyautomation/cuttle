@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { stateLabel, waitsFor } from './panel';
-	import { approveLabel, fileLabel, moved, openStep, planProblem, planSays, proposed, stepsEdited, toSend, waitsElsewhere } from './plan';
+	import { approveLabel, fileLabel, moved, openStep, planProblem, planSays, proposed, stepsEdited, toSend, waitsElsewhere, onlyMerged } from './plan';
 	import { clean } from './safe';
 	import type { Draft } from './drafts.svelte';
 	import { when } from './card';
@@ -107,6 +107,7 @@
 			{/each}
 		</ol>
 		{#if waitsElsewhere(view)}<p>A step that waits only for other instances to confirm it counts as applied.</p>{/if}
+		{#if onlyMerged(view)}<p>A step that says Merged changed only units that no instance ran then. The plan goes on after it.</p>{/if}
 		{#if view.end}
 			<div class="actions">
 				{#if sure}

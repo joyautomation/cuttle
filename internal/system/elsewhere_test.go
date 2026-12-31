@@ -71,23 +71,24 @@ func TestElsewhere(t *testing.T) {
 	for name, c := range map[string]struct {
 		prev, next, touched string
 		away                []contract.Elsewhere
-		noneHere            bool
+		local               bool
 	}{
 		"nothing runs it":            {base, base, "", nil, false},
-		"only here":                  {base, base, "here", nil, false},
-		"only elsewhere":             {base, base, "far", []contract.Elsewhere{on("far", "b")}, true},
-		"both":                       {base, base, "here far", []contract.Elsewhere{on("far", "b")}, false},
-		"assigned elsewhere":         {"{unit: here, on: a}", base, "", []contract.Elsewhere{on("far", "b")}, true},
-		"taken off elsewhere":        {base, "{unit: here, on: a}", "", []contract.Elsewhere{off("far", "b")}, true},
-		"moved away from here":       {base, "{unit: here, on: b}, {unit: far, on: b}", "", []contract.Elsewhere{on("here", "b")}, false},
-		"moved here":                 {base, "{unit: here, on: a}, {unit: far, on: a}", "", []contract.Elsewhere{off("far", "b")}, false},
-		"moved between two others":   {base, "{unit: here, on: a}, {unit: far, on: c}", "", []contract.Elsewhere{on("far", "c"), off("far", "b")}, true},
+		"only here":                  {base, base, "here", nil, true},
+		"only elsewhere":             {base, base, "far", []contract.Elsewhere{on("far", "b")}, false},
+		"both":                       {base, base, "here far", []contract.Elsewhere{on("far", "b")}, true},
+		"assigned elsewhere":         {"{unit: here, on: a}", base, "", []contract.Elsewhere{on("far", "b")}, false},
+		"taken off elsewhere":        {base, "{unit: here, on: a}", "", []contract.Elsewhere{off("far", "b")}, false},
+		"moved away from here":       {base, "{unit: here, on: b}, {unit: far, on: b}", "", []contract.Elsewhere{on("here", "b")}, true},
+		"moved here":                 {base, "{unit: here, on: a}, {unit: far, on: a}", "", []contract.Elsewhere{off("far", "b")}, true},
+		"moved between two others":   {base, "{unit: here, on: a}, {unit: far, on: c}", "", []contract.Elsewhere{on("far", "c"), off("far", "b")}, false},
+		"taken off here":             {base, "{unit: far, on: b}", "", nil, true},
 		"a unit nobody is assigned":  {base, base, "spare", nil, false},
-		"a file that every unit has": {base, base, "here far spare", []contract.Elsewhere{on("far", "b")}, false},
+		"a file that every unit has": {base, base, "here far spare", []contract.Elsewhere{on("far", "b")}, true},
 	} {
-		away, noneHere := Elsewhere(sys(c.prev), sys(c.next), "a", func(u string) bool { return strings.Contains(" "+c.touched+" ", " "+u+" ") })
-		if !reflect.DeepEqual(away, c.away) || noneHere != c.noneHere {
-			t.Errorf("%s: %v %v, want %v %v", name, away, noneHere, c.away, c.noneHere)
+		away, local := Elsewhere(sys(c.prev), sys(c.next), "a", func(u string) bool { return strings.Contains(" "+c.touched+" ", " "+u+" ") })
+		if !reflect.DeepEqual(away, c.away) || local != c.local {
+			t.Errorf("%s: %v %v, want %v %v", name, away, local, c.away, c.local)
 		}
 	}
 	// Without a readable system.yaml before the change, only what it touches is named.
