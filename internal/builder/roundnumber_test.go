@@ -56,7 +56,7 @@ func TestTheNumberOfAnAnsweredRoundIsNotGivenAgain(t *testing.T) {
 	if x.N != 3 {
 		t.Errorf("it is round %d, and the answer is to round %d", x.N, r.Answers[0].Round)
 	}
-	if a := askedBeside(r, x.N); a == nil || a.N != x.N {
+	if a := AskedBeside(r, x.N); a == nil || a.N != x.N {
 		t.Errorf("nobody is shown what it asked: %+v", a)
 	}
 
