@@ -590,7 +590,8 @@ func (r *Remote) today(ctx context.Context, commit, why string, logf func(string
 
 // pushSigned is PushMain with a key: nil only when the server has main at commit and a
 // go-ahead that names it, or takes no go-ahead and there is one instance. Only the instances that
-// may have commit (Order) are brought to it; the same commit again, when more of them may, brings those there too.
+// may have commit (Order) are brought to it, and with them every new one; the same commit again, when more of
+// them may, brings those there too. When none may, that is a refusal, also with main there already.
 func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	s := r.sign
 	s.mu.Lock()
@@ -606,6 +607,7 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	}
 	last, err := r.settle(ctx, srv, several)
 	if err == nil {
+		several = s.several(ctx, instances) // settle can have taken up another last one
 		// Asked this late, a stop that was saved while the server was looked at still counts.
 		to, werr := s.mayHave(ctx, commit)
 		if werr != nil {
@@ -711,8 +713,9 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 // main that both have is put there.
 //
 // It runs at every start and before each change, so it takes nothing further that has begun: a go-ahead
-// that brought head to some of the instances, or that names several versions, stays as it is. Where none
-// has head, as when somebody let main in by hand, it goes to those that may have it, and to nobody else.
+// that names several versions stays as it is. Where nobody has head and the server has it as main, it goes to
+// those that may have it, and to nobody else: somebody pushed main by hand, or the server took main alone from
+// a push for some of them.
 func (r *Remote) ready(ctx context.Context, head string) error {
 	s := r.sign
 	s.mu.Lock()
@@ -744,7 +747,10 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 		}
 		return nil
 	}
-	if anyAt(last.rec.Instances, head) || last.mixed() {
+	if last.mixed() {
+		if !anyAt(last.rec.Instances, head) {
+			s.logf("remote: the git server's main is %s, and no instance may have it yet: the go-ahead number %d stays as it is", head, last.rec.Number)
+		}
 		return nil
 	}
 	k, err := s.next(ctx, last, head, all)

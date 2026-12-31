@@ -197,6 +197,32 @@ func TestAMainByHandAsksWhoMayHaveIt(t *testing.T) {
 	}
 }
 
+// The server refuses a push for one instance and has its main all the same. The next start names that version for
+// nobody else, and the go-ahead that waited is the one that lands.
+func TestAServerThatKeepsMainOfARefusedPush(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("f", "two")
+	g.hook("pre-receive", "exit 1")
+	if g.rollout("plc-1") == nil {
+		t.Fatal("it went through")
+	}
+	g.hook("pre-receive", "")
+	waits := g.goRefs()["pending"]
+	g.server("fetch", "-q", g.sys, v2+":refs/heads/main")
+	g.open()
+	g.r.Order(says("plc-1"))
+	if warn, err := g.r.StartSigning(ctx, v2); warn != "" || err != nil {
+		t.Fatal(warn, err)
+	}
+	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+	if waits == "" || g.at(goRef) != waits {
+		t.Errorf("the go-ahead is %s, and %s waited", g.at(goRef), waits)
+	}
+}
+
 // One that comes with a change that nobody may have doesn't take main to the git server.
 func TestAnInstanceThatComesTakesNoMainAlong(t *testing.T) {
 	t.Parallel()
@@ -206,6 +232,34 @@ func TestAnInstanceThatComesTakesNoMainAlong(t *testing.T) {
 	g.merge("system.yaml", fourInstances)
 	g.refused(g.rollout(), "no instance may have this version yet")
 	g.names(v1, all("plc-1 plc-2 plc-3", v1))
+}
+
+// A version is tried again as a new commit with the same files. Cuttle ends when that is on main here, and nothing is
+// signed for it: a start leaves everybody where it was, and the next push names it for those that may have it.
+func TestAKillBetweenANewTryAndItsGoAhead(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	v2 := g.merge("f", "two")
+	g.ok(g.rollout("plc-1", "plc-2"))
+	v3 := git(t, g.sys, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", v2+"^{tree}", "-p", v2, "-m", "again")
+	git(t, g.sys, "update-ref", "refs/heads/main", v3)
+	g.main = v3
+	if v3 == v2 || git(t, g.sys, "rev-parse", v2+"^{tree}") != git(t, g.sys, "rev-parse", v3+"^{tree}") {
+		t.Fatal("it isn't a new commit with the same files")
+	}
+	for range 2 {
+		g.open()
+		g.r.Order(says("plc-1", "plc-2"))
+		if warn, err := g.r.StartSigning(ctx, v3); warn != "" || err != nil {
+			t.Fatal(warn, err)
+		}
+		g.ok(g.r.CheckMain(ctx, v3))
+		g.names(v2, map[string]string{"plc-1": v2, "plc-2": v2, "plc-3": v1})
+	}
+	g.ok(g.rollout("plc-1", "plc-2"))
+	g.names(v3, map[string]string{"plc-1": v3, "plc-2": v3, "plc-3": v1})
 }
 
 func TestAnInstanceThatIsTakenOutGoesLast(t *testing.T) {

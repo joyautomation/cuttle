@@ -968,3 +968,51 @@ func TestUndone(t *testing.T) {
 		t.Errorf("not cut: %d names, %d more", len(l.Names), l.More)
 	}
 }
+
+// A version that failed is tried again as a new commit with the same files. That start is like any other of a new
+// version: on the values that the unit has now, and none of what the failed try left.
+func TestTheSameFilesInANewCommitStartOnTheValuesOfNow(t *testing.T) {
+	for _, well := range []bool{true, false} {
+		s := newSavedHost(t)
+		s.runsA()
+		s.failedSaves()
+		if ua := s.apply("c2", "c1", nil); ua.OK || !ua.RolledBack || s.has() != stateA {
+			t.Fatalf("the first try: %+v, on %s", ua, s.has())
+		}
+		now := strings.Replace(stateA, "71.5", "73", 1)
+		s.saves(now)
+		if !well {
+			s.r.Host = sickHost{s.h, map[string]bool{"c2": true, "c3": true}}
+			s.r.HealthWait = 700 * time.Millisecond
+			res, err := s.r.Apply(s.h.Ctx, contract.ApplyRequest{Commit: "c3"})
+			if err != nil || len(res.Units) != 1 {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if ua := res.Units[0]; ua.OK || !ua.RolledBack || ua.Commit != "c1" || s.has() != now {
+				t.Errorf("another failure: %+v, on %s", ua, s.has())
+			}
+			continue
+		}
+		ua := s.apply("c3", "", nil)
+		if !ua.OK || ua.Commit != "c3" || ua.NoCopy || ua.NotBack || ua.Undone != nil || s.has() != now {
+			t.Errorf("the second try: %+v, on %s", ua, s.has())
+		}
+		// What it says of the values is what the first try of a version says, whatever this naut can tell.
+		first := newSavedHost(t)
+		first.runsA()
+		first.saves(now)
+		lines := func(ua contract.UnitApply) string {
+			var all []any
+			for _, l := range []*contract.Lost{ua.Lost, ua.Stays} {
+				if l != nil {
+					all = append(all, l.Lines)
+				}
+			}
+			b, _ := json.Marshal(all)
+			return string(b)
+		}
+		if got, want := lines(ua), lines(first.apply("c3", "", nil)); got != want {
+			t.Errorf("the second try says %s, a first one %s", got, want)
+		}
+	}
+}

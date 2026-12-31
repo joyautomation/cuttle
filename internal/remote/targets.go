@@ -41,8 +41,8 @@ func (s *signing) mayHave(ctx context.Context, commit string) (may, error) {
 //   - One that to has, or that last doesn't name, gets commit. A new one can't be named at a
 //     version from before it.
 //   - Any other keeps what last says of it, to the letter.
-//   - One that commit takes out keeps its version until no other instance has an older one: left
-//     out, it looks at every version in the go-ahead, and refuses it if one of them declares it.
+//   - One that commit takes out keeps its version until no other instance has an older one, and to
+//     has it: left out, it looks at every version in the go-ahead, and refuses it if one of them declares it.
 //
 // nil: none of them may have commit, or had it before, so nothing is signed for it, not even for one that is
 // new. The first go-ahead of all has everybody at commit, as nobody has another version to keep.
