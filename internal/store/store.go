@@ -113,6 +113,19 @@ func (r *Request) Latest() *Round {
 	return &r.Rounds[len(r.Rounds)-1]
 }
 
+// NextN is the number of the next round. A round that asked and was answered can be dropped later, while
+// its answers stay: its number isn't given again, as they would count for the round that got it.
+func (r *Request) NextN() int {
+	n := 0
+	if l := r.Latest(); l != nil {
+		n = l.N
+	}
+	for _, a := range r.Answers {
+		n = max(n, a.Round)
+	}
+	return n + 1
+}
+
 // CheckApprove decides whether the reviewer's approval of round, commit and
 // tree can be taken, in this order:
 //
