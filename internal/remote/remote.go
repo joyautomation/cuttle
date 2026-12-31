@@ -353,22 +353,29 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 }
 
 // firstError is git's first line that says why it failed, in small letters. What a server said is never in front of it:
-// it comes after "remote:", or after git's own "fatal: remote error:" or "error: remote unpack failed:", where it can
-// have more lines, which look like git's.
+// it comes after "remote:", or in a line of git's that quotes it and after that, as it can have more lines, which look
+// like git's. With such a line first there is none.
 func firstError(errs string) string {
 	for l := range strings.Lines(strings.ToLower(errs)) {
-		if strings.HasPrefix(l, "fatal:") || strings.HasPrefix(l, "error:") {
-			return strings.TrimSpace(l)
+		if !strings.HasPrefix(l, "fatal:") && !strings.HasPrefix(l, "error:") &&
+			!(strings.HasPrefix(l, "git") && strings.Contains(l, ": error while loading shared libraries:")) {
+			continue
 		}
+		for _, quotes := range []string{"fatal: remote error:", "error: remote unpack", "error: unable to parse remote", "error: invalid ref status from remote"} {
+			if strings.HasPrefix(l, quotes) {
+				return ""
+			}
+		}
+		return strings.TrimSpace(l)
 	}
 	return ""
 }
 
-// outOfMemory reports whether git ended for want of memory, also of none for the stack of a thread.
+// outOfMemory reports whether git ended for want of memory: for its data, a thread, a process, a mapped file or a library.
 func outOfMemory(errs string) bool {
 	l := firstError(errs)
-	return slices.ContainsFunc([]string{"fatal: out of memory", "fatal: mmap failed: cannot allocate memory",
-		"error: cannot create async thread: ", "fatal: unable to create thread: "}, func(p string) bool { return strings.HasPrefix(l, p) })
+	return slices.ContainsFunc([]string{"out of memory", "cannot allocate memory", "resource temporarily unavailable", "failed to map segment"},
+		func(p string) bool { return strings.Contains(l, p) })
 }
 
 // tooLarge reports whether a helper of git ended as a file that it wrote came to the limit on size (SIGXFSZ).

@@ -24,15 +24,22 @@ func TestCuttlesOwnLimitIsNoRefusal(t *testing.T) {
 		says, prints string
 		own          bool
 	}{
-		"git's own words":     {"fatal: Out of memory, malloc failed (tried to allocate 10 bytes)\nerror: remote unpack failed: eof before pack header\n" + rejected, "", true},
-		"the server's words":  {"remote: this server is out of memory\nremote: fatal: Out of memory\n" + rejected, "", false},
-		"a warning before it": {"warning: suboptimal pack - out of memory\n" + rejected, "", false},
-		"no thread":           {"error: cannot create async thread: Resource temporarily unavailable\nfatal: send-pack: unable to fork off sideband demultiplexer\n" + rejected, "", true},
-		"no thread to pack":   {"fatal: unable to create thread: Resource temporarily unavailable\n" + rejected, "", true},
-		"no mapped file":      {"fatal: mmap failed: Cannot allocate memory\n" + rejected, "", true},
-		"a server's error":    {"fatal: remote error: access denied\nfatal: Out of memory", "", false},
-		"a server's status":   {"error: remote unpack failed: access denied\nfatal: Out of memory", "", false},
-		"what git prints":     {"error: failed to push some refs", "!\tabc:refs/heads/main\t[remote rejected] (bad\nfatal: Out of memory)", false},
+		"git's own words":      {"fatal: Out of memory, malloc failed (tried to allocate 10 bytes)\nerror: remote unpack failed: eof before pack header\n" + rejected, "", true},
+		"the server's words":   {"remote: this server is out of memory\nremote: fatal: Out of memory\n" + rejected, "", false},
+		"a warning before it":  {"warning: suboptimal pack - out of memory\n" + rejected, "", false},
+		"no thread":            {"error: cannot create async thread: Resource temporarily unavailable\nfatal: send-pack: unable to fork off sideband demultiplexer\n" + rejected, "", true},
+		"no thread to pack":    {"fatal: unable to create thread: Resource temporarily unavailable\n" + rejected, "", true},
+		"no mapped file":       {"fatal: mmap failed: Cannot allocate memory\n" + rejected, "", true},
+		"no process":           {"error: cannot fork() for git-remote-https: Cannot allocate memory\n" + rejected, "", true},
+		"no room to unpack":    {"fatal: inflateInit: out of memory (no message)\n" + rejected, "", true},
+		"no library":           {"git-remote-https: error while loading shared libraries: libc.so.6: failed to map segment from shared object\n" + rejected, "", true},
+		"a server that quotes": {"fatal: remote error: access denied: Out of memory", "", false},
+		"a status of its own":  {"error: unable to parse remote unpack status: access denied: Cannot allocate memory", "", false},
+		"a ref's status":       {"error: invalid ref status from remote: access denied: Out of memory", "", false},
+		"its unpacker":         {"error: remote unpack failed: Out of memory\n" + rejected, "", false},
+		"a server's error":     {"fatal: remote error: access denied\nfatal: Out of memory", "", false},
+		"a server's status":    {"error: remote unpack failed: access denied\nfatal: Out of memory", "", false},
+		"what git prints":      {"error: failed to push some refs", "!\tabc:refs/heads/main\t[remote rejected] (bad\nfatal: Out of memory)", false},
 	} {
 		f := newFixture(t, nil)
 		f.r.git = filepath.Join(t.TempDir(), "git")
