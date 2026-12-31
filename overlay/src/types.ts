@@ -3,7 +3,7 @@
 
 export type State =
 	| 'queued' | 'working' | 'questions' | 'gating' | 'review' | 'approved'
-	| 'applying' | 'applied' | 'applied-here' | 'unconfirmed' | 'merged' | 'rejected' | 'apply-failed' | 'failed' | 'planned';
+	| 'applying' | 'rolling-out' | 'stopped' | 'applied' | 'applied-here' | 'unconfirmed' | 'merged' | 'rejected' | 'apply-failed' | 'failed' | 'planned';
 
 export interface Where {
 	instance?: string; unit?: string; page: string; element?: string; file?: string;
@@ -279,6 +279,9 @@ export interface Detail {
 	 * unit that is down; has: that commit has it. No units: nobody can say what they run. ticked: its first apply was to put
 	 * old values back */
 	apply_again?: AgainOffer; apply_runs?: AgainOffer['units'];
+	rollout?: Rollout;
+	/** what a person can do about it now: seen goes back with the click; not_again: why it can't be tried again */
+	rollout_offer?: { seen: string; can?: ('stop' | 'without' | 'again' | string)[]; not_again?: string };
 	/** what the instances of apply.elsewhere say of the change, for a person at the front; reported_on: as in Summary */
 	reported?: ReportedChange[]; reported_on?: string[];
 	/** on a revert that waits for the git server: what somebody who may change main there types in their clone, one line */
@@ -309,11 +312,22 @@ export interface RemoteGate {
 export interface Waiting {
 	why: 'labels_file' | 'labels' | 'your_runner' | 'blocked' | 'runner' | string; text: string;
 	needs?: string[]; missing?: string[]; owner?: string;
+	/** the request that text names, with why 'rollout' */
+	request?: string;
 }
+/** An instance that a change goes to: the units that it starts or alters there, and those that it takes away. new: it wasn't in the system before; back: it
+ * has what this revert takes out; without: a person said not to wait for it. */
+export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; back?: boolean; without?: boolean }
+export interface RolloutStop { box?: string; unit?: string; why: string; by?: string; at: string }
+/** How a merged change goes from one instance to the next. Only the last try counts; its first box is the builder. end is absent until it is over. */
+export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; by?: string; at: string }[]; stop?: RolloutStop; end?: 'done' | 'reverted' | 'never'; has?: string[] }
+export interface RolloutBrief { has: number; of: number; stopped?: boolean; stopped_at?: string }
 export interface Summary {
 	id: string; title: string; state: State; round: number; cost_usd: number; by: string; elsewhere?: Elsewhere[];
 	/** the instances of elsewhere, when each says now that it runs all of the change and is well, and no merged revert names it */
 	reported_on?: string[];
+	/** while it is on its way from one instance to the next, or stopped there */
+	rollout?: RolloutBrief;
 	created_at: string; updated_at: string; unit: string; flags_count: number;
 	/** the personal access token whose agent filed it for by */
 	via?: string;

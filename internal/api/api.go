@@ -140,6 +140,16 @@ type Summary struct {
 	Plan bool `json:"plan,omitempty"`
 	// PlanNow is Plan.Now of a request that became a plan.
 	PlanNow store.PlanNow `json:"plan_now,omitempty"`
+	// Rollout is there while the change is on its way from one instance to the next, or stopped there.
+	Rollout *RolloutBrief `json:"rollout,omitempty"`
+}
+
+// RolloutBrief is how far a change got, for a row of the list: on Has of Of instances.
+type RolloutBrief struct {
+	Has       int    `json:"has"`
+	Of        int    `json:"of"`
+	Stopped   bool   `json:"stopped,omitempty"`
+	StoppedAt string `json:"stopped_at,omitempty"` // the instance, "" for a stop at none
 }
 
 // ListResponse is GET /requests. NextCursor is empty on the last page.

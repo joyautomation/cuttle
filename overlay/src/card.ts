@@ -141,7 +141,7 @@ const failedStep = (f: FailedStep) => `${f.unit ? f.unit + ': ' : ''}${STEP[f.st
 /** Who took which failed checks upon themselves, once it is approved. A failed apply has words of its own. */
 export function overrodeText(d: Detail): string | undefined {
 	const o = d.decision?.overrode;
-	if (!o || !['approved', 'applying', 'applied', 'applied-here', 'unconfirmed', 'merged'].includes(d.state)) return undefined;
+	if (!o || !['approved', 'applying', 'rolling-out', 'stopped', 'applied', 'applied-here', 'unconfirmed', 'merged'].includes(d.state)) return undefined;
 	return clean(`Approved by ${d.decision!.by} although checks failed (${o.failed.map(failedStep).join('; ')}).`);
 }
 const STEP: Record<string, string> = { check: 'naut check', test: 'tests', 'cuttle-check': 'the check of the system' };
@@ -236,7 +236,7 @@ export function mergeEvents(have: AgentEvent[], more: AgentEvent[], max = 200): 
 }
 
 /** Can the reviewer file a revert? After a merge, whatever the apply result. */
-export const canRevert = (d: Detail): boolean => ['applied', 'applied-here', 'unconfirmed', 'merged', 'apply-failed'].includes(d.state) && !!d.merge;
+export const canRevert = (d: Detail): boolean => ['rolling-out', 'stopped', 'applied', 'applied-here', 'unconfirmed', 'merged', 'apply-failed'].includes(d.state) && !!d.merge;
 
 /** As undoMost in the server: how many changes one revert takes at the most. */
 const MOST_TOGETHER = 8;
@@ -1075,7 +1075,8 @@ export const STOPS = [
 
 /** What Stop does. A go-ahead that the git server has already isn't taken back by it. */
 export const stopWhat = (d: Detail, s: (typeof STOPS)[number]): string => s.phase === 'push' && d.remote?.announced
-	? 'The git server has the go-ahead already, so other instances can run this version, and a stop doesn\'t take it back. Cuttle stops pushing. The change goes to the server\'s main with the next approval, unless you revert it.' : s.what;
+	? 'The git server has the go-ahead already, so other instances can run this version, and a stop doesn\'t take it back. Cuttle stops pushing. '
+		+ (d.rollout && !d.rollout.end ? 'Nothing else lands then until you try this again or revert it.' : 'The change goes to the server\'s main with the next approval, unless you revert it.') : s.what;
 
 /** Stop's button, where the git server has no CI to wait for. */
 export const stopLabel = (d: Detail, s: (typeof STOPS)[number]): string => d.remote?.no_ci && s.phase === 'ci' ? 'Stop waiting for the git server' : s.label;

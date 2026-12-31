@@ -59,6 +59,8 @@ export interface Client {
 	applyNow(id: string, o: ApplyOffer): Promise<Detail>;
 	/** Puts a change that some unit didn't take on the plant once more. result is the number of the result that the card showed. */
 	applyAgain(id: string, result: number): Promise<Detail>;
+	/** Stops a change on its way from one instance to the next, or has it go on. seen is the offer's. */
+	rollout(id: string, what: 'stop' | 'without' | 'again', seen: string): Promise<Detail>;
 	/** Takes on someone else's queued request; text is the picker's own words, all their runner gets. */
 	pickup(id: string, text: string): Promise<Detail>;
 	drop(id: string): Promise<Detail>;
@@ -122,6 +124,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		fileStep: (id, step, last) => act(`/requests/${enc(id)}/plan-step`, json({ step, last })),
 		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
 		applyAgain: (id, result) => act(`/requests/${enc(id)}/apply-again`, json({ result })),
+		rollout: (id, what, seen) => act(`/requests/${enc(id)}/rollout`, json({ do: what, seen })),
 		revert: (id, together) => act(`/requests/${enc(id)}/revert`, together ? json({ together }) : {}),
 		pickup: (id, text) => act(`/requests/${enc(id)}/pickup`, json({ text })),
 		drop: (id) => act(`/requests/${enc(id)}/drop`, {}),

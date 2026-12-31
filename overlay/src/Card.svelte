@@ -6,6 +6,7 @@
 	import { askedBeside, besideText, leftOutOf, type LeftOut, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
+	import { rolloutOf } from './rollout';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Plan from './Plan.svelte';
@@ -83,7 +84,7 @@
 	// What Cuttle's last start did is not in the request: only an ended one can have it.
 	let inst = $state<InstanceEvent>();
 	// So can a revert that is on the plant before its push: it is still applying.
-	const ended = $derived(d?.state === 'applied' || d?.state === 'applied-here' || d?.state === 'unconfirmed' || d?.state === 'merged' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
+	const ended = $derived(d?.state === 'rolling-out' || d?.state === 'stopped' || d?.state === 'applied' || d?.state === 'applied-here' || d?.state === 'unconfirmed' || d?.state === 'merged' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
 	const loadInst = () => client.instance().then((i) => (inst = i), () => {});
 	$effect(() => { void id; void tick; void heard; if (ended) void untrack(loadInst); });
 	const sinceStart = $derived(ended ? startLines(id, inst) : []);
@@ -131,7 +132,7 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix; d.plan = r.plan; d.plan_view = r.plan_view; d.reported = r.reported; d.reported_on = r.reported_on;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.rollout = r.rollout; d.rollout_offer = r.rollout_offer; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix; d.plan = r.plan; d.plan_view = r.plan_view; d.reported = r.reported; d.reported_on = r.reported_on;
 	}
 	// What a unit runs after a change that it didn't take also moves with another request's apply, or by
 	// itself, and no event of this request tells of it.
@@ -213,6 +214,9 @@
 	const onceMore = $derived(d ? againLines(d) : undefined);
 	let sureAgain = $state(''); // the offer that the second step is about
 	const applyAgain = () => { const o = again; sureAgain = ''; return o && act(() => client.applyAgain(d!.id, o.result)); };
+	const going = $derived(d ? rolloutOf(d) : undefined);
+	let sureRoll = $state(''); // the offer that the second step is about, and which click
+	const roll = (what: 'stop' | 'without' | 'again') => { const o = d?.rollout_offer; sureRoll = ''; return o && act(() => client.rollout(d!.id, what, o.seen)); };
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
 	const forDrawing = $derived(d ? drawingLine(d) : undefined);
@@ -440,8 +444,27 @@
 
 	{#if remoteLine}
 		<section class="actions" aria-label="Remote">
-			<p class="notice">{remoteLine}{#if d.remote?.url && safeHref(d.remote.url)}{' '}<a href={safeHref(d.remote.url)} target="_blank" rel="noopener">Open the check</a>{/if}</p>
+			<p class="notice">{remoteLine}{#if d.waiting?.why === 'rollout' && d.waiting.request}{' '}<a href="#/requests/{encodeURIComponent(d.waiting.request)}">Open {clean(d.waiting.request)}</a>{/if}{#if d.remote?.url && safeHref(d.remote.url)}{' '}<a href={safeHref(d.remote.url)} target="_blank" rel="noopener">Open the check</a>{/if}</p>
 			{#if stop}<button disabled={wait} onclick={() => act(() => client.stop(d!.id, stop.phase))}>{stopLabel(d!, stop)}</button><small>{stopWhat(d!, stop)}</small>{/if}
+		</section>
+	{/if}
+	{#if going}
+		{@const seen = d.rollout_offer?.seen ?? ''}
+		<section class="actions" aria-label="From one instance to the next">
+			<h3>From one instance to the next</h3>
+			<p class={going.stopped ? 'bad' : 'notice'}>{going.head}</p>
+			<ul class="boxes">{#each going.lines as l}<li><b>{l.name}</b> <span class={l.tone === 'wait' ? '' : l.tone}>{l.text}</span></li>{/each}</ul>
+			{#each going.notes as n}<p>{n}</p>{/each}
+			{#if going.can.stop}<button disabled={wait} onclick={() => roll('stop')}>Stop here</button><small>{going.can.stop}</small>{/if}
+			{#each [['again', going.can.again, 'Try again', 'Have it go on?'], ['without', going.can.without, `Go on without ${clean(d.rollout?.stop?.box ?? '')}`, 'Go on without knowing how it does there?']] as const as [what, says, label, ask]}
+				{#if says}
+					{#if sureRoll === what + seen}
+						<div class="flag red" role="alert"><p><b>{ask}</b></p><p>{says}</p></div>
+						<button class="reject" disabled={wait} onclick={() => roll(what)}>{label}</button>
+						<button disabled={wait} onclick={() => (sureRoll = '')}>Back</button>
+					{:else}<button disabled={wait} onclick={() => (sureRoll = what + seen)}>{label}</button>{/if}
+				{/if}
+			{/each}
 		</section>
 	{/if}
 	{#if fix}

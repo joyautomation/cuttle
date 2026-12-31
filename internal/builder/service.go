@@ -624,7 +624,18 @@ func summary(r store.Request) api.Summary {
 		away = r.Apply.Elsewhere
 	}
 	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via, FromInstance: r.FromInstance,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r), PlanNow: planNow(r)}
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r), PlanNow: planNow(r), Rollout: rolloutBrief(r.Rollout)}
+}
+
+func rolloutBrief(o *store.Rollout) *api.RolloutBrief {
+	if !o.Open() {
+		return nil
+	}
+	v := &api.RolloutBrief{Stopped: o.Stopped()}
+	if v.Has, v.Of = o.Count(); v.Stopped {
+		v.StoppedAt = o.Stop.Box
+	}
+	return v
 }
 
 // mayRead is the right to read a request's card: Get's check, and

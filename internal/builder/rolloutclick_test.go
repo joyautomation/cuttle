@@ -569,6 +569,38 @@ func TestAStopAsTheUnitsHereAreThrough(t *testing.T) {
 	}
 }
 
+// A row of the list says how far the change got.
+func TestTheListSaysHowFarARolloutIs(t *testing.T) {
+	w := newWorld(t)
+	h := w.approved(map[string]string{every: "h"})
+	row := func() *api.RolloutBrief {
+		t.Helper()
+		l, err := w.service().List(w.ctx, front, api.ListQuery{})
+		w.ok(err)
+		i := slices.IndexFunc(l.Requests, func(r api.Summary) bool { return r.ID == h })
+		return l.Requests[i].Rollout
+	}
+	if o := row(); o != nil {
+		t.Errorf("before its merge: %+v", o)
+	}
+	w.turn()
+	w.turn()
+	if o := row(); o == nil || *o != (api.RolloutBrief{Has: 1, Of: 3}) {
+		t.Errorf("on its way: %+v", o)
+	}
+	w.refuses("b", func() string { return w.get(h).Merge })
+	w.isStopped(h, "b", rollout.Refused)
+	if o := row(); o == nil || *o != (api.RolloutBrief{Has: 2, Of: 3, Stopped: true, StoppedAt: "b"}) {
+		t.Errorf("stopped: %+v", o)
+	}
+	delete(w.off, "b")
+	w.press(h, api.RolloutAgain)
+	w.until(func() bool { return w.get(h).Rollout.End == store.RolloutDone })
+	if o := row(); o != nil {
+		t.Errorf("at its end: %+v", o)
+	}
+}
+
 func TestOnlyAPersonStopsARollout(t *testing.T) {
 	w := newWorld(t)
 	h := w.approved(map[string]string{every: "h"})
