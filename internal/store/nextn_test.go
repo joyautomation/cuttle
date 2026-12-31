@@ -18,6 +18,7 @@ func TestNextN(t *testing.T) {
 		"answered, and there still":            {Request{Rounds: rounds(1, 2), Answers: []Answer{{Round: 1}}}, 3},
 		"answered, and dropped":                {Request{Rounds: rounds(1), Answers: []Answer{{Round: 2}, {Round: 2}}}, 3},
 		"two dropped, the later answered last": {Request{Rounds: rounds(1), Answers: []Answer{{Round: 2}, {Round: 4}}}, 5},
+		"two dropped, the earlier last":        {Request{Rounds: rounds(1), Answers: []Answer{{Round: 3}, {Round: 2}}}, 4},
 		"a number left out before":             {Request{Rounds: rounds(1, 3), Answers: []Answer{{Round: 2}}}, 4},
 	} {
 		if got := c.r.NextN(); got != c.want {

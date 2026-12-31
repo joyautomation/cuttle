@@ -744,7 +744,8 @@ func Record(r store.Request) []byte {
 				by = " (" + byVia(a.By, a.Via) + ")"
 			}
 			q := a.Q
-			if slices.ContainsFunc(r.Rounds, func(x store.Round) bool { return x.N == a.Round && x.QuestionsContained }) {
+			// Not all answers say so themselves: those from before Contained go by their round, as they did then (Land).
+			if a.Contained || slices.ContainsFunc(r.Rounds, func(x store.Round) bool { return x.N == a.Round && x.QuestionsContained }) {
 				q = contain(q, "    ") // further in than "  A:", so none of it reads as one
 			}
 			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", q, by, quoteVia(a.A, a.Via, "  > "))

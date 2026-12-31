@@ -574,6 +574,8 @@ type Answer struct {
 	By string `json:"by,omitempty"`
 	// Via is the personal access token whose agent answered for By.
 	Via string `json:"via,omitempty"`
+	// Contained is the round's QuestionsContained: the round can be dropped, and the record quotes Q for good.
+	Contained bool `json:"contained,omitempty"`
 }
 
 // Comment is a review comment that started another round.

@@ -311,6 +311,15 @@ func TestGetRequestKeepsEveryQuestion(t *testing.T) {
 			t.Errorf("%s: %d of %d questions, truncated %v, %d bytes", name, len(v.Questions), len(qs), v.Truncated, len(s))
 		}
 	}
+	// Also when a later round asked nothing: the room is for the round that did.
+	rs := e.f.detail.Rounds
+	rs[1].Questions, rs[1].Commit = []string{strings.Repeat("why ", 300)}, "c2"
+	e.f.detail.Rounds, e.f.detail.State = append(rs, store.Round{N: 3, Commit: "c3"}), store.Review
+	var v requestView
+	e.into(cs, "get_request", map[string]any{"id": id}, &v)
+	if v.AskedIn != 2 || len(v.Questions) != 1 || v.Questions[0].Text == nil || !strings.Contains(v.Questions[0].Text.Text, strings.TrimSpace(rs[1].Questions[0])) {
+		t.Errorf("the questions of the round before: %+v", v.Questions)
+	}
 }
 
 // Two questions of the same words are told apart by their numbers, in whatever
