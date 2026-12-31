@@ -1149,7 +1149,7 @@ func (r *Remote) runLimited(ctx context.Context, memory, blocks int, a ...string
 }
 
 // runPush is git push, whose git first reads all the refs that the server names: under the limit on memory of a fetch,
-// which leaves room to pack a version. It writes no file here, and one that the server's side writes isn't bounded.
+// which leaves room to pack a version.
 func (r *Remote) runPush(ctx context.Context, a ...string) (string, error) {
 	return r.runLimited(ctx, r.fetch, 0, append([]string{"push", "--porcelain", "--no-verify", pushedSide}, a...)...)
 }

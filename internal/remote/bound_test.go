@@ -233,9 +233,7 @@ func TestAPushHasALimitOnMemory(t *testing.T) {
 func TestTheTokensScriptHasNoLimitOnMemory(t *testing.T) {
 	t.Parallel()
 	exe := filepath.Join(t.TempDir(), "exe")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho \"$1 $(ulimit -S -d)\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, exe, "echo \"$1 $(ulimit -S -d)\"\n")
 	f := newFixture(t, func(c *Config) { c.Exe = exe })
 	hard, err := exec.Command("sh", "-c", "ulimit -H -d").Output()
 	if err != nil {
@@ -328,14 +326,11 @@ func TestGitsErrorsAreCut(t *testing.T) {
 	f := newFixture(t, nil)
 	f.r.git = filepath.Join(t.TempDir(), "git")
 	for code, want := range map[int]int{0: 0, 7: maxErrors} {
-		script := fmt.Sprintf("#!/bin/sh\nhead -c 20000000 /dev/zero | tr '\\0' e >&2 || exit 9\necho out\nexit %d\n", code)
-		if err := os.WriteFile(f.r.git, []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		writeScript(t, f.r.git, fmt.Sprintf("head -c 20000000 /dev/zero | tr '\\0' e >&2 || exit 9\necho out\nexit %d\n", code))
 		out, err := f.r.run(ctx, "x")
 		var ge *gitErr
 		if out != "out\n" || (err != nil) != (code != 0) {
-			t.Errorf("exit %d: %q, %v bytes", code, out, len(fmt.Sprint(err)))
+			t.Errorf("exit %d: %q, %.200s", code, out, fmt.Sprint(err))
 		}
 		if errors.As(err, &ge) && (ge.code != code || strings.Count(ge.text, "e") != want) {
 			t.Errorf("exit %d: exit %d with %d bytes", code, ge.code, len(ge.text))

@@ -87,9 +87,7 @@ func hangs(t *testing.T) (f *fixture, mark string, told chan struct{}) {
 	f = newFixture(t, func(c *Config) { c.URL = url; c.NoCI, c.Checks, c.APIBase, c.Repo = true, nil, "", "" })
 	mark = "CUTTLE_MARK=" + t.TempDir()
 	wrap := filepath.Join(t.TempDir(), "git")
-	if err := os.WriteFile(wrap, []byte("#!/bin/sh\nexport "+mark+"\nexec "+f.r.git+" -c http.sslVerify=false \"$@\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, wrap, "export "+mark+"\nexec "+f.r.git+" -c http.sslVerify=false \"$@\"\n")
 	f.r.git = wrap
 	return f, mark, told
 }
@@ -243,9 +241,7 @@ func TestTheExitCodeOfAGitThatWasEnded(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, nil)
 			f.r.git = filepath.Join(t.TempDir(), "git")
-			if err := os.WriteFile(f.r.git, []byte("#!/bin/sh\ntrap 'exit "+code+"' TERM\necho '! [remote rejected] main' >&2\nwhile :; do sleep 0.05; done\n"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			writeScript(t, f.r.git, "trap 'exit "+code+"' TERM\necho '! [remote rejected] main' >&2\nwhile :; do sleep 0.05; done\n")
 			f.r.cfg.GitTimeout = time.Second
 			_, err := f.r.run(ctx, "merge-base", "--is-ancestor", "a", "b")
 			var ge *gitErr
