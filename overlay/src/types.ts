@@ -178,7 +178,7 @@ export type Steer = { do: 'stop' | 'end' } | { do: 'skip'; step: number; last: s
 /** What the change sets in one unit, read by Cuttle from its manifest; unread: what the list lacks. */
 export interface StandsOn { unit: string; new?: boolean; values?: StandsValue[]; more?: number; unread?: string[] }
 /** Where a value came from: words are the agent's, in quotes. keys: none for all. from: none when it gave no source. */
-export interface StandsSource { keys?: string[]; from?: 'person' | 'assumed'; words?: string; place?: 'request' | 'answer' | 'comment'; /** the request with the plan that they stand on */ plan?: string; why?: 'not-found' | 'proposal' | 'no-why' }
+export interface StandsSource { keys?: string[]; from?: 'person' | 'assumed'; /** a person's own with what stands around them, else the agent's: escaped as inside quotes */ words?: string; before?: string; after?: string; /** the agent's question, when the words are one word and the whole answer */ asked?: string; place?: 'request' | 'answer' | 'comment'; /** the request with the plan that they stand on */ plan?: string; why?: 'not-found' | 'short' | 'proposal' | 'no-why' }
 export interface StandsValue {
 	sources?: StandsSource[];
 	kind: string; name?: string; desc?: string; unit?: string; file: string; is: 'added' | 'modified' | 'deleted';

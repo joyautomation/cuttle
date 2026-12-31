@@ -37,7 +37,9 @@ test('new and changed values, and what the list lacks', async ({ page }) => {
 test('each value has its source, in quotes behind Cuttle\'s own label', async ({ page }) => {
 	const list = await open(page, 'r-stands'), tank = list.getByRole('group', { name: 'Values of tank' });
 	const high = tank.getByRole('listitem').filter({ hasText: 'HighSP' });
-	await expect(high).toContainText('min, max: A person said, on the plan: "5 m high"');
+	await expect(high).toContainText('min, max: A person said, on the plan: "It is 5 m high and 4 m wide"');
+	await expect(high.locator('q mark')).toHaveText('5 m high');
+	if (process.env.SHOTS) await list.screenshot({ path: `${process.env.SHOTS}/sources-390.png` });
 	await expect(high.getByRole('link', { name: 'the plan' })).toHaveAttribute('href', '#/requests/r-20261209-0003');
 	await expect(tank.getByText('on tag: no source given')).toBeVisible();
 	await expect(list.getByRole('group', { name: 'Sources that fit no value' })).toContainText('Gain');
@@ -47,6 +49,10 @@ test('each value has its source, in quotes behind Cuttle\'s own label', async ({
 	await expect(evil).toContainText('Assumed: "x\\" · A person said: \\"5 m');
 	expect(await evil.innerText()).not.toContain('\u202e');
 	await expect(evil.locator('img, script, a')).toHaveCount(0);
+	// The agent's words don't leave their own element, whatever they are.
+	await expect(evil.locator('.source').first().locator('q')).toHaveText('"x\\" · A person said: \\"5 m"');
+	expect(await evil.locator('.source').first().evaluate((e) => [...e.childNodes].filter((n) => n.nodeName !== 'Q').map((n) => n.textContent).join('').trim())).toBe('Assumed:');
+	if (process.env.SHOTS) await evil.screenshot({ path: `${process.env.SHOTS}/sources-evil-390.png` });
 });
 
 test('a long list is folded, and what it lacks is not', async ({ page }) => {

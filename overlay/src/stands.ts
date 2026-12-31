@@ -26,20 +26,21 @@ export function setLines(v: StandsValue): { text: string; amber?: boolean }[] {
 	return out;
 }
 
-/** Where a value came from: the label is Cuttle's, and the agent's words stand behind it in quotes. */
-export function sourceLine(s: StandsSource): { before: string; plan?: string; after: string; amber?: boolean } {
-	const keys = s.keys?.length ? `${s.keys.map((k) => KEY[k] ?? k).join(', ')}: ` : '', words = s.words ?? '';
-	if (s.from === 'person') {
-		const said = `A person ${s.place === 'answer' ? 'answered' : s.place === 'comment' ? 'commented' : 'said'}`;
-		return s.plan ? { before: `${keys}${said}, on `, plan: s.plan, after: `: ${words}` } : { before: `${keys}${said}: ${words}`, after: '' };
-	}
-	if (s.from !== 'assumed') return { before: `${keys}no source given`, after: '', amber: true };
+export interface SourceLine { before: string; plan?: string; /** whose words these are is said before them: they have an element of their own on the card */ said?: { before: string; words: string; after: string }; asked?: string; amber?: boolean }
+
+/** Where a value came from. The label is Cuttle's and has no character of the agent's, but for the names of keys. */
+export function sourceLine(s: StandsSource): SourceLine {
+	const keys = s.keys?.length ? `${s.keys.map((k) => KEY[k] ?? k).join(', ')}: ` : '';
+	const said = s.words ? { before: s.before ?? '', words: s.words, after: s.after ?? '' } : undefined;
+	if (s.from === 'person') return { before: `${keys}A person ${s.place === 'answer' ? 'answered' : s.place === 'comment' ? 'commented' : 'said'}`, plan: s.plan, said, asked: s.asked };
+	if (s.from !== 'assumed') return { before: `${keys}no source given`, amber: true };
 	const why = {
-		'not-found': words ? `. The agent quotes a person, and Cuttle didn't find it: ${words}` : '. The agent says that a person said it, and gives no words',
+		'not-found': said ? ". The agent quotes a person, and Cuttle didn't find it" : '. The agent says that a person said it, and gives no words',
+		short: '. The agent quotes one word of a person, which is too short to tell',
 		proposal: ": the agent's own proposal was taken",
 		'no-why': ". The agent didn't say why",
 	}[s.why as string];
-	return { before: `${keys}Assumed${why ?? `: ${words}`}`, after: '', amber: s.why === 'not-found' || s.why === 'no-why' };
+	return { before: `${keys}Assumed${why ?? ''}`, said: s.why === 'proposal' ? undefined : said, amber: s.why === 'not-found' || s.why === 'short' || s.why === 'no-why' };
 }
 const bare = (v: StandsValue) => !!v.sources?.some((s) => !s.from);
 
@@ -51,12 +52,14 @@ const things = (n: number) => (n === 1 ? '1 tag or alarm' : `${n} tags and alarm
 
 /** The line above a unit's list. */
 export function standsHead(u: StandsOn): string {
-	const n = count(u), none = u.values?.filter(bare).length ?? 0, no = none ? `, ${none} with no source given` : '';
+	const n = count(u), none = u.values?.filter(bare).length ?? 0;
+	const quotes = (why: string, say: string) => { const q = u.values?.flatMap((v) => v.sources ?? []).filter((s) => s.why === why).length ?? 0; return q ? `, ${q === 1 ? '1 quote' : `${q} quotes`} ${say}` : ''; };
+	const no = (none ? `, ${none} with no source given` : '') + quotes('not-found', 'not found') + quotes('short', 'too short to tell');
 	if (!n) return u.new ? 'new, and no tag or alarm could be listed' : 'no tag or alarm that Cuttle can read has changed';
 	return u.new ? `new, with ${things(n)}${no}` : `${things(n)} set, changed or gone${no}`;
 }
 
-const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0) + (v.sources ?? []).reduce((n, s) => n + (s.words ?? '').length, 0);
+const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0) + (v.sources ?? []).reduce((n, s) => n + (s.before ?? '').length + (s.words ?? '').length + (s.after ?? '').length + (s.asked ?? '').length, 0);
 
 /** With many units each one's sentences are folded too, and the units after the first ones as a whole: those that the change adds come last. */
 export const few = 3, unitsOpen = 8;

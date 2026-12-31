@@ -22,8 +22,8 @@ test('a value is said with its unit, and with what it was', () => {
 });
 
 test('the line above a list counts what is cut too', () => {
-	expect(units.map(standsHead)).toEqual(['2 tags and alarms set, changed or gone', 'new, with 11 tags and alarms, 2 with no source given']);
-	expect(standsHead({ unit: 'a', values: units[0].values!.slice(1) })).toBe('1 tag or alarm set, changed or gone');
+	expect(units.map(standsHead)).toEqual(['2 tags and alarms set, changed or gone, 1 quote not found', 'new, with 11 tags and alarms, 2 with no source given, 1 quote too short to tell']);
+	expect(standsHead({ unit: 'a', values: units[0].values!.slice(0, 1) })).toBe('1 tag or alarm set, changed or gone');
 	expect(standsHead({ unit: 'a', unread: ['x'] })).toBe('no tag or alarm that Cuttle can read has changed');
 	expect(standsHead({ unit: 'a', new: true, unread: ['x'] })).toBe('new, and no tag or alarm could be listed');
 	expect([units, units.slice(1), [{ unit: 'a', values: [of('modified', [{ key: 'max', now: '1' }])] }]].map(mayKeep)).toEqual([true, false, false]);
@@ -37,9 +37,10 @@ test('the line above a list counts what is cut too', () => {
 });
 
 test('where a value came from: the label is Cuttle\'s, the words are quoted', () => {
-	const all = units.flatMap((u) => u.values!.flatMap((v) => (v.sources ?? []).map((s) => { const l = sourceLine(s); return (l.amber ? '! ' : '') + l.before + (l.plan ? `<${l.plan}>` : '') + l.after; })));
-	expect(all).toEqual(['A person commented: "make it 4.2 bar"', '! Assumed. The agent quotes a person, and Cuttle didn\'t find it: "5 L/s"', 'starts at: Assumed: "90 % of the height"', 'min, max: A person said, on <r-20261209-0003>: "5 m high"',
-		"Assumed: the agent's own proposal was taken", 'priority, on delay: A person answered: "high, after 5 s"', '! on tag: no source given', "! Assumed. The agent didn't say why", '! no source given', 'A person said: "starts half full"']);
+	const all = units.flatMap((u) => u.values!.flatMap((v) => (v.sources ?? []).map((s) => { const l = sourceLine(s); return (l.amber ? '! ' : '') + l.before + (l.plan ? ` <${l.plan}>` : '') + (l.said ? ` | ${l.said.before}[${l.said.words}]${l.said.after}` : '') + (l.asked ? ` | ${l.asked}` : ''); })));
+	expect(all).toEqual(['A person commented | [make it 4.2 bar]', '! Assumed. The agent quotes a person, and Cuttle didn\'t find it | [5 L/s]', 'starts at: Assumed | [90 % of the height]', 'min, max: A person said <r-20261209-0003> | It is [5 m high] and 4 m wide',
+		"Assumed: the agent's own proposal was taken", 'priority, on delay: A person answered | [high, after 5 s]', '! on tag: no source given', "! Assumed. The agent didn't say why", '! no source given', 'A person said | [starts half full]',
+		'! Assumed. The agent quotes one word of a person, which is too short to tell | [half]', 'A person answered | [no] | Does it start \\"running\\"?']);
 	expect(sourceLine({ from: 'assumed', why: 'not-found' }).before).toBe('Assumed. The agent says that a person said it, and gives no words');
 	expect(openRows([{ unit: 'a', values: [{ ...of('added', []), sources: [{ from: 'assumed', words: 'x'.repeat(900) }] }] }])).toEqual([0]);
 });

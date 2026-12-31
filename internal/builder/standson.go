@@ -39,6 +39,7 @@ const (
 	maxStandsSets  = 12   // keys of one tag or alarm: an alarm has no more that count
 	maxStandsNotes = 12   // sentences on what couldn't be read, of one unit
 	maxStandsUnits = 50   // read for one card
+	maxStandsLooks = 500  // manifests looked at to pick those
 	maxStandsCard  = 1200 // values of all its units
 
 	// What one version of a unit may take to read.
@@ -181,8 +182,18 @@ func (b *Builder) standsOn(ctx context.Context, base, commit string, files []api
 	var l standsList
 	units := append(old, added...)
 	if n := len(units) - maxStandsUnits; n > 0 {
-		l.more, l.sum = n, strings.Join(units[maxStandsUnits:], " ")+"\n"
-		units = units[:maxStandsUnits]
+		in, err := b.standsFirst(ctx, commit, units, changed)
+		if err != nil {
+			return l, err
+		}
+		var left []string
+		units = slices.DeleteFunc(units, func(u string) bool {
+			if !in[u] {
+				left = append(left, u)
+			}
+			return !in[u]
+		})
+		l.more, l.sum = n, strings.Join(left, " ")+"\n"
 	}
 	var failed error
 	for _, u := range units {
@@ -209,6 +220,47 @@ func (b *Builder) standsOn(ctx context.Context, base, commit string, files []api
 	}
 	c.is[key], c.keys = l, append(c.keys, key)
 	return l, nil
+}
+
+// standsFirst picks the units of a card that has too many: first those that have a value to list, by their changed
+// files, and any that Cuttle didn't look at for that. So no number of other files keeps a value off the card.
+func (b *Builder) standsFirst(ctx context.Context, commit string, units []string, changed map[string]map[string]api.Change) (map[string]bool, error) {
+	var first, rest []string
+	looks := 0
+	for _, u := range units {
+		if changed[u][manifestName] == "" && looks < maxStandsLooks {
+			looks++
+			data, err := b.WS.File(ctx, commit, "units/"+u+"/"+manifestName, maxStandsBytes)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, fs.ErrNotExist) || err == nil && !namesAny(data, changed[u]) {
+				rest = append(rest, u)
+				continue
+			}
+		}
+		first = append(first, u)
+	}
+	in := map[string]bool{}
+	for _, u := range append(first, rest...)[:maxStandsUnits] {
+		in[u] = true
+	}
+	return in, nil
+}
+
+// namesAny says whether a manifest names one of the files as one with tags or alarms, or can't be read.
+func namesAny(manifest []byte, files map[string]api.Change) bool {
+	var m struct {
+		Tags   []string `yaml:"tag-files"`
+		Alarms []string `yaml:"alarm-files"`
+		In     struct {
+			Tuning string `yaml:"tuning"`
+		} `yaml:"alarms"`
+	}
+	if yamlfile.NewAllowance().Unmarshal(manifest, &m) != nil {
+		return true
+	}
+	return slices.ContainsFunc(slices.Concat(m.Tags, m.Alarms, []string{m.In.Tuning}), func(f string) bool { return files[path.Clean(f)] != "" })
 }
 
 // standsOfUnit is the list of one unit, with up to most values.

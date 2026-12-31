@@ -2,7 +2,10 @@ package builder
 
 import (
 	"fmt"
+	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -18,7 +21,9 @@ const (
 	maxSourceLines = 400 // of the final message
 	maxRowSources  = 6   // of one value
 	maxStandsKeys  = 64  // of one value, that a source can name
+	maxSourceNames = 64  // of one line, each once
 	maxSourceOther = 12  // lines that fit no value
+	maxAround      = 120 // characters: the words that are found, and those of the person around them
 
 	// takenProposal is what the card's button answers: it takes what the agent proposed, and says nothing itself.
 	takenProposal = "use your proposal"
@@ -33,9 +38,71 @@ type standsName struct {
 
 // written is a text of a person, or of an agent where Cuttle can't tell.
 type written struct {
-	text  string // as squeezed gives it
+	own   []rune // with one space for all white space
+	low   []rune // own as squeezed gives it, one for one, with nothing to find where a proposal is taken
 	place string // api.InRequest and so on
 	plan  string // the request with the plan that it stands on, "" for the request itself
+	asked string // the question that it answers
+	takes bool   // it is an answer that takes the agent's proposal
+}
+
+func writtenAs(text, place, plan, asked string) written {
+	text, _ = redactKeys(strings.ToValidUTF8(text, "\uFFFD"), false)
+	own := strings.Join(strings.Fields(text), " ")
+	w := written{own: []rune(own), low: []rune(strings.ToLower(own)), place: place, plan: plan, asked: asked}
+	taken := []rune(takenProposal)
+	for i := 0; i+len(taken) <= len(w.low); i++ {
+		if slices.Equal(w.low[i:i+len(taken)], taken) {
+			w.takes = place == api.InAnswer
+			for k := range taken {
+				w.low[i+k] = -1 // no text has it
+			}
+		}
+	}
+	return w
+}
+
+// isAll says whether word is all that was written, but for what ends a sentence.
+func (w written) isAll(word string) bool {
+	bare := func(s string) string { return strings.TrimRight(bareWords(s), ".,;:! ") }
+	return bare(string(w.low)) == bare(word)
+}
+
+// around are the n characters at i as the person wrote them, and what stands before and after them, cut at a space.
+func (w written) around(i, n int) (before, words, after string) {
+	room := max(0, maxAround-n)
+	a := max(0, i-room/2)
+	z := min(len(w.own), i+n+room-(i-a))
+	a = max(0, min(a, z-n-room))
+	if a > 0 {
+		if k := slices.Index(w.own[a:i], ' '); k >= 0 {
+			a += k + 1
+		}
+		before = "…"
+	}
+	if z < len(w.own) {
+		for k := z; k > i+n; k-- {
+			if w.own[k] == ' ' {
+				z = k
+				break
+			}
+		}
+		after = "…"
+	}
+	return before + escaped(string(w.own[a:i]), maxAround), escaped(string(w.own[i:i+n]), maxStandsText), escaped(string(w.own[i+n:z]), maxAround) + after
+}
+
+// alikes end a quote to the eye as " does.
+var alikes = regexp.MustCompile("[\u00AB\u00BB\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u201C-\u201F\u2033\u2034\u2036\u2037\u2057\u275D\u275E\u2760\u2E42\u3003\u301D-\u301F\uFF02]|[\u2018\u2019\u02BC\u2032']{2,}")
+
+// escaped is s as it stands inside quotes, without them: no character of it can pass for the one that ends them.
+func escaped(s string, most int) string {
+	s, cut := cutText(s, most)
+	s = strconv.Quote(s)
+	if s = alikes.ReplaceAllString(s[1:len(s)-1], `\"`); cut != "" {
+		s += "…"
+	}
+	return s
 }
 
 // squeezed is s with one space for all white space, in lower case.
@@ -45,24 +112,19 @@ func squeezed(s string) string { return strings.ToLower(strings.Join(strings.Fie
 // text is an agent's.
 func personWrote(r store.Request, n int, notText bool, plan string) []written {
 	var out []written
-	add := func(place, text string) {
-		// Around a taken proposal there can be words of the person's own.
-		for _, t := range strings.Split(squeezed(text), takenProposal) {
-			out = append(out, written{t, place, plan})
-		}
-	}
+	add := func(place, text, asked string) { out = append(out, writtenAs(text, place, plan, asked)) }
 	// Who picked it up wrote what the agent got (forRound), whoever filed it.
 	if r = forRound(r); !notText && r.RevertOf == "" && (r.PickedBy != "" || r.Service == "" && r.Via == "") {
-		add(api.InRequest, r.Text)
+		add(api.InRequest, r.Text, "")
 	}
 	for _, a := range r.Answers {
 		if a.Via == "" && a.Round < n {
-			add(api.InAnswer, a.A)
+			add(api.InAnswer, a.A, a.Q)
 		}
 	}
 	for _, c := range r.Comments {
 		if c.Via == "" && c.Round < n {
-			add(api.InComment, c.Text)
+			add(api.InComment, c.Text, "")
 		}
 	}
 	return out
@@ -88,13 +150,12 @@ func planOf(all []store.Request, r store.Request) (wish *store.Request, step boo
 	return nil, step || r.OfPlan != nil
 }
 
-// found says whether the words stand in text, both squeezed, as whole words and numbers: "5 m" isn't in "4.5 m",
+// found is where the words w stand in t, both squeezed, as whole words and numbers, or -1: "5 m" isn't in "4.5 m",
 // "15 m", "-5 m" or "5 m/s".
-func found(text, words string) bool {
-	if words == "" {
-		return false
+func found(t, w []rune) int {
+	if len(w) == 0 {
+		return -1
 	}
-	t, w := []rune(text), []rune(words)
 	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' }
 	at := func(i int) rune {
 		if i < 0 || i >= len(t) {
@@ -115,10 +176,10 @@ func found(text, words string) bool {
 		case unicode.IsNumber(last) && (z == '.' || z == ',') && unicode.IsNumber(z2):
 		case word(last) && z == '/' && word(z2):
 		default:
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 // bareWords is s without the marks that an agent puts around a quote or a name.
@@ -133,7 +194,7 @@ func sourceOf(how, words string, by []written) api.StandsSource {
 	if !hasWords(words) {
 		words = ""
 	} else {
-		s.Words = inQuotesTo(words, maxStandsText)
+		s.Words = escaped(words, maxStandsText)
 	}
 	if how == store.MoveAssumed {
 		if words == "" {
@@ -142,17 +203,29 @@ func sourceOf(how, words string, by []written) api.StandsSource {
 		return s
 	}
 	w := squeezed(words)
-	if strings.Contains(w, takenProposal) {
+	if strings.Contains(w, takenProposal) && slices.ContainsFunc(by, func(x written) bool { return x.takes }) {
 		s.Why = api.AssumedProposal
 		return s
 	}
-	for _, x := range by {
-		if found(x.text, w) {
-			s.From, s.Place, s.Plan = api.FromPerson, x.place, x.plan
-			return s
-		}
-	}
 	s.Why = api.AssumedNotFound
+	one := !strings.Contains(w, " ")
+	for _, x := range by {
+		i := found(x.low, []rune(w))
+		if i < 0 {
+			continue
+		}
+		// One word stands somewhere in most texts, and says nothing there.
+		if one && (x.place == api.InRequest || !x.isAll(w)) {
+			s.Why = api.AssumedShort
+			continue
+		}
+		s.From, s.Why, s.Place, s.Plan = api.FromPerson, "", x.place, x.plan
+		s.Before, s.Words, s.After = x.around(i, len([]rune(w)))
+		if one && hasWords(x.asked) {
+			s.Asked = escaped(strings.Join(strings.Fields(x.asked), " "), maxStandsText)
+		}
+		return s
+	}
 	return s
 }
 
@@ -173,7 +246,7 @@ func (l standsList) withSources(lines []string, by []written) (units []api.Stand
 			more++
 			return
 		}
-		other = append(other, inQuotesTo(line, maxStandsText))
+		other = append(other, `"`+escaped(line, maxStandsText)+`"`)
 	}
 	for _, line := range lines {
 		p := strings.SplitN(line, "|", 4)
@@ -202,7 +275,7 @@ func (l standsList) withSources(lines []string, by []written) (units []api.Stand
 					has[u][r] = map[string]bool{}
 				}
 				// The keys of one line stand together.
-				if k := len(v.Sources) - 1; key != "" && k >= 0 && len(v.Sources[k].Keys) > 0 && v.Sources[k].Words == s.Words && v.Sources[k].Why == s.Why && v.Sources[k].From == s.From {
+				if k := len(v.Sources) - 1; key != "" && k >= 0 && len(v.Sources[k].Keys) > 0 && sameSource(v.Sources[k], s) {
 					if !has[u][r][key] {
 						v.Sources[k].Keys = append(v.Sources[k].Keys, shownName(key))
 					}
@@ -226,11 +299,13 @@ func (l standsList) withSources(lines []string, by []written) (units []api.Stand
 		if i := strings.LastIndex(list, ":"); i >= 0 {
 			list, keys = list[:i], strings.Split(list[i+1:], ",")
 		}
-		var missed []string
-		for _, n := range strings.Split(list, ",") {
+		named, more1 := onceEach(strings.Split(list, ","), maxSourceNames, strings.ToLower)
+		keys, more2 := onceEach(keys, maxStandsKeys, strings.Clone)
+		missed := append(more1, more2...)
+		for _, n := range named {
 			rows := rowsNamed(names, n)
 			for _, k := range keys {
-				if k = bareWords(k); !give(rows, k) {
+				if !give(rows, k) {
 					if k != "" {
 						k = ": " + k
 					}
@@ -269,6 +344,27 @@ func (l standsList) withSources(lines []string, by []written) (units []api.Stand
 		}
 	}
 	return units, other
+}
+
+func sameSource(a, b api.StandsSource) bool {
+	a.Keys, b.Keys = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
+// onceEach are the first of the names or keys of a line, each once by what as makes of it, and those behind them.
+func onceEach(in []string, most int, as func(string) string) (out, rest []string) {
+	seen := map[string]bool{}
+	for _, s := range in {
+		s = bareWords(s)
+		if k := as(s); seen[k] {
+			continue
+		} else if seen[k] = true; len(out) < most {
+			out = append(out, s)
+		} else {
+			rest = append(rest, s)
+		}
+	}
+	return out, rest
 }
 
 // rowsNamed are the values that a source calls n: a tag by its name; an alarm by its own behind "alarm", or without

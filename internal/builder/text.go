@@ -195,7 +195,7 @@ Cuttle lists for the reviewer each value that your change sets anew or changes i
 - <unit> | <name> | answered | <the answer's own words>
 - <unit> | <name> | assumed | <why this value>
 <name> is the name of the tag. For an alarm write alarm and its id, or alarm defaults, or alarm rules. A line is for all that the tag or alarm sets. When its parts come from different places, name the keys: HighSP: min, max. Names with the same source can share a line, with commas between them.
-For said and answered copy the words letter by letter, only the few that hold the value, out of the request, an answer or a comment. Cuttle looks for them in what a person wrote, and what it doesn't find there reads as assumed. An answer that takes your proposal says nothing of its own: that value is assumed, and the why is what your proposal rests on. In a step of a plan quote the step's text all the same: Cuttle looks whether a person wrote those words on the plan.
+For said and answered copy the words letter by letter, the few around the value, out of the request, an answer or a comment. One word or number alone counts only when it is the whole answer or comment. Cuttle looks for them in what a person wrote, and what it doesn't find there reads as assumed. An answer that takes your proposal says nothing of its own: that value is assumed, and the why is what your proposal rests on. In a step of a plan quote the step's text all the same: Cuttle looks whether a person wrote those words on the plan.
 Do this in every round, for the change as a whole. A value without a line reads "no source given". To assume is fine, to leave it unsaid is not.
 `)
 	if plan {

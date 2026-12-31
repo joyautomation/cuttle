@@ -257,8 +257,14 @@ type StandsSource struct {
 	Keys []string `json:"keys,omitempty"`
 	// From is FromPerson when a person wrote Words, by Cuttle's own look, FromAssumed else, and "" when the
 	// agent gave no source.
-	From  string `json:"from,omitempty"`
-	Words string `json:"words,omitempty"` // the agent's, in quotes: what it quotes, or why it assumes
+	From string `json:"from,omitempty"`
+	// Words are the person's own for FromPerson, with Before and After as they stand around them, and else the agent's:
+	// what it quotes, or why it assumes. All of these, and Asked, are escaped as inside quotes, which they don't have.
+	Words  string `json:"words,omitempty"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+	// Asked is the agent's question, when Words are one word and the whole answer to it.
+	Asked string `json:"asked,omitempty"`
 	// Place is where the words stand, for FromPerson, and Plan the request with the plan when they stand there.
 	Place string `json:"place,omitempty"`
 	Plan  string `json:"plan,omitempty"`
@@ -276,7 +282,8 @@ const (
 	InComment = "comment"
 
 	AssumedNotFound = "not-found" // the agent says that a person wrote Words, and Cuttle didn't find them
-	AssumedProposal = "proposal"  // a person took what the agent proposed
+	AssumedShort    = "short"     // Words are one word that a person wrote somewhere, and no whole answer or comment
+	AssumedProposal = "proposal"  // a person took what the agent proposed, by an answer
 	AssumedNoWhy    = "no-why"
 )
 

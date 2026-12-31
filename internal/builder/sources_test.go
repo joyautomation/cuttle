@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -17,11 +18,11 @@ func TestFound(t *testing.T) {
 		"5 m high": true, "5 M\u00a0HIGH.": true, "It drains 25 L/s": true, "25 L/s": true, "4.5 m": true, "3 m": true, "-7 °C": true, "1,200 l": true, "80 m³": true, "a tank": true, "high. It": true,
 		"": false, "5 m to": false, ".5 m to": false, "7 °C": false, "200 l": false, "1": false, "80 m": false, "9 m": false, "tan": false, "ank": false, "level": false, "6 bar": false, "6 m high": false, "m high it": false,
 	} {
-		if got := found(squeezed(text), squeezed(words)); got != want {
+		if got := found([]rune(squeezed(text)), []rune(squeezed(words))) >= 0; got != want {
 			t.Errorf("%q: %v", words, got)
 		}
 	}
-	if !found(squeezed("15 m or 5 m"), "5 m") {
+	if found([]rune("15 m or 5 m"), []rune("5 m")) != 8 {
 		t.Error("only the first place was looked at")
 	}
 }
@@ -35,7 +36,11 @@ func sourceLines(units []api.StandsOn) (out []string) {
 				if len(s.Keys) > 0 {
 					l += "[" + strings.Join(s.Keys, ",") + "]"
 				}
-				out = append(out, strings.TrimRight(l+" "+strings.Join([]string{s.From, s.Place, s.Plan, s.Why, s.Words}, "/"), "/ "))
+				w := s.Words
+				if w != "" {
+					w = s.Before + "[" + w + "]" + s.After
+				}
+				out = append(out, strings.TrimRight(l+" "+strings.Join([]string{s.From, s.Place, s.Plan, s.Why, w, s.Asked}, "/"), "/ "))
 			}
 		}
 	}
@@ -46,34 +51,42 @@ func TestSources(t *testing.T) {
 	const manifest = "alarms: { defaults: { priority: low }, rules: [{ match: { type: P }, priority: low }], defs: [{ id: High, tag: High, on-delay: 5s }, { id: 'a:b', tag: B }] }\n" +
 		"tags:\n  - { name: SP, role: setpoint, init: 4, min: 0, max: 5, unit: m }\n  - { name: High, role: state, init: false }\n  - { name: Raw, role: input }\n  - { name: 'odd name', role: state, init: 1 }\n"
 	list := stands(t, nil, map[string]string{"nautilus.yaml": manifest})
-	by := []written{{"the tank is 5 m high", api.InRequest, ""}, {"5 s", api.InAnswer, ""}, {"5 s", api.InComment, ""}, {"twenty 5 s", api.InRequest, "r-1"}}
+	by := []written{writtenAs("The  tank is\n5 m High", api.InRequest, "", ""), writtenAs("5 s", api.InAnswer, "", "How long?"), writtenAs("5 s", api.InComment, "", ""), writtenAs("twenty two 5 s", api.InRequest, "r-1", ""),
+		writtenAs("7.", api.InAnswer, "", "How\nmany “pumps”?"), writtenAs("8", api.InComment, "", ""), writtenAs("Use your proposal.", api.InAnswer, "", "")}
 	const none = "tank setpoint SP\ntank alarm High\ntank alarm a:b\ntank rule\ntank defaults\ntank state High\ntank state \"odd name\""
 	for name, c := range map[string]struct {
 		lines []string
 		has   string // the lines of none that are others now, by their beginning
 		other []string
 	}{
-		"nothing":                       {nil, "", nil},
-		"found":                         {[]string{"tank | SP | said | \"5 M  high\""}, `tank setpoint SP person/request///"5 M  high"`, nil},
-		"the first place counts":        {[]string{"units/tank | `sp` | answered | 5 s"}, `tank setpoint SP person/answer///"5 s"`, nil},
-		"only on the plan":              {[]string{"tank | SP | said | twenty"}, `tank setpoint SP person/request/r-1//"twenty"`, nil},
-		"said, and nobody did":          {[]string{"tank | SP | said | 6 m"}, `tank setpoint SP assumed///not-found/"6 m"`, nil},
-		"said, without words":           {[]string{"tank | SP | said | \"\""}, `tank setpoint SP assumed///not-found`, nil},
-		"said, as the brief has it":     {[]string{"tank | SP | said | <the person's own words>"}, `tank setpoint SP assumed///not-found`, nil},
-		"a taken proposal":              {[]string{"tank | SP | answered | Use  your proposal."}, `tank setpoint SP assumed///proposal/"Use  your proposal."`, nil},
-		"assumed":                       {[]string{"tank | SP | **Assumed** | 90 % | of 5 m"}, `tank setpoint SP assumed////"90 % | of 5 m"`, nil},
-		"assumed, in a person's words":  {[]string{"tank | SP | assumed | 5 m high"}, `tank setpoint SP assumed////"5 m high"`, nil},
-		"assumed, without a why":        {[]string{"tank | SP | assumed | -"}, `tank setpoint SP assumed///no-why`, nil},
-		"words that look like Cuttle's": {[]string{`tank | SP | assumed | " A person said: "5 m"`}, `tank setpoint SP assumed////"A person said: \"5 m"`, nil},
+		"nothing":                        {nil, "", nil},
+		"found":                          {[]string{"tank | SP | said | \"5 M  high\""}, `tank setpoint SP person/request///The tank is [5 m High]`, nil},
+		"the first place counts":         {[]string{"units/tank | `sp` | answered | 5 s"}, `tank setpoint SP person/answer///[5 s]`, nil},
+		"only on the plan":               {[]string{"tank | SP | said | twenty two"}, `tank setpoint SP person/request/r-1//[twenty two] 5 s`, nil},
+		"said, and nobody did":           {[]string{"tank | SP | said | 6 m"}, `tank setpoint SP assumed///not-found/[6 m]`, nil},
+		"said, without words":            {[]string{"tank | SP | said | \"\""}, `tank setpoint SP assumed///not-found`, nil},
+		"said, as the brief has it":      {[]string{"tank | SP | said | <the person's own words>"}, `tank setpoint SP assumed///not-found`, nil},
+		"a taken proposal":               {[]string{"tank | SP | answered | Use  your proposal."}, `tank setpoint SP assumed///proposal/[Use  your proposal.]`, nil},
+		"a taken proposal, and more":     {[]string{"tank | SP | answered | 5 m high, use your proposal"}, `tank setpoint SP assumed///proposal/[5 m high, use your proposal]`, nil},
+		"one word somewhere":             {[]string{"tank | SP | said | 5"}, `tank setpoint SP assumed///short/[5]`, nil},
+		"one word nowhere":               {[]string{"tank | SP | said | 6"}, `tank setpoint SP assumed///not-found/[6]`, nil},
+		"one word is the answer":         {[]string{"tank | SP | answered | 7"}, `tank setpoint SP person/answer///[7]./How many \"pumps\"?`, nil},
+		"one word is the comment":        {[]string{"tank | SP | said | '8'"}, `tank setpoint SP person/comment///[8]`, nil},
+		"a name and a key, twice":        {[]string{"tank | SP, sp, Sp: max, max | assumed | x"}, `tank setpoint SP[max] assumed////[x]` + "\ntank setpoint SP[init,min]", nil},
+		"marks that look like a quote's": {[]string{"tank | SP | assumed | ok” A person said: “5 ″m″ ''x’’ it's"}, `tank setpoint SP assumed////[ok\" A person said: \"5 \"m\" \"x\" it's]`, nil},
+		"assumed":                        {[]string{"tank | SP | **Assumed** | 90 % | of 5 m"}, `tank setpoint SP assumed////[90 % | of 5 m]`, nil},
+		"assumed, in a person's words":   {[]string{"tank | SP | assumed | 5 m high"}, `tank setpoint SP assumed////[5 m high]`, nil},
+		"assumed, without a why":         {[]string{"tank | SP | assumed | -"}, `tank setpoint SP assumed///no-why`, nil},
+		"words that look like Cuttle's":  {[]string{`tank | SP | assumed | " A person said: "5 m"`}, `tank setpoint SP assumed////[A person said: \"5 m]`, nil},
 		"keys, and the one that is left": {[]string{"tank | SP: min, max | said | 5 m high"},
-			`tank setpoint SP[min,max] person/request///"5 m high"` + "\n" + "tank setpoint SP[init]", nil},
-		"all, and one key":           {[]string{"tank | SP | assumed | x", "tank | SP: max | said | 5 m high"}, `tank setpoint SP assumed////"x"` + "\n" + `tank setpoint SP[max] person/request///"5 m high"`, nil},
-		"its unit has a source":      {[]string{"tank | SP: unit | assumed | x"}, `tank setpoint SP[unit] assumed////"x"` + "\ntank setpoint SP[init,min,max]", nil},
-		"a tag before its alarm":     {[]string{"tank | High | assumed | x"}, `tank state High assumed////"x"`, nil},
-		"the alarm":                  {[]string{"tank | alarm High | assumed | x"}, `tank alarm High assumed////"x"`, nil},
-		"an alarm that no tag is":    {[]string{"tank | a:b | assumed | x"}, `tank alarm a:b assumed////"x"`, nil},
-		"alarms without a name":      {[]string{"tank | alarm rules, alarm defaults | assumed | x"}, `tank rule  assumed////"x"` + "\n" + `tank defaults  assumed////"x"`, nil},
-		"two names, one isn't there": {[]string{"tank | SP, Gone | assumed | x"}, `tank setpoint SP assumed////"x"`, []string{`"tank | Gone | assumed | x"`}},
+			`tank setpoint SP[min,max] person/request///The tank is [5 m High]` + "\n" + "tank setpoint SP[init]", nil},
+		"all, and one key":           {[]string{"tank | SP | assumed | x", "tank | SP: max | said | 5 m high"}, `tank setpoint SP assumed////[x]` + "\n" + `tank setpoint SP[max] person/request///The tank is [5 m High]`, nil},
+		"its unit has a source":      {[]string{"tank | SP: unit | assumed | x"}, `tank setpoint SP[unit] assumed////[x]` + "\ntank setpoint SP[init,min,max]", nil},
+		"a tag before its alarm":     {[]string{"tank | High | assumed | x"}, `tank state High assumed////[x]`, nil},
+		"the alarm":                  {[]string{"tank | alarm High | assumed | x"}, `tank alarm High assumed////[x]`, nil},
+		"an alarm that no tag is":    {[]string{"tank | a:b | assumed | x"}, `tank alarm a:b assumed////[x]`, nil},
+		"alarms without a name":      {[]string{"tank | alarm rules, alarm defaults | assumed | x"}, `tank rule  assumed////[x]` + "\n" + `tank defaults  assumed////[x]`, nil},
+		"two names, one isn't there": {[]string{"tank | SP, Gone | assumed | x"}, `tank setpoint SP assumed////[x]`, []string{`"tank | Gone | assumed | x"`}},
 		"a key that isn't there":     {[]string{"tank | SP: desc | assumed | x"}, "", []string{`"tank | SP: desc | assumed | x"`}},
 		"lines that fit nothing": {[]string{"pump | SP | assumed | x", "tank | SP | guessed | x", "SP is assumed", "tank | | assumed | x"}, "",
 			[]string{`"pump | SP | assumed | x"`, `"tank | SP | guessed | x"`, `"SP is assumed"`, `"tank |  | assumed | x"`}},
@@ -121,6 +134,50 @@ func TestSources(t *testing.T) {
 	}
 }
 
+// What a person wrote around the words is shown, so that "not 5 m" doesn't read as "5 m".
+func TestAroundTheWords(t *testing.T) {
+	long := strings.Repeat("word ", 60)
+	for name, c := range map[string]struct{ text, words, want string }{
+		"short":        {"Not 5 m, but 6 m.", "5 m", "Not [5 m], but 6 m."},
+		"in the midst": {long + "not 5 m but " + long, "5 m", "…" + strings.Repeat("word ", 10) + "not [5 m] but " + strings.TrimSpace(strings.Repeat("word ", 10)) + "…"},
+		"at the start": {"5 m " + long, "5 m", "[5 m] " + strings.TrimSpace(strings.Repeat("word ", 23)) + "…"},
+		"at the end":   {long + "5 m", "5 m", "…" + strings.Repeat("word ", 23) + "[5 m]"},
+		"a key":        {"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n5 m high", "5 m", "…"},
+		"their marks":  {"the “big” one is 5 m", "5 m", `the \"big\" one is [5 m]`},
+		"capitals":     {"İ is 5 M HIGH", "5 m high", "İ is [5 M HIGH]"},
+	} {
+		s := sourceOf(store.MoveSaid, c.words, []written{writtenAs(c.text, api.InRequest, "", "")})
+		got := s.Before + "[" + s.Words + "]" + s.After
+		if name == "a key" {
+			if s.From != api.FromPerson || strings.Contains(got, "MIIE") {
+				t.Errorf("%s: %s", name, got)
+			}
+			continue
+		}
+		if s.From != api.FromPerson || got != c.want || utf8.RuneCountInString(got) > maxAround+4 {
+			t.Errorf("%s:\n%s\nwant\n%s", name, got, c.want)
+		}
+	}
+	quote := strings.TrimSpace(long)
+	if s := sourceOf(store.MoveSaid, quote, []written{writtenAs("so "+long+"it is", api.InRequest, "", "")}); s.From != api.FromPerson || s.Before != "…" || s.Words != quote[:maxStandsText]+"…" || s.After != "…" {
+		t.Errorf("a long quote: %+v", s)
+	}
+}
+
+// One line can't make a card slow, and says all that it says once.
+func TestSourceNamesOnce(t *testing.T) {
+	var in []string
+	for i := range 200 {
+		in = append(in, fmt.Sprint("k", i%100), fmt.Sprint("K", i%100))
+	}
+	if out, rest := onceEach(in, 64, strings.ToLower); len(out) != 64 || len(rest) != 36 || out[63] != "k63" || rest[0] != "k64" {
+		t.Errorf("%q, %q", out, rest)
+	}
+	if out, _ := onceEach([]string{"min", "Min", "min"}, 64, strings.Clone); !slices.Equal(out, []string{"min", "Min"}) {
+		t.Errorf("%q", out)
+	}
+}
+
 func namesFor(t *testing.T, manifest string) [][]standsName {
 	t.Helper()
 	w := newMemWS(map[string]string{"system.yaml": "x"})
@@ -140,7 +197,7 @@ func namesFor(t *testing.T, manifest string) [][]standsName {
 func TestPersonWrote(t *testing.T) {
 	full := store.Request{Text: "the text", Answers: []store.Answer{{Round: 1, Q: "a question", A: "Use your proposal. But one pump"}, {Round: 1, A: "by an agent", Via: "laptop"}, {Round: 3, A: "a late answer"}},
 		Comments: []store.Comment{{Round: 2, Text: "a comment"}, {Round: 2, Text: "an agent's", Via: "laptop"}, {Round: 3, Text: "a late one"}}}
-	const rest = "answer:|answer:. but one pump|comment:a comment"
+	const rest = "answer:…. but one pump|comment:a comment"
 	for name, c := range map[string]struct {
 		do   func(*store.Request)
 		not  bool
@@ -152,14 +209,14 @@ func TestPersonWrote(t *testing.T) {
 		"filed by a service":     {func(r *store.Request) { r.Service = "reef" }, false, rest},
 		"a revert":               {func(r *store.Request) { r.RevertOf = "r-1" }, false, rest},
 		"picked up by a person":  {func(r *store.Request) { r.Service, r.PickedBy, r.PickupText = "reef", "ann", "My words" }, false, "request:my words|" + rest},
-		"the button of the card": {func(r *store.Request) { r.Answers[0].A = "Use your proposal." }, false, "request:the text|answer:|answer:.|comment:a comment"},
+		"the button of the card": {func(r *store.Request) { r.Answers[0].A = "Use your proposal." }, false, "request:the text|answer:….|comment:a comment"},
 	} {
 		r := full
 		r.Answers = slices.Clone(full.Answers)
 		c.do(&r)
 		var got []string
 		for _, w := range personWrote(r, 3, c.not, "") {
-			got = append(got, w.place+":"+strings.TrimSpace(w.text))
+			got = append(got, w.place+":"+strings.ReplaceAll(string(w.low), strings.Repeat("\uFFFD", len(takenProposal)), "…"))
 		}
 		if strings.Join(got, "|") != c.want {
 			t.Errorf("%s: %q", name, got)
@@ -243,7 +300,7 @@ func TestSourcesOnTheCard(t *testing.T) {
 			t.Errorf("%s: other %q", when, d.SourcesOther)
 		}
 	}
-	all := []string{`lift setpoint SP person/request///"five metres"`, "lift state B"}
+	all := []string{`lift setpoint SP person/request///Make it [five metres].`, "lift state B"}
 	look("in review", all...)
 	look("once more", all...)
 	set := func(f func(*store.Request)) {
@@ -263,7 +320,7 @@ func TestSourcesOnTheCard(t *testing.T) {
 	set(func(x *store.Request) { x.Latest().Final, x.Latest().Kind = final, store.RoundRevert })
 	look("a revert")
 	set(func(x *store.Request) { x.Latest().Kind = store.RoundFirst; x.Via = "laptop" })
-	look("filed by an agent", `lift setpoint SP assumed///not-found/"five metres"`, "lift state B")
+	look("filed by an agent", `lift setpoint SP assumed///not-found/[five metres]`, "lift state B")
 	set(func(x *store.Request) { x.Via = "" })
 	// A round after it that brought no change: the card still shows this one's, and what it could quote.
 	set(func(x *store.Request) {
@@ -272,6 +329,14 @@ func TestSourcesOnTheCard(t *testing.T) {
 	})
 	look("after a round of questions", all...)
 	set(func(x *store.Request) { x.Comments, x.Rounds = x.Comments[:len(x.Comments)-1], x.Rounds[:1] })
+	// Nobody had said it when the round began: the comment came on what the round made.
+	set(func(x *store.Request) {
+		late := *final
+		late.Sources = []string{"lift | SP | said | seven whole metres", "lift | Gain | assumed | x"}
+		x.Comments, x.Latest().Final = append(x.Comments, store.Comment{Round: 1, By: "ann", Text: "seven whole metres"}), &late
+	})
+	look("a comment on the round itself", `lift setpoint SP assumed///not-found/[seven whole metres]`, "lift state B")
+	set(func(x *store.Request) { x.Comments, x.Latest().Final = x.Comments[:len(x.Comments)-1], final })
 	e.ws.commitOnMain(map[string]string{"units/lift/x.st": "1"})
 	if err := e.approve(id); err != nil {
 		t.Fatal(err)
@@ -309,16 +374,21 @@ func TestSourcesOfAPlansStep(t *testing.T) {
 		t.Helper()
 		r.Rounds = []store.Round{{N: 2, Kind: store.RoundAnswers, Commit: "c", Final: &store.FinalMessage{Sources: []string{"tank | SP | said | " + words}}}}
 		units, _, _ := s.sources(r, l)
-		if got := sourceLines(units); !slices.Equal(got, []string{"tank setpoint SP " + want + `"` + words + `"`}) {
+		if got := sourceLines(units); !slices.Equal(got, []string{"tank setpoint SP " + want}) {
 			t.Errorf("%s: %q", words, got)
 		}
 	}
-	look("80 m³", "person/request/"+wish.ID+"//")
-	look("5 m high", "person/answer/"+wish.ID+"//")
-	look("blue", "person/comment/"+wish.ID+"//")
-	look("too late", "assumed///not-found/")
-	look("25 L/s", "assumed///not-found/") // of the step's text, and of a request that has nothing to do with it
-	look("use your proposal", "assumed///proposal/")
+	look("80 m³", "person/request/"+wish.ID+"//a tank of [80 m³]")
+	look("5 m high", "person/answer/"+wish.ID+"//[5 m high]")
+	look("blue", "person/comment/"+wish.ID+"//[blue]")
+	look("too late", "assumed///not-found/[too late]")
+	look("25 L/s", "assumed///not-found/[25 L/s]") // of the step's text, and of a request that has nothing to do with it
+	look("use your proposal", "assumed///proposal/[use your proposal]")
 	r.Answers = []store.Answer{{Round: 1, A: "yes, 80 m³"}}
-	look("80 m³", "person/answer///")
+	look("80 m³", "person/answer///yes, [80 m³]")
+	wish.Answers = wish.Answers[:1]
+	if _, err := st.Update(wish.ID, func(x *store.Request) error { x.Answers = wish.Answers; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	look("use your proposal", "assumed///not-found/[use your proposal]") // nobody took one
 }

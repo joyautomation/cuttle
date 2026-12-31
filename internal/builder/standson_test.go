@@ -411,6 +411,55 @@ func TestStandsOnOfManyUnits(t *testing.T) {
 	}
 }
 
+// Units with a value to list aren't kept off the card by any number of others, and the card has them in its order.
+func TestStandsOnPicksUnitsWithValues(t *testing.T) {
+	was := map[string]string{"units/zm/nautilus.yaml": "name: z", "units/zt/nautilus.yaml": "tag-files: [./t.yaml]", "units/zt/t.yaml": "[]",
+		"units/za/nautilus.yaml": "alarm-files: [a.yaml]", "units/za/a.yaml": "[]", "units/zu/nautilus.yaml": "alarms: { tuning: u.yaml }", "units/zb/nautilus.yaml": "tag-files: 5"}
+	is := map[string]string{"units/zm/nautilus.yaml": "tags: [{ name: A, role: state, init: 1 }]", "units/zt/t.yaml": "- { name: A, role: state, init: 1 }",
+		"units/za/a.yaml": "- { tag: A, priority: low }", "units/zu/u.yaml": "x", "units/zb/x": "", "units/zz/x": "no unit yet", "units/new/nautilus.yaml": "name: n"}
+	for i := range maxStandsUnits {
+		was[fmt.Sprintf("units/a%02d/nautilus.yaml", i)] = "tag-files: [t.yaml]"
+		is[fmt.Sprintf("units/a%02d/notes.yaml", i)] = "x"
+	}
+	for p, s := range was {
+		if _, ok := is[p]; !ok {
+			is[p] = s
+		}
+	}
+	w := newMemWS(was)
+	b, to := &Builder{WS: w}, w.put("", is, "", nil)
+	diff, err := w.Diff(t.Context(), w.main, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, units := map[string]map[string]api.Change{}, []string{}
+	for _, f := range diff {
+		u := UnitOf(f.Path)
+		if changed[u] == nil {
+			changed[u] = map[string]api.Change{}
+			units = append(units, u)
+		}
+		changed[u][strings.TrimPrefix(f.Path, "units/"+u+"/")] = f.Change
+	}
+	slices.Sort(units)
+	in, err := b.standsFirst(t.Context(), to, units, changed)
+	if err != nil || len(in) != maxStandsUnits {
+		t.Fatalf("%d, %v", len(in), err)
+	}
+	for _, u := range []string{"zm", "zt", "za", "zu", "zb", "new", "a00", "a43"} {
+		if !in[u] {
+			t.Errorf("%s isn't read", u)
+		}
+	}
+	if in["zz"] || in["a44"] {
+		t.Error("one without values is read before others")
+	}
+	l, err := b.standsOn(t.Context(), w.main, to, diff)
+	if err != nil || l.more != len(units)-maxStandsUnits || l.units[len(l.units)-1].Unit != "new" || !strings.Contains(l.sum, "a44 ") {
+		t.Errorf("%d more, %v, %q", l.more, err, l.sum)
+	}
+}
+
 // A list is made once, and one that a fault left short isn't kept.
 func TestStandsOnIsKept(t *testing.T) {
 	w := &faultyWS{memWS: newMemWS(map[string]string{"system.yaml": "x"}), name: "units/a/t.yaml"}

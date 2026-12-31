@@ -310,7 +310,7 @@
           "sources": [
             {
               "from": "person",
-              "words": "\"make it 4.2 bar\"",
+              "words": "make it 4.2 bar",
               "place": "comment"
             }
           ]
@@ -330,7 +330,7 @@
           "sources": [
             {
               "from": "assumed",
-              "words": "\"5 L/s\"",
+              "words": "5 L/s",
               "why": "not-found"
             }
           ]
@@ -371,7 +371,7 @@
                 "init"
               ],
               "from": "assumed",
-              "words": "\"90 % of the height\""
+              "words": "90 % of the height"
             },
             {
               "keys": [
@@ -380,8 +380,10 @@
               ],
               "plan": "r-20261209-0003",
               "from": "person",
-              "words": "\"5 m high\"",
-              "place": "request"
+              "words": "5 m high",
+              "place": "request",
+              "before": "It is ",
+              "after": " and 4 m wide"
             }
           ]
         },
@@ -396,7 +398,7 @@
           "sources": [
             {
               "from": "assumed",
-              "words": "\"Use your proposal\"",
+              "words": "Use your proposal",
               "why": "proposal"
             }
           ]
@@ -428,7 +430,7 @@
                 "on-delay"
               ],
               "from": "person",
-              "words": "\"high, after 5 s\"",
+              "words": "high, after 5 s",
               "place": "answer"
             },
             {
@@ -489,7 +491,7 @@
           "sources": [
             {
               "from": "person",
-              "words": "\"starts half full\"",
+              "words": "starts half full",
               "place": "request"
             }
           ]
@@ -509,7 +511,14 @@
               "now": "Pump"
             }
           ],
-          "more": 2
+          "more": 2,
+          "sources": [
+            {
+              "from": "assumed",
+              "words": "half",
+              "why": "short"
+            }
+          ]
         },
         {
           "kind": "output",
@@ -520,6 +529,14 @@
             {
               "key": "init",
               "now": "false"
+            }
+          ],
+          "sources": [
+            {
+              "from": "person",
+              "words": "no",
+              "place": "answer",
+              "asked": "Does it start \\\"running\\\"?"
             }
           ]
         }

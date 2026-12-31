@@ -16,7 +16,7 @@
 	<li>
 		<b>{clean(v.name) || nameOf(v)}</b> <small>{clean(v.name || v.kind === 'defaults' ? kindOf(v) : '')}{IS[v.is] ? `${v.name || v.kind === 'defaults' ? ', ' : ''}${IS[v.is]}` : ''}</small>
 		<p>{#each setLines(v) as l, i}{i ? ' · ' : ''}<span class:amber={l.amber}>{clean(l.text)}</span>{/each}</p>
-		{#each v.sources ?? [] as s}{@const l = sourceLine(s)}<p class="source" class:amber={l.amber}>{clean(l.before)}{#if l.plan}<a href="#/requests/{encodeURIComponent(l.plan)}">the plan</a>{/if}{clean(l.after)}</p>{/each}
+		{#each v.sources ?? [] as s}{@const l = sourceLine(s)}<p class="source" class:amber={l.amber}>{clean(l.before)}{#if l.plan}, on <a href="#/requests/{encodeURIComponent(l.plan)}">the plan</a>{/if}{#if l.said}: <q>"{#if l.said.before || l.said.after}{clean(l.said.before)}<mark>{clean(l.said.words)}</mark>{clean(l.said.after)}{:else}{clean(l.said.words)}{/if}"</q>{/if}{#if l.asked}{' '}The agent had asked: <q>"{clean(l.asked)}"</q>{/if}</p>{/each}
 		{#if v.desc}<small class="desc">{clean(v.desc)}</small>{/if}
 	</li>
 {/snippet}
@@ -61,7 +61,7 @@
 		</div>
 	{/if}
 	{#if cut}<p class="amber">The agent's message was longer than Cuttle keeps, so a value with no source given can have had one.</p>{/if}
-	{#if sourced}<p><small>Cuttle looked for each quote in what people wrote on the request, whatever the spacing and the capitals. That it is there doesn't show that it is about this value: read the words.</small></p>{/if}
+	{#if sourced}<p><small>Cuttle looked for each quote in what people wrote on the request, whatever the spacing and the capitals. What a person wrote stands with a few of their words around the quote, which is bold. That it is there doesn't show that it is about this value: read the words.</small></p>{/if}
 	<p><small>Not in this list: numbers inside programs, types and screens, scan times, and settings of drivers, of alarm handling and of what the unit sends to others. Read those in the change below.</small></p>
 </section>
 
@@ -73,6 +73,8 @@
 	li { padding: 8px 0; border-top: 1px solid #333; overflow-wrap: anywhere; } li p { margin: 0; } .desc { display: block; }
 	.unread { padding: 4px 12px; border-left: 4px solid #f0b429; background: #232321; border-radius: 0 6px 6px 0; } .unread li { border: 0; padding: 4px 0; }
 	li .source { font-size: 14px; opacity: 0.85; } li .source.amber { opacity: 1; }
+	q { quotes: none; padding: 1px 4px; border-radius: 4px; background: #33332f; color: #e8e6df; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+	mark { background: none; color: inherit; font-weight: 650; }
 	.amber { color: #f0b429; } a { color: #9ecbff; }
 	summary { cursor: pointer; padding: 8px 0; min-height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; list-style: none; }
 	summary::-webkit-details-marker { display: none; }
