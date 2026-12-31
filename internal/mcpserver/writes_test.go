@@ -73,7 +73,7 @@ func TestTheQuestionsAreTheCards(t *testing.T) {
 		return store.Round{N: n, Commit: commit, Questions: qs, QuestionsBackground: map[bool]string{true: "about " + commit}[len(qs) > 0]}
 	}
 	left := round(1, "", "How wide?")
-	left.LeftOut = []string{"units/lift/trial.st"}
+	left.LeftOut, left.LeftOutMore = []string{"units/lift/trial.st"}, 3
 	answered := []store.Answer{{Round: 1, Q: "How wide?", A: "8 m"}}
 	for _, c := range []struct {
 		what    string
@@ -109,7 +109,7 @@ func TestTheQuestionsAreTheCards(t *testing.T) {
 		if c.in > 0 && (v.Questions[0].Number != 1 || !strings.Contains(v.Questions[0].Text.Text, c.want)) {
 			t.Errorf("%s: %+v", c.what, v.Questions[0])
 		}
-		if want := c.what == "beside an empty file"; strings.Contains(s, "empty_files_left_out") != want || want && (len(v.LeftOut) != 1 || !strings.Contains(v.LeftOut[0].Text, "units/lift/trial.st")) {
+		if want := c.what == "beside an empty file"; strings.Contains(s, "empty_files_left_out") != want || want && (len(v.LeftOut) != 1 || v.LeftOutMore != 3 || !strings.Contains(v.LeftOut[0].Text, "units/lift/trial.st")) {
 			t.Errorf("%s: left out %+v", c.what, v.LeftOut)
 		}
 	}

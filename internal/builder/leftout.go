@@ -7,10 +7,12 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/store"
 )
 
 // maxHollow bounds a file that is read to see whether it holds nothing. A larger one counts as a change.
@@ -61,7 +63,11 @@ func hollow(p string, data []byte) bool {
 	if !utf8.Valid(data) {
 		return false
 	}
-	s := strings.TrimPrefix(string(data), "\ufeff")
+	s := strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
+	// Other ends of a line, that not every reader takes for one: what follows a comment may be a part of it, or not.
+	if strings.ContainsAny(s, "\r\u0085\u2028\u2029") {
+		return false
+	}
 	switch strings.ToLower(path.Ext(p)) {
 	case ".st", ".ld", ".fbd", ".sfc":
 		s, ok := withoutComments(s)
@@ -106,16 +112,31 @@ func withoutComments(s string) (out string, ok bool) {
 	return b.String(), true
 }
 
-// quotedNames are file names of the agent's, for a line of Cuttle's.
-func quotedNames(names []string) string {
-	const most = 12
-	var out []string
-	for i, n := range names {
-		if i == most {
-			out = append(out, fmt.Sprintf("and %d more", len(names)-most))
-			break
+// maxLeftOut is how many names of files that were left out a round keeps.
+const maxLeftOut = 12
+
+// addLeftOut has x say that these files were left out, and more that nobody names.
+func addLeftOut(x *store.Round, names []string, more int) {
+	x.LeftOutMore += more
+	for _, f := range names {
+		switch {
+		case slices.Contains(x.LeftOut, f):
+		case len(x.LeftOut) < maxLeftOut:
+			x.LeftOut = append(x.LeftOut, f)
+		default:
+			x.LeftOutMore++
 		}
+	}
+}
+
+// leftOutNames are the names of x's files that were left out, for a line of Cuttle's.
+func leftOutNames(x store.Round) string {
+	var out []string
+	for _, n := range x.LeftOut {
 		out = append(out, fmt.Sprintf("%q", n))
+	}
+	if x.LeftOutMore > 0 {
+		out = append(out, fmt.Sprintf("and %d more", x.LeftOutMore))
 	}
 	return strings.Join(out, ", ")
 }

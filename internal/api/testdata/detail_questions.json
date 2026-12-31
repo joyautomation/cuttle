@@ -12,7 +12,7 @@
       "questions": ["Which hazards: dry running, dead-heading or overpressure?", "Should a trip latch until an operator resets it?", "May the change stop a pump that is in hand mode?"],
       "questions_background": "The request names no unit of the plant; what follows assumes lift-station.",
       "questions_contained": true,
-      "left_out": ["units/lift-station/programs/trial.st"],
+      "left_out": ["units/lift-station/programs/trial.st"], "left_out_more": 2,
       "final": {"summary": "The request needs decisions before any change; questions are in QUESTIONS.md.", "assumptions": [], "overrides": [], "units_changed": []},
       "commit": "", "tree": "",
       "gate": []

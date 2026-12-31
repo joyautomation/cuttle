@@ -106,7 +106,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 				b.WriteString(" no gate result.")
 			}
 			if len(x.LeftOut) > 0 {
-				fmt.Fprintf(&b, " Cuttle left these new files out of what came of it, since they held nothing: %s.", quotedNames(x.LeftOut))
+				fmt.Fprintf(&b, " Cuttle left these new files out of what came of it, since they held nothing: %s.", leftOutNames(x))
 			}
 			b.WriteString("\n")
 		}
@@ -766,6 +766,9 @@ func Record(r store.Request) []byte {
 				q = contain(q, "  ")
 			}
 			fmt.Fprintf(&b, "- %s\n", q)
+		}
+		if len(x.LeftOut) > 0 {
+			fmt.Fprintf(&b, "\nCuttle left these new files out, since they held nothing: %s.\n", leftOutNames(x))
 		}
 	}
 	if len(r.Answers) > 0 {

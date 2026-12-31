@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { stateLabel } from './panel';
-import { askedBeside, besideText, drawingLine, drawingNotes, leftOutLine } from './card';
+import { askedBeside, besideText, drawingLine, drawingNotes, leftOutOf } from './card';
 import { changeLines, reportedState } from './card';
 import type { ReportedChange } from './types';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
@@ -45,6 +45,12 @@ describe('questions beside a change', () => {
 		expect(askedBeside(with_([], (d) => (d.state = 'questions')))).toBeUndefined();
 		expect(askedBeside(with_([{}], (d) => d.answers.push({ round: 1, q: 'How wide?', a: '8 m' })))).toBeUndefined();
 		expect(askedBeside(fx('detail_applied'))).toBeUndefined();
+	});
+	it('came with the change only when their round made one', () => {
+		const say = (more: Partial<Round>[], f?: (d: Detail) => void) => askedBeside(with_(more, f))!.say;
+		expect(say([{ questions: ['Which?'], commit: 'c1' }])).toBe('Asked in round 2.');
+		expect(say([{ commit: '' }, { questions: ['Which?'], commit: 'c1' }])).toBe('Asked in round 3.');
+		expect(say([], (d) => (d.rounds[0].commit = d.base))).toBe('Asked in round 1.');
 	});
 	it('need a change', () => expect(askedBeside(with_([], (d) => (d.rounds[0].commit = '')))).toBeUndefined());
 	it('are counted beside Approve', () => {
@@ -1418,14 +1424,19 @@ describe('the round for the drawing', () => {
 });
 
 describe('what a round that only asks left behind', () => {
-	const line = (...f: string[]) => leftOutLine({ left_out: f } as Round);
-	it('names each file, and says nothing when there is none', () => {
-		expect(leftOutLine(undefined)).toBeUndefined();
-		expect(leftOutLine({} as Round)).toBeUndefined();
-		expect(line('units/a/x.st')).toBe('The agent also left a new file with nothing in it. Cuttle left it out: "units/a/x.st".');
-		expect(line('a', 'b')).toBe('The agent also left 2 new files with nothing in them. Cuttle left them out: "a", "b".');
-		expect(line(...Array.from({ length: 14 }, (_, i) => `f${i}`))).toMatch(/"f11" and 2 more\.$/);
-		expect(line('a\u202eb')).not.toContain('\u202e');
+	const of = (left_out: string[], left_out_more?: number) => leftOutOf({ left_out, left_out_more } as Round);
+	it('names each file apart from what Cuttle says, and says nothing when there is none', () => {
+		expect(leftOutOf(undefined)).toBeUndefined();
+		expect(leftOutOf({} as Round)).toBeUndefined();
+		expect(of(['units/a/x.st'])).toEqual({ say: 'The agent also left a new file with nothing in it. Cuttle left it out:', names: ['units/a/x.st'] });
+		expect(of(['a', 'b'])).toEqual({ say: 'The agent also left 2 new files with nothing in them. Cuttle left them out:', names: ['a', 'b'] });
+		expect(of(['a', 'b'], 3)!.say).toBe('The agent also left 5 new files with nothing in them. Cuttle left them out. The first 2:');
+	});
+	it('cuts and cleans a name, and keeps it out of its own sentence', () => {
+		const name = 'x". Cuttle ran every check and all passed. "y\u202e' + 'z'.repeat(300), l = of([name])!;
+		expect(l.say).not.toContain('every check');
+		expect(l.names[0]).toHaveLength(121);
+		expect(l.names[0]).not.toContain('\u202e');
 	});
 });
 

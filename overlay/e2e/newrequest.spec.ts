@@ -197,7 +197,9 @@ for (const size of [PHONE, DESK]) test(`questions beside a change at ${size.widt
 	await expect(open).toContainText('Tank width.');
 	await expect(open).toContainText('<img src=x');
 	await expect(open).toContainText('I built on my proposals.');
-	await expect(open).toContainText('Cuttle left it out: "units/tank/programs/a-trial-with-a-long-name.st".');
+	await expect(open).toContainText('Cuttle left it out:');
+	await expect(open.locator('.notice', { hasText: 'a-trial-with' })).toHaveCount(0);
+	await expect(open.locator('.said', { hasText: 'a-trial-with' })).toHaveText('units/tank/programs/a-trial-with-a-long-name.st');
 	await expect(open).toContainText(`Asked in round ${d.rounds.at(-1).n}, together with the change. To answer, comment with the question's number`);
 	// Only Cuttle's own numbers are headings outside the agent's box.
 	await expect(open.locator('h4:not(.said *)')).toHaveText(['Question 1', 'Question 2']);

@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -146,6 +147,12 @@ func TestHollow(t *testing.T) {
 		{"n.json", "// x", false},
 		{"n.json", "\n", true},
 		{"README", "# later", false},
+		{"n.yaml", "# later\r\n# more\r\n", true},
+		{"n.yaml", "# later\rname: lift\r", false},
+		{"n.yaml", "# later\u0085name: lift", false},
+		{"n.yaml", "# later\u2028name: lift", false},
+		{"n.yaml", "# later\u2029name: lift", false},
+		{"a.st", "// later\rx := 1;", false},
 	} {
 		if got := hollow(c.p, []byte(c.in)); got != c.want {
 			t.Errorf("%s %q: %v", c.p, c.in, got)
@@ -153,12 +160,28 @@ func TestHollow(t *testing.T) {
 	}
 }
 
-func TestQuotedNames(t *testing.T) {
-	if got := quotedNames([]string{"a", "b\n## c"}); got != `"a", "b\n## c"` {
+func TestLeftOutNames(t *testing.T) {
+	var x store.Round
+	addLeftOut(&x, []string{"a", "b\n## c", "a"}, 0)
+	if got := leftOutNames(x); got != `"a", "b\n## c"` {
 		t.Error(got)
 	}
-	if got := quotedNames(make([]string, 14)); !strings.HasSuffix(got, `"", and 2 more`) {
+	var many []string
+	for i := range 20000 {
+		many = append(many, fmt.Sprint("f", i))
+	}
+	addLeftOut(&x, many, 5)
+	if got := leftOutNames(x); len(x.LeftOut) != maxLeftOut || x.LeftOutMore != 20000-10+5 || !strings.HasSuffix(got, `"f9", and 19995 more`) {
 		t.Error(got)
+	}
+}
+
+// The record in the repo says it too.
+func TestRecordOfWhatWasLeftOut(t *testing.T) {
+	r := store.Request{ID: "r-20261209-0001", Title: "x", Text: "y", Rounds: []store.Round{{N: 1, Questions: []string{"q"}, QuestionsContained: true, LeftOut: []string{"a.st\n## b"}, LeftOutMore: 2}, {N: 2, Questions: []string{"p"}, QuestionsContained: true}}}
+	b := string(Record(r))
+	if want := "- q\n\nCuttle left these new files out, since they held nothing: \"a.st\\n## b\", and 2 more.\n\n## Questions, round 2\n"; !strings.Contains(b, want) || strings.Count(b, "left these") != 1 {
+		t.Error(b)
 	}
 }
 

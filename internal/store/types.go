@@ -373,8 +373,10 @@ type Round struct {
 	QuestionsContained bool `json:"questions_contained,omitempty"`
 	// QuestionsBackground is what QUESTIONS.md says around its questions.
 	QuestionsBackground string `json:"questions_background,omitempty"`
-	// LeftOut are the files that Cuttle left out of the round because they hold nothing: the round only asks.
-	LeftOut []string `json:"left_out,omitempty"`
+	// LeftOut are the files that Cuttle left out of the round because they hold nothing: the round only asks. They
+	// are the first few, and LeftOutMore says how many more there were.
+	LeftOut     []string `json:"left_out,omitempty"`
+	LeftOutMore int      `json:"left_out_more,omitempty"`
 	// Plan are the steps that the round proposes instead of a change, and PlanNote what the agent
 	// wrote above them. PlanRefused is why a list that came wasn't taken: a failed check.
 	Plan        []string      `json:"plan,omitempty"`
