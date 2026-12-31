@@ -4,7 +4,8 @@
 	import { onDestroy } from 'svelte';
 	import { ApiError, FRONT, isUnauth, loginUrl, NoAnswer, type Client } from './api';
 	import { viewInfo, whereFor } from './point';
-	import { refused, RETRY, stateLabel } from './panel';
+	import { farLabel, farTrouble, refused, RETRY } from './panel';
+	import { clean } from './safe';
 	import type { Summary, Where } from './types';
 
 	// front: on the front's own page, which shows no plant: there is nothing to point at, and the form is part of the page.
@@ -23,6 +24,7 @@
 	let needSignIn = $state(false);
 	$effect(() => { holds = busy || !!text.trim() || files.length > 0; });
 	const locked = $derived(busy && !reading); // sent as it is: what is typed now would be lost with the form
+	let noList = $state(''); // why that list can't be had
 	let newest = $state<Summary[]>(); // after no answer: the list's top, as this form covers the list
 
 	function pick(e: Event) {
@@ -48,7 +50,8 @@
 	onDestroy(() => { gone = true; clearTimeout(again); });
 	// After no answer, Send is offered again only once the list has answered: a request that did arrive is in it.
 	async function readList(): Promise<void> {
-		try { newest = (await client.list()).requests.slice(0, 3); } catch (e) {
+		try { newest = (await client.list()).requests.slice(0, 3); noList = ''; } catch (e) {
+			noList = farTrouble(e);
 			if (isUnauth(e)) needSignIn = true;
 			if (!refused(e) && !gone) { await new Promise((r) => (again = setTimeout(r, RETRY))); return readList(); }
 		}
@@ -57,7 +60,7 @@
 	async function send() {
 		if (!text.trim() || busy) return;
 		busy = true;
-		errors = []; needSignIn = false; newest = undefined;
+		errors = []; needSignIn = false; newest = undefined; noList = '';
 		try {
 			const { id, before } = await client.create({ text, where, files });
 			onsent(id, before);
@@ -97,9 +100,10 @@
 	</div>
 	{#if needSignIn}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>, then send again.</p>{/if}
 	{#each errors as er}<p class="err" role="alert">{er}</p>{/each}
+	{#if noList}<p class="err" role="alert">{noList}</p>{/if}
 	{#if newest}
 		<div class="newest" role="status"><b>Newest requests</b>
-			<ul>{#each newest as r (r.id)}<li>{r.title} · <span>{stateLabel(r.state)}</span></li>{:else}<li>None yet</li>{/each}</ul>
+			<ul>{#each newest as r (r.id)}<li>{clean(r.title)} · <span>{farLabel(r.state)}</span></li>{:else}<li>None yet</li>{/each}</ul>
 		</div>
 	{/if}
 	<footer><button type="submit" disabled={busy || !text.trim()}>{reading ? 'Reading the list…' : busy ? 'Sending…' : 'Send request'}</button></footer>

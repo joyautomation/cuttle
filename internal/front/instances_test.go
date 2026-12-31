@@ -593,3 +593,42 @@ func TestARevokeDuringTheUpload(t *testing.T) {
 type meanwhile func()
 
 func (f meanwhile) Read([]byte) (int, error) { f(); return 0, io.EOF }
+
+func TestClearSpool(t *testing.T) {
+	dir := t.TempDir()
+	at := func(n string) string { return filepath.Join(dir, n) }
+	if err := ClearSpool(at("none")); err != nil {
+		t.Errorf("no folder: %v", err)
+	}
+	for _, d := range []string{"spool/cuttle-upload-dir", "spool/sub", "other"} {
+		if err := os.MkdirAll(at(d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := []string{"cuttle-upload-3", "spool/notes", "spool/sub/cuttle-upload-4", "spool/cuttle-upload-dir/x", "other/cuttle-upload-5"}
+	for _, f := range append([]string{"spool/cuttle-upload-1", "spool/cuttle-upload-2"}, keep...) {
+		if err := os.WriteFile(at(f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, to := range map[string]string{"spool/cuttle-upload-link": "other/cuttle-upload-5", "linked": "other"} {
+		if err := os.Symlink(at(to), at(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"spool", "linked"} {
+		if err := ClearSpool(at(d)); err != nil {
+			t.Errorf("%s: %v", d, err)
+		}
+	}
+	for _, f := range append(keep, "spool/cuttle-upload-link") {
+		if _, err := os.Lstat(at(f)); err != nil {
+			t.Errorf("not an upload of ours: %v", err)
+		}
+	}
+	for _, f := range []string{"spool/cuttle-upload-1", "spool/cuttle-upload-2"} {
+		if _, err := os.Lstat(at(f)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stays: %v", f, err)
+		}
+	}
+}

@@ -48,7 +48,7 @@ func TestAFilersForm(t *testing.T) {
 	var length int64
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, length = nil, r.ContentLength
-		if r.Method != "POST" || r.URL.Path != "/_cuttle/instance/v1/requests" || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("Origin") != "" {
+		if r.Method != "POST" || r.RequestURI != "/_cuttle/instance/v1/requests" || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("Origin") != "" {
 			t.Errorf("%s %s %v", r.Method, r.URL, r.Header)
 		}
 		mr, err := r.MultipartReader()
@@ -127,6 +127,8 @@ func TestAFilersAnswers(t *testing.T) {
 		{200, `{"id":"r-20261231-0001","already":true}`, "", "", ""},
 		{201, `{"id":"../x"}`, api.CodeNoAnswer, "", ""},
 		{201, `SECRET`, api.CodeNoAnswer, api.CodeNoAnswer, ""},
+		{202, `{"id":"r-20261231-0001"}`, api.CodeNoAnswer, api.CodeNotTaken, ""},
+		{204, "", api.CodeNoAnswer, api.CodeNotTaken, ""},
 		{0, "", api.CodeNoAnswer, api.CodeNoBuilder, ""},
 		{503, said(api.CodeBusy), api.CodeBusy, api.CodeBusy, ""},
 		{503, "SECRET", api.CodeNoAnswer, api.CodeNoBuilder, ""},
@@ -237,12 +239,13 @@ func TestTheListIsChecked(t *testing.T) {
 		}
 	}
 	l := api.FiledList{Requests: []api.FiledRequest{{ID: "../x", State: "queued"}, {ID: "r-20261231-0001", State: "<b>"}, {ID: "r-20261231-0002", State: "queued", Waiting: "a b"},
-		{ID: "r-20261231-0003", State: "queued", Unit: strings.Repeat("u", 65)}, {ID: "r-20261231-0004", State: "queued", Waiting: "runner", Title: strings.Repeat("ü", 300)}}}
+		{ID: "r-20261231-0003", State: "queued", Unit: strings.Repeat("u", 65)}, {ID: "r-20261231-0005", State: "queued", Unit: "we\u202ell"},
+		{ID: "r-20261231-0004", State: "queued", Waiting: "runner", Title: "\u202e\x1b\x00\u2028\u2029\u200b\n" + strings.Repeat("ü", 300)}}}
 	for i := range 99 {
 		l.Requests = append(l.Requests, api.FiledRequest{ID: fmt.Sprintf("r-20261230-%04d", i), State: "applied"})
 	}
 	got := checked(l)
-	if len(got.Requests) != maxRows || got.Requests[0].ID != "r-20261231-0004" || len([]rune(got.Requests[0].Title)) != 200 {
+	if len(got.Requests) != maxRows || got.Requests[0].ID != "r-20261231-0004" || got.Requests[0].Title != strings.Repeat("ü", 200) {
 		t.Errorf("%d rows, the first %+v", len(got.Requests), got.Requests[0])
 	}
 	if b, _ := json.Marshal(checked(api.FiledList{})); !strings.Contains(string(b), `"requests":[]`) {
