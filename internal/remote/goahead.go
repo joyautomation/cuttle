@@ -79,6 +79,7 @@ type signing struct {
 	now   func() time.Time
 	// others: another builder's key was given, so another builder can exist.
 	others bool
+	who    Who // nil: everyone (Order)
 
 	mu sync.Mutex // one push of a go-ahead, or look at one, at a time
 	// notTaken is why the server takes no go-ahead, as its last answer proved; "" when it
@@ -589,8 +590,8 @@ func (r *Remote) today(ctx context.Context, commit, why string, logf func(string
 
 // pushSigned is PushMain with a key: nil only when the server has main at commit and a
 // go-ahead that names it, or takes no go-ahead and there is one instance. Only the instances that
-// to has are brought to commit; the same commit again, with more of them, brings those there too.
-func (r *Remote) pushSigned(ctx context.Context, commit string, to may) error {
+// may have commit (Order) are brought to it; the same commit again, when more of them may, brings those there too.
+func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	s := r.sign
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -605,6 +606,11 @@ func (r *Remote) pushSigned(ctx context.Context, commit string, to may) error {
 	}
 	last, err := r.settle(ctx, srv, several)
 	if err == nil {
+		// Asked this late, a stop that was saved while the server was looked at still counts.
+		to, werr := s.mayHave(ctx, commit)
+		if werr != nil {
+			return werr
+		}
 		all := targets(last, commit, instances, to)
 		if srv.main == commit && last.names(all) {
 			return nil
@@ -639,7 +645,7 @@ func severalNeedIt(no *notTakenError) error {
 // with what it did.
 func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, all []goahead.Instance, several bool) error {
 	s := r.sign
-	if !anyAt(all, commit) {
+	if all == nil {
 		return stop("no instance may have this version yet, so main doesn't go to the git server")
 	}
 	if last.oid == "" && srv.main != commit {
@@ -704,8 +710,9 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 // work: the server's go-ahead is the last one of this Cuttle. One that is missing for a
 // main that both have is put there.
 //
-// It runs at every start and before each change, and knows nothing of who may have head. So a
-// go-ahead that brought head to some of the instances, or that names several versions, stays as it is.
+// It runs at every start and before each change, so it takes nothing further that has begun: a go-ahead
+// that brought head to some of the instances, or that names several versions, stays as it is. Where none
+// has head, as when somebody let main in by hand, it goes to those that may have it, and to nobody else.
 func (r *Remote) ready(ctx context.Context, head string) error {
 	s := r.sign
 	s.mu.Lock()
@@ -720,9 +727,16 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 		return err
 	}
 	last, err := r.settle(ctx, srv, several)
-	all := targets(last, head, instances, everyone)
-	if err != nil || last.names(all) {
+	if err != nil {
 		return err
+	}
+	to, err := s.mayHave(ctx, head)
+	if err != nil {
+		return err
+	}
+	all := targets(last, head, instances, to)
+	if all == nil || last.names(all) {
+		return nil
 	}
 	if srv.main != head {
 		if last.oid == "" && several {

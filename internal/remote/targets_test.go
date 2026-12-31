@@ -1,6 +1,8 @@
 package remote
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -56,7 +58,15 @@ func (g *goFixture) names(main string, want map[string]string) {
 	}
 }
 
-func (g *goFixture) rollout(to ...string) error { return g.r.pushSigned(ctx, g.main, only(to...)) }
+// rollout pushes main, which just these may have. Every later question gets the same answer, also after open.
+func (g *goFixture) rollout(to ...string) error {
+	g.r.Order(says(to...))
+	return g.r.PushMain(ctx, g.main)
+}
+
+func says(names ...string) Who {
+	return func(context.Context, string) (func(string) bool, error) { return only(names...), nil }
+}
 
 func all(names, commit string) map[string]string {
 	m := map[string]string{}
@@ -102,6 +112,7 @@ func TestOneInstanceAtATime(t *testing.T) {
 	g.ok(g.rollout("plc-1"))
 	g.names(v3, map[string]string{"plc-1": v3, "plc-2": v1, "plc-3": v2})
 
+	g.r.Order(nil)
 	g.ok(g.r.PushMain(ctx, v3)) // today's push has them all
 	g.names(v3, all("plc-1 plc-2 plc-3", v3))
 	g.has(v3)
@@ -122,6 +133,79 @@ func TestAMainByHandWidensNothing(t *testing.T) {
 	g.names(v3, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
 	g.ok(g.rollout("plc-1"))
 	g.names(v3, map[string]string{"plc-1": v3, "plc-2": v1, "plc-3": v1})
+}
+
+// Before any instance has the change, somebody pushes main by hand. The next start, and the look before a
+// change, bring it to those that may have it, and to nobody when that can't be told.
+func TestAMainByHandAsksWhoMayHaveIt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		who  Who
+		want []string
+		err  bool
+	}{
+		"nobody":          {says(), nil, false},
+		"the first":       {says("plc-1"), []string{"plc-1"}, false},
+		"one that is new": {says("plc-4"), []string{"plc-4"}, false},
+		"it can't be told": {func(context.Context, string) (func(string) bool, error) {
+			return only("plc-1"), errors.New("no answer")
+		}, nil, true},
+		"nothing is said":   {func(context.Context, string) (func(string) bool, error) { return nil, nil }, nil, true},
+		"nobody ever asked": {nil, []string{"plc-1", "plc-2", "plc-3"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGoFixture(t, threeInstances)
+			g.ok(g.r.CheckMain(ctx, g.main))
+			v1 := g.main
+			v2 := g.merge("system.yaml", fourInstances)
+			g.server("fetch", "-q", g.sys, v2+":refs/heads/main")
+			want := all("plc-1 plc-2 plc-3", v1)
+			if c.want != nil {
+				want["plc-4"] = v2 // it has no older version
+			}
+			for _, n := range c.want {
+				want[n] = v2
+			}
+			for range 2 {
+				g.open()
+				var asked []string
+				if c.who != nil {
+					g.r.Order(func(ctx context.Context, commit string) (func(string) bool, error) {
+						asked = append(asked, commit)
+						return c.who(ctx, commit)
+					})
+				}
+				warn, err := g.r.StartSigning(ctx, v2)
+				if err != nil || (warn != "") != c.err {
+					t.Errorf("a start: %q, %v", warn, err)
+				}
+				if err := g.r.CheckMain(ctx, v2); (err != nil) != c.err {
+					t.Errorf("before a change: %v", err)
+				}
+				if c.err {
+					if err := g.r.PushMain(ctx, v2); err == nil {
+						t.Error("a push went through")
+					}
+				}
+				if c.who != nil && (len(asked) < 2 || slices.ContainsFunc(asked, func(a string) bool { return a != v2 })) {
+					t.Errorf("asked about %v", asked)
+				}
+				g.names(v2, want)
+			}
+		})
+	}
+}
+
+// One that comes with a change that nobody may have doesn't take main to the git server.
+func TestAnInstanceThatComesTakesNoMainAlong(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v1 := g.main
+	g.merge("system.yaml", fourInstances)
+	g.refused(g.rollout(), "no instance may have this version yet")
+	g.names(v1, all("plc-1 plc-2 plc-3", v1))
 }
 
 func TestAnInstanceThatIsTakenOutGoesLast(t *testing.T) {
@@ -147,6 +231,7 @@ func TestAnInstanceFromTheMiddleIsTakenOut(t *testing.T) {
 	v2 := g.merge("system.yaml", strings.Replace(threeInstances, "{name: plc-2}, ", "", 1))
 	g.ok(g.rollout("plc-1"))
 	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1})
+	g.r.Order(nil)
 	g.ok(g.r.PushMain(ctx, v2))
 	g.names(v2, all("plc-1 plc-3", v2))
 }
