@@ -110,6 +110,40 @@ func TestTheCardSaysWhichUnitsStop(t *testing.T) {
 	t.Errorf("no flag: %+v", e.get(id).Flags)
 }
 
+// What is new in system.yaml is named with its instance, and the flag stays red. A unit that moves isn't new.
+func TestTheCardSaysWhatIsNewOnAnInstance(t *testing.T) {
+	many := func(n int) string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("{unit: u%02d, on: a}", i))
+		}
+		return strings.Join(out, ", ")
+	}
+	stops := strings.NewReplacer("{unit: ", "", ", on:", " on", "}", "").Replace(many(20))
+	for name, c := range map[string]struct{ before, after, want string }{
+		"one":            {"{unit: lift, on: a}", "{unit: lift, on: a}, {unit: tank, on: b}", `system.yaml changed: a topology change. New in it: "tank" on "b"`},
+		"one, one stops": {"{unit: lift, on: a}", "{unit: tank, on: b}", `system.yaml changed: a topology change. THESE UNITS STOP: lift on a. New in it: "tank" on "b"`},
+		"none":           {"{unit: lift, on: a}", "{unit: lift, on: a}", "system.yaml changed: a topology change"},
+		"many":           {"", many(22), `"u19" on "a" and 2 more`},
+		"new, many stop": {many(22), "{unit: tank, on: b}", `THESE UNITS STOP: ` + stops + ` and 2 more. New in it: "tank" on "b"`},
+	} {
+		e, _, id := topologyEnv(t, c.before, c.after, true, nil)
+		var fl []store.Flag
+		for _, f := range e.get(id).Flags {
+			if f.Kind == store.FlagSystem {
+				fl = append(fl, f)
+			}
+		}
+		if len(fl) != 1 || fl[0].Severity != store.Red || !strings.HasSuffix(fl[0].Detail, c.want) {
+			t.Errorf("%s: %+v", name, fl)
+		}
+	}
+	was, is := parsed(t, "{unit: lift, on: b}"), parsed(t, "{unit: lift, on: c}")
+	if got := newlyOn(was, is); len(got) != 0 {
+		t.Errorf("a unit that moves is not new: %q", got)
+	}
+}
+
 // A rebase after which other units stop is one that nobody approved.
 func TestARebaseThatStopsOthersIsLookedAtAgain(t *testing.T) {
 	x := store.Request{Rounds: []store.Round{{N: 1}, {N: 2}}, Decision: &store.Decision{Round: 1}}

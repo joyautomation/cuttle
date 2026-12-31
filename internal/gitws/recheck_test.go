@@ -274,7 +274,7 @@ func TestRecheckCoverage(t *testing.T) {
 	}
 	sameMap(t, "keys", keysOf(t, r, main, ing.Commit), map[string]string{
 		"units/a/nautilus.yaml": "changed: journal",
-		"units/d/nautilus.yaml": "changed: alarm-files, tag-files, wiring-files",
+		"units/d/nautilus.yaml": "sets: alarm-files, tag-files, wiring-files",
 	})
 	// Changing which non-YAML manifest a driver reads is flagged.
 	c := seed(t, r, main, map[string]string{"units/b/nautilus.yaml": "drivers:\n  - manifest: eip.yaml\n  - manifest: other.conf\ntag-files: [tags.yaml]\nalarm-files: [alarms.yaml]\n"}, nil)

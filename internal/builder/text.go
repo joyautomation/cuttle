@@ -647,6 +647,9 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 			why = append(why, k.Path+": "+k.Why)
 		}
 		detail := "a manifest's protected keys changed (" + strings.Join(why, "; ") + ")"
+		if !slices.ContainsFunc(keys, func(k KeyChange) bool { return !k.New }) {
+			detail = "the files of a unit that this adds set protected keys (" + strings.Join(why, "; ") + ")"
+		}
 		if paths > 0 {
 			detail = "a protected path changed, and " + detail
 		}
