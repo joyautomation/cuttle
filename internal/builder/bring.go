@@ -17,6 +17,9 @@ import (
 // take many minutes. It touches no unit here, and what it goes on from is what is saved with the request and the
 // go-ahead that landed, so a start of Cuttle goes on where the last one ended.
 
+// DefaultWindow is RolloutTimes.Window when nobody says another one.
+const DefaultWindow = 5 * time.Minute
+
 // RolloutTimes are the times of a change that goes from one instance to the next; zero values take the defaults.
 type RolloutTimes struct {
 	Window time.Duration // an instance has to be well with the change for this long (5 min)
@@ -29,7 +32,7 @@ func (t RolloutTimes) withDefaults() RolloutTimes {
 	for _, x := range []struct {
 		v   *time.Duration
 		def time.Duration
-	}{{&t.Window, 5 * time.Minute}, {&t.Least, time.Minute}, {&t.Grace, 10 * time.Minute}, {&t.Look, 5 * time.Second}} {
+	}{{&t.Window, DefaultWindow}, {&t.Least, time.Minute}, {&t.Grace, 10 * time.Minute}, {&t.Look, 5 * time.Second}} {
 		if *x.v == 0 {
 			*x.v = x.def
 		}

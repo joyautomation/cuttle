@@ -72,6 +72,28 @@ func leaseTimes(s string) (builder.Times, error) {
 	return t, nil
 }
 
+// rolloutTimes checks --rollout-window. In less than a minute nobody would see that an instance fell silent. test is
+// CUTTLE_TEST_ROLLOUT_TIMES, for tests only: "window=2s,least=1s,grace=20s,look=500ms".
+func rolloutTimes(window time.Duration, test string) (builder.RolloutTimes, error) {
+	t := builder.RolloutTimes{Window: window}
+	if window < time.Minute || window > 24*time.Hour {
+		return t, errors.New("--rollout-window must be 1m to 24h")
+	}
+	if test == "" {
+		return t, nil
+	}
+	for _, kv := range strings.Split(test, ",") {
+		k, v, _ := strings.Cut(kv, "=")
+		to := map[string]*time.Duration{"window": &t.Window, "least": &t.Least, "grace": &t.Grace, "look": &t.Look}[k]
+		d, err := time.ParseDuration(v)
+		if to == nil || err != nil || d <= 0 || d > time.Hour {
+			return t, fmt.Errorf("CUTTLE_TEST_ROLLOUT_TIMES: %q is not window, least, grace or look=duration (above 0, at most 1h)", kv)
+		}
+		*to = d
+	}
+	return t, nil
+}
+
 // lookup turns a bearer into the runner API's caller.
 func lookup(reg *runnertoken.Registry) func(string) (runnerapi.Caller, error) {
 	return func(bearer string) (runnerapi.Caller, error) {

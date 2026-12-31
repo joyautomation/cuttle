@@ -228,3 +228,25 @@ func TestServeClearsTheSpool(t *testing.T) {
 		}
 	}
 }
+
+func TestRolloutTimes(t *testing.T) {
+	for _, w := range []time.Duration{time.Minute, builder.DefaultWindow, 24 * time.Hour} {
+		if got, err := rolloutTimes(w, ""); err != nil || got != (builder.RolloutTimes{Window: w}) {
+			t.Errorf("%s: %+v, %v", w, got, err)
+		}
+	}
+	for _, w := range []time.Duration{0, -time.Minute, time.Minute - 1, 24*time.Hour + 1} {
+		if _, err := rolloutTimes(w, ""); err == nil {
+			t.Errorf("%s is taken", w)
+		}
+	}
+	want := builder.RolloutTimes{Window: 2 * time.Second, Least: time.Second, Grace: 20 * time.Second, Look: 500 * time.Millisecond}
+	if got, err := rolloutTimes(time.Minute, "window=2s,least=1s,grace=20s,look=500ms"); err != nil || got != want {
+		t.Errorf("%+v, %v", got, err)
+	}
+	for _, bad := range []string{"window", "window=0s", "window=2h", "other=1s", "window=1s,"} {
+		if _, err := rolloutTimes(time.Minute, bad); err == nil {
+			t.Errorf("%q is taken", bad)
+		}
+	}
+}
