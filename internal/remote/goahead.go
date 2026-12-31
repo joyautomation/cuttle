@@ -1158,6 +1158,9 @@ func (r *Remote) runPush(ctx context.Context, a ...string) (string, error) {
 		return "", &gitErr{text: err.Error(), code: -1, none: true}
 	}
 	defer os.RemoveAll(dir)
+	if err := os.Mkdir(filepath.Join(dir, "pack"), 0o700); err != nil { // git takes it for granted
+		return "", &gitErr{text: err.Error(), code: -1, none: true}
+	}
 	apart, blocks := *r, lookBlocks
 	apart.objects = dir
 	if r.scheme == "file" {

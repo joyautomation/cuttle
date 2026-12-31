@@ -1,8 +1,10 @@
 package remote
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -41,7 +43,15 @@ func TestCuttlesOwnLimitIsNoRefusal(t *testing.T) {
 func TestAPushThatIsTooLargeIsNoRefusal(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, nil)
-	c := f.commit(t, "", "a", strings.Repeat("0123456789abcdef", 2<<20)) // 32 MB
+	work := t.TempDir()
+	git(t, work, "init", "-q", "-b", "x")
+	if err := os.WriteFile(filepath.Join(work, "a"), bytes.Repeat([]byte("0123456789abcdef"), 2<<20), 0o600); err != nil { // 32 MB
+		t.Fatal(err)
+	}
+	git(t, work, "add", "a")
+	git(t, work, "commit", "-q", "-m", "large")
+	git(t, work, "push", "-q", f.sys, "HEAD:refs/heads/large")
+	c := git(t, work, "rev-parse", "HEAD")
 	f.r.fetch = 16 << 10
 	err := f.r.PushBranch(ctx, "r-20260101-0001", c)
 	var no *builder.RefusedError

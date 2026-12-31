@@ -149,15 +149,20 @@ func TestAPushBringsNothingIntoTheSystemRepo(t *testing.T) {
 		"of a branch":     func() error { return g.r.PushBranch(ctx, "r-20260101-0001", g.main) },
 		"of a kept one":   func() error { return g.r.KeepBranch(ctx, "r-20260101-0002", g.main) },
 		"that removes it": func() error { return g.r.DeleteBranch(ctx, "r-20260101-0002") },
-		"that only asks":  func() error { return g.r.atomic(ctx, g.main) },
-		"of main":         func() error { return g.r.push(ctx, "+"+g.main+":"+mainRef) },
+		"that only asks": func() error {
+			_, err := g.r.runPush(ctx, "--dry-run", url, "+"+g.main+":refs/heads/x")
+			return err
+		},
+		"that asks for atomic push": func() error { return g.r.atomic(ctx, g.main) },
+		"of main":                   func() error { return g.r.push(ctx, "+"+g.main+":"+mainRef) },
 	}
 	for name, push := range pushes {
 		err := push() // what comes of it is the server's affair
 		got := asked()
 		t.Logf("%s: %q, %.300v", name, got, err)
-		if len(got) == 0 {
-			t.Errorf("a push %s: git took nothing of the server's, so this shows nothing", name)
+		// The server has no go-ahead, so git ends the last one before it takes anything.
+		if packs := slices.ContainsFunc(got, func(p string) bool { return strings.HasPrefix(p, "/objects/pack/") }); name != "that asks for atomic push" && (!packs || len(got) < 2) {
+			t.Errorf("a push %s: git took only %q of the server's, so this shows too little", name, got)
 		}
 		if after := files(t, g.sys); !slices.Equal(after, before) {
 			t.Errorf("a push %s: the system repo has\n%s\nand had\n%s", name, strings.Join(after, "\n"), strings.Join(before, "\n"))
