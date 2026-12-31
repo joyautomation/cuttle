@@ -174,12 +174,14 @@ func TestAroundTheWords(t *testing.T) {
 		"at the start": {"5 m " + long, "5 m", "[5 m] " + strings.TrimSpace(strings.Repeat("word ", 23)) + "…"},
 		"at the end":   {long + "5 m", "5 m", "…" + strings.Repeat("word ", 23) + "[5 m]"},
 		"a key":        {"5 m high\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", "5 m", ""},
-		"their marks":  {"the “big” one is 5 m", "5 m", `the \"big\" one is [5 m]`},
-		"capitals":     {"İ is 5 M HIGH", "5 m high", "İ is [5 M HIGH]"},
+		// Its BEGIN is outside what is shown.
+		"the end of a key": {"-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("MIIEvQIB", 8) + "\nMIIEc2hvcnRlbmQ=\n-----END PRIVATE KEY-----\n5 m high", "5 m", ""},
+		"their marks":      {"the “big” one is 5 m", "5 m", `the \"big\" one is [5 m]`},
+		"capitals":         {"İ is 5 M HIGH", "5 m high", "İ is [5 M HIGH]"},
 	} {
 		s := sourceOf(store.MoveSaid, c.words, []written{writtenAs(c.text, api.InRequest, "", "")})
 		got := s.Before + "[" + s.Words + "]" + s.After
-		if name == "a key" {
+		if strings.HasSuffix(name, "a key") {
 			if s.From != api.FromPerson || strings.Contains(got, "MIIE") {
 				t.Errorf("%s: %s", name, got)
 			}
