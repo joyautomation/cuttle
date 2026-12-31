@@ -216,7 +216,7 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 		o := x.Rollout
 		switch body.Do {
 		case api.RolloutStop:
-			o.Stop = &store.RolloutStop{Stop: rollout.Stop{Why: rollout.ByHand}, By: by, At: now}
+			o.Stop = &store.RolloutStop{Stop: rollout.Stop{Why: rollout.ByHand}, By: by, At: now, Next: whoseTurn(o)}
 			return nil
 		case api.RolloutWithout:
 			t := &o.Tries[len(o.Tries)-1]
@@ -251,6 +251,16 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 	}[body.Do])
 	b.Wake()
 	return out, nil
+}
+
+// whoseTurn is the first instance that o's change has something to do for and that isn't known to have it, "" for none.
+func whoseTurn(o *store.Rollout) string {
+	for _, x := range o.Try().Boxes {
+		if len(x.Runs)+len(x.Stops) > 0 && !slices.Contains(o.Has, x.Name) {
+			return x.Name
+		}
+	}
+	return ""
 }
 
 func stopBox(r store.Request) string {

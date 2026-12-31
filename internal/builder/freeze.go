@@ -57,24 +57,26 @@ func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]r
 	if !b.leads() || b.System == nil {
 		return nil, nil
 	}
-	// A push that brings the bad change to one more can be under way. Since this revert is approved none begins.
-	b.landMu.Lock()
-	landed, err := b.Fleet.Landed(ctx)
-	b.landMu.Unlock()
-	if err != nil {
-		return nil, fmt.Errorf("reading the last go-ahead: %w", err)
-	}
-	return b.boxesOf(ctx, commit, landed, bad)
+	return b.boxesOf(ctx, commit, bad, func() (rollout.Landed, error) {
+		// A push that brings the bad change to one more can be under way. Since this revert is approved none begins.
+		b.landMu.Lock()
+		defer b.landMu.Unlock()
+		return b.Fleet.Landed(ctx)
+	})
 }
 
-// boxesOf is freeze after the go-ahead landed. commit can be a tree.
-func (b *Builder) boxesOf(ctx context.Context, commit string, landed rollout.Landed, bad []string) ([]rollout.Box, error) {
+// boxesOf is freeze with last as the way to read the last go-ahead. commit can be a tree.
+func (b *Builder) boxesOf(ctx context.Context, commit string, bad []string, last func() (rollout.Landed, error)) ([]rollout.Box, error) {
 	next, err := b.System(commit)
 	if err != nil {
 		return nil, fmt.Errorf("reading system.yaml of the change: %w", err)
 	}
 	if !slices.ContainsFunc(next.Instances, func(i system.Instance) bool { return i.Name != b.Instance }) {
 		return nil, nil
+	}
+	landed, err := last()
+	if err != nil {
+		return nil, fmt.Errorf("reading the last go-ahead: %w", err)
 	}
 	var own, back, out []rollout.Box
 	for _, i := range next.Instances {

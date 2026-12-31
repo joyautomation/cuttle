@@ -46,7 +46,7 @@ export interface Client {
 	comment(id: string, text: string, round?: number): Promise<Detail>;
 	/** override: the hash in Detail.override, to approve a revert although its checks failed. put_back: the ticks in LostResponse
 	 * of the old and the new initial values that the units start with. */
-	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[] }): Promise<Detail>;
+	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[]; by_hand?: string }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
 	/** Approves the list of steps that the round proposed, as the person left it. It approves no change, and files the first step. */
 	approvePlan(id: string, round: number, steps: string[]): Promise<Detail>;

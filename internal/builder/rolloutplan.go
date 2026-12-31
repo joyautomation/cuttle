@@ -15,8 +15,8 @@ import (
 // byHandNamed is how many commits by hand the card names.
 const byHandNamed = 10
 
-// RolloutPlan is how r in review would go to the instances, nil when no instance follows this builder, and when it
-// can't be known: the approval says then what is in the way.
+// RolloutPlan is how r in review would go to the instances, nil when no instance follows this builder. With an error,
+// and when r doesn't go together with main, it lacks the instances, and still has the commits by hand: the approval has to name them.
 func (b *Builder) RolloutPlan(ctx context.Context, r store.Request) (*api.RolloutPlan, error) {
 	commit := lastCommit(r)
 	if r.State != store.Review || commit == "" || !b.leads() || b.System == nil {
@@ -26,23 +26,35 @@ func (b *Builder) RolloutPlan(ctx context.Context, r store.Request) (*api.Rollou
 	if err != nil {
 		return nil, err
 	}
-	if commit, err = b.wouldGo(ctx, r, commit, head); err != nil || commit == "" {
-		return nil, err
-	}
 	all, err := b.Store.List()
 	if err != nil {
 		return nil, err
 	}
-	landed, err := b.Fleet.Landed(ctx) // without landMu: a card doesn't wait for a push
-	if err != nil {
-		return nil, err
-	}
-	boxes, err := b.boxesOf(ctx, commit, landed, takesOut(all, r))
-	if err != nil || len(boxes) == 0 {
-		return nil, err
-	}
 	t := b.RolloutTimes.withDefaults()
 	p := &api.RolloutPlan{Boxes: []api.RolloutPlanBox{}, WindowS: int(t.Window.Seconds()), BackS: int(t.Least.Seconds())}
+	if h := endedBy(all, r); h != nil {
+		if err := b.planByHand(ctx, p, h, head); err != nil {
+			return nil, err
+		}
+	}
+	p.Boxes, err = b.planBoxes(ctx, r, commit, head, takesOut(all, r))
+	if len(p.Boxes) == 0 && p.Ends == "" {
+		return nil, err
+	}
+	return p, err
+}
+
+func (b *Builder) planBoxes(ctx context.Context, r store.Request, commit, head string, bad []string) ([]api.RolloutPlanBox, error) {
+	out := []api.RolloutPlanBox{}
+	commit, err := b.wouldGo(ctx, r, commit, head)
+	if err != nil || commit == "" {
+		return out, err
+	}
+	// Without landMu: a card doesn't wait for a push.
+	boxes, err := b.boxesOf(ctx, commit, bad, func() (rollout.Landed, error) { return b.Fleet.Landed(ctx) })
+	if err != nil { // also a git call that was cut off, which counts as a difference
+		return out, err
+	}
 	for _, x := range boxes {
 		y := api.RolloutPlanBox{Name: x.Name, Own: x.Name == b.Instance, Back: x.Back, Runs: x.Runs, Stops: x.Stops}
 		if !y.Own && len(x.Runs)+len(x.Stops) > 0 { // nobody waits for the others
@@ -55,26 +67,25 @@ func (b *Builder) RolloutPlan(ctx context.Context, r store.Request) (*api.Rollou
 				y.Trouble = string(rollout.Silent)
 			}
 		}
-		p.Boxes = append(p.Boxes, y)
+		out = append(out, y)
 	}
-	if h := endedBy(all, r); h != nil {
-		p.Ends = h.ID
-		cs, err := b.byHand(ctx, h, head)
-		if err != nil {
-			return nil, err
-		}
-		if len(cs) > 0 {
-			p.ByHand, p.ByHandMore = cs[:min(len(cs), byHandNamed)], max(0, len(cs)-byHandNamed)
-			paths, err := b.pathsBetween(ctx, h.Rollout.Try().Commit, head)
-			if err != nil {
-				return nil, err
-			}
-			units := ChangedByUnit(paths)
-			p.ByHandShared = len(units[""]) > 0
-			p.ByHandUnits = Units(paths)
-		}
+	return out, nil
+}
+
+// planByHand has p say that its request ends h's way to the instances, and what goes out with that.
+func (b *Builder) planByHand(ctx context.Context, p *api.RolloutPlan, h *store.Request, head string) error {
+	p.Ends = h.ID
+	cs, err := b.byHand(ctx, h, head)
+	if err != nil || len(cs) == 0 {
+		return err
 	}
-	return p, ctx.Err() // a git call that was cut off counts as a difference in boxesOf
+	p.ByHand, p.ByHandMore = cs[:min(len(cs), byHandNamed)], max(0, len(cs)-byHandNamed)
+	paths, err := b.pathsBetween(ctx, h.Rollout.Try().Commit, head)
+	if err != nil {
+		return err
+	}
+	p.ByHandShared, p.ByHandUnits = len(ChangedByUnit(paths)[""]) > 0, Units(paths)
+	return nil
 }
 
 // wouldGo is the version that an approval of r puts on main at head, "" when the two don't go together. It can be a

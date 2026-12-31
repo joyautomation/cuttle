@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { Detail, Rollout, RolloutBox, RolloutBrief, RolloutStop } from './types';
+import type { Detail, Rollout, RolloutBox, RolloutBrief, RolloutPlanBox, RolloutStop } from './types';
 
 // A change that goes from one instance to the next: how far it is, why it stands still, and what a person can do.
 
@@ -53,8 +53,7 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 	const notes: string[] = [];
 	if (s) {
 		notes.push(stopText(s, own));
-		const late = next.filter((b) => b.name !== s.box)[0];
-		if (s.why === 'by-hand' && late) notes.push(`If ${clean(late.name)} was on its way just then, it may still get the change.`);
+		if (s.why === 'by-hand' && s.next) notes.push(has.has(s.next) ? `${clean(s.next)} was on its way just then, and got the change.` : `If ${clean(s.next)} was on its way just then, it may still get the change.`);
 		notes.push('Nothing else lands until this is tried again or reverted.');
 	} else if (next.length) notes.push('The next instance gets it once the one before has run it well for a while. Until the last one has it, nothing else lands but a revert of this.');
 	const o = d.rollout_offer, can: RolloutView['can'] = {};
@@ -66,4 +65,51 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 		can.again = `It goes on from where it stopped${later.length ? `, and then to ${names(later)}` : ''}, one instance after the other. An instance that refused it is given the same files once more.`;
 	}
 	return { head: s ? `Stopped. ${count}.` : `${count}, on its way to the next.`, stopped: !!s, lines, notes, can };
+}
+
+const span = (s: number): string => { const [n, unit] = s >= 3600 && s % 3600 === 0 ? [s / 3600, 'hour'] : s >= 60 && s % 60 === 0 ? [s / 60, 'minute'] : [s, 'second']; return `${n} ${unit}${n === 1 ? '' : 's'}`; };
+
+export interface RolloutPlanView {
+	lines: { name: string; text: string }[];
+	notes: string[];
+	/** where it would stop as things are, with what to type on the builder */
+	troubles: { text: string; command?: string }[];
+	hand?: { head: string; commits: { sha: string; text: string }[]; more: number; end: string };
+}
+
+/** What the card says before the approval, undefined when no instance follows this one. */
+export function rolloutPlanOf(d: Detail): RolloutPlanView | undefined {
+	const p = d.rollout_plan;
+	if (d.state !== 'review' || !p || (!p.boxes.length && !p.ends)) return undefined;
+	const work = (b: RolloutPlanBox) => !!(b.runs?.length || b.stops?.length), list = (ns?: string[]) => names((ns ?? []).map(clean));
+	const does = (b: RolloutPlanBox) => [b.runs?.length ? `changes ${list(b.runs)}` : '', b.stops?.length ? `stops ${list(b.stops)}` : ''].filter(Boolean).join(' and ');
+	const lines = p.boxes.map((b) => ({ name: clean(b.name), text: (b.own ? '(the builder) ' : '')
+		+ (!work(b) ? (b.own ? 'has nothing to change.' : 'has nothing to change, and is brought along with the last one.') : `${does(b)}.${b.back ? ' It has what this takes out.' : ''}`) }));
+	const notes: string[] = [];
+	const others = p.boxes.filter((b) => !b.own && work(b)), back = others.filter((b) => b.back), later = others.filter((b) => !b.back);
+	if (back.length) notes.push(`Those that have what this takes out go back first, each once the one before has been well for ${span(p.back_s)}. One of them that isn't well doesn't hold up the rest of them.`);
+	if (later.length) notes.push(`${back.length ? 'Each of the others' : 'Each'} gets it once the one before has run it well for ${span(p.window_s)}. If one doesn't, it stops there, and nobody after it gets the change.`);
+	if (p.ends) {
+		const older = [...(d.undo?.with ?? []), ...(d.undo ? [d.undo.of] : [])].filter((r) => r.id !== p.ends);
+		if (older.length) notes.push(`It takes out more than ${clean(p.ends)}, which is on its way now: ${names(older.map((r) => `${clean(r.title)} (${clean(r.id)})`))} too.`
+			+ (later.length ? ` So it also changes ${list(later.map((b) => b.name))}, which never got ${clean(p.ends)}.` : ''));
+	}
+	const troubles = others.filter((b) => b.trouble).map((b) => {
+		const n = clean(b.name);
+		if (b.trouble === 'no-token') return { text: `The change will stop at ${n}: it has no token to report with, so nobody would know how it does there. Make one on the builder with this command, take the file to ${n}, and start Cuttle there with --report and --report-token-file.`,
+			command: `cuttle instance-token add --state <the builder's state folder> --name ${n} --out ${n}.token` };
+		if (b.trouble === 'twice') return { text: `The change will stop at ${n} as things are: two programs report under that name.` };
+		return { text: `${n} isn't heard from now. If that lasts, the change stops there.` };
+	});
+	let hand: RolloutPlanView['hand'];
+	if (p.by_hand?.length) {
+		const n = p.by_hand.length + (p.by_hand_more ?? 0), what = [...(p.by_hand_units ?? []).map(clean), ...(p.by_hand_shared ? ['files that every unit reads'] : [])];
+		hand = {
+			head: n === 1 ? `Somebody put a commit of their own on main after ${clean(p.ends ?? '')}. No instance has it yet, and it goes out with this revert:` : `Somebody put ${n} commits of their own on main after ${clean(p.ends ?? '')}. No instance has them yet, and they go out with this revert:`,
+			commits: p.by_hand.map((c) => ({ sha: clean(c.commit).slice(0, 8), text: `${clean(c.subject ?? '') || 'without a message'}${c.author ? `, by ${clean(c.author)}` : ''}` })),
+			more: p.by_hand_more ?? 0,
+			end: `${what.length ? `${n === 1 ? 'It changes' : 'They change'} ${names(what)}. ` : ''}After this revert, ${clean(p.ends ?? '')} can be filed again, and then goes out on top of ${n === 1 ? 'it' : 'them'}.`,
+		};
+	}
+	return { lines, notes, troubles, hand };
 }

@@ -705,7 +705,6 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 			s.Logf("service: %s: what can be done about its way to the instances is unread: %v", r.ID, err)
 		}
 		if d.RolloutPlan, err = s.Builder.RolloutPlan(ctx, r); err != nil {
-			d.RolloutPlan = nil
 			s.Logf("service: %s: how it would go to the instances is unread: %v", r.ID, err)
 		}
 		// During another try nothing is said: the card shows the one before, as it says.

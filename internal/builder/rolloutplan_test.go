@@ -52,6 +52,7 @@ func (w *world) revertInReview(target string) string {
 // The card says before the approval who gets the change in which order, and where it would stop as things are.
 func TestThePlanOfAChange(t *testing.T) {
 	w := newWorld(t)
+	w.off["a"] = func(s *rollout.Seen) { *s = rollout.Seen{} } // the builder reports to nobody
 	id := w.inReview(map[string]string{every: "h"})
 	a, b, c := api.RolloutPlanBox{Name: "a", Own: true, Runs: []string{"lift"}}, api.RolloutPlanBox{Name: "b", Runs: []string{"tank", "well"}}, api.RolloutPlanBox{Name: "c", Runs: []string{"booster"}}
 	if got, want := w.plan(id), (&api.RolloutPlan{Boxes: []api.RolloutPlanBox{a, b, c}, WindowS: 300, BackS: 60}); !reflect.DeepEqual(got, want) {
@@ -96,6 +97,18 @@ func TestThePlanOfAChangeThatIsBehindMain(t *testing.T) {
 	if p := w.card(id).RolloutPlan; p != nil {
 		t.Errorf("the two don't go together: %+v", p)
 	}
+}
+
+// Who gets the revert can't be known. The commits by hand are named all the same, or nobody could approve it.
+func TestCommitsByHandWithoutTheRestOfThePlan(t *testing.T) {
+	w := newWorld(t)
+	rv := w.revertInReview(w.stoppedAtB())
+	one := w.env.onMain(map[string]string{wellST: "by hand"})
+	w.unread = func() bool { return true }
+	if p := w.plan(rv); len(p.ByHand) != 1 || p.ByHand[0].Commit != one || p.Ends == "" || p.Boxes == nil || len(p.Boxes) != 0 {
+		t.Errorf("%+v", p)
+	}
+	w.ok(w.approves(rv, one))
 }
 
 func TestNoPlan(t *testing.T) {

@@ -105,7 +105,7 @@ func TestStopByHand(t *testing.T) {
 	w.refusedClick(h, api.RolloutWithout)
 	w.press(h, api.RolloutStop)
 	w.stopped(h, "", rollout.ByHand)
-	if o := w.get(h).Rollout; o.Stop.By != "admin" {
+	if o := w.get(h).Rollout; o.Stop.By != "admin" || o.Stop.Next != "b" {
 		t.Errorf("%+v", o.Stop)
 	}
 	w.refusedClick(h, api.RolloutStop)
@@ -141,6 +141,9 @@ func TestStopDuringAPush(t *testing.T) {
 	w.turns(30 * time.Minute)
 	w.brought("a "+h, "b "+h)
 	w.stopped(h, "", rollout.ByHand)
+	if o := w.get(h).Rollout; o.Stop.Next != "b" || !slices.Contains(o.Has, "b") { // the card says that b got it
+		t.Errorf("%+v %+v", o, o.Stop)
+	}
 }
 
 // b went back from the change. Tried again it is a version of its own with the same files, so b takes it, and c gets it

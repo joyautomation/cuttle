@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { briefText, rolloutOf, stopText } from './rollout';
+import { briefText, rolloutOf, rolloutPlanOf, stopText } from './rollout';
 import type { Detail } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -18,7 +18,7 @@ describe('a change on its way from one instance to the next', () => {
 		expect([v.can.again, v.can.without]).toEqual([undefined, undefined]);
 	});
 	it('names who may still get it after a stop by hand', () => {
-		const v = rolloutOf(card({ stop: { why: 'by-hand', by: 'ana', at: '2026-12-31T10:05:00Z' } }, { seen: '1-5', can: ['again'] }))!;
+		const v = rolloutOf(card({ stop: { why: 'by-hand', by: 'ana', at: '2026-12-31T10:05:00Z', next: 'b' } }, { seen: '1-5', can: ['again'] }))!;
 		expect(v.head).toBe('Stopped. On 1 of 4 instances.');
 		expect(v.notes).toEqual(['ana stopped it.', 'If b was on its way just then, it may still get the change.', 'Nothing else lands until this is tried again or reverted.']);
 		expect(v.can.again).toContain('and then to b, c and e');
@@ -49,5 +49,36 @@ describe('a change on its way from one instance to the next', () => {
 		expect(briefText({ has: 1, of: 3 })).toBe('on 1 of 3 instances');
 		expect(briefText({ has: 2, of: 3, stopped: true, stopped_at: 'plc-2' })).toBe('stopped at plc-2, on 2 of 3 instances');
 		expect(briefText({ has: 2, of: 3, stopped: true })).toBe('stopped, on 2 of 3 instances');
+	});
+});
+
+describe('before the approval', () => {
+	it('says the order, and where it would stop as things are', () => {
+		const v = rolloutPlanOf(fx('detail_review'))!;
+		expect(v.lines.map((l) => `${l.name} ${l.text}`)).toEqual(['dev-1 (the builder) changes lift-station.', 'plc-2 changes booster and intake and stops old-pump.', 'plc-3 changes tank.', 'plc-4 has nothing to change, and is brought along with the last one.']);
+		expect(v.notes).toEqual(["Each gets it once the one before has run it well for 5 minutes. If one doesn't, it stops there, and nobody after it gets the change."]);
+		expect(v.troubles).toHaveLength(2);
+		expect(v.troubles[0].command).toBe("cuttle instance-token add --state <the builder's state folder> --name plc-2 --out plc-2.token");
+		expect(v.troubles[1]).toEqual({ text: "plc-3 isn't heard from now. If that lasts, the change stops there." });
+		expect(v.hand).toBeUndefined();
+	});
+	it('names on a revert who goes back first, what else goes out, and whom it changes besides', () => {
+		const v = rolloutPlanOf(fx('detail_undo_several'))!;
+		expect(v.lines[1].text).toBe('changes booster. It has what this takes out.');
+		expect(v.notes[0]).toContain('go back first, each once the one before has been well for 1 minute.');
+		expect(v.notes[1]).toMatch(/^Each of the others gets it once/);
+		expect(v.notes[2]).toBe('It takes out more than r-20261212-0003, which is on its way now: Rename the booster pump (r-20261211-0001) and Trip P-2 on high discharge pressure (r-20261209-0007) too. So it also changes plc-3, which never got r-20261212-0003.');
+		expect(v.hand!.head).toMatch(/^Somebody put 5 commits of their own on main after r-20261212-0003\./);
+		expect(v.hand!.commits[0]).toEqual({ sha: '9a8b7c6d', text: 'Raise the high level limit, by Ana' });
+		expect(v.hand!.end).toBe('They change lift-station, tank and files that every unit reads. After this revert, r-20261212-0003 can be filed again, and then goes out on top of them.');
+	});
+	it('names the commits when the order is not known, and says nothing when nobody follows', () => {
+		const d = fx('detail_undo_several');
+		expect(rolloutPlanOf({ ...d, rollout_plan: { ...d.rollout_plan!, boxes: [] } })!.hand!.commits).toHaveLength(2);
+		expect(rolloutPlanOf({ ...d, rollout_plan: undefined })).toBeUndefined();
+		expect(rolloutPlanOf({ ...d, state: 'approved' })).toBeUndefined();
+	});
+	it('says what became of the one that was on its way at a stop', () => {
+		expect(rolloutOf(fx('detail_stopped'))!.notes[1]).toBe('plc-2 was on its way just then, and got the change.');
 	});
 });

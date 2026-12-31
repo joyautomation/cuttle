@@ -397,11 +397,11 @@ func (w *memWS) Touching(ctx context.Context, without string, paths []string) ([
 func (w *memWS) ByHand(_ context.Context, from, to string) (out []api.HandCommit, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.commits[from] == nil {
+		return nil, errors.New("no such commit")
+	}
 	for at := to; at != from; at = w.commits[at].parent {
 		c := w.commits[at]
-		if c == nil {
-			return nil, errors.New("no such commit")
-		}
 		if slices.ContainsFunc(diffPaths(w.commits[c.parent].files, c.files), func(p string) bool { return !strings.HasPrefix(p, ".cuttle/") }) {
 			out = append(out, api.HandCommit{Commit: at, Author: "Ana", Subject: c.message})
 		}

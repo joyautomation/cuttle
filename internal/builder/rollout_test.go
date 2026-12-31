@@ -180,7 +180,11 @@ func TestOnlyItsRevertPassesARollout(t *testing.T) {
 				e.b.System = func(string) (*system.System, error) { return system.Parse([]byte(threeBoxes)) }
 			}
 			s := e.service()
-			if _, err := e.st.Update(h, func(r *store.Request) error { r.Rollout = twoBoxes(1); r.Rollout.Stop = stop; return nil }); err != nil {
+			if _, err := e.st.Update(h, func(r *store.Request) error {
+				r.Rollout = twoBoxes(1)
+				r.Rollout.Tries[0].Commit, r.Rollout.Stop = r.Merge, stop
+				return nil
+			}); err != nil {
 				t.Fatal(err)
 			}
 			settle := func() {

@@ -6,7 +6,7 @@
 	import { askedBeside, besideText, leftOutOf, type LeftOut, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
-	import { rolloutOf } from './rollout';
+	import { rolloutOf, rolloutPlanOf } from './rollout';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Plan from './Plan.svelte';
@@ -132,7 +132,7 @@
 		try { r = await client.get(id); } catch { return; } // the stream's state shows an outage
 		if (mark !== seq || busy || !d) return; // a load or an action got there first
 		if (r.state !== d.state || r.round !== d.round || r.picked_by !== d.picked_by) return void load();
-		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.rollout = r.rollout; d.rollout_offer = r.rollout_offer; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix; d.plan = r.plan; d.plan_view = r.plan_view; d.reported = r.reported; d.reported_on = r.reported_on;
+		d.waiting = r.waiting; d.remote = r.remote; d.can = r.can; d.decision = r.decision; d.apply = r.apply; d.apply_runs = r.apply_runs; d.apply_again = r.apply_again; d.rollout = r.rollout; d.rollout_offer = r.rollout_offer; d.rollout_plan = r.rollout_plan; d.apply_now = r.apply_now; d.also_puts = r.also_puts; d.undo = r.undo; d.git_fix = r.git_fix; d.plan = r.plan; d.plan_view = r.plan_view; d.reported = r.reported; d.reported_on = r.reported_on;
 	}
 	// What a unit runs after a change that it didn't take also moves with another request's apply, or by
 	// itself, and no event of this request tells of it.
@@ -215,6 +215,7 @@
 	let sureAgain = $state(''); // the offer that the second step is about
 	const applyAgain = () => { const o = again; sureAgain = ''; return o && act(() => client.applyAgain(d!.id, o.result)); };
 	const going = $derived(d ? rolloutOf(d) : undefined);
+	const planned = $derived(d ? rolloutPlanOf(d) : undefined);
 	let sureRoll = $state(''); // the offer that the second step is about, and which click
 	const roll = (what: 'stop' | 'without' | 'again') => { const o = d?.rollout_offer; sureRoll = ''; return o && act(() => client.rollout(d!.id, what, o.seen)); };
 	// The second step is about one result: another one, or another request, asks again.
@@ -263,7 +264,7 @@
 	}
 	const approveWith = (override?: string) => {
 		const kept = draft, back = Object.values(kept.back);
-		return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', ...(override ? { override } : {}), ...(back.length ? { put_back: back } : {}) })
+		return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', ...(override ? { override } : {}), ...(back.length ? { put_back: back } : {}), ...(d!.rollout_plan?.by_hand?.length ? { by_hand: d!.rollout_plan.by_hand[0].commit } : {}) })
 			.then((r) => ((kept.back = {}), (kept.unticked = {}), r)));
 	};
 	const approve = () => approveWith();
@@ -613,6 +614,19 @@
 	{#if d.state === 'review'}
 		<section class="actions" aria-label="Decide">
 			{@render undo()}
+			{#if planned}
+				<div role="group" aria-label="How it goes to the instances">
+					{#if planned.hand}
+						<div class="flag amber"><p>{planned.hand.head}</p><ul>{#each planned.hand.commits as c}<li><code>{c.sha}</code> {c.text}</li>{/each}</ul>{#if planned.hand.more}<p>And {planned.hand.more} more.</p>{/if}<p>{planned.hand.end}</p></div>
+					{/if}
+					{#each planned.troubles as x}<div class="flag amber"><p>{x.text}</p>{#if x.command}<pre class="commands">{x.command}</pre>{/if}</div>{/each}
+					{#if planned.lines.length}
+						<p>It goes to one instance after the other:</p>
+						<ol class="boxes">{#each planned.lines as l}<li><b>{l.name}</b> {l.text}</li>{/each}</ol>
+					{/if}
+					{#each planned.notes as n}<p class="meta">{n}</p>{/each}
+				</div>
+			{/if}
 			{#each d.also_puts ?? [] as a}
 				{@const t = alsoText(a)}
 				<p class="notice" role="note" aria-label="Also on {clean(a.unit)}">{t.pre}{#each t.items as it, i}{i === 0 ? '' : i < t.items.length - 1 || t.more ? ', ' : ' and '}{it.word}<a href="#/requests/{encodeURIComponent(it.id)}">{clean(it.id)}</a>{/each}{#if t.more} and {t.more} more{/if}{t.post}</p>

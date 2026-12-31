@@ -39,6 +39,8 @@ type RolloutStop struct {
 	rollout.Stop
 	By string    `json:"by,omitempty"`
 	At time.Time `json:"at"`
+	// Next is the instance whose turn it was when a person stopped it: its go-ahead can have been on its way.
+	Next string `json:"next,omitempty"`
 }
 
 // RolloutEnd is how a rollout ended, "" while it hasn't.
