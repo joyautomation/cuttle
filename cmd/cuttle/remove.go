@@ -14,11 +14,11 @@ import (
 	"github.com/joyautomation/cuttle/internal/system"
 )
 
-// cuttle remove: in an agent's sandbox, takes away one file that the agent made in the same round. It saves the
-// agent from leaving a trial file behind, and guards nothing: the agent's file tools can empty any file, and what
-// comes back is judged by the checks and by a person.
+// cuttle remove: in an agent's sandbox, takes away one file that the agent made in the same round, or a whole unit,
+// which a request can ask for. Without it the agent can delete nothing. It guards nothing: the agent's file tools can
+// empty any file, and what comes back is judged by the checks and by a person.
 func init() {
-	register("remove", "in an agent's sandbox: take away a file that this round made", runRemove)
+	register("remove", "in an agent's sandbox: take away a file that this round made, or a whole unit", runRemove)
 }
 
 func runRemove(args []string) int {
@@ -28,10 +28,15 @@ func runRemove(args []string) int {
 		return 2
 	}
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "cuttle remove: NOTHING was removed: give one file, by its path from the root of the tree")
+		fmt.Fprintln(os.Stderr, "cuttle remove: NOTHING was removed: give one file, or units/<name> for a whole unit, by its path from the root of the tree")
 		return 2
 	}
-	if err := removeNew(".", at, args[0]); err != nil {
+	err := removeNew(".", at, args[0])
+	if part := (*partError)(nil); errors.As(err, &part) {
+		fmt.Fprintf(os.Stderr, "cuttle remove: %v\n", err)
+		return 1
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "cuttle remove: NOTHING was removed: %v\n", err)
 		return 1
 	}
@@ -39,8 +44,19 @@ func runRemove(args []string) int {
 	return 0
 }
 
+// partError is a unit that couldn't be taken away whole.
+type partError struct {
+	unit string
+	err  error
+}
+
+func (e *partError) Error() string {
+	return fmt.Sprintf("%q is NOT gone, and a part of it may be: %v", e.unit, e.err)
+}
+
 // removeNew takes the file p out of the tree at root, when the file at given (system.Given) knows
-// what the round began with, and p isn't in it.
+// what the round began with, and p isn't in it. When p is units/<name>, all of that unit goes, whoever made it:
+// whether it may is for the checks to say, and for a person.
 func removeNew(root, given, p string) error {
 	if given == "" {
 		return errors.New("this round didn't say what was there before")
@@ -82,8 +98,14 @@ func removeNew(root, given, p string) error {
 	if err != nil {
 		return notThere(p, err)
 	}
+	if in, name := path.Split(p); fi.IsDir() && in == "units/" && name != "" {
+		if err := r.RemoveAll(p); err != nil { // a link in it goes, what it names stays
+			return &partError{p, err}
+		}
+		return nil
+	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%q is no file", p)
+		return fmt.Errorf("%q is no file, and no whole unit", p)
 	}
 	return r.Remove(p)
 }
