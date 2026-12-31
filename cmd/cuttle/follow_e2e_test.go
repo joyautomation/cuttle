@@ -114,6 +114,18 @@ func (p *pair) reports(addr string) (token string) {
 	return token
 }
 
+// staysWell has b run a naut that is well with any number of edits, for a test with more than one
+// change: the usual one refuses the second, and the change stops there. Call it before follow.
+func (p *pair) staysWell() {
+	p.t.Helper()
+	const run = "CUTTLE_TEST_FAKE_NAUT=1 exec"
+	naut := servingNaut(p.t)
+	if strings.Count(naut, run) != 1 {
+		p.t.Fatalf("the fake naut has no %q", run)
+	}
+	p.naut = p.script("naut-well", strings.Replace(naut, run, "CUTTLE_TEST_FAKE_NAUT_WELL=1 "+run, 1))
+}
+
 // again is a person's click on a change that stopped on its way.
 func (p *pair) again(c *client, id string) {
 	p.t.Helper()
@@ -207,6 +219,7 @@ func (p *pair) edits(c *client) int {
 func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	p := newPair(t, "--runner-addr", addr)
+	p.staysWell()
 	p.reports(addr)
 	p.add(true, "b", "b.join")
 	p.join()
@@ -277,6 +290,7 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 func TestAStopAfterAnAnswerThatNeverCame(t *testing.T) {
 	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	p := newPair(t, "--runner-addr", addr)
+	p.staysWell()
 	p.reports(addr)
 	git, err := exec.LookPath("git")
 	if err != nil {
