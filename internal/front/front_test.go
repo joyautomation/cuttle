@@ -38,6 +38,7 @@ type fakeSvc struct {
 	approved api.ApproveBody
 	applied  api.ApplyNowBody
 	again    api.ApplyAgainBody
+	rolled   api.RolloutBody
 	stopped  api.StopBody
 	reverted api.RevertBody
 }
@@ -85,6 +86,11 @@ func (s *fakeSvc) Approve(_ context.Context, c api.Caller, _ string, b api.Appro
 func (s *fakeSvc) ApplyNow(_ context.Context, c api.Caller, _ string, b api.ApplyNowBody) (api.Detail, error) {
 	s.rec(c, "apply-now")
 	s.applied = b
+	return api.Detail{}, nil
+}
+func (s *fakeSvc) Rollout(_ context.Context, c api.Caller, _ string, b api.RolloutBody) (api.Detail, error) {
+	s.rec(c, "rollout")
+	s.rolled = b
 	return api.Detail{}, nil
 }
 func (s *fakeSvc) ApplyAgain(_ context.Context, c api.Caller, _ string, b api.ApplyAgainBody) (api.Detail, error) {
@@ -288,6 +294,16 @@ func TestOriginRulesReachService(t *testing.T) {
 	}
 	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, saw); r.StatusCode != 200 || svc.again.Result == nil || *svc.again.Result != 0 {
 		t.Fatalf("front apply-again: %d %+v", r.StatusCode, svc.again)
+	}
+	// The way from one instance to the next: the front only too, with what it saw.
+	step := `{"do":"again","seen":"1-7"}`
+	for _, o := range []string{twinO, unitO, "", "null"} {
+		if r := post("/_cuttle/api/requests/r1/rollout", o, step); r.StatusCode != 403 {
+			t.Errorf("rollout from %q: %d", o, r.StatusCode)
+		}
+	}
+	if r := post("/_cuttle/api/requests/r1/rollout", frontO, step); r.StatusCode != 200 || svc.rolled != (api.RolloutBody{Do: "again", Seen: "1-7"}) {
+		t.Fatalf("front rollout: %d %+v", r.StatusCode, svc.rolled)
 	}
 	// A page from before the results had numbers names none.
 	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, `{"applied_at":"2026-12-24T01:02:03.123456789Z"}`); r.StatusCode != 200 || svc.again.Result != nil {

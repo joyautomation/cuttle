@@ -690,6 +690,9 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		} else if d.ApplyAgain != nil {
 			d.Can = append(d.Can, api.CanApplyAgain)
 		}
+		if d.RolloutOffer, err = s.Builder.RolloutOffer(ctx, r); err != nil {
+			s.Logf("service: %s: what can be done about its way to the instances is unread: %v", r.ID, err)
+		}
 		// During another try nothing is said: the card shows the one before, as it says.
 		if d.Again == nil {
 			if d.ApplyRuns, err = s.Builder.ApplyRuns(ctx, r); err != nil {
@@ -1168,6 +1171,12 @@ func (s *Service) ApplyNow(ctx context.Context, c api.Caller, id string, b api.A
 // on the plant once more.
 func (s *Service) ApplyAgain(ctx context.Context, c api.Caller, id string, b api.ApplyAgainBody) (api.Detail, error) {
 	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.ApplyAgain(ctx, id, c.User, b.Result) })
+}
+
+// Rollout implements api.Service: a person stops a change on its way from one instance to the next, or
+// has it go on.
+func (s *Service) Rollout(ctx context.Context, c api.Caller, id string, b api.RolloutBody) (api.Detail, error) {
+	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.Rollout(ctx, id, c.User, b) })
 }
 
 // toPlant asks both walls, then sends.

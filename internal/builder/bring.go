@@ -225,6 +225,7 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		return err
 	}
 	if !canBring(*r) {
+		b.watched = rollout.Watch{}
 		return nil
 	}
 	if r.State == store.ApplyFailed && !slices.ContainsFunc(p.Boxes, func(x rollout.Box) bool { return x.Back && landed.Commits[x.Name] != p.Commit }) {
@@ -243,6 +244,8 @@ func (b *Builder) bringOn(ctx context.Context) error {
 	}
 	switch s := b.watched.Next(b.now(), p, landed, seen); s.Do {
 	case rollout.Halt:
+		// A person who has it go on right away has it waited for anew.
+		b.watched = rollout.Watch{}
 		return b.endTry(*r, func(o *store.Rollout, now time.Time) { o.Stop = &store.RolloutStop{Stop: s.Stop, At: now} })
 	case rollout.Done:
 		return b.endTry(*r, func(o *store.Rollout, _ time.Time) { o.End = store.RolloutDone })

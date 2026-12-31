@@ -358,5 +358,11 @@
       "dev-1",
       "plc-3"
     ]
+  },
+  "rollout_offer": {
+    "seen": "1-0",
+    "can": [
+      "stop"
+    ]
   }
 }

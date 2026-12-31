@@ -205,6 +205,9 @@ type Detail struct {
 	// ApplyAgain is set when some unit didn't take the merge and it can go onto the plant once
 	// more, for a person. Empty for an agent.
 	ApplyAgain *AgainOffer `json:"apply_again,omitempty"`
+	// RolloutOffer is set while the merge is on its way from one instance to the next, or stopped there: what a
+	// person can do about it. Empty for an agent.
+	RolloutOffer *RolloutOffer `json:"rollout_offer,omitempty"`
 	// ApplyRuns is what each unit runs now, for a person, when some unit didn't take the
 	// merge, whether or not it can be tried again. Sorted. Absent when that isn't known.
 	ApplyRuns []AgainUnit `json:"apply_runs,omitempty"`
@@ -622,6 +625,29 @@ type ApplyAgainBody struct {
 	Result *int `json:"result"`
 	// AppliedAt is from a page that was loaded before Result was there. It names nothing now.
 	AppliedAt time.Time `json:"applied_at,omitzero"`
+}
+
+// What a person can do about a change on its way from one instance to the next, in RolloutOffer.Can and
+// RolloutBody.Do.
+const (
+	RolloutStop    = "stop"    // nobody else gets it; one whose go-ahead is on its way just now still may
+	RolloutWithout = "without" // it goes on without waiting for the instance that it stopped at
+	RolloutAgain   = "again"   // it goes on from where it stopped
+)
+
+// RolloutOffer is what the card offers for a change that is on its way, or stopped there.
+type RolloutOffer struct {
+	Seen string   `json:"seen"` // goes back in RolloutBody
+	Can  []string `json:"can,omitempty"`
+	// NotAgain is why a stopped one can't be tried again.
+	NotAgain string `json:"not_again,omitempty"`
+}
+
+// RolloutBody is POST /requests/{id}/rollout. Seen is the offer's: if the change has moved on
+// since, the answer is wrong_state.
+type RolloutBody struct {
+	Do   string `json:"do"`
+	Seen string `json:"seen"`
 }
 
 // RejectBody is POST /requests/{id}/reject.
@@ -1277,6 +1303,9 @@ type Service interface {
 	// ended, or a revert that is there before the git server has
 	// it, and that some unit didn't take; wrong_state for any other. Same rights as a decision.
 	ApplyAgain(ctx context.Context, c Caller, id string, b ApplyAgainBody) (Detail, error)
+	// Rollout stops a change on its way from one instance to the next, or has a stopped one go
+	// on; wrong_state for any other. Same rights as a decision.
+	Rollout(ctx context.Context, c Caller, id string, b RolloutBody) (Detail, error)
 	Reject(ctx context.Context, c Caller, id string, b RejectBody) (Detail, error)
 	// ApprovePlan approves the list of steps that the latest round proposed, as the person left
 	// it. FileStep files the next step of an approved one, in the name of who approved it.

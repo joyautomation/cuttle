@@ -15,7 +15,8 @@ import (
 type Rollout struct {
 	// Tries has the oldest first and is never empty. Only the last one counts.
 	Tries []RolloutTry `json:"tries"`
-	// Stop is why it stands still, nil: it doesn't. Only a person's new try or the end takes it away.
+	// Stop is why it stands still, nil: it doesn't. Only a person takes it away
+	// (a new try, or that it goes on), or the end.
 	Stop *RolloutStop `json:"stop,omitempty"`
 	End  RolloutEnd   `json:"end,omitempty"`
 	// Has are the instances that had the current try's commit when that was last looked up. It is for
