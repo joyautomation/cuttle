@@ -26,21 +26,23 @@ func (b *Builder) freezeFor(ctx context.Context, r store.Request, commit string)
 	if !b.leads() {
 		return nil, nil
 	}
-	var bad []string
-	if r.RevertOf != "" {
-		all, err := b.Store.List()
-		if err != nil {
-			return nil, err
-		}
-		for _, h := range all {
-			if h.Rollout.Open() && endsRollout(r, h) {
-				for _, t := range h.Rollout.Tries {
-					bad = append(bad, t.Commit)
-				}
+	all, err := b.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	return b.freeze(ctx, commit, takesOut(all, r)...)
+}
+
+// takesOut are the versions of the changes on their way that r, a revert, takes out.
+func takesOut(all []store.Request, r store.Request) (bad []string) {
+	for _, h := range all {
+		if r.RevertOf != "" && h.Rollout.Open() && endsRollout(r, h) {
+			for _, t := range h.Rollout.Tries {
+				bad = append(bad, t.Commit)
 			}
 		}
 	}
-	return b.freeze(ctx, commit, bad...)
+	return bad
 }
 
 // freeze works out what commit does to each instance that it declares, for the try of a rollout that begins
@@ -55,19 +57,24 @@ func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]r
 	if !b.leads() || b.System == nil {
 		return nil, nil
 	}
-	next, err := b.System(commit)
-	if err != nil {
-		return nil, fmt.Errorf("reading system.yaml of the change: %w", err)
-	}
-	if !slices.ContainsFunc(next.Instances, func(i system.Instance) bool { return i.Name != b.Instance }) {
-		return nil, nil
-	}
 	// A push that brings the bad change to one more can be under way. Since this revert is approved none begins.
 	b.landMu.Lock()
 	landed, err := b.Fleet.Landed(ctx)
 	b.landMu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("reading the last go-ahead: %w", err)
+	}
+	return b.boxesOf(ctx, commit, landed, bad)
+}
+
+// boxesOf is freeze after the go-ahead landed. commit can be a tree.
+func (b *Builder) boxesOf(ctx context.Context, commit string, landed rollout.Landed, bad []string) ([]rollout.Box, error) {
+	next, err := b.System(commit)
+	if err != nil {
+		return nil, fmt.Errorf("reading system.yaml of the change: %w", err)
+	}
+	if !slices.ContainsFunc(next.Instances, func(i system.Instance) bool { return i.Name != b.Instance }) {
+		return nil, nil
 	}
 	var own, back, out []rollout.Box
 	for _, i := range next.Instances {

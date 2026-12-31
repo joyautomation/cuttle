@@ -688,6 +688,9 @@ type Decision struct {
 	// ApplyNow is set on the approval of a revert that goes onto the plant before the
 	// remote has it. Whatever clears the approval clears this with it.
 	ApplyNow *ApplyNow `json:"apply_now,omitempty"`
+	// ByHand is set on the approval of a revert that ends the way of a change to the instances: the newest commit
+	// of somebody's own above that change, which goes out with the revert. "": the card showed none.
+	ByHand string `json:"by_hand,omitempty"`
 }
 
 // ApplyNow is a person's word that a revert goes onto the plant first and to the remote

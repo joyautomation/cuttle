@@ -145,19 +145,21 @@ type Builder struct {
 	// cut short for a revert, started once it has gone.
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
-	savedBy   map[string]savedCheck  // what Saved said, per request in review (savedcheck.go)
-	putMu     sync.Mutex             // a choice of values to put back and its approval are one (putback.go)
-	putLogged bool                   // that one can't be removed
-	savedDue  time.Time              // when to look again at a request whose unit was started just now, or whose answer has a git error
-	savedOn   map[string][]string    // the units that a commit wants, for its cards (savedWants)
-	afterOf   map[[2]string]bool     // whether the first commit holds the second (after)
-	pathsOf   map[[2]string][]string // the paths that differ between two commits (pathsBetween)
-	twinNow   map[string]*twinRun    // the start that twinOf's links are of
-	gating    string                 // the request whose gate runs now, "" for none
-	stopped   map[string]string      // requests whose gate run was stopped, until it starts again: the revert it was for
-	heldBack  map[string]time.Time   // requests that what an earlier gate run left keeps waiting, since when
-	lookAgain time.Time              // when to ask again whether it is gone, zero for never
-	lastStop  string                 // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
+	savedBy   map[string]savedCheck          // what Saved said, per request in review (savedcheck.go)
+	putMu     sync.Mutex                     // a choice of values to put back and its approval are one (putback.go)
+	putLogged bool                           // that one can't be removed
+	savedDue  time.Time                      // when to look again at a request whose unit was started just now, or whose answer has a git error
+	savedOn   map[string][]string            // the units that a commit wants, for its cards (savedWants)
+	afterOf   map[[2]string]bool             // whether the first commit holds the second (after)
+	pathsOf   map[[2]string][]string         // the paths that differ between two commits (pathsBetween)
+	wouldBe   map[[3]string]string           // by request, commit and head: wouldGo
+	hand      map[[2]string][]api.HandCommit // by a try and head: byHand
+	twinNow   map[string]*twinRun            // the start that twinOf's links are of
+	gating    string                         // the request whose gate runs now, "" for none
+	stopped   map[string]string              // requests whose gate run was stopped, until it starts again: the revert it was for
+	heldBack  map[string]time.Time           // requests that what an earlier gate run left keeps waiting, since when
+	lookAgain time.Time                      // when to ask again whether it is gone, zero for never
+	lastStop  string                         // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
 
 	l           leases                 // the protocol's in-memory side (lease.go)
 	maps        mapCache               // runner-labels.yaml at the last commit read (labels.go)
@@ -1624,6 +1626,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		if r, err = b.dropStaged(ctx, r); err != nil {
 			return err
 		}
+	}
+	if back, err := b.byHandSince(ctx, r, head); err != nil || back {
+		return err
 	}
 	// A clean rebase changes r here only. It is saved together with what its gate
 	// says, so a gate run that is stopped, or cut off by a restart, leaves the request

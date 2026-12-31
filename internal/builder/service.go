@@ -704,6 +704,10 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		if d.RolloutOffer, err = s.Builder.RolloutOffer(ctx, r); err != nil {
 			s.Logf("service: %s: what can be done about its way to the instances is unread: %v", r.ID, err)
 		}
+		if d.RolloutPlan, err = s.Builder.RolloutPlan(ctx, r); err != nil {
+			d.RolloutPlan = nil
+			s.Logf("service: %s: how it would go to the instances is unread: %v", r.ID, err)
+		}
 		// During another try nothing is said: the card shows the one before, as it says.
 		if d.Again == nil {
 			if d.ApplyRuns, err = s.Builder.ApplyRuns(ctx, r); err != nil {
@@ -1118,6 +1122,13 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		}
 		stays = s.Builder.staysOf(ctx, r)
 	}
+	if r, err := s.get(id); err != nil {
+		return api.Detail{}, err
+	} else if r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil { // else the approval says what is wrong
+		if err := s.Builder.sawByHand(ctx, r, b.ByHand); err != nil {
+			return api.Detail{}, err
+		}
+	}
 	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)
 	var overrode *store.Overrode
 	var cut []string
@@ -1128,7 +1139,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		if err := approve(r); err != nil {
 			return err
 		}
-		overrode, r.Stays, cut = r.Decision.Overrode, stays, r.CutLinks()
+		overrode, r.Stays, cut, r.Decision.ByHand = r.Decision.Overrode, stays, r.CutLinks(), b.ByHand
 		return nil
 	})
 	approved = err == nil

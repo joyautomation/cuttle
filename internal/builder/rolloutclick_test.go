@@ -50,7 +50,7 @@ func (w *world) refusedClick(id, do string) {
 	}
 }
 
-// wayOn wants something that brings each open rollout further: Cuttle itself, a revert that is approved, or a click.
+// wayOn wants something that brings each open rollout further: Cuttle itself, a revert that is approved or can be, or a click.
 func (w *world) wayOn() {
 	w.t.Helper()
 	if !w.b.leads() {
@@ -58,7 +58,8 @@ func (w *world) wayOn() {
 	}
 	all := w.all()
 	for _, r := range all {
-		if !r.Rollout.Open() || !r.State.Terminal() || canBring(r) || goingOut(all, r) {
+		if !r.Rollout.Open() || !r.State.Terminal() || canBring(r) || goingOut(all, r) ||
+			slices.ContainsFunc(all, func(x store.Request) bool { return endsRollout(x, r) && x.State == store.Review }) {
 			continue
 		}
 		d, err := w.service().Get(w.ctx, front, r.ID)

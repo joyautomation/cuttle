@@ -53,6 +53,9 @@ type Workspace interface {
 	Merges(ctx context.Context, without string) ([]Merge, error)
 	// Touching lists those of Merges that changed one of paths: files, or folders for all in them.
 	Touching(ctx context.Context, without string, paths []string) ([]Merge, error)
+	// ByHand are the commits on main's own line from one to another that change more than Cuttle's records,
+	// newest first, with author and subject as they are.
+	ByHand(ctx context.Context, from, to string) ([]api.HandCommit, error)
 	// Merge puts one commit on main whose parent is onto (refused if main
 	// isn't at onto) and whose tree is commit's tree plus the request's
 	// record file at .cuttle/requests/<id>.md.

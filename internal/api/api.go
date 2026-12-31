@@ -218,6 +218,9 @@ type Detail struct {
 	// RolloutOffer is set while the merge is on its way from one instance to the next, or stopped there: what a
 	// person can do about it. Empty for an agent.
 	RolloutOffer *RolloutOffer `json:"rollout_offer,omitempty"`
+	// RolloutPlan is set in review, for a person, when other instances follow this one: how the change would go to
+	// them. Absent when that isn't known. Empty for an agent.
+	RolloutPlan *RolloutPlan `json:"rollout_plan,omitempty"`
 	// ApplyRuns is what each unit runs now, for a person, when some unit didn't take the
 	// merge, whether or not it can be tried again. Sorted. Absent when that isn't known.
 	ApplyRuns []AgainUnit `json:"apply_runs,omitempty"`
@@ -614,6 +617,9 @@ type ApproveBody struct {
 	// LostResponse.Reverted, and new initial ones, those of LostResponse.Units. wrong_state, and
 	// nothing is approved, if one doesn't hold any more.
 	PutBack []string `json:"put_back,omitempty"`
+	// ByHand is the first of Detail.RolloutPlan.ByHand, "" for none. With another one on main by now the
+	// answer is wrong_state, and nothing is approved.
+	ByHand string `json:"by_hand,omitempty"`
 }
 
 // ApplyNowBody is POST /requests/{id}/apply-now: the ApplyOffer that the card showed. If
@@ -651,6 +657,44 @@ type RolloutOffer struct {
 	Can  []string `json:"can,omitempty"`
 	// NotAgain is why a stopped one can't be tried again.
 	NotAgain string `json:"not_again,omitempty"`
+}
+
+// RolloutPlan is how a change in review would go from one instance to the next. At the approval it is worked out again.
+type RolloutPlan struct {
+	Boxes []RolloutPlanBox `json:"boxes"` // in the order in which they get it, the builder first
+	// WindowS is how long, in seconds, an instance has to be well with it before the next one gets it, and BackS the
+	// same for the Back ones.
+	WindowS int `json:"window_s"`
+	BackS   int `json:"back_s"`
+	// Ends is the request on its way to the instances that this one, a revert, takes out.
+	Ends string `json:"ends,omitempty"`
+	// ByHand are the commits on main after Ends that aren't Cuttle's, newest first. No instance has them, and they go
+	// out with the revert. ByHandMore is how many more there are, ByHandUnits the units whose files they
+	// change, and ByHandShared: also files that every unit reads.
+	ByHand       []HandCommit `json:"by_hand,omitempty"`
+	ByHandMore   int          `json:"by_hand_more,omitempty"`
+	ByHandUnits  []string     `json:"by_hand_units,omitempty"`
+	ByHandShared bool         `json:"by_hand_shared,omitempty"`
+}
+
+// RolloutPlanBox is one instance of a RolloutPlan.
+type RolloutPlanBox struct {
+	Name string `json:"name"`
+	Own  bool   `json:"own,omitempty"`  // the builder itself
+	Back bool   `json:"back,omitempty"` // it has what the revert takes out, so it comes before those that don't
+	// Runs are its units that the change starts or alters, and Stops those that it takes away. With neither nobody
+	// waits for it, and it gets the change with the last one.
+	Runs  []string `json:"runs,omitempty"`
+	Stops []string `json:"stops,omitempty"`
+	// Trouble is why the change would stop at it as things are: no-token, twice or silent (rollout.Why).
+	Trouble string `json:"trouble,omitempty"`
+}
+
+// HandCommit is a commit on main that somebody made with git.
+type HandCommit struct {
+	Commit  string `json:"commit"`
+	Author  string `json:"author,omitempty"`
+	Subject string `json:"subject,omitempty"`
 }
 
 // RolloutBody is POST /requests/{id}/rollout. Seen is the offer's: if the change has moved on
