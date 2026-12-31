@@ -175,6 +175,11 @@ When the request needs a unit that isn't there yet:
 - Simulate it: no real driver, device or address in nautilus.yaml. A program with a task of its own plays the equipment and moves the values, so that a person can watch the unit work. Give a tag that this program writes the role state: with no driver, nothing feeds an input.
 - Test it: a file <something>_test.yaml in the unit, with a test for each thing that the request says the unit does. The checks refuse a new unit without a test.
 
+## Taking a unit away
+
+When the request takes a unit away: delete all of units/<name>, its tests too, and take its line under assign out of system.yaml. The checks refuse it when a file or the line is left, or when the same change adds a unit. When something new is to take its place, take the old unit away and say in the summary that the new one needs a request of its own.
+Mend the units that read its tags in the same change. Don't take a unit away that the request doesn't tell you to.
+
 ## What moves
 
 When you change a program, a manifest, a tag file or anything else that controls, and something in the unit can move or act (a pump, a valve, a heater), simulated or not, say under ## What moves what happens in each of these cases. Write one line for each, with these names:

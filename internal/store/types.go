@@ -591,6 +591,7 @@ type FlagKind string
 
 const (
 	FlagUnnamedUnit    FlagKind = "unnamed-unit"  // a unit changed that the request didn't name
+	FlagUnitRemoved    FlagKind = "unit-removed"  // the change takes a unit away: one flag for each
 	FlagTestsChanged   FlagKind = "tests-changed" // a test was deleted or changed
 	FlagProtected      FlagKind = "protected-path"
 	FlagInterlock      FlagKind = "interlock"   // an interlock or alarm file changed

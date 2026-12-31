@@ -116,7 +116,7 @@ func TestARebaseThatStopsOthersIsLookedAtAgain(t *testing.T) {
 	paths := []string{"system.yaml"}
 	x.Flags = withTopology(Flags(x, paths, Ingested{}, store.Round{}, nil), "THESE UNITS STOP: a on b")
 	for topo, moved := range map[string]bool{"THESE UNITS STOP: a on b": false, "THESE UNITS STOP: c on b": true, "": true} {
-		if got := flagged(rebaseFlags(x, paths, nil, nil, nil, nil, topo, store.Round{}, paths), store.FlagRebaseMoved); got != moved {
+		if got := flagged(rebaseFlags(x, paths, nil, nil, nil, nil, topo, nil, store.Round{}, paths), store.FlagRebaseMoved); got != moved {
 			t.Errorf("%q: moved %v", topo, got)
 		}
 	}

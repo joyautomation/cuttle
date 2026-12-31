@@ -271,9 +271,8 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		steps = append(steps, opened[i])
 	}
 	// A suite file the change deletes or renames away fails, whatever else
-	// the change touches: a removed unit's suites included. Removing a unit
-	// that has tests is a phase-1 limit (a person commits it directly). A revert
-	// may: it takes away what the reverted change added.
+	// the change touches. It may go only together with its whole unit (staysWhy). A revert
+	// may take it away alone: it takes away what the reverted change added.
 	if !spec.Revert {
 		gone := map[string][]string{}
 		var order []string
@@ -289,9 +288,13 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		}
 		sort.Strings(order)
 		for _, u := range order {
+			why := staysWhy(spec, u, assigned)
+			if why == "" {
+				continue
+			}
 			steps = append(steps, store.GateStep{Unit: u, Step: store.StepTest, OK: false, ReqIDs: []string{},
 				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/tests-removed",
-					Message: "the change removes the unit " + u + " together with its test suite " + clip(gone[u][0], 200) + " while other units change (a rename must carry its tests)"}}})
+					Message: "the change removes the test suite " + clip(gone[u][0], 200) + " with everything else in units/" + u + ": " + why}}})
 		}
 	}
 	// Every changed path must lie in a unit that was checked. A path outside
@@ -372,6 +375,24 @@ func hasID(steps []store.GateStep, id string) bool {
 	return slices.ContainsFunc(steps, func(s store.GateStep) bool {
 		return slices.ContainsFunc(s.Diagnostics, func(d store.Diagnostic) bool { return d.ID == id })
 	})
+}
+
+// staysWhy is why the change doesn't count as taking the unit u away, whose tests may then not
+// go, "" when it does. The caller knows that nothing is left at units/<u>. assigned is nil when
+// system.yaml can't be read.
+func staysWhy(spec builder.GateSpec, u string, assigned map[string]bool) string {
+	switch {
+	case !slices.Contains(spec.Removed, u):
+		return "it held no unit, as it had no nautilus.yaml, so its tests can't go with one"
+	case assigned == nil:
+		return "system.yaml can't be read, so it isn't known whether the unit is still assigned"
+	case assigned[u]:
+		return "system.yaml still assigns the unit " + u + ". To take a unit away, take out its line under assign too"
+	case len(spec.Added) > 0:
+		// A new name for the unit, with weaker tests, would look just like this.
+		return "it also adds the unit " + clip(spec.Added[0], 100) + ", and a unit under a new name must not lose its tests that way. Take " + u + " away first, and add the new unit in a second request"
+	}
+	return ""
 }
 
 func unitPresent(export, u string) bool {

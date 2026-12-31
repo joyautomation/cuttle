@@ -996,12 +996,16 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 		if err != nil {
 			return err
 		}
+		removed, err := b.removedFlags(ctx, id, x.Base, ing.Commit, diffs)
+		if err != nil {
+			return err
+		}
 		if l.Kind != store.RoundRevert { // Cuttle made that one
 			if l.Moves, err = b.movesIn(ctx, x.Base, ing.Commit, changed); err != nil {
 				return err
 			}
 		}
-		x.Flags = withTopology(Flags(*x, changed, ing, *l, keys), topo)
+		x.Flags = append(removed, withTopology(Flags(*x, changed, ing, *l, keys), topo)...)
 		if f := TestsChanged(diffs); f != nil {
 			x.Flags = append(x.Flags, *f)
 		}
@@ -1283,8 +1287,8 @@ func (b *Builder) gateFix(ctx context.Context, r store.Request, steps []store.Ga
 // change, the ones that came from the run (refused, skipped, timed out,
 // over budget), and rebase-moved if the change is not what the reviewer
 // saw: a path they didn't see, or a flag that changed.
-func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys []KeyChange, needs *store.Flag, clashes []CaseCollision, topology string, round store.Round, seen []string) []store.Flag {
-	fresh := withTopology(Flags(x, changed, Ingested{}, round, keys), topology)
+func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys []KeyChange, needs *store.Flag, clashes []CaseCollision, topology string, removed []store.Flag, round store.Round, seen []string) []store.Flag {
+	fresh := append(slices.Clone(removed), withTopology(Flags(x, changed, Ingested{}, round, keys), topology)...)
 	if f := TestsChanged(diffs); f != nil {
 		fresh = append(fresh, *f)
 	}
@@ -1317,6 +1321,9 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 			}
 			if f.Kind == store.FlagSystem {
 				part += ":" + f.Detail // which units stop
+			}
+			if f.Kind == store.FlagUnitRemoved {
+				part += ":" + f.Detail // where it stops, and who reads it
 			}
 			if f.Kind == store.FlagKeepsValues {
 				part += ":" + f.Detail // which tags
@@ -1599,6 +1606,10 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		if err != nil {
 			return err
 		}
+		removed, err := b.removedFlags(ctx, r.ID, head, rp.Commit, diffs)
+		if err != nil {
+			return err
+		}
 		seen, err := b.changedSince(ctx, r.Base, r.Latest().Commit)
 		if err != nil {
 			return err
@@ -1616,7 +1627,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree, Moves: moves,
 				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
-			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, topo, round, seen)
+			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, topo, removed, round, seen)
 		}
 		r.Rounds, r.Flags = slices.Clone(r.Rounds), slices.Clone(r.Flags)
 		rebase(&r)
@@ -1842,7 +1853,7 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 		return gateRun{}, err
 	}
 	g := gateRun{twin: contract.TwinSpec{RequestID: r.ID, Commit: l.Commit, ExportDir: dir, Units: units}}
-	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed, Added: AddedUnits(diffs), Unkept: unkept,
+	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed, Added: AddedUnits(diffs), Removed: RemovedUnits(diffs), Unkept: unkept,
 		Revert: r.RevertOf != ""}) // only /revert sets that, and a rebase of the request keeps it
 	if err != nil {
 		// The gate couldn't run: a fault, not a verdict. It is a step

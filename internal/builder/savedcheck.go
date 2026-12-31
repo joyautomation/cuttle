@@ -486,7 +486,8 @@ func (b *Builder) wouldMake(ctx context.Context, r store.Request, head string) (
 // started too short a time ago: what is known to be saved can still be from before that start.
 func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string) (c savedCheck, early time.Time) {
 	c = savedCheck{commit: lastCommit(r), base: r.Base, head: head, units: map[string]savedUnit{}}
-	changed, err := b.changedSince(ctx, r.Base, c.commit)
+	diffs, err := b.diffSince(ctx, r.Base, c.commit)
+	changed, gone := pathsOf(diffs), RemovedUnits(diffs)
 	if err != nil {
 		b.Logf("builder: %s: its saved values: what it changes is unread: %v", r.ID, err)
 		c.failed, c.again = true, time.Now().Add(savedAgain)
@@ -497,7 +498,8 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 	var load, moved []string // the units to ask about, and those that are only looked up in the history
 	for _, p := range changed {
 		u := UnitOf(p)
-		if _, seen := c.units[u]; seen || !contract.ValidUnit(u) || !restarts(u, changed) {
+		if _, seen := c.units[u]; seen || !contract.ValidUnit(u) || !restarts(u, changed) || slices.Contains(gone, u) {
+			// A unit that goes loads nothing, and what it has saved stays: its flag says that.
 			continue
 		}
 		run, commit, began := b.Saved.Run(u)

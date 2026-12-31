@@ -47,7 +47,7 @@ func TestTestsChangedFlag(t *testing.T) {
 		if (f == nil) != (c.want == nil) || f != nil && (f.Kind != store.FlagTestsChanged || !reflect.DeepEqual(f.Paths, c.want)) {
 			t.Errorf("%s: %+v", c.what, f)
 		}
-		fl := rebaseFlags(store.Request{}, pathsOf(c.diffs), c.diffs, nil, nil, nil, "", store.Round{Kind: store.RoundRebase}, pathsOf(c.diffs))
+		fl := rebaseFlags(store.Request{}, pathsOf(c.diffs), c.diffs, nil, nil, nil, "", nil, store.Round{Kind: store.RoundRebase}, pathsOf(c.diffs))
 		if flagged(fl, store.FlagTestsChanged) != (c.want != nil) {
 			t.Errorf("%s, rebased: %+v", c.what, fl)
 		}

@@ -172,6 +172,11 @@ plant should be, one thing at a time: "A drinking water tank, 5 m high. The town
 may ask first, for example how wide the tank is. Look at the new unit in its twin before you approve it, and send the next
 request when it is applied. Everything runs simulated. Step 7 is about the example plant; how its card works is the same for yours.
 
+To take a unit away, ask for it: "Take the unit tank away." Its card has a red flag that says where the unit stops, what becomes of its
+saved values, and which units read its tags by a Sparkplug import. A unit's tests can go only together with the whole unit, and not in a
+request that also adds a unit: that would look the same as a new name with weaker tests. So to replace a unit, first take the old
+one away, and then ask for the new one.
+
 ## 5. Start Cuttle
 
 `CUTTLE_TOKEN` is the password of the front page: any string of 16 or more characters that you will paste into

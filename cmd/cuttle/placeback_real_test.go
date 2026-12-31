@@ -263,7 +263,7 @@ func TestAUnitMadeAgainThatIsSickLosesNoValues(t *testing.T) {
 	}{
 		{"delete it", store.Applied, ""},
 		{"make another", store.ApplyFailed, contract.SavedRemade},
-		{"", store.Applied, ""}, // the revert of that: a request can't take a unit's tests away
+		{"", store.Applied, ""}, // the revert of that
 		{"the old one again", store.Applied, contract.SavedDown},
 	} {
 		if step.text == "" {
