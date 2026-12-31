@@ -1,4 +1,4 @@
-import type { StandsOn, StandsValue } from './types';
+import type { StandsOn, StandsSource, StandsValue } from './types';
 
 /** What a change stands on, in the card's words. A name or a value is the agent's text: cleaned where it is shown. */
 
@@ -26,6 +26,23 @@ export function setLines(v: StandsValue): { text: string; amber?: boolean }[] {
 	return out;
 }
 
+/** Where a value came from: the label is Cuttle's, and the agent's words stand behind it in quotes. */
+export function sourceLine(s: StandsSource): { before: string; plan?: string; after: string; amber?: boolean } {
+	const keys = s.keys?.length ? `${s.keys.map((k) => KEY[k] ?? k).join(', ')}: ` : '', words = s.words ?? '';
+	if (s.from === 'person') {
+		const said = `A person ${s.place === 'answer' ? 'answered' : s.place === 'comment' ? 'commented' : 'said'}`;
+		return s.plan ? { before: `${keys}${said}, on `, plan: s.plan, after: `: ${words}` } : { before: `${keys}${said}: ${words}`, after: '' };
+	}
+	if (s.from !== 'assumed') return { before: `${keys}no source given`, after: '', amber: true };
+	const why = {
+		'not-found': words ? `. The agent quotes a person, and Cuttle didn't find it: ${words}` : '. The agent says that a person said it, and gives no words',
+		proposal: ": the agent's own proposal was taken",
+		'no-why': ". The agent didn't say why",
+	}[s.why as string];
+	return { before: `${keys}Assumed${why ?? `: ${words}`}`, after: '', amber: s.why === 'not-found' || s.why === 'no-why' };
+}
+const bare = (v: StandsValue) => !!v.sources?.some((s) => !s.from);
+
 /** A start value is for a unit that has none saved. */
 export const mayKeep = (all: StandsOn[]) => all.some((u) => !u.new && u.values?.some((v) => ['setpoint', 'state', 'tag'].includes(v.kind) && v.is === 'modified' && v.sets.some((s) => s.key === 'init')));
 
@@ -34,12 +51,12 @@ const things = (n: number) => (n === 1 ? '1 tag or alarm' : `${n} tags and alarm
 
 /** The line above a unit's list. */
 export function standsHead(u: StandsOn): string {
-	const n = count(u);
+	const n = count(u), none = u.values?.filter(bare).length ?? 0, no = none ? `, ${none} with no source given` : '';
 	if (!n) return u.new ? 'new, and no tag or alarm could be listed' : 'no tag or alarm that Cuttle can read has changed';
-	return u.new ? `new, with ${things(n)}` : `${things(n)} set, changed or gone`;
+	return u.new ? `new, with ${things(n)}${no}` : `${things(n)} set, changed or gone${no}`;
 }
 
-const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0);
+const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0) + (v.sources ?? []).reduce((n, s) => n + (s.words ?? '').length, 0);
 
 /** With many units each one's sentences are folded too, and the units after the first ones as a whole: those that the change adds come last. */
 export const few = 3, unitsOpen = 8;

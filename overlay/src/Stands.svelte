@@ -1,11 +1,12 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { clean } from './safe';
-	import { few, foldText, kindOf, mayKeep, nameOf, openRows, setLines, standsHead, unitsOpen } from './stands';
+	import { few, foldText, kindOf, mayKeep, nameOf, openRows, setLines, sourceLine, standsHead, unitsOpen } from './stands';
 	import type { StandsOn, StandsValue } from './types';
 
 	// The values that the change sets, as Cuttle read them. What it couldn't read stands above the list, and in the fold only when there are many units.
-	let { units, more = 0 }: { units: StandsOn[]; more?: number } = $props();
+	let { units, more = 0, other = [], cut = false }: { units: StandsOn[]; more?: number; other?: string[]; cut?: boolean } = $props();
+	const sourced = $derived(other.length > 0 || units.some((u) => u.values?.some((v) => v.sources)));
 	const many = $derived(units.length > few);
 	const open = $derived(openRows(units));
 	const IS = { added: '', modified: 'changed', deleted: 'gone' };
@@ -15,6 +16,7 @@
 	<li>
 		<b>{clean(v.name) || nameOf(v)}</b> <small>{clean(v.name || v.kind === 'defaults' ? kindOf(v) : '')}{IS[v.is] ? `${v.name || v.kind === 'defaults' ? ', ' : ''}${IS[v.is]}` : ''}</small>
 		<p>{#each setLines(v) as l, i}{i ? ' · ' : ''}<span class:amber={l.amber}>{clean(l.text)}</span>{/each}</p>
+		{#each v.sources ?? [] as s}{@const l = sourceLine(s)}<p class="source" class:amber={l.amber}>{clean(l.before)}{#if l.plan}<a href="#/requests/{encodeURIComponent(l.plan)}">the plan</a>{/if}{clean(l.after)}</p>{/each}
 		{#if v.desc}<small class="desc">{clean(v.desc)}</small>{/if}
 	</li>
 {/snippet}
@@ -52,6 +54,14 @@
 		</details>
 	{/if}
 	{#if more}<p class="amber">The change touches {more === 1 ? 'one more unit' : `${more} more units`}, and Cuttle didn't read {more === 1 ? 'its' : 'their'} values: see the change below.</p>{/if}
+	{#if other.length}
+		<div role="group" aria-label="Sources that fit no value">
+			<p>The agent also gave a source for these, which aren't in the list{units.some((u) => u.more) || more ? ' or are among those that don\'t fit' : ''}:</p>
+			<ul>{#each other as o}<li>{clean(o)}</li>{/each}</ul>
+		</div>
+	{/if}
+	{#if cut}<p class="amber">The agent's message was longer than Cuttle keeps, so a value with no source given can have had one.</p>{/if}
+	{#if sourced}<p><small>Cuttle looked for each quote in what people wrote on the request, whatever the spacing and the capitals. That it is there doesn't show that it is about this value: read the words.</small></p>{/if}
 	<p><small>Not in this list: numbers inside programs, types and screens, scan times, and settings of drivers, of alarm handling and of what the unit sends to others. Read those in the change below.</small></p>
 </section>
 
@@ -62,7 +72,8 @@
 	ul { list-style: none; margin: 8px 0; padding: 0; }
 	li { padding: 8px 0; border-top: 1px solid #333; overflow-wrap: anywhere; } li p { margin: 0; } .desc { display: block; }
 	.unread { padding: 4px 12px; border-left: 4px solid #f0b429; background: #232321; border-radius: 0 6px 6px 0; } .unread li { border: 0; padding: 4px 0; }
-	.amber { color: #f0b429; }
+	li .source { font-size: 14px; opacity: 0.85; } li .source.amber { opacity: 1; }
+	.amber { color: #f0b429; } a { color: #9ecbff; }
 	summary { cursor: pointer; padding: 8px 0; min-height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; list-style: none; }
 	summary::-webkit-details-marker { display: none; }
 	details[open] > summary :global(.icon) { transform: rotate(90deg); }

@@ -34,6 +34,21 @@ test('new and changed values, and what the list lacks', async ({ page }) => {
 	expect((await list.boundingBox())!.y).toBeLessThan((await diff.boundingBox())!.y);
 });
 
+test('each value has its source, in quotes behind Cuttle\'s own label', async ({ page }) => {
+	const list = await open(page, 'r-stands'), tank = list.getByRole('group', { name: 'Values of tank' });
+	const high = tank.getByRole('listitem').filter({ hasText: 'HighSP' });
+	await expect(high).toContainText('min, max: A person said, on the plan: "5 m high"');
+	await expect(high.getByRole('link', { name: 'the plan' })).toHaveAttribute('href', '#/requests/r-20261209-0003');
+	await expect(tank.getByText('on tag: no source given')).toBeVisible();
+	await expect(list.getByRole('group', { name: 'Sources that fit no value' })).toContainText('Gain');
+	await expect(list).toContainText("message was longer than Cuttle keeps");
+	await expect(list).toContainText("doesn't show that it is about this value");
+	const evil = await open(page, 'r-standsevil');
+	await expect(evil).toContainText('Assumed: "x\\" · A person said: \\"5 m');
+	expect(await evil.innerText()).not.toContain('\u202e');
+	await expect(evil.locator('img, script, a')).toHaveCount(0);
+});
+
 test('a long list is folded, and what it lacks is not', async ({ page }) => {
 	const list = await open(page, 'r-standsmany');
 	await expect(list.getByRole('group', { name: 'Values of tank' })).toContainText('new, with 340 tags and alarms');

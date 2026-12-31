@@ -721,7 +721,8 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		if err != nil {
 			s.Logf("service: %s: the list of what it stands on: %v", r.ID, err) // the list says what it lacks
 		}
-		d.StandsOn, d.StandsMore = l.units, l.more
+		d.StandsMore = l.more
+		d.StandsOn, d.SourcesOther, d.SourcesCut = s.sources(r, l)
 	}
 	return d, nil
 }

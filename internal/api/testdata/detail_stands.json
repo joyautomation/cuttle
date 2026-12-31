@@ -100,7 +100,11 @@
         ],
         "units_changed": [
           "lift-station"
-        ]
+        ],
+        "sources": [
+          "tank | HighSP: init | assumed | 90 % of the height"
+        ],
+        "sources_cut": true
       },
       "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
       "tree": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
@@ -302,6 +306,13 @@
               "now": "4.2",
               "was": "3.8"
             }
+          ],
+          "sources": [
+            {
+              "from": "person",
+              "words": "\"make it 4.2 bar\"",
+              "place": "comment"
+            }
           ]
         },
         {
@@ -314,6 +325,13 @@
             {
               "key": "max",
               "was": "20"
+            }
+          ],
+          "sources": [
+            {
+              "from": "assumed",
+              "words": "\"5 L/s\"",
+              "why": "not-found"
             }
           ]
         }
@@ -346,6 +364,25 @@
               "key": "max",
               "now": "5"
             }
+          ],
+          "sources": [
+            {
+              "keys": [
+                "init"
+              ],
+              "from": "assumed",
+              "words": "\"90 % of the height\""
+            },
+            {
+              "keys": [
+                "min",
+                "max"
+              ],
+              "plan": "r-20261209-0003",
+              "from": "person",
+              "words": "\"5 m high\"",
+              "place": "request"
+            }
           ]
         },
         {
@@ -355,7 +392,14 @@
           "unit": "m",
           "file": "tags/level.yaml",
           "is": "added",
-          "sets": []
+          "sets": [],
+          "sources": [
+            {
+              "from": "assumed",
+              "words": "\"Use your proposal\"",
+              "why": "proposal"
+            }
+          ]
         },
         {
           "kind": "alarm",
@@ -376,6 +420,22 @@
               "key": "on-delay",
               "now": "5s"
             }
+          ],
+          "sources": [
+            {
+              "keys": [
+                "priority",
+                "on-delay"
+              ],
+              "from": "person",
+              "words": "\"high, after 5 s\"",
+              "place": "answer"
+            },
+            {
+              "keys": [
+                "tag"
+              ]
+            }
           ]
         },
         {
@@ -391,6 +451,12 @@
               "key": "priority",
               "now": "low"
             }
+          ],
+          "sources": [
+            {
+              "from": "assumed",
+              "why": "no-why"
+            }
           ]
         },
         {
@@ -402,6 +468,9 @@
               "key": "on-delay",
               "now": "1s"
             }
+          ],
+          "sources": [
+            {}
           ]
         },
         {
@@ -415,6 +484,13 @@
             {
               "key": "init",
               "now": "2.0"
+            }
+          ],
+          "sources": [
+            {
+              "from": "person",
+              "words": "\"starts half full\"",
+              "place": "request"
             }
           ]
         },
@@ -455,5 +531,9 @@
       ]
     }
   ],
-  "stands_more": 2
+  "stands_more": 2,
+  "sources_other": [
+    "\"tank | Gain | assumed | a number in sim.st\""
+  ],
+  "sources_cut": true
 }

@@ -212,6 +212,10 @@ type Detail struct {
 	// that the change adds come last. StandsMore is how many units more it touches, which weren't read.
 	StandsOn   []StandsOn `json:"stands_on,omitempty"`
 	StandsMore int        `json:"stands_more,omitempty"`
+	// SourcesOther are lines of the agent on where values came from that fit no value of the list, in quotes.
+	// SourcesCut: its message was longer than Cuttle keeps, so a value without a source can have had one.
+	SourcesOther []string `json:"sources_other,omitempty"`
+	SourcesCut   bool     `json:"sources_cut,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
 	// it, one line, when that lets a revert through. Empty for an agent.
 	GitFix string `json:"git_fix,omitempty"`
@@ -242,7 +246,39 @@ type StandsValue struct {
 	// Sets are its keys as the manifest calls them, and for a modified one those that changed.
 	Sets []StandsSet `json:"sets"`
 	More int         `json:"more,omitempty"` // how many keys are left out
+	// Sources are where the agent says that it came from. A value that is gone needs none. None at all for a revert and
+	// for a change from before agents were asked.
+	Sources []StandsSource `json:"sources,omitempty"`
 }
+
+// StandsSource is where a value came from. It says nothing of whether the value is right, and changes nothing.
+type StandsSource struct {
+	// Keys are those that it is for, none for all of them, or for all that no other one names.
+	Keys []string `json:"keys,omitempty"`
+	// From is FromPerson when a person wrote Words, by Cuttle's own look, FromAssumed else, and "" when the
+	// agent gave no source.
+	From  string `json:"from,omitempty"`
+	Words string `json:"words,omitempty"` // the agent's, in quotes: what it quotes, or why it assumes
+	// Place is where the words stand, for FromPerson, and Plan the request with the plan when they stand there.
+	Place string `json:"place,omitempty"`
+	Plan  string `json:"plan,omitempty"`
+	// Why says of FromAssumed what else there is to say: one of the Assumed*, or "".
+	Why string `json:"why,omitempty"`
+}
+
+// StandsSource.From, Place and Why.
+const (
+	FromPerson  = "person"
+	FromAssumed = "assumed"
+
+	InRequest = "request"
+	InAnswer  = "answer"
+	InComment = "comment"
+
+	AssumedNotFound = "not-found" // the agent says that a person wrote Words, and Cuttle didn't find them
+	AssumedProposal = "proposal"  // a person took what the agent proposed
+	AssumedNoWhy    = "no-why"
+)
 
 // StandsSet is one key's value now and before, as YAML in one line, "" for none. A text of more than one
 // word has quotes, here and in Name and Desc.

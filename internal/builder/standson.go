@@ -130,14 +130,16 @@ func (u *unitValues) names(file string) bool {
 // standsUnit is one unit's list. sum is a digest of all that the list is made of, also of what the card has no
 // room for.
 type standsUnit struct {
-	on  *api.StandsOn // nil when there is nothing to say
-	sum string
+	on    *api.StandsOn // nil when there is nothing to say
+	names []standsName  // of on.Values, one for one
+	sum   string
 }
 
 // standsList is a card's: units has those with something to say, more is how many units weren't read. sum differs
 // when anything in it does.
 type standsList struct {
 	units []api.StandsOn
+	names [][]standsName // of their values, one for one
 	more  int
 	sum   string
 }
@@ -192,7 +194,7 @@ func (b *Builder) standsOn(ctx context.Context, base, commit string, files []api
 			failed = err
 		}
 		if s.on != nil {
-			l.units, l.sum = append(l.units, *s.on), l.sum+u+" "+s.sum+"\n"
+			l.units, l.names, l.sum = append(l.units, *s.on), append(l.names, s.names), l.sum+u+" "+s.sum+"\n"
 		}
 	}
 	if failed != nil {
@@ -373,8 +375,14 @@ func standsOf(was, is unitValues, changed map[string]api.Change, most int) stand
 	if n := len(rows) - most; n > 0 {
 		rows, s.More = rows[:most], n
 	}
+	var names []standsName
 	for _, l := range rows {
 		v := l.v
+		n := standsName{kind: v.Kind, name: v.Name, is: v.Is}
+		for _, x := range v.Sets[:min(len(v.Sets), maxStandsKeys)] {
+			n.keys = append(n.keys, x.Key)
+		}
+		names = append(names, n)
 		v.Name, v.File, v.Unit = shownName(v.Name), shownName(v.File), shownValue(v.Unit, maxStandsName)
 		if v.Desc != "" {
 			v.Desc = inQuotesTo(v.Desc, maxStandsText)
@@ -388,7 +396,7 @@ func standsOf(was, is unitValues, changed map[string]api.Change, most int) stand
 		}
 		s.Values = append(s.Values, v)
 	}
-	return standsUnit{on: s, sum: hex.EncodeToString(h.Sum(nil))}
+	return standsUnit{on: s, names: names, sum: hex.EncodeToString(h.Sum(nil))}
 }
 
 // cutList is names for a sentence of the card.

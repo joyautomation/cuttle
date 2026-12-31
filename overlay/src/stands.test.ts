@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { foldText, mayKeep, nameOf, openRows, setLines, standsHead } from './stands';
+import { foldText, mayKeep, nameOf, openRows, setLines, sourceLine, standsHead } from './stands';
 import type { Detail, StandsValue } from './types';
 
 const units = (JSON.parse(readFileSync('../internal/api/testdata/detail_stands.json', 'utf8')) as Detail).stands_on!;
@@ -22,7 +22,7 @@ test('a value is said with its unit, and with what it was', () => {
 });
 
 test('the line above a list counts what is cut too', () => {
-	expect(units.map(standsHead)).toEqual(['2 tags and alarms set, changed or gone', 'new, with 11 tags and alarms']);
+	expect(units.map(standsHead)).toEqual(['2 tags and alarms set, changed or gone', 'new, with 11 tags and alarms, 2 with no source given']);
 	expect(standsHead({ unit: 'a', values: units[0].values!.slice(1) })).toBe('1 tag or alarm set, changed or gone');
 	expect(standsHead({ unit: 'a', unread: ['x'] })).toBe('no tag or alarm that Cuttle can read has changed');
 	expect(standsHead({ unit: 'a', new: true, unread: ['x'] })).toBe('new, and no tag or alarm could be listed');
@@ -34,4 +34,12 @@ test('the line above a list counts what is cut too', () => {
 	// Long texts take the room of more values, and one that is too long by itself is folded too.
 	const big = (n: number) => of('added', [{ key: 'init', now: 'x'.repeat(n) }]);
 	expect(openRows([{ unit: 'a', values: [big(300), big(300), big(300)] }, { unit: 'b', values: [big(900), big(1)] }, { unit: 'c' }])).toEqual([2, 0, 0]);
+});
+
+test('where a value came from: the label is Cuttle\'s, the words are quoted', () => {
+	const all = units.flatMap((u) => u.values!.flatMap((v) => (v.sources ?? []).map((s) => { const l = sourceLine(s); return (l.amber ? '! ' : '') + l.before + (l.plan ? `<${l.plan}>` : '') + l.after; })));
+	expect(all).toEqual(['A person commented: "make it 4.2 bar"', '! Assumed. The agent quotes a person, and Cuttle didn\'t find it: "5 L/s"', 'starts at: Assumed: "90 % of the height"', 'min, max: A person said, on <r-20261209-0003>: "5 m high"',
+		"Assumed: the agent's own proposal was taken", 'priority, on delay: A person answered: "high, after 5 s"', '! on tag: no source given', "! Assumed. The agent didn't say why", '! no source given', 'A person said: "starts half full"']);
+	expect(sourceLine({ from: 'assumed', why: 'not-found' }).before).toBe('Assumed. The agent says that a person said it, and gives no words');
+	expect(openRows([{ unit: 'a', values: [{ ...of('added', []), sources: [{ from: 'assumed', words: 'x'.repeat(900) }] }] }])).toEqual([0]);
 });

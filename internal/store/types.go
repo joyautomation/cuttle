@@ -486,6 +486,10 @@ type FinalMessage struct {
 	NothingMoves string       `json:"nothing_moves,omitempty"`
 	NothingNoWhy bool         `json:"nothing_moves_no_reason,omitempty"`
 	MovesOther   []string     `json:"moves_other,omitempty"`
+	// Sources are the agent's lines on where the values of the change came from, as it wrote them. nil, and left
+	// out, for a round from before agents were asked. SourcesCut: there were more.
+	Sources    []string `json:"sources,omitzero"`
+	SourcesCut bool     `json:"sources_cut,omitempty"`
 }
 
 // Round.Moves.

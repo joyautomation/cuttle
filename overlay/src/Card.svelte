@@ -387,7 +387,7 @@
 		</section>
 	{/if}
 
-	{#if d.stands_on?.length || d.stands_more}<Stands units={d.stands_on ?? []} more={d.stands_more} />{/if}
+	{#if d.stands_on?.length || d.stands_more || d.sources_other?.length}<Stands units={d.stands_on ?? []} more={d.stands_more} other={d.sources_other} cut={d.sources_cut} />{/if}
 
 	{#each KINDS as k}
 		{#if d.diff[k].length}
