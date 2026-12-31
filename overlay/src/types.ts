@@ -3,7 +3,7 @@
 
 export type State =
 	| 'queued' | 'working' | 'questions' | 'gating' | 'review' | 'approved'
-	| 'applying' | 'applied' | 'applied-here' | 'unconfirmed' | 'rejected' | 'apply-failed' | 'failed' | 'planned';
+	| 'applying' | 'applied' | 'applied-here' | 'unconfirmed' | 'merged' | 'rejected' | 'apply-failed' | 'failed' | 'planned';
 
 export interface Where {
 	instance?: string; unit?: string; page: string; element?: string; file?: string;
@@ -126,7 +126,7 @@ export interface AlsoPut { unit: string; requests: { id: string; revert?: boolea
 export interface UndoRef { id: string; title: string }
 /** with: the others that a revert of several takes out. together: on a change, all that one revert can take out instead, newest first and
  * this change last. What reverting `of` takes out and leaves, on main as it is at the look. out: main no longer has it, and nothing else is
- * said but gone, the revert that took it out, and its state: only 'applied' says that the plant doesn't run `of` any more. later: what stays. mixed: what the revert gives has not run before. Neither clean nor overlap: whether it can be taken out
+ * said but gone, the revert that took it out, and its state: only 'applied' and 'merged' say that the plant doesn't run `of` any more. later: what stays. mixed: what the revert gives has not run before. Neither clean nor overlap: whether it can be taken out
  * alone isn't known. way: who changed the files where it overlaps, newest first; not each has to be in the way. same: who changed the same files without an overlap; same_unknown: that couldn't be found out. */
 export interface Undo { of: UndoRef; with?: UndoRef[]; together?: UndoRef[]; out?: boolean; gone?: UndoRef; gone_state?: string; later: UndoRef[]; later_more?: number; mixed?: boolean; clean?: boolean; overlap?: boolean; way?: UndoRef[]; same?: UndoRef[]; same_more?: number; same_unknown?: boolean;
 	/** back: older changes that come back with that, because a revert that goes out had taken them out. first: more changes than one revert takes would have to go; it is the newest of them, and can go alone. */
@@ -157,7 +157,7 @@ export interface UndoneLine { kind: string; names?: string[]; more?: number }
 /** A unit of a change that another instance runs. removed: the change takes it off that one. */
 export interface Elsewhere { unit: string; on: string; removed?: boolean }
 export interface Apply { commit: string; ok: boolean; units: UnitApply[];
-	/** not confirmed here, so ok is of this instance's units only; none_here: the change reaches none of them */
+	/** not confirmed here, so ok is of this instance's units only; none_here: the change reaches none of them, only units elsewhere or that no instance runs */
 	elsewhere?: Elsewhere[]; none_here?: boolean;
 	/** units that the change touches and no instance runs */
 	unassigned?: string[];

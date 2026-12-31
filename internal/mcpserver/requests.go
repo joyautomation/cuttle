@@ -86,6 +86,8 @@ type requestView struct {
 	NotBack []string `json:"old_values_could_not_be_put_back,omitempty"`
 	// NotConfirmed are units of the change that another instance runs.
 	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
+	// NoneRuns are units of the change that no instance runs.
+	NoneRuns []string `json:"no_instance_runs,omitempty"`
 
 	Title        *words       `json:"title,omitempty"`
 	Text         *words       `json:"text,omitempty"`
@@ -262,9 +264,9 @@ type stepView struct {
 // planIs says what Cuttle does with an approved plan.
 var planIs = map[store.PlanNow]string{
 	"":                "It waits for its approver to file the first step.",
-	store.PlanRuns:    "Cuttle files the next step by itself when the one before it is applied.",
+	store.PlanRuns:    "Cuttle files the next step by itself when the one before it is applied, or merged where no instance runs its units.",
 	store.PlanStopped: "It is stopped: nothing is filed until its approver says how it goes on.",
-	store.PlanDone:    "Every step was applied or left out.",
+	store.PlanDone:    "Every step was applied, merged or left out.",
 	store.PlanEnded:   "Its approver ended it: nothing that is left is filed.",
 }
 
@@ -305,7 +307,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 	add(s, m, &mcp.Tool{
 		Name: "list_requests",
 		Description: "The requests to change this system, newest first, every unit's. " +
-			"When next_cursor is there, more follow: call again with it as cursor. waiting says why a queued request has no runner. via_agent names the token of the person's agent that filed it.",
+			"When next_cursor is there, more follow: call again with it as cursor. waiting says why a queued request has no runner. The state merged says that main has the change and that no instance runs a unit of it, so nothing on the plant changed. via_agent names the token of the person's agent that filed it.",
 		Annotations: readOnly("List requests"),
 	}, authz.List, func(ctx context.Context, c api.Caller, in listArgs) (listView, error) {
 		limit := in.Limit
@@ -430,6 +432,7 @@ func viewRequest(d api.Detail) requestView {
 	}
 	if d.Apply != nil {
 		v.NotConfirmed = notConfirmed(d.Apply.Elsewhere)
+		v.NoneRuns = names(d.Apply.Unassigned)
 		if d.State != store.Unconfirmed && (!d.Apply.NoneHere || !d.Apply.OK) {
 			ok := d.Apply.OK && len(d.Apply.Elsewhere) == 0
 			v.Applied = &ok

@@ -69,9 +69,9 @@ func Stops(prev, next *System) []string {
 
 // Elsewhere says which units a change reaches that another instance than here runs.
 // prev and next are system.yaml before and after it; prev may be nil. touched says
-// whether the change alters what a unit runs. noneHere: it reaches such units and
-// none of here's own.
-func Elsewhere(prev, next *System, here string, touched func(unit string) bool) (away []contract.Elsewhere, noneHere bool) {
+// whether the change alters what a unit runs. local: it reaches a unit of here's own, or
+// takes one off here.
+func Elsewhere(prev, next *System, here string, touched func(unit string) bool) (away []contract.Elsewhere, local bool) {
 	var units []string
 	for _, s := range []*System{next, prev} {
 		if s == nil {
@@ -84,7 +84,6 @@ func Elsewhere(prev, next *System, here string, touched func(unit string) bool) 
 		}
 	}
 	slices.Sort(units)
-	local := false
 	for _, u := range units {
 		was, is := next.on(u), next.on(u)
 		if prev != nil {
@@ -104,7 +103,7 @@ func Elsewhere(prev, next *System, here string, touched func(unit string) bool) 
 			away = append(away, contract.Elsewhere{Unit: u, On: was, Removed: true})
 		}
 	}
-	return away, len(away) > 0 && !local
+	return away, local
 }
 
 // Unassigned are the units that a change touches and no instance runs after it: of changed,

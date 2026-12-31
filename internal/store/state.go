@@ -31,6 +31,7 @@ const (
 const (
 	AppliedHere State = "applied-here" // applied here; some unit elsewhere isn't confirmed
 	Unconfirmed State = "unconfirmed"  // merged; no unit here has it, and units elsewhere can run it
+	Merged      State = "merged"       // merged, and Cuttle has finished with it; no instance runs a unit that it changes
 )
 
 var States = []State{Queued, Working, Questions, Gating, Review, Approved, Applying, Applied, Rejected, ApplyFailed, Failed, Planned}

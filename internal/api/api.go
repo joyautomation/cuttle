@@ -306,7 +306,7 @@ type Undo struct {
 	// With are the others that a revert of several takes out, newest first.
 	With []UndoRef `json:"with,omitempty"`
 	// Out: main no longer has the change, and nothing else is said but Gone, the revert that
-	// took it out, if a request did, and GoneState, that one's state. Only "applied" says that
+	// took it out, if a request did, and GoneState, that one's state. Only "applied" and "merged" say that
 	// the plant doesn't run the change any more.
 	Out       bool     `json:"out,omitempty"`
 	Gone      *UndoRef `json:"gone,omitempty"`
@@ -929,6 +929,9 @@ type ApplyView struct {
 	// Elsewhere are units of the change that another instance runs: not confirmed, so OK
 	// is false.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
+	// Unassigned are units of the change that no instance runs. They don't make OK false: State
+	// "applied" says that Cuttle has finished with the change, not that a unit of it changed.
+	Unassigned []string `json:"unassigned,omitempty"`
 }
 
 // UnitApplyView is one unit of ApplyView.
@@ -950,9 +953,9 @@ const (
 	LifeApproved = "approved" // at, round, by: the approver
 	LifeRejected = "rejected" // at, round (the reason is a person's text: left out)
 	LifeMerged   = "merged"   // commit: main's commit that holds the change
-	LifeApplied  = "applied"  // commit, ok, elsewhere
+	LifeApplied  = "applied"  // commit, ok, elsewhere, unassigned
 	// LifeUnconfirmed stands for LifeApplied where no unit of this instance was tried, and
-	// units that another instance runs can have the change: commit, elsewhere.
+	// units that another instance runs can have the change: commit, elsewhere, unassigned.
 	LifeUnconfirmed = "unconfirmed"
 )
 
@@ -971,6 +974,8 @@ type LifecycleEvent struct {
 	Commit    string             `json:"commit,omitempty"`
 	// Elsewhere: of LifeApplied and LifeUnconfirmed, the units that another instance runs.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
+	// Unassigned: of the same two, the units that no instance runs.
+	Unassigned []string `json:"unassigned,omitempty"`
 }
 
 // LifecycleResponse is a service's GET /requests/{id}/events.

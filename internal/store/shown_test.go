@@ -15,6 +15,10 @@ func TestShown(t *testing.T) {
 		"applied, no result":  {`{"state":"applied"}`, Applied},
 		"some elsewhere":      {`{"state":"applied","apply":{"ok":true,"elsewhere":[{"unit":"u","on":"b"}]}}`, AppliedHere},
 		"all elsewhere":       {`{"state":"applied","apply":{"ok":true,"none_here":true,"elsewhere":[{"unit":"u","on":"b"}]}}`, Unconfirmed},
+		"nothing runs it":     {`{"state":"applied","apply":{"ok":true,"none_here":true,"unassigned":["u"]}}`, Merged},
+		"and one here too":    {`{"state":"applied","apply":{"ok":true,"unassigned":["u"]}}`, Applied},
+		"and one elsewhere":   {`{"state":"applied","apply":{"ok":true,"none_here":true,"unassigned":["u"],"elsewhere":[{"unit":"v","on":"b"}]}}`, Unconfirmed},
+		"nothing, and failed": {`{"state":"apply-failed","apply":{"ok":false,"none_here":true,"unassigned":["u"]}}`, ApplyFailed},
 		"failed stays failed": {`{"state":"apply-failed","apply":{"ok":false,"elsewhere":[{"unit":"u","on":"b"}]}}`, ApplyFailed},
 		"told, not pushed":    {`{"state":"apply-failed","remote":{"announced":true},"apply":{"ok":false,"units":[],"elsewhere":[{"unit":"u","on":"b"}]}}`, Unconfirmed},
 		"told, tried here":    {`{"state":"apply-failed","remote":{"announced":true},"apply":{"ok":false,"units":[{"unit":"v"}],"elsewhere":[{"unit":"u","on":"b"}]}}`, ApplyFailed},
@@ -30,6 +34,12 @@ func TestShown(t *testing.T) {
 		}
 		if got := r.Shown(); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+		if c.want == Merged { // a service that waits for "applied" doesn't wait for ever
+			c.want = Applied
+		}
+		if got := r.ShownV1(); got != c.want {
+			t.Errorf("%s: a service is told %s, want %s", name, got, c.want)
 		}
 	}
 }

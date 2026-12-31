@@ -412,6 +412,11 @@ the agent name a unit on another instance as not confirmed, never as applied. A 
 `applied` must also take `applied-here` and `unconfirmed`. `unconfirmed` says that no unit here was given the change, and
 that units on other instances can run it.
 
+A change can touch only units that `system.yaml` gives to no instance. The card and the agent then say **merged**, not
+applied, and name them. A program that waits for `applied` over MCP must take `merged` too. A service still reads
+`applied` there: it says that Cuttle has finished with the change. The result's list `unassigned` says which units
+nothing runs, so look at it before you call a unit changed.
+
 ## What does not work yet
 
 - **Development stage.** Formats and commands change without notice. Downloads are the archives on the [releases page](https://github.com/joyautomation/cuttle/releases); there is no package for `apt` or another package manager.

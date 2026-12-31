@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { stateLabel } from './panel';
 import { askedBeside, besideText, drawingLine, drawingNotes } from './card';
 import { changeLines, reportedState } from './card';
 import type { ReportedChange } from './types';
@@ -1065,11 +1066,25 @@ describe('units that another instance runs', () => {
 		const idle = { unassigned: ['tank', 'fan'] };
 		expect(resultHead(apply)).toEqual({ tone: 'notice', text: 'There was no unit to apply it to.' });
 		expect(resultHead({ ...apply, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
-		expect(resultHead({ ...some, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
+		expect(resultHead({ ...some, ...idle, none_here: true })).toEqual({ tone: 'notice', text: 'Merged. No instance runs tank, fan.' });
 		expect(resultHead({ ...some, units: [...some.units, { unit: 'pump', action: 'restart', ok: true } as never], ...idle })).toEqual({ tone: 'notice', text: 'Applied to every assigned unit. No instance runs tank, fan.' });
+		// Cuttle ended in the middle, and its next start did it: the unit has the change, and nothing says that the apply went well.
+		const now = 'Every unit that is to run here is on this version now. No instance runs tank, fan.';
+		expect(resultHead({ ...some, ...idle })).toEqual({ tone: 'notice', text: now });
+		expect(resultHead({ ...some, units: [{ unit: 'pump', action: 'start', ok: true } as never], at_start: true, ...idle }).text).toBe(now);
 		expect(resultHead({ ...some, ...idle, ok: false })).toEqual({ tone: 'bad', text: 'Applying failed on at least one unit. No instance runs tank, fan.' });
 		expect(resultHead({ ...some, ...idle, elsewhere: away }).text).toBe('Applied here; pump on plc-2 not confirmed. No instance runs tank, fan.');
 		expect(resultHead({ ...apply, ...idle, elsewhere: away, none_here: true }).text).toBe('Merged; pump on plc-2 not confirmed. No instance runs tank, fan.');
+	});
+	it('a change that is only merged can be reverted, and its revert put on the plant is not said to run there', () => {
+		const d = fx('detail_ahead_again');
+		delete d.again; delete d.apply!.elsewhere;
+		Object.assign(d.apply!, { ok: true, none_here: true, unassigned: ['tank'] });
+		expect(aheadLines(d)!.lines[0]).toMatch(/sent this revert to the plant on .*No instance runs tank\.$/);
+		d.state = 'merged';
+		expect(aheadLines(d)!.lines[0]).toMatch(/sent this to the plant on .*No instance runs tank\.$/);
+		expect(canRevert({ ...d, merge: 'm' })).toBe(true);
+		expect(stateLabel('merged')).toBe('Merged');
 	});
 	it('names a unit that is taken off another instance', () => {
 		expect(awayText([...away, { unit: 'fan', on: 'plc-3', removed: true }])).toBe('pump on plc-2, fan (removed from plc-3) not confirmed');
@@ -1236,6 +1251,7 @@ describe('what a revert takes out', () => {
 	});
 	it('out on main, and maybe still on the plant', () => {
 		const out = { of, later: [], out: true, gone: y };
+		expect(said({ ...on, undo: { of, later: [], out: true, gone: y, gone_state: 'merged' } })).toEqual(['Already taken out by [Y].']);
 		expect(said({ ...on, undo: { ...out, gone_state: 'apply-failed' } })).toEqual(["! Taken out on main by [Y], but the plant didn't take that revert. The plant may still run this change: see the card of that revert."]);
 		for (const s of ['applying', 'applied-here', 'unconfirmed', undefined])
 			expect(said({ ...on, undo: { ...out, gone_state: s } })).toEqual(["! Taken out on main by [Y], but that revert isn't confirmed on the whole plant yet. The plant may still run this change: see the card of that revert."]);

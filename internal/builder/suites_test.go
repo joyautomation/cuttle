@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -93,6 +94,12 @@ func TestAChangeOfAUnitThatNobodyRuns(t *testing.T) {
 	if r := e.want(id, store.Applied); !slices.Equal(r.Apply.Unassigned, []string{"spare"}) || len(r.Apply.Elsewhere) != 0 {
 		t.Errorf("%+v", r.Apply)
 	}
+	if r := e.get(id); r.Shown() != store.Merged || !r.Apply.NoneHere {
+		t.Errorf("shown %s: %+v", r.Shown(), r.Apply)
+	}
+	if d, err := s.Get(e.ctx, front, id); err != nil || d.State != store.Merged {
+		t.Errorf("the card: %v %s", err, d.State)
+	}
 	// With no unit at all the card still gets a list.
 	if _, err := e.st.Update(id, func(r *store.Request) error { r.Apply.Units = nil; return nil }); err != nil {
 		t.Fatal(err)
@@ -169,5 +176,115 @@ func TestAUnitTakenOffItsInstance(t *testing.T) {
 		if name(&res); !slices.Equal(res.Unassigned, c.want) {
 			t.Errorf("%s: %v, want %v", what, res.Unassigned, c.want)
 		}
+	}
+}
+
+// Which units the change reaches comes from it and from system.yaml, not from what was done to
+// them: after a Cuttle that ended in the middle, the unit is there already.
+func TestNoneHereIsNotReadFromTheActions(t *testing.T) {
+	const far = "units/far/nautilus.yaml"
+	parse := func(assign string) *system.System {
+		s, err := system.Parse([]byte("version: 1\ninstances: [{name: a}, {name: b}]\nassign: [" + assign + "]\nroles: [{role: builder, on: a}]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	with, without := "{unit: lift, on: a}, {unit: far, on: b}", "{unit: far, on: b}"
+	for what, c := range map[string]struct {
+		prev, next string // "": a system.yaml that this Cuttle refuses
+		files      map[string]string
+		none       bool
+		idle       []string
+		shown      store.State
+	}{
+		"only a spare unit":        {with, with, map[string]string{"units/spare/x.st": "x"}, true, []string{"spare"}, store.Merged},
+		"and one that runs here":   {with, with, map[string]string{"units/spare/x.st": "x", "units/lift/y.st": "y"}, false, []string{"spare"}, store.Applied},
+		"and one elsewhere":        {with, with, map[string]string{"units/spare/x.st": "x", far: "name: far"}, true, []string{"spare"}, store.Unconfirmed},
+		"only one elsewhere":       {with, with, map[string]string{far: "name: far"}, true, nil, store.Unconfirmed},
+		"it is stopped here by it": {with, without, map[string]string{"system.yaml": "s"}, false, []string{"lift"}, store.Applied},
+		"no unit's file":           {with, with, map[string]string{"notes.md": "x"}, false, nil, store.Applied},
+		"nobody knows what ran":    {"", with, map[string]string{"units/spare/x.st": "x", "system.yaml": "s"}, false, []string{"spare"}, store.Applied},
+	} {
+		base, _ := svcSetup(t, editLift)
+		e := withOrderGate(base)
+		head, _ := e.ws.Head(e.ctx)
+		files := clone(e.ws.commits[head].files)
+		files["units/lift/nautilus.yaml"] = "name: lift"
+		e.ws.mu.Lock()
+		before := e.ws.put(head, files, "before", nil)
+		files = clone(files)
+		for p, s := range c.files {
+			files[p] = s
+		}
+		after := e.ws.put(before, files, "after", nil)
+		e.ws.mu.Unlock()
+		e.b.Instance = "a"
+		e.b.System = func(commit string) (*system.System, error) {
+			if commit == after {
+				return parse(c.next), nil
+			}
+			if c.prev == "" {
+				return nil, system.Refused{Err: errors.New("system.yaml: roles: none")}
+			}
+			return parse(c.prev), nil
+		}
+		name, err := e.b.elsewhere(e.ctx, store.Request{Base: before, Merge: after})
+		if err != nil {
+			t.Fatal(what, err)
+		}
+		// Every unit has it already, as after such an end.
+		res := contract.ApplyResult{Commit: after, OK: true, AtStart: true, Units: []contract.UnitApply{{Unit: "lift", Action: contract.ActionNone, OK: true, Commit: after}}}
+		name(&res)
+		shown := store.Request{State: store.Applied, Apply: &res}.Shown()
+		if res.NoneHere != c.none || !slices.Equal(res.Unassigned, c.idle) || shown != c.shown {
+			t.Errorf("%s: none here %v, unassigned %v, shown %s", what, res.NoneHere, res.Unassigned, shown)
+		}
+	}
+}
+
+// A service is told that Cuttle has finished with such a change, as before, and which units
+// nothing runs.
+func TestAServiceGetsTheUnitsThatNobodyRuns(t *testing.T) {
+	e, s := svcSetup(t, editLift)
+	made, err := s.Create(e.ctx, reef, api.CreateInput{Text: "mine", Refs: refs(gap)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := e.get(made.ID)
+	r.State, r.Merge = store.Applied, "c"
+	r.SetResult(contract.ApplyResult{Commit: "c", OK: true, NoneHere: true, Unassigned: []string{"spare"}})
+	e.put(r)
+	st, err := s.Request(e.ctx, reef, made.ID)
+	if err != nil || st.State != store.Applied || !st.Apply.OK || !slices.Equal(st.Apply.Unassigned, []string{"spare"}) {
+		t.Errorf("%v %+v %+v", err, st, st.Apply)
+	}
+	lc, err := s.Lifecycle(e.ctx, reef, made.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := lc.Events[len(lc.Events)-1]; lc.State != store.Applied || last.Kind != api.LifeApplied || last.OK == nil || !*last.OK || !slices.Equal(last.Unassigned, []string{"spare"}) {
+		t.Errorf("%s %+v", lc.State, last)
+	}
+	if v, err := s.InstanceV1(e.ctx, reef); err != nil || len(v.Requests) != 1 || v.Requests[0].State != store.Applied {
+		t.Errorf("%v %+v", err, v.Requests)
+	}
+}
+
+// A step whose units nothing runs is no end of the plan: the next one follows, and the plan
+// says merged of it.
+func TestAPlanGoesOnAfterAStepThatNobodyRuns(t *testing.T) {
+	e, s, id, one := runEnv(t)
+	sys, err := system.Parse([]byte("version: 1\ninstances: [{name: a}]\nassign: [{unit: other, on: a}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { return sys, nil }
+	for e.step() {
+	}
+	e.apply(one)
+	d, err := s.Get(e.ctx, front, id)
+	if err != nil || d.PlanView.States[0] != store.Merged || d.Plan.Now != store.PlanRuns || d.Plan.Steps[1].Request == "" {
+		t.Errorf("%v %+v %+v", err, d.Plan, d.PlanView)
 	}
 }
