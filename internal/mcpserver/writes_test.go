@@ -64,6 +64,51 @@ func asking() api.Detail {
 	return d
 }
 
+// get_request shows the questions that the card shows, with the round that asked them, also
+// when a later round asked none.
+func TestTheQuestionsAreTheCards(t *testing.T) {
+	e := setup(t)
+	cs := e.connect("laptop")
+	round := func(n int, commit string, qs ...string) store.Round {
+		return store.Round{N: n, Commit: commit, Questions: qs, QuestionsBackground: map[bool]string{true: "about " + commit}[len(qs) > 0]}
+	}
+	answered := []store.Answer{{Round: 1, Q: "How wide?", A: "8 m"}}
+	for _, c := range []struct {
+		what    string
+		state   store.State
+		rounds  []store.Round
+		answers []store.Answer
+		in      int // the round that asked; 0: no question is shown
+		want    string
+	}{
+		{"beside the change", store.Review, []store.Round{round(1, "c1", "How wide?")}, nil, 1, "How wide?"},
+		{"then a round that asked nothing", store.Review, []store.Round{round(1, "c1", "How wide?"), round(2, "c2"), round(3, "c3")}, nil, 1, "How wide?"},
+		{"while that round runs", store.Working, []store.Round{round(1, "c1", "How wide?"), round(2, "")}, nil, 1, "How wide?"},
+		{"once applied", store.Applied, []store.Round{round(1, "c1", "How wide?"), round(2, "c2")}, nil, 1, "How wide?"},
+		{"a newer round asked", store.Review, []store.Round{round(1, "c1", "How wide?"), round(2, "c2", "Which pump?"), round(3, "c3")}, nil, 2, "Which pump?"},
+		{"they wait for an answer", store.Questions, []store.Round{round(1, "c1", "How wide?"), round(2, "", "Which pump?")}, nil, 2, "Which pump?"},
+		{"no change yet, and they wait", store.Questions, []store.Round{round(1, "", "How wide?")}, nil, 1, "How wide?"},
+		{"a plan waits", store.Questions, []store.Round{round(1, "c1", "How wide?"), round(2, "")}, nil, 0, ""},
+		{"answered", store.Review, []store.Round{round(1, "", "How wide?"), round(2, "c2")}, answered, 0, ""},
+		{"answered, and the next round waits", store.Queued, []store.Round{round(1, "c1", "How wide?")}, answered, 0, ""},
+		{"there is no change", store.Rejected, []store.Round{round(1, "", "How wide?")}, nil, 0, ""},
+		{"nobody asked", store.Review, []store.Round{round(1, "c1")}, nil, 0, ""},
+		{"no round yet", store.Queued, nil, nil, 0, ""},
+	} {
+		e.f.detail = aDetail()
+		e.f.detail.ID, e.f.detail.State, e.f.detail.Rounds, e.f.detail.Answers = "r-20261215-0001", c.state, c.rounds, c.answers
+		var v requestView
+		s := e.into(cs, "get_request", map[string]any{"id": e.f.detail.ID}, &v)
+		if v.AskedIn != c.in || strings.Contains(s, "questions_asked_in_round") != (c.in > 0) || len(v.Questions) != min(c.in, 1) || (v.Background != nil) != (c.in > 0) {
+			t.Errorf("%s: %s", c.what, s)
+			continue
+		}
+		if c.in > 0 && (v.Questions[0].Number != 1 || !strings.Contains(v.Questions[0].Text.Text, c.want)) {
+			t.Errorf("%s: %+v", c.what, v.Questions[0])
+		}
+	}
+}
+
 // The agent answers by number, and the service gets the question's own text,
 // which the agent never saw whole.
 func TestAnswerQuestions(t *testing.T) {

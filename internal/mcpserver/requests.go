@@ -90,6 +90,7 @@ type requestView struct {
 	PickupText   *words       `json:"pickup_text,omitempty"`
 	FailedReason *words       `json:"failed_reason,omitempty"`
 	Questions    []question   `json:"questions"`
+	AskedIn      int          `json:"questions_asked_in_round,omitempty"`
 	Background   *words       `json:"questions_background,omitempty"`
 	Plan         *planView    `json:"plan,omitempty"`
 	Summary      *words       `json:"summary,omitempty"`
@@ -144,7 +145,21 @@ type decision struct {
 	Withdrawn *words `json:"withdrawn,omitempty"`
 }
 
-// question is one of the latest round's, by the number answer_questions
+// asked is the round whose questions the card shows, nil for none: the latest one while the
+// request waits for their answers, and else the one that asked beside the change, whatever ran
+// after it. Questions that were answered stand with their answers.
+func asked(d api.Detail) *store.Round {
+	l := d.Latest()
+	if l == nil || d.State == store.Questions {
+		return l
+	}
+	if !slices.ContainsFunc(d.Rounds, func(x store.Round) bool { return x.Commit != "" }) {
+		return nil // there is no change that they could stand beside
+	}
+	return builder.AskedBeside(d.Request, l.N)
+}
+
+// question is one of the round's that asked, by the number answer_questions
 // takes: its place in the round, whether or not the ones before it show.
 type question struct {
 	Number int    `json:"number"`
@@ -320,6 +335,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 		Name: "get_request",
 		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, the plan of a request that became a list of steps, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
 			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
+			"The questions wait for an answer only in the state questions. In any other they stand beside the change: the agent asked them in the round questions_asked_in_round and went on without an answer, and nobody has answered them with answer_questions. " +
 			"truncated means something was cut or left out: the whole card is on Cuttle's front page.",
 		Annotations: readOnly("Read a request"),
 	}, authz.Get, func(ctx context.Context, c api.Caller, in requestArgs) (requestView, error) {
@@ -425,12 +441,15 @@ func viewRequest(d api.Detail) requestView {
 	if d.Remote != nil {
 		v.RemotePhase = string(d.Remote.Phase)
 	}
+	l, q := d.Latest(), asked(d)
+	if q != nil && len(q.Questions) > 0 {
+		v.AskedIn = q.N
+	}
 	rm := roomIn(v)
-	l := d.Latest()
 	// The questions have their room kept, up to half: a long request text mustn't take it.
 	held := 0
-	if l != nil {
-		held = min(roomFor(l.Questions), rm.left/2)
+	if q != nil {
+		held = min(roomFor(q.Questions), rm.left/2)
 		rm.left -= held
 	}
 	v.Title = rm.fit(rm.quote(d.By, builder.AgentTitle(d.Request), 200))
@@ -457,9 +476,9 @@ func viewRequest(d api.Detail) requestView {
 		return keep(rm, out)
 	}
 	rm.left += held
-	if l != nil {
-		v.Questions = askedIn(rm, l.Questions)
-		v.Background = rm.fit(rm.quote(byAgent, l.QuestionsBackground, 3000))
+	if q != nil {
+		v.Questions = askedIn(rm, q.Questions)
+		v.Background = rm.fit(rm.quote(byAgent, q.QuestionsBackground, 3000))
 	}
 	v.Plan = viewPlan(rm, d)
 	var flags []flagView

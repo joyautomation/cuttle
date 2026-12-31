@@ -127,14 +127,14 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 		for _, c := range r.Comments {
 			// The reviewer saw these questions beside the change, and may answer
 			// them by number. QUESTIONS.md is gone by now.
-			if x := askedBeside(r, c.Round); x != nil && x.N != asked {
+			if x := AskedBeside(r, c.Round); x != nil && x.N != asked {
 				asked = x.N
 				writeAsked(&b, *x)
 			}
 			fmt.Fprintf(&b, "\n(on round %d) %s\n", c.Round, c.Text)
 		}
 	}
-	if x := askedBeside(r, round.N-1); x != nil {
+	if x := AskedBeside(r, round.N-1); x != nil {
 		b.WriteString("\n## Your questions beside the change\n")
 		if x.N != asked {
 			writeAsked(&b, *x)
@@ -225,11 +225,11 @@ const guideRules = `
 - Of the commands that it names you can run only those that stand below, only as they stand there.
 `
 
-// askedBeside is the round whose questions stand beside the change of round n:
+// AskedBeside is the round whose questions stand beside the change of round n:
 // the newest one up to n that asked any, whatever ran after it. Nil when there
 // is none, or when its questions were answered: they stand with their answers.
-// The card goes by the same rule (askedBeside in overlay/src/card.ts).
-func askedBeside(r store.Request, n int) *store.Round {
+// The card goes by the same rule (askedBeside in overlay/src/card.ts), and MCP by this function.
+func AskedBeside(r store.Request, n int) *store.Round {
 	for i := len(r.Rounds) - 1; i >= 0; i-- {
 		x := &r.Rounds[i]
 		if x.N > n || len(x.Questions) == 0 {
