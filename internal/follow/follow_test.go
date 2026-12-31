@@ -253,6 +253,9 @@ func TestATermHasOneKeyOverAGap(t *testing.T) {
 		"after a number that was given up":   {nil, []by{{"a", 1, false}, {"c", 1, true}, {"a", 1, false}}, "number 4, which came before it, doesn't hold: term 1 belongs to another"},
 		"the newest has a term of the gap":   {nil, []by{{"a", 2, false}, {"c", 2, false}}, "is refused: term 2 belongs to another"},
 		"a term that was over":               {[]by{{"c", 2, false}}, []by{{"a", 1, false}, {"c", 2, false}}, "number 3, which came before it, doesn't hold: its term 1 is over"},
+		"a term that goes down in the gap":   {nil, []by{{"a", 2, false}, {"c", 3, false}, {"a", 2, false}, {"c", 3, false}}, "number 4, which came before it, doesn't hold: its term 2 is over, the newest one is 3"},
+		"the newest has a term that is over": {nil, []by{{"a", 2, false}, {"c", 3, false}, {"a", 2, false}}, "is refused: its term 2 is over, the newest one is 3"},
+		"over by the one just before it":     {nil, []by{{"a", 3, false}, {"c", 2, false}}, "is refused: its term 2 is over, the newest one is 3"},
 		"new keys with new terms":            {nil, []by{{"a", 1, false}, {"c", 2, false}, {"c", 2, true}, {"a", 3, false}}, ""},
 		"a new key at the end":               {nil, []by{{"a", 1, true}, {"c", 2, false}}, ""},
 	} {

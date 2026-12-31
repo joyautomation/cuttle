@@ -280,6 +280,16 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
   mistake. What the old one had saved doesn't come along.
 
+**A go-ahead that follows a refused one can be refused too, by every instance and also when it is right in itself:** what it
+builds on doesn't hold. That is so when a term has two builders' keys, or goes down. The page names the number and says why. The
+units run on, and nothing after it is obeyed until the instance joins with a file that names a newer go-ahead:
+
+1. On the builder, once its newest go-ahead is right and on the git server, make a new file with `cuttle instance add`, as in
+   [An instance that follows the builder](#an-instance-that-follows-the-builder).
+2. Carry it to the instance yourself. Stop `cuttle serve` there, run `cuttle instance join <file> --state ~/state`, and start it
+   again. It obeys that go-ahead and the ones after it.
+3. Do this for each instance, each with a file of its own.
+
 ### Let the builder show what it runs
 
 Without this the builder's front page lists the instance as "Never heard". With it, the instance tells the builder every 15

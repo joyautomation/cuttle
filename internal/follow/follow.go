@@ -442,7 +442,7 @@ func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, ha
 			if err != nil {
 				return base, err
 			}
-			if b.Number >= r.Number || b.Term > r.Term || b.Number <= base.Number {
+			if b.Number >= r.Number || b.Number <= base.Number {
 				return base, broken
 			}
 			way = append(way, link{b, r.Prev})
