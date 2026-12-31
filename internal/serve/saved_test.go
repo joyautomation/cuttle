@@ -825,7 +825,7 @@ func TestNoSavedFileIsNotAFailedCopy(t *testing.T) {
 	}
 	os.WriteFile(h.retainPath("u"), []byte(stateB), 0o600)
 	os.WriteFile(filepath.Join(h.beforeDir("u"), noteFile), []byte(k.Copy), 0o600)
-	if !h.finishRestore("u") {
+	if back, err := h.finishRestore("u"); !back || err != nil {
 		t.Fatal("not put back")
 	}
 	if _, err := os.Stat(h.retainPath("u")); !os.IsNotExist(err) {

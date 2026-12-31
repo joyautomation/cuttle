@@ -32,8 +32,8 @@ func (h *forgetful) StartKeep(ctx context.Context, unit, c string, _ bool) (reco
 func (h *forgetful) StartBack(ctx context.Context, unit, c string, _ reconcile.Kept) (*contract.Undone, error) {
 	return nil, h.Start(ctx, unit, c)
 }
-func (h *forgetful) Well(string)                                  {}
-func (h *forgetful) GiveBack(string, string, reconcile.Kept) bool { return false }
+func (h *forgetful) Well(string)                                           {}
+func (h *forgetful) GiveBack(string, string, reconcile.Kept) (bool, error) { return false, nil }
 func (h *forgetful) Lost(_ context.Context, unit, _ string, _ reconcile.Kept) (lost, stays *contract.Lost, err error) {
 	if unit != "lift" {
 		return nil, nil, nil

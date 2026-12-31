@@ -93,8 +93,8 @@ func TestANoteThatCannotBeReadStays(t *testing.T) {
 	if err := s.h.Stop("u"); err != nil {
 		t.Fatal(err)
 	}
-	if !s.h.GiveBack("u", "c2", k) {
-		t.Errorf("nothing went back (%s)", s.kinds())
+	if back, err := s.h.GiveBack("u", "c2", k); !back || err != nil {
+		t.Errorf("nothing went back: %v (%s)", err, s.kinds())
 	}
 	s.backToA("after the failure")
 }
@@ -119,7 +119,7 @@ func TestADamagedCopyIsNotGivenBack(t *testing.T) {
 			}
 			t.Cleanup(func() { testHookStep = func(string) {} })
 			ua := s.apply("c2", "", nil)
-			if ua.OK || strings.Contains(ua.Error, "back in their place") {
+			if ua.OK || !strings.HasSuffix(ua.Error, "; the values that were saved before this start could not be put back: their copy is damaged") {
 				t.Errorf("%+v", ua)
 			}
 			if want := map[string]string{"aside": "", "noted": "noted put back"}[at]; strings.Join(steps, " ") != want {
@@ -132,6 +132,93 @@ func TestADamagedCopyIsNotGivenBack(t *testing.T) {
 				t.Errorf("nothing says it: %s", b.String())
 			}
 		})
+	}
+}
+
+// killedBack has c2 fail, having saved stateB, and Cuttle killed at a step of putting back what was saved before.
+// The copy with that is damaged then.
+func (s *savedHost) killedBack(at, prev string) {
+	s.t.Helper()
+	s.failedSaves()
+	copied := testHookStep
+	testHookStep = func(step string) {
+		if copied(step); step == at {
+			panic("died")
+		}
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				s.t.Fatal("it didn't die")
+			}
+		}()
+		s.apply("c2", prev, nil)
+	}()
+	testHookStep = func(string) {}
+	s.again()
+	s.damage("c1")
+}
+
+// The next Cuttle can't finish what the killed one had begun. c1 goes on with what c2 left, and isn't told that
+// it is its own, however far that had come. Once the values are back, their copy doesn't matter.
+func TestAPutBackThatCannotBeFinishedIsSaid(t *testing.T) {
+	for _, at := range []string{"noted", "set aside", "put back"} {
+		t.Run(at, func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			s.killedBack(at, "c1")
+			ua := s.apply("c1", "", nil)
+			if at == "put back" {
+				if !ua.OK || s.has() != stateA || hasLine(ua.Lost, contract.LostNotBack) || wrote(s.h.copies("u")) != "c1" {
+					t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+				}
+				return
+			}
+			if !ua.OK || s.has() != stateB || !hasLine(ua.Lost, contract.LostNotBack) || !strings.HasSuffix(s.kinds(), "c2>c1 "+kindStart) {
+				t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+			}
+			if ua := s.apply("c5", "c1", nil); !ua.OK || hasLine(ua.Lost, contract.LostNotBack) {
+				t.Errorf("said again: %+v, lost %+v", ua, ua.Lost)
+			}
+		})
+		if at == "put back" {
+			continue
+		}
+		t.Run(at+", it fails again", func(t *testing.T) {
+			s := newSavedHost(t)
+			s.runsA()
+			s.killedBack(at, "c1")
+			ua := s.back() // c1's own can't be read, so nothing names what differs
+			if l := lineOf(ua.Undone, contract.UndoneOthers); !ua.RolledBack || s.has() != stateB || l == nil || strings.Join(l.Names, " ") != "c2" || lineOf(ua.Undone, contract.UndoneOwn) == nil {
+				t.Errorf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
+			}
+		})
+	}
+}
+
+// So it is with the values of a unit that was deleted: the card of the next version doesn't take what the unit
+// that was made again left for the old one's.
+func TestAGiveBackThatCannotBeFinishedIsSaid(t *testing.T) {
+	for _, at := range []string{"noted", "set aside"} {
+		for _, next := range []string{"c2", "c4"} {
+			t.Run(at+" "+next, func(t *testing.T) {
+				s := newSavedHost(t)
+				s.wasDeleted()
+				s.revertHistory()
+				s.killedBack(at, "")
+				s.revertHistory()
+				if next == "c2" {
+					if ua := s.apply("c2", "", nil); ua.OK || !strings.HasSuffix(ua.Error, "could not be put back: their copy is damaged") {
+						t.Errorf("%+v (%s)", ua, s.kinds())
+					}
+					return
+				}
+				ua := s.apply("c4", "", nil)
+				if !ua.OK || s.has() != freshStart || !hasLine(ua.Lost, contract.LostNotBack) || !hasLine(ua.Lost, contract.LostRemade) {
+					t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
+				}
+			})
+		}
 	}
 }
 

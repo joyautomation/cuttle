@@ -350,8 +350,9 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	}
 	l := h.savedLock(unit)
 	l.Lock()
-	back = h.finishRestore(unit)
+	back, berr := h.finishRestore(unit)
 	l.Unlock()
+	defer func() { kept.NotBack = errors.Is(berr, errDamaged) }()
 	dir, err := h.export(ctx, commit)
 	if err != nil {
 		return kept, back, err

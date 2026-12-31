@@ -671,6 +671,13 @@ describe('lostText', () => {
 		expect(t.head).toBe('lift may run with the values of an earlier lift.');
 		expect(t.lines[0].text).toMatch(/So lift runs with what was saved before, which can be that earlier unit's\./);
 	});
+	it('says that the values could not be put back', () => {
+		const t = lostText(unit([{ kind: 'lost-not-back' }]))!;
+		expect(t.head).toBe('What lift had saved before a version that failed could not be put back.');
+		expect(t.lines).toEqual([{ text: 'Cuttle was stopped while it put back what lift had saved before a version that failed. It could not finish that, because the copy is damaged. Check the setpoints of lift.' }]);
+		expect(t.end).toBeUndefined();
+		expect(lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-not-back' }]))!.lines).toHaveLength(2);
+	});
 	it('says again what the result of the version before said', () => {
 		const t = lostText({ ...both, lost: { ...both.lost!, lines: [{ kind: 'lost-before', names: ['SP', 'Mode'], more: 1 }] } })!;
 		expect(t.head).toBe('Not everything that lift had saved before is there.');

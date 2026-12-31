@@ -800,26 +800,31 @@ func (h *NautHost) plain(err error) error {
 }
 
 // finishRestore puts back the copy that the note names, also when Cuttle died in the middle
-// of it. Each step can be done twice. It reports whether a copy was put back.
-func (h *NautHost) finishRestore(unit string) bool {
+// of it. Each step can be done twice. It reports whether a copy was put back, and why the one that is named
+// was not: errDamaged, or what the disk said.
+func (h *NautHost) finishRestore(unit string) (bool, error) {
 	note := filepath.Join(h.beforeDir(unit), noteFile)
 	name := h.named(unit, noteFile)
 	if name == "" {
 		os.Remove(note)
-		return false
+		return false, nil
 	}
 	err := func() error {
-		b, err := readSavedFile(filepath.Join(h.beforeDir(unit), name))
-		if err != nil {
-			return err
-		}
-		if len(b) > 0 && !json.Valid(b) { // before the failed version's file gets the old one's name
-			return errors.New("it is damaged")
-		}
 		cs := h.copies(unit)
 		c := cs[slices.IndexFunc(cs, func(c savedCopy) bool { return c.name == name })]
 		last := cs[len(cs)-1]
-		if last.n == c.n || last.to != c.from || last.kind == kindStart {
+		aside := last.n != c.n && last.to == c.from && last.kind != kindStart
+		b, err := readSavedFile(filepath.Join(h.beforeDir(unit), name))
+		if err != nil || len(b) > 0 && !json.Valid(b) { // before the failed version's file gets the old one's name
+			if aside && h.isBack(unit, last) {
+				return nil
+			}
+			if aside {
+				h.stillOf(unit, last)
+			}
+			return errors.Join(errDamaged, err)
+		}
+		if !aside {
 			// The file is still the failed version's. From here on it is the old one's again.
 			if _, err := h.addCopy(unit, c.from, kindFailed, false); err != nil {
 				log.Printf("cuttle: %s: what the failed version saved could not be copied: %v", unit, err)
@@ -839,7 +844,32 @@ func (h *NautHost) finishRestore(unit string) bool {
 		log.Printf("cuttle: WARNING: %s: its saved values from before the change that failed could not be put back (%v): it starts on what that version left. The copy is %s", unit, err, filepath.Join(h.beforeDir(unit), name))
 	}
 	os.Remove(note)
-	return err == nil
+	if errors.Is(err, errDamaged) {
+		err = errDamaged
+	}
+	return err == nil, err
+}
+
+// errDamaged: a copy that was to be put back can't be read, or isn't whole.
+var errDamaged = errors.New("their copy is damaged")
+
+// isBack: Cuttle was killed after the put-back that made the copy last, of what the failed version left, had
+// replaced the saved file: that is another one by now.
+func (h *NautHost) isBack(unit string, last savedCopy) bool {
+	if last.kind != kindFailed {
+		return false
+	}
+	left, err := readSavedFile(filepath.Join(h.beforeDir(unit), last.name))
+	now, nerr := h.readSaved(unit)
+	return err == nil && nerr == nil && !bytes.Equal(left, now)
+}
+
+// stillOf takes back that the saved file is of the version last.to again: the one that failed left it.
+func (h *NautHost) stillOf(unit string, last savedCopy) {
+	name := fmt.Sprintf("%06d.%s.%s.%s.json", last.n+1, last.to, last.from, kindNotRun)
+	if err := writeSynced(filepath.Join(h.beforeDir(unit), name), nil); err != nil {
+		log.Printf("cuttle: WARNING: %s: %v", unit, err)
+	}
 }
 
 // StartKeep implements reconcile.Keeper.

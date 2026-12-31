@@ -621,7 +621,8 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		else if (l.kind === 'lost-before') {
 			const names = [...(l.names ?? []).map(clean), ...(l.more ? [`${l.more} more`] : [])].join(', ');
 			lines.push({ text: `The version before this one hadn't taken over everything that was saved${names ? `: ${names}` : ''}. Its result said so, and Cuttle was started again since.` });
-		} else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
+		} else if (l.kind === 'lost-not-back') lines.push({ text: `Cuttle was stopped while it put back what ${unit} had saved before a version that failed. It could not finish that, because the copy is damaged. Check the setpoints of ${unit}.` });
+		else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
 	}
 	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (n && by?.why === 'no-word') lines.push({ text: `The old values aren't shown while ${unit} doesn't answer.` });
@@ -629,7 +630,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		head: has('lost-all') ? `Nothing that ${unit} had saved was taken over: the file can't be read.`
 			: n ? `${n} saved ${n === 1 ? 'value was' : 'values were'} not taken over by ${unit}.`
 			: has('lost-some') ? `Not every saved value was taken over by ${unit}.`
-			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : has('lost-untold') ? `${unit} may run with the values of an earlier ${unit}.` : has('lost-before') ? `Not everything that ${unit} had saved before is there.` : `Saved values of ${unit}`,
+			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : has('lost-untold') ? `${unit} may run with the values of an earlier ${unit}.` : has('lost-before') ? `Not everything that ${unit} had saved before is there.` : has('lost-not-back') ? `What ${unit} had saved before a version that failed could not be put back.` : `Saved values of ${unit}`,
 		at: n && x.at && !x.at.startsWith('0001') ? `${n === 1 ? 'It was' : 'They were'} saved before this version started, ${when(x.at)}.` : undefined,
 		lines,
 		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
