@@ -988,6 +988,33 @@ func (b *Builder) markCarried(ctx context.Context, by string) {
 	}
 }
 
+// dropWaiting takes away what noteWaiting said of a holder that has reached the remote: its rollout goes on
+// holding main, and the turn line says that (waitingTurn).
+func (b *Builder) dropWaiting(all []store.Request) {
+	stale := func(r store.Request) bool {
+		return r.State == store.Approved && r.Remote != nil && r.Remote.Phase == store.RemoteFailed && r.Remote.Trouble == "" &&
+			strings.HasPrefix(r.Remote.Detail, waitsNote)
+	}
+	for _, r := range all {
+		if !stale(r) {
+			continue
+		}
+		_, err := b.Store.Update(r.ID, func(x *store.Request) error {
+			if !stale(*x) {
+				return errNoChange
+			}
+			x.Remote.Detail = ""
+			return nil
+		})
+		if err != nil && !errors.Is(err, errNoChange) {
+			b.Logf("builder: %s: dropping what it waited for: %v", r.ID, err)
+		}
+	}
+}
+
+// waitsNote begins what noteWaiting says.
+const waitsNote = "waits "
+
 // noteWaiting says on each approval that waits behind the holder of main
 // what it waits for. Behind a revert, one that was put back keeps saying so: its turn
 // line names the revert. Behind any other holder it doesn't: no turn line says that.
@@ -1003,11 +1030,14 @@ func (b *Builder) noteWaiting(all []store.Request) {
 		}
 	}
 	if holder == "" {
+		if rolling(all) != nil {
+			b.dropWaiting(all)
+		}
 		return
 	}
-	msg := "waits for " + holder + " to reach the remote"
+	msg := waitsNote + "for " + holder + " to reach the remote"
 	if ahead {
-		msg = "waits until the git server has the revert " + holder
+		msg = waitsNote + "until the git server has the revert " + holder
 	}
 	for _, r := range all {
 		if r.State != store.Approved || r.ID == holder || b.waitsForRemote(r) || byRevert && wasPutBack(r) || (r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Detail == msg)) {

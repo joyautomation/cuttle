@@ -579,6 +579,11 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
+	if b.endReverted(all) {
+		if all, err = b.Store.List(); err != nil {
+			return false, err
+		}
+	}
 	if b.plans != nil && b.plans(all) {
 		if all, err = b.Store.List(); err != nil {
 			return false, err
