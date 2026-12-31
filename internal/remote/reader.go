@@ -23,6 +23,9 @@ func NewReader(url, tokenFile, gitDir, scratch string) (*Reader, error) {
 	return &Reader{r}, nil
 }
 
+// LimitsHold is Remote.LimitsHold.
+func (d *Reader) LimitsHold(ctx context.Context) bool { return d.r.LimitsHold(ctx) }
+
 // Tip is the commit of the server's go-ahead, "" for none.
 func (d *Reader) Tip(ctx context.Context) (string, error) {
 	s, err := d.r.serverRefs(ctx)

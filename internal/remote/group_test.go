@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/joyautomation/cuttle/internal/builder"
 )
 
 // marked are the processes with mark in their environment that haven't ended. Each test has a mark of its own.
@@ -232,19 +234,29 @@ func TestAGroupIsSignalledOnlyWhileItIsGits(t *testing.T) {
 	}
 }
 
-// A git that exits with a number of its own when it is told to end gives no answer by that.
+// A git that is told to end gives no answer by the number that it exits with. It ran, though: what it said of the
+// server until then stands.
 func TestTheExitCodeOfAGitThatWasEnded(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, nil)
-	f.r.git = filepath.Join(t.TempDir(), "git")
-	if err := os.WriteFile(f.r.git, []byte("#!/bin/sh\ntrap 'exit 1' TERM\nwhile :; do sleep 0.05; done\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	f.r.cfg.GitTimeout = time.Second
-	_, err := f.r.run(ctx, "merge-base", "--is-ancestor", "a", "b")
-	var ge *gitErr
-	if !errors.As(err, &ge) || ge.code != -1 {
-		t.Errorf("%+v", err)
+	for _, code := range []string{"0", "1", "126"} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, nil)
+			f.r.git = filepath.Join(t.TempDir(), "git")
+			if err := os.WriteFile(f.r.git, []byte("#!/bin/sh\ntrap 'exit "+code+"' TERM\necho '! [remote rejected] main' >&2\nwhile :; do sleep 0.05; done\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f.r.cfg.GitTimeout = time.Second
+			_, err := f.r.run(ctx, "merge-base", "--is-ancestor", "a", "b")
+			var ge *gitErr
+			if !errors.As(err, &ge) || ge.code != -1 || ge.none {
+				t.Fatalf("%+v", err)
+			}
+			var no *builder.RefusedError
+			if !errors.As(refusal(ge), &no) {
+				t.Errorf("what the server said is lost: %+v", ge)
+			}
+		})
 	}
 }
 

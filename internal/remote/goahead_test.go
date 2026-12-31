@@ -264,7 +264,7 @@ func TestWithoutAKeyThePushIsTodays(t *testing.T) {
 		t.Error("it signs")
 	}
 	last := f.calls[len(f.calls)-1]
-	want := []string{"push", "--porcelain", "--no-verify", "--no-follow-tags", "file://" + f.remote, c + ":refs/heads/main"}
+	want := []string{"push", "--porcelain", "--no-verify", pushedSide, "--no-follow-tags", "file://" + f.remote, c + ":refs/heads/main"}
 	if len(f.calls) != 2 || !slices.Equal(last[len(last)-len(want):], want) {
 		t.Errorf("%d calls, the last %v", len(f.calls), last)
 	}

@@ -231,3 +231,36 @@ func TestQuotePath(t *testing.T) {
 		}
 	}
 }
+
+// This machine holds git to its limit. A git that takes more than it may, as one does where the limit isn't held, is
+// told.
+func TestLimitsHold(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !LimitsHold(ctx, git) {
+		t.Error("the limit on memory isn't held here")
+	}
+	free := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(free, []byte("#!/bin/sh\n"+LiftMemory+"\nexec "+git+" \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if LimitsHold(ctx, free) {
+		t.Error("a git with no limit isn't told")
+	}
+}
+
+// More errors than are kept don't end git.
+func TestGitsErrorsAreCut(t *testing.T) {
+	r, _ := newRepo(t, map[string]string{"system.yaml": "x"})
+	r.git = filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(r.git, []byte("#!/bin/sh\nhead -c 1000000 /dev/zero | tr '\\0' e >&2 || exit 9\necho out\nexit 7\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.runFew(ctx, 100, "x")
+	var ge *gitError
+	if !errors.As(err, &ge) || ge.code != 7 || len(ge.stderr) != 100 || string(out) != "out\n" {
+		t.Errorf("%q %.200v", out, err)
+	}
+}
