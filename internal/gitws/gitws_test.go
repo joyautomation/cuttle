@@ -255,7 +255,7 @@ func TestStaysIsWhatIngestKeeps(t *testing.T) {
 		"system.yaml": "x: 1\n", ".gitignore": "x\n", "units/lift/nautilus.yaml": "name: lift\nserve:\n  auth:\n    password-file: secrets/pw\n",
 		"units/lift/main.st": "x\n", "units/lift/secrets/pw": "x\n", "units/lift/.gitignore": "x\n", "units/lift/sub/.env.local": "x\n",
 		"units/tank/nautilus.yaml": "name: tank\n", "units/tank/hmi/build/app.js": "x\n", "units/tank/hmi/app.js": "x\n", "units/tank/audit/1": "x\n",
-		"units/tank/retain.json": "{}\n", "units/tank/hmi/node_modules/a.js": "x\n", "units/fan/nautilus.yaml": "name: fan\n",
+		"units/tank/retain.json": "{}\n", "units/tank/hmi/node_modules/a.js": "x\n", "units/fan/nautilus.yaml": "name: fan\n", "units/fan/QUESTIONS.md": "x\n",
 	})
 	link := r.blobID([]byte("/etc/passwd"))
 	r.writeBlob(ctx, []byte("/etc/passwd"), link)
@@ -283,7 +283,7 @@ func TestStaysIsWhatIngestKeeps(t *testing.T) {
 		}
 	}
 	slices.Sort(left)
-	if !slices.Equal(got, left) || len(left) != 8 {
+	if !slices.Equal(got, left) || len(left) != 9 {
 		t.Errorf("Stays says  %v\nIngest left %v", got, left)
 	}
 }
