@@ -6,7 +6,7 @@ export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d
 export interface Beside { round: number; background: string; questions: string[]; /** when it asked, and what came after */ say: string }
 
 /** What the agent asked beside a change, which nobody had to answer: the reviewer must see it. It is what the newest round
- * that asked any asked, whatever ran after it. The brief goes by the same rule (askedBeside in internal/builder/text.go).
+ * that asked any asked, whatever ran after it. The brief goes by the same rule (AskedBeside in internal/builder/text.go).
  * Whether a comment answered it, Cuttle can't know, and doesn't say. */
 export function askedBeside(d: Detail): Beside | undefined {
 	const r = d.rounds.findLast((x) => x.questions?.length);

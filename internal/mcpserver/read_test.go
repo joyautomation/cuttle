@@ -208,6 +208,9 @@ func hostileDetail() api.Detail {
 	hostile(reflect.ValueOf(&d).Elem(), "")
 	d.ID, d.Commit, d.Merge, d.RevertOf, d.Reverts = "r-20261215-0001", "c1", "c2", "r-2", []string{"r-2"}
 	d.Diff = api.Diff{Logic: []api.FileDiff{{Path: "units/lift/programs/EVIL‮ " + aKey + ".st", Change: api.Modified, Unified: "EVIL‮ " + aKey}}}
+	for i := range d.Answers { // to another round, or its questions aren't shown
+		d.Answers[i].Round = d.Latest().N + 1
+	}
 	return d
 }
 
@@ -348,7 +351,7 @@ func aDetail() api.Detail {
 		Screens: []api.FileDiff{{Path: "units/lift/hmi/logo.png", Change: api.Added, Binary: true}}}}
 	d.ID, d.State, d.By, d.Text, d.Title = "r-1", store.Review, "admin", "Trip on high level\nplease", "Trip on high level"
 	d.Where.Unit, d.CreatedAt, d.UpdatedAt = "lift", at, at
-	d.Rounds = []store.Round{{N: 1, Questions: []string{"old?"}}, {N: 2, Questions: []string{"Which level?"}, Final: &store.FinalMessage{Summary: "Added a trip."},
+	d.Rounds = []store.Round{{N: 1, Questions: []string{"old?"}}, {N: 2, Commit: "c1", Questions: []string{"Which level?"}, Final: &store.FinalMessage{Summary: "Added a trip."},
 		Gate: []store.GateStep{{Unit: "lift", Step: store.StepTest, OK: false, Diagnostics: []store.Diagnostic{{Severity: store.SevError, File: "t.yaml", Line: 3, Message: "want TRUE"}}}}}}
 	d.Flags = []store.Flag{{Kind: store.FlagTimedOut, Severity: store.Red, Detail: "late", Source: store.SourceRunner}, {Kind: store.FlagInterlock, Severity: store.Red, Detail: "an interlock", Paths: []string{"x.st"}}}
 	d.Comments = []store.Comment{{Round: 1, By: "bob", At: at, Text: "first"}, {Round: 2, By: "admin", At: at, Text: "second"}}
