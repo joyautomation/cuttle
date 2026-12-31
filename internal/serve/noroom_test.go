@@ -240,9 +240,19 @@ func TestWhatIsSavedAfterARollBackWithoutAMarkIsKept(t *testing.T) {
 			if ua := s.apply("c5", "c1", nil); !ua.OK || s.has() != later || !s.hasCopy(later) || !strings.HasSuffix(s.kinds(), "c2>c1 nocopy, c1>c5 start") {
 				t.Errorf("%+v, started on %s (%s)", ua, s.has(), s.kinds())
 			}
-			// The late mark took a number: what is known of c5's start has to be with c5's copy.
-			if c := s.h.newest("u"); s.h.noteOf("u", c).Place != placeYes {
-				t.Errorf("the start of %s has the note %+v", c.to, s.h.noteOf("u", c))
+		})
+		// One that is down gets its mark in the start itself, and that takes a number: what is known of the start
+		// has to be with its copy all the same.
+		t.Run(what+", another one after it was down", func(t *testing.T) {
+			s, on := setUp(t)
+			if err := s.h.Stop("u"); err != nil {
+				t.Fatal(err)
+			}
+			*on = false
+			ua := s.apply("c5", "", nil)
+			c := s.h.newest("u")
+			if n := s.h.noteOf("u", c); !ua.OK || s.has() != later || !strings.HasSuffix(s.kinds(), "c2>c1 nocopy, c1>c5 start") || n.Place != placeYes {
+				t.Errorf("%+v, started on %s (%s), the start of %s has the note %+v", ua, s.has(), s.kinds(), c.to, n)
 			}
 		})
 		// Only a change to a unit that runs is refused, and before its stop.
