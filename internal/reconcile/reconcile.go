@@ -76,8 +76,9 @@ type Keeper interface {
 	StartBack(ctx context.Context, unit, commit string, k Kept) (*contract.Undone, error)
 	// GiveBack is for a unit that has nothing to go back to and was stopped, as its start on commit, which k
 	// is from, failed: what an earlier unit of that name had saved is there again as before that start. So
-	// it is when whether that is an earlier one couldn't be told. It says whether it put anything back.
-	GiveBack(unit, commit string, k Kept) bool
+	// it is when whether that is an earlier one couldn't be told. It says whether it put anything back. An
+	// error is why that didn't go although it was due.
+	GiveBack(unit, commit string, k Kept) (bool, error)
 	// Well says that an apply of the unit was OK.
 	Well(unit string)
 	// Lost is what unit, which runs commit well since the start that k is from, didn't take
@@ -99,6 +100,9 @@ type Kept struct {
 	Remade bool
 	// Untold: whether that is so couldn't be told, or not be acted on, so it started with what is saved.
 	Untold bool
+	// NotBack: a put-back that an earlier Cuttle began could not be finished, as the copy is damaged. Set also
+	// when the start failed.
+	NotBack bool
 }
 
 // Gap is a time that main was without a unit. Before is the last version of main that still had it, Back
@@ -525,8 +529,17 @@ func (r *Reconciler) putBack(ctx context.Context, ua contract.UnitApply, prev st
 // giveBack ends a start on commit that failed with nothing to go back to. When Cuttle is ending that says
 // nothing of the version: the next start tries it again. It returns what the result says of it.
 func (r *Reconciler) giveBack(unit, commit string, k *Kept) string {
-	if kp, ok := r.Host.(Keeper); ok && k != nil && !r.ending() && kp.GiveBack(unit, commit, *k) {
+	kp, ok := r.Host.(Keeper)
+	if !ok || k == nil || r.ending() {
+		return ""
+	}
+	switch back, err := kp.GiveBack(unit, commit, *k); {
+	case back:
 		return "; the values that were saved before this start are back in their place"
+	case err != nil:
+		return "; the values that were saved before this start could not be put back: " + err.Error()
+	case k.NotBack:
+		return "; the values that were saved before an earlier start that failed could not be put back: their copy is damaged"
 	}
 	return ""
 }

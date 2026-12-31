@@ -23,6 +23,7 @@ type keepHost struct {
 	staysOnly bool     // it takes all of it over, and a saved value wins over a new initial one
 	lostNone  bool     // the version that starts takes all of it over
 	gives     bool     // it has something to give back
+	givesNot  error    // why that didn't go
 }
 
 func (k *keepHost) TryKeep(u string) error {
@@ -42,9 +43,9 @@ func (k *keepHost) StartBack(ctx context.Context, u, c string, x Kept) (*contrac
 	return &contract.Undone{Back: true}, nil
 }
 func (k *keepHost) Well(string) { k.well++ }
-func (k *keepHost) GiveBack(u, c string, _ Kept) bool {
+func (k *keepHost) GiveBack(u, c string, _ Kept) (bool, error) {
 	k.calls = append(k.calls, "give back "+u+" "+c)
-	return k.gives
+	return k.gives, k.givesNot
 }
 func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (lost, stays *contract.Lost, err error) {
 	k.lost = append(k.lost, u+" "+c+" "+x.Copy)
@@ -137,6 +138,25 @@ func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
 				t.Errorf("%s, gives %v: the result says %q", name, h.gives, ua.Error)
 			}
 			delete(h.run, "u")
+		}
+	}
+	for name, c := range map[string]struct {
+		not  error
+		kept Kept
+		want string
+	}{
+		"it can't":           {errors.New("no room"), Kept{NotBack: true}, "before this start could not be put back: no room"},
+		"an earlier one not": {nil, Kept{NotBack: true}, "before an earlier start that failed could not be put back: their copy is damaged"},
+		"nothing was due":    {nil, Kept{}, ""},
+	} {
+		h, r := keepRig("")
+		h.givesNot, h.kept = c.not, c.kept
+		res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "bad"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e := res.Units[0].Error; e == "" || !strings.HasSuffix(e, c.want) || strings.Contains(e, "put back") != (c.want != "") {
+			t.Errorf("%s: the result says %q", name, e)
 		}
 	}
 	h, r := keepRig("")

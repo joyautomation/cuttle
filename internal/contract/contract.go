@@ -161,6 +161,9 @@ const (
 	// LostBefore: the lines are, or have in them, what the result of the version before said, which only
 	// that Cuttle knew: it ended since.
 	LostBefore = "lost-before"
+	// LostNotBack: Cuttle was killed while it put back what was saved before a version that failed, and could
+	// not finish that at this start: the copy is damaged.
+	LostNotBack = "lost-not-back"
 )
 
 // Kinds of a line in UnitApply.Stays and SavedCheck.Stays, in the order in which they are listed.

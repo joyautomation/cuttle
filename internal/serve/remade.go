@@ -224,27 +224,28 @@ func (h *NautHost) SavedByEarlier(ctx context.Context, unit, head, version strin
 // start couldn't tell whether it is another one: else a revert of the deletion would be held against the
 // version that failed. After a kill that is so only for as long as in a roll-back: later, people may have
 // worked with the new one.
-func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) bool {
+func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) (bool, error) {
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
 	c := h.newest(unit)
 	if n := h.noteOf(unit, c); c.to != label(commit) || !c.values() || !n.inDoubt() || n.Well {
-		return false
+		return false, nil
 	}
 	if k.Copy != c.name && !(k.Own && c.recent(time.Now())) {
-		return false
+		return false, nil
 	}
 	if !h.whole(unit, c) {
 		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: their copy %s can't be read or is damaged", unit, c.name)
-		return false
+		return false, errDamaged
 	}
 	if err := writeSynced(filepath.Join(h.beforeDir(unit), noteFile), []byte(c.name)); err != nil {
 		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. They are in the copy %s", unit, err, c.name)
-		return false
+		return false, h.plain(err)
 	}
 	testHookStep("noted")
-	return h.finishRestore(unit)
+	back, err := h.finishRestore(unit)
+	return back, h.plain(err)
 }
 
 // pruneNotes: one stays with its copy, or for as long as no newer copy is there.

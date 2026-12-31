@@ -169,6 +169,21 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		}
 	}()
 	defer h.logRead(unit)
+	if k.NotBack {
+		defer func() { // beside whatever else there is, and not kept in the list
+			if err != nil {
+				return
+			}
+			with := contract.Lost{}
+			if c := h.newest(unit); out == nil {
+				with.N, with.At = c.n, c.at
+			} else {
+				with = *out
+			}
+			with.Lines = append(slices.Clone(with.Lines), contract.UndoneLine{Kind: contract.LostNotBack})
+			out = &with
+		}()
+	}
 	if k.Unread {
 		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil, nil
 	}
