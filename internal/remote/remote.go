@@ -58,14 +58,15 @@ type Remote struct {
 	git    string
 	ask    string // the askpass script
 
-	sign     *signing  // nil: no go-aheads (Sign)
-	unsigned *unsigned // WithoutKey
-	before   []string  // runLimited: what comes before git's own arguments
-	memory   int       // runLimited: the most memory of git, in KB
-	most     int       // the most bytes that are taken of what git prints
-	look     int       // the most memory of a git that asks for refs or reads a go-ahead, in KB
-	fetch    int       // and of one that fetches a whole version
-	objects  string    // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
+	sign     *signing      // nil: no go-aheads (Sign)
+	unsigned *unsigned     // WithoutKey
+	before   []string      // runLimited: what comes before git's own arguments
+	memory   int           // runLimited: the most memory of git, in KB
+	most     int           // the most bytes that are taken of what git prints
+	look     int           // the most memory of a git that asks for refs or reads a go-ahead, in KB
+	fetch    int           // and of one that fetches a whole version
+	objects  string        // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
+	pushLook time.Duration // how often a push's folder is looked at
 
 	trace func(argv, env []string) // tests: every git call
 }
@@ -116,7 +117,7 @@ func New(cfg Config) (*Remote, error) {
 	if _, err := readToken(cfg.TokenFile); err != nil {
 		return nil, err
 	}
-	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory}
+	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
 			return nil, err
@@ -299,7 +300,7 @@ type gitErr struct {
 	code int
 	over bool // git printed more than is taken
 	none bool // git didn't run: the text is this machine's, and no answer
-	own  bool // git came to Cuttle's own limit on its memory: no answer of the server's either
+	own  bool // git came to a limit of Cuttle's, on its memory or on what a push writes: no answer of the server's either
 }
 
 func (e *gitErr) Error() string { return e.text }
@@ -343,18 +344,37 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		own := r.memory > 0 && outOfMemory(errb.String())
 		if own { // first, as the card cuts the end
 			txt = fmt.Sprintf("Cuttle gives git at most %d MB of memory to talk to a git server, whatever this machine has\n", r.memory>>10) + txt
+		} else if r.memory > 0 && r.scheme != "file" && tooLarge(errb.String()) {
+			txt = fmt.Sprintf("Cuttle lets git write no file over %d MB for what a git server sends\n", lookBlocks>>11) + txt
 		}
 		return out.String(), &gitErr{text: r.scrubbed(txt), code: code, none: none, own: own}
 	}
 	return out.String(), nil
 }
 
-// outOfMemory reports whether git ended for want of memory, by its own last word: the server's lines, which can say
-// anything, have "remote:" in front.
+// firstError is git's first line that says why it failed, in small letters. What a server said is never in front of it:
+// it comes after "remote:", or after git's own "fatal: remote error:" or "error: remote unpack failed:", where it can
+// have more lines, which look like git's.
+func firstError(errs string) string {
+	for l := range strings.Lines(strings.ToLower(errs)) {
+		if strings.HasPrefix(l, "fatal:") || strings.HasPrefix(l, "error:") {
+			return strings.TrimSpace(l)
+		}
+	}
+	return ""
+}
+
+// outOfMemory reports whether git ended for want of memory, also of none for the stack of a thread.
 func outOfMemory(errs string) bool {
-	return slices.ContainsFunc(strings.Split(errs, "\n"), func(l string) bool {
-		return strings.HasPrefix(strings.ToLower(l), "fatal: out of memory")
-	})
+	l := firstError(errs)
+	return slices.ContainsFunc([]string{"fatal: out of memory", "fatal: mmap failed: cannot allocate memory",
+		"error: cannot create async thread: ", "fatal: unable to create thread: "}, func(p string) bool { return strings.HasPrefix(l, p) })
+}
+
+// tooLarge reports whether a helper of git ended as a file that it wrote came to the limit on size (SIGXFSZ).
+func tooLarge(errs string) bool {
+	l := firstError(errs)
+	return strings.HasPrefix(l, "error: git-") && strings.HasSuffix(l, " died of signal 25")
 }
 
 // lsRemote asks the server for the refs of these names.

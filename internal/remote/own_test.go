@@ -21,21 +21,62 @@ func TestCuttlesOwnLimitIsNoRefusal(t *testing.T) {
 	const rejected = "!\tabc:refs/heads/main\t[remote rejected] (unpacker error)"
 	const ours = "Cuttle gives git at most 512 MB of memory"
 	for name, c := range map[string]struct {
-		says string
-		own  bool
+		says, prints string
+		own          bool
 	}{
-		"git's own words":     {"fatal: Out of memory, malloc failed (tried to allocate 10 bytes)\nerror: remote unpack failed: eof before pack header\n" + rejected, true},
-		"the server's words":  {"remote: this server is out of memory\nremote: fatal: Out of memory\n" + rejected, false},
-		"a warning before it": {"warning: suboptimal pack - out of memory\n" + rejected, false},
+		"git's own words":     {"fatal: Out of memory, malloc failed (tried to allocate 10 bytes)\nerror: remote unpack failed: eof before pack header\n" + rejected, "", true},
+		"the server's words":  {"remote: this server is out of memory\nremote: fatal: Out of memory\n" + rejected, "", false},
+		"a warning before it": {"warning: suboptimal pack - out of memory\n" + rejected, "", false},
+		"no thread":           {"error: cannot create async thread: Resource temporarily unavailable\nfatal: send-pack: unable to fork off sideband demultiplexer\n" + rejected, "", true},
+		"no thread to pack":   {"fatal: unable to create thread: Resource temporarily unavailable\n" + rejected, "", true},
+		"no mapped file":      {"fatal: mmap failed: Cannot allocate memory\n" + rejected, "", true},
+		"a server's error":    {"fatal: remote error: access denied\nfatal: Out of memory", "", false},
+		"a server's status":   {"error: remote unpack failed: access denied\nfatal: Out of memory", "", false},
+		"what git prints":     {"error: failed to push some refs", "!\tabc:refs/heads/main\t[remote rejected] (bad\nfatal: Out of memory)", false},
 	} {
 		f := newFixture(t, nil)
 		f.r.git = filepath.Join(t.TempDir(), "git")
-		writeScript(t, f.r.git, "cat >&2 <<'END'\n"+c.says+"\nEND\nexit 1\n")
+		writeScript(t, f.r.git, "cat >&2 <<'END'\n"+c.says+"\nEND\ncat <<'END'\n"+c.prints+"\nEND\nexit 1\n")
 		err := f.r.PushBranch(ctx, "r-20260101-0001", strings.Repeat("a", 40))
 		var no *builder.RefusedError
 		if err == nil || errors.As(err, &no) == c.own || strings.HasPrefix(err.Error(), ours) != c.own || strings.Contains(err.Error(), ours) != c.own {
 			t.Errorf("%s: %T %v", name, err, err)
 		}
+	}
+}
+
+// A file that came to the limit on size is named as that, over https, where the limit is set. It is no refusal.
+func TestAFileOverTheLimitIsNamed(t *testing.T) {
+	t.Parallel()
+	for scheme, want := range map[string]bool{"https": true, "file": false} {
+		f := newFixture(t, nil)
+		f.r.scheme = scheme
+		f.r.git = filepath.Join(t.TempDir(), "git")
+		writeScript(t, f.r.git, "echo 'error: git-http-push died of signal 25' >&2\nexit 1\n")
+		err := f.r.PushBranch(ctx, "r-20260101-0001", strings.Repeat("a", 40))
+		var no *builder.RefusedError
+		if err == nil || errors.As(err, &no) || strings.HasPrefix(err.Error(), "Cuttle lets git write no file over 10 MB") != want {
+			t.Errorf("%s: %T %v", scheme, err, err)
+		}
+	}
+}
+
+// A push for which this machine has no room is no refusal, though its words are those of one.
+func TestAPushWithoutAFolderIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	f := newFixture(t, nil)
+	if err := os.Chmod(f.r.cfg.Scratch, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(f.r.cfg.Scratch, 0o700) })
+	err := f.r.PushBranch(ctx, "r-20260101-0001", strings.Repeat("a", 40))
+	var no *builder.RefusedError
+	var ge *gitErr
+	if !errors.As(err, &ge) || errors.As(err, &no) || !ge.none || !strings.Contains(ge.text, "permission denied") {
+		t.Errorf("%T %v", err, err)
 	}
 }
 
