@@ -77,12 +77,21 @@ func (h *NautHost) notePath(unit string, n int) string {
 
 // noteOf is what the start that made c wrote down. One that is missing, can't be read or is of another
 // start says nothing.
-func (h *NautHost) noteOf(unit string, c savedCopy) (n startNote) {
-	b, err := readRegular(h.notePath(unit, c.n))
-	if err != nil || json.Unmarshal(b, &n) != nil || n.Commit != c.to || n.From != c.from {
-		return startNote{}
-	}
+func (h *NautHost) noteOf(unit string, c savedCopy) startNote {
+	n, _ := h.readNote(unit, c)
 	return n
+}
+
+// readNote is noteOf. An error: the note is there, and what it says isn't known. A damaged one says nothing.
+func (h *NautHost) readNote(unit string, c savedCopy) (n startNote, err error) {
+	b, err := readRegular(h.notePath(unit, c.n))
+	if errors.Is(err, os.ErrNotExist) {
+		return startNote{}, nil
+	}
+	if err != nil || json.Unmarshal(b, &n) != nil || n.Commit != c.to || n.From != c.from {
+		return startNote{}, err
+	}
+	return n, nil
 }
 
 func (h *NautHost) writeNote(unit string, num int, n startNote) error {
@@ -226,6 +235,10 @@ func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) bool {
 	if k.Copy != c.name && !(k.Own && c.recent(time.Now())) {
 		return false
 	}
+	if !h.whole(unit, c) {
+		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: their copy %s can't be read or is damaged", unit, c.name)
+		return false
+	}
 	if err := writeSynced(filepath.Join(h.beforeDir(unit), noteFile), []byte(c.name)); err != nil {
 		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. They are in the copy %s", unit, err, c.name)
 		return false
@@ -246,17 +259,19 @@ func (h *NautHost) pruneNotes(unit string) {
 	}
 }
 
-// noteOn changes the note of the start that made the newest copy, and makes one if there is none. One that
-// can't be read stays as it is.
+// noteOn changes the note of the start that made the newest copy, and makes one if there is none, or if it
+// is damaged: that one says nothing, and would hide what comes now. One that just can't be read stays: it can
+// be whole, and be read again later.
 func (h *NautHost) noteOn(unit string, set func(*startNote)) {
 	c := h.newest(unit)
 	if c.n == 0 {
 		return
 	}
-	if b, err := readRegular(h.notePath(unit, c.n)); err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !json.Valid(b) {
+	n, err := h.readNote(unit, c)
+	if err != nil {
+		log.Printf("cuttle: WARNING: %s: what is known of its last start can't be read, so nothing is added to it: %v", unit, h.plain(err))
 		return
 	}
-	n := h.noteOf(unit, c)
 	was := n
 	n.Commit, n.From = c.to, c.from
 	if set(&n); n == was {
