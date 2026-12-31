@@ -202,6 +202,23 @@ test('ending a plan is asked twice; an ended one offers nothing', async ({ page 
 	await expect(ended.getByRole('button')).toHaveCount(0);
 });
 
+test('a step whose request may be another one: the row links it, and the plan can be ended', async ({ page }) => {
+	const plan = await open(page, 'r-planunsure');
+	await expect(plan.getByText('Finish or reject that request first.')).toBeVisible();
+	await expect(plan.getByRole('listitem').nth(1).getByRole('link', { name: 'r-20261209-0013' })).toHaveAttribute('href', '#/requests/r-20261209-0013');
+	await expect(plan.getByRole('button')).toHaveText(['End the plan']);
+	await fits(page);
+});
+
+test('a done plan whose stop is not saved says so', async ({ page }) => {
+	const d = fake.state.details['r-planned'];
+	d.plan.now = 'done'; delete d.plan.why;
+	d.plan_view = { budget_usd: 10, states: ['applied', 'applied', 'applied'], why: "Cuttle couldn't save how the plan stands." };
+	const plan = await open(page, 'r-planned');
+	await expect(plan.getByText("Cuttle couldn't save how the plan stands.")).toBeVisible();
+	await expect(plan.getByRole('button')).toHaveCount(0);
+});
+
 test('a step says which plan it is of', async ({ page }) => {
 	await page.goto(`${fake.front}/_cuttle/#/requests/r-step`);
 	const by = page.getByLabel('Filed by');

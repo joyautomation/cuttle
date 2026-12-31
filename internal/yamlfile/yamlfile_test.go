@@ -129,14 +129,15 @@ func TestDecoderIsLinear(t *testing.T) {
 // its decoder from Decoder.
 func TestWhoImportsTheLibrary(t *testing.T) {
 	why := map[string]string{
-		"../gitws/keys.go":      "counts the nodes itself, with the paths to them",
-		"../gitws/listitems.go": "nodes only, and refuses aliases",
-		"../gitws/outputs.go":   "counts the nodes itself, over all files of a unit",
-		"../serve/lost.go":      "yaml.Node as the type of a field",
-		"../system/check.go":    "nodes only, and refuses aliases",
-		"../system/labels.go":   "refuses unknown fields, after Check",
-		"../system/retain.go":   "parses nothing: looks at the nodes that check.go read",
-		"../system/system.go":   "refuses unknown fields, after Check",
+		"../builder/standson.go": "yaml.Node as the type of a field",
+		"../gitws/keys.go":       "counts the nodes itself, with the paths to them",
+		"../gitws/listitems.go":  "nodes only, and refuses aliases",
+		"../gitws/outputs.go":    "counts the nodes itself, over all files of a unit",
+		"../serve/lost.go":       "yaml.Node as the type of a field",
+		"../system/check.go":     "nodes only, and refuses aliases",
+		"../system/labels.go":    "refuses unknown fields, after Check",
+		"../system/retain.go":    "parses nothing: looks at the nodes that check.go read",
+		"../system/system.go":    "refuses unknown fields, after Check",
 	}
 	n := 0
 	for _, dir := range []string{"..", "../../cmd"} {

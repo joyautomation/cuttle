@@ -60,7 +60,7 @@
 		<h3>The plan</h3>
 		<p>Approved by {clean(d.plan.by)}. Each step is a request of its own.</p>
 		<p class={d.plan.now === 'stopped' ? 'notice' : ''} role="status" aria-label="How the plan is">{clean(planSays(d))}</p>
-		{#if view.why && view.why !== d.plan.why && d.plan.now !== 'done'}<p class="notice" role="status">{clean(view.why)}</p>{/if}
+		{#if view.why && view.why !== d.plan.why}<p class="notice" role="status">{clean(view.why)}</p>{/if}
 		{#if d.plan.now === 'runs'}
 			<div class="actions">
 				<button disabled={wait} onclick={() => steer({ do: 'stop' })}>Stop the plan</button>
@@ -74,6 +74,7 @@
 					<b>Step {n}</b>
 					{#if s.skipped}<small>Left out</small>
 					{:else if stateOf(i) && s.request}<a href="#/requests/{encodeURIComponent(s.request)}">{stateLabel(stateOf(i))}</a>{#if view.waiting && view.waiting_step === n}<small class="notice">{waitsFor(view.waiting)}</small>{/if}{#if view.filed?.[i]}<small>Filed {when(view.filed[i])}</small>{/if}
+					{:else if view.unsure?.includes(n) && s.request}<small>Perhaps this one:</small><a href="#/requests/{encodeURIComponent(s.request)}">{clean(s.request)}</a>
 					{:else}<small>Not filed yet</small>{/if}
 					{#if s.earlier?.length}<small>Tried before: {#each s.earlier as id, k}{k ? ', ' : ''}<a href="#/requests/{encodeURIComponent(id)}">{clean(id)}</a>{/each}</small>{/if}
 					{#if view.edit?.includes(n) && draft.reword[i] !== undefined}
@@ -106,7 +107,7 @@
 			{/each}
 		</ol>
 		{#if waitsElsewhere(view)}<p>A step that waits only for other instances to confirm it counts as applied.</p>{/if}
-		{#if view.edit?.length}
+		{#if view.end}
 			<div class="actions">
 				{#if sure}
 					<p class="notice" role="alert">Nothing that is left is ever filed then, and the plan can't be started again.{#if open}{' '}Step {open} goes on.{/if}</p>

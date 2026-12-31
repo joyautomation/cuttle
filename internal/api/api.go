@@ -207,9 +207,47 @@ type Detail struct {
 	// Undo is what reverting takes out and leaves, for a person: on a change that can be
 	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
 	Undo *Undo `json:"undo,omitempty"`
+	// StandsOn is what the change sets, by unit, read by Cuttle from the units' manifests. A unit
+	// is in it when a value is new, changed or gone, or when something couldn't be read.
+	StandsOn []StandsOn `json:"stands_on,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
 	// it, one line, when that lets a revert through. Empty for an agent.
 	GitFix string `json:"git_fix,omitempty"`
+}
+
+// StandsOn is what one unit's part of a change stands on.
+type StandsOn struct {
+	Unit string `json:"unit"`
+	New  bool   `json:"new,omitempty"` // there was no such unit before
+	// Values are the setpoints first, then the alarms, then the other tags. More is how many
+	// are left out.
+	Values []StandsValue `json:"values,omitempty"`
+	More   int           `json:"more,omitempty"`
+	// Unread is what the list lacks, in sentences with names out of the change.
+	Unread []string `json:"unread,omitempty"`
+}
+
+// StandsValue is one tag, alarm or alarm rule.
+type StandsValue struct {
+	// Kind is a tag's role (setpoint, state, output, input), or tag, alarm, rule or
+	// defaults: what an alarm gets that doesn't say for itself.
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+	Desc string `json:"desc,omitempty"`
+	Unit string `json:"unit,omitempty"` // of measurement
+	File string `json:"file"`           // in the unit's folder
+	Is   Change `json:"is"`             // added, modified or deleted
+	// Sets are its keys as the manifest calls them, and for a modified one those that changed.
+	Sets []StandsSet `json:"sets"`
+	More int         `json:"more,omitempty"` // how many keys are left out
+}
+
+// StandsSet is one key's value now and before, as YAML in one line, "" for none. A text of more than one
+// word has quotes, here and in Name and Desc.
+type StandsSet struct {
+	Key string `json:"key"`
+	Now string `json:"now,omitempty"`
+	Was string `json:"was,omitempty"`
 }
 
 // ApplyOffer is what an ApplyNowBody sends back unchanged. With Blocked, a sentence
@@ -570,6 +608,10 @@ type PlanView struct {
 	Resume int `json:"resume,omitempty"`
 	// Edit are the steps that the reader can skip or reword now, from 1.
 	Edit []int `json:"edit,omitempty"`
+	// End: the reader can end the plan now.
+	End bool `json:"end,omitempty"`
+	// Unsure are the steps, from 1, whose saved request may be another's: States has none for them.
+	Unsure []int `json:"unsure,omitempty"`
 	// Next is the step that can be filed now, from 1; 0 for none. Again: it was filed, and
 	// ended without the step on main.
 	Next  int  `json:"next,omitempty"`
