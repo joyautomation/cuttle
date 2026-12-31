@@ -193,10 +193,18 @@ func TestAPushHasALimitOnMemory(t *testing.T) {
 	order := []string{"of a branch", "of a kept one", "that removes it", "that only asks", "of main"}
 	g.r.fetch = 32 << 10
 	seen := 0
-	g.r.trace = func(argv, _ []string) {
+	g.r.trace = func(argv, env []string) {
 		if slices.Contains(argv, "push") {
+			if !slices.ContainsFunc(env, func(s string) bool {
+				return strings.HasPrefix(s, "GIT_OBJECT_DIRECTORY="+filepath.Join(g.r.cfg.Scratch, "push-"))
+			}) {
+				t.Errorf("a push that could write to the system repo: %q", env)
+			}
 			if seen++; !strings.Contains(strings.Join(argv, " "), "ulimit -S -d 32768;") {
 				t.Errorf("a push with no limit on its memory, or with one on the server's files: %q", argv)
+			}
+			if !strings.Contains(strings.Join(argv, " "), " -c pack.windowMemory=64m -c pack.deltaCacheSize=32m ") {
+				t.Errorf("a push that packs with all the memory it may have: %q", argv)
 			}
 		}
 	}

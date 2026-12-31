@@ -384,8 +384,8 @@ func TestALookThatFailsSaysWhy(t *testing.T) {
 	})
 }
 
-// A kill of Cuttle inside a look leaves its folder. The next start removes it, and nothing else.
-func TestAStartRemovesWhatALookLeft(t *testing.T) {
+// A kill of Cuttle inside a look or a push leaves its folder. The next start removes it, and nothing else.
+func TestAStartRemovesWhatALookOrAPushLeft(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, nil)
 	scratch, out := f.r.cfg.Scratch, t.TempDir()
@@ -401,7 +401,7 @@ func TestAStartRemovesWhatALookLeft(t *testing.T) {
 		return dir
 	}
 	there := func(p string) bool { _, err := os.Lstat(p); return err == nil }
-	left := put(filepath.Join(scratch, "look-123"))
+	left, pushed := put(filepath.Join(scratch, "look-123")), put(filepath.Join(scratch, "push-123"))
 	inside := put(filepath.Join(out, "look-5"))
 	if err := os.Symlink(inside, filepath.Join(left, "link")); err != nil {
 		t.Fatal(err)
@@ -417,8 +417,8 @@ func TestAStartRemovesWhatALookLeft(t *testing.T) {
 	if _, err := New(f.r.cfg); err != nil {
 		t.Fatal(err)
 	}
-	if there(left) {
-		t.Error("a look's folder is still there")
+	if there(left) || there(pushed) {
+		t.Error("the folder of a look or a push is still there")
 	}
 	for _, p := range keep {
 		if !there(p) {
