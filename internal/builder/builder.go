@@ -1901,8 +1901,8 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 	return g, nil
 }
 
-// unkeptBefore is system.Unkept of base, which it exports to tmp for that. Most changes leave
-// nothing unkept in after, their own export: then base isn't looked at. A panic on a file that
+// unkeptBefore is system.Unkept of base, which it exports to tmp for that. When nothing is
+// unkept in after, the change's own export, base isn't looked at. A panic on a file that
 // the agent shaped is the gate's to report, which reads the same files: here it means that
 // what was before isn't known.
 func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (was map[string]system.Marks, err error) {

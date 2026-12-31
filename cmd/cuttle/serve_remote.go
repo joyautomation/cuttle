@@ -153,12 +153,18 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 	return k, err
 }
 
+// noLimits is for the log of a machine where remote.LimitsHold says no.
+const noLimits = "cuttle serve: WARNING: this machine doesn't hold git to a limit on its memory. So the git server can make it take all there is: use one that you trust"
+
 // startSigning has rem sign with the keys, and looks once at what the git server has. warn
 // is for the log. An error ends serve.
 func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, repo *gitws.Repo, logf func(string, ...any)) (warn string, err error) {
 	r, ok := rem.(*remote.Remote)
 	if !ok {
 		return "", nil // no remote
+	}
+	if !r.LimitsHold(ctx) {
+		logf(noLimits)
 	}
 	head, err := repo.Head(ctx)
 	if err != nil {

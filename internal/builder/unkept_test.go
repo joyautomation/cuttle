@@ -80,6 +80,20 @@ func TestBriefSaysWhatKeepsAValue(t *testing.T) {
 	}
 }
 
+// Setpoints alone are reason enough to look at what was before: those of main aren't told as brought by the change.
+func TestTheSetpointsOfMainAreNotTheChanges(t *testing.T) {
+	const old = "name: lift\ntags:\n  - { name: Old, role: setpoint, init: 1 }\n"
+	e := setup(t, "echo '  - { name: New, role: setpoint, init: 1 }' >> units/lift/nautilus.yaml\n")
+	head, _ := e.ws.Head(e.ctx)
+	e.ws.commits[head].files["units/lift/nautilus.yaml"] = old
+	id := e.create("x", "lift")
+	e.step()
+	e.want(id, store.Review)
+	if len(e.gate.runs) != 1 || !reflect.DeepEqual(e.gate.runs[0].Unkept, map[string]system.Marks{"lift": {Setpoints: []string{"Old"}}}) {
+		t.Errorf("the gate was told: %+v", e.gate.runs)
+	}
+}
+
 // After a rebase it is the new main that a change is compared with.
 func TestWhatNothingKeepsAfterARebase(t *testing.T) {
 	const old, since = "name: lift\ntags:\n  - { name: Old, role: state, init: 1, retain: true }\n", "  - { name: Since, role: state, init: 1, retain: true }\n"

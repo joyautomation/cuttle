@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/goahead"
@@ -177,15 +175,23 @@ func TestTheSameGoAhead(t *testing.T) {
 	}
 }
 
-// script makes a git of these lines. A test beside this one that starts a program can hold the
-// new file open for a moment, and until then it can't be run ("text file busy").
+// writeScript writes a program that can be run at once. A test beside this one that starts a program would hold the
+// new file open for a moment, and until then it can't be run ("text file busy"): so none starts while it is written.
+func writeScript(t *testing.T, p, lines string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(p, []byte("#!/bin/sh\n"+lines), 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// script makes a git of these lines.
 func (g *goFixture) script(lines string) string {
 	g.t.Helper()
 	p := filepath.Join(g.t.TempDir(), "git")
-	g.ok(os.WriteFile(p, []byte("#!/bin/sh\n"+lines), 0o755))
-	for errors.Is(exec.Command(p, "--version").Run(), syscall.ETXTBSY) {
-		time.Sleep(time.Millisecond)
-	}
+	writeScript(g.t, p, lines)
 	return p
 }
 
