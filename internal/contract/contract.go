@@ -158,6 +158,9 @@ const (
 	// LostUntold: whether the saved values are such ones couldn't be told, or they couldn't be set aside. The
 	// version started with them.
 	LostUntold = "lost-untold"
+	// LostBefore: the lines are, or have in them, what the result of the version before said, which only
+	// that Cuttle knew: it ended since.
+	LostBefore = "lost-before"
 )
 
 // Kinds of a line in UnitApply.Stays and SavedCheck.Stays, in the order in which they are listed.
@@ -257,6 +260,11 @@ const (
 	// First of its lines, and Back is false: the version that the unit went back to started from its
 	// initial values. The other lines are what the unit had saved, at At.
 	UndoneInitial = "from-initial"
+	// The unit runs with the values that another version saved, which ran since: Names is that version's
+	// commit alone, none when it isn't known. UndoneOwn then has the names of what the version that runs now
+	// had saved itself and that is something else in them.
+	UndoneOthers = "others-values"
+	UndoneOwn    = "own-differs"
 )
 
 // ApplyResult is the outcome of an apply. OK is true only if every unit is

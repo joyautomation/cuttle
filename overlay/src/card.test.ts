@@ -671,6 +671,12 @@ describe('lostText', () => {
 		expect(t.head).toBe('lift may run with the values of an earlier lift.');
 		expect(t.lines[0].text).toMatch(/So lift runs with what was saved before, which can be that earlier unit's\./);
 	});
+	it('says again what the result of the version before said', () => {
+		const t = lostText({ ...both, lost: { ...both.lost!, lines: [{ kind: 'lost-before', names: ['SP', 'Mode'], more: 1 }] } })!;
+		expect(t.head).toBe('Not everything that lift had saved before is there.');
+		expect(t.lines).toEqual([{ text: 'The version before this one hadn\'t taken over everything that was saved: SP, Mode, 1 more. Its result said so, and Cuttle was started again since.' }]);
+		expect(t.end).toBeUndefined();
+	});
 	it('is silent without a list', () => { expect(lostText({ ...both, lost: undefined })).toBeUndefined(); });
 });
 
@@ -692,6 +698,24 @@ describe('undoneText', () => {
 		const t = undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines: [{ kind: 'from-initial' }, { kind: 'rest', names: ['SP'] }] } })!;
 		expect(t.head).toMatch(/^Nothing was put back: lift-station started from its initial values\. Cuttle keeps a copy of what it had saved on .+\. In it:$/);
 		expect([t.lines, t.rest]).toEqual([[], 'SP']);
+	});
+	it('names what the unit had, not what differs, when it started from its initial values', () => {
+		const lines = [{ kind: 'from-initial' }, { kind: 'unshelved', names: ['HH-101'] }, { kind: 'substitute-ended', names: ['PT-101'] }, { kind: 'later' }];
+		expect(undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines } })!.lines).toEqual(['Shelved alarms: HH-101', 'Active substitute values: PT-101', 'Other saved state.']);
+		expect(undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines: lines.slice(0, 1) } })!.head).toMatch(/had saved on [^:]+(:\d\d)*[^:]*\.$/);
+	});
+	it('says that the unit runs with what another version saved', () => {
+		const lines = [{ kind: 'rest', names: ['X'] }, { kind: 'others-values', names: ['0123456789abcdef'] }, { kind: 'own-differs', names: ['SP', 'Mode'], more: 2 }];
+		const t = undoneText({ ...failed, undone: { ...failed.undone!, back: true, lines } })!;
+		expect(t.head).toMatch(/^What was saved for lift-station is back as it was on /);
+		expect(t.lines).toEqual(['lift-station runs with the values that version 01234567 saved, which ran after the one it went back to. They can be that version\'s initial values. Different from what it had saved itself: SP, Mode and 2 more. Check its setpoints.']);
+		expect(t.rest).toBe('X');
+		const same = undoneText({ ...failed, undone: { ...failed.undone!, back: true, lines: [{ kind: 'others-values', names: ['0123456789abcdef'] }] } })!;
+		expect(same.head).toMatch(/^What was saved for .* is back as it was on .*, before this version started\.$/);
+		expect(same.lines).toHaveLength(1);
+		const bare = undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines: [{ kind: 'others-values' }, { kind: 'own-differs' }] } })!;
+		expect(bare.head).toBe('Nothing was put back for lift-station.');
+		expect(bare.lines[0]).toMatch(/that another version saved.+How they differ from what it had saved itself can't be told\./);
 	});
 	it('tells an edit that is active again from one that is gone', () => {
 		const lines = [{ kind: 'io-back' }, { kind: 'io' }, { kind: 'program-back', names: ['main'] }, { kind: 'program', names: ['main'] }, { kind: 'other' }];

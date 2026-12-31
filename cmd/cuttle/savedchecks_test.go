@@ -99,3 +99,49 @@ func TestACutValueCannotBeSetToItsInitialValue(t *testing.T) {
 		}
 	}
 }
+
+// A crash of the unit's process within one run can set what is saved aside: that is the same run with
+// another count behind it.
+func TestSavedChecksRunSaysWhatWasSetAside(t *testing.T) {
+	pool, err := serve.NewPool(18760, 18769)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := serve.NewSupervisor(pool)
+	ctx, cancel := context.WithCancel(context.Background())
+	crash := filepath.Join(t.TempDir(), "crash")
+	naut := filepath.Join(t.TempDir(), "naut")
+	os.WriteFile(naut, []byte("#!/bin/sh\nwhile [ ! -e '"+crash+"' ]; do sleep 0.05; done\nrm '"+crash+"'\nexit 1\n"), 0o755)
+	repo := t.TempDir()
+	os.MkdirAll(filepath.Join(repo, "units", "lift"), 0o755)
+	os.WriteFile(filepath.Join(repo, "units", "lift", "nautilus.yaml"), []byte("name: lift\n"), 0o644)
+	h := &serve.NautHost{Naut: naut, StateDir: t.TempDir(), Sup: sup, Ctx: ctx,
+		Export: func(_ context.Context, _, dir string) error { return os.CopyFS(dir, os.DirFS(repo)) }}
+	t.Cleanup(func() { h.StopAll(); sup.StopAll(); cancel() })
+	if err := h.Start(ctx, "lift", "c1"); err != nil {
+		t.Fatal(err)
+	}
+	s := savedChecks{&instance.Instance{Nauts: h}}
+	first, commit, _ := s.Run("lift")
+	root, ok := strings.CutSuffix(first, "#0")
+	if !ok || root == "" || commit != "c1" {
+		t.Fatalf("%q on %q", first, commit)
+	}
+	saved := filepath.Join(h.StateDir, "retain", "lift.json")
+	os.MkdirAll(filepath.Dir(saved), 0o700)
+	os.WriteFile(saved, []byte(`{"tags":{"SP":71.5}}`), 0o600)
+	os.WriteFile(crash, nil, 0o600)
+	for range 200 {
+		if run, _, _ := s.Run("lift"); run != first {
+			if run != root+"#1" {
+				t.Errorf("%q, then %q", first, run)
+			}
+			if _, err := os.Stat(saved); !os.IsNotExist(err) {
+				t.Errorf("the file is there: %v", err)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Error("nothing was set aside")
+}

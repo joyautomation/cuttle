@@ -56,6 +56,9 @@ type NautHost struct {
 	// Gaps are the times that main was without unit between two of its versions, oldest first; an error
 	// when that can't be told. Nil: nobody knows.
 	Gaps func(ctx context.Context, from, to, unit string) ([]reconcile.Gap, error)
+	// Repeat: results are kept nowhere but in memory, so a unit's first one says again what the version
+	// before it didn't take over.
+	Repeat bool
 
 	mu      sync.Mutex
 	units   map[string]string      // unit -> commit it runs
@@ -70,6 +73,7 @@ type NautHost struct {
 	began     map[string]time.Time // unit -> when its run was started
 	asides    map[string]int       // unit -> how often its saved values were set aside
 	trials    map[string]bool      // unit -> its trial copy is of the run that just ended
+	repeated  sync.Map             // the units whose first result of this process was given
 	told      sync.Map             // the units of which this process gave a roll-back's list
 	puts      map[string]*putUse   // unit -> what a start on one commit puts back (putback.go)
 }
@@ -428,7 +432,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	l.Lock()
 	defer l.Unlock()
 	none := saves(udir) == savesNot
-	maybe := !none && kind == kindStart && h.decide(unit, commit)
+	maybe := h.noteStarts(unit, commit, kind, udir)
 	if kept, err = h.keepBefore(unit, commit, kind, need); err != nil {
 		return kept, on, err
 	}

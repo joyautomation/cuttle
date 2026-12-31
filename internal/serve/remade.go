@@ -5,7 +5,8 @@ package serve
 //
 // What a start found out is written down beside its copy, before that is made, and every later start of
 // the same version goes by it. So a copy without it is of an older Cuttle, which had the unit start with
-// the values: they are its own since.
+// the values: they are its own since. Every start also writes down there whether its version has a place
+// to save: an instance that follows another can't read the files of a version that was cut off any more.
 
 import (
 	"bytes"
@@ -16,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/reconcile"
@@ -29,6 +31,41 @@ type startNote struct {
 	Untold bool   `json:"untold,omitempty"` // that couldn't be told
 	Aside  bool   `json:"aside,omitempty"`  // they are out of the way: what is saved now is this version's own
 	Well   bool   `json:"well,omitempty"`   // an apply of it was OK
+	Back   bool   `json:"back,omitempty"`   // it was that of a roll-back, whose result says what was set aside
+	Place  string `json:"place,omitempty"`  // whether Commit has a place to save: placeYes, placeNo, "" for unknown
+}
+
+const (
+	placeYes = "yes"
+	placeNo  = "no"
+)
+
+// place is what a startNote says of the files in dir.
+func place(dir string) string {
+	switch saves(dir) {
+	case savesSome:
+		return placeYes
+	case savesNot:
+		return placeNo
+	}
+	return ""
+}
+
+// placeOf says whether version, a label, has a place to save: by what a start of it wrote down, else by
+// its files.
+func (h *NautHost) placeOf(ctx context.Context, unit, version string) savesAnswer {
+	for _, c := range slices.Backward(h.copies(unit)) {
+		if c.to != version {
+			continue
+		}
+		switch h.noteOf(unit, c).Place {
+		case placeYes:
+			return savesSome
+		case placeNo:
+			return savesNot
+		}
+	}
+	return h.savedBefore(ctx, unit, version)
 }
 
 // inDoubt: the values are an earlier unit's, or can be.
@@ -110,12 +147,11 @@ func (h *NautHost) remade(ctx context.Context, unit, by, head, version string) (
 	return err == nil && !old, err
 }
 
-// decide finds out whether unit's first start on commit has to leave out what is saved, and writes it down.
-// It says whether the start may have to: the caller goes by the note. The caller holds the savedLock.
-func (h *NautHost) decide(unit, commit string) (maybe bool) {
+// decide finds out whether unit's first start on commit has to leave out what is saved.
+func (h *NautHost) decide(unit, commit string) (remade, untold bool) {
 	c := h.newest(unit)
-	if b, err := readSavedFile(h.retainPath(unit)); err != nil || len(b) == 0 || c.to == label(commit) {
-		return false
+	if b, err := readSavedFile(h.retainPath(unit)); err != nil || len(b) == 0 {
+		return false, false
 	}
 	yes, err := h.remade(h.Ctx, unit, c.to, commit, commit)
 	if err != nil {
@@ -124,10 +160,26 @@ func (h *NautHost) decide(unit, commit string) (maybe bool) {
 	if err != nil {
 		log.Printf("cuttle: %s: whether it was deleted and made again since its values were saved can't be told, so it starts with them: %v", unit, err)
 	}
-	if werr := h.writeNote(unit, c.n+1, startNote{Commit: label(commit), From: c.to, Remade: yes, Untold: err != nil}); werr != nil {
-		log.Printf("cuttle: WARNING: %s: whether its saved values are an earlier unit's can't be written down: %v", unit, h.plain(werr))
+	return yes, err != nil
+}
+
+// noteStarts writes down what is known of unit's start on commit, whose files are in udir, before its copy
+// is made. maybe: it may have to leave out what is saved, and the caller goes by the note. The caller
+// holds the savedLock.
+func (h *NautHost) noteStarts(unit, commit, kind, udir string) (maybe bool) {
+	c, at := h.newest(unit), place(udir)
+	if c.to == label(commit) { // it has its copy
+		h.noteOn(unit, func(n *startNote) { n.Place = at })
+		return false
 	}
-	return yes || err != nil
+	n := startNote{Commit: label(commit), From: label(c.to), Place: at}
+	if at != placeNo && kind == kindStart {
+		n.Remade, n.Untold = h.decide(unit, commit)
+	}
+	if err := h.writeNote(unit, c.n+1, n); err != nil {
+		log.Printf("cuttle: WARNING: %s: what is known of its start on %s can't be written down: %v", unit, short(commit), h.plain(err))
+	}
+	return n.inDoubt()
 }
 
 // startsRemade says whether unit's start on commit has to leave out b, what is saved, as an earlier
@@ -182,22 +234,32 @@ func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) bool {
 	return h.finishRestore(unit)
 }
 
-// pruneNotes: only the newest copy's is ever read.
+// pruneNotes: one stays with its copy, or for as long as no newer copy is there.
 func (h *NautHost) pruneNotes(unit string) {
+	cs := h.copies(unit)
 	all, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.start"))
 	for _, p := range all {
-		if filepath.Base(p) < filepath.Base(h.notePath(unit, h.newest(unit).n)) {
+		of := func(c savedCopy) bool { return filepath.Base(p) == filepath.Base(h.notePath(unit, c.n)) }
+		if filepath.Base(p) < filepath.Base(h.notePath(unit, h.newest(unit).n)) && !slices.ContainsFunc(cs, of) {
 			os.Remove(p)
 		}
 	}
 }
 
-// noteOn changes the note of the start that made the newest copy, if that is of a unit made again, or can be.
+// noteOn changes the note of the start that made the newest copy, and makes one if there is none. One that
+// can't be read stays as it is.
 func (h *NautHost) noteOn(unit string, set func(*startNote)) {
 	c := h.newest(unit)
+	if c.n == 0 {
+		return
+	}
+	if b, err := readRegular(h.notePath(unit, c.n)); err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !json.Valid(b) {
+		return
+	}
 	n := h.noteOf(unit, c)
 	was := n
-	if set(&n); !n.inDoubt() || n == was {
+	n.Commit, n.From = c.to, c.from
+	if set(&n); n == was {
 		return
 	}
 	if err := h.writeNote(unit, c.n, n); err != nil && !errors.Is(err, os.ErrNotExist) {

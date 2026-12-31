@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -975,5 +976,38 @@ func TestViewOfWhatMoves(t *testing.T) {
 	d.Moves.Nothing = "a comment only"
 	if m := viewRequest(d).WhatMoves; m.Nothing == nil || strings.Contains(m.Note, "didn't say") {
 		t.Errorf("%+v", m)
+	}
+}
+
+// The same from the real service, which takes every list of saved values out of what an agent gets.
+func TestGetRequestFromTheServiceSaysWhatMayRunWithOldValues(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &builder.Service{Store: st, Attachments: t.TempDir(), Builder: &builder.Builder{Store: st}}
+	made, err := s.Create(t.Context(), api.Caller{From: authz.Front, User: "admin"}, api.CreateInput{Text: "Trip on high level"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := contract.UndoneLine{Kind: contract.LostGone, Names: []string{"SecretName"}}
+	if _, err := st.Update(made.ID, func(r *store.Request) error {
+		r.Apply = &contract.ApplyResult{OK: true, Units: []contract.UnitApply{
+			{Unit: "lift", OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{named, {Kind: contract.LostUntold}}}},
+			{Unit: "pump", OK: true, Lost: &contract.Lost{Lines: []contract.UndoneLine{named}}}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := setup(t)
+	d, err := s.Get(t.Context(), api.Caller{From: authz.Agent, User: "admin", Token: "laptop"}, made.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.f.detail = d
+	var v requestView
+	if got := e.into(e.connect("laptop"), "get_request", map[string]any{"id": made.ID}, &v); !slices.Equal(v.OldUnsure, []string{"lift"}) ||
+		!strings.Contains(got, `"may_run_with_values_of_a_deleted_unit":["lift"]`) || strings.Contains(got, "SecretName") {
+		t.Errorf("%s", got)
 	}
 }

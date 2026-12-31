@@ -173,6 +173,21 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		return &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}, nil, nil
 	}
 	cs, c := h.copies(unit), h.newest(unit)
+	if _, done := h.repeated.LoadOrStore(unit, true); h.Repeat && !done {
+		if before := h.saidBefore(unit, c); before != nil {
+			defer func() {
+				if err != nil {
+					return
+				}
+				with := contract.Lost{N: c.n, At: c.at}
+				if out != nil {
+					with = *out
+				}
+				with.Lines = append(slices.Clone(with.Lines), *before)
+				out = &with
+			}()
+		}
+	}
 	note := h.noteOf(unit, c)
 	if k.Untold || k.Own && note.Untold {
 		defer func() { // said beside whatever else there is, and not kept in the list, which a revert goes by
@@ -190,7 +205,9 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if len(cs) == 0 {
 		return nil, nil, nil
 	}
-	if c.to != label(commit) || c.kind != kindStart || !(k.Own || k.Copy == c.name) {
+	// Without a copy there is a list only when nothing that was saved was there to be copied.
+	bare := c.kind == kindNoCopy && k.None && !h.startedWith(unit)
+	if c.to != label(commit) || !bare && (c.kind != kindStart || !(k.Own || k.Copy == c.name)) {
 		return nil, nil, nil // no copy
 	}
 	if f, ok := h.readLost(unit, c.n); ok && f.Commit == c.to {
@@ -222,6 +239,17 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		b, rerr := readSavedFile(filepath.Join(h.beforeDir(unit), aside.name))
 		before = savedState{}
 		if unparsed = rerr != nil || parseSaved(b, &before) != nil; !unparsed {
+			if c.size > 0 && !remade {
+				// What it started with is what a version in between saved: no word of a person that these are
+				// to be put back, unless they were put in at this start.
+				var was savedState
+				parseSaved(had, &was)
+				for name, v := range saved(was) {
+					if same(v, put[name]) && !same(v, saved(before)[name]) {
+						delete(put, name)
+					}
+				}
+			}
 			before.without(put)
 		}
 		from, notCompared.At = aside.from, aside.at
@@ -233,7 +261,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	defer cancel()
 	noStore := contract.LostNoStore
 	if none && aside == nil {
-		switch h.savedBefore(wait, unit, c.from) {
+		switch h.placeOf(wait, unit, c.from) {
 		case savesNot:
 			return nil, nil, nil // the version before took nothing over either, and its revert brings nothing back
 		case savesUnknown:
@@ -286,6 +314,12 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	if f.Lost != nil {
 		f.Lost.N, f.Lost.At = c.n, notCompared.At
 	}
+	h.writeLost(unit, c, f)
+	return f.Lost, f.Stays, nil
+}
+
+// writeLost writes down what the start that made c had for a result.
+func (h *NautHost) writeLost(unit string, c savedCopy, f lostFile) {
 	b, err := json.Marshal(f)
 	if err == nil {
 		err = writeSynced(h.lostPath(unit, c.n), b)
@@ -294,25 +328,71 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 		log.Printf("cuttle: %s: the old values that it didn't take over could not be kept apart: %v. They are in the copy %s", unit, err, c.name)
 	}
 	h.pruneLost(unit)
-	return f.Lost, f.Stays, nil
+}
+
+// startedWith says whether unit's run was given a file with saved values.
+func (h *NautHost) startedWith(unit string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.carried[unit] != nil
+}
+
+// saidBefore is a line with what the result of the version before the start that made c said, nil for
+// nothing: when the newest list is that one's. A start whose own list is there has said it already.
+func (h *NautHost) saidBefore(unit string, c savedCopy) *contract.UndoneLine {
+	all, _ := filepath.Glob(filepath.Join(escapeGlob(h.beforeDir(unit)), "*.lost"))
+	if len(all) == 0 {
+		return nil
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(slices.Max(all)), ".lost"))
+	f, ok := h.readLost(unit, n)
+	if err != nil || !ok || n >= c.n || f.Commit != c.from || f.Lost == nil {
+		return nil
+	}
+	l := contract.UndoneLine{Kind: contract.LostBefore}
+	for _, x := range f.Lost.Lines {
+		switch x.Kind {
+		case contract.LostType, contract.LostGone, contract.LostSubstitute:
+			l.Names, l.More = append(l.Names, x.Names...), l.More+x.More
+		}
+	}
+	return &l
+}
+
+// saidByBack: c is of a roll-back whose result said what was set aside. One to a version without a place says
+// nothing of that.
+func (h *NautHost) saidByBack(ctx context.Context, unit string, c savedCopy) bool {
+	return (c.kind == kindFailed || h.noteOf(unit, c).Back) && h.placeOf(ctx, unit, c.to) == savesSome
 }
 
 // untold is the copy with the values that were set aside before unit's last start, cs being its copies,
 // when no result says so: Cuttle ended before the one of the version that had them set aside. Nil
-// else, and when the start had saved values.
+// else, and when the start had saved values, but for those of a version that never got a result.
 func (h *NautHost) untold(ctx context.Context, unit string, cs []savedCopy) *savedCopy {
 	last := cs[len(cs)-1]
-	if last.size > 0 {
-		return nil
+	for last.size > 0 {
+		// The one before can have started on nothing, and Cuttle ended before its result: its own values say
+		// nothing of those from before.
+		cs = cs[:len(cs)-1]
+		if len(cs) == 0 || cs[len(cs)-1].to != last.from || cs[len(cs)-1].kind != kindStart {
+			return nil
+		}
+		last = cs[len(cs)-1]
+		if h.saidByBack(ctx, unit, last) {
+			return nil
+		}
+		if _, err := os.Lstat(h.lostPath(unit, last.n)); err == nil {
+			return nil
+		}
 	}
 	for i, c := range slices.Backward(cs[:len(cs)-1]) {
 		if _, err := os.Lstat(h.lostPath(unit, c.n)); err == nil {
 			return nil // also a later one: that start's result had it
 		}
+		if h.saidByBack(ctx, unit, c) {
+			return nil
+		}
 		if c.values() {
-			if h.savedBefore(ctx, unit, last.from) == savesSome {
-				return nil // that one had started without them already
-			}
 			return &cs[i]
 		}
 	}

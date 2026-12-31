@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/reconcile"
@@ -125,6 +126,7 @@ func TestARollBackThatCannotTellSaysSo(t *testing.T) {
 	}
 	t.Run("unread", func(t *testing.T) {
 		s := setup(t)
+		s.without(".start")
 		s.bare("c3")
 		var b bytes.Buffer
 		log.SetOutput(&b)
@@ -168,9 +170,15 @@ func TestALateRollBackDoesNotBringBackWhatAPersonRemoved(t *testing.T) {
 	if err := os.Remove(s.h.retainPath("u")); err != nil {
 		t.Fatal(err)
 	}
-	if own, old := s.h.ownCopy(s.h.Ctx, "u", "c1", reconcile.Kept{Own: true}); own != nil || old == nil {
+	s.copiesAge(sameTry + time.Minute)
+	if own, old := s.ownCopy("c1", reconcile.Kept{Own: true}); own != nil || old == nil {
 		t.Errorf("own %v, old %v", own, old)
 	}
+}
+
+func (s *savedHost) ownCopy(commit string, k reconcile.Kept) (own, old *savedCopy) {
+	w := s.h.goBack(s.h.Ctx, "u", commit, k, s.h.copyFor("u", k), false)
+	return w.own, w.old
 }
 
 // endAll ends the leftovers and what they saved is copied, as at a start.
@@ -187,7 +195,7 @@ func TestARollBackToAVersionThatHadNothing(t *testing.T) {
 	s.runsBare("c3", "c2")
 	s.keep("c3", "c1", kindStart)
 	s.keep("c1", "c3", kindStart)
-	if own, old := s.h.ownCopy(s.h.Ctx, "u", "c1", reconcile.Kept{}); own != nil || old != nil {
+	if own, old := s.ownCopy("c1", reconcile.Kept{}); own != nil || old != nil {
 		t.Errorf("own %v, old %v", own, old)
 	}
 }
@@ -197,16 +205,16 @@ func TestTheCopiesThatNameWhatRanSinceStay(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsBare("c3", "c4")
 	two := []string{"c3", "c4"}
-	for i := range keepEmpty {
+	for i := range keepEmpty - 1 {
 		s.keep(two[i%2], two[1-i%2], kindStart)
 	}
-	last := two[keepEmpty%2]
-	own := func() bool { c, _ := s.h.ownCopy(s.h.Ctx, "u", "c1", reconcile.Kept{}); return c != nil }
+	last := two[(keepEmpty-1)%2]
+	own := func() bool { c, _ := s.ownCopy("c1", reconcile.Kept{}); return c != nil }
 	s.h.prune("u")
 	if !own() {
-		t.Fatalf("not with %d: %s", keepEmpty, s.kinds())
+		t.Fatalf("not with %d: %s", keepEmpty-1, s.kinds())
 	}
-	s.keep(last, two[1-keepEmpty%2], kindStart)
+	s.keep(last, two[keepEmpty%2], kindStart)
 	s.h.prune("u")
 	if own() || !s.hasCopy(stateA) || len(s.h.copies("u")) > keepEmpty+2 {
 		t.Fatalf("with one more: %d copies", len(s.h.copies("u")))
