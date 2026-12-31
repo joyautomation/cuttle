@@ -552,7 +552,7 @@ func (e *env) halfRebased(id string) store.Request {
 		round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent, Commit: rp.Commit, Tree: rp.Tree,
 			Final: &store.FinalMessage{UnitsChanged: Units(pathsOf(diffs))}}
 		x.Rounds = append(x.Rounds, round)
-		x.Flags = rebaseFlags(*x, pathsOf(diffs), diffs, nil, nil, nil, "", round, seen)
+		x.Flags = rebaseFlags(*x, pathsOf(diffs), diffs, nil, nil, nil, "", nil, round, seen)
 		return nil
 	})
 	if err != nil {
@@ -570,17 +570,17 @@ func TestRebaseFlags(t *testing.T) {
 	seen := []string{"units/lift/tests/t.st"}
 	// The same change: no rebase-moved, and the refusal carries over.
 	same := []api.FileDiff{{Path: "units/lift/tests/t.st"}}
-	fl := rebaseFlags(x, seen, same, nil, nil, nil, "", round, seen)
+	fl := rebaseFlags(x, seen, same, nil, nil, nil, "", nil, round, seen)
 	if flagged(fl, store.FlagRebaseMoved) || !flagged(fl, store.FlagRefusedChange) || !flagged(fl, store.FlagTestsChanged) {
 		t.Errorf("same: %+v", fl)
 	}
 	// A manifest key now changed: the flags differ.
-	fl = rebaseFlags(x, seen, same, []KeyChange{{Path: "units/lift/nautilus.yaml", Why: "changed: tls"}}, nil, nil, "", round, seen)
+	fl = rebaseFlags(x, seen, same, []KeyChange{{Path: "units/lift/nautilus.yaml", Why: "changed: tls"}}, nil, nil, "", nil, round, seen)
 	if !flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("keys: %+v", fl)
 	}
 	// A diff cut on the rebased change.
-	fl = rebaseFlags(x, seen, []api.FileDiff{{Path: "units/lift/tests/t.st", Unified: "x" + DiffCut}}, nil, nil, nil, "", round, seen)
+	fl = rebaseFlags(x, seen, []api.FileDiff{{Path: "units/lift/tests/t.st", Unified: "x" + DiffCut}}, nil, nil, nil, "", nil, round, seen)
 	if !flagged(fl, store.FlagRebaseMoved) || !flagged(fl, store.FlagUnshown) {
 		t.Errorf("cut: %+v", fl)
 	}

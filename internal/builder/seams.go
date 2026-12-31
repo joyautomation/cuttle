@@ -167,6 +167,7 @@ type GateSpec struct {
 	Units     []string // the units the change touches
 	Changed   []string // every path the change touches; empty for an empty change
 	Added     []string // the units that the change adds
+	Removed   []string // the units whose manifest the change deletes
 	// Unkept is what the units marked to be kept over a restart before the change, and nothing
 	// kept (system.Unkept). Nil: not known.
 	Unkept map[string]system.Marks

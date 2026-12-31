@@ -147,7 +147,7 @@ func TestKeyShapedWired(t *testing.T) {
 	d := []api.FileDiff{{Path: "units/x/a.st", Unified: plus(fakeKeys["runner"])}}
 	x := store.Request{}
 	round := store.Round{Kind: store.RoundRebase}
-	fl := rebaseFlags(x, []string{"units/x/a.st"}, d, nil, nil, nil, "", round, nil)
+	fl := rebaseFlags(x, []string{"units/x/a.st"}, d, nil, nil, nil, "", nil, round, nil)
 	if !flagged(fl, store.FlagKeyShaped) {
 		t.Errorf("rebase flags: %+v", fl)
 	}

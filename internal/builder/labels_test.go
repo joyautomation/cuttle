@@ -440,12 +440,12 @@ func TestNeedsFlagAfterARebase(t *testing.T) {
 	x := store.Request{Flags: []store.Flag{{Kind: store.FlagProtected, Severity: store.Red, Detail: "Old needs: none. New needs: all: a", Paths: []string{mapFile}}}}
 	round := store.Round{Kind: store.RoundRebase}
 	same := x.Flags[0]
-	if fl := rebaseFlags(x, []string{mapFile}, nil, nil, &same, nil, "", round, []string{mapFile}); flagged(fl, store.FlagRebaseMoved) {
+	if fl := rebaseFlags(x, []string{mapFile}, nil, nil, &same, nil, "", nil, round, []string{mapFile}); flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("the same needs read as moved: %+v", fl)
 	}
 	moved := same
 	moved.Detail = "Old needs: all: b. New needs: all: a, b"
-	if fl := rebaseFlags(x, []string{mapFile}, nil, nil, &moved, nil, "", round, []string{mapFile}); !flagged(fl, store.FlagRebaseMoved) {
+	if fl := rebaseFlags(x, []string{mapFile}, nil, nil, &moved, nil, "", nil, round, []string{mapFile}); !flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("other needs than the reviewer saw, not moved: %+v", fl)
 	}
 }

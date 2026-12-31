@@ -19,6 +19,9 @@ func (s *System) on(unit string) string {
 	return ""
 }
 
+// On is the instance that unit is assigned to, "" for none.
+func (s *System) On(unit string) string { return s.on(unit) }
+
 // Moves are the units that next puts on another instance than one that had them before,
 // sorted. homes are the instances that any version so far had a unit on: an instance that is
 // cut off runs a unit until it hears that it shouldn't, so one that is new on an instance must

@@ -190,7 +190,14 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		}
 		var extra []string
 		for u := range assigned {
-			if !have[u] && validUnit(u) && unitPresent(spec.Dir, u) {
+			if have[u] || !validUnit(u) {
+				continue
+			}
+			is, err := unitPresent(spec.Dir, u)
+			if err != nil {
+				return nil, err
+			}
+			if is {
 				extra = append(extra, u)
 			}
 		}
@@ -271,15 +278,19 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		steps = append(steps, opened[i])
 	}
 	// A suite file the change deletes or renames away fails, whatever else
-	// the change touches: a removed unit's suites included. Removing a unit
-	// that has tests is a phase-1 limit (a person commits it directly). A revert
-	// may: it takes away what the reverted change added.
+	// the change touches. It may go only together with its whole unit (staysWhy). A revert
+	// may take it away alone: it takes away what the reverted change added.
 	if !spec.Revert {
 		gone := map[string][]string{}
 		var order []string
 		for _, p := range spec.Changed {
 			u := builder.UnitOf(p)
-			if u == "" || !validUnit(u) || unitPresent(spec.Dir, u) || !isSuitePath(u, p) {
+			if u == "" || !validUnit(u) || !isSuitePath(u, p) {
+				continue
+			}
+			if is, err := unitPresent(spec.Dir, u); err != nil {
+				return nil, err
+			} else if is {
 				continue
 			}
 			if _, ok := gone[u]; !ok {
@@ -289,9 +300,13 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		}
 		sort.Strings(order)
 		for _, u := range order {
+			why := staysWhy(spec, u, assigned)
+			if why == "" {
+				continue
+			}
 			steps = append(steps, store.GateStep{Unit: u, Step: store.StepTest, OK: false, ReqIDs: []string{},
 				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/tests-removed",
-					Message: "the change removes the unit " + u + " together with its test suite " + clip(gone[u][0], 200) + " while other units change (a rename must carry its tests)"}}})
+					Message: "the change removes the test suite " + clip(gone[u][0], 200) + " with everything else in units/" + u + ": " + why}}})
 		}
 	}
 	// Every changed path must lie in a unit that was checked. A path outside
@@ -324,8 +339,12 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		if u != "" && checked[u] {
 			continue
 		}
-		if u != "" && validUnit(u) && assigned != nil && !assigned[u] && !unitPresent(spec.Dir, u) {
-			continue
+		if u != "" && validUnit(u) && assigned != nil && !assigned[u] {
+			if is, err := unitPresent(spec.Dir, u); err != nil {
+				return nil, err
+			} else if !is {
+				continue
+			}
 		}
 		unchecked = append(unchecked, p)
 	}
@@ -374,9 +393,35 @@ func hasID(steps []store.GateStep, id string) bool {
 	})
 }
 
-func unitPresent(export, u string) bool {
+// staysWhy is why the change doesn't count as taking the unit u away, whose tests may then not
+// go, "" when it does. The caller knows that nothing is left at units/<u>. assigned is nil when
+// system.yaml can't be read.
+func staysWhy(spec builder.GateSpec, u string, assigned map[string]bool) string {
+	switch {
+	case !slices.Contains(spec.Removed, u):
+		return "it held no unit, as it had no nautilus.yaml, so its tests can't go with one"
+	case assigned == nil:
+		return "system.yaml can't be read, so it isn't known whether the unit is still assigned"
+	case assigned[u]:
+		return "system.yaml still assigns the unit " + u + ". To take a unit away, take out its line under assign too"
+	case len(spec.Added) > 0:
+		// A new name for the unit, with weaker tests, would look just like this.
+		return "it also adds the unit " + clip(spec.Added[0], 100) + ", and a unit under a new name must not lose its tests that way. Take " + u + " away first, and add the new unit in a second request"
+	}
+	return ""
+}
+
+// unitPresent reports whether anything is at units/<u>. An answer other than yes and "does not exist" is an
+// error: nothing may be judged by it.
+func unitPresent(export, u string) (bool, error) {
 	_, err := os.Lstat(filepath.Join(export, "units", u))
-	return err == nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("gate: unit %s: %w", u, err)
+	}
+	return true, nil
 }
 
 // assignedUnits is system.AssignedUnits, a variable so a test can force a panic.
