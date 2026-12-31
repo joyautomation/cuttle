@@ -107,17 +107,10 @@ func (b *Builder) topology(ctx context.Context, base, commit string, changed []s
 		return "", nil
 	}
 	var say []string
-	if puts := newlyOn(prev, next); len(puts) > 0 {
-		some := strings.Join(puts[:min(len(puts), 20)], ", ")
-		if len(puts) > 20 {
-			some += fmt.Sprintf(" and %d more", len(puts)-20)
-		}
-		say = append(say, "New in it: "+some)
-	}
 	if stops := system.Stops(prev, next); len(stops) > 0 {
 		say = append(say, "THESE UNITS STOP: "+strings.Join(stops[:min(len(stops), 20)], ", "))
 		if len(stops) > 20 {
-			say[len(say)-1] += fmt.Sprintf(" and %d more", len(stops)-20)
+			say[0] += fmt.Sprintf(" and %d more", len(stops)-20)
 		}
 	}
 	why, err := b.cantFollow(ctx, base, commit)
@@ -126,6 +119,14 @@ func (b *Builder) topology(ctx context.Context, base, commit string, changed []s
 	}
 	if why != "" {
 		say = append(say, "This can't be merged: "+why)
+	}
+	// Last, as it can be long, and who reads the flag cut short must have the others.
+	if puts := newlyOn(prev, next); len(puts) > 0 {
+		some := strings.Join(puts[:min(len(puts), 20)], ", ")
+		if len(puts) > 20 {
+			some += fmt.Sprintf(" and %d more", len(puts)-20)
+		}
+		say = append(say, "New in it: "+some)
 	}
 	return strings.Join(say, ". "), nil
 }

@@ -960,17 +960,18 @@ export function newUnits(d: Pick<Detail, 'diff' | 'revert_of'>): string[] {
 	const units = KINDS.flatMap((k) => d.diff[k]).flatMap((f) => (f.change === 'added' && /^units\/([^/]+)\/nautilus\.yaml$/.exec(f.path)?.[1]) || []);
 	return [...new Set(units)].sort();
 }
-const isNew = (units: string[]) => `${some(units.map(clean))} ${units.length === 1 ? 'is' : 'are'} new`;
+const isNew = (units: string[]) => `${some(units.map((u) => `"${clean(u)}"`))} ${units.length === 1 ? 'is' : 'are'} new`;
 /** Beside the checks of a change that adds units. */
 export const newChecks = (units: string[]): string => `${isNew(units)}. The same agent wrote the logic and the tests, so green means that the change agrees with itself, not that it is your plant.`;
 /** Beside the twins, for those of the new units that have one. */
 export function newTwin(units: string[], twins: Twin[]): string {
 	const its = units.filter((u) => twins.some((t) => t.unit === u && t.url));
-	return its.length ? `${isNew(its)}: nothing runs that you could compare ${its.length === 1 ? 'its twin' : 'their twins'} with. Judge ${its.length === 1 ? 'it' : 'them'} by ${its.length === 1 ? 'itself' : 'themselves'}.` : '';
+	return its.length ? `${isNew(its)}: no unit of ${its.length === 1 ? 'that name runs to compare its twin' : 'those names runs to compare their twins'} with. Judge ${its.length === 1 ? 'it' : 'them'} by ${its.length === 1 ? 'itself' : 'themselves'}.` : '';
 }
-/** Below the result of a unit whose first start failed. */
-export const newFailed = (units: string[], u: UnitApply): string => (units.includes(u.unit) && !u.ok && !u.commit && !u.rolled_back
-	? `${clean(u.unit)} is new, so there is no version to go back to. A revert takes it out.` : '');
+/** Below the result of a unit whose first start failed, for as long as it doesn't run and main has the change. */
+export const newFailed = (d: Pick<Detail, 'undo' | 'apply_runs'>, units: string[], u: UnitApply): string => (units.includes(u.unit) && !u.ok && !u.commit && !u.rolled_back
+	&& !d.undo?.out && !d.apply_runs?.some((r) => r.unit === u.unit && r.commit)
+	? `"${clean(u.unit)}" is new, so there is no version to go back to.` : '');
 
 /** Whose result it is when Cuttle ended in the middle of the apply. */
 export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'

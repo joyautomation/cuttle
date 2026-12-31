@@ -122,10 +122,10 @@ func TestTheCardSaysWhatIsNewOnAnInstance(t *testing.T) {
 	stops := strings.NewReplacer("{unit: ", "", ", on:", " on", "}", "").Replace(many(20))
 	for name, c := range map[string]struct{ before, after, want string }{
 		"one":            {"{unit: lift, on: a}", "{unit: lift, on: a}, {unit: tank, on: b}", `system.yaml changed: a topology change. New in it: "tank" on "b"`},
-		"one, one stops": {"{unit: lift, on: a}", "{unit: tank, on: b}", `system.yaml changed: a topology change. New in it: "tank" on "b". THESE UNITS STOP: lift on a`},
+		"one, one stops": {"{unit: lift, on: a}", "{unit: tank, on: b}", `system.yaml changed: a topology change. THESE UNITS STOP: lift on a. New in it: "tank" on "b"`},
 		"none":           {"{unit: lift, on: a}", "{unit: lift, on: a}", "system.yaml changed: a topology change"},
 		"many":           {"", many(22), `"u19" on "a" and 2 more`},
-		"new, many stop": {many(22), "{unit: tank, on: b}", `New in it: "tank" on "b". THESE UNITS STOP: ` + stops + " and 2 more"},
+		"new, many stop": {many(22), "{unit: tank, on: b}", `THESE UNITS STOP: ` + stops + ` and 2 more. New in it: "tank" on "b"`},
 	} {
 		e, _, id := topologyEnv(t, c.before, c.after, true, nil)
 		var fl []store.Flag

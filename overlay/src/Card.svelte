@@ -506,7 +506,7 @@
 					<p class="unit {u.ok ? 'ok' : 'bad'}"><b>{clean(u.unit)}</b> {clean(unitSaid(u))}{u.error ? ` (${clean(u.error)})` : ''}</p>
 					{@const runs = runsNow(d, u.unit, inst)}
 					{#if runs}<p class="unit">{runs}</p>{/if}
-					{#if newFailed(added, u)}<p class="unit">{newFailed(added, u)}</p>{/if}
+					{#if newFailed(d, added, u)}<p class="unit">{newFailed(d, added, u)}</p>{/if}
 					{@const undone = undoneText(u)}
 					{#if undone}
 						<div class="notice" role="note" aria-label="Saved values of {clean(u.unit)}">

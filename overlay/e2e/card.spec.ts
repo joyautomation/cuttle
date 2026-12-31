@@ -729,13 +729,18 @@ test('a unit that the change adds: nothing ran before', async ({ page }) => {
 		await page.setViewportSize(size);
 		for (const id of ['r-newunit', 'r-newfailed']) {
 			await page.goto(fake.front + '/_cuttle/#/requests/' + id);
-			await expect(page.getByLabel('Checks', { exact: true })).toContainText('tank is new. The same agent wrote the logic and the tests');
-			if (id === 'r-newunit') await expect(page.getByLabel('Twins', { exact: true })).toContainText('nothing runs that you could compare its twin with');
-			else await expect(page.getByLabel('Result', { exact: true })).toContainText('tank is new, so there is no version to go back to. A revert takes it out.');
+			await expect(page.getByLabel('Checks', { exact: true })).toContainText('"tank" is new. The same agent wrote the logic and the tests');
+			if (id === 'r-newunit') await expect(page.getByLabel('Twins', { exact: true })).toContainText('"tank" is new: no unit of that name runs to compare its twin with. Judge it by itself.');
+			else await expect(page.getByLabel('Result', { exact: true })).toContainText('"tank" is new, so there is no version to go back to.');
 			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
 			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${id}-${size.width}.png`, fullPage: true });
 		}
 	}
+	// A revert that brings the unit back: it ran before.
+	await page.goto(fake.front + '/_cuttle/#/requests/r-newback');
+	await expect(page.getByLabel('Checks', { exact: true })).toBeVisible();
+	await expect(page.getByLabel('Twins', { exact: true })).toBeVisible();
+	await expect(page.locator('body')).not.toContainText('is new');
 });
 
 test('a round for the drawing: why there was one, and why it is not shown', async ({ page }) => {

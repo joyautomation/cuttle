@@ -201,6 +201,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	const tank = { flags: [{ kind: 'system-yaml', severity: 'red', detail: 'system.yaml changed: a topology change. New in it: "tank" on "dev-1"', paths: ['system.yaml'] }, { kind: 'protected-path', severity: 'red', detail: 'the files of a unit that this adds set protected keys (units/tank/nautilus.yaml: sets: journal (where naut writes the history of alarms))', paths: ['units/tank/nautilus.yaml'] }],
 		diff: { ...review.diff, config: [{ path: 'units/tank/nautilus.yaml', change: 'added', unified: '+name: tank', binary: false }] } };
 	add('r-newunit', review, { title: 'A drinking water tank', ...tank, twins: [{ unit: 'tank', url: 'https://twin.example/' }], saved: [] });
+	add('r-newback', review, { title: 'Revert: No water tank', revert_of: 'r-applied', ...tank, twins: [{ unit: 'tank', url: 'https://twin.example/' }], saved: [] });
 	add('r-newfailed', applied, { title: 'A drinking water tank', ...tank, apply: { ...applied.apply, ok: false, units: [{ unit: 'tank', action: 'start', ok: false, error: 'unhealthy after start: no answer', commit: '', rolled_back: false, at }] } });
 	add('r-planunsure', fixture('detail_planned_unsure'));
 	add('r-step', fixture('detail_step'));
