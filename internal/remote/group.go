@@ -14,6 +14,9 @@ import (
 // its half-written files away meanwhile. Variable for tests.
 var endGrace = 2 * time.Second
 
+// kill sends a signal. Variable for tests, which then send none.
+var kill = syscall.Kill
+
 // group is a process group of a command's own. Its number is the command's process number, which nobody else can get
 // for as long as the command is there or, when it has ended, hasn't been waited for. Only then is a signal sent.
 type group struct {
@@ -34,7 +37,7 @@ func (g *group) send(sig syscall.Signal) error {
 	if !another(g.pid, syscall.Getpgrp()) || !leads(g.pid) {
 		return os.ErrProcessDone
 	}
-	return syscall.Kill(-g.pid, sig)
+	return kill(-g.pid, sig)
 }
 
 // another says whether pid can be a group that isn't own, Cuttle's: a signal to 0 is one to that, and one to -1 is to
@@ -58,7 +61,8 @@ func (g *group) cancel() error {
 
 // runGroup is cmd.Run, cmd being of ctx (exec.CommandContext), for a command that starts others: when it returns, none
 // of them is left, whether cmd ended by itself, or was ended with ctx. told says that it was: then its exit code says
-// nothing. One that has left the group is not found. cmd's Cancel, WaitDelay, SysProcAttr and ExtraFiles are set here.
+// nothing. One that has left the group is not found: the call waits endGrace for it if it still has the pipe, and once
+// more, and then fails, if it has the output too. cmd's Cancel, WaitDelay, SysProcAttr and ExtraFiles are set here.
 func runGroup(cmd *exec.Cmd) (told bool, err error) {
 	// Each process of the group has the other end of alive open, so that it ends when all have.
 	alive, held, err := os.Pipe()
@@ -85,9 +89,9 @@ func runGroup(cmd *exec.Cmd) (told bool, err error) {
 		// It isn't waited for yet, so its number is still its own.
 		g.signal(syscall.SIGTERM) //nolint:errcheck // nobody may be left
 		alive.SetReadDeadline(time.Now().Add(endGrace))
-		if _, err := alive.Read(make([]byte, 1)); os.IsTimeout(err) {
-			g.signal(syscall.SIGKILL) //nolint:errcheck // as above
-		}
+		alive.Read(make([]byte, 1)) //nolint:errcheck // it ends when all have, or when their time is up
+		// Also when all seem to have ended: one that closed its files is not seen, and may not have listened.
+		g.signal(syscall.SIGKILL) //nolint:errcheck // as above
 	}
 	g.mu.Lock()
 	g.pid, told = 0, g.told

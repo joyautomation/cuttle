@@ -390,7 +390,7 @@ export interface ReportedChange {
 /** number: 0 or absent before the first go-ahead. waiting: why no unit is started. refused: why the newest go-ahead isn't obeyed. */
 export interface Follows {
 	builder?: string; number?: number; made?: string; commit?: string; not_named?: boolean; heard_at?: string; without_server?: boolean;
-	waiting?: string; refused?: string; trouble?: string; reports?: { taken_at?: string; trouble?: string };
+	waiting?: string; refused?: string; trouble?: string; next_try?: string; reports?: { taken_at?: string; trouble?: string };
 }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }

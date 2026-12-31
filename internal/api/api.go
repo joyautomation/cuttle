@@ -839,6 +839,8 @@ type Follows struct {
 	Waiting       string `json:"waiting,omitempty"` // why no unit is started, and what to do
 	Refused       string `json:"refused,omitempty"` // why the server's newest go-ahead is not obeyed
 	Trouble       string `json:"trouble,omitempty"` // why it can't be had now
+	// NextTry is before when nothing new is fetched, after a go-ahead that was refused or couldn't be had.
+	NextTry *time.Time `json:"next_try,omitempty"`
 	// Reports is there when this instance tells the builder what it runs.
 	Reports *Reports `json:"reports,omitempty"`
 }

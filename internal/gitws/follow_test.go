@@ -1,11 +1,19 @@
 package gitws
 
 import (
+	"bytes"
+	"compress/flate"
+	"crypto/sha1"
+	"encoding/binary"
+	"hash/adler32"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func assign(on string) map[string]string {
@@ -80,9 +88,10 @@ func TestSweepFetch(t *testing.T) {
 	}
 	pack := filepath.Join(r.dir, "objects", "pack")
 	left := []string{filepath.Join(r.dir, Incoming+".lock"), filepath.Join(r.dir, obeyed+".lock"),
-		filepath.Join(pack, "tmp_pack_x1"), filepath.Join(pack, ".tmp-1-pack-x")}
-	whole := filepath.Join(pack, "pack-x.keep")
-	for _, p := range append(left, whole) {
+		filepath.Join(r.dir, "packed-refs.lock"), filepath.Join(pack, "tmp_pack_x1"), filepath.Join(pack, ".tmp-1-pack-x"),
+		filepath.Join(pack, "pack-cut.pack"), filepath.Join(pack, "pack-cut.rev")}
+	whole := []string{filepath.Join(pack, "pack-x.keep"), filepath.Join(pack, "pack-x.pack"), filepath.Join(pack, "pack-x.rev"), filepath.Join(pack, "pack-x.idx")}
+	for _, p := range append(left, whole...) {
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -98,8 +107,11 @@ func TestSweepFetch(t *testing.T) {
 			t.Errorf("%s is still there", p)
 		}
 	}
-	if _, err := os.Lstat(whole); err != nil {
-		t.Error("a file that isn't a fetch's leftover is gone")
+	for _, p := range whole {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s isn't a fetch's leftover, and is gone", p)
+		}
+		os.Remove(p) // git can't read it
 	}
 	if got, err := r.Fetched(ctx); err == nil {
 		t.Errorf("what was fetched before is still there: %s", got)
@@ -159,11 +171,308 @@ func TestIncomingObjects(t *testing.T) {
 	if l, _ := filepath.Glob(filepath.Join(own, "*.idx")); len(l) != 1 {
 		t.Errorf("indexes: %v", l)
 	}
-	// Something that no fetch leaves is no reason to take a go-ahead whose objects may not all be here.
-	if err := os.Mkdir(filepath.Join(IncomingObjects(r.dir), "ab"), 0o700); err != nil {
+	// Once more, or one that is older, takes nothing.
+	if err := f.KeepFetched(ctx, c); err != nil {
+		t.Error(err)
+	}
+	if l, _ := filepath.Glob(filepath.Join(own, "*.idx")); len(l) != 1 {
+		t.Errorf("indexes: %v", l)
+	}
+}
+
+// Only what the version leads to is kept, and all of that, whatever the server has put around it.
+func TestOnlyTheVersionIsKept(t *testing.T) {
+	r, _ := newRepo(t, assign("a"))
+	f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.KeepFetched(ctx, c); err == nil || !strings.Contains(err.Error(), "isn't a pack") {
-		t.Errorf("a loose object: %v", err)
+	src, c1 := newRepo(t, assign("b"))
+	in := filepath.Join(IncomingObjects(r.dir), "pack")
+	have := func(c string) bool { return r.HasCommit(ctx, c) }
+	var before string
+	for i, on := range []string{"b", "c"} {
+		c := seed(t, src, c1, assign(on), nil)
+		junk := seed(t, src, "", assign("junk"+on), nil)
+		goAhead, err := src.WriteGoAhead(ctx, []byte("rec"), []byte("sig"), []string{junk, c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(in, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := src.run(ctx, nil, []byte(goAhead+"\n"), "pack-objects", "--quiet", "--revs", filepath.Join(in, "pack")); err != nil {
+			t.Fatal(err)
+		}
+		if !f.HasCommit(ctx, junk) {
+			t.Fatal("the control: no junk came")
+		}
+		if err := f.KeepFetched(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.SweepFetch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !have(c) || !have(c1) || have(junk) || have(goAhead) {
+			t.Errorf("version %v, before it %v, junk %v, go-ahead %v", have(c), have(c1), have(junk), have(goAhead))
+		}
+		if _, err := r.run(ctx, nil, nil, "fsck", "--full", "--strict", "--connectivity-only"); err != nil {
+			t.Errorf("not all of it is here: %v", err)
+		}
+		if got, err := r.line(ctx, "rev-parse", obeyed); err != nil || got != c {
+			t.Errorf("obeyed is %s %v, want %s", got, err, c)
+		}
+		if l, _ := filepath.Glob(filepath.Join(r.dir, "objects", "pack", "*.idx")); len(l) != i+1 {
+			t.Errorf("indexes: %v", l)
+		}
+		before, c1 = c, c
+	}
+	if err := f.KeepFetched(ctx, strings.Repeat("1", 40)); err == nil {
+		t.Error("a version that didn't come was kept")
+	}
+	if got, err := r.line(ctx, "rev-parse", obeyed); err != nil || got != before {
+		t.Errorf("then obeyed is %s %v", got, err)
+	}
+}
+
+// The server's deltas can rest on what isn't kept. The version doesn't take much more room for that.
+func TestAKeptVersionIsNoLargerThanItCame(t *testing.T) {
+	r, _ := newRepo(t, assign("a"))
+	f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, c := newRepo(t, assign("b"))
+	large := make([]byte, 300_000)
+	rand.NewChaCha8([32]byte{}).Read(large)
+	for i := range 10 {
+		c = seed(t, src, c, map[string]string{"units/a/data": string(large) + strconv.Itoa(i)}, nil)
+	}
+	junk := seed(t, src, "", map[string]string{"units/a/data": string(large) + strings.Repeat("junk", 1000)}, nil)
+	// packed is the size of the pack in dir that args make of revs.
+	packed := func(dir, revs string, args ...string) int64 {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := src.run(ctx, nil, []byte(revs), append(append([]string{"pack-objects", "--quiet", "--revs"}, args...), filepath.Join(dir, "pack"))...); err != nil {
+			t.Fatal(err)
+		}
+		return packSize(t, dir)
+	}
+	came := packed(filepath.Join(IncomingObjects(r.dir), "pack"), c+"\n"+junk+"\n", "--window=50")
+	if whole := packed(t.TempDir(), c+"\n", "--window=0"); came > 2*int64(len(large)) || whole < 5*came {
+		t.Fatalf("the control: %d bytes came, and %d without deltas", came, whole)
+	}
+	if err := f.KeepFetched(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SweepFetch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if kept := packSize(t, filepath.Join(r.dir, "objects", "pack")); kept > came+came/10 {
+		t.Errorf("%d bytes came and %d are kept", came, kept)
+	}
+	if !r.HasCommit(ctx, c) || r.HasCommit(ctx, junk) {
+		t.Error("the version must be here, and the junk not")
+	}
+}
+
+// The server chooses how its pack holds the signed objects, and so how large it is. What is kept is as large as git
+// makes it here.
+func TestTheServerDoesNotChooseTheRoomOfAVersion(t *testing.T) {
+	src, c := newRepo(t, map[string]string{"system.yaml": "assign: []\n", "units/a/text": strings.Repeat("IF a THEN b := c; END_IF;\n", 20_000)})
+	c = seed(t, src, c, map[string]string{"units/a/more": "x\n"}, nil)
+	revs := []byte(c + "\n")
+	kept := map[string]int64{}
+	for _, how := range []string{"as git packs", "not compressed", "padded"} {
+		r, _ := newRepo(t, assign("a"))
+		f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, own := filepath.Join(IncomingObjects(r.dir), "pack"), filepath.Join(r.dir, "objects", "pack")
+		if err := os.MkdirAll(in, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		switch how {
+		case "padded":
+			paddedPack(t, src, f, c, filepath.Join(in, "pack-x.pack"), 1<<20)
+		default:
+			level := map[string]string{"as git packs": "-1", "not compressed": "0"}[how]
+			if _, err := src.run(ctx, nil, revs, "-c", "pack.compression="+level, "pack-objects", "--no-reuse-object", "--quiet", "--revs", filepath.Join(in, "pack")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if came := packSize(t, in); (came > 400_000) != (how != "as git packs") {
+			t.Fatalf("the control, %s: %d bytes came", how, came)
+		}
+		if err := f.KeepFetched(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.SweepFetch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.run(ctx, nil, nil, "rev-list", "--objects", "--missing=error", c); err != nil {
+			t.Errorf("%s: it isn't whole: %v", how, err)
+		}
+		if kept[how] = packSize(t, own); kept[how] > 10_000 || kept[how] != kept["as git packs"] {
+			t.Errorf("%s: %d bytes are kept, and %d of one as git packs", how, kept[how], kept["as git packs"])
+		}
+	}
+}
+
+// paddedPack writes at p what commit in src leads to, each object whole in a zlib stream that begins with empty blocks:
+// pad bytes in all.
+func paddedPack(t *testing.T, src, to *Repo, commit, p string, pad int) {
+	t.Helper()
+	out, err := src.run(ctx, nil, nil, "rev-list", "--objects", commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := strings.Split(strings.TrimSpace(string(out)), "\n")
+	b := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32([]byte("PACK"), 2), uint32(len(list)))
+	for _, l := range list {
+		id, _, _ := strings.Cut(l, " ")
+		kind, err := src.line(ctx, "cat-file", "-t", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := src.run(ctx, nil, nil, "cat-file", kind, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := len(data)
+		head := map[string]byte{"commit": 1, "tree": 2, "blob": 3}[kind]<<4 | byte(size&15)
+		for size >>= 4; size > 0; size >>= 7 {
+			b, head = append(b, head|0x80), byte(size&0x7f)
+		}
+		b = append(b, head, 0x78, 0x01)
+		for range pad / len(list) / 5 {
+			b = append(b, 0, 0, 0, 0xff, 0xff)
+		}
+		var z bytes.Buffer
+		w, _ := flate.NewWriter(&z, flate.BestCompression)
+		w.Write(data)
+		w.Close()
+		b = binary.BigEndian.AppendUint32(append(b, z.Bytes()...), adler32.Checksum(data))
+	}
+	sum := sha1.Sum(b)
+	if err := os.WriteFile(p, append(b, sum[:]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := to.run(ctx, nil, nil, "index-pack", "--strict", p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The git that packs a version has its limits, and one that came to them changes nothing: the next sweep takes what is
+// left, and the version can be kept after that.
+func TestTheGitThatPacksHasLimits(t *testing.T) {
+	r, c1 := newRepo(t, assign("a"))
+	f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.KeepFetched(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	big := raw(t, r, "", strings.Repeat("a", 64<<20))
+	memory, long := f.keepMemory, f.keepTime
+	for _, c := range []struct {
+		memory int
+		time   time.Duration
+		says   string
+	}{{32 << 10, long, "emory"}, {memory, time.Millisecond, "took longer than 1ms"}} {
+		f.keepMemory, f.keepTime = c.memory, c.time
+		if err := f.KeepFetched(ctx, big); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%d KB, %v: %v", c.memory, c.time, err)
+		}
+		if got, err := r.line(ctx, "rev-parse", obeyed); err != nil || got != c1 {
+			t.Errorf("obeyed is %s %v", got, err)
+		}
+		if err := f.SweepFetch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if l, _ := filepath.Glob(filepath.Join(r.dir, "objects", "pack", "*")); len(l) != 3 { // c1's
+			t.Errorf("%d KB, %v: it left %v", c.memory, c.time, l)
+		}
+	}
+	// A file that is larger than the limit goes through in pieces.
+	f.keepMemory, f.keepTime = 48<<10, long
+	blob, err := r.run(ctx, nil, bytes.Repeat([]byte("b"), 64<<20), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.KeepFetched(ctx, raw(t, r, "100644 blob "+strings.TrimSpace(string(blob))+"\tf\n", "x")); err != nil {
+		t.Errorf("a file larger than the limit: %v", err)
+	}
+	f.keepMemory, f.keepTime = memory, long
+	if err := f.KeepFetched(ctx, big); err != nil {
+		t.Errorf("under the real limits: %v", err)
+	}
+}
+
+// packSize is how many bytes the packs in dir have.
+func packSize(t *testing.T, dir string) (n int64) {
+	t.Helper()
+	packs, _ := filepath.Glob(filepath.Join(dir, "*.pack"))
+	for _, p := range packs {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += st.Size()
+	}
+	return n
+}
+
+// A repo of a Cuttle that kept the commit of the go-ahead goes on: that commit is what obeyed is on there.
+func TestAKeptGoAheadGoesOn(t *testing.T) {
+	r, c1 := newRepo(t, assign("a"))
+	old, err := r.WriteGoAhead(ctx, []byte("rec"), []byte("sig"), []string{c1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.run(ctx, nil, nil, "update-ref", "--no-deref", obeyed, old); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenFollowing(ctx, r.dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2 := seed(t, r, c1, assign("b"), nil)
+	if err := f.KeepFetched(ctx, c2); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.line(ctx, "rev-parse", obeyed); err != nil || got != c2 {
+		t.Errorf("obeyed is %s %v", got, err)
+	}
+	l, _ := filepath.Glob(filepath.Join(r.dir, "objects", "pack", "*.idx"))
+	if len(l) != 1 {
+		t.Fatalf("indexes: %v", l)
+	}
+	if out, err := r.run(ctx, nil, nil, "verify-pack", "-v", l[0]); err != nil || strings.Contains(string(out), c1) || !strings.Contains(string(out), c2) {
+		t.Errorf("it packs what is here already: %v\n%s", err, out)
+	}
+}
+
+// Git looks for a pack by its index. So a move that breaks off leaves no index without its pack.
+func TestAPacksIndexMovesLast(t *testing.T) {
+	r, _ := newRepo(t, assign("a"))
+	from, own := t.TempDir(), filepath.Join(r.dir, "objects", "pack")
+	for _, ext := range []string{".pack", ".rev", ".idx"} {
+		if err := os.WriteFile(filepath.Join(from, "pack-q"+ext), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(own, "pack-q.pack", "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.movePacks(from); err == nil {
+		t.Error("the control: nothing was in the way")
+	}
+	if _, err := os.Lstat(filepath.Join(own, "pack-q.idx")); !os.IsNotExist(err) {
+		t.Errorf("the index is there: %v", err)
 	}
 }

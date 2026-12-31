@@ -23,7 +23,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -274,7 +273,7 @@ func (r *Remote) env() []string {
 	}
 	if r.objects != "" {
 		env = append(env, "GIT_OBJECT_DIRECTORY="+r.objects,
-			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(filepath.Join(r.cfg.GitDir, "objects")))
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+gitws.QuotePath(filepath.Join(r.cfg.GitDir, "objects")))
 	}
 	return env
 }
