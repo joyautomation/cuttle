@@ -4,7 +4,7 @@
 	import { approveLabel, fileLabel, moved, openStep, planProblem, planSays, proposed, stepsEdited, toSend, waitsElsewhere, onlyMerged } from './plan';
 	import { clean } from './safe';
 	import type { Draft } from './drafts.svelte';
-	import { when } from './card';
+	import { stepsAreYours, when } from './card';
 	import type { Detail, Steer } from './types';
 
 	// The list of steps that a request became: edited and approved here, then filed a step at a time.
@@ -49,6 +49,7 @@
 		{#if stepsEdited(draft)}<button disabled={wait} onclick={() => (draft.steps = steps.slice())}>Back to the agent's list</button>{/if}
 		<div class="actions">
 			<p>Approving the list approves no change: each step's change waits for your approval. Cuttle files step 1 at once, and each next one by itself when the one before it is applied. You can stop that at any time. A step's agent gets only the text of that step{d.attachments.length ? ', without the files of this request' : ''}.</p>
+			{#if stepsAreYours(d)}<p class="notice" aria-label="Whose the steps are">{stepsAreYours(d)}</p>{/if}
 			<button class="primary" disabled={wait || !!problem} onclick={() => approve(toSend(draft.steps))}>{approveLabel(draft.steps.length, view)}</button>
 			{#if problem}<span class="why" role="status">{problem}</span>{/if}
 			<textarea rows="1" aria-label="Reason to reject" placeholder="Reason to reject" bind:value={draft.reason}></textarea>

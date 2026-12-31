@@ -207,6 +207,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-newfailed', applied, { title: 'A drinking water tank', ...tank, apply: { ...applied.apply, ok: false, units: [{ unit: 'tank', action: 'start', ok: false, error: 'unhealthy after start: no answer', commit: '', rolled_back: false, at }] } });
 	add('r-planunsure', fixture('detail_planned_unsure'));
 	add('r-step', fixture('detail_step'));
+	add('r-from', fixture('detail_from_instance'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
 	add('r-withdrawn', fixture('detail_withdrawn'));
 	add('r-rejected', fixture('detail_rejected'));
@@ -390,7 +391,7 @@ export function start(frontPort, unitPort, opts = {}) {
 				unpushed_revert: { ...started.unpushed_revert, request: 'r-unpushed' }, start_failed: ['r-unpushed', 'r-ahead'].map((request) => ({ ...started.start_failed[0], request })), ahead: state.ahead, naut_moved: state.naut })); return;
 		}
 		if (path === '/_cuttle/api/requests' && req.method === 'GET') {
-			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'r-1', title: 'Pump trip draft', state: 'working', round: 1, cost_usd: 0.1, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0 }, ...Object.values(details).filter((d) => state.listed(d.id)).map((d) => ({ id: d.id, title: d.title, state: d.state, round: d.round, cost_usd: d.cost_usd, by: d.by, via: d.via, created_at: d.created_at, updated_at: d.updated_at, unit: d.where.unit, flags_count: d.flags.length, picked_by: d.picked_by, waiting: d.waiting?.why,
+			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'r-1', title: 'Pump trip draft', state: 'working', round: 1, cost_usd: 0.1, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0 }, ...Object.values(details).filter((d) => state.listed(d.id)).map((d) => ({ id: d.id, title: d.title, state: d.state, round: d.round, cost_usd: d.cost_usd, by: d.by, via: d.via, from_instance: d.from_instance, created_at: d.created_at, updated_at: d.updated_at, unit: d.where.unit, flags_count: d.flags.length, picked_by: d.picked_by, waiting: d.waiting?.why,
 				remote_wait: d.can?.includes('stop-ci') ? 'ci' : d.can?.includes('stop-push') ? 'push' : undefined }))] })); return;
 		}
 		if (path === '/_cuttle/api/stream') {

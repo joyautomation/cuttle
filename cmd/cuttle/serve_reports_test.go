@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/follow"
 	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/remote"
 	"github.com/joyautomation/cuttle/internal/report"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -34,6 +38,21 @@ func TestUntickedReports(t *testing.T) {
 	}
 	if once := st(api.HeardOnce, now, ""); unticked(once).Instances[0].At == nil || first.Instances[0].At == nil {
 		t.Error("the time is gone where it is shown, or from the status itself")
+	}
+}
+
+// A builder that has signed nothing yet is told from one whose go-ahead can't be read.
+func TestSignedOf(t *testing.T) {
+	if _, err := signedOf(goahead.Record{}, fmt.Errorf("x: %w", remote.ErrNoGoAhead)); !errors.Is(err, report.ErrNoneSigned) {
+		t.Errorf("none yet: %v", err)
+	}
+	other := errors.New("x")
+	if _, err := signedOf(goahead.Record{}, other); err != other {
+		t.Errorf("unread: %v", err)
+	}
+	s, err := signedOf(goahead.Record{Builder: "a", Number: 3, Instances: []goahead.Instance{{Name: "b", Commit: "c1"}}}, nil)
+	if err != nil || s.Builder != "a" || s.Number != 3 || len(s.Commits) != 1 || s.Commits["b"] != "c1" {
+		t.Errorf("%+v %v", s, err)
 	}
 }
 
@@ -96,7 +115,7 @@ func TestReportOf(t *testing.T) {
 
 func TestKnownTo(t *testing.T) {
 	state := t.TempDir()
-	if _, err := runnertoken.AddInstance(state, "b", filepath.Join(t.TempDir(), "b"), time.Now()); err != nil {
+	if _, err := runnertoken.AddInstance(state, "b", false, filepath.Join(t.TempDir(), "b"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	known := knownTo(runnertoken.OpenInstanceRegistry(state))
@@ -114,5 +133,18 @@ func TestKnownTo(t *testing.T) {
 	}
 	if !known("b") {
 		t.Error("a file that can't be read counts as no token")
+	}
+}
+
+// Another machine is only given an address that it can open.
+func TestElsewhere(t *testing.T) {
+	for in, want := range map[string]bool{
+		"https://cuttle.example": true, "http://192.168.1.5:8080": true, "http://[fd00::1]:8080": true,
+		"http://127.0.0.1:8080": false, "http://127.0.0.2": false, "http://localhost:8080": false, "http://LOCALHOST": false,
+		"http://[::1]:8080": false, "http://0.0.0.0:8080": false, "": false,
+	} {
+		if got := elsewhere(in); (got == in && in != "") != want || !want && got != "" {
+			t.Errorf("%q: %q", in, got)
+		}
 	}
 }

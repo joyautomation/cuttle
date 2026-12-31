@@ -261,6 +261,18 @@ test('what an agent did is marked, with its person and its token', async ({ page
 	await expect(card).not.toContainText('via agent');
 });
 
+test('a request from another instance says what is known of where it came from', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(fake.front + '/_cuttle/#/requests/r-from');
+	const card = page.locator('article.card'), by = card.getByLabel('Filed by');
+	await expect(by).toHaveText("Filed on plc-2, at the page /pumps of well-1. Its token shows that it came from plc-2. That admin wrote it is only plc-2's word. Where it was filed limits nothing: the change can touch any unit.");
+	expect(await by.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+	await expect(card).toContainText('waiting for a pool runner: it was filed on plc-2');
+	await expect(page.locator('nav a[href="#/requests/r-from"]')).toContainText('· filed on plc-2');
+	await expect(page.locator('nav a[href="#/requests/r-queued"]')).not.toContainText('filed on');
+	await expect(card).toContainText('Show the run hours next to the pump.');
+});
+
 test('the whole text that was asked is on the card, and a fold says how much it hides', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const card = page.locator('article.card');

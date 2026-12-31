@@ -372,7 +372,7 @@ func stepIs(wish store.Request, i int, x store.Request) whose {
 	switch m := x.OfPlan; {
 	case m != nil && m.Wish == wish.ID && m.Step == i+1:
 		return its
-	case m != nil, x.Service != "", x.Via != "", x.RevertOf != "":
+	case m != nil, x.Service != "", x.FromInstance != "", x.Via != "", x.RevertOf != "":
 		return notIts
 	case x.Text == wish.Plan.Steps[i].Text && x.By == wish.Plan.By:
 		return its
@@ -828,7 +828,7 @@ func (s *Service) file(wish store.Request, n planNext) (string, error) {
 	// Of where the wish was filed only the unit goes along: the page, and the element on it, were
 	// about the whole. Work that ran on one person's runner stays there.
 	err = s.Store.Create(store.Request{ID: nid, Title: title(st.Text), Text: st.Text, By: wish.Plan.By, State: store.Queued,
-		Where:    store.Where{Instance: s.InstanceName, Unit: wish.Where.Unit},
+		Where:    store.Where{Instance: wish.Where.Instance, Unit: wish.Where.Unit},
 		Personal: wish.Personal || wish.PickedBy != "",
 		OfPlan:   of})
 	if err != nil {

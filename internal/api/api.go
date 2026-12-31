@@ -31,6 +31,8 @@ type Caller struct {
 	// User is then its owner, whose agent made the call. "" for every other
 	// caller.
 	Token string
+	// Instance is the instance that the token is for, for From authz.Follower; User is then "".
+	Instance string
 }
 
 // WhereInput is the "where" part of POST /requests, as the browser sends
@@ -76,7 +78,8 @@ type CreateInput struct {
 	// Personal is the "personal" part, a person's "only my runner". A service's create with it is refused.
 	Personal bool
 	// Unit is the unit an agent names: it has no page whose listener would
-	// say. It must be running. A create from anyone else with it is refused.
+	// say. It must be running. From an instance it is the unit whose page it was there, "" for
+	// its front, and must be that instance's. A create from anyone else with it is refused.
 	Unit string
 }
 
@@ -90,7 +93,7 @@ type RevertBody struct {
 // CreateResponse is the 201 body of POST /requests and POST /requests/{id}/revert.
 type CreateResponse struct {
 	ID string `json:"id"`
-	// Already is set when nothing was filed: an agent filed the same words a
+	// Already is set when nothing was filed: an agent or an instance filed the same a
 	// moment ago, and this is the state that request, ID, is in now.
 	Already store.State `json:"-"`
 }
@@ -103,17 +106,19 @@ type ListQuery struct {
 
 // Summary is one row of the requests panel.
 type Summary struct {
-	ID         string      `json:"id"`
-	Title      string      `json:"title"`
-	State      store.State `json:"state"`
-	Round      int         `json:"round"`
-	CostUSD    float64     `json:"cost_usd"`
-	By         string      `json:"by"`
-	Via        string      `json:"via,omitempty"` // store.Request.Via
-	CreatedAt  time.Time   `json:"created_at"`
-	UpdatedAt  time.Time   `json:"updated_at"`
-	Unit       string      `json:"unit"`
-	FlagsCount int         `json:"flags_count"`
+	ID      string      `json:"id"`
+	Title   string      `json:"title"`
+	State   store.State `json:"state"`
+	Round   int         `json:"round"`
+	CostUSD float64     `json:"cost_usd"`
+	By      string      `json:"by"`
+	Via     string      `json:"via,omitempty"` // store.Request.Via
+	// FromInstance is store.Request.FromInstance.
+	FromInstance string    `json:"from_instance,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Unit         string    `json:"unit"`
+	FlagsCount   int       `json:"flags_count"`
 	// Waiting is Detail's waiting.why; "" when the request isn't waiting
 	// for a runner.
 	Waiting string `json:"waiting,omitempty"`
@@ -204,6 +209,9 @@ type Detail struct {
 	// PlanView is set while the request waits for the approval of a list of steps, and once it
 	// is planned. Next, Again and Why are for a person alone.
 	PlanView *PlanView `json:"plan_view,omitempty"`
+	// PlanFrom is on a plan's step: the instance that filed the plan's request (its
+	// FromInstance). The step is the approver's own all the same.
+	PlanFrom string `json:"plan_from,omitempty"`
 	// Undo is what reverting takes out and leaves, for a person: on a change that can be
 	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
 	Undo *Undo `json:"undo,omitempty"`
@@ -956,6 +964,48 @@ type Intake interface {
 	// InstanceV1 is GET /instance: cuttle.instance/v1, with only c's own
 	// requests.
 	InstanceV1(ctx context.Context, c Caller) (InstanceV1, error)
+}
+
+// FollowerIntake is what the instance API calls for requests, after authz.Check with the
+// follower listener. It holds no decision, and nothing that reads a card.
+type FollowerIntake interface {
+	// MayFile says whether a Create of c's could be taken now, before its files are read.
+	MayFile(ctx context.Context, c Caller) error
+	// Create files a request for c.Instance.
+	Create(ctx context.Context, c Caller, in CreateInput) (CreateResponse, error)
+	// Filed are the newest requests that c.Instance filed.
+	Filed(ctx context.Context, c Caller) ([]FiledRequest, error)
+}
+
+// FiledRequest is what an instance is told of a request that it filed: no text but the title,
+// no name, no cost.
+type FiledRequest struct {
+	ID        string      `json:"id"`
+	Title     string      `json:"title"`
+	State     store.State `json:"state"`
+	Unit      string      `json:"unit,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
+	// Waiting is Waiting.Why, for a queued one that no runner takes. Only a pool runner takes
+	// a request of an instance, or that of a person on the builder who picked it up.
+	Waiting string `json:"waiting,omitempty"`
+}
+
+// FiledList is GET /_cuttle/instance/v1/requests.
+type FiledList struct {
+	Requests []FiledRequest `json:"requests"`
+	// Front is the origin of the builder's own page, which has the cards; "" when only the
+	// builder's machine can open it.
+	Front string `json:"front,omitempty"`
+}
+
+// FiledResponse is the answer to POST /_cuttle/instance/v1/requests.
+type FiledResponse struct {
+	ID string `json:"id"`
+	// Already: nothing was filed. ID is the same request, filed a moment ago.
+	Already bool `json:"already,omitempty"`
+	// Front is FiledList.Front.
+	Front string `json:"front,omitempty"`
 }
 
 // RequestStatus is a service's view of its request: no text, diff, agent

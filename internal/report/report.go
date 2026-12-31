@@ -1,6 +1,6 @@
 // Package report is how an instance that follows the builder tells it what it runs.
 //
-// The instance posts a small report with a token that opens this one route (Sender). The
+// The instance posts a small report with its token (Sender). The
 // builder checks its form, keeps the last one and shows it beside what it signed (Book).
 //
 // A report is an instance's word. Nothing in Cuttle takes it as proof: no request changes its
@@ -22,7 +22,7 @@ import (
 const (
 	// Prefix is where the instance API is, on the listener that runners use.
 	Prefix = "/_cuttle/instance/v1/"
-	// Path is its one route, and Pattern that for a net/http ServeMux.
+	// Path is the route that takes reports, and Pattern that for a net/http ServeMux.
 	Path    = Prefix + "report"
 	Pattern = "POST " + Path
 
