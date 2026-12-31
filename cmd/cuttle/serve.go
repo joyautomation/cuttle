@@ -143,6 +143,9 @@ func runServe(args []string) int {
 	}
 	*state = stateReal
 	defer stateLock.Close()
+	if err := front.ClearSpool(filepath.Join(*state, "spool")); err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve: uploads that were left:", err)
+	}
 	// CI/CD mode: fail closed on any half-set flag.
 	rem, remTimes, err := rf.build(fs, *repo, *state)
 	if err != nil {

@@ -1,5 +1,5 @@
 import { awayText, reportedText, safeHref } from './card';
-import { ApiError } from './api';
+import { ApiError, isUnauth } from './api';
 import { clean } from './safe';
 import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
 import type { AgentEvent, BuilderPage, ListResponse, StateEvent, Summary, InstanceEvent } from './types';
@@ -23,13 +23,15 @@ const LABELS: Record<string, string> = {
 	approved: 'Approved', applying: 'Applying', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', merged: 'Merged', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed', planned: 'Planned',
 };
 export const stateLabel = (s: string) => LABELS[s] ?? s;
+/** The same for a list that may be the builder's: its own words are never shown. */
+export const farLabel = (s: string) => (Object.hasOwn(LABELS, s) ? LABELS[s] : 'Unknown state');
 
 const WAITS: Record<string, string> = {
 	labels_file: 'the labels file is broken', labels: 'no runner with its labels', your_runner: 'waiting for its own runner',
 	blocked: 'its runner is blocked', runner: 'no runner for it',
 };
 /** Why a queued request has no runner, in a few words. */
-export const waitsFor = (why: string) => WAITS[why] ?? 'waiting for a runner';
+export const waitsFor = (why: string) => (Object.hasOwn(WAITS, why) ? WAITS[why] : 'waiting for a runner');
 const REMOTE: Record<string, string> = { ci: 'waiting for CI', push: 'waiting to push' };
 /** What a row of the list adds to its state: whose it is, and what it waits for. */
 const PLAN_NOW = { runs: 'its steps are being built', stopped: 'the plan is stopped', done: 'the plan is done', ended: 'the plan was ended' };
@@ -61,7 +63,7 @@ export function farCard(b: BuilderPage | undefined, id: string): string | undefi
 export const farHost = (b?: BuilderPage): string => (b?.front && safeHref(b.front) ? new URL(b.front).host : '');
 /** What a request that this instance filed is, in a row of its list. */
 export const farState = (r: Summary): string =>
-	[stateLabel(clean(r.state)), ...(r.state === 'queued' && r.waiting ? [r.waiting === 'runner' ? 'waits for a pool runner, or for a person on the builder to pick it up' : waitsFor(r.waiting)] : [])].join(' · ');
+	[farLabel(r.state), ...(r.state === 'queued' && r.waiting ? [r.waiting === 'runner' ? 'waits for a pool runner, or for a person on the builder to pick it up' : waitsFor(r.waiting)] : [])].join(' · ');
 /** The builder sends an instance's pages no events. */
 export const FAR_RELOAD = 15_000;
 
@@ -89,6 +91,7 @@ export interface FeedOpts {
 	/** schedule(fn, ms) returns a cancel function */
 	schedule?: StreamOpts['schedule'];
 	doc?: StreamOpts['doc'];
+	win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
 }
 
 /** The panel's data: one list load at a time (a second ask becomes one trailing
@@ -97,6 +100,8 @@ export interface FeedOpts {
 export function startFeed(o: FeedOpts): () => void {
 	const stream = o.ES || o.doc ? newStream(o) : sharedStream(o.base);
 	const schedule = o.schedule ?? defaultSchedule;
+	const doc = o.doc ?? (typeof document === 'undefined' ? undefined : document);
+	const win = o.win ?? (typeof window === 'undefined' ? undefined : window);
 	let rows: Summary[] = [];
 	let inflight = false, again = false, touched = false, stopped = false;
 	let recheck: (() => void) | null = null;
@@ -105,6 +110,9 @@ export function startFeed(o: FeedOpts): () => void {
 	// event may come to ask it.
 	let stale = false;
 	let far = false; // the list is the builder's: it is read again and again, also when it had no answer
+	let signedOut = false; // nothing is read on a timer until a read answers again
+	// A hidden page reads nothing on a timer: shown again, it reads at once.
+	const later = (ms: number) => { recheck = schedule(() => { recheck = null; if (doc?.visibilityState !== 'hidden') void load(); }, ms); };
 	async function load() {
 		if (inflight) { again = true; return; }
 		recheck?.(); recheck = null;
@@ -112,24 +120,28 @@ export function startFeed(o: FeedOpts): () => void {
 		try {
 			const r = await o.list();
 			if (stopped) return;
-			far = !!r.builder;
+			far = !!r.builder; signedOut = false;
 			rows = r.requests;
 			stale = false;
 			o.onRows(rows, !!r.next_cursor);
 			// An event landed while the list was in flight: the list may predate it.
 			if (touched) again = true;
 		} catch (e) {
-			far ||= !!farTrouble(e) || noRight(e);
+			far ||= !!farTrouble(e) || noRight(e); signedOut = isUnauth(e);
 			// The stream's state shows an outage. An answer that says no is not asked for again.
-			if (stale && !stopped && !refused(e)) recheck = schedule(() => { recheck = null; void load(); }, RETRY);
+			if (stale && !stopped && !refused(e)) later(RETRY);
 		} finally { inflight = false; }
 		if (stopped) return;
 		if (again) { again = false; void load(); }
-		else if (!recheck && far) recheck = schedule(() => { recheck = null; void load(); }, FAR_RELOAD);
-		else if (!recheck && rows.some((r) => r.state === 'queued')) recheck = schedule(() => { recheck = null; void load(); }, QUEUED_RELOAD);
+		else if (recheck || signedOut) return;
+		else if (far) later(FAR_RELOAD);
+		else if (rows.some((r) => r.state === 'queued')) later(QUEUED_RELOAD);
 	}
 
 	const reread = () => { stale = true; void load(); };
+	// Signed in again in another window, this page was never hidden, and its stream may have stayed open.
+	const focus = () => { if (signedOut) reread(); };
+	win?.addEventListener('focus', focus);
 	const sub: StreamSub = {
 		down: o.onDown,
 		shown: () => { reread(); o.onShown?.(); },
@@ -160,5 +172,5 @@ export function startFeed(o: FeedOpts): () => void {
 
 	void load();
 	const unsubscribe = stream.subscribe(sub);
-	return () => { stopped = true; recheck?.(); unsubscribe(); };
+	return () => { stopped = true; recheck?.(); win?.removeEventListener('focus', focus); unsubscribe(); };
 }

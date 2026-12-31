@@ -109,6 +109,9 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		return fail(1, err)
 	}
 	defer lock.Close()
+	if err := front.ClearSpool(filepath.Join(state, "spool")); err != nil {
+		logf("cuttle serve: uploads that were left: %v", err)
+	}
 	dir := follow.OpenDir(state)
 	fo := &follow.Follower{Dir: dir, Poll: *f.poll, Logf: logf}
 	if err := fo.Open(); err != nil {

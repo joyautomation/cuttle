@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -102,6 +103,8 @@ func (f *Filer) Create(ctx context.Context, unit string, in api.CreateInput) (ap
 		}
 		out.Front = pageOf(out.Front)
 		return out, nil
+	case status >= 200 && status < 300: // no builder says this
+		return out, errNoAnswer
 	}
 	code := codeOf(data)
 	switch {
@@ -306,15 +309,26 @@ func checked(l api.FiledList) api.FiledList {
 		if len(out.Requests) == maxRows {
 			break
 		}
-		if !store.ValidID(r.ID) || !word.MatchString(string(r.State)) || r.Waiting != "" && !word.MatchString(r.Waiting) || len(r.Unit) > 64 {
+		if !store.ValidID(r.ID) || !word.MatchString(string(r.State)) || r.Waiting != "" && !word.MatchString(r.Waiting) || len(r.Unit) > 64 || plain(r.Unit) != r.Unit {
 			continue
 		}
+		r.Title = plain(r.Title)
 		if t := []rune(r.Title); len(t) > 200 {
 			r.Title = string(t[:200])
 		}
 		out.Requests = append(out.Requests, r)
 	}
 	return out
+}
+
+// plain is s without what can make it read other than it is written, as the front cleans a title.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // pageOf is front when it is an http(s) origin and nothing more, or else "".

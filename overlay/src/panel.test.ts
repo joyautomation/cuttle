@@ -272,6 +272,10 @@ describe('an instance that passes its requests on', () => {
 		expect(l.requests.map(farState)).toEqual(['Queued · waits for a pool runner, or for a person on the builder to pick it up', 'Ready for review']);
 		expect(farState({ ...l.requests[0], waiting: 'labels' })).toBe('Queued · no runner with its labels');
 	});
+	it.each(['approved-by-the-owner', 'constructor', '__proto__'])('never shows the builder\'s own word %s', (w) => {
+		expect(farState({ ...l.requests[1], state: w as never })).toBe('Unknown state');
+		expect(farState({ ...l.requests[0], waiting: w })).toBe('Queued · waiting for a runner');
+	});
 	it('knows the builder\'s troubles from its own', () => {
 		const e = (code: string) => new ApiError(503, { code: code as never, message: 'why' });
 		expect(['no_builder', 'not_taken', 'busy', 'internal', 'wrong_state'].map((c) => farTrouble(e(c)))).toEqual(['why', 'why', 'why', '', '']);
@@ -293,5 +297,43 @@ describe('an instance that passes its requests on', () => {
 		await flush();
 		expect(timers.filter((t) => t.ms === FAR_RELOAD)).toHaveLength(3); // a list of its own is not read again
 		stop();
+	});
+	it('is not read on a timer while hidden or signed out, and is again when shown or signed in', async () => {
+		let visibility = 'visible', change = () => {}, focus = () => {}, n = 0, out = false;
+		const doc = { get visibilityState() { return visibility as DocumentVisibilityState; }, addEventListener: (_: string, f: unknown) => { change = f as () => void; }, removeEventListener: () => {} };
+		const win = { addEventListener: (_: string, f: unknown) => { focus = f as () => void; }, removeEventListener: () => { focus = () => {}; } };
+		let timers: { fn: () => void; ms: number }[] = [];
+		const stop = startFeed({ base: '', ES: FakeES as never, doc, win, onRows: () => {}, onDown: () => {},
+			list: () => { n++; return out ? Promise.reject(new ApiError(401, { code: 'unauthenticated', message: '' })) : Promise.resolve(l); },
+			schedule: (fn, ms) => { const t = { fn, ms }; timers.push(t); return () => { timers = timers.filter((x) => x !== t); }; } });
+		// what waits, apart from the stream's own, runs out
+		const later = async () => { await new Promise((r) => setTimeout(r, 0)); const mine = timers.filter((t) => t.ms > 1000); timers = []; mine.forEach((t) => t.fn()); await new Promise((r) => setTimeout(r, 0)); return n; };
+		expect(await later()).toBe(2);
+		focus(); // nothing to find out
+		expect(n).toBe(2);
+		visibility = 'hidden'; change();
+		expect([await later(), await later()]).toEqual([2, 2]);
+		visibility = 'visible'; change();
+		expect(n).toBe(3);
+		expect(await later()).toBe(4);
+		out = true;
+		expect([await later(), await later()]).toEqual([5, 5]);
+		focus(); // still signed out
+		expect([await later(), await later()]).toEqual([6, 6]);
+		out = false;
+		focus();
+		expect(n).toBe(7);
+		expect(await later()).toBe(8);
+		out = true;
+		expect([await later(), await later()]).toEqual([9, 9]);
+		out = false;
+		visibility = 'hidden'; change(); visibility = 'visible'; change();
+		expect(n).toBe(10);
+		expect(await later()).toBe(11);
+		out = true;
+		expect(await later()).toBe(12);
+		stop();
+		focus(); // nobody listens any more
+		expect(n).toBe(12);
 	});
 });

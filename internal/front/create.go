@@ -205,6 +205,29 @@ func readCapped(r io.Reader, max int64) ([]byte, error) {
 	return b, nil
 }
 
+// uploadPrefix starts the name of each file that spool makes.
+const uploadPrefix = "cuttle-upload-"
+
+// ClearSpool removes the uploads that a process which was killed left in dir. The caller holds
+// the state directory's lock and takes no upload yet. Links are not followed, and stay.
+func ClearSpool(dir string) error {
+	switch i, err := os.Lstat(dir); {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !i.IsDir():
+		return nil
+	}
+	left, err := os.ReadDir(dir)
+	for _, e := range left {
+		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), uploadPrefix) {
+			err = errors.Join(err, os.Remove(filepath.Join(dir, e.Name())))
+		}
+	}
+	return err
+}
+
 func spool(p *multipart.Part, name, dir string) (api.Upload, *os.File, error) {
 	ct, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
 	ext := strings.ToLower(filepath.Ext(p.FileName()))
@@ -217,7 +240,7 @@ func spool(p *multipart.Part, name, dir string) (api.Upload, *os.File, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return api.Upload{}, nil, err
 	}
-	fl, err := os.CreateTemp(dir, "cuttle-upload-")
+	fl, err := os.CreateTemp(dir, uploadPrefix)
 	if err != nil {
 		return api.Upload{}, nil, err
 	}

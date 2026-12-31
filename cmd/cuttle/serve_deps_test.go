@@ -188,3 +188,43 @@ func TestServeRefusesAStrayWord(t *testing.T) {
 		t.Errorf("%v %s", err, out)
 	}
 }
+
+// Both kinds of serve remove the uploads that a killed one left, but not those of one that runs.
+func TestServeClearsTheSpool(t *testing.T) {
+	if a := os.Getenv("CUTTLE_CLEAR_SPOOL"); a != "" {
+		os.Exit(runServe(strings.Split(a, " ")))
+	}
+	for kind, args := range map[string]string{"builder": "--repo /no/repo", "follower": "--follow file:///no/repo"} {
+		state := t.TempDir()
+		left := filepath.Join(state, "spool", "cuttle-upload-1")
+		if err := os.Mkdir(filepath.Dir(left), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(left, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Neither comes as far as an address to listen on.
+		serve := func() string {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestServeClearsTheSpool$")
+			cmd.Env = append(os.Environ(), "CUTTLE_TOKEN="+strings.Repeat("t0k3n-", 8), "CUTTLE_INSTANCE=plc-1", "CUTTLE_CLEAR_SPOOL=--state "+state+" --naut /no/naut "+args)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Errorf("%s: it served: %s", kind, out)
+			}
+			return string(out)
+		}
+		_, lock, err := openState(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := serve()
+		if _, err := os.Stat(left); err != nil {
+			t.Errorf("%s beside a running one: %v %s", kind, err, out)
+		}
+		lock.Close()
+		out = serve()
+		if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: %v %s", kind, err, out)
+		}
+	}
+}
