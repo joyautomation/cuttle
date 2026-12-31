@@ -3,7 +3,7 @@ import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
-export interface Beside { round: number; background: string; questions: string[]; /** when it asked, and what came after */ say: string }
+export interface Beside { round: number; background: string; questions: string[]; /** when it asked, and what came after */ say: string; /** leftOutLine of that round */ left?: string }
 
 /** What the agent asked beside a change, which nobody had to answer: the reviewer must see it. It is what the newest round
  * that asked any asked, whatever ran after it. The brief goes by the same rule (AskedBeside in internal/builder/text.go).
@@ -15,8 +15,16 @@ export function askedBeside(d: Detail): Beside | undefined {
 	const t = (s?: string) => Date.parse(s ?? '');
 	// A comment counts once a round that started after it has made its change.
 	const since = d.comments.some((c) => t(c.at) >= t(r.ended_at ?? r.started_at) && d.rounds.some((x) => x.n > r.n && x.commit && t(x.started_at) >= t(c.at)));
-	const say = !later ? 'The agent asked this and made the change without waiting for an answer.' : `Asked in round ${r.n}${since ? ', not asked again since your comment' : ''}.`;
-	return { round: r.n, background: r.questions_background ?? '', questions: r.questions, say };
+	const say = !later ? `Asked in round ${r.n}, together with the change.` : `Asked in round ${r.n}${since ? ', not asked again since your comment' : ''}.`;
+	return { round: r.n, background: r.questions_background ?? '', questions: r.questions, say, left: leftOutLine(r) };
+}
+
+/** What became of the new files that held nothing, in a round that only asked. */
+export function leftOutLine(r?: Round): string | undefined {
+	const f = r?.left_out ?? [];
+	if (!f.length) return undefined;
+	const names = f.slice(0, 12).map((x) => `"${clean(x)}"`).join(', ') + (f.length > 12 ? ` and ${f.length - 12} more` : '');
+	return f.length === 1 ? `The agent also left a new file with nothing in it. Cuttle left it out: ${names}.` : `The agent also left ${f.length} new files with nothing in them. Cuttle left them out: ${names}.`;
 }
 
 /** The line beside Approve. */

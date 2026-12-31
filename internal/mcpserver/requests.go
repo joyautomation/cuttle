@@ -94,6 +94,7 @@ type requestView struct {
 	Questions    []question   `json:"questions"`
 	AskedIn      int          `json:"questions_asked_in_round,omitempty"`
 	Background   *words       `json:"questions_background,omitempty"`
+	LeftOut      []words      `json:"empty_files_left_out,omitempty"`
 	Plan         *planView    `json:"plan,omitempty"`
 	Summary      *words       `json:"summary,omitempty"`
 	Assumptions  []words      `json:"assumptions"`
@@ -487,6 +488,7 @@ func viewRequest(d api.Detail) requestView {
 	if q != nil {
 		v.Questions = askedIn(rm, q.Questions)
 		v.Background = rm.fit(rm.quote(byAgent, q.QuestionsBackground, 3000))
+		v.LeftOut = quotes(byAgent, q.LeftOut[:min(len(q.LeftOut), 12)], 300)
 	}
 	v.Plan = viewPlan(rm, d)
 	var flags []flagView

@@ -125,13 +125,15 @@ test('a real questions file at phone width: three titles, three boxes, the rest 
 	await page.setViewportSize({ width: 390, height: 844 });
 	const split = JSON.parse(readFileSync(new URL('../../internal/builder/testdata/questions-headings.json', import.meta.url), 'utf8'));
 	const round = fake.state.details['r-qreal'].rounds[0];
-	Object.assign(round, { questions: split.questions, questions_background: split.background });
+	Object.assign(round, { questions: split.questions, questions_background: split.background, left_out: ['units/tank/programs/a-trial-with-a-long-name.st'] });
 	await page.goto(fake.front + '/_cuttle/#/requests/r-qreal');
 	const asked = page.locator('section[aria-label="Questions"]');
 	await expect(asked.locator('textarea')).toHaveCount(3);
 	for (const title of ['Q1. Should the low-tank alarm', 'Q2. What level', 'Q3. (Minor) How']) await expect(asked.locator('label b', { hasText: title })).toBeVisible();
 	await expect(asked).toContainText('What I found');
 	await expect(asked).toContainText('Stopping here until Q1 and Q2 are answered.');
+	await expect(asked).toContainText('Cuttle left it out: "units/tank/programs/a-trial-with-a-long-name.st".');
+	if (process.env.SHOTS) await asked.screenshot({ path: `${process.env.SHOTS}/left-out-390.png` });
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	// "Use all proposals" answers all three
 	await asked.locator('textarea').nth(1).fill('60 percent');

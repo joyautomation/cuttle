@@ -138,8 +138,8 @@ func TestUnits(t *testing.T) {
 func TestBriefNamesTheAllowedCommands(t *testing.T) {
 	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
 	brief := Brief(r, r.Rounds[0], "", "", false, true, false)
-	if s := Brief(r, r.Rounds[0], "", "", false, false, false); strings.Contains(s, CheckCommand) {
-		t.Errorf("%s stands in the brief of a runner that can't be told of it", CheckCommand)
+	if s := Brief(r, r.Rounds[0], "", "", false, false, false); strings.Contains(s, CheckCommand) || strings.Contains(s, RemoveCommand) {
+		t.Errorf("%s or %s stands in the brief of a runner that can't be told of it", CheckCommand, RemoveCommand)
 	}
 	var named []string
 	for _, m := range regexp.MustCompile("(?m)^- `(naut [a-z]+) units/<unit>`$").FindAllStringSubmatch(brief, -1) {
@@ -147,6 +147,9 @@ func TestBriefNamesTheAllowedCommands(t *testing.T) {
 	}
 	if strings.Contains(brief, "\n- `"+CheckCommand+"`\n") { // exactly so, with nothing after it
 		named = append(named, CheckCommand)
+	}
+	if strings.Contains(brief, " `"+RemoveCommand+" <file>`: one file") {
+		named = append(named, RemoveCommand+":*")
 	}
 	key := claude.New(nil, nil)
 	sub := claude.New(nil, nil)

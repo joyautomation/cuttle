@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,7 +118,7 @@ func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
 	}
 	b, _ := os.ReadFile(p)
 	var raw map[string]any
-	if err := json.Unmarshal(b, &raw); err != nil || len(raw) != 3 {
+	if err := json.Unmarshal(b, &raw); err != nil || len(raw) != 4 || strings.Contains(string(b), "a secret of nobody") {
 		t.Errorf("%v: %s", err, b)
 	}
 	g, err := system.ReadGiven(p)
@@ -125,6 +127,10 @@ func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
 	}
 	if g.Cuttle != "test" || strings.Contains(strings.Join(g.Units, " "), "fresh") || !reflect.DeepEqual(g.Unkept["lift"], system.Marks{Names: []string{"Old"}}) {
 		t.Errorf("%s", b)
+	}
+	// But the files are those of the tree that the round starts from: what an earlier round made isn't this one's.
+	if want := slices.Sorted(maps.Keys(files)); !slices.Equal(slices.Sorted(slices.Values(g.Files)), want) || !slices.Contains(want, "units/fresh/nautilus.yaml") {
+		t.Errorf("files %q, not %q", g.Files, want)
 	}
 	diffs, err := e.ws.Diff(e.ctx, base, parent)
 	if err != nil {

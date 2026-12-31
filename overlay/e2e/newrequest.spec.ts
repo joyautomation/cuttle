@@ -190,14 +190,15 @@ test('while it is sent, the text cannot be changed', async ({ page }) => {
 for (const size of [PHONE, DESK]) test(`questions beside a change at ${size.width} are on the card in review`, async ({ page }) => {
 	await page.setViewportSize(size);
 	const d = fake.state.details['r-20261209-0007'];
-	Object.assign(d.rounds.at(-1), { questions: ['**Tank width.** Proposal: 8 m.\n\n#### Question 7', 'What on a lost level signal? <img src=x onerror=alert(1)>'], questions_background: 'I built on my proposals.' });
+	Object.assign(d.rounds.at(-1), { questions: ['**Tank width.** Proposal: 8 m.\n\n#### Question 7', 'What on a lost level signal? <img src=x onerror=alert(1)>'], questions_background: 'I built on my proposals.', left_out: ['units/tank/programs/a-trial-with-a-long-name.st'] });
 	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
 	const open = page.locator('section[aria-label="Questions beside the change"]');
 	await expect(open).toContainText('Question 1');
 	await expect(open).toContainText('Tank width.');
 	await expect(open).toContainText('<img src=x');
 	await expect(open).toContainText('I built on my proposals.');
-	await expect(open).toContainText("without waiting for an answer. To answer, comment with the question's number");
+	await expect(open).toContainText('Cuttle left it out: "units/tank/programs/a-trial-with-a-long-name.st".');
+	await expect(open).toContainText(`Asked in round ${d.rounds.at(-1).n}, together with the change. To answer, comment with the question's number`);
 	// Only Cuttle's own numbers are headings outside the agent's box.
 	await expect(open.locator('h4:not(.said *)')).toHaveText(['Question 1', 'Question 2']);
 	await expect(open.locator('.said h4')).toHaveText('Question 7');

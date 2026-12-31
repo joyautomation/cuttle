@@ -3,7 +3,7 @@
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
 	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
-	import { askedBeside, besideText, drawingLine, drawingNotes } from './card';
+	import { askedBeside, besideText, leftOutLine, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
 	import { newDraft, type Draft } from './drafts.svelte';
@@ -368,6 +368,7 @@
 		<section aria-label="Questions">
 			<h3>Questions</h3>
 			{#if round?.questions_background}<Prose text={round.questions_background} />{/if}
+			{#if leftOutLine(round)}<p class="notice">{leftOutLine(round)}</p>{/if}
 			{#each questions as q, i}
 				<label><Prose text={q} /><textarea rows="2" bind:value={draft.answers[i]}></textarea></label>
 			{/each}
@@ -384,6 +385,7 @@
 			<h3>Questions beside the change</h3>
 			<p class="notice">{beside.say}{#if d.state === 'review'}{' '}To answer, comment with the question's number: that starts another round.{/if}</p>
 			{#if beside.background}<div class="said"><Prose text={beside.background} /></div>{/if}
+			{#if beside.left}<p class="notice">{beside.left}</p>{/if}
 			{#each beside.questions as q, i}<h4>Question {i + 1}</h4><div class="said"><Prose text={q} /></div>{/each}
 		</section>
 	{/if}

@@ -32,6 +32,10 @@ var AgentCommands = []string{"naut check units/<unit>", "naut test units/<unit>"
 // (offersCheck): another one's rules may not be the gate's.
 const CheckCommand = "cuttle check"
 
+// RemoveCommand takes away a file that the agent made in the same round. It is named with CheckCommand, whose file
+// also says what was there before.
+const RemoveCommand = "cuttle remove"
+
 // Brief is the fixed template Everything in it is for the agent;
 // none of it goes into a commit. guide: the round has naut's guide (GuideFile). plan: it may
 // bring a list of steps instead of a change (offersPlan).
@@ -100,6 +104,9 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 			}
 			if len(x.Gate) == 0 {
 				b.WriteString(" no gate result.")
+			}
+			if len(x.LeftOut) > 0 {
+				fmt.Fprintf(&b, " Cuttle left these new files out of what came of it, since they held nothing: %s.", quotedNames(x.LeftOut))
 			}
 			b.WriteString("\n")
 		}
@@ -209,6 +216,7 @@ You may run these in the shell, and naut is installed. Run those with <unit> for
 	}
 	if check {
 		fmt.Fprintf(&b, "- `%s`\n\nThe last one takes no unit and no folder: it looks at the whole tree by Cuttle's own rules, for system.yaml, for what is kept over a restart and for the drawing of a mimic. Run it last. The checks refuse what it calls an error. A warning about a drawing is worth mending now.\n", CheckCommand)
+		fmt.Fprintf(&b, "\nA file that you made in this round and don't need, such as one that tried something out, goes with `%s <file>`: one file, by its path from the root of the tree. It refuses a file that was there when the round began. Leave no such file behind.\n", RemoveCommand)
 	}
 	b.WriteString(`
 Run each as a command of its own, from the root of the tree, with nothing before or after it: no other command, pipe, redirect or variable.

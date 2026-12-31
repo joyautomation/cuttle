@@ -72,6 +72,8 @@ func TestTheQuestionsAreTheCards(t *testing.T) {
 	round := func(n int, commit string, qs ...string) store.Round {
 		return store.Round{N: n, Commit: commit, Questions: qs, QuestionsBackground: map[bool]string{true: "about " + commit}[len(qs) > 0]}
 	}
+	left := round(1, "", "How wide?")
+	left.LeftOut = []string{"units/lift/trial.st"}
 	answered := []store.Answer{{Round: 1, Q: "How wide?", A: "8 m"}}
 	for _, c := range []struct {
 		what    string
@@ -89,6 +91,7 @@ func TestTheQuestionsAreTheCards(t *testing.T) {
 		{"they wait for an answer", store.Questions, []store.Round{round(1, "c1", "How wide?"), round(2, "", "Which pump?")}, nil, 2, "Which pump?"},
 		{"no change yet, and they wait", store.Questions, []store.Round{round(1, "", "How wide?")}, nil, 1, "How wide?"},
 		{"a plan waits", store.Questions, []store.Round{round(1, "c1", "How wide?"), round(2, "")}, nil, 0, ""},
+		{"beside an empty file", store.Questions, []store.Round{left}, nil, 1, "How wide?"},
 		{"answered", store.Review, []store.Round{round(1, "", "How wide?"), round(2, "c2")}, answered, 0, ""},
 		{"answered, and the next round waits", store.Queued, []store.Round{round(1, "c1", "How wide?")}, answered, 0, ""},
 		{"there is no change", store.Rejected, []store.Round{round(1, "", "How wide?")}, nil, 0, ""},
@@ -105,6 +108,9 @@ func TestTheQuestionsAreTheCards(t *testing.T) {
 		}
 		if c.in > 0 && (v.Questions[0].Number != 1 || !strings.Contains(v.Questions[0].Text.Text, c.want)) {
 			t.Errorf("%s: %+v", c.what, v.Questions[0])
+		}
+		if want := c.what == "beside an empty file"; strings.Contains(s, "empty_files_left_out") != want || want && (len(v.LeftOut) != 1 || !strings.Contains(v.LeftOut[0].Text, "units/lift/trial.st")) {
+			t.Errorf("%s: left out %+v", c.what, v.LeftOut)
 		}
 	}
 }
