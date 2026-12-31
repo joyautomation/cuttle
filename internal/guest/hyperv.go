@@ -137,9 +137,21 @@ func (h *Host) checkVMBus() error {
 }
 
 func (h *Host) checkDaemons() error {
+	name, err := h.running(hostDaemons)
+	if err != nil {
+		return fmt.Errorf("whether a program here exchanges data with the Windows host is unknown: %w", err)
+	}
+	if name != "" {
+		return fmt.Errorf("%s runs here, which exchanges data with the Windows host: take the package linux-cloud-tools out of this guest", name)
+	}
+	return nil
+}
+
+// running is the first of the names, as the kernel has them, that a program here runs under, or "".
+func (h *Host) running(names []string) (string, error) {
 	procs, err := h.dir("/proc")
 	if err != nil {
-		return fmt.Errorf("can't read the list of programs that run: %w", err)
+		return "", fmt.Errorf("can't read the list of programs that run: %w", err)
 	}
 	others := false
 	for _, p := range procs {
@@ -151,17 +163,17 @@ func (h *Host) checkDaemons() error {
 			continue // it has ended
 		}
 		if err != nil {
-			return fmt.Errorf("can't read the list of programs that run: %w", err)
+			return "", fmt.Errorf("can't read the list of programs that run: %w", err)
 		}
 		others = others || p == "1"
-		if name = strings.TrimSpace(name); slices.Contains(hostDaemons, name) {
-			return fmt.Errorf("%s runs here, which exchanges data with the Windows host: take the package linux-cloud-tools out of this guest", name)
+		if name = strings.TrimSpace(name); slices.Contains(names, name) {
+			return name, nil
 		}
 	}
 	if !others {
-		return errors.New("/proc doesn't show the programs of other accounts, so whether one exchanges data with the Windows host is unknown")
+		return "", errors.New("/proc doesn't show the programs of other accounts")
 	}
-	return nil
+	return "", nil
 }
 
 // checkVsock: sockets to services on the Windows host. That one call fails

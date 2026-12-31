@@ -266,6 +266,20 @@ starts() {
   sudo umount /mnt/ci
   sudo rmdir /mnt/ci
 
+  # Not Lima's, but the kernel gives it the same name.
+  step "a program with the name of Lima's agent runs: the runner refuses"
+  cp /bin/sleep /tmp/lima-guestagent
+  /tmp/lima-guestagent 300 &
+  local agent=$!
+  user reset-failed cuttle-runner 2>/dev/null || true
+  user start cuttle-runner
+  until_true 60 "exit code 5" sh -c "sudo systemctl --user -M cuttle@ show -p ExecMainStatus --value cuttle-runner | grep -qx 5"
+  log | tail -n 2
+  log | grep -F -- "--guest=lima: " | grep -qF "(lima-guestagent) runs here" || die "it ended for another reason"
+  user stop cuttle-runner
+  kill $agent
+  rm /tmp/lima-guestagent
+
   step "which exit codes start it again"
   for code in 1 2 5 3 4; do
     printf '[Service]\nExecStart=\nExecStart=/bin/sh -c "exit %s"\nRestartSec=1\n' $code | dropin

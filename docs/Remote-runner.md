@@ -175,14 +175,14 @@ from your own files, if none of them are in it. [A script makes one](#make-the-v
 **Not ready yet: no runner has worked on a real Mac, so in this version none starts in a virtual machine on Apple's virtualization,** with `--guest=lima` or without. A Linux machine that isn't on a Mac is
 the way until then. What follows is what is there so far. We looked at such machines on one Mac (Apple's processor, macOS 27.0.1, Lima 2.3.2), each right after its
 first start: at what is mounted in them, and at the runner's account. The checks below pass for what we saw in the one made as this page says, and refuse one with the Mac's home or one folder in it.
-Nobody has tried the script, a runner or a request there, a second start, sleep, or a Mac with an Intel processor.
+Nobody has tried the script, a runner or a request there, a second start, sleep, a Mac with an Intel processor, or a machine made with `--plain`, which this page asks for now.
 
 - **On a Mac, with [Lima](https://lima-vm.io)** (2.3 or later, `vz`): the runner's option is `--guest=lima`, which refuses every machine for now. The checks behind it, before each request:
-  that no folder of the Mac is mounted, that its files are on the machine's own disk, and that its account has no way to root:
+  that no folder of the Mac is mounted, that Lima's agent isn't there (see `--plain` [below](#make-the-virtual-machine-on-a-mac)), that its files are on the machine's own disk, and that its account has no way to root:
   a group of its own and no other, no capabilities, no Docker, and `NoNewPrivileges=yes` in its systemd unit. At the start and then about once an
   hour it also asks `sudo` and the user database: no rule of `sudo` may work without a password, not even for one command. If a
   check fails or can't be made, it says why and ends with exit code 5. While a request is worked on nothing is checked. It can't
-  see the Mac's settings, such as Lima's `hostLoopback`. The account needs a systemd user manager (`loginctl enable-linger <account>`):
+  see the Mac's settings, such as Lima's `hostLoopback` or a port that somebody forwards there. The account needs a systemd user manager (`loginctl enable-linger <account>`):
   the runner asks `sudo` by way of it, and that takes systemd 254 or later (Ubuntu 24.04 has 255).
   The script below makes the account and the unit so. By hand, make the account with `useradd -m`: Ubuntu's `adduser` also puts it
   into the group `users`, and an account in a second group is refused.
@@ -200,13 +200,13 @@ Nobody has tried the script, a runner or a request there, a second start, sleep,
 ### Make the virtual machine on a Mac
 
 **It isn't ready yet** (see above). CI runs the script, and the runner's checks, in a virtual machine on x86-64 Linux that has the names
-of a Mac's. On a real Mac only `limactl create` and `limactl start` below were tried, with other sizes.
+of a Mac's. On a real Mac only `limactl create` and `limactl start` below were tried, with other sizes and without `--plain`.
 
 Do steps 1 and 2 first. Then, on the Mac, make a machine that shares no folder with it and has no program for containers:
 
 ```sh
 brew install lima
-limactl create --name=cuttle --vm-type=vz --mount-none --containerd=none '--set=.networkOpts.hostLoopback = false' \
+limactl create --name=cuttle --vm-type=vz --plain --mount-none --containerd=none '--set=.networkOpts.hostLoopback = false' \
   --cpus=4 --memory=8 --disk=60 template:ubuntu-24.04
 limactl start cuttle
 ```
@@ -214,9 +214,14 @@ limactl start cuttle
 `hostLoopback = false` (Lima 2.3 or later) keeps the machine away from programs that listen only on the Mac itself. The runner
 can't check that. What the Mac offers to its whole network the machine still reaches, like any other computer there.
 
-**The other direction stays open: Lima forwards the machine's ports to the Mac.** By the source of Lima 2.3.2 (we haven't tried it), when any program in the machine listens on a TCP or UDP port,
-on `127.0.0.1`, `::1` or all addresses, Lima opens the same port on the Mac's own `127.0.0.1` and passes connections in. Only ssh's ports are left out. A program that got out of
-the sandbox could so pose as a local service that your browser or your tools trust at `localhost`. No setting on this page closes that, and the runner doesn't check it.
+**`--plain` closes the other direction.** Without it Lima forwards the machine's ports to the Mac: when any program in the machine listens on a TCP or UDP port, on `127.0.0.1`, `::1` or all
+addresses, Lima opens the same port on the Mac's own `127.0.0.1` and passes connections in. A program that got out of the sandbox could so pose as a local service that your browser or
+your tools trust at `localhost`. With `--plain` there is no agent of Lima's in the machine, and the Mac's side doesn't look for ports. All this is by the source of Lima 2.3.2; we haven't tried it.
+
+- **The runner refuses a machine that has Lima's agent.** `--plain` counts only when a machine is made, so make that one anew.
+- **Add no `portForwards` with `static: true`.** Lima sets those up with `--plain` too, and the runner can't see them.
+- **A rule with `ignore: true` is no way around `--plain`.** As one would write it, it doesn't cover programs that listen on all addresses, and those are still forwarded.
+- Lima no longer sets the machine's clock. Ubuntu does that itself, over the network. After the Mac slept, the clock can be behind for a while.
 
 Put Cuttle's archive for `linux_arm64` (`linux_amd64` on an Intel Mac) into it. Check it first, as the README says:
 

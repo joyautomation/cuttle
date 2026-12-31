@@ -4,6 +4,9 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -31,7 +34,14 @@ func checkLima(t *testing.T, mounts, vm string) error {
 
 func limaHost(t *testing.T, mounts, vm string) *Host {
 	t.Helper()
-	h := good(t, map[string]string{"proc/self/mountinfo": mounts})
+	return limaHostWith(t, mounts, vm, nil)
+}
+
+func limaHostWith(t *testing.T, mounts, vm string, files map[string]string) *Host {
+	t.Helper()
+	all := map[string]string{"proc/self/mountinfo": mounts, "proc/1/comm": "systemd\n", "proc/77/comm": "sshd\n"}
+	maps.Copy(all, files)
+	h := good(t, all)
 	h.AllowUntried = true
 	h.Container = func(context.Context) (string, error) { return "none", nil }
 	h.VM = func(context.Context) (string, error) { return vm, nil }
@@ -51,8 +61,17 @@ func TestLimaIsUntried(t *testing.T) {
 		says   string
 	}{
 		"another mark": {func(h *Host) { h.VM = func(context.Context) (string, error) { return "qemu", nil } }, `"qemu"`},
-		"no kernel":    {func(h *Host) { h.Root = t.TempDir() }, "osrelease"},
-		"a container":  {func(h *Host) { h.Container = func(context.Context) (string, error) { return "systemd-nspawn", nil } }, `"systemd-nspawn"`},
+		"WSL": {func(h *Host) {
+			if err := os.MkdirAll(filepath.Join(h.Root, "run/WSL"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(h.Root, "run/WSL/1_interop"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "this is WSL"},
+		"an empty answer": {func(h *Host) { h.Container = func(context.Context) (string, error) { return "", nil } }, `--container says ""`},
+		"no kernel":       {func(h *Host) { h.Root = t.TempDir() }, "osrelease"},
+		"a container":     {func(h *Host) { h.Container = func(context.Context) (string, error) { return "systemd-nspawn", nil } }, `"systemd-nspawn"`},
 		"no answer to it": {func(h *Host) {
 			h.Container = func(context.Context) (string, error) { return "", errors.New("not found") }
 		}, "whether this is a container"},
@@ -154,6 +173,13 @@ func TestLimaDiskIsForRootAlone(t *testing.T) {
 	} {
 		refused(t, with, checkLima(t, strings.Replace(limaOurs, disk, with, 1), "apple"), "--guest=lima: ", "/mnt/lima-cidata is mounted "+says)
 	}
+	// Without this one the disk's own modes count, and not dmode.
+	if strings.Count(limaOurs, "overriderockperm") != 1 {
+		t.Fatal("the capture's disk has other options")
+	}
+	for _, with := range []string{"norock", "xoverriderockperm", "overriderockperm=0"} {
+		refused(t, with, checkLima(t, strings.Replace(limaOurs, "overriderockperm", with, 1), "apple"), "--guest=lima: ", "/mnt/lima-cidata is mounted without overriderockperm")
+	}
 	// The mount's own options say nothing about who can read it, and a second
 	// disk over the first is looked at too.
 	const second = "92 67 253:32 / /mnt/lima-cidata ro,uid=0,dmode=700 - iso9660 /dev/vdc ro\n"
@@ -167,5 +193,27 @@ func TestLimaDiskIsForRootAlone(t *testing.T) {
 	}
 	if err := checkLima(t, strings.Join(none, ""), "apple"); err != nil {
 		t.Errorf("without the disk: %v", err)
+	}
+}
+
+// Lima's agent, by which a port here gets to the Mac, isn't in a guest that was made with --plain.
+func TestLimaAgent(t *testing.T) {
+	for _, c := range []struct {
+		what, file, text string
+		says             string
+	}{
+		{"it runs", "proc/88/comm", "lima-guestagent\n", "(lima-guestagent) runs here, and through it any program here can open ports on the Mac: make the guest anew with --plain"},
+		{"its program", "usr/local/bin/lima-guestagent", "x", "installed here (/usr/local/bin/lima-guestagent)"},
+		{"its unit", "etc/systemd/system/lima-guestagent.service", "x", "installed here (/etc/systemd/system/lima-guestagent.service)"},
+		{"others' programs hidden", "proc/1/comm", "ABSENT", "whether Lima's agent runs here is unknown"},
+		{"a program that can't be read", "proc/88/comm/x", "", "whether Lima's agent runs here is unknown"},
+		{"a place that can't be read", "usr/local/bin", "a file", "can't tell whether Lima's agent is installed here"},
+	} {
+		refused(t, c.what, check(t, limaHostWith(t, limaOurs, "apple", map[string]string{c.file: c.text}), "lima"), "--guest=lima: ", c.says)
+	}
+	// One that only looks like it, and one that has ended.
+	h := limaHostWith(t, limaOurs, "apple", map[string]string{"proc/88/comm": "lima-guest\n", "proc/99/x": "", "usr/local/bin/lima": ""})
+	if err := check(t, h, "lima"); err != nil {
+		t.Error(err)
 	}
 }

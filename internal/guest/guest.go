@@ -218,7 +218,7 @@ func (h *Host) Declare(ctx context.Context, name string) (*Guest, error) {
 		return nil, fmt.Errorf("--guest=%s: can't tell what this machine is: systemd-detect-virt: %v", name, err)
 	}
 	if vm != k.VM {
-		return nil, fmt.Errorf("--guest=%s: systemd-detect-virt says %q here, not %q: make the guest as docs/Remote-runner.md says, or leave --guest out if this is no guest", name, vm, k.VM)
+		return nil, fmt.Errorf("--guest=%s: systemd-detect-virt says %q here, not %q: make the guest as docs/Remote-runner.md says. Without --guest a runner checks nothing, so leave it out only on a machine that is no guest on somebody's own computer", name, vm, k.VM)
 	}
 	if k.marks != nil {
 		if err := k.marks(ctx, h); err != nil {
