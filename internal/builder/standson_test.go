@@ -565,7 +565,7 @@ func TestStandsFlagKeepsTheOtherReason(t *testing.T) {
 	// A round that nobody has approved is rebased once more, after a kill: its reasons and its paths stay, once.
 	x := store.Request{Decision: &store.Decision{Round: 1}, Rounds: []store.Round{{N: 1}, {N: 2}, {N: 3}}, Flags: []store.Flag{{Kind: store.FlagRebaseMoved, Detail: was, Paths: []string{"a", "gone"}}}}
 	again := func(changed, seen []string) store.Flag {
-		fl := rebaseFlags(x, changed, nil, nil, nil, nil, "", x.Rounds[2], seen)
+		fl := rebaseFlags(x, changed, nil, nil, nil, nil, "", nil, x.Rounds[2], seen)
 		i := slices.IndexFunc(fl, func(f store.Flag) bool { return f.Kind == store.FlagRebaseMoved })
 		if i < 0 {
 			t.Fatalf("%+v", fl)
@@ -584,7 +584,7 @@ func TestStandsFlagKeepsTheOtherReason(t *testing.T) {
 		t.Errorf("the same two: %+v", g)
 	}
 	x.Decision.Round = 2 // it was approved
-	if fl := rebaseFlags(x, nil, nil, nil, nil, nil, "", x.Rounds[2], nil); flagged(fl, store.FlagRebaseMoved) {
+	if fl := rebaseFlags(x, nil, nil, nil, nil, nil, "", nil, x.Rounds[2], nil); flagged(fl, store.FlagRebaseMoved) {
 		t.Errorf("a reason that was met: %+v", fl)
 	}
 }

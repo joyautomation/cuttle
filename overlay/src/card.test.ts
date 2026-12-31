@@ -674,7 +674,7 @@ describe('lostText', () => {
 	it('says that the values could not be put back', () => {
 		const t = lostText(unit([{ kind: 'lost-not-back' }]))!;
 		expect(t.head).toBe('What lift had saved before a version that failed could not be put back.');
-		expect(t.lines).toEqual([{ text: 'Cuttle was stopped while it put back what lift had saved before a version that failed. It could not finish that, because the copy is damaged. Check the setpoints of lift.' }]);
+		expect(t.lines).toEqual([{ text: 'Cuttle was stopped while it put back what lift had saved before a version that failed. It could not finish that: the copy is damaged or can\'t be read, or the values could not be written. Check the setpoints of lift.' }]);
 		expect(t.end).toBeUndefined();
 		expect(lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-not-back' }]))!.lines).toHaveLength(2);
 	});
@@ -1393,5 +1393,37 @@ describe('the round for the drawing', () => {
 		d.rounds[1].drawing = { state: 'no-runner' };
 		expect(drawingLine(d)).toContain('no runner was waiting');
 		expect(drawingLine(fx('detail_review'))).toBeUndefined();
+	});
+});
+
+import { newChecks, newFailed, newTwin, newUnits } from './card';
+import type { FileDiff } from './types';
+describe('a unit that the change adds', () => {
+	const file = (path: string, change: FileDiff['change'] = 'added') => ({ path, change, unified: '', binary: false }) as unknown as FileDiff;
+	const diff = (...config: FileDiff[]) => ({ screens: [], logic: [], tests: [], config, system: [file('system.yaml', 'modified')] }) as Detail['diff'];
+	it('is one whose manifest is added, and not by a revert', () => {
+		const d = diff(file('units/tank/nautilus.yaml'), file('units/tank/more.yaml'), file('units/lift/nautilus.yaml', 'modified'), file('units/lift/x/nautilus.yaml'), file('units/fan/nautilus.yaml'));
+		expect(newUnits({ diff: d })).toEqual(['fan', 'tank']);
+		expect(newUnits({ diff: d, revert_of: 'r-1' })).toEqual([]);
+		expect(newUnits({ diff: diff() })).toEqual([]);
+	});
+	it('has nothing that its checks and its twin are held against', () => {
+		expect(newChecks(['tank'])).toMatch(/^"tank" is new\. .*agrees with itself, not that it is your plant\.$/);
+		expect(newChecks(['fan', 'ta\u202enk'])).toMatch(/^"fan", "tank" are new\. /);
+		const twin = (unit: string, url = 'https://x') => ({ unit, url });
+		expect(newTwin(['tank'], [twin('tank'), twin('lift')])).toBe('"tank" is new: no unit of that name runs to compare its twin with. Judge it by itself.');
+		expect(newTwin(['fan', 'tank'], [twin('tank'), twin('fan')])).toBe('"fan", "tank" are new: no unit of those names runs to compare their twins with. Judge them by themselves.');
+		expect(newTwin(['tank'], [twin('lift')])).toBe('');
+		expect(newTwin(['tank'], [twin('tank', '')])).toBe(''); // there is none, and its note says why
+	});
+	it('has no version to go back to when it fails', () => {
+		const u = (o: object) => ({ unit: 'tank', action: 'start', ok: false, error: 'x', commit: '', rolled_back: false, at: '', ...o }) as Parameters<typeof newFailed>[2];
+		const line = '"tank" is new, so there is no version to go back to.';
+		expect(newFailed({}, ['tank'], u({}))).toBe(line);
+		const other = { unit: 'lift', commit: 'c1', has: true };
+		expect(newFailed({ apply_runs: [other, { unit: 'tank' }], undo: { of: { id: 'r-1', title: '' }, later: [] } as unknown as Detail['undo'] }, ['tank'], u({}))).toBe(line);
+		expect(newFailed({ apply_runs: [other, { unit: 'tank', commit: 'c2', has: true }] }, ['tank'], u({}))).toBe(''); // a later apply mended it
+		expect(newFailed({ undo: { of: { id: 'r-1', title: '' }, later: [], out: true } as unknown as Detail['undo'] }, ['tank'], u({}))).toBe(''); // it was reverted
+		for (const [units, o] of [[['fan'], {}], [['tank'], { ok: true }], [['tank'], { commit: 'c1' }], [['tank'], { rolled_back: true }]] as const) expect(newFailed({}, [...units], u(o))).toBe('');
 	});
 });

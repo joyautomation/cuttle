@@ -175,6 +175,11 @@ When the request needs a unit that isn't there yet:
 - Simulate it: no real driver, device or address in nautilus.yaml. A program with a task of its own plays the equipment and moves the values, so that a person can watch the unit work. Give a tag that this program writes the role state: with no driver, nothing feeds an input.
 - Test it: a file <something>_test.yaml in the unit, with a test for each thing that the request says the unit does. The checks refuse a new unit without a test.
 
+## Taking a unit away
+
+When the request takes a unit away: delete all of units/<name>, its tests too, and take its line under assign out of system.yaml. The checks refuse it when a file or the line is left, or when the unit has tests and the same change adds a unit. When something new is to take the place of a unit with tests, take the old unit away and say in the summary that the new one needs a request of its own.
+Mend the units that read its tags in the same change. Don't take a unit away that the request doesn't tell you to.
+
 ## What moves
 
 When you change a program, a manifest, a tag file or anything else that controls, and something in the unit can move or act (a pump, a valve, a heater), simulated or not, say under ## What moves what happens in each of these cases. Write one line for each, with these names:
@@ -661,6 +666,9 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 			why = append(why, k.Path+": "+k.Why)
 		}
 		detail := "a manifest's protected keys changed (" + strings.Join(why, "; ") + ")"
+		if !slices.ContainsFunc(keys, func(k KeyChange) bool { return !k.New }) {
+			detail = "the files of a unit that this adds set protected keys (" + strings.Join(why, "; ") + ")"
+		}
 		if paths > 0 {
 			detail = "a protected path changed, and " + detail
 		}
@@ -763,7 +771,8 @@ func Record(r store.Request) []byte {
 				by = " (" + byVia(a.By, a.Via) + ")"
 			}
 			q := a.Q
-			if slices.ContainsFunc(r.Rounds, func(x store.Round) bool { return x.N == a.Round && x.QuestionsContained }) {
+			// Not all answers say so themselves: those from before Contained go by their round, as they did then (Land).
+			if a.Contained || slices.ContainsFunc(r.Rounds, func(x store.Round) bool { return x.N == a.Round && x.QuestionsContained }) {
 				q = contain(q, "    ") // further in than "  A:", so none of it reads as one
 			}
 			fmt.Fprintf(&b, "- Q: %s\n  A%s: %s\n", q, by, quoteVia(a.A, a.Via, "  > "))

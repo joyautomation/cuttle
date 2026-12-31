@@ -313,11 +313,10 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 	cmd.Dir = r.cfg.Scratch
 	out, errb := gitws.Output{Most: r.most}, gitws.Output{Most: maxErrors, Drop: true}
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	// Git's https helper holds the pipes and outlives a git that was killed: without
-	// this the time limit is none. A push that it still ends does no harm: the remote
+	// Git's https helper would outlive a git that was killed, with all that the server sent. A push that
+	// is cut off so may have landed, as the server can have all of it by then, and does no harm: the remote
 	// moves a ref only from where that push read it (see refusal).
-	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	told, err := runGroup(cmd)
 	if out.Over {
 		return "", &gitErr{text: gitws.ErrTooMuch.Error(), code: -1, over: true}
 	}
@@ -326,6 +325,9 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			code = ee.ExitCode()
+		}
+		if told {
+			code = -1 // git may have ended because its helper did, which is no answer
 		}
 		if r.before != nil && gitws.NoRun(code) {
 			code = -1 // the shell's: it says nothing of what git was asked

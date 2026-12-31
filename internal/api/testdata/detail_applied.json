@@ -140,7 +140,8 @@
       "q": "Should the trip latch until reset?",
       "a": "Yes, latch it.",
       "by": "admin",
-      "via": "laptop"
+      "via": "laptop",
+      "contained": true
     },
     {
       "round": 1,

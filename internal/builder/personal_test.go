@@ -129,6 +129,9 @@ func TestTheAnswerGoesBackToItsRunner(t *testing.T) {
 	if _, err := s.Answer(e.ctx, asUser("admin"), id, api.AnswerBody{Answers: []api.QA{{Q: "Latch it?", A: "yes"}}}); err != nil {
 		t.Fatal(err)
 	}
+	if r := e.get(id); len(r.Answers) != 1 || !r.Answers[0].Contained {
+		t.Errorf("the answer doesn't say how its question is written: %+v", r.Answers)
+	}
 	if got := e.polls(poolA, poolB); got != "rt-b" {
 		t.Errorf("the answer went to %q", got)
 	}

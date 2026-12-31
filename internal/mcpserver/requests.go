@@ -82,6 +82,8 @@ type requestView struct {
 	SavedValues string   `json:"saved_values,omitempty"`
 	// OldUnsure are units that were started with what was saved before, which can be an earlier unit's.
 	OldUnsure []string `json:"may_run_with_values_of_a_deleted_unit,omitempty"`
+	// NotBack are units whose values from before a version that failed could not be put back.
+	NotBack []string `json:"old_values_could_not_be_put_back,omitempty"`
 	// NotConfirmed are units of the change that another instance runs.
 	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
 
@@ -335,7 +337,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 		Name: "get_request",
 		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, the plan of a request that became a list of steps, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
 			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
-			"The questions wait for an answer only in the state questions. In any other they stand beside the change: the agent asked them in the round questions_asked_in_round and went on without an answer, and nobody has answered them with answer_questions. " +
+			"The questions wait for an answer only in the state questions. In any other they stand beside the change: the agent asked them in the round questions_asked_in_round, and they are not waiting for an answer. A comment answers them, not answer_questions, and one may have done so already: see comments. " +
 			"truncated means something was cut or left out: the whole card is on Cuttle's front page.",
 		Annotations: readOnly("Read a request"),
 	}, authz.Get, func(ctx context.Context, c api.Caller, in requestArgs) (requestView, error) {
@@ -433,8 +435,14 @@ func viewRequest(d api.Detail) requestView {
 			v.Applied = &ok
 		}
 		for _, u := range d.Apply.Units {
-			if u.Lost != nil && slices.ContainsFunc(u.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.LostUntold }) {
+			has := func(kind string) bool {
+				return u.Lost != nil && slices.ContainsFunc(u.Lost.Lines, func(l contract.UndoneLine) bool { return l.Kind == kind })
+			}
+			if has(contract.LostUntold) {
 				v.OldUnsure = append(v.OldUnsure, name(u.Unit))
+			}
+			if has(contract.LostNotBack) {
+				v.NotBack = append(v.NotBack, name(u.Unit))
 			}
 		}
 	}

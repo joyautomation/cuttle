@@ -108,6 +108,8 @@ type KeyChange struct {
 	// Keeps is the card's line for a unit that the change only has keep more over a restart: no
 	// protected key of Path changed otherwise, or another KeyChange says so. Why is empty then.
 	Keeps string
+	// New: the change adds the unit, so its key was not changed but set.
+	New bool
 }
 
 // CaseCollision is two or more names in one tree that differ only in case, in
@@ -171,6 +173,7 @@ type GateSpec struct {
 	Units     []string // the units the change touches
 	Changed   []string // every path the change touches; empty for an empty change
 	Added     []string // the units that the change adds
+	Removed   []string // the units whose manifest the change deletes
 	// Unkept is what the units marked to be kept over a restart before the change, and nothing
 	// kept (system.Unkept). Nil: not known.
 	Unkept map[string]system.Marks

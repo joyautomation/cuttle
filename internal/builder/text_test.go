@@ -115,6 +115,15 @@ func TestFlags(t *testing.T) {
 	if len(fl) != 1 || fl[0].Kind != store.FlagProtected || strings.HasPrefix(fl[0].Detail, "a protected path changed") {
 		t.Errorf("keys only: %+v", fl)
 	}
+	// Of a unit that the change adds nothing was changed. One key of another unit, and it says so of all.
+	sets := KeyChange{Path: "units/tank/nautilus.yaml", Why: "sets: journal", New: true}
+	for want, keys := range map[string][]KeyChange{"the files of a unit that this adds set protected keys (": {sets}, "a manifest's protected keys changed (": {sets, keys[0]}} {
+		fl = Flags(r, []string{"units/tank/nautilus.yaml"}, Ingested{}, store.Round{}, keys)
+		i := slices.IndexFunc(fl, func(f store.Flag) bool { return f.Kind == store.FlagProtected })
+		if i < 0 || fl[i].Severity != store.Red || !strings.HasPrefix(fl[i].Detail, want) || !strings.Contains(fl[i].Detail, "sets: journal") {
+			t.Errorf("new: %+v", fl)
+		}
+	}
 }
 
 func TestUnits(t *testing.T) {

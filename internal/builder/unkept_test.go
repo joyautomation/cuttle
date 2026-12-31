@@ -176,7 +176,7 @@ func TestARebaseThatKeepsOtherTagsIsLookedAtAgain(t *testing.T) {
 	round := store.Round{Kind: store.RoundRebase}
 	x := store.Request{Where: store.Where{Unit: "lift"}, Rounds: []store.Round{round}, Flags: []store.Flag{{Kind: store.FlagKeepsValues, Severity: store.Info, Detail: "it keeps Mode", Paths: []string{p}}}}
 	for line, moved := range map[string]bool{"it keeps Mode": false, "it keeps Mode, Pump": true} {
-		fl := rebaseFlags(x, []string{p}, nil, []KeyChange{{Path: p, Keeps: line}}, nil, nil, "", round, []string{p})
+		fl := rebaseFlags(x, []string{p}, nil, []KeyChange{{Path: p, Keeps: line}}, nil, nil, "", nil, round, []string{p})
 		if flagged(fl, store.FlagRebaseMoved) != moved {
 			t.Errorf("%s: %+v", line, fl)
 		}

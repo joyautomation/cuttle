@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
+import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -621,7 +621,7 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		else if (l.kind === 'lost-before') {
 			const names = [...(l.names ?? []).map(clean), ...(l.more ? [`${l.more} more`] : [])].join(', ');
 			lines.push({ text: `The version before this one hadn't taken over everything that was saved${names ? `: ${names}` : ''}. Its result said so, and Cuttle was started again since.` });
-		} else if (l.kind === 'lost-not-back') lines.push({ text: `Cuttle was stopped while it put back what ${unit} had saved before a version that failed. It could not finish that, because the copy is damaged. Check the setpoints of ${unit}.` });
+		} else if (l.kind === 'lost-not-back') lines.push({ text: `Cuttle was stopped while it put back what ${unit} had saved before a version that failed. It could not finish that: the copy is damaged or can't be read, or the values could not be written. Check the setpoints of ${unit}.` });
 		else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
 	}
 	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });
@@ -953,6 +953,25 @@ export function resultHead(a: Apply, shown?: string, g?: RemoteGate, on?: string
 	if (idle) return { tone: 'notice', text: and(a.units.every((u) => u.action === 'none') ? 'Merged.' : 'Applied to every assigned unit.') };
 	return !a.units.length ? { tone: 'notice', text: 'There was no unit to apply it to.' } : { tone: 'ok', text: 'Applied to every unit.' };
 }
+
+/** The units that a change adds. A revert that brings one back is no such change: it ran before. */
+export function newUnits(d: Pick<Detail, 'diff' | 'revert_of'>): string[] {
+	if (d.revert_of) return [];
+	const units = KINDS.flatMap((k) => d.diff[k]).flatMap((f) => (f.change === 'added' && /^units\/([^/]+)\/nautilus\.yaml$/.exec(f.path)?.[1]) || []);
+	return [...new Set(units)].sort();
+}
+const isNew = (units: string[]) => `${some(units.map((u) => `"${clean(u)}"`))} ${units.length === 1 ? 'is' : 'are'} new`;
+/** Beside the checks of a change that adds units. */
+export const newChecks = (units: string[]): string => `${isNew(units)}. The same agent wrote the logic and the tests, so green means that the change agrees with itself, not that it is your plant.`;
+/** Beside the twins, for those of the new units that have one. */
+export function newTwin(units: string[], twins: Twin[]): string {
+	const its = units.filter((u) => twins.some((t) => t.unit === u && t.url));
+	return its.length ? `${isNew(its)}: no unit of ${its.length === 1 ? 'that name runs to compare its twin' : 'those names runs to compare their twins'} with. Judge ${its.length === 1 ? 'it' : 'them'} by ${its.length === 1 ? 'itself' : 'themselves'}.` : '';
+}
+/** Below the result of a unit whose first start failed, for as long as it doesn't run and main has the change. */
+export const newFailed = (d: Pick<Detail, 'undo' | 'apply_runs'>, units: string[], u: UnitApply): string => (units.includes(u.unit) && !u.ok && !u.commit && !u.rolled_back
+	&& !d.undo?.out && !d.apply_runs?.some((r) => r.unit === u.unit && r.commit)
+	? `"${clean(u.unit)}" is new, so there is no version to go back to.` : '');
 
 /** Whose result it is when Cuttle ended in the middle of the apply. */
 export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'

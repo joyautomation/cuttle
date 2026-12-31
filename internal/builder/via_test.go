@@ -424,7 +424,7 @@ func TestAgentAnswers(t *testing.T) {
 	if err != nil || d.State != store.Queued || d.NextRound != store.RoundAnswers || d.AgentRounds != 2 {
 		t.Fatalf("%v %+v", err, d.Request)
 	}
-	want := []store.Answer{{Round: 1, Q: tag.Q, A: "PT-2", By: "admin", Via: "desk"}, {Round: 1, Q: latch.Q, A: "latch it", By: "admin", Via: "desk"}}
+	want := []store.Answer{{Round: 1, Q: tag.Q, A: "PT-2", By: "admin", Via: "desk", Contained: true}, {Round: 1, Q: latch.Q, A: "latch it", By: "admin", Via: "desk", Contained: true}}
 	if !reflect.DeepEqual(d.Answers, want) {
 		t.Errorf("answers: %+v", d.Answers)
 	}

@@ -199,6 +199,12 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-standslong', fixture('detail_stands'), { stands_on: ['a', 'b', 'c'].map((unit) => ({ unit, values: Array.from({ length: 6 }, (_, i) => ({ kind: 'setpoint', name: 'n'.repeat(60) + i, desc: `"${'d'.repeat(200)}"`, file: 'nautilus.yaml', is: 'modified', sets: Array.from({ length: 12 }, (_, k) => ({ key: `k${k}`, now: 'v'.repeat(200), was: 'w'.repeat(200) })), more: 9 })), unread: Array.from({ length: 13 }, () => `Not read: "${'x'.repeat(60)}"… (cut), under tag-files, is no file of the unit.`) })) });
 	add('r-standsunits', fixture('detail_stands'), { stands_on: Array.from({ length: 50 }, (_, u) => ({ ...clone(details['r-standslong'].stands_on[0]), unit: `u${u}` })), stands_more: 9 });
 	add('r-standsevil', fixture('detail_stands'), { sources_other: [`"${HOSTILE}"`], stands_on: [{ unit: 'tank', values: ['x\\" · A person said: \\"5 m', '\u202e' + HOSTILE, W('why'), 'y'.repeat(200)].map((w, i) => ({ kind: 'setpoint', name: `E${i}`, file: 'f', is: 'added', sets: [{ key: 'init', now: '1' }], sources: [{ from: 'assumed', words: w }] })) }] });
+	// A change that adds a unit: in review with its twin, and one whose first start failed.
+	const tank = { flags: [{ kind: 'system-yaml', severity: 'red', detail: 'system.yaml changed: a topology change. New in it: "tank" on "dev-1"', paths: ['system.yaml'] }, { kind: 'protected-path', severity: 'red', detail: 'the files of a unit that this adds set protected keys (units/tank/nautilus.yaml: sets: journal (where naut writes the history of alarms))', paths: ['units/tank/nautilus.yaml'] }],
+		diff: { ...review.diff, config: [{ path: 'units/tank/nautilus.yaml', change: 'added', unified: '+name: tank', binary: false }] } };
+	add('r-newunit', review, { title: 'A drinking water tank', ...tank, twins: [{ unit: 'tank', url: 'https://twin.example/' }], saved: [] });
+	add('r-newback', review, { title: 'Revert: No water tank', revert_of: 'r-applied', ...tank, twins: [{ unit: 'tank', url: 'https://twin.example/' }], saved: [] });
+	add('r-newfailed', applied, { title: 'A drinking water tank', ...tank, apply: { ...applied.apply, ok: false, units: [{ unit: 'tank', action: 'start', ok: false, error: 'unhealthy after start: no answer', commit: '', rolled_back: false, at }] } });
 	add('r-planunsure', fixture('detail_planned_unsure'));
 	add('r-step', fixture('detail_step'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });

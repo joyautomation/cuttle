@@ -172,6 +172,11 @@ plant should be, one thing at a time: "A drinking water tank, 5 m high. The town
 may ask first, for example how wide the tank is. Look at the new unit in its twin before you approve it, and send the next
 request when it is applied. Everything runs simulated. Step 7 is about the example plant; how its card works is the same for yours.
 
+To take a unit away, ask for it: "Take the unit tank away." Its card has a red flag that says which instance `system.yaml` has the unit on, what becomes of
+its saved values, and which units read its tags by a Sparkplug import. A unit's tests can go only together with the whole unit, and not in a
+request that also adds a unit: that would look the same as a new name with weaker tests. So to replace a unit, first take the old
+one away, and then ask for the new one.
+
 ## 5. Start Cuttle
 
 `CUTTLE_TOKEN` is the password of the front page: any string of 16 or more characters that you will paste into
@@ -441,9 +446,9 @@ that units on other instances can run it.
   initial values, the card says so, and the old ones are set aside in the same way. That also holds for a unit that still runs, on an instance
   that was off, or got both changes at once. A revert of the deletion brings the unit back with its values: it is the same unit if its files
   are those from just before it was deleted, or those of the version that saved the values. If the first start of the other unit fails, the old values
-  go back to their place, unless the disk has damaged their copy: then they stay out, and the result says so. It is the same if Cuttle was killed
-  while it put values back, and finds their copy damaged at its next start: the unit goes on with what the failed version left, as
-  that version's values. If Cuttle can't tell (the history of `main` is cut off or was rewritten), the unit starts with the old values: the card
+  go back to their place, unless their copy is damaged or can't be read, or the disk has no room for them: then they stay out, and the result says so.
+  It is the same if Cuttle was killed while it put values back, and can't finish that at its next start: the unit goes on with what the failed
+  version left, as that version's values. If Cuttle can't tell (the history of `main` is cut off or was rewritten), the unit starts with the old values: the card
   of a change that makes it again has its red flag, and the result says that it couldn't be told. If that start fails, what was saved before it
   goes back to its place too.
   A unit that was only taken off its instance goes on with what it had saved there. The card says when Cuttle last wrote those values,
