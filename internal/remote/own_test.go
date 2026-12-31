@@ -40,6 +40,7 @@ func TestCuttlesOwnLimitIsNoRefusal(t *testing.T) {
 		"a server's error":     {"fatal: remote error: access denied\nfatal: Out of memory", "", false},
 		"a server's status":    {"error: remote unpack failed: access denied\nfatal: Out of memory", "", false},
 		"what git prints":      {"error: failed to push some refs", "!\tabc:refs/heads/main\t[remote rejected] (bad\nfatal: Out of memory)", false},
+		"only what git prints": {"To https://git.example/x", "!\tabc:refs/heads/main\t[remote rejected] (bad\nfatal: Out of memory)", false},
 	} {
 		f := newFixture(t, nil)
 		f.r.git = filepath.Join(t.TempDir(), "git")
