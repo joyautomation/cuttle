@@ -963,7 +963,7 @@ func TestMainNeverGoesWithALeaseOnNothing(t *testing.T) {
 	t.Parallel()
 	g := newGoFixture(t, oneInstance)
 	c := g.merge("f", "one")
-	k, err := g.r.sign.next(ctx, known{}, c, []string{"plc-1"})
+	k, err := g.r.sign.next(ctx, known{}, c, targets(known{}, c, []string{"plc-1"}, everyone))
 	g.ok(err)
 	if err := g.r.pushGo(ctx, k, known{}, c, false); err == nil || g.at(mainRef) == c {
 		t.Errorf("%v", err)
