@@ -963,7 +963,7 @@ func TestRebaseRoundCut(t *testing.T) {
 			t.Fatalf("base %q next %q conflict %q rounds %d", r.Base, r.NextRound, r.Conflict, len(r.Rounds))
 		}
 		e.run.take(e.ctx)
-		if b, _, ok := strings.Cut(e.briefOf(id), "\n## Rules\n"); !ok || strings.Contains(b, "other") || !strings.Contains(b, "CONFLICT") {
+		if b, _, ok := strings.Cut(e.briefOf(id), "\n## Rules\n"); !ok || strings.Contains(b, "(* other *)") || !strings.Contains(b, "CONFLICT") {
 			t.Errorf("brief:\n%s", b)
 		}
 	})
@@ -977,7 +977,7 @@ func TestRebaseRoundCut(t *testing.T) {
 			t.Fatalf("next %q conflict %q", r.NextRound, r.Conflict)
 		}
 		e.run.take(e.ctx)
-		if b, _, ok := strings.Cut(e.briefOf(id), "\n## Rules\n"); !ok || strings.Contains(b, "other") || !strings.Contains(b, "CONFLICT") {
+		if b, _, ok := strings.Cut(e.briefOf(id), "\n## Rules\n"); !ok || strings.Contains(b, "(* other *)") || !strings.Contains(b, "CONFLICT") {
 			t.Errorf("brief:\n%s", b)
 		}
 		e.steps()

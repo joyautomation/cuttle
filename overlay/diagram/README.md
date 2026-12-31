@@ -22,5 +22,6 @@ every message whose `event.source` is not the framing card. The server adds a CS
 that forbids every request and itself sandboxes the page, and CORP/CORS headers
 that let an opaque origin load the files (`internal/front` `diagramHeaders`).
 
-To change the pin: edit `NAUTILUS_PIN`, run both builds, and run
-`CUTTLE_TEST_BROWSER=1 go test ./internal/front -run Diagram`.
+To change the pin: edit `NAUTILUS_PIN`, run both builds, run
+`internal/nautdocs/renew.sh` (the pages of naut's documentation that an agent
+gets), and run `CUTTLE_TEST_BROWSER=1 go test ./internal/front -run Diagram`.

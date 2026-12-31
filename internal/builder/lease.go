@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/nautdocs"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -1163,7 +1164,7 @@ func (b *Builder) roundDir(id string, n int) string {
 }
 
 // writeRound writes the round's dir, <state>/agent/<id>/<n>/: the
-// export, cuttle/ (context.md, naut's guide and the attachments), brief.md, job.json,
+// export, cuttle/ (context.md, naut's guide and pages, and the attachments), brief.md, job.json,
 // and context.tar built from them, written to a temp file, fsynced and
 // renamed, so that it existing means it is complete. Only the latest
 // round's dir is kept.
@@ -1193,6 +1194,11 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 	}
 	if b.Guide != "" {
 		if err := os.WriteFile(filepath.Join(cdir, path.Base(GuideFile)), []byte(b.Guide), 0o600); err != nil {
+			return err
+		}
+	}
+	for p, page := range map[string]string{FunctionsFile: nautdocs.Functions, AlarmsFile: nautdocs.Alarms} {
+		if err := os.WriteFile(filepath.Join(cdir, path.Base(p)), []byte(page), 0o600); err != nil {
 			return err
 		}
 	}

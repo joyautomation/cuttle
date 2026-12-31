@@ -11,6 +11,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/adapter"
 	"github.com/joyautomation/cuttle/internal/adapter/claude"
+	"github.com/joyautomation/cuttle/internal/nautdocs"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -288,6 +289,50 @@ func TestBriefOnNautsGuide(t *testing.T) {
 	// The commands stand below the sentence that points to them.
 	if i, j := strings.Index(with, "only those that stand below"), strings.Index(with, "- `"+AgentCommands[0]); i < 0 || j < i {
 		t.Errorf("the guide's rules at %d, the commands at %d", i, j)
+	}
+}
+
+// Each round gets the pages of naut's documentation, whether naut gave its guide or not, and the brief names them.
+func TestEachRoundGetsNautsPages(t *testing.T) {
+	for _, guide := range []string{"how to build a unit\n", ""} {
+		// The first round fails the gate, the second mends that, the third is on a comment.
+		e := setup(t, `size() { wc -c < "$CUTTLE_CONTEXT/naut-$1.md" | tr -d " "; }
+echo "$(echo "$BRIEF" | head -1 | grep -o "round [0-9]*"): named $(echo "$BRIEF" | grep -c "^- /cuttle/naut-[a-z]*.md: "), functions $(size functions), alarms $(size alarms), $(grep -o LOCAL_TIME "$CUTTLE_CONTEXT/naut-functions.md" | head -1)."
+if echo "$BRIEF" | grep -q "use 85"; then echo 85 > units/lift/programs/limit.txt; elif echo "$BRIEF" | grep -q "FAIL present"; then rm -f FAIL; else touch FAIL; fi
+`+editLift)
+		e.b.Guide = guide
+		id := e.create("trip the pump", "lift")
+		e.step()
+		e.want(id, store.Review)
+		e.comment(id, "use 85")
+		e.step()
+		r := e.want(id, store.Review)
+		var kinds []store.RoundKind
+		for _, x := range r.Rounds {
+			kinds = append(kinds, x.Kind)
+		}
+		if !slices.Equal(kinds, []store.RoundKind{store.RoundFirst, store.RoundGate, store.RoundComment}) {
+			t.Fatalf("guide %q: this shows nothing: the rounds are %q", guide, kinds)
+		}
+		var said []string
+		for _, ev := range e.sink.events {
+			said = append(said, ev.Text)
+		}
+		for _, x := range r.Rounds {
+			w := fmt.Sprintf("round %d: named 2, functions %d, alarms %d, LOCAL_TIME.", x.N, len(nautdocs.Functions), len(nautdocs.Alarms))
+			if !strings.Contains(strings.Join(said, "\n"), w) {
+				t.Errorf("guide %q, %s: the agent said %q, want %q", guide, x.Kind, said, w)
+			}
+			for p := range e.ws.commits[x.Commit].files {
+				if strings.Contains(p, "naut-") {
+					t.Errorf("%s is in the change", p)
+				}
+			}
+			// They are named and not pasted.
+			if b := Brief(r, x, "", "", guide != "", false, false); strings.Contains(b, "LOCAL_TIME") || strings.Contains(b, "%!") || !strings.Contains(b, "of Nautilus "+nautdocs.Commit[:9]+":") {
+				t.Errorf("the brief:\n%s", b)
+			}
+		}
 	}
 }
 

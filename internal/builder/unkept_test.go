@@ -58,7 +58,7 @@ esac
 		e.step()
 	}
 	r := e.want(id, store.Review)
-	if len(all) != 1 || !strings.HasSuffix(all[0].Message, ": Mode") {
+	if len(all) != 1 || !strings.HasSuffix(all[0].Message, `: "Mode"`) {
 		t.Errorf("refused: %v", all)
 	}
 	if len(e.gate.runs) != 2 || !reflect.DeepEqual(e.gate.runs[0].Unkept, map[string]system.Marks{"lift": {Names: []string{"Old"}}}) || len(e.gate.runs[1].Unkept) != 0 {

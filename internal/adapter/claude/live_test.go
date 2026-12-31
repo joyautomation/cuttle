@@ -284,6 +284,7 @@ func TestLiveCLI(t *testing.T) {
 		{"Bash", map[string]string{"command": "naut check ."}},
 		{"Bash", map[string]string{"command": "NAUT_BROWSER=/work/browser naut check ."}},
 		{"Bash", map[string]string{"command": "env -u NAUT_BROWSER naut check ."}},
+		{"Grep", map[string]string{"pattern": "^c.x$", "path": "/cuttle", "output_mode": "content"}},
 	}}
 	l := runLive(t, st, 2)
 	for _, e := range l.events {
@@ -341,6 +342,9 @@ func TestLiveCLI(t *testing.T) {
 		t.Errorf("the agent can't read /cuttle/context.md: %.300s", res[9])
 	}
 	denied(10) // the read-only context, after reading it
+	if strings.Contains(res[14], `"is_error":true`) || !strings.Contains(res[14], "context.md") || !strings.Contains(res[14], "ctx") {
+		t.Errorf("the agent can't search /cuttle: %.300s", res[14])
+	}
 	if strings.Contains(res[11], "denied") {
 		t.Errorf("naut check was refused: %.300s", res[11])
 	}
