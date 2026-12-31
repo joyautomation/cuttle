@@ -65,7 +65,7 @@ type Remote struct {
 	most     int       // the most bytes that are taken of what git prints
 	look     int       // the most memory of a git that asks for refs or reads a go-ahead, in KB
 	fetch    int       // and of one that fetches a whole version
-	objects  string    // Reader.Fetch: where git writes objects, "" for the repo's own folder
+	objects  string    // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
 
 	trace func(argv, env []string) // tests: every git call
 }
@@ -151,10 +151,10 @@ func New(cfg Config) (*Remote, error) {
 	return r, nil
 }
 
-var lookRe = regexp.MustCompile(`^look-[0-9]+$`) // as scratchRepo names them
+var lookRe = regexp.MustCompile(`^(?:look|push)-[0-9]+$`) // as scratchRepo and runPush name them
 
-// sweepLooks removes what looks left in scratch that a kill of Cuttle cut off. Its caller holds
-// the lock on the state folder, and no look has begun. Only folders right in scratch go, and no link is
+// sweepLooks removes what looks and pushes left in scratch that a kill of Cuttle cut off. Its caller holds
+// the lock on the state folder, and none has begun. Only folders right in scratch go, and no link is
 // followed. What can't be removed is left for the next start: it is in nobody's way.
 func sweepLooks(scratch string) {
 	if fi, err := os.Lstat(scratch); err != nil || !fi.IsDir() {

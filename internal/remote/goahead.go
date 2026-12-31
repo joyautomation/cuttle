@@ -1149,9 +1149,21 @@ func (r *Remote) runLimited(ctx context.Context, memory, blocks int, a ...string
 }
 
 // runPush is git push, whose git first reads all the refs that the server names: under the limit on memory of a fetch,
-// which leaves room to pack a version.
+// which leaves room to pack a version. Git reads the system repo and never writes to it: what it writes goes to a folder
+// that is removed after the push, and no file of it is larger than one of a look. A server on this machine's disk would
+// be held to that size too, so there it isn't set.
 func (r *Remote) runPush(ctx context.Context, a ...string) (string, error) {
-	return r.runLimited(ctx, r.fetch, 0, append([]string{"push", "--porcelain", "--no-verify", pushedSide}, a...)...)
+	dir, err := os.MkdirTemp(r.cfg.Scratch, "push-")
+	if err != nil {
+		return "", &gitErr{text: err.Error(), code: -1, none: true}
+	}
+	defer os.RemoveAll(dir)
+	apart, blocks := *r, lookBlocks
+	apart.objects = dir
+	if r.scheme == "file" {
+		blocks = 0
+	}
+	return apart.runLimited(ctx, r.fetch, blocks, append([]string{"push", "--porcelain", "--no-verify", pushedSide}, a...)...)
 }
 
 // LimitsHold reports whether this machine holds git to a limit on its memory (gitws.LimitsHold).
