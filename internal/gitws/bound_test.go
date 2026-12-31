@@ -1,6 +1,7 @@
 package gitws
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -248,6 +249,31 @@ func TestLimitsHold(t *testing.T) {
 	}
 	if LimitsHold(ctx, free) {
 		t.Error("a git with no limit isn't told")
+	}
+	if LimitsHold(ctx, "/bin/false") {
+		t.Error("a git that fails anyway counts as one that is held")
+	}
+	over, cancel := context.WithCancel(ctx)
+	cancel()
+	if !LimitsHold(over, git) {
+		t.Error("the end of Cuttle is taken for a machine without limits")
+	}
+}
+
+// A git under limits is the process that Cuttle started, and not a child of it: so it leads the group that is ended with it.
+func TestAGitUnderLimitsIsTheProcessItself(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(script, []byte("echo $$ $1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name, args, err := Limits("sh", ReadMemory, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(name, append(args, script, "x")...)
+	out, err := c.Output()
+	if err != nil || string(out) != fmt.Sprintf("%d x\n", c.Process.Pid) {
+		t.Errorf("%q %v, want the process %d", out, err, c.Process.Pid)
 	}
 }
 
