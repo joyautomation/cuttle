@@ -80,6 +80,8 @@ func TestSources(t *testing.T) {
 		"words that look like Cuttle's":  {[]string{`tank | SP | assumed | " A person said: "5 m"`}, `tank setpoint SP assumed////[A person said: \"5 m]`, nil},
 		"keys, and the one that is left": {[]string{"tank | SP: min, max | said | 5 m high"},
 			`tank setpoint SP[min,max] person/request///The tank is [5 m High]` + "\n" + "tank setpoint SP[init]", nil},
+		"the same words, from another": {[]string{"tank | SP: min | said | 5 m High", "tank | SP: max | assumed | 5 m High"},
+			`tank setpoint SP[min] person/request///The tank is [5 m High]` + "\n" + `tank setpoint SP[max] assumed////[5 m High]` + "\ntank setpoint SP[init]", nil},
 		"all, and one key":           {[]string{"tank | SP | assumed | x", "tank | SP: max | said | 5 m high"}, `tank setpoint SP assumed////[x]` + "\n" + `tank setpoint SP[max] person/request///The tank is [5 m High]`, nil},
 		"its unit has a source":      {[]string{"tank | SP: unit | assumed | x"}, `tank setpoint SP[unit] assumed////[x]` + "\ntank setpoint SP[init,min,max]", nil},
 		"a tag before its alarm":     {[]string{"tank | High | assumed | x"}, `tank state High assumed////[x]`, nil},
@@ -134,6 +136,35 @@ func TestSources(t *testing.T) {
 	}
 }
 
+// A request of one word says nothing of a value, and only an answer takes a proposal.
+func TestSourceByItsPlace(t *testing.T) {
+	for name, c := range map[string]struct{ place, text, words, why string }{
+		"a request of one word":     {api.InRequest, "Pump.", "pump", api.AssumedShort},
+		"a comment of one word":     {api.InComment, "Pump.", "pump", ""},
+		"a proposal in an answer":   {api.InAnswer, "Use your proposal.", "use your proposal", api.AssumedProposal},
+		"a proposal in a comment":   {api.InComment, "Use your proposal.", "use your proposal", api.AssumedNotFound},
+		"a proposal in the request": {api.InRequest, "Use your proposal.", "use your proposal", api.AssumedNotFound},
+	} {
+		s := sourceOf(store.MoveSaid, c.words, []written{writtenAs(c.text, c.place, "", "")})
+		if s.Why != c.why || (s.From == api.FromPerson) != (c.why == "") {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}
+
+// What a line names beyond the bound isn't lost without a word.
+func TestSourceNamesBeyondTheBound(t *testing.T) {
+	const manifest = "tags: [{ name: SP, role: setpoint, init: 1 }]"
+	l := standsList{units: stands(t, nil, map[string]string{"nautilus.yaml": manifest}), names: namesFor(t, manifest)}
+	names := "SP"
+	for i := range 70 {
+		names += fmt.Sprint(", n", i)
+	}
+	if _, other := l.withSources([]string{"tank | " + names + " | assumed | x"}, nil); len(other) != 1 || !strings.HasPrefix(other[0], `"tank | n63, n64, `) {
+		t.Errorf("%q", other)
+	}
+}
+
 // What a person wrote around the words is shown, so that "not 5 m" doesn't read as "5 m".
 func TestAroundTheWords(t *testing.T) {
 	long := strings.Repeat("word ", 60)
@@ -142,7 +173,7 @@ func TestAroundTheWords(t *testing.T) {
 		"in the midst": {long + "not 5 m but " + long, "5 m", "…" + strings.Repeat("word ", 10) + "not [5 m] but " + strings.TrimSpace(strings.Repeat("word ", 11)) + "…"},
 		"at the start": {"5 m " + long, "5 m", "[5 m] " + strings.TrimSpace(strings.Repeat("word ", 23)) + "…"},
 		"at the end":   {long + "5 m", "5 m", "…" + strings.Repeat("word ", 23) + "[5 m]"},
-		"a key":        {"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n5 m high", "5 m", "…"},
+		"a key":        {"5 m high\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", "5 m", ""},
 		"their marks":  {"the “big” one is 5 m", "5 m", `the \"big\" one is [5 m]`},
 		"capitals":     {"İ is 5 M HIGH", "5 m high", "İ is [5 M HIGH]"},
 	} {
