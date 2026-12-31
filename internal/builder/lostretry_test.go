@@ -29,8 +29,8 @@ func (h *forgetful) TryKeep(string) error { return nil }
 func (h *forgetful) StartKeep(ctx context.Context, unit, c string, _ bool) (reconcile.Kept, error) {
 	return reconcile.Kept{Copy: "1"}, h.Start(ctx, unit, c)
 }
-func (h *forgetful) StartBack(ctx context.Context, unit, c string, _ reconcile.Kept) (*contract.Undone, error) {
-	return nil, h.Start(ctx, unit, c)
+func (h *forgetful) StartBack(ctx context.Context, unit, c string, _ reconcile.Kept) (*contract.Undone, bool, error) {
+	return nil, false, h.Start(ctx, unit, c)
 }
 func (h *forgetful) Well(string)                                           {}
 func (h *forgetful) GiveBack(string, string, reconcile.Kept) (bool, error) { return false, nil }

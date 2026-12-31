@@ -72,8 +72,9 @@ type Keeper interface {
 	// With need, no copy means no start.
 	StartKeep(ctx context.Context, unit, commit string, need bool) (Kept, error)
 	// StartBack starts the unit on commit after a version that failed; k is from that
-	// version's own start. It returns what differs, nil for nothing.
-	StartBack(ctx context.Context, unit, commit string, k Kept) (*contract.Undone, error)
+	// version's own start. It returns what differs, nil for nothing, and whether the unit was started
+	// without a copy of what the failed version left.
+	StartBack(ctx context.Context, unit, commit string, k Kept) (undone *contract.Undone, noCopy bool, err error)
 	// GiveBack is for a unit that has nothing to go back to and was stopped, as its start on commit, which k
 	// is from, failed: what an earlier unit of that name had saved is there again as before that start. So
 	// it is when whether that is an earlier one couldn't be told. It says whether it put anything back. An
@@ -514,7 +515,9 @@ func (r *Reconciler) putBack(ctx context.Context, ua contract.UnitApply, prev st
 	r.stop(ua.Unit)
 	var err error
 	if kp, ok := r.Host.(Keeper); ok && k != nil {
-		ua.Undone, err = kp.StartBack(ctx, ua.Unit, prev, *k)
+		var none bool
+		ua.Undone, none, err = kp.StartBack(ctx, ua.Unit, prev, *k)
+		ua.NoCopy = ua.NoCopy || none
 		// What an earlier failure left was put back if it is another version's.
 		ua.NotBack = ua.Undone != nil && (!ua.Undone.Back || k.NotBack != "" && slices.ContainsFunc(ua.Undone.Lines, func(l contract.UndoneLine) bool { return l.Kind == contract.UndoneOthers }))
 	} else {

@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 )
 
 // refuses has the disk take no write of these from now on, while on.
@@ -129,9 +133,7 @@ func TestOldValuesStayOutWhenNothingCanSayWhoseTheyAre(t *testing.T) {
 		on := false
 		alsoOnStep(t, "noted", func() { on = true })
 		alsoOnStep(t, "put back", func() { on = false })
-		refuses(t, &on, func(path string) bool {
-			return strings.HasSuffix(path, "."+kindFailed+".json") || strings.HasSuffix(path, "."+kindNoCopy+".json")
-		})
+		refuses(t, &on, noMark)
 		ua := s.apply("c2", "", nil)
 		if ua.OK || !ua.NotBack || !strings.Contains(ua.Error, "could not be put back: what the failed version saved can't be copied: ") || strings.Contains(ua.Error, s.h.StateDir) {
 			t.Errorf("%+v", ua)
@@ -147,6 +149,223 @@ func TestOldValuesStayOutWhenNothingCanSayWhoseTheyAre(t *testing.T) {
 		if want := map[string]string{"c4": freshStart, "c2": stateB}[next]; !ua.OK || ua.NotBack || s.has() != want || !hasLine(ua.Lost, contract.LostRemade) || !s.hasCopy(stateA) {
 			t.Errorf("%+v, lost %+v, started on %s (%s)", ua, ua.Lost, s.has(), s.kinds())
 		}
+	}
+}
+
+// The same in a roll-back: the version before goes on with what c2 left, and both are kept.
+func TestARollBackWithoutAMarkKeepsBoth(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.failedSaves()
+	on := false
+	alsoOnStep(t, "noted", func() { on = true })
+	alsoOnStep(t, "put back", func() { on = false })
+	refuses(t, &on, noMark)
+	ua := s.apply("c2", "c1", nil)
+	if !ua.RolledBack || !ua.NotBack || ua.Undone == nil || ua.Undone.Back || s.has() != stateB || !s.hasCopy(stateA) || !s.hasCopy(stateB) || wrote(s.h.copies("u")) != "c1" {
+		t.Errorf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
+	}
+}
+
+// crashes ends the unit's process, found by its folder, and waits until it is there again.
+func (s *savedHost) crashes() {
+	s.t.Helper()
+	s.h.mu.Lock()
+	root := s.h.roots["u"]
+	s.h.mu.Unlock()
+	all, _ := filepath.Glob("/proc/[0-9]*/cwd")
+	killed := false
+	for _, p := range all {
+		if at, err := os.Readlink(p); err != nil || root == "" || at != root {
+			continue
+		}
+		if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(p))); err == nil && pid > 1 && pid != os.Getpid() {
+			killed = syscall.Kill(pid, syscall.SIGKILL) == nil || killed
+		}
+	}
+	if !killed {
+		s.t.Fatal("this shows nothing: no process to end")
+	}
+	for range 2000 {
+		for _, st := range s.h.Sup.Statuses() {
+			if st.Name == "unit:u" && st.Restarts > 0 && st.Running && s.h.Port("u") != 0 {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.t.Fatal("it didn't come back")
+}
+
+// noMark: neither a copy nor its mark of what a version left.
+func noMark(path string) bool {
+	return strings.HasSuffix(path, "."+kindFailed+".json") || strings.HasSuffix(path, "."+kindNoCopy+".json")
+}
+
+// The version before was started again and the disk took nothing that says so, so that what it saves is under
+// the failed version's name. That one is tried again: what was saved in between is never written over
+// without a copy.
+func TestWhatIsSavedAfterARollBackWithoutAMarkIsKept(t *testing.T) {
+	const later, worse = `{"tags":{"SP":40,"Pulses":3}}`, `{"tags":{"SP":33,"Pulses":1}}`
+	for what, from := range map[string]string{"no mark from the start": "noted", "the copy went again": "set aside"} {
+		setUp := func(t *testing.T) (*savedHost, *bool) {
+			s, on := newSavedHost(t), new(bool)
+			s.runsA()
+			s.failedSaves()
+			alsoOnStep(t, from, func() { *on = true })
+			refuses(t, on, func(path string) bool {
+				return noMark(path) || from == "set aside" && (path == s.h.retainPath("u") || strings.HasSuffix(path, "."+kindNotRun+".json"))
+			})
+			if ua := s.apply("c2", "c1", nil); !ua.RolledBack || !ua.NotBack || !ua.NoCopy || s.has() != stateB || wrote(s.h.copies("u")) != "c2" {
+				t.Fatalf("this shows nothing: %+v, started on %s (%s)", ua, s.has(), s.kinds())
+			}
+			testHookStep = func(string) {}
+			// From here on there is room for what the unit saves, and for no copy of it, of any kind.
+			refuses(t, on, func(path string) bool { return noMark(path) || strings.HasSuffix(path, "."+kindStart+".json") })
+			s.saves(later)
+			return s, on
+		}
+		t.Run(what+", it fails again", func(t *testing.T) {
+			s, on := setUp(t)
+			*on = false
+			s.failedSavesThis(worse)
+			ua := s.apply("c2", "c1", nil)
+			if !ua.RolledBack || ua.NotBack || ua.Undone == nil || !ua.Undone.Back || s.has() != later || !s.hasCopy(later) || !s.hasCopy(worse) || !s.hasCopy(stateA) {
+				t.Errorf("%+v, undone %+v, started on %s (%s)", ua, ua.Undone, s.has(), s.kinds())
+			}
+		})
+		t.Run(what+", another one", func(t *testing.T) {
+			s, on := setUp(t)
+			*on = false
+			if ua := s.apply("c5", "c1", nil); !ua.OK || s.has() != later || !s.hasCopy(later) || !strings.HasSuffix(s.kinds(), "c2>c1 nocopy, c1>c5 start") {
+				t.Errorf("%+v, started on %s (%s)", ua, s.has(), s.kinds())
+			}
+			// The late mark took a number: what is known of c5's start has to be with c5's copy.
+			if c := s.h.newest("u"); s.h.noteOf("u", c).Place != placeYes {
+				t.Errorf("the start of %s has the note %+v", c.to, s.h.noteOf("u", c))
+			}
+		})
+		// Only a change to a unit that runs is refused, and before its stop.
+		for _, next := range []string{"c2", "c5"} {
+			t.Run(what+", still no room, "+next+" for the one that runs", func(t *testing.T) {
+				s, _ := setUp(t)
+				root := s.h.roots["u"]
+				ua := s.apply(next, "c1", nil)
+				if ua.OK || !ua.Untouched || ua.Commit != "c1" || !strings.Contains(ua.Error, "the unit was not stopped: ") || strings.Contains(ua.Error, s.h.StateDir) || s.h.Running()["u"] != "c1" || s.h.roots["u"] != root {
+					t.Errorf("%+v (%s)", ua, s.kinds())
+				}
+			})
+		}
+		// One that is down is started: a revert, or the version that it ran.
+		for _, next := range []string{"c1", "c4"} {
+			t.Run(what+", still no room, "+next+" for one that is down", func(t *testing.T) {
+				s, _ := setUp(t)
+				if err := s.h.Stop("u"); err != nil {
+					t.Fatal(err)
+				}
+				b := logs(t)
+				ua := s.apply(next, "", nil)
+				if !ua.OK || !ua.NoCopy || s.h.Running()["u"] != next || s.has() != later || !strings.Contains(b.String(), "unit u starts on "+next) {
+					t.Errorf("%+v, started on %s (%s): %s", ua, s.has(), s.kinds(), b.String())
+				}
+			})
+		}
+		// It goes back also after a try that itself had no room.
+		t.Run(what+", still no room, a way back", func(t *testing.T) {
+			s, _ := setUp(t)
+			if err := s.h.Stop("u"); err != nil {
+				t.Fatal(err)
+			}
+			ua := s.apply("c2", "", map[string]string{"u": "c1"})
+			if ua.OK || !ua.RolledBack || !ua.NotTried || !ua.NoCopy || s.h.Running()["u"] != "c1" || s.has() != later {
+				t.Errorf("%+v, started on %s (%s)", ua, s.has(), s.kinds())
+			}
+		})
+		t.Run(what+", still no room, it crashes", func(t *testing.T) {
+			s, _ := setUp(t)
+			s.crashes()
+			if s.h.Running()["u"] != "c1" || s.has() != later {
+				t.Errorf("runs %s on %s (%s)", s.h.Running()["u"], s.has(), s.kinds())
+			}
+		})
+		t.Run(what+", still no room, Cuttle starts again", func(t *testing.T) {
+			s, _ := setUp(t)
+			s.again()
+			b := logs(t)
+			if ua := s.apply("c1", "", nil); !ua.OK || !ua.NoCopy || s.has() != later || !strings.Contains(b.String(), "unit u starts on c1") {
+				t.Errorf("%+v, started on %s (%s): %s", ua, s.has(), s.kinds(), b.String())
+			}
+		})
+		t.Run(what+", Cuttle starts again", func(t *testing.T) {
+			s, on := setUp(t)
+			*on = false
+			s.again()
+			if ua := s.apply("c1", "", nil); !ua.OK || s.has() != later || !s.hasCopy(later) || wrote(s.h.copies("u")) != "c1" {
+				t.Errorf("%+v, started on %s (%s)", ua, s.has(), s.kinds())
+			}
+		})
+	}
+}
+
+// Which runs a late mark is for: each that came to be, as long as nothing else named the file since.
+func TestMarksThatComeLate(t *testing.T) {
+	h := &NautHost{StateDir: t.TempDir(), Sup: NewSupervisor(nil)}
+	on := false
+	refuses(t, &on, func(string) bool { return on })
+	kinds := func() (out string) {
+		for _, c := range h.copies("u") {
+			out += c.from + ">" + c.to + " " + c.kind + ", "
+		}
+		return out
+	}
+	start := func(commit string, room, need bool) (reconcile.Kept, error) {
+		on = !room
+		h.markLate("u") // as carry does
+		return h.keepBefore("u", commit, kindStart, need)
+	}
+	if err := os.MkdirAll(filepath.Dir(h.retainPath("u")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.retainPath("u"), []byte(stateA), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start("c1", true, false)
+	start("c2", true, false)
+	first := kinds()
+	start("c1", false, false)
+	if k, err := start("c2", false, true); !errors.Is(err, reconcile.ErrNotCopied) || k.Own {
+		t.Errorf("c2 is started on what c1 saved: %+v %v", k, err)
+	}
+	if k, err := start("c2", false, false); err != nil || !k.None || k.Own {
+		t.Errorf("%+v %v", k, err)
+	}
+	// c2 a third time: c1 ran in between, so it isn't the same try.
+	if k, err := start("c2", false, true); !errors.Is(err, reconcile.ErrNotCopied) || k.Own {
+		t.Errorf("%+v %v", k, err)
+	}
+	if kinds() != first {
+		t.Fatalf("%s, not %s", kinds(), first)
+	}
+	k, err := start("c2", true, true)
+	if want := first + "c2>c1 nocopy, c1>c2 nocopy, "; err != nil || !k.Own || kinds() != want {
+		t.Errorf("%+v %v: %s, want %s", k, err, kinds(), want)
+	}
+	// One that never came to be gets none.
+	first = kinds()
+	k, _ = start("c3", false, false)
+	h.neverRan("u", "c3", k)
+	if k, err := start("c2", true, true); err != nil || !k.Own || kinds() != first {
+		t.Errorf("%+v %v: %s, want %s", k, err, kinds(), first)
+	}
+	// Nor one that something else came after.
+	start("c3", false, false)
+	on = false
+	if _, err := h.addCopy("u", "c4", kindStart, false); err != nil {
+		t.Fatal(err)
+	}
+	first = kinds()
+	if k, err := start("c4", true, true); err != nil || !k.Own || kinds() != first {
+		t.Errorf("%+v %v: %s, want %s", k, err, kinds(), first)
 	}
 }
 
@@ -166,6 +385,17 @@ func TestACopyThatIsTheOnlyOneStays(t *testing.T) {
 	kinds := s.kinds()
 	if s.h.stillOf("u", c); s.kinds() != kinds || !s.hasCopy(stateB) {
 		t.Errorf("%s, not %s", s.kinds(), kinds)
+	}
+	// Nor does it go if the saved file can't be read: then the copy can be the only one.
+	path := s.h.retainPath("u")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if s.h.stillOf("u", c); s.kinds() != kinds || !s.hasCopy(stateB) {
+		t.Errorf("not read: %s, not %s", s.kinds(), kinds)
 	}
 }
 

@@ -133,7 +133,7 @@ func TestTheFailedVersionCannotBeRead(t *testing.T) {
 		if late {
 			s.copiesAge(sameTry + time.Minute)
 		}
-		u, err := s.h.StartBack(s.h.Ctx, "u", "c1", reconcile.Kept{})
+		u, _, err := s.h.StartBack(s.h.Ctx, "u", "c1", reconcile.Kept{})
 		if ua := (contract.UnitApply{RolledBack: err == nil, Undone: u}); late {
 			s.othersValues(ua, "c5", "SP")
 		} else {
@@ -328,7 +328,7 @@ func TestOwnValuesOnAFullDisk(t *testing.T) {
 		on := true
 		full(t, &on)
 		k := reconcile.Kept{}
-		u, err := s.h.StartBack(s.h.Ctx, "u", "c1", k)
+		u, _, err := s.h.StartBack(s.h.Ctx, "u", "c1", k)
 		if err != nil || s.has() != stateB || lineOf(u, contract.UndoneOthers) == nil || lineOf(u, contract.UndoneOwn) == nil {
 			t.Fatalf("%+v %v, started on %s", u, err, s.has())
 		}

@@ -69,13 +69,14 @@ type NautHost struct {
 	carried map[string]os.FileInfo // unit -> the saved file that its run started from, as it was then
 	// notCopied are the units whose saved values aren't copied, and why.
 	notCopied map[string]contract.NotCopied
-	read      map[string]bool      // unit -> the lines of its load in its log were read
-	began     map[string]time.Time // unit -> when its run was started
-	asides    map[string]int       // unit -> how often its saved values were set aside
-	trials    map[string]bool      // unit -> its trial copy is of the run that just ended
-	repeated  sync.Map             // the units whose first result of this process was given
-	told      sync.Map             // the units of which this process gave a roll-back's list
-	puts      map[string]*putUse   // unit -> what a start on one commit puts back (putback.go)
+	read      map[string]bool       // unit -> the lines of its load in its log were read
+	began     map[string]time.Time  // unit -> when its run was started
+	asides    map[string]int        // unit -> how often its saved values were set aside
+	trials    map[string]bool       // unit -> its trial copy is of the run that just ended
+	unmarked  map[string][]unmarked // unit -> its last runs that no copy and no mark names
+	repeated  sync.Map              // the units whose first result of this process was given
+	told      sync.Map              // the units of which this process gave a roll-back's list
+	puts      map[string]*putUse    // unit -> what a start on one commit puts back (putback.go)
 }
 
 var _ reconcile.Host = (*NautHost)(nil)
@@ -437,6 +438,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	l.Lock()
 	defer l.Unlock()
 	none := saves(udir) == savesNot
+	h.markLate(unit) // the copies have to say who wrote the file before anything goes by them
 	maybe := h.noteStarts(unit, commit, kind, udir)
 	if kept, err = h.keepBefore(unit, commit, kind, need); err != nil {
 		return kept, on, err

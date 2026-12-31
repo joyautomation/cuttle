@@ -346,6 +346,9 @@ func (h *NautHost) TryKeep(unit string) error {
 	if err == nil {
 		err = writeSynced(filepath.Join(h.beforeDir(unit), trialFile), b)
 	}
+	if err == nil { // here, as the unit still runs: after the stop some version has to start
+		_, err = h.markLate(unit)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, errTooBig):
@@ -749,6 +752,16 @@ func (h *NautHost) startedOnNothing(unit string, c savedCopy, u *contract.Undone
 func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.Kept, error) {
 	trial := h.setTrial(unit, false)
 	defer os.Remove(filepath.Join(h.beforeDir(unit), trialFile))
+	if by, err := h.markLate(unit); err != nil && (by != label(commit) || by == wrote(h.copies(unit))) {
+		// commit may be the one that the copies name: the file isn't its own all the same, and a
+		// copy would have the wrong name.
+		if need {
+			return reconcile.Kept{}, fmt.Errorf("the unit is not started on %s: %w: %w", short(commit), reconcile.ErrNotCopied, err)
+		}
+		log.Printf("cuttle: WARNING: unit %s starts on %s without a copy of its saved values, as it can't be noted that %s wrote them: %v. A value that this version can't take is lost.", unit, short(commit), short(by), err)
+		h.runsUnmarked(unit, commit)
+		return reconcile.Kept{None: true}, nil
+	}
 	if wrote(h.copies(unit)) == label(commit) {
 		return reconcile.Kept{Own: true}, nil
 	}
@@ -766,9 +779,73 @@ func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.K
 	name, err := h.addCopy(unit, commit, kind, trial)
 	if err != nil {
 		log.Printf("cuttle: WARNING: unit %s starts on %s and no copy of its saved values could be made: %v. A value that this version can't take is lost.", unit, short(commit), err)
+		if wrote(h.copies(unit)) != label(commit) {
+			h.runsUnmarked(unit, commit)
+		}
 		return reconcile.Kept{None: true}, nil
 	}
 	return reconcile.Kept{Copy: name}, nil
+}
+
+// unmarked is a run that writes the saved file, though the disk took neither a copy nor a mark that says so.
+type unmarked struct {
+	by    string // the version's label
+	at    time.Time
+	after string // the newest copy then: with another one this is out of date
+}
+
+// runsUnmarked remembers that commit writes unit's saved file from here on, which the copies don't say. For
+// this process only: the first start of the next one makes the copy under the name that is there.
+func (h *NautHost) runsUnmarked(unit, commit string) {
+	u := unmarked{label(commit), time.Now(), h.newest(unit).name}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.unmarked == nil {
+		h.unmarked = map[string][]unmarked{}
+	}
+	h.unmarked[unit] = append(h.unmarked[unit], u)
+}
+
+// markLate writes the marks that the last starts on unit's saved file had no room for, in their order. Without
+// them, a version that failed and is tried again would count as the one that wrote the file, and the copy from
+// before its first try would be put back over what the unit saved since. by is the version that wrote the file
+// last, with the error why the copies still don't say so.
+func (h *NautHost) markLate(unit string) (by string, err error) {
+	h.mu.Lock()
+	us := h.unmarked[unit]
+	delete(h.unmarked, unit)
+	h.mu.Unlock()
+	if len(us) == 0 || us[len(us)-1].after != h.newest(unit).name {
+		return "", nil
+	}
+	for i, u := range us {
+		cs := h.copies(unit)
+		if u.by == wrote(cs) {
+			continue
+		}
+		name := nextCopy(cs, wrote(cs), u.by, kindNoCopy, u.at)
+		if err := writeSynced(filepath.Join(h.beforeDir(unit), name), nil); err != nil {
+			left := slices.Clone(us[i:])
+			left[len(left)-1].after = h.newest(unit).name
+			h.mu.Lock()
+			h.unmarked[unit] = left
+			h.mu.Unlock()
+			return left[len(left)-1].by, err
+		}
+	}
+	return "", nil
+}
+
+// neverUnmarked forgets the last run if it is one of commit: it never came to be.
+func (h *NautHost) neverUnmarked(unit, commit string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	us := h.unmarked[unit]
+	if len(us) == 0 || us[len(us)-1].by != label(commit) {
+		return false
+	}
+	h.unmarked[unit] = us[:len(us)-1]
+	return true
 }
 
 // neverRan takes the mark back that keepBefore made for a version whose start then failed: the
@@ -781,7 +858,7 @@ func (h *NautHost) neverRan(unit, commit string, k reconcile.Kept) reconcile.Kep
 	l.Lock()
 	defer l.Unlock()
 	cs := h.copies(unit)
-	if len(cs) == 0 || cs[len(cs)-1].to != label(commit) {
+	if k.None && h.neverUnmarked(unit, commit) || len(cs) == 0 || cs[len(cs)-1].to != label(commit) {
 		return k
 	}
 	last := cs[len(cs)-1]
@@ -924,7 +1001,11 @@ func (h *NautHost) StartKeep(ctx context.Context, unit, commit string, need bool
 }
 
 // StartBack implements reconcile.Keeper: the start of a roll-back.
-func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconcile.Kept) (*contract.Undone, error) {
+func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconcile.Kept) (_ *contract.Undone, noCopy bool, _ error) {
+	sl := h.savedLock(unit)
+	sl.Lock()
+	h.markLate(unit) // what is put back goes by the copies' names
+	sl.Unlock()
 	from := h.copyFor(unit, k)
 	kind := kindStart
 	if from != nil {
@@ -986,7 +1067,7 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 	if put && !brought && h.named(unit, noteFile) == "" {
 		w, theirs = h.notPutBack(unit, commit, w, *from)
 	}
-	_, back, err := h.start(ctx, unit, commit, kind, false)
+	now, back, err := h.start(ctx, unit, commit, kind, false)
 	h.logRead(unit) // no list of lost values is made after a roll-back
 	back = back || w.older && brought
 	if u != nil {
@@ -1002,7 +1083,7 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 		h.noteOn(unit, func(n *startNote) { n.Back = true })
 		l.Unlock()
 	}
-	return u, err
+	return u, now.None && err == nil, err
 }
 
 // notPutBack is the way back when from was to be put back and there was no room to say so: the unit goes on
