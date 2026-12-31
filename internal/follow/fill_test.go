@@ -7,10 +7,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/goahead"
 )
 
@@ -297,4 +299,108 @@ func TestAfterARefusedLookANewCommitWaitsToo(t *testing.T) {
 	if b.looks != 1 || b.fetches != 1 { // the one fetch is that of the start
 		t.Errorf("looked %d times, fetched %d times", b.looks, b.fetches)
 	}
+}
+
+// A right go-ahead can have junk around it too. It is obeyed, and only the version stays, also when the process
+// dies between the keeping and the save.
+func TestJunkAroundWhatIsObeyedTakesNoDisk(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	was := b.size()
+	small := func() {
+		t.Helper()
+		if now := b.size(); now > was+mb/2 {
+			t.Fatalf("it takes %d bytes, and took %d before", now, was)
+		}
+	}
+	for i := range 3 {
+		b.version(map[string]string{"units/tank/x.st": strconv.Itoa(i)})
+		b.sign(nil)
+		rec, sig := b.signed()
+		for range 2 {
+			b.wrapped(rec, sig)
+			b.kill = "kept"
+			if !b.turn(f) {
+				t.Fatal("that step didn't come")
+			}
+			b.down = true
+			f = b.start()
+			b.down = false
+			small()
+		}
+		b.wrapped(rec, sig)
+		b.turn(f)
+		b.runs("tank=" + b.main)
+		small()
+	}
+	b.down = true
+	b.plant.runs = map[string]string{}
+	b.start()
+	b.runs("tank=" + b.main)
+}
+
+// The page says until when nothing is fetched, also when the refused one is no longer there.
+func TestThePageSaysWhenItTriesAgain(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	first := given{b.lastC, f.st.Record, f.st.Signature}
+	if n := f.News(); n.NextTry != nil {
+		t.Errorf("all is well: %v", n.NextTry)
+	}
+	b.version(map[string]string{"units/tank/x.st": "2"})
+	b.wrapped(b.refusedOne())
+	f.Poll = time.Minute
+	at := time.Now()
+	b.turn(f)
+	next := f.News().NextTry
+	if next == nil || next.Sub(at).Round(10*time.Second) != time.Minute {
+		t.Fatalf("after a refusal: %v", next)
+	}
+	b.serve(first.commit)
+	f.turn(ctx)
+	if n := f.News(); n.Refused != "" || n.NextTry == nil {
+		t.Errorf("the server is back at the one that is obeyed: %+v", n)
+	}
+	past := time.Now().Add(-time.Second)
+	f.tell(func(n *api.Follows) { n.NextTry = &past })
+	if n := f.News(); n.NextTry != nil {
+		t.Errorf("a time that is over: %v", n.NextTry)
+	}
+	f.tell(func(n *api.Follows) { n.NextTry = next })
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank=" + b.main)
+	if n := f.News(); n.NextTry != nil {
+		t.Errorf("after one that was obeyed: %v", n.NextTry)
+	}
+}
+
+// Once one was obeyed, a look that fails holds up only what it was about, as before any refusal.
+func TestAfterAnObeyedOneOnlyTheSameTipWaits(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	b.version(map[string]string{"units/tank/x.st": "2"})
+	b.wrapped(b.refusedOne())
+	b.turn(f)
+	b.refused(f, "aren't the ones that were signed")
+	b.sign(nil)
+	b.turn(f)
+	c2 := b.main
+	b.runs("tank=" + c2)
+	first := given{b.lastC, f.st.Record, f.st.Signature}
+	b.version(map[string]string{"units/tank/x.st": "3"})
+	b.sign(nil)
+	f.Poll, b.behind = 10*time.Second, &first
+	f.turn(ctx)
+	b.runs("tank=" + c2)
+	b.behind = nil
+	f.turn(ctx)
+	b.runs("tank=" + c2) // it waits for that one
+	b.version(map[string]string{"units/tank/x.st": "4"})
+	b.sign(nil)
+	f.turn(ctx)
+	b.runs("tank=" + b.main)
 }

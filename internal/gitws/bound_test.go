@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -209,5 +211,23 @@ func TestParentsAreBounded(t *testing.T) {
 	}
 	if p, err := r.Parents(ctx, with(10000)); !errors.Is(err, ErrTooMuch) {
 		t.Errorf("10000 parents: %d, %v", len(p), err)
+	}
+}
+
+// Git reads the path as it is, whatever is in it.
+func TestQuotePath(t *testing.T) {
+	src, c := newRepo(t, assign("a"))
+	for _, name := range []string{"plain", "a b:c", `q"b\s`, "é\u00a0", "\x01\x7f\n", "\xff"} {
+		dir := filepath.Join(t.TempDir(), name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(src.dir, "objects"), filepath.Join(dir, "objects")); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := newRepo(t, assign("b"))
+		if _, err := r.run(ctx, []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + QuotePath(filepath.Join(dir, "objects"))}, nil, "cat-file", "-e", c); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
 	}
 }

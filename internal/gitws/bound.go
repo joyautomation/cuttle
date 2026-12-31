@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 	"strconv"
+	"strings"
 )
 
 // Bounds for a git that reads what a git server gave, before anything of it is known to be signed: on its
@@ -47,6 +48,22 @@ func Limits(git string, memory, file int) (name string, before []string, err err
 
 // LiftMemory is a line of shell for a program that git starts and that the limit isn't meant for.
 const LiftMemory = `ulimit -S -d "$(ulimit -H -d)"`
+
+// QuotePath is a path as git reads it in a list of object folders: in quotes, with anything but plain ASCII as
+// octal numbers, the one form that git knows for any byte.
+func QuotePath(p string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, c := range []byte(p) {
+		if c < ' ' || c > '~' || c == '"' || c == '\\' {
+			fmt.Fprintf(&b, "\\%03o", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
 
 // Output is a buffer for a command's output, as its Stdout or Stderr.
 type Output struct {

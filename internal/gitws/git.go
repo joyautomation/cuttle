@@ -99,6 +99,8 @@ type Repo struct {
 
 	noWork     bool // init only: git refuses a work tree with --bare
 	readMemory int  // the most memory of a git that reads what a server gave, in KB (runFew)
+	keepMemory int  // and of the one that packs a version (packKept)
+	keepTime   time.Duration
 
 	incoming bool // git also reads what a fetch has put into IncomingObjects (OpenFollowing)
 	// emptyTree is the empty tree's id, the only source of attributes:
@@ -205,7 +207,7 @@ func OpenToRead(ctx context.Context, dir, scratch string) (*Repo, error) {
 	if scratch, err = filepath.Abs(scratch); err != nil {
 		return nil, err
 	}
-	r := &Repo{git: git, dir: dir, scratch: scratch, readMemory: ReadMemory,
+	r := &Repo{git: git, dir: dir, scratch: scratch, readMemory: ReadMemory, keepMemory: keepMemory, keepTime: keepTime,
 		MaxFile: DefaultMaxFile, MaxTotal: DefaultMaxTotal, MaxYAML: DefaultMaxYAML, MaxFiles: DefaultMaxFiles,
 		MaxDepth: DefaultMaxDepth, MaxQuestions: DefaultMaxQuestions, IngestTimeout: DefaultIngestTimeout, Now: time.Now, sync: syncPath,
 		durable: map[string]bool{}, synced: map[string]time.Time{}}
@@ -350,7 +352,7 @@ func (r *Repo) env(extra []string) []string {
 		env = append(env, "GIT_ATTR_SOURCE="+r.emptyTree)
 	}
 	if r.incoming {
-		env = append(env, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(IncomingObjects(r.dir)))
+		env = append(env, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+QuotePath(IncomingObjects(r.dir)))
 	}
 	return append(env, extra...)
 }
