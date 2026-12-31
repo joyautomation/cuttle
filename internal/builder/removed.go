@@ -2,7 +2,9 @@ package builder
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path"
@@ -98,7 +100,7 @@ func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, dif
 }
 
 // goneFrom are those of units that are gone from the files at dir, by the rule of the gate: nothing is left of
-// the unit, and system.yaml can be read and doesn't assign it.
+// the unit, and system.yaml can be read and doesn't assign it. One that can't be looked for isn't known to be gone.
 func goneFrom(dir string, units []string) (gone []string) {
 	defer func() { // the files are an agent's
 		if x := recover(); x != nil {
@@ -111,7 +113,7 @@ func goneFrom(dir string, units []string) (gone []string) {
 		return nil
 	}
 	for _, u := range units {
-		if _, err := os.Lstat(filepath.Join(dir, "units", u)); err != nil && !assigned[u] {
+		if _, err := os.Lstat(filepath.Join(dir, "units", u)); errors.Is(err, fs.ErrNotExist) && !assigned[u] {
 			gone = append(gone, u)
 		}
 	}

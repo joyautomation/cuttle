@@ -2,6 +2,8 @@ package builder
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -138,6 +140,26 @@ func TestAUnitThatIsNotGoneHasNoFlag(t *testing.T) {
 				t.Errorf("%s", fl[0].Detail)
 			}
 		})
+	}
+}
+
+// Only a folder that isn't there is gone: any other answer says nothing.
+func TestGoneFrom(t *testing.T) {
+	for _, file := range []bool{false, true} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "system.yaml"), []byte("version: 1\ninstances: [{name: a}]\nassign: []\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"fan"}
+		if file { // units/fan can't be looked for in it
+			want = nil
+			if err := os.WriteFile(filepath.Join(dir, "units"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := goneFrom(dir, []string{"fan"}); !slices.Equal(got, want) {
+			t.Errorf("units is a file %v: %v", file, got)
+		}
 	}
 }
 
