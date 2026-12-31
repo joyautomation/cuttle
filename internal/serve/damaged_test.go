@@ -52,6 +52,53 @@ func TestThatAVersionWasWellIsNotedOverADamagedNote(t *testing.T) {
 	}
 }
 
+// A note that can't be read for a moment stays as it is: here it says whose the values are, and they go back
+// when the unit that was made again fails.
+func TestANoteThatCannotBeReadStays(t *testing.T) {
+	s := newSavedHost(t)
+	s.wasDeleted()
+	s.revertHistory()
+	b := logs(t)
+	var note, away string
+	onStep(t, "aside copied", func() {
+		note = s.h.notePath("u", s.h.newest("u").n)
+		away = note + ".away"
+		// A link isn't read, and a write would take its place.
+		if err := errors.Join(os.Rename(note, away), os.Symlink(away, note)); err != nil {
+			t.Error(err)
+		}
+	})
+	k, err := s.h.StartKeep(s.h.Ctx, "u", "c2", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setAsideNow()
+	l := s.h.savedLock("u")
+	l.Lock() // until that is done
+	fi, err := os.Lstat(note)
+	if err != nil || fi.Mode().IsRegular() {
+		t.Errorf("it was written over: %v %v", fi, err)
+	}
+	err = os.Rename(away, note)
+	l.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := s.h.noteOf("u", s.h.newest("u")); !n.Remade || n.Place != placeYes {
+		t.Errorf("noted %+v", n)
+	}
+	if !strings.Contains(b.String(), "nothing is added to it") {
+		t.Errorf("nothing says it: %s", b.String())
+	}
+	if err := s.h.Stop("u"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.h.GiveBack("u", "c2", k) {
+		t.Errorf("nothing went back (%s)", s.kinds())
+	}
+	s.backToA("after the failure")
+}
+
 // The values of a unit that was deleted, in a copy that can't be read, don't go back when the unit that was
 // made again fails: neither when that is found before, nor when Cuttle finishes what it has begun.
 func TestADamagedCopyIsNotGivenBack(t *testing.T) {
