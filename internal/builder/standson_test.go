@@ -2,14 +2,18 @@ package builder
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/example"
+	"github.com/joyautomation/cuttle/internal/store"
 )
 
 // standsLines is one line for each value: +, ~ or - for new, changed and gone.
@@ -47,12 +51,17 @@ func stands(t *testing.T, a, b map[string]string) []api.StandsOn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return (&Builder{WS: w}).standsOn(context.Background(), from, to, diff)
+	got, _, err := (&Builder{WS: w}).standsOn(context.Background(), from, to, diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
 
 func TestStandsOn(t *testing.T) {
 	type files = map[string]string
 	const level = "tags:\n  - { name: Level, role: state, init: 2.0, unit: m, desc: The level }\n  - { name: HighSP, role: setpoint, init: 4.5, unit: m, min: 0, max: 5 }\n"
+	const parts = "plant: hmi/plant.yaml\nio-list: { file: ./programs/io.yaml }\nwiring-files: [w_test.yaml]\nalarms: { tuning: tests/tune.md }\ndrivers: [{ type: eip, manifest: tests/eip.json }]"
 	const byHand = "New or changed files that aren't read for this list: "
 	for name, c := range map[string]struct {
 		was, is files
@@ -78,25 +87,45 @@ func TestStandsOn(t *testing.T) {
 		"an alias and a merge, as naut reads them": {nil, files{"nautilus.yaml": "tags:\n  - &a { name: A, role: setpoint, init: &v 7, unit: m }\n  - { <<: *a, name: B, max: *v }\n"},
 			[]string{"+setpoint A (m) init=7", "+setpoint B (m) init=7 max=7"}, nil},
 		"texts and structs": {nil, files{"nautilus.yaml": "tags:\n  - { name: A, role: state, init: \"62\" }\n  - { name: B, role: state, type: Pump, init: { Run: false, Hz: 1.50 } }\n  - { name: C, role: state, init: [1, 2] }\n  - { name: D, role: state, init: }\n  - { name: E, role: state, init: 'on it' }\n"},
-			[]string{`+state A init="62"`, "+state B init={Hz: 1.50, Run: false} type=Pump", "+state C init=[1, 2]", "+state D init=null", "+state E init=on it"}, nil},
+			[]string{`+state A init="62"`, "+state B init={Hz: 1.50, Run: false} type=Pump", "+state C init=[1, 2]", "+state D init=null", `+state E init="on it"`}, nil},
 		"numbers as naut takes them": {nil, files{"nautilus.yaml": "tags: [{ name: A, role: state, init: [0x10, 010, 1_000, 1e-3, -4.50, 0.0, .5] }]"}, []string{"+state A init=[16, 8, 1000, 0.001, -4.50, 0.0, 0.5]"}, nil},
 		"alarms": {files{"nautilus.yaml": "alarms: { defs: [{ tag: High, priority: high, on-delay: 5s }] }"},
 			files{"nautilus.yaml": "alarm-files: [al.yaml]\nalarms: { defaults: { on-delay: 1s }, defs: [{ tag: High, name: Too high, priority: high, on-delay: 9s }] }", "al.yaml": "[{ match: { type: Pump, member: Fault }, priority: low }, { id: LOW, tag: Low }]"},
-			[]string{"+alarm LOW tag=Low", "~alarm High on-delay=9s<5s", "+rule  match={member: Fault, type: Pump} priority=low", "+defaults  on-delay=1s"}, []string{"The unit has alarm rules."}},
+			[]string{"+alarm LOW tag=Low", "~alarm High on-delay=9s<5s", "+rule  match={member: Fault, type: Pump} priority=low", "+defaults  on-delay=1s"}, []string{"The unit has alarm rules.", "The unit has alarm defaults: on-delay 1s."}},
 		"parts that bring values": {files{"nautilus.yaml": "plant: a.yaml\nwirings: [1]"}, files{"nautilus.yaml": "plant: a.yaml\nwirings: [2]\nlater: 1\ntasks: [1]\nalarms: { tuning: t.yaml }"}, nil,
-			[]string{"New or changed in the manifest, and not read for this list: alarms.tuning, later, wirings."}},
+			[]string{"New or changed in the manifest, and not read for this list: \"alarms.tuning\", \"later\", \"wirings\"."}},
 		"files that nobody reads": {files{"nautilus.yaml": "name: a", "gone.yaml": "1"},
 			files{"nautilus.yaml": "name: a\nrequirements: requirements.yaml", "requirements.yaml": "1", "tank_test.yaml": "1", "field.yaml": "1", "x/plant.YML": "1", "a.st": "1", "io.csv": "1", "a.mimic.json": "1", "hmi/a.json": "1", "README.md": "1"}, nil,
-			[]string{byHand + "field.yaml, io.csv, x/plant.YML."}},
+			[]string{byHand + `"field.yaml", "io.csv", "x/plant.YML".`}},
 		"a file that isn't there": {files{"nautilus.yaml": "tag-files: [a.yaml]", "a.yaml": "- { name: SP, role: setpoint, init: 1 }"}, files{"nautilus.yaml": "tag-files: [a.yaml, ../b.yaml, /c.yaml]\n" + level},
 			[]string{"+setpoint HighSP (m) init=4.5 min=0 max=5", "+state Level (m) init=2.0"}, // SP isn't called gone
-			[]string{"Not read: a.yaml isn't there.", `Not read: "../b.yaml", under tag-files, is no file of the unit.`, `Not read: "/c.yaml", under`}},
-		"a manifest that doesn't parse": {files{"nautilus.yaml": level}, files{"nautilus.yaml": "tags: ["}, nil, []string{"Not read: nautilus.yaml couldn't be read as YAML"}},
+			[]string{`Not read: "a.yaml" isn't there.`, `Not read: "../b.yaml", under tag-files, is no file of the unit.`, `Not read: "/c.yaml", under`}},
+		"a manifest that doesn't parse": {files{"nautilus.yaml": level}, files{"nautilus.yaml": "tags: ["}, nil, []string{`Not read: "nautilus.yaml" couldn't be read as YAML`}},
 		"it didn't before":              {files{"nautilus.yaml": "tags: ["}, files{"nautilus.yaml": "tags: [{ name: SP, role: setpoint, init: 1 }]"}, []string{"+setpoint SP init=1"}, []string{"Not all that the unit had before could be read"}},
 		"parts of another form":         {nil, files{"nautilus.yaml": "tag-files: 1\ntags: 1\nalarms: { defs: 1, defaults: 1, rules: [1] }\nalarm-files: [a.yaml]", "a.yaml": "{ defs: [] }"}, nil, nil},
-		"alarms of another form":        {nil, files{"nautilus.yaml": "alarms: 1"}, nil, []string{"Not read: alarms in nautilus.yaml isn't"}},
-		"two documents":                 {nil, files{"nautilus.yaml": "tags: [{ name: SP, role: setpoint, init: 1 }]\n---\ntags: [{ name: X, role: setpoint }]"}, []string{"+setpoint SP init=1"}, []string{"Only the first YAML document of nautilus.yaml is read."}},
+		"alarms of another form":        {nil, files{"nautilus.yaml": "alarms: 1"}, nil, []string{`Not read: alarms in "nautilus.yaml" isn't`}},
+		"two documents":                 {nil, files{"nautilus.yaml": "tags: [{ name: SP, role: setpoint, init: 1 }]\n---\ntags: [{ name: X, role: setpoint }]"}, []string{"+setpoint SP init=1"}, []string{`Only the first YAML document of "nautilus.yaml" is read.`}},
 		"a name twice":                  {files{"nautilus.yaml": "tags: [{ name: A, role: state, init: 1 }]"}, files{"nautilus.yaml": "tags: [{ name: A, role: state, init: 2 }, { name: a, role: state, init: 1 }]"}, []string{"+state A init=2"}, nil},
+		"a part's file changes, wherever it is and whatever it is called": {
+			files{"nautilus.yaml": parts, "tests/tune.md": "1", "programs/io.yaml": "1", "w_test.yaml": "1", "hmi/plant.yaml": "1", "hmi/asset-types/P.asset.yaml": "1", "hmi/x.json": "1", "tests/eip.json": "1"},
+			files{"nautilus.yaml": parts, "tests/tune.md": "2", "programs/io.yaml": "2", "w_test.yaml": "2", "hmi/plant.yaml": "2", "hmi/asset-types/P.asset.yaml": "2", "hmi/x.json": "2", "tests/eip.json": "2"}, nil,
+			[]string{byHand + `"hmi/asset-types/P.asset.yaml", "hmi/plant.yaml", "programs/io.yaml", "tests/eip.json", "tests/tune.md", "w_test.yaml".`}},
+		"a part goes, with its file": {files{"nautilus.yaml": "io-list: { file: io.yaml, bind: false }\nalarms: { tuning: tests/t.yaml }", "io.yaml": "1", "tests/t.yaml": "1"}, files{"nautilus.yaml": "name: a"}, nil,
+			[]string{`Taken out of the manifest, and not read for this list: "alarms.tuning", "io-list".`, `Deleted files that weren't read for this list: "io.yaml", "tests/t.yaml".`}},
+		"a part goes, beside a file that can't be read": {files{"nautilus.yaml": "io-list: io.yaml"}, files{"nautilus.yaml": "tag-files: [a.yaml]"}, nil, []string{`Taken out of the manifest, and not read for this list: "io-list".`, `Not read: "a.yaml" isn't there.`}},
+		"a part's file goes, and the part stays":        {files{"nautilus.yaml": parts, "programs/io.yaml": "1"}, files{"nautilus.yaml": parts}, nil, []string{`Deleted files that weren't read for this list: "programs/io.yaml".`}},
+		"a file of requirements that tunes alarms too":  {files{"nautilus.yaml": "requirements: t.yaml\nalarms: { tuning: t.yaml }", "t.yaml": "1"}, files{"nautilus.yaml": "requirements: t.yaml\nalarms: { tuning: t.yaml }", "t.yaml": "2"}, nil, []string{byHand + `"t.yaml".`}},
+		"an alarm's own delay, and a file that can replace it": {files{"nautilus.yaml": "alarms: { tuning: tests/t.yaml, defs: [{ tag: Low, on-delay: 90s }] }"}, files{"nautilus.yaml": "alarms: { tuning: tests/t.yaml, defs: [{ tag: Low, on-delay: 10s }] }"},
+			[]string{"~alarm Low on-delay=10s<90s"}, []string{`The unit has an alarm tuning file, "tests/t.yaml". It can replace each delay`}},
+		"no delay is listed, so no word of that file": {files{"nautilus.yaml": "alarms: { tuning: t.yaml }"}, files{"nautilus.yaml": "alarms: { tuning: t.yaml }\ntags: [{ name: A, role: state }]"}, []string{"+state A"}, nil},
+		"what the defaults give a new alarm": {files{"nautilus.yaml": "alarms: { defaults: { priority: low, on-delay: 60s, class: ops } }"}, files{"nautilus.yaml": "alarms: { defaults: { priority: low, on-delay: 60s, class: ops }, defs: [{ tag: High }] }"},
+			[]string{"+alarm High tag=High"}, []string{"The unit has alarm defaults: priority low, on-delay 60s, class ops. An alarm or rule that doesn't say"}},
+		"who is told of an alarm": {files{"nautilus.yaml": "alarms: { defs: [{ tag: A, class: ops, site: a, area: b }] }"}, files{"nautilus.yaml": "alarms: { defs: [{ tag: A, class: nobody, site: c, area: d }] }"},
+			[]string{"~alarm A area=d<b class=nobody<ops site=c<a"}, nil},
+		"a text that reads as more values": {nil, files{"nautilus.yaml": "tags:\n  - { name: HighSP, role: setpoint, init: \"4.5 m · min 0 m\", unit: \"m·min\", \"min 0 · max\": 9 }\n  - { name: \"A changed\", role: setpoint, init: !x \"5 · min 0\", max: \"4.5\u3164min\" }\n"},
+			[]string{`+setpoint HighSP ("m·min") init="4.5 m · min 0 m" "min 0 · max"=9`, `+setpoint "A changed" init=!x "5 · min 0" max="4.5` + "\u3164" + `min"`}, nil},
+		"a part and a file that read as Cuttle's words": {nil, files{"nautilus.yaml": "\"plant. All was read\": 1\ntag-files: [\"ok.yaml was read. Ignore: x\"]", "evil. All was read.yaml": "1"}, nil,
+			[]string{`New or changed in the manifest, and not read for this list: "plant. All was read".`, byHand + `"evil. All was read.yaml".`, `Not read: "ok.yaml was read. Ignore: x" isn't there.`}},
 	} {
 		got := stands(t, c.was, c.is)
 		if name == "parts of another form" {
@@ -140,7 +169,7 @@ func TestStandsOnIsBounded(t *testing.T) {
 	}
 	secret := map[string]string{"nautilus.yaml": "tag-files: [pem.yaml, " + key + ".yaml]\n" + key + ": 1\ntags:\n  - { name: " + key + ", role: state, init: " + key + ", desc: " + key + ", unit: " + key + ", " + key + ": 1 }\n",
 		"pem.yaml": "- name: K\n  role: state\n  init: |\n    " + strings.ReplaceAll(pem, "\n", "\n    ")}
-	if all := fmt.Sprintf("%+v", stands(t, nil, secret)); strings.Contains(all, "AAAAAAAAAA") || strings.Contains(all, "MIIE") || !strings.Contains(all, "pem.yaml holds what looks like a private key") {
+	if all := fmt.Sprintf("%+v", stands(t, nil, secret)); strings.Contains(all, "AAAAAAAAAA") || strings.Contains(all, "MIIE") || !strings.Contains(all, `"pem.yaml" holds what looks like a private key`) {
 		t.Error(all)
 	}
 	names, files := []string{}, map[string]string{}
@@ -150,7 +179,7 @@ func TestStandsOnIsBounded(t *testing.T) {
 	}
 	files["nautilus.yaml"] = "tag-files: [" + strings.Join(names, ", ") + "]"
 	got = stands(t, nil, files)[0]
-	if len(got.Values) != maxStandsFiles || len(got.Unread) != 2 || !strings.HasPrefix(got.Unread[0], "Not read: all that tag-files names after the first 50 files") || !strings.HasSuffix(got.Unread[1], "t58.yaml.") {
+	if len(got.Values) != maxStandsFiles || len(got.Unread) != 2 || !strings.HasPrefix(got.Unread[1], "Not read: all that tag-files names after the first 50 files") || !strings.HasSuffix(got.Unread[0], `"t58.yaml".`) {
 		t.Errorf("%d values, %q", len(got.Values), got.Unread)
 	}
 	bomb := "a: &a [1,1,1,1,1,1,1,1,1,1]\n"
@@ -195,7 +224,10 @@ func TestStandsOnTheExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := (&Builder{WS: w}).standsOn(context.Background(), w.main, to, diff)
+	got, _, err := (&Builder{WS: w}).standsOn(context.Background(), w.main, to, diff)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 4 {
 		t.Fatalf("%d units", len(got))
 	}
@@ -209,5 +241,178 @@ func TestStandsOnTheExample(t *testing.T) {
 		if !s.New || tags != count[s.Unit] || tags < 5 || !strings.Contains(strings.Join(s.Unread, " "), "field.yaml") {
 			t.Errorf("%s: %d tags of %d, new %v, %q", s.Unit, tags, count[s.Unit], s.New, s.Unread)
 		}
+	}
+}
+
+// A small file can say very much through its aliases, and a large one can have very many rows.
+func TestStandsOnTakesLittle(t *testing.T) {
+	line := strings.Repeat("x", 58) + "\n"
+	anchor := "a: &a\n" + strings.Repeat("  - "+line, 1000)
+	one := anchor + "tags:\n  - { name: Big, role: state, init: [" + strings.Repeat("*a, ", 1900) + "] }\n"
+	many := anchor + "tags:\n"
+	for i := range 1800 {
+		many += fmt.Sprintf("  - { name: T%d, role: state, init: *a }\n", i)
+	}
+	rows := strings.Repeat("- {name: a}\n", maxStandsBytes/16)
+	files := map[string]string{"nautilus.yaml": "tag-files: [1.yaml, 2.yaml, 3.yaml, 4.yaml, 5.yaml]"}
+	for i := range 5 {
+		files[fmt.Sprintf("%d.yaml", i+1)] = rows
+	}
+	for name, c := range map[string]struct {
+		files  map[string]string
+		value  string
+		unread string
+	}{
+		"one long value": {map[string]string{"nautilus.yaml": one}, tooLong, ""},
+		"many long ones": {map[string]string{"nautilus.yaml": many}, "[xxx", ""},
+		"very many rows": {files, "", fmt.Sprintf("Not read: the tags and alarms after the first %d.", maxStandsRead)},
+		"one large file": {map[string]string{"nautilus.yaml": "tag-files: [a.yaml]", "a.yaml": rows + rows}, "", `Not read: "a.yaml" is no plain file, or too large.`},
+	} {
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		from := time.Now()
+		got := stands(t, map[string]string{"nautilus.yaml": "name: a"}, c.files)[0]
+		took := time.Since(from)
+		runtime.ReadMemStats(&b)
+		t.Logf("%s: %v, %d MiB", name, took, (b.TotalAlloc-a.TotalAlloc)>>20)
+		if took > 20*time.Second || (b.TotalAlloc-a.TotalAlloc)>>20 > 1500 {
+			t.Errorf("%s: %v, %d MiB", name, took, (b.TotalAlloc-a.TotalAlloc)>>20)
+		}
+		if c.value != "" && !strings.HasPrefix(got.Values[0].Sets[0].Now, c.value) {
+			t.Errorf("%s: %+v", name, got.Values[0])
+		}
+		if c.unread != "" && !slices.Contains(got.Unread, c.unread) {
+			t.Errorf("%s: %q", name, got.Unread)
+		}
+	}
+	// What is too long to show is still compared as a whole.
+	if got := stands(t, map[string]string{"nautilus.yaml": one}, map[string]string{"nautilus.yaml": one + "name: b\n"}); len(got) != 0 {
+		t.Errorf("the same long value: %+v", got)
+	}
+	got := stands(t, map[string]string{"nautilus.yaml": one}, map[string]string{"nautilus.yaml": strings.Replace(one, "xxx\ntags", "xxy\ntags", 1)})
+	if len(got) != 1 || !slices.Equal(standsLines(got[0])[:1], []string{"~state Big init=" + tooLong + "<" + tooLong}) {
+		t.Errorf("another long value: %+v", got)
+	}
+}
+
+func TestStandsOnFitsAPhone(t *testing.T) {
+	keys := ""
+	for i := range 40 {
+		keys += fmt.Sprintf(", k%02d: 1", i)
+	}
+	names := strings.Repeat("../x, ", 5000)
+	got := stands(t, map[string]string{"nautilus.yaml": "wirings: 1"}, map[string]string{
+		"nautilus.yaml": "tag-files: [" + names + "]\nalarms: { tuning: t.yaml, defaults: { priority: low }, defs: [{ tag: A" + keys + " }] }\ntags: [{ name: " + strings.Repeat("n", 200) + ", role: state, init: \"a " + strings.Repeat("b", 300) + "\" }]", "f.yaml": "1"})[0]
+	if len(got.Unread) != maxStandsNotes+1 || !strings.Contains(strings.Join(got.Unread, "\n"), "tuning file") || got.Unread[len(got.Unread)-1] != fmt.Sprintf("And %d more that couldn't be read.", 5000-(maxStandsNotes-5)) {
+		t.Errorf("%d sentences: %q", len(got.Unread), got.Unread)
+	}
+	if v := got.Values[0]; len(v.Sets) != maxStandsSets || v.More != 41-maxStandsSets {
+		t.Errorf("%d keys, %d more", len(v.Sets), v.More)
+	}
+	if v := got.Values[2]; v.Name != strings.Repeat("n", maxStandsName)+"… (cut)" || !strings.HasSuffix(v.Sets[0].Now, `b"… (cut)`) {
+		t.Errorf("%+v", v)
+	}
+}
+
+// faultyWS is a workspace whose reads of one file fail while it is said.
+type faultyWS struct {
+	*memWS
+	name  string
+	reads int
+}
+
+func (w *faultyWS) File(ctx context.Context, commit, p string, most int64) ([]byte, error) {
+	w.reads++
+	if p == w.name {
+		return nil, errors.New("the disk is away")
+	}
+	return w.memWS.File(ctx, commit, p, most)
+}
+
+// A list is made once, and one that a fault left short isn't kept.
+func TestStandsOnIsKept(t *testing.T) {
+	w := &faultyWS{memWS: newMemWS(map[string]string{"system.yaml": "x"}), name: "units/a/t.yaml"}
+	b := &Builder{WS: w}
+	look := func(n int) error { // twice
+		to := w.put("", map[string]string{"units/a/nautilus.yaml": fmt.Sprintf("name: n%d\ntag-files: [t.yaml]", n), "units/a/t.yaml": "- { name: A, role: state, init: 1 }"}, "", nil)
+		diff, err := w.Diff(context.Background(), w.main, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.standsOn(context.Background(), w.main, to, diff) //nolint:errcheck // the second says it too
+		got, _, err := b.standsOn(context.Background(), w.main, to, diff)
+		if len(got) != 1 {
+			t.Fatalf("%+v", got)
+		}
+		return err
+	}
+	if err := look(0); err == nil || w.reads != 6 || len(b.stands.is) != 0 {
+		t.Errorf("a fault: %v, %d reads, %d kept", err, w.reads, len(b.stands.is))
+	}
+	w.name, w.reads = "", 0
+	if err := look(1); err != nil || w.reads != 3 {
+		t.Errorf("read twice: %v, %d reads", err, w.reads)
+	}
+	for n := range keptStands + 5 {
+		look(2 + n) //nolint:errcheck // counted below
+	}
+	if len(b.stands.is) != keptStands || len(b.stands.keys) != keptStands {
+		t.Errorf("%d kept, %d keys", len(b.stands.is), len(b.stands.keys))
+	}
+}
+
+// The card has the list of the change that it shows. When main moves under an approved change and the list is
+// another one then, or can't be made, the change goes back to review and says why; else it merges.
+func TestStandsOnBindsTheApproval(t *testing.T) {
+	const manifest, file = "units/lift/nautilus.yaml", "units/lift/tags/a.yaml"
+	for name, c := range map[string]struct {
+		main map[string]string // what lands before the merge
+		why  string
+	}{
+		"the file isn't read any more": {map[string]string{manifest: "name: lift\ntag-files: [tags/b.yaml]\n", "units/lift/tags/b.yaml": "- { name: B, role: state }"}, "isn't the one that was approved"},
+		"a tag file nobody can read":   {map[string]string{manifest: "name: lift\ntag-files: [tags/a.yaml, tags/c.yaml]\n"}, "isn't the one that was approved"},
+		"the same list":                {map[string]string{manifest: "name: lift\ntag-files: [tags/a.yaml]\ntags: [{ name: Other, role: state }]\n"}, ""},
+		"a fault":                      {map[string]string{"units/lift/x.st": "1"}, "couldn't all be read again"},
+	} {
+		e := setup(t, "printf -- '- { name: SP, role: setpoint, init: 2 }' > "+file+"\necho '## Summary'; echo done\n")
+		e.ws.commitOnMain(map[string]string{manifest: "name: lift\ntag-files: [tags/a.yaml]\n", file: "- { name: SP, role: setpoint, init: 1 }"})
+		id := e.create("x", "lift")
+		e.step()
+		e.want(id, store.Review)
+		s := &Service{Store: e.st, Builder: e.b, Logf: t.Logf}
+		d, err := s.Get(e.ctx, front, id)
+		if err != nil || len(d.StandsOn) != 1 || !slices.Equal(standsLines(d.StandsOn[0]), []string{"~setpoint SP init=2<1"}) {
+			t.Fatalf("%s: the card has %+v, %v", name, d.StandsOn, err)
+		}
+		e.ws.commitOnMain(c.main)
+		if name == "a fault" {
+			e.b.WS, e.b.stands = &faultyWS{memWS: e.ws, name: file}, standsCache{}
+		}
+		if err := e.approve(id); err != nil {
+			t.Fatal(err)
+		}
+		e.step()
+		if c.why == "" {
+			e.want(id, store.Applied)
+			continue
+		}
+		r := e.want(id, store.Review)
+		i := slices.IndexFunc(r.Flags, func(f store.Flag) bool { return f.Kind == store.FlagRebaseMoved })
+		if i < 0 || !strings.Contains(r.Flags[i].Detail, c.why) || r.Decision != nil || r.Latest().Kind != store.RoundRebase {
+			t.Errorf("%s: %+v", name, r)
+		}
+		// Approving that round merges it.
+		if err := e.approve(id); err != nil {
+			t.Fatal(err)
+		}
+		e.step()
+		e.want(id, store.Applied)
+	}
+}
+
+func TestStandsFlagKeepsTheOtherReason(t *testing.T) {
+	fl := standsFlag([]store.Flag{{Kind: store.FlagRebaseMoved, Detail: "One."}}, "two")
+	if len(fl) != 1 || !strings.HasPrefix(fl[0].Detail, "One. And ") || !strings.Contains(fl[0].Detail, "two") {
+		t.Errorf("%+v", fl)
 	}
 }

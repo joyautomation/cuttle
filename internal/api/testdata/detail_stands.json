@@ -292,7 +292,7 @@
         {
           "kind": "setpoint",
           "name": "PressureSP",
-          "desc": "Discharge pressure setpoint",
+          "desc": "\"Discharge pressure setpoint\"",
           "unit": "bar",
           "file": "nautilus.yaml",
           "is": "modified",
@@ -319,7 +319,7 @@
         }
       ],
       "unread": [
-        "New or changed files that aren't read for this list: field.yaml."
+        "New or changed files that aren't read for this list: \"field.yaml\"."
       ]
     },
     {
@@ -329,7 +329,7 @@
         {
           "kind": "setpoint",
           "name": "HighSP",
-          "desc": "Level at which the well pumps stop",
+          "desc": "\"Level at which the well pumps stop\"",
           "unit": "m",
           "file": "nautilus.yaml",
           "is": "added",
@@ -351,7 +351,7 @@
         {
           "kind": "setpoint",
           "name": "LowSP",
-          "desc": "Level at which the first well pump starts",
+          "desc": "\"Level at which the first well pump starts\"",
           "unit": "m",
           "file": "tags/level.yaml",
           "is": "added",
@@ -360,7 +360,7 @@
         {
           "kind": "alarm",
           "name": "TooHigh",
-          "desc": "The tank is nearly full",
+          "desc": "\"The tank is nearly full\"",
           "file": "nautilus.yaml",
           "is": "added",
           "sets": [
@@ -407,7 +407,7 @@
         {
           "kind": "state",
           "name": "Level",
-          "desc": "Tank level",
+          "desc": "\"Tank level\"",
           "unit": "m",
           "file": "nautilus.yaml",
           "is": "added",
@@ -432,7 +432,8 @@
               "key": "type",
               "now": "Pump"
             }
-          ]
+          ],
+          "more": 2
         },
         {
           "kind": "output",
@@ -449,6 +450,7 @@
       ],
       "more": 3,
       "unread": [
+        "The unit has alarm defaults: on-delay 1s. An alarm or rule that doesn't say one of these for itself gets it, also where the list doesn't show it.",
         "The unit has alarm rules. A rule makes an alarm of each tag that fits it, and those alarms aren't listed."
       ]
     }

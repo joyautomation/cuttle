@@ -111,7 +111,7 @@ func nearly(a, b any) bool {
 }
 
 func readDir(dir string) unitValues {
-	return readValues(func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) })
+	return readValues(func(name string, _ int64) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) })
 }
 
 // asRun starts the unit in dir and gives what naut answers at path, once it does.
@@ -317,6 +317,51 @@ func TestStandsOnAsNautReadsIt(t *testing.T) {
 	}
 }
 
+// The tuning file wins over the delay of the alarm itself, whatever the file is called and wherever it is; the
+// list says that there is one, and names it when it changes.
+func TestStandsOnAndTheTuningFile(t *testing.T) {
+	naut, _ := standsNaut(t)
+	const file = "tests/tune.md"
+	unit := func(delay, tuned string) map[string]string {
+		u := maps.Clone(tankUnit)
+		u["nautilus.yaml"] = strings.Replace(strings.Replace(u["nautilus.yaml"], "on-delay: 90s", "on-delay: "+delay, 1), "alarms:\n", "alarms:\n  tuning: "+file+"\n", 1)
+		u[file] = "tuning: [{ id: LOW, on-delay: " + tuned + ", why: it bounces }]\n"
+		return u
+	}
+	was := unit("90s", "30s")
+	for name, c := range map[string]struct {
+		is        map[string]string
+		runs, say string
+	}{
+		"the alarm changes": {unit("10s", "30s"), "30s", `The unit has an alarm tuning file, "` + file + `".`},
+		"the file changes":  {unit("90s", "2m"), "2m0s", `New or changed files that aren't read for this list: "` + file + `".`},
+	} {
+		dir := t.TempDir()
+		for n, s := range c.is {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, n)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, n), []byte(s), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command(naut, "alarms", "list", "-o", "yaml", ".")
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		var defs []map[string]any
+		if err != nil || yaml.Unmarshal(out, &defs) != nil {
+			t.Fatalf("%s: %v %s", name, err, out)
+		}
+		i := slices.IndexFunc(defs, func(d map[string]any) bool { return d["id"] == "LOW" })
+		if i < 0 || fmt.Sprint(defs[i]["on-delay"]) != c.runs {
+			t.Errorf("%s: naut has %v", name, defs)
+		}
+		if got := stands(t, was, c.is); len(got) != 1 || !strings.Contains(strings.Join(got[0].Unread, "\n"), c.say) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
 // naut's own example, with an I/O list whose tags the list doesn't have, and says so.
 func TestStandsOnOfNautsExample(t *testing.T) {
 	naut, src := standsNaut(t)
@@ -362,9 +407,9 @@ func TestStandsOnKnowsNautsKeys(t *testing.T) {
 		{"alarms", s.Definitions["alarms"].Properties, settledAlarms, "tuning"},
 		// The list has every key of a tag and an alarm but those that only tell.
 		{"tag", s.Definitions["tag"].Properties, told, "role type init unit alias retain logix min max"},
-		{"alarm", s.Definitions["alarm"].Properties, told, "tag priority on-delay off-delay ack-required auto-clear shelve enable suppress-when"},
-		{"alarm-rule", s.Definitions["alarm-rule"].Properties, told, "match priority on-delay off-delay ack-required auto-clear shelve enable suppress-when"},
-		{"alarm-defaults", s.Definitions["alarm-defaults"].Properties, told, "priority on-delay off-delay ack-required auto-clear shelve enable"},
+		{"alarm", s.Definitions["alarm"].Properties, told, "tag class site area priority on-delay off-delay ack-required auto-clear shelve enable suppress-when"},
+		{"alarm-rule", s.Definitions["alarm-rule"].Properties, told, "match class site area priority on-delay off-delay ack-required auto-clear shelve enable suppress-when"},
+		{"alarm-defaults", s.Definitions["alarm-defaults"].Properties, told, "class site area priority on-delay off-delay ack-required auto-clear shelve enable"},
 	} {
 		if len(c.has) < 5 {
 			t.Errorf("%s: the schema has %d keys", c.what, len(c.has))

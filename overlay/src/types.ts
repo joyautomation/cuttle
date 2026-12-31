@@ -180,6 +180,8 @@ export interface StandsValue {
 	kind: string; name?: string; desc?: string; unit?: string; file: string; is: 'added' | 'modified' | 'deleted';
 	/** its keys as the manifest calls them, each value as YAML in one line; for a modified one those that changed */
 	sets: { key: string; now?: string; was?: string }[];
+	/** how many keys are left out */
+	more?: number;
 }
 export interface PlanView {
 	/** what one step's request may cost with all its rounds, as the runner counts it */

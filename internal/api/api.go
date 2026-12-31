@@ -239,9 +239,11 @@ type StandsValue struct {
 	Is   Change `json:"is"`             // added, modified or deleted
 	// Sets are its keys as the manifest calls them, and for a modified one those that changed.
 	Sets []StandsSet `json:"sets"`
+	More int         `json:"more,omitempty"` // how many keys are left out
 }
 
-// StandsSet is one key's value now and before, as YAML in one line, "" for none.
+// StandsSet is one key's value now and before, as YAML in one line, "" for none. A text of more than one
+// word has quotes, here and in Name and Desc.
 type StandsSet struct {
 	Key string `json:"key"`
 	Now string `json:"now,omitempty"`

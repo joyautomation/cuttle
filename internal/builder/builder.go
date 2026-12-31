@@ -45,6 +45,7 @@ type Builder struct {
 	undoLimit time.Duration
 	// togetherOf is what goes out together, by main's head and what was asked for (Builder.findWayOut).
 	togetherOf map[string]wayOut
+	stands     standsCache // what changes stand on (standsOn)
 	Store      store.Store
 	WS         Workspace
 	Gate       Gate
@@ -1609,6 +1610,11 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				return err
 			}
 		}
+		// The card listed values that also depend on files which the change doesn't touch.
+		stands, err := b.standsMoved(ctx, r.Base, r.Latest().Commit, head, rp.Commit, diffs)
+		if err != nil {
+			return err
+		}
 		now := b.Now().UTC()
 		rebase = func(x *store.Request) {
 			x.Base = head
@@ -1617,6 +1623,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
 			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, topo, round, seen)
+			if stands != "" {
+				x.Flags = standsFlag(x.Flags, stands)
+			}
 		}
 		r.Rounds, r.Flags = slices.Clone(r.Rounds), slices.Clone(r.Flags)
 		rebase(&r)
