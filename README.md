@@ -575,3 +575,4 @@ version then saves it without its list, for good. Steps that are filed already g
 - [Tag links: a unit that reads tags of another one](docs/Tag-links.md) (needs a naut that isn't released yet)
 - [Signed go-aheads, for several instances](docs/Git-server.md#signed-go-aheads-for-several-instances)
 - [An instance that follows the builder](docs/Git-server.md#an-instance-that-follows-the-builder)
+- [How a change goes from one instance to the next](docs/Git-server.md#a-change-goes-from-one-instance-to-the-next)

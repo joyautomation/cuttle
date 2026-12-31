@@ -207,9 +207,9 @@ is the builder now, and it goes on refusing.
 ## An instance that follows the builder
 
 A second machine runs its own units with `cuttle serve --follow <the git server>`. It asks the server for a new go-ahead every
-10 seconds, checks it with keys that you carried there, and brings its units to the version that it names. It never pushes,
-and it needs no way to the builder, unless you want the builder to
-[show what it runs](#let-the-builder-show-what-it-runs). Requests are approved on the
+10 seconds, checks it with keys that you carried there, and brings its units to the version that it names. It never pushes.
+It needs a way to the builder to [say what it runs](#let-the-builder-show-what-it-runs): without that, every change that has
+work for it stops there, see [below](#a-change-goes-from-one-instance-to-the-next). Requests are approved on the
 builder. The instance's pages can [send them there](#let-the-builder-take-requests-from-it).
 
 ### Set one up
@@ -257,11 +257,11 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
 - **`main` on the git server doesn't count:** the signature is the approval. If the server takes the go-ahead and refuses `main`,
   the instances run the change, while the builder's card says that its push is pending and the builder's own units wait.
   Cuttle keeps trying with the same go-ahead, so an instance that obeys it already sees nothing new, and it goes through by itself once the server lets `main` in, unless a person stops the push. A stop
-  doesn't take the change back from the other instances: the card then says which units there can run it, and shows the
-  change as not confirmed. It gets to the server's `main` with the next approval, or a revert takes it back.
+  doesn't take the change back from an instance that has it: the card then says which units there can run it. The change goes
+  no further, and nothing else lands until a person tries it again or reverts it.
 - **A stop asks the server first what it has**, since a push can arrive though its answer is lost. If it has all of the change,
   the push isn't stopped and the change goes on. If it gives no answer, or the look fails, the card says that this isn't
-  known, and why, and which units can run the change if it did arrive. The next approval or a revert settles it once a push
+  known, and why, and which units can run the change if it did arrive. **Try again** or a revert settles it once a push
   gets through. The look has 15 seconds, so with a large history or a slow line it can end as "not known" when somebody
   changed the server's `main` by hand: Cuttle then has to fetch that `main` first.
 - **"Not pushed" is what the server answered when it was asked.** A mirror that is behind can answer so for a change that is
@@ -307,9 +307,47 @@ units run on, and nothing after it is obeyed until the instance joins with a fil
    again. It obeys that go-ahead and the ones after it.
 3. Do this for each instance, each with a file of its own.
 
+### A change goes from one instance to the next
+
+An approved change doesn't reach every instance at once. The builder's own units run it first. Then the builder signs it for
+one instance after the other, in the order of `system.yaml`, and waits until that one has been well with it for 5 minutes on
+end: heard, on the new version, and healthy, for each unit that the change touches. `--rollout-window` on the builder sets
+that time, from 1 minute to 24 hours. Instances that have nothing to do for the change get it with the last one, and a new
+one gets it at once, as it has no version to stay on. The card shows the order before the approval, and then who has the change.
+
+**This needs the reports.** An instance without a report token can't say how it does, so a change that has work for it stops
+there at once. If your instances run already, give each of them a token before you update the builder, as under
+[Let the builder show what it runs](#let-the-builder-show-what-it-runs):
+
+```sh
+cuttle instance-token add --state ~/state --name plc-2 --out plc-2.token
+```
+
+**It stops, and goes to nobody else,** when an instance refuses the change, goes back to an older version, isn't well with it
+or isn't heard for 10 minutes, or when a person presses **Stop**. An instance that comes and goes is waited for at most
+10 minutes and twice the window. One that already had its window counts still: before the next instance gets the change, and
+before the end, the builder looks once more whether it refused the change or left it. If it is only silent by then, nothing stops, and
+the card names it at the end, with when it was last heard.
+
+A stop takes nothing back: the instances that have the change run it, and the others stay on the version before. **Nothing
+else lands until a person decides:**
+
+- **Try again.** After a stop by a person, or for an instance that wasn't heard, it goes on where it stood. After a refusal it
+  goes out as a new version and starts from the first instance, as a unit never tries a version twice that it refused. If the push itself was stopped or refused, it is pushed once more.
+- **Go on without** an instance that nobody hears. It gets the change all the same and takes it when it is back; the builder
+  only doesn't wait for it. A new try waits for it again.
+- **Revert it.** Those that have the change get the revert first, a minute apart when they are well, and then the others. The approval of the revert
+  stops the change at once. If that approval is lost, as when `main` moved, the change stays stopped and its card says so.
+
+**Commits that you put on `main` by hand** belong to no request, so nobody approved them and nobody waits for them: Cuttle signs such a commit for
+all instances at once, as it always did. While a change is on its way or stopped, nothing by hand goes out. The
+card of a revert names the commits by hand that would go out with it, and its approval holds for exactly those. A commit by
+hand on top of a change whose push was refused, so that no instance was ever told of it, goes to nobody: both go out with the next request that is approved, one
+instance after the other.
+
 ### Let the builder show what it runs
 
-Without this the builder's front page lists the instance as "Never heard". With it, the instance tells the builder every 15
+Without this the builder's front page lists the instance as "Never heard", and changes stop at it. With it, the instance tells the builder every 15
 to 20 seconds, and at a change, which version each of its units runs and whether it is healthy.
 
 1. The builder needs an address for other machines: the one for runners, `--runner-addr` and `--runner-origin` with a proxy
@@ -328,8 +366,8 @@ cuttle instance-token add --state ~/state --name plc-2 --out plc-2.token
 --report https://<name>:8443 --report-token-file ~/plc-2.token
 ```
 
-**What the page shows is the instance's word.** The builder compares it with what it signed, and checks none of it. No request
-changes its state by a report, and nothing on the plant is done for one.
+**What the page shows is the instance's word.** The builder compares it with what it signed, and checks none of it. A report
+decides one thing: whether a change goes on to the next instance.
 
 - **A change to a unit of another instance** ends as "not confirmed". While every instance that it reaches reports that it runs
   the change, or a newer version, and is healthy, the page says "Reported running on plc-2" in its place. When one falls silent
@@ -342,9 +380,10 @@ changes its state by a report, and nothing on the plant is done for one.
   Update Cuttle there first. An instance that doesn't report has to be set up to do so, or taken out of the system.
 - **An instance that says nothing for a minute** reads "NOT HEARD SINCE", with what it reported last. So does every instance
   after a restart of the builder, until it reports again.
-- **The builder is gone, or refuses the reports:** the units run on, nothing waits for a report, and the instance's own page says why.
+- **The builder is gone, or refuses the reports:** the units run on, and the instance's own page says why. A change that is on its way waits, and
+  each instance has the whole of its time again once the builder is back.
 - **What the token opens:** the one call that takes reports, for that one instance. Whoever steals it can make the builder's page
-  wrong about that instance, and nothing else. A token made with `--requests` opens more: see below.
+  wrong about that instance, and so have a change stop there or go on from there, and nothing else. A token made with `--requests` opens more: see below.
 - **Replace a token:** `cuttle instance-token revoke`, then `add`, and put the new file in the place of the old one on the
   instance. It is used within seconds, without a restart. `cuttle instance-token list` shows them all.
 - **An instance that you took out of the system** is listed until it reports that its units have stopped, or until you
