@@ -90,7 +90,7 @@ func (b *Builder) mayRollout(ctx context.Context, all []store.Request, r store.R
 			return "it hasn't stopped", nil
 		case r.State == store.Applying:
 			return "it is on its way to the units here", nil
-		case r.State == store.ApplyFailed && o.Stop.Why != rollout.ByHand:
+		case r.State == store.ApplyFailed && o.Stop.Why != rollout.ByHand && !neverApplied(r):
 			return "the units here come first: try it again on them", nil
 		case openRevert(all, r.ID) != "":
 			return openRevert(all, r.ID) + " is reverting it", nil
@@ -108,10 +108,10 @@ func canStop(r store.Request) bool {
 	return canBring(r) || r.State == store.Applying && pushed(r)
 }
 
-// newTry: trying r again takes a version of its own.
+// newTry: trying r again takes a version of its own. One whose push never got through is pushed as it is.
 func (b *Builder) newTry(r store.Request) bool {
 	t := r.Rollout.Try()
-	return len(t.Boxes) == 0 || refusedBy(r.Rollout.Stop.Stop, b.Instance)
+	return !neverApplied(r) && (len(t.Boxes) == 0 || refusedBy(r.Rollout.Stop.Stop, b.Instance))
 }
 
 // above says why nothing with r's files alone can go out, "" when it can: main has other files by now. Cuttle's own
@@ -158,6 +158,7 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 		return store.Request{}, err
 	}
 	fresh := body.Do == api.RolloutAgain && b.newTry(r)
+	push := body.Do == api.RolloutAgain && neverApplied(r)
 	head := ""
 	var boxes []rollout.Box
 	if fresh { // before clickMu, as it waits for landMu
@@ -165,6 +166,15 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 			return store.Request{}, err
 		}
 		if boxes, err = b.freezeAgain(ctx, r, head); err != nil {
+			return store.Request{}, err
+		}
+		if len(boxes) == 0 {
+			return store.Request{}, no("no other instance follows this one any more")
+		}
+	}
+
+	if push && len(r.Rollout.Try().Boxes) == 0 { // it was given up, and nobody could work them out then
+		if boxes, err = b.freezeFor(ctx, r, r.Merge); err != nil {
 			return store.Request{}, err
 		}
 		if len(boxes) == 0 {
@@ -191,7 +201,13 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 			return store.Request{}, err
 		}
 	}
-	out, err := b.Store.Update(id, func(x *store.Request) error {
+	write := b.Store.Update
+	if push {
+		write = func(id string, fn func(*store.Request) error) (store.Request, error) {
+			return b.Store.Transition(id, store.Applying, fn)
+		}
+	}
+	out, err := write(id, func(x *store.Request) error {
 		// The state isn't compared: the units here can be through just now, and that is no reason to let it go on
 		// when a person says stop. When they didn't take it, that left a stop, which the card didn't show.
 		if !x.Rollout.Open() || rolloutSeen(x.Rollout) != body.Seen {
@@ -208,6 +224,12 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 				t.Boxes[i].Without = t.Boxes[i].Without || o.Stop.CanGoOnWithout(t.Boxes[i])
 			}
 		case api.RolloutAgain:
+			if push {
+				if t := &o.Tries[len(o.Tries)-1]; len(t.Boxes) == 0 {
+					t.Boxes = boxes
+				}
+				x.PushAgain()
+			}
 			if fresh {
 				o.Tries, o.Has = append(o.Tries, store.RolloutTry{Commit: commit, Boxes: boxes, By: by, At: now}), nil
 			}
@@ -217,6 +239,10 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 	})
 	if err != nil {
 		return store.Request{}, err
+	}
+	if push {
+		b.clearDue(id)
+		b.clearPushTries(id)
 	}
 	b.say(out, oneLine(by)+" "+map[string]string{
 		api.RolloutStop:    "stopped it on its way to the instances",

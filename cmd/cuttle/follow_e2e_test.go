@@ -74,7 +74,7 @@ func newPair(t *testing.T, more ...string) *pair {
 }
 
 func (p *pair) startBuilder() {
-	p.builder = p.serve(append([]string{"CUTTLE_DEV_UNSAFE=1"}, p.env...), p.build...)
+	p.builder = p.serve(append([]string{"CUTTLE_DEV_UNSAFE=1", "CUTTLE_TEST_ROLLOUT_TIMES=window=2s,least=1s,grace=40s,look=200ms"}, p.env...), p.build...)
 }
 
 // run is a cuttle command that must end well, or must not.
@@ -103,6 +103,28 @@ func (p *pair) join() string {
 	}
 	p.token = token[1]
 	return joined
+}
+
+// reports has b report to the builder's --runner-addr from its start on: without that no change goes past b.
+func (p *pair) reports(addr string) (token string) {
+	p.t.Helper()
+	token = filepath.Join(p.tmp, "b.token")
+	p.run(true, "instance-token", "add", "--state", p.e2e.state, "--name", "b", "--out", token)
+	p.tell = []string{"--report", "http://" + addr, "--report-token-file", token}
+	return token
+}
+
+// again is a person's click on a change that stopped on its way.
+func (p *pair) again(c *client, id string) {
+	p.t.Helper()
+	o := c.detail(id).RolloutOffer
+	if o == nil || !slices.Contains(o.Can, api.RolloutAgain) {
+		p.t.Fatalf("it can't be tried again: %+v", o)
+	}
+	body, _ := json.Marshal(api.RolloutBody{Do: api.RolloutAgain, Seen: o.Seen})
+	if st, out := c.do("POST", "/_cuttle/api/requests/"+id+"/rollout", "application/json", strings.NewReader(string(body))); st != http.StatusOK {
+		p.t.Fatalf("again: %d %s", st, out)
+	}
 }
 
 // follow starts b, and signs in on its page.
@@ -181,9 +203,11 @@ func (p *pair) edits(c *client) int {
 
 // A git server that takes the go-ahead and refuses main: b runs the change, the builder keeps
 // trying and says so, and all is well once main is let in. When a person stops the push
-// instead, the card says that b can run the change, and the next approval takes it along.
+// instead, the card says that b can run the change, and it goes on when it is tried again.
 func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
-	p := newPair(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	p := newPair(t, "--runner-addr", addr)
+	p.reports(addr)
 	p.add(true, "b", "b.join")
 	p.join()
 	f, c := p.follow()
@@ -234,10 +258,15 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 		t.Errorf("the card after the stop: %s %+v", d.State, d.Remote)
 	}
 	allow()
+	p.again(b, id)
+	waitFor(t, "its push to get through", 2*time.Minute, func() bool { d := b.detail(id); return d.Remote.MainPushed && d.State == "unconfirmed" })
+	if main() != b.detail(id).Merge {
+		t.Errorf("tried again: main %s", main())
+	}
 	next, _ := p.approve(b)
-	waitFor(t, "the next approval to take it along", 2*time.Minute, func() bool { return b.detail(id).Remote.MainPushed && b.detail(next).State == "unconfirmed" })
-	if d := b.detail(id); d.State != "unconfirmed" || main() != b.detail(next).Merge {
-		t.Errorf("after the next approval: %s, main %s", d.State, main())
+	waitFor(t, "the next approval", 2*time.Minute, func() bool { return b.detail(next).State == "unconfirmed" })
+	if main() != b.detail(next).Merge {
+		t.Errorf("after the next approval: main %s", main())
 	}
 	waitFor(t, "well to run all three", 60*time.Second, func() bool { return p.edits(c) == 3 })
 }
@@ -246,7 +275,9 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 // then. A stop after its start doesn't say what nobody knows. With the server back, a stop of a
 // push that had arrived is refused.
 func TestAStopAfterAnAnswerThatNeverCame(t *testing.T) {
-	p := newPair(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	p := newPair(t, "--runner-addr", addr)
+	p.reports(addr)
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -305,8 +336,10 @@ exec %[3]q "$@"
 		t.Errorf("the card after the stop: %s %+v", d.State, d.Remote)
 	}
 	os.Remove(gone)
+	p.again(b, id)
+	waitFor(t, "another push to settle it", 2*time.Minute, func() bool { d := b.detail(id); return d.Remote.MainPushed && d.State == "unconfirmed" })
 	next, _ := p.approve(b)
-	waitFor(t, "the next approval to settle it", 2*time.Minute, func() bool { return b.detail(id).Remote.MainPushed && b.detail(next).State == "unconfirmed" })
+	waitFor(t, "the next approval", 2*time.Minute, func() bool { return b.detail(next).State == "unconfirmed" })
 	waitFor(t, "well to run both", 60*time.Second, func() bool { return p.edits(c) == 2 })
 
 	id = lost(3)

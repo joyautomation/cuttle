@@ -75,6 +75,17 @@ func (o *Rollout) Count() (has, of int) {
 	return has, of
 }
 
+// PushAgain has a request that ended before its push got through owe that push once more, as after its merge. It
+// is a person's click, on a request whose rollout holds main: no later push takes it along.
+func (r *Request) PushAgain() {
+	r.Apply, r.Rollout.Stop = nil, nil
+	r.Remote.Trouble, r.Remote.Detail = "", ""
+}
+
+func (r *Request) pushedAgain() bool {
+	return r.Apply == nil && r.Rollout.Open() && !r.Rollout.Stopped() && r.Remote != nil && !r.Remote.MainPushed
+}
+
 // failed stops an open rollout whose request is saved as apply-failed. Every such save goes through it
 // (Transition), so none can leave a
 // change that the builder's own units didn't take on its way to the others. A stop that is there stays.

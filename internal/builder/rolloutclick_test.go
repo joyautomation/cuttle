@@ -63,7 +63,7 @@ func (w *world) wayOn() {
 		}
 		d, err := w.service().Get(w.ctx, front, r.ID)
 		w.ok(err)
-		if d.ApplyAgain == nil && (d.RolloutOffer == nil || len(d.RolloutOffer.Can) == 0 && d.RolloutOffer.NotAgain == "") {
+		if d.ApplyAgain == nil && (d.RolloutOffer == nil || len(d.RolloutOffer.Can) == 0 && !strings.Contains(d.RolloutOffer.NotAgain, "Revert this change")) {
 			w.t.Fatalf("%s, %s: nothing brings it further, and the card offers and says nothing: %+v", r.ID, r.State, r.Rollout)
 		}
 	}
@@ -321,6 +321,74 @@ func TestTryAgainWithoutAListOfInstances(t *testing.T) {
 	}
 	if o := w.get(h).Rollout; o.End != store.RolloutDone || len(o.Tries) != 2 {
 		t.Errorf("%+v", o)
+	}
+}
+
+// A person stopped the push, or the server refused it, when others had been told or nobody knew. The next approval waits,
+// so it can be pushed again, and goes round as if nothing had been.
+func TestAPushThatWasStoppedIsMadeAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		change        string
+		told, refused bool
+		lost          bool // nobody could work out the instances as it was given up
+		say           string
+	}{
+		"others were told":      {change: every, told: true, say: "Trying it again takes it there"},
+		"b alone, and was told": {change: "units/well/programs/main.st", told: true, say: "Trying it again takes it there"},
+		"nobody knows":          {change: every, say: "Tried again, it goes out"},
+		"refused":               {change: every, told: true, refused: true, say: "Trying it again takes it there"},
+		"without a list":        {change: every, lost: true, say: "Tried again, it goes out"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			push := w.fr.onPush
+			w.fr.onPush = func(ctx context.Context, commit string) error {
+				if c.told {
+					push(ctx, commit) //nolint:errcheck // the go-ahead landed, main didn't
+				}
+				if c.refused {
+					return &RefusedError{Why: "a rule"}
+				}
+				return errors.New("no answer")
+			}
+			if w.fr.reached = (Reached{GoAhead: c.told}); !c.told {
+				w.fr.reachedErr = errors.New("gone")
+			}
+			h := w.approved(map[string]string{c.change: "h"})
+			w.turn()
+			if !c.refused {
+				_, err := w.b.Stop(w.ctx, h, "ana", api.StopBody{Phase: api.StopPush})
+				w.ok(err)
+			}
+			w.stopped(h, "a", rollout.OwnFailed)
+			if c.lost {
+				_, err := w.st.Update(h, func(x *store.Request) error { x.Rollout.Tries[0].Boxes, x.Rollout.Stop.Box = nil, ""; return nil })
+				w.ok(err)
+			}
+			if r := w.get(h); r.Shown() != store.Unconfirmed || !strings.Contains(r.Remote.Detail, c.say) || strings.Contains(r.Remote.Detail, "next approval") {
+				t.Errorf("%s: %s", r.Shown(), r.Remote.Detail)
+			}
+			next := w.approved(map[string]string{"units/booster/programs/main.st": "next"})
+			w.turns(5 * time.Minute)
+			w.want(next, store.Approved)
+
+			w.fr.onPush, w.fr.reached, w.fr.reachedErr = push, Reached{}, nil
+			w.press(h, api.RolloutAgain)
+			w.until(func() bool { return w.get(h).Rollout.End == store.RolloutDone })
+			if r := w.want(h, store.Applied); len(r.Rollout.Tries) != 1 || !r.Remote.MainPushed || r.Apply == nil || !r.Apply.OK {
+				t.Errorf("%+v %+v", r.Rollout, r.Remote)
+			}
+			if c.change == every {
+				w.brought("a "+h, "b "+h, "c "+h)
+				if d := w.at["c "+h].Sub(w.at["b "+h]); d < 5*time.Minute {
+					t.Errorf("c came %s after b", d)
+				}
+			}
+			w.until(func() bool { return w.get(next).Rollout.Open() || w.get(next).State == store.Applied })
+			w.turns(20 * time.Minute)
+			w.want(next, store.Applied)
+			w.allAt(next)
+		})
 	}
 }
 

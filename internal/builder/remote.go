@@ -844,6 +844,10 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 
 const staysOnMain = ". The change stays on main and goes out with the next approval unless it is reverted"
 
+// While the change is on its way from one instance to the next nothing else is approved onto main, so the next approval
+// takes nothing along.
+const staysOnMainAlone = ". The change stays on main, and nothing else lands until it is tried again or reverted"
+
 // errArrived: the push that a person stops has gone through.
 var errArrived = errors.New("the git server has it")
 
@@ -902,12 +906,21 @@ func (b *Builder) endUnpushed(ctx context.Context, r store.Request, refused erro
 		}
 		res := contract.ApplyResult{Commit: x.Merge, OK: false, Units: []contract.UnitApply{}}
 		name(&res)
-		here, next := "", ""
+		here, next, stays := "", "", staysOnMain
+		with, takes, everywhere := "with the next approval", "The next approval takes it there", "Once a push gets through again, the next approval takes the change everywhere"
+		alone := x.Rollout.Open()
+		if alone {
+			with, takes, stays = "when it is tried again", "Trying it again takes it there", staysOnMainAlone
+			everywhere = "Tried again, it goes out once a push gets through"
+		}
 		if !res.NoneHere {
 			here = " The units here don't have it."
-			next = " They get it with the next approval." + byHand
+			next = " They get it " + with + "." + byHand
 		} else if byHand != "" {
-			next = " The next approval goes on from it." + byHand
+			if next = " The next approval goes on from it."; alone {
+				next = " Trying it again goes on from it."
+			}
+			next += byHand
 		}
 		itsMain := "its main doesn't have the change"
 		if has.Main {
@@ -923,31 +936,31 @@ func (b *Builder) endUnpushed(ctx context.Context, r store.Request, refused erro
 		case told && len(res.Elsewhere) == 0:
 			said = "merged here. The git server has its go-ahead, which reaches no unit of another instance, and " + itsMain + ". The push was " + said
 			if has.Main {
-				said += ". The units get it with the next approval unless it is reverted" + after
+				said += ". The units get it " + with + " unless it is reverted" + after
 			} else {
-				said += staysOnMain
+				said += stays
 			}
 		case told && has.Main:
 			said = "Other instances can run this change already (" + contract.AwayText(res.Elsewhere) + "): the git server took its go-ahead, and " + itsMain + "." + here +
 				next + " A revert takes it back from the other instances. The push was " + said
 		case told:
 			said = "Other instances can run this change already (" + contract.AwayText(res.Elsewhere) + "): the git server took its go-ahead, and " + itsMain + "." + here +
-				" The next approval takes it there, once the git server lets main in; a revert takes it back from the other instances. The push was " + said
+				" " + takes + ", once the git server lets main in; a revert takes it back from the other instances. The push was " + said
 		case asked != nil && len(res.Elsewhere) > 0:
 			what := "the git server has this change"
 			if has.Main {
 				what = "the git server has the go-ahead of this change, which its main has"
 			}
 			said = "It isn't known whether " + what + ", as " + unseen(asked) + ". If it does, other instances can run it (" + contract.AwayText(res.Elsewhere) + ")." + here +
-				" Once a push gets through again, the next approval takes the change everywhere, and a revert takes it back everywhere. The push was " + said
+				" " + everywhere + ", and a revert takes it back everywhere. The push was " + said
 		case asked != nil:
-			said = "merged here. It isn't known whether the git server has it, as " + unseen(asked) + ". The push was " + said + staysOnMain
+			said = "merged here. It isn't known whether the git server has it, as " + unseen(asked) + ". The push was " + said + stays
 		case has.Main && b.Remote.Signs():
-			said = "merged here. The git server's main has it, without a go-ahead for the other instances: " + said + ". The units get it with the next approval unless it is reverted" + after
+			said = "merged here. The git server's main has it, without a go-ahead for the other instances: " + said + ". The units get it " + with + " unless it is reverted" + after
 		case has.Main:
-			said = "merged here. The git server's main has it: " + said + ". The units get it with the next approval unless it is reverted" + after
+			said = "merged here. The git server's main has it: " + said + ". The units get it " + with + " unless it is reverted" + after
 		case stop:
-			said = "merged here, not pushed: " + said + staysOnMain
+			said = "merged here, not pushed: " + said + stays
 		default:
 			said = "merged here, not pushed: " + said
 		}
