@@ -1,0 +1,18 @@
+// Package nautdocs has two pages of naut's documentation for the agent, which can't look them up elsewhere. They are
+// copies, byte for byte, of the files of Nautilus (Apache-2.0) at Commit. naut itself gives only its guide (naut agents). renew.sh copies them anew.
+package nautdocs
+
+import _ "embed"
+
+// Commit of Nautilus that the pages are of, the one of overlay/diagram/NAUTILUS_PIN.
+const Commit = "ebe6bf2b0a9309fb394b4f6e626f272c30f058df"
+
+// Functions is docs/functions.md: the languages, with every function and function block.
+//
+//go:embed functions.md
+var Functions string
+
+// Alarms is website/src/content/docs/guides/alarms.md: alarms in nautilus.yaml.
+//
+//go:embed alarms.md
+var Alarms string

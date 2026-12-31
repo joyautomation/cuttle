@@ -6,7 +6,9 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,6 +34,7 @@ const (
 	maxSource     = 32 << 20 // of a unit's programs and libraries
 	maxMarks      = 1000     // of a unit: past it they are not told apart
 	maxNamedMarks = 8        // names in one finding
+	maxFinding    = 400      // characters of its text
 )
 
 // Marks is what of one unit nothing keeps: what it marks to be kept, and its setpoints.
@@ -349,15 +352,14 @@ func (c *checker) unkept(u string, info *unitInfo, before map[string]Marks, warn
 		var names []string
 		for _, n := range broughtSetpoints(u, info, before) {
 			if !marked[strings.ToLower(n)] {
-				names = append(names, clipText(n, 40))
+				names = append(names, n)
 			}
 		}
-		names, more := named(names)
 		// It says that this can be meant, so that an agent doesn't add the line unasked: with it
 		// a unit can start with values that were saved long ago. Short, so that the names have room.
 		if len(names) > 0 {
-			c.warn(u, mf, IDSetpoints, "with this change these setpoints go back to their initial values at every restart. That can be meant. To keep what is entered, nautilus.yaml has at its top level: %s (%s). They are: %s%s",
-				RetainLines, info.place, strings.Join(names, ", "), more)
+			c.warn(u, mf, IDSetpoints, "%s", withNames(fmt.Sprintf("with this change these setpoints go back to their initial values at every restart. That can be meant. To keep what is entered, nautilus.yaml has at its top level: %s (%s). They are: ",
+				RetainLines, info.place), names, info.manySet))
 		}
 	}
 	say := c.add
@@ -379,16 +381,15 @@ func (c *checker) unkept(u string, info *unitInfo, before map[string]Marks, warn
 	var names []string
 	for _, n := range info.marked {
 		if brought := known && !had[n]; brought != warnings {
-			names = append(names, clipText(n, 40))
+			names = append(names, n)
 		}
 	}
 	if len(names) == 0 {
 		return
 	}
-	names, more := named(names)
 	// The line to add comes first: a long message is cut at its end.
-	say(u, mf, IDRetain, "nautilus.yaml needs this line at its top level: %s (%s). These are marked to be kept over a restart, and now start from their first value each time: %s%s",
-		RetainLines, info.place, strings.Join(names, ", "), more)
+	say(u, mf, IDRetain, "%s", withNames(fmt.Sprintf("nautilus.yaml needs this line at its top level: %s (%s). These are marked to be kept over a restart, and now start from their first value each time: ",
+		RetainLines, info.place), names, false))
 }
 
 // broughtSetpoints are the setpoints of unit u that nothing keeps and that were kept before the
@@ -431,17 +432,38 @@ func (c *checker) oldSetpoints(names []string, units map[string]*unitInfo, befor
 	if n == 0 {
 		return
 	}
-	in, more := named(in)
+	more := ""
+	if n := len(in) - maxNamedMarks; n > 0 {
+		in, more = in[:maxNamedMarks], fmt.Sprintf(" and %d more", n)
+	}
 	c.put(Finding{Warning: true, Note: true, File: "units", ID: IDSetpoints, Message: clipText(fmt.Sprintf(
-		"setpoints that nothing keeps over a restart, and that aren't known to come with this change: %s%d, in %s%s", many, n, strings.Join(in, ", "), more), 400)})
+		"setpoints that nothing keeps over a restart, and that aren't known to come with this change: %s%d, in %s%s", many, n, strings.Join(in, ", "), more), maxFinding)})
 }
 
-// named cuts names to those that one finding lists.
-func named(names []string) ([]string, string) {
-	if len(names) > maxNamedMarks {
-		return names[:maxNamedMarks], " and more"
+// withNames is a finding's text with names at its end, as many as it has room for, and how many more there are. Each is in
+// quotes: whoever writes the unit gives a name, and it must not read as Cuttle's own words. many: there are more than names.
+func withNames(text string, names []string, many bool) string {
+	out := text
+	for i, n := range names {
+		next := strconv.Quote(clipText(n, 40))
+		if i > 0 {
+			next = ", " + next
+		}
+		rest := ""
+		if k := len(names) - i - 1; many && k > 0 {
+			rest = fmt.Sprintf(" and more than %d more", k)
+		} else if many {
+			rest = " and more"
+		} else if k > 0 {
+			rest = fmt.Sprintf(" and %d more", k)
+		}
+		if i > 0 && (i == maxNamedMarks || utf8.RuneCountInString(out+next+rest) > maxFinding) {
+			break
+		}
+		out += next
+		text = out + rest
 	}
-	return names, ""
+	return text
 }
 
 func sortedKeys(m map[string]bool) []string {

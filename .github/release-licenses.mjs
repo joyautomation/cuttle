@@ -227,7 +227,7 @@ function main(out, binaries) {
 	entries.push({ what: goName, license: granted(goName, goFiles), files: goFiles });
 
 	const nautilus = texts(tree);
-	const nautilusName = `Nautilus ${pin.slice(0, 9)} (the diagram viewer)`;
+	const nautilusName = `Nautilus ${pin.slice(0, 9)} (the diagram viewer, and pages of its documentation)`;
 	entries.push({ what: nautilusName, license: granted(nautilusName, nautilus), files: nautilus });
 
 	// Code copied into our own source, each with its license beside it.

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/nautdocs"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -20,6 +21,8 @@ const (
 	ContextMount     = "/cuttle"
 	ContextFile      = "/cuttle/context.md"
 	GuideFile        = "/cuttle/naut-guide.md"
+	FunctionsFile    = "/cuttle/naut-functions.md"
+	AlarmsFile       = "/cuttle/naut-alarms.md"
 	AttachmentsMount = "/cuttle/attachments"
 )
 
@@ -66,6 +69,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 	if guide {
 		fmt.Fprintf(&b, "naut's guide: see %s (read-only). Read it before you write anything in a unit.\n", GuideFile)
 	}
+	fmt.Fprintf(&b, nautPages, FunctionsFile, AlarmsFile, nautdocs.Commit[:9])
 
 	var prev []store.Round
 	for _, x := range r.Rounds {
@@ -227,6 +231,13 @@ Say that you couldn't run them only after you tried them in exactly this way, an
 `)
 	return b.String()
 }
+
+// nautPages names what the agent can look up. A page is of the naut that Cuttle is built for: a newer one can do more.
+const nautPages = `To look up what naut can do (read-only, long: search them):
+- %s: every function and function block, with its inputs, outputs and types.
+- %s: naut's own alarms, for alarms: in nautilus.yaml. The alarm bar of a page shows these.
+Search there before you say that naut can't do something, and before you build what it may have. Both are of Nautilus %s: when naut check says otherwise, it is right. A command that they name isn't one that you may run.
+`
 
 // guideRules says where naut's guide doesn't hold: it is written for a project that stands
 // alone, and for an agent that nobody answers.

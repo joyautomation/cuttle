@@ -11,6 +11,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/adapter"
 	"github.com/joyautomation/cuttle/internal/adapter/claude"
+	"github.com/joyautomation/cuttle/internal/nautdocs"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -288,6 +289,35 @@ func TestBriefOnNautsGuide(t *testing.T) {
 	// The commands stand below the sentence that points to them.
 	if i, j := strings.Index(with, "only those that stand below"), strings.Index(with, "- `"+AgentCommands[0]); i < 0 || j < i {
 		t.Errorf("the guide's rules at %d, the commands at %d", i, j)
+	}
+}
+
+// Each round gets the pages of naut's documentation, whether naut gave its guide or not, and the brief names them.
+func TestEachRoundGetsNautsPages(t *testing.T) {
+	e := setup(t, `for f in functions alarms; do echo "$f: $(wc -c < "$CUTTLE_CONTEXT/naut-$f.md")"; done
+grep -o LOCAL_TIME "$CUTTLE_CONTEXT/naut-functions.md" | head -1
+echo "$BRIEF" | grep -c "^- /cuttle/naut-[a-z]*.md: " | sed 's/^/named: /'
+`+editLift)
+	id := e.create("trip the pump", "lift")
+	e.step()
+	r := e.want(id, store.Review)
+	var said []string
+	for _, ev := range e.sink.events {
+		said = append(said, ev.Text)
+	}
+	for _, w := range []string{fmt.Sprintf("functions: %d", len(nautdocs.Functions)), fmt.Sprintf("alarms: %d", len(nautdocs.Alarms)), "LOCAL_TIME", "named: 2"} {
+		if !strings.Contains(strings.Join(said, "\n"), w) {
+			t.Errorf("the agent said %q, want %q", said, w)
+		}
+	}
+	for p := range e.ws.commits[r.Latest().Commit].files {
+		if strings.Contains(p, "naut-") {
+			t.Errorf("%s is in the change", p)
+		}
+	}
+	// They are named and not pasted.
+	if b := Brief(r, r.Rounds[0], "", "", false, false, false); strings.Contains(b, "LOCAL_TIME") || strings.Contains(b, "%!") || !strings.Contains(b, "of Nautilus "+nautdocs.Commit[:9]+":") {
+		t.Errorf("the brief:\n%s", b)
 	}
 }
 
