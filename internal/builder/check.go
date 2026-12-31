@@ -75,6 +75,10 @@ func (b *Builder) giveCheck(ctx context.Context, r store.Request, parent, export
 // writeGiven writes what `cuttle check` has to know of base, the commit that the gate compares
 // with, to the file at p. export is the export of parent.
 func (b *Builder) writeGiven(ctx context.Context, base, parent, export, p string) error {
+	began, err := system.FilesIn(export) // of parent: what an earlier round made was there before this one
+	if err != nil {
+		return err
+	}
 	if base != parent {
 		tmp := filepath.Join(filepath.Dir(export), "base")
 		defer os.RemoveAll(tmp)
@@ -90,6 +94,7 @@ func (b *Builder) writeGiven(ctx context.Context, base, parent, export, p string
 	if err != nil {
 		return err
 	}
+	g.Files = began
 	j, err := json.Marshal(g)
 	if err != nil {
 		return err

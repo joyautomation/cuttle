@@ -76,6 +76,7 @@
 					{:else if stateOf(i) && s.request}<a href="#/requests/{encodeURIComponent(s.request)}">{stateLabel(stateOf(i))}</a>{#if view.waiting && view.waiting_step === n}<small class="notice">{waitsFor(view.waiting)}</small>{/if}{#if view.filed?.[i]}<small>Filed {when(view.filed[i])}</small>{/if}
 					{:else if view.unsure?.includes(n) && s.request}<small>Perhaps this one:</small><a href="#/requests/{encodeURIComponent(s.request)}">{clean(s.request)}</a>
 					{:else}<small>Not filed yet</small>{/if}
+					{#if view.reworded?.includes(n)}<small>Reworded by {clean(d.plan.by)}</small>{/if}
 					{#if s.earlier?.length}<small>Tried before: {#each s.earlier as id, k}{k ? ', ' : ''}<a href="#/requests/{encodeURIComponent(id)}">{clean(id)}</a>{/each}</small>{/if}
 					{#if view.edit?.includes(n) && draft.reword[i] !== undefined}
 						<div class="grow" data-text="{draft.reword[i]} "><textarea aria-label="Step {n}" rows="2" bind:value={draft.reword[i]} oninput={() => delete refusal[i]}></textarea></div>

@@ -282,7 +282,7 @@ func TestACopyMadeAfterTheStartComesBack(t *testing.T) {
 	if err := s.h.Stop("u"); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := s.h.StartBack(s.h.Ctx, "u", "c1", k); err != nil || u != nil || s.has() != stateA {
+	if u, _, err := s.h.StartBack(s.h.Ctx, "u", "c1", k); err != nil || u != nil || s.has() != stateA {
 		t.Fatalf("%+v %v, started on %s (%s)", u, err, s.has(), s.kinds())
 	}
 }

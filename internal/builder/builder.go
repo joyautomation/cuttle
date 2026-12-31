@@ -923,10 +923,17 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		}))
 		return err
 	}
+	var leftOut []string
+	if len(questions) > 0 && !l.TimedOut && !l.OverBudget {
+		if leftOut, err = b.leaveOut(ctx, r.ID, parent, &ing); err != nil {
+			return err
+		}
+	}
 	if len(questions) > 0 && len(ing.Changed) == 0 && !l.TimedOut && !l.OverBudget {
 		if openDrawing(&r) != nil { // the change that passed is there to be seen: they stand beside it
 			if _, err := b.Store.Transition(r.ID, store.Gating, store.From(store.Working, func(x *store.Request) error {
 				x.Latest().Questions, x.Latest().QuestionsBackground, x.Latest().QuestionsContained = questions, background, true
+				addLeftOut(x.Latest(), leftOut, 0)
 				return setAside(x, store.DrawingAsked)
 			})); err != nil {
 				return err
@@ -936,6 +943,7 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		_, err := b.Store.Transition(r.ID, store.Questions, store.From(store.Working, func(x *store.Request) error {
 			x.Latest().Questions, x.Latest().QuestionsBackground = questions, background
 			x.Latest().QuestionsContained = len(questions) > 0
+			addLeftOut(x.Latest(), leftOut, 0)
 			return nil
 		}))
 		return err

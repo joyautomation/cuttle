@@ -255,7 +255,7 @@ echo '@cost 0.01'
 			told = append(told, s)
 		}
 		if s, ok := strings.CutPrefix(l, "FILE "); ok {
-			if want := `{"cuttle":"v0.0.1-same","units":["idle","lift"],"unkept":{"lift":{"names":["Old"]}}}`; s != want {
+			if want := `{"cuttle":"v0.0.1-same","units":["idle","lift"],"unkept":{"lift":{"names":["Old"]}},"files":[`; !strings.HasPrefix(s, want) || !strings.Contains(s, `"units/idle/nautilus.yaml"`) {
 				t.Errorf("the file:\n%s\nwant\n%s", s, want)
 			}
 		}
@@ -293,5 +293,70 @@ echo '@cost 0.01'
 	}
 	if n := strings.Count(srv.out.String(), "runner other has cuttle v0.0.2-other and this is v0.0.1-same"); n != 1 {
 		t.Errorf("serve said why %d times", n)
+	}
+}
+
+// Through a real serve, runner, sandbox and git: an agent removes what it tried out, can't remove what was there
+// before, nor change Cuttle's list of that, and asks. The file that it emptied instead is in no commit, and the request waits for the answer.
+func TestAnAgentThatOnlyAsks(t *testing.T) {
+	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n", map[string]string{"units/lift/nautilus.yaml": "name: lift\n"})
+	e.cuttle = filepath.Join(e.bin, "cuttle-same")
+	if out, err := exec.Command("go", "build", "-ldflags", "-X main.versionForTests=v0.0.1-same", "-o", e.cuttle, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	agent := e.script("agent", `#!/bin/sh
+grep -q 'cuttle remove <file>' && echo "the brief NAMES it"
+echo x > units/lift/tried.st
+cuttle remove units/lift/tried.st 2>&1 | sed 's/^/SAID /'
+[ -e units/lift/tried.st ] && echo "STILL there"
+(echo '{"cuttle":"v0.0.1-same","units":[],"unkept":{},"files":[]}' > /cuttle/check.json) 2>/dev/null && echo "WROTE the list"
+rm -f /cuttle/check.json 2>/dev/null && echo "WROTE the list"
+cuttle remove units/lift/nautilus.yaml 2>&1 | sed 's/^/SAID /'
+[ -e units/lift/nautilus.yaml ] || echo "LOST the manifest"
+printf 'PROGRAM Trial\n(* nothing *)\nEND_PROGRAM\n' > units/lift/trial.st
+printf '1. Where does midnight come from?\n' > QUESTIONS.md
+echo '@cost 0.01'
+`)
+	e.serve(nil)
+	token := filepath.Join(e.tmp, "r.token")
+	if out, err := exec.Command(e.cuttle, "runner-token", "add", "--state", e.state, "--name", "r", "--out", token).CombinedOutput(); err != nil {
+		t.Fatalf("runner-token add: %v\n%s", err, out)
+	}
+	start(t, "r", nil, e.cuttle, "runner", "--server", e.origin, "--token-file", token, "--fake-agent", agent, "--naut", e.naut, "--state", filepath.Join(e.tmp, "r-state"))
+	c, id := e.fileRequest()
+	var d api.Detail
+	waitFor(t, "the round's end", 2*time.Minute, func() bool {
+		d = c.detail(id)
+		return d.State == store.Questions || d.State == store.Review || d.State == store.Failed
+	})
+	l := d.Rounds[0]
+	if d.State != store.Questions || l.Commit != "" || !slices.Equal(l.Questions, []string{"Where does midnight come from?"}) || !slices.Equal(l.LeftOut, []string{"units/lift/trial.st"}) {
+		t.Errorf("%s %+v", d.State, l)
+	}
+	var said []string
+	for _, ev := range c.events(id).Events {
+		said = append(said, strings.Split(ev.Text, "\n")...)
+	}
+	for _, want := range []string{"the brief NAMES it", "SAID cuttle remove: units/lift/tried.st is gone", `SAID cuttle remove: NOTHING was removed: "units/lift/nautilus.yaml" was there when the round began`} {
+		if !slices.Contains(said, want) {
+			t.Errorf("no line %q in %q", want, said)
+		}
+	}
+	if all := strings.Join(said, "\n"); strings.Contains(all, "STILL") || strings.Contains(all, "LOST") || strings.Contains(all, "WROTE") {
+		t.Error(all)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", e.repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if at := git("rev-parse", "req/"+id); at != d.Base {
+		t.Errorf("the branch is at %s, not at %s", at, d.Base)
+	}
+	if files := git("ls-tree", "-r", "--name-only", "req/"+id); strings.Contains(files, "trial.st") || !strings.Contains(files, "units/lift/nautilus.yaml") {
+		t.Errorf("the branch has\n%s", files)
 	}
 }

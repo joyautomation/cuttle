@@ -380,6 +380,21 @@ func stepIs(wish store.Request, i int, x store.Request) whose {
 	return unsure
 }
 
+// reworded are the steps of r's plan, from 1, that don't have the agent's words. The round keeps the
+// list as the agent wrote it, so a step that was only moved, or has its old words again, is none.
+func reworded(r store.Request) (out []int) {
+	i := slices.IndexFunc(r.Rounds, func(x store.Round) bool { return x.N == r.Plan.Round })
+	if i < 0 {
+		return nil
+	}
+	for k, st := range r.Plan.Steps {
+		if !slices.Contains(r.Rounds[i].Plan, st.Text) {
+			out = append(out, k+1)
+		}
+	}
+	return out
+}
+
 // planView fills d's PlanView.
 func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r store.Request) error {
 	if !hasPlan(r) && (r.State != store.Planned || r.Plan == nil) {
@@ -390,6 +405,7 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 	if r.Plan == nil {
 		return nil
 	}
+	v.Reworded = reworded(r)
 	all, err := s.Store.List()
 	if err != nil {
 		return err

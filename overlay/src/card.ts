@@ -3,7 +3,7 @@ import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
-export interface Beside { round: number; background: string; questions: string[]; /** when it asked, and what came after */ say: string }
+export interface Beside { round: number; background: string; questions: string[]; /** when it asked, and what came after */ say: string; left?: LeftOut }
 
 /** What the agent asked beside a change, which nobody had to answer: the reviewer must see it. It is what the newest round
  * that asked any asked, whatever ran after it. The brief goes by the same rule (AskedBeside in internal/builder/text.go).
@@ -15,8 +15,20 @@ export function askedBeside(d: Detail): Beside | undefined {
 	const t = (s?: string) => Date.parse(s ?? '');
 	// A comment counts once a round that started after it has made its change.
 	const since = d.comments.some((c) => t(c.at) >= t(r.ended_at ?? r.started_at) && d.rounds.some((x) => x.n > r.n && x.commit && t(x.started_at) >= t(c.at)));
-	const say = !later ? 'The agent asked this and made the change without waiting for an answer.' : `Asked in round ${r.n}${since ? ', not asked again since your comment' : ''}.`;
-	return { round: r.n, background: r.questions_background ?? '', questions: r.questions, say };
+	// A round that was cut short can ask and leave the change as it was.
+	const before = d.rounds.findLast((x) => x.n < r.n && x.commit)?.commit ?? d.base;
+	const say = !later && r.commit && r.commit !== before ? `Asked in round ${r.n}, together with the change.` : `Asked in round ${r.n}${since ? ', not asked again since your comment' : ''}.`;
+	return { round: r.n, background: r.questions_background ?? '', questions: r.questions, say, left: leftOutOf(r) };
+}
+
+export interface LeftOut { say: string; /** the agent's words, each cut: they stand apart from Cuttle's */ names: string[] }
+
+/** What became of the new files that held nothing, in a round that only asked. */
+export function leftOutOf(r?: Round): LeftOut | undefined {
+	const f = r?.left_out ?? [], n = f.length + (r?.left_out_more ?? 0);
+	if (!f.length) return undefined;
+	const names = f.map((x) => clip(clean(x), 120));
+	return { say: n === 1 ? 'The agent also left a new file with nothing in it. Cuttle left it out:' : `The agent also left ${n} new files with nothing in them. Cuttle left them out${n > f.length ? `. The first ${f.length}` : ''}:`, names };
 }
 
 /** The line beside Approve. */

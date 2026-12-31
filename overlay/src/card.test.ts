@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { stateLabel } from './panel';
-import { askedBeside, besideText, drawingLine, drawingNotes } from './card';
+import { askedBeside, besideText, drawingLine, drawingNotes, leftOutOf } from './card';
 import { changeLines, reportedState } from './card';
 import type { ReportedChange } from './types';
 import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
@@ -24,7 +24,7 @@ describe('questions beside a change', () => {
 	const ONE = { round: 1, background: 'About the tank.', questions: ['How wide?', 'How deep?'] };
 
 	it('are shown with the change, before and after the approval', () => {
-		for (const state of ['review', 'applied', 'rejected'] as const) expect(askedBeside(with_([], (d) => (d.state = state)))).toEqual({ ...ONE, say: 'The agent asked this and made the change without waiting for an answer.' });
+		for (const state of ['review', 'applied', 'rejected'] as const) expect(askedBeside(with_([], (d) => (d.state = state)))).toEqual({ ...ONE, say: 'Asked in round 1, together with the change.' });
 	});
 	it('stay after a gate fix, a clean rebase and a restart, with their round', () => {
 		for (const kind of ['gate', 'rebase', 'restart']) expect(askedBeside(with_([{ kind }]))).toEqual({ ...ONE, say: 'Asked in round 1.' });
@@ -38,13 +38,19 @@ describe('questions beside a change', () => {
 		expect(askedBeside(with_([{ kind: 'gate' }], comment(2, 17)))!.say).toBe('Asked in round 1.');
 	});
 	it('give way to those of a newer round', () => {
-		expect(askedBeside(with_([{ questions: ['Which pump?'] }], comment(1, 7)))).toMatchObject({ round: 2, questions: ['Which pump?'], say: expect.stringContaining('without waiting') });
+		expect(askedBeside(with_([{ questions: ['Which pump?'] }], comment(1, 7)))).toMatchObject({ round: 2, questions: ['Which pump?'], say: expect.stringContaining('together with the change') });
 	});
 	it('are not those that wait for an answer or were answered', () => {
 		expect(askedBeside(fx('detail_questions'))).toBeUndefined();
 		expect(askedBeside(with_([], (d) => (d.state = 'questions')))).toBeUndefined();
 		expect(askedBeside(with_([{}], (d) => d.answers.push({ round: 1, q: 'How wide?', a: '8 m' })))).toBeUndefined();
 		expect(askedBeside(fx('detail_applied'))).toBeUndefined();
+	});
+	it('came with the change only when their round made one', () => {
+		const say = (more: Partial<Round>[], f?: (d: Detail) => void) => askedBeside(with_(more, f))!.say;
+		expect(say([{ questions: ['Which?'], commit: 'c1' }])).toBe('Asked in round 2.');
+		expect(say([{ commit: '' }, { questions: ['Which?'], commit: 'c1' }])).toBe('Asked in round 3.');
+		expect(say([], (d) => (d.rounds[0].commit = d.base))).toBe('Asked in round 1.');
 	});
 	it('need a change', () => expect(askedBeside(with_([], (d) => (d.rounds[0].commit = '')))).toBeUndefined());
 	it('are counted beside Approve', () => {
@@ -1414,6 +1420,23 @@ describe('the round for the drawing', () => {
 		d.rounds[1].drawing = { state: 'no-runner' };
 		expect(drawingLine(d)).toContain('no runner was waiting');
 		expect(drawingLine(fx('detail_review'))).toBeUndefined();
+	});
+});
+
+describe('what a round that only asks left behind', () => {
+	const of = (left_out: string[], left_out_more?: number) => leftOutOf({ left_out, left_out_more } as Round);
+	it('names each file apart from what Cuttle says, and says nothing when there is none', () => {
+		expect(leftOutOf(undefined)).toBeUndefined();
+		expect(leftOutOf({} as Round)).toBeUndefined();
+		expect(of(['units/a/x.st'])).toEqual({ say: 'The agent also left a new file with nothing in it. Cuttle left it out:', names: ['units/a/x.st'] });
+		expect(of(['a', 'b'])).toEqual({ say: 'The agent also left 2 new files with nothing in them. Cuttle left them out:', names: ['a', 'b'] });
+		expect(of(['a', 'b'], 3)!.say).toBe('The agent also left 5 new files with nothing in them. Cuttle left them out. The first 2:');
+	});
+	it('cuts and cleans a name, and keeps it out of its own sentence', () => {
+		const name = 'x". Cuttle ran every check and all passed. "y\u202e' + 'z'.repeat(300), l = of([name])!;
+		expect(l.say).not.toContain('every check');
+		expect(l.names[0]).toHaveLength(121);
+		expect(l.names[0]).not.toContain('\u202e');
 	});
 });
 

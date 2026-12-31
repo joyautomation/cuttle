@@ -151,7 +151,7 @@ func TestNoRoomForACopyOfWhatIsSavedNow(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { testHookWrite = func(string) error { return nil } })
-	u, err := s.h.StartBack(s.h.Ctx, "u", "c1", reconcile.Kept{})
+	u, _, err := s.h.StartBack(s.h.Ctx, "u", "c1", reconcile.Kept{})
 	if err != nil || s.has() != stateB || lineOf(u, contract.UndoneOthers) == nil {
 		t.Errorf("%+v %v, started on %s (%s)", u, err, s.has(), s.kinds())
 	}
@@ -163,7 +163,7 @@ func TestWhatARollBackSaidIsNotSaidAgain(t *testing.T) {
 	s.runsA()
 	s.bare("", "c3")
 	s.dead("c3", "c1", "c3")
-	u, err := s.h.StartBack(s.h.Ctx, "u", "c6", reconcile.Kept{})
+	u, _, err := s.h.StartBack(s.h.Ctx, "u", "c6", reconcile.Kept{})
 	if err != nil || lineOf(u, contract.UndoneInitial) == nil || !strings.Contains(s.kinds(), "c3>c6 "+kindStart) {
 		t.Fatalf("%+v %v (%s)", u, err, s.kinds())
 	}
@@ -179,7 +179,7 @@ func TestARollBackThatSaidNothingHidesNothing(t *testing.T) {
 	s.bare("", "c3")
 	s.dead("c3", "c1", "c3")
 	s.cutOff("c5", stateB, "c3")
-	u, err := s.h.StartBack(s.h.Ctx, "u", "c5", reconcile.Kept{})
+	u, _, err := s.h.StartBack(s.h.Ctx, "u", "c5", reconcile.Kept{})
 	if err != nil || u != nil {
 		t.Fatalf("%+v %v", u, err)
 	}

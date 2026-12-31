@@ -58,6 +58,9 @@ type UnitApply struct {
 	NoCopy bool `json:"no_copy,omitempty"`
 	// Undone is what the roll-back changed of what the unit had saved.
 	Undone *Undone `json:"undone,omitempty"`
+	// NotBack: what the unit had saved before a version that failed is not back in its place, whether the unit
+	// runs, went back or is down. Undone, Lost or Error say more, but not to everybody.
+	NotBack bool `json:"not_back,omitempty"`
 	// Lost is what the version that runs now didn't take over of what the unit had saved.
 	Lost *Lost `json:"lost,omitempty"`
 	// Stays is what the unit goes on with although the change gave it a new initial value: nothing

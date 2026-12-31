@@ -286,7 +286,8 @@
         "commit": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
         "rolled_back": false,
         "at": "2026-12-09T18:12:30Z",
-        "no_copy": true
+        "no_copy": true,
+        "not_back": true
       }
     ],
     "at_start": true

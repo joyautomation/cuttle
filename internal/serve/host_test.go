@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -148,6 +150,19 @@ host, port = os.environ["NAUTILUS_ADDR"].rsplit(":", 1)
 http.server.ThreadingHTTPServer((host, int(port)), H).serve_forever()
 `
 
+// portBlock claims 50 ports for this test process: those after the one that it listens on until the
+// process ends. Without it, another test process could take a port between the look and the start.
+// The process id can't tell them apart: each may be in a PID namespace of its own, on one network.
+// Other tests take ports up to 30020, and the kernel hands out those from 32768.
+var portBlock = sync.OnceValues(func() (ln net.Listener, err error) {
+	for port := 30100; port+50 < 32768; port += 51 {
+		if ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			return ln, nil
+		}
+	}
+	return nil, fmt.Errorf("no block of ports is free: %w", err)
+})
+
 func fakeHost(t *testing.T) (*NautHost, context.Context) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "naut")
@@ -158,7 +173,12 @@ func fakeHost(t *testing.T) (*NautHost, context.Context) {
 	os.MkdirAll(filepath.Join(src, "units", "u"), 0o755)
 	os.WriteFile(filepath.Join(src, "units", "u", "nautilus.yaml"), []byte("name: u\nretain: {}\n"), 0o644)
 	os.WriteFile(filepath.Join(src, "system.yaml"), []byte("version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n"), 0o644)
-	pool, _ := NewPool(18700, 18750)
+	block, err := portBlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lo := block.Addr().(*net.TCPAddr).Port + 1
+	pool, _ := NewPool(lo, lo+49)
 	sup := NewSupervisor(pool)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); sup.StopAll() })

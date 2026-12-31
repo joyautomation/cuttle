@@ -82,7 +82,8 @@ type requestView struct {
 	SavedValues string   `json:"saved_values,omitempty"`
 	// OldUnsure are units that were started with what was saved before, which can be an earlier unit's.
 	OldUnsure []string `json:"may_run_with_values_of_a_deleted_unit,omitempty"`
-	// NotBack are units whose values from before a version that failed could not be put back.
+	// NotBack are units whose values from before a version that failed could not be put back, or were left
+	// because the failed version had run.
 	NotBack []string `json:"old_values_could_not_be_put_back,omitempty"`
 	// NotConfirmed are units of the change that another instance runs.
 	NotConfirmed []contract.Elsewhere `json:"not_confirmed,omitempty"`
@@ -96,6 +97,8 @@ type requestView struct {
 	Questions    []question   `json:"questions"`
 	AskedIn      int          `json:"questions_asked_in_round,omitempty"`
 	Background   *words       `json:"questions_background,omitempty"`
+	LeftOut      []words      `json:"empty_files_left_out,omitempty"`
+	LeftOutMore  int          `json:"more_empty_files_left_out,omitempty"`
 	Plan         *planView    `json:"plan,omitempty"`
 	Summary      *words       `json:"summary,omitempty"`
 	Assumptions  []words      `json:"assumptions"`
@@ -258,7 +261,9 @@ type stepView struct {
 	Request string      `json:"request,omitempty"`
 	State   store.State `json:"state,omitempty"`
 	Skipped bool        `json:"skipped,omitempty"`
-	Text    *words      `json:"text,omitempty"`
+	// Reworded: a person changed the agent's words.
+	Reworded bool   `json:"reworded,omitempty"`
+	Text     *words `json:"text,omitempty"`
 }
 
 // planIs says what Cuttle does with an approved plan.
@@ -279,8 +284,11 @@ func viewPlan(rm *room, d api.Detail) *planView {
 	if p := d.Plan; p != nil {
 		v.ApprovedBy, v.Note = name(p.By), "A person approved this list. Each step is a request of its own, and only a person changes the plan, on the card."
 		v.Now = planIs[p.Now]
+		if len(d.PlanView.Reworded) > 0 {
+			v.Note += " A person changed the words of the steps that say reworded: the agent's summary and assumptions are from before that, and Cuttle doesn't know which of them still hold."
+		}
 		for i, s := range p.Steps {
-			x := stepView{Number: i + 1, Skipped: s.Skipped, Text: rm.quote(p.By, s.Text, 2000)}
+			x := stepView{Number: i + 1, Skipped: s.Skipped, Reworded: slices.Contains(d.PlanView.Reworded, i+1), Text: rm.quote(p.By, s.Text, 2000)}
 			if i < len(d.PlanView.States) && d.PlanView.States[i] != "" {
 				x.Request, x.State = name(s.Request), d.PlanView.States[i]
 			}
@@ -444,7 +452,7 @@ func viewRequest(d api.Detail) requestView {
 			if has(contract.LostUntold) {
 				v.OldUnsure = append(v.OldUnsure, name(u.Unit))
 			}
-			if has(contract.LostNotBack) {
+			if u.NotBack || has(contract.LostNotBack) { // the line alone: a result of an older Cuttle
 				v.NotBack = append(v.NotBack, name(u.Unit))
 			}
 		}
@@ -490,6 +498,7 @@ func viewRequest(d api.Detail) requestView {
 	if q != nil {
 		v.Questions = askedIn(rm, q.Questions)
 		v.Background = rm.fit(rm.quote(byAgent, q.QuestionsBackground, 3000))
+		v.LeftOut, v.LeftOutMore = quotes(byAgent, q.LeftOut, 300), q.LeftOutMore
 	}
 	v.Plan = viewPlan(rm, d)
 	var flags []flagView

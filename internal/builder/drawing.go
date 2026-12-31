@@ -339,6 +339,7 @@ func setAside(x *store.Request, why string, files ...string) error {
 			p.QuestionsBackground += "\n\n" + l.QuestionsBackground
 		}
 		p.QuestionsContained = true
+		addLeftOut(p, l.LeftOut, l.LeftOutMore)
 	}
 	p.CostUSD += l.CostUSD
 	p.Drawing = &store.Drawing{State: store.DrawingDropped, Why: why, Sent: p.Drawing.Sent, Left: p.Drawing.Left, Words: wordsOf(l.Final)}

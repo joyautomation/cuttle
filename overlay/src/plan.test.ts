@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { rowNotes, stateLabel } from './panel';
 import { approveLabel, fileLabel, moved, openStep, planProblem, planSays, proposed, stepRequests, stepsEdited, toSend, waitsElsewhere } from './plan';
+import { olderThanSteps } from './plan';
 import type { Detail, Summary } from './types';
 
 const fx = (n: string): Detail => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8'));
@@ -73,4 +74,16 @@ test('the list tells a plan from questions', () => {
 	expect(rowNotes({ ...row, plan: undefined })).toEqual([]);
 	expect(['runs', 'stopped', 'done', 'ended'].map((plan_now) => rowNotes({ state: 'planned', plan_now } as Summary)[0])).toEqual(['its steps are being built', 'the plan is stopped', 'the plan is done', 'the plan was ended']);
 	expect(stateLabel('planned')).toBe('Planned');
+});
+
+test('the assumptions are older than the steps that a person changed', () => {
+	const d = fx('detail_planned_ended');
+	const says = (...n: number[]) => { d.plan_view!.reworded = n; return olderThanSteps(d); };
+	expect(olderThanSteps(d)).toMatch(/^The agent wrote these before step 2 was reworded\. /); // as the fixture has it
+	expect(says(1, 3)).toContain('before steps 1 and 3 were reworded.');
+	expect(says(1, 2, 3)).toContain('before steps 1, 2 and 3 were reworded.');
+	expect(says()).toBeUndefined();
+	expect(olderThanSteps(fx('detail_planned'))).toBeUndefined();
+	expect(olderThanSteps(fx('detail_plan'))).toBeUndefined();
+	expect(olderThanSteps(fx('detail_review'))).toBeUndefined();
 });
