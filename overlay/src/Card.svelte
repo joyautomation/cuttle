@@ -9,6 +9,7 @@
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Plan from './Plan.svelte';
+	import Stands from './Stands.svelte';
 	import { stepRequests } from './plan';
 	import Prose from './Prose.svelte';
 	import DiagramView from './DiagramView.svelte';
@@ -385,6 +386,8 @@
 			{#each beside.questions as q, i}<h4>Question {i + 1}</h4><div class="said"><Prose text={q} /></div>{/each}
 		</section>
 	{/if}
+
+	{#if d.stands_on?.length}<Stands units={d.stands_on} />{/if}
 
 	{#each KINDS as k}
 		{#if d.diff[k].length}

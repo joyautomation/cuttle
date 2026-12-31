@@ -717,6 +717,7 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		if f := hiddenFlag(d.Flags, hidden); f != nil {
 			d.Flags = append(slices.Clone(d.Flags), *f)
 		}
+		d.StandsOn = s.Builder.standsOn(ctx, r.Base, commit, files)
 	}
 	return d, nil
 }

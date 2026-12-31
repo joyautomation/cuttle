@@ -1,0 +1,42 @@
+import type { StandsOn, StandsValue } from './types';
+
+/** What a change stands on, in the card's words. A name or a value is the agent's text: cleaned where it is shown. */
+
+const KIND: Record<string, string> = { alarm: 'alarm', rule: 'alarm rule', defaults: 'for every alarm that says nothing else' };
+const KEY: Record<string, string> = { init: 'starts at', 'on-delay': 'on delay', 'off-delay': 'off delay', match: 'for', tag: 'on tag', 'ack-required': 'must be acknowledged', 'auto-clear': 'clears by itself', 'suppress-when': 'suppressed when', retain: 'kept over a restart' };
+const measured = ['init', 'min', 'max'];
+
+/** What stands for the name of one that has none. */
+export const nameOf = (v: StandsValue) => ({ defaults: 'Alarm defaults', rule: 'Alarm rule' })[v.kind] ?? '(no name)';
+export const kindOf = (v: StandsValue) => KIND[v.kind] ?? v.kind;
+
+/** One line for each value that the tag or alarm sets. */
+export function setLines(v: StandsValue): { text: string; amber?: boolean }[] {
+	const of = (k: string, s: string) => (v.unit && measured.includes(k) && s !== 'null' && !/^[{[]/.test(s) ? `${s} ${v.unit}` : s);
+	const unitMoved = v.sets.some((s) => s.key === 'unit');
+	const out: { text: string; amber?: boolean }[] = v.sets.map((s) => {
+		const word = KEY[s.key] ?? s.key, one = (x: string) => (unitMoved ? x : of(s.key, x));
+		if (v.is === 'deleted') return { text: `${word} ${one(s.was ?? '')}` };
+		if (!s.now) return { text: `${word}: taken away, was ${one(s.was ?? '')}` };
+		return { text: `${word} ${one(s.now)}${v.is === 'modified' ? (s.was ? `, was ${one(s.was)}` : ', was not set') : ''}` };
+	});
+	// naut takes zero, or what the type says.
+	if (v.is === 'added' && ['setpoint', 'state'].includes(v.kind) && !v.sets.some((s) => s.key === 'init')) out.unshift({ text: 'no start value given', amber: true });
+	return out;
+}
+
+/** A start value is for a unit that has none saved. */
+export const mayKeep = (all: StandsOn[]) => all.some((u) => !u.new && u.values?.some((v) => ['setpoint', 'state', 'tag'].includes(v.kind) && v.is === 'modified' && v.sets.some((s) => s.key === 'init')));
+
+const count = (u: StandsOn) => (u.values?.length ?? 0) + (u.more ?? 0);
+const things = (n: number) => (n === 1 ? '1 tag or alarm' : `${n} tags and alarms`);
+
+/** The line above a unit's list. */
+export function standsHead(u: StandsOn): string {
+	const n = count(u);
+	if (!n) return u.new ? 'new, and no tag or alarm could be listed' : 'no tag or alarm that Cuttle can read has changed';
+	return u.new ? `new, with ${things(n)}` : `${things(n)} set, changed or gone`;
+}
+
+/** How many values of each unit stand open: a long list must not push the change away. */
+export const openRows = (all: StandsOn[]) => (all.length > 3 ? 0 : 5);

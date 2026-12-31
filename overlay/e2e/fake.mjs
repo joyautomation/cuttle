@@ -194,6 +194,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-planopen', fixture('detail_planned_open'));
 	add('r-planstopped', fixture('detail_planned_stopped'));
 	add('r-planended', fixture('detail_planned_ended'));
+	add('r-stands', fixture('detail_stands'));
+	add('r-standsmany', fixture('detail_stands'), { stands_on: [{ unit: 'tank', new: true, values: Array.from({ length: 300 }, (_, i) => ({ kind: 'setpoint', name: `Limit${i}${'x'.repeat(i ? 0 : 60)}`, desc: W('d'), unit: 'm', file: 'nautilus.yaml', is: 'added', sets: [{ key: 'init', now: i ? '1.0' : 'y'.repeat(200) }] })), more: 40, unread: [W('unread')] }] });
 	add('r-planunsure', fixture('detail_planned_unsure'));
 	add('r-step', fixture('detail_step'));
 	add('r-again', ci, { can: ['stop-merge'], remote: undefined, waiting: { why: 'checks', text: 'main moved, so the checks run once more before this is merged' } });
