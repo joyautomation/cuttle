@@ -775,9 +775,12 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			}
 			if ferr != nil {
 				// This is on main, so without a rollout the next push would take it to every instance at
-				// once. It stops with the next write, and a new try works out the instances.
+				// once. It stops in this write, as Cuttle can end before the next one, and a new try works
+				// out the instances.
 				b.Logf("builder: %s: giving up: what it does to the instances isn't known: %v", r.ID, ferr)
-				x.Rollout = &store.Rollout{Tries: []store.RolloutTry{{Commit: m, At: b.now().UTC()}}}
+				now := b.now().UTC()
+				x.Rollout = &store.Rollout{Tries: []store.RolloutTry{{Commit: m, At: now}},
+					Stop: &store.RolloutStop{Stop: rollout.Stop{Why: rollout.OwnFailed}, At: now}}
 			}
 			return nil
 		}))

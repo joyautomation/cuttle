@@ -10,6 +10,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/cuttle/internal/system"
 )
 
 func twoBoxes(tries int) *store.Rollout {
@@ -162,6 +163,7 @@ func TestOnlyItsRevertPassesARollout(t *testing.T) {
 		"on its way": nil,
 		"by hand":    {Stop: rollout.Stop{Box: "b", Why: rollout.ByHand}, By: "ana"},
 		"silent":     {Stop: rollout.Stop{Box: "b", Why: rollout.Silent}},
+		"the revert goes from one to the next too": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			base, fr, ck := remoteEnv(t)
@@ -171,6 +173,12 @@ func TestOnlyItsRevertPassesARollout(t *testing.T) {
 			old := e.onPlant(lift("new"))
 			h := e.onPlant(over("h"))
 			e.b.Remote = fr
+			fleet := strings.HasPrefix(name, "the revert")
+			if fleet {
+				fr.signs = true
+				e.b.Instance, e.b.Fleet = "a", &fakeFleet{}
+				e.b.System = func(string) (*system.System, error) { return system.Parse([]byte(threeBoxes)) }
+			}
 			s := e.service()
 			if _, err := e.st.Update(h, func(r *store.Request) error { r.Rollout = twoBoxes(1); r.Rollout.Stop = stop; return nil }); err != nil {
 				t.Fatal(err)
@@ -240,6 +248,21 @@ func TestOnlyItsRevertPassesARollout(t *testing.T) {
 			}
 			if o := e.get(h).Rollout; o.End != store.RolloutReverted || e.get(made.ID).State != store.Applied {
 				t.Fatalf("%+v, its revert is %s", o, e.get(made.ID).State)
+			}
+			if fleet { // each one holds main until all have it
+				for _, id := range []string{made.ID, oldRv} {
+					settle()
+					n := 0
+					for _, r := range e.all() {
+						if r.Rollout.Open() {
+							n++
+						}
+					}
+					if n != 1 || !e.get(id).Rollout.Open() || e.get(no).Record != "" {
+						t.Fatalf("%d are open, %s: %+v", n, id, e.get(id).Rollout)
+					}
+					e.ends(id, store.Applied, func(r *store.Request) { r.Rollout.End = store.RolloutDone })
+				}
 			}
 			settle()
 			settle()

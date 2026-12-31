@@ -97,6 +97,8 @@ func (b *Builder) runsOn(instance, commit, signed string) (map[string]string, er
 	if signed == "" {
 		return runs, nil
 	}
+	// This Cuttle read it when it signed it. If it can't now, its own repo or an older cuttle is what is wrong, and
+	// nobody could say which units the instance loses: that is no reason to let the change go.
 	sys, err := b.System(signed)
 	if err != nil {
 		return nil, fmt.Errorf("reading system.yaml of the version that %s has: %w", instance, err)

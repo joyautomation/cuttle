@@ -239,6 +239,16 @@ func TestFreezeCannotTell(t *testing.T) {
 	}
 }
 
+// failFailed can't save that an apply failed.
+type failFailed struct{ store.Store }
+
+func (f failFailed) Transition(id string, to store.State, fn func(*store.Request) error) (store.Request, error) {
+	if to == store.ApplyFailed {
+		return store.Request{}, errors.New("disk full")
+	}
+	return f.Store.Transition(id, to, fn)
+}
+
 // begun wants the first try of r's rollout, saved with where r is merged.
 func begun(t *testing.T, r store.Request) {
 	t.Helper()
@@ -321,6 +331,20 @@ func TestARolloutBeginsWithTheMerge(t *testing.T) {
 			}
 		})
 	}
+	// Cuttle can end between the two writes of giving up: nobody may be brought to a change that nobody knows.
+	t.Run("ended while it was given up", func(t *testing.T) {
+		e, f, id, _ := start(t)
+		e.b.Store = &failApplying{Store: e.st, n: 1} // it is on main, and not saved as that
+		if _, err := e.b.Step(e.ctx); err == nil {
+			t.Fatal("no error")
+		}
+		f.err = errors.New("no")
+		e.b.Store = failFailed{e.st}
+		e.b.giveUp(e.get(id), errors.New("disk full"))
+		if o := e.want(id, store.Applying).Rollout; !o.Stopped() || o.Try().Boxes != nil {
+			t.Errorf("%+v", o)
+		}
+	})
 	// A person sent the revert onto the plant before its push.
 	t.Run("ahead of the push", func(t *testing.T) {
 		e := aheadCase(t, "checkmain")
