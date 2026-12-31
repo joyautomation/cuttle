@@ -235,6 +235,17 @@ func TestAServerWithARefusedGoAheadWaits(t *testing.T) {
 	b.sign(nil)
 	f.turn(ctx)
 	b.runs("tank=" + b.main)
+	// And the waits begin anew.
+	c3 := b.main
+	b.version(map[string]string{"units/tank/x.st": "4"})
+	b.wrapped(b.refusedOne())
+	at = time.Now()
+	f.turn(ctx)
+	b.refused(f, "aren't the ones that were signed")
+	if got := f.due.Sub(at).Round(10 * time.Second); got != 10*time.Second {
+		t.Errorf("the first wait after one that was obeyed is %v", got)
+	}
+	b.runs("tank=" + c3)
 }
 
 // A fetch that breaks off can have cost as much as a whole one.
@@ -270,4 +281,20 @@ func (b *box) signed() (rec, sig []byte) {
 		b.t.Fatal(err)
 	}
 	return rec, sig
+}
+
+// Nor does a refusal by the look alone, before any fetch, let a new commit be tried at once.
+func TestAfterARefusedLookANewCommitWaitsToo(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	f.Poll, b.looks = 10*time.Second, 0
+	b.put([]byte("x"), []byte("y"))
+	f.turn(ctx)
+	b.refused(f, "signature can't be read")
+	b.put([]byte("x"), []byte("z"))
+	f.turn(ctx)
+	if b.looks != 1 || b.fetches != 1 { // the one fetch is that of the start
+		t.Errorf("looked %d times, fetched %d times", b.looks, b.fetches)
+	}
 }
