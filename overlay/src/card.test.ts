@@ -1112,8 +1112,13 @@ describe('a following instance', () => {
 	});
 	it('names a unit that did not take it', () => {
 		const u = { unit: 'well', commit: '0c9e8d7f6a5b4c3d', healthy: true, last_apply: { ok: false } } as unknown as UnitStatus;
-		expect(followLines(f, [u]).bad).toEqual(["well didn't take the version that is obeyed. It runs 0c9e8d7f6a5b. It isn't tried again before a newer go-ahead."]);
-		expect(followLines(f, [{ ...u, healthy: false }]).bad[0]).toContain('It is down.');
+		const line = (x: object) => followLines(f, [{ ...u, ...x } as unknown as UnitStatus]).bad;
+		const first = "well didn't take the version that is obeyed. ";
+		expect(line({})).toEqual([first + "It runs 0c9e8d7f6a5b. It isn't tried again before a go-ahead that names another version."]);
+		expect(line({ healthy: false })).toEqual([first + "It runs 0c9e8d7f6a5b and isn't healthy. It isn't tried again before a go-ahead that names another version."]);
+		expect(line({ commit: '', healthy: false })).toEqual([first + 'It is down, and is started again with the next go-ahead.']);
+		expect(line({ last_apply: { ok: false, rolled_back: true, untouched: true } })).toEqual([first + "It runs 0c9e8d7f6a5b. It wasn't stopped, and is tried again with the next go-ahead."]);
+		expect(line({ last_apply: { ok: false, rolled_back: true, not_tried: true } })).toEqual([first + "It runs 0c9e8d7f6a5b. That version wasn't tried this time."]);
 		expect(followLines(f, [{ ...u, last_apply: { ok: true } } as unknown as UnitStatus]).bad).toEqual([]);
 	});
 	it('says each thing that is wrong', () => {

@@ -343,6 +343,22 @@ func TestAUnitStaysOnTheOldVersionAtAStart(t *testing.T) {
 	}
 }
 
+// One that runs what it is to stay on isn't touched, and what was said of it stands.
+func TestAUnitThatRunsItsStayIsNotTouched(t *testing.T) {
+	h, r := keepRig("a")
+	stay := contract.ApplyRequest{Commit: "bad", Stay: map[string]string{"u": "a"}}
+	res, err := r.Apply(context.Background(), stay)
+	if ua := res.Units[0]; err != nil || res.OK || ua.OK || !ua.NotTried || !ua.RolledBack || ua.Commit != "a" || ua.Error == "" || len(h.calls) != 0 {
+		t.Errorf("%+v %v, calls %q", res, err, h.calls)
+	}
+	h, r = keepRig("a")
+	was, _ := r.Apply(context.Background(), contract.ApplyRequest{Commit: "bad"})
+	h.calls = nil
+	if res, _ = r.Apply(context.Background(), stay); was.OK || !reflect.DeepEqual(res, was) || len(h.calls) != 0 || h.run["u"] != "a" {
+		t.Errorf("%+v, want %+v; calls %q", res, was, h.calls)
+	}
+}
+
 // A start that can't have a copy doesn't try the commit, and says so: another start may.
 func TestAStartWithoutACopyIsNoTry(t *testing.T) {
 	for err, not := range map[error]bool{fmt.Errorf("not started: %w: full", ErrNotCopied): true, errors.New("no"): false} {

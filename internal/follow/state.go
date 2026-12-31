@@ -82,7 +82,7 @@ func (d *Dir) identity() (identity, error) {
 // unit is what is known of one unit from its applies.
 type unit struct {
 	Good    string `json:"good,omitempty"`    // the last commit that it ran well
-	Refused string `json:"refused,omitempty"` // the commit that it didn't take, until a go-ahead names another one
+	Refused string `json:"refused,omitempty"` // the commit that it was tried on and didn't take, until a go-ahead names another one
 }
 
 // state is what must survive: above all the newest go-ahead that was obeyed.

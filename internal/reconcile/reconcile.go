@@ -336,7 +336,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			// OK: the instance would note that every unit runs Commit. No put-back can be under way here,
 			// which StartBack would not tell of: Cuttle was killed in that one, so its apply has no result,
 			// and is tried again instead.
-			ua.OK, ua.NotTried, ua.Error = false, true, "not tried again at Cuttle's start: the unit didn't take it before"
+			ua.OK, ua.NotTried, ua.Error = false, true, "not tried again: the unit didn't take it before"
 			return r.putBack(ctx, ua, old, &Kept{})
 		}
 		back := req.Back[unit]
@@ -353,6 +353,13 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			return ua
 		}
 		return r.settle(ctx, ua, req.Commit, back, &k)
+	case cur == req.Stay[unit]:
+		// It runs what it is to stay on. What was said when it didn't take Commit stands.
+		if last, ok := r.LastApply(unit); ok && !last.OK {
+			return last
+		}
+		ua.RolledBack, ua.NotTried = true, true
+		return fail(errors.New("not tried again: the unit didn't take it before"))
 	case cur == req.Commit:
 		// Already there. An apply can follow the start that brought it there, as after a
 		// Cuttle that ended in the middle of one. What that start found the version didn't

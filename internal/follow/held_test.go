@@ -18,12 +18,16 @@ type host struct {
 	p     *plant
 	calls []string
 	sick  string // the version on which tank isn't healthy
+	no    string // the unit that can't be started
 }
 
 func (h *host) System(c string) (*system.System, error) { return h.p.system(c) }
 func (h *host) Running() map[string]string              { return maps.Clone(h.p.runs) }
 func (h *host) Start(_ context.Context, u, c string) error {
 	h.calls = append(h.calls, "start "+u)
+	if u == h.no {
+		return errors.New("no")
+	}
 	h.p.runs[u] = c
 	return nil
 }
@@ -154,4 +158,159 @@ func TestTheSameFilesInANewCommitAreTriedAgain(t *testing.T) {
 			t.Errorf("well %v: refused %v", well, r)
 		}
 	}
+}
+
+// signSame signs the next go-ahead with the same version.
+func (b *box) signSame(f *Follower) {
+	b.t.Helper()
+	b.sign(nil)
+	b.turn(f)
+	if n := f.News(); n.Number != b.last.Number || n.Refused+n.Trouble != "" {
+		b.t.Errorf("news: %+v", n)
+	}
+}
+
+// A unit that is down is tried at each next go-ahead, also one with the same version. That touches no other
+// unit, and not the one that went back from the version either.
+func TestAUnitThatIsDownIsTriedAtTheNextGoAhead(t *testing.T) {
+	t.Parallel()
+	pumpAndTank := map[string]string{"units/tank/nautilus.yaml": unitY + "# two\n", "units/pump/nautilus.yaml": "name: pump\n# two\n"}
+
+	t.Run("its start failed", func(t *testing.T) {
+		t.Parallel()
+		b, _, h, v1 := two(t)
+		b.plant.runs = map[string]string{}
+		f := b.open()
+		h = b.real(f)
+		h.no = "tank"
+		f.Start(ctx)
+		b.runs("pump=" + v1)
+		h.did()
+		b.signSame(f)
+		if got := h.did(); got != "start tank" {
+			t.Errorf("while it can't start: %s", got)
+		}
+		h.no = ""
+		b.signSame(f)
+		b.runs("pump="+v1, "tank="+v1)
+		if got := h.did(); got != "start tank" {
+			t.Errorf("then: %s", got)
+		}
+		b.signSame(f)
+		if got := h.did(); got != "" {
+			t.Errorf("all run: %s", got)
+		}
+	})
+	t.Run("so did its way back", func(t *testing.T) {
+		t.Parallel()
+		b, f, h, v1 := two(t)
+		v2 := b.version(pumpAndTank)
+		h.no = "tank"
+		b.signSame(f)
+		b.runs("pump=" + v2)
+		h.did()
+		h.no = ""
+		b.signSame(f)
+		b.runs("pump="+v2, "tank="+v1) // not on the version that it was tried on
+		if got := h.did(); got != "stop tank, start tank" {
+			t.Errorf("%s", got)
+		}
+		if _, r := f.Obeys(); len(r) != 1 || r["tank"] != v2 {
+			t.Errorf("refused %v", r)
+		}
+		b.signSame(f)
+		if got := h.did(); got != "" {
+			t.Errorf("all run: %s", got)
+		}
+	})
+	t.Run("another one went back", func(t *testing.T) {
+		t.Parallel()
+		b, f, h, v1 := two(t)
+		v2 := b.version(pumpAndTank)
+		h.sick, h.no = v2, "pump"
+		b.signSame(f)
+		b.runs("tank=" + v1)
+		h.did()
+		h.sick, h.no = "", ""
+		b.signSame(f)
+		b.runs("pump="+v1, "tank="+v1)
+		if got := h.did(); got != "stop pump, start pump" {
+			t.Errorf("%s", got)
+		}
+		if _, r := f.Obeys(); len(r) != 2 || r["tank"] != v2 || r["pump"] != v2 {
+			t.Errorf("refused %v", r)
+		}
+	})
+	t.Run("a new one", func(t *testing.T) {
+		t.Parallel()
+		b := newBox(t)
+		f := b.open()
+		h := b.real(f)
+		h.sick = b.main
+		f.Start(ctx)
+		b.runs()
+		h.did()
+		h.sick = ""
+		b.signSame(f)
+		b.runs("tank=" + b.main)
+		if _, r := f.Obeys(); len(r) != 0 {
+			t.Errorf("refused %v", r)
+		}
+	})
+}
+
+// Where Cuttle had no room to try the version, the unit didn't refuse it: the next go-ahead and the next
+// start try it.
+func TestAVersionThatWasNotTriedIsNotRefused(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c1 := b.main
+	f := b.start()
+	c2 := b.version(map[string]string{"units/tank/x.st": "new"})
+	b.plant.full = true
+	b.signSame(f)
+	not := func(f *Follower) {
+		t.Helper()
+		b.runs("tank=" + c1)
+		if u, _ := b.saved().Units["tank"]; u != (unit{Good: c1}) {
+			t.Errorf("saved: %+v", u)
+		}
+	}
+	not(f)
+	b.signSame(f)
+	not(f)
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	not(f)
+	b.plant.full = false
+	b.signSame(f)
+	b.runs("tank=" + c2)
+	asked := len(b.plant.reqs)
+	b.signSame(f)
+	if len(b.plant.reqs) != asked {
+		t.Error("it runs, and was applied again")
+	}
+}
+
+// Another go-ahead with the same version is no sign that the units have it.
+func TestTheSameVersionAgainBeforeTheUnitsHaveIt(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.start()
+	b.sign(nil) // while Cuttle is down
+	b.plant.runs = map[string]string{}
+	f := b.start()
+	b.runs("tank=" + b.main)
+
+	c1 := b.main
+	c2 := b.version(map[string]string{"units/tank/x.st": "new"})
+	b.plant.fails = errors.New("no")
+	b.sign(nil)
+	b.turn(f)
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank=" + c1)
+	b.plant.fails = nil
+	b.turn(f)
+	b.runs("tank=" + c2)
 }
