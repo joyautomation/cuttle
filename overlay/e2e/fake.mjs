@@ -155,6 +155,13 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-undoback', fixture('detail_undo_together'), { undo: { ...fixture('detail_undo_together').undo, back: [refW('old')] } });
 	add('r-undofailed', fixture('detail_failed'), { title: 'Revert: Seal-in rung', revert_of: 'r-undo', failed_reason: "the revert doesn't apply to main as it is now: it overlaps with what changed later in units/lift-station/programs/main.st", undo: { ...fixture('detail_undo_overlap').undo, of: undo.of } });
 	add('r-undowords', fixture('detail_undo'), { title: 'Long words', undo: { of: refW('of'), later: [refW('later')], mixed: true, clean: true, same: [refW('same')] } });
+	// From one instance to the next: before the approval, on its way, and stopped.
+	add('r-plan-order', review, { can: ['approve'] });
+	add('r-plan-revert', fixture('detail_undo_several'), { override: undefined, flags: [], rounds: review.rounds.slice(-1), round: review.round });
+	for (const [id, from] of [['r-rolling', 'detail_rolling_out'], ['r-stopped', 'detail_stopped'], ['r-stopped-above', 'detail_stopped_commit_above']]) add(id, fixture(from));
+	add('r-stopped-silent', fixture('detail_stopped'), { rollout: { tries: fixture('detail_stopped').rollout.tries, has: ['dev-1', 'plc-2'], stop: { box: 'plc-2', why: 'silent', at: '2026-12-10T11:06:00Z' } }, rollout_offer: { seen: '2-5', can: ['without', 'again'] } });
+	add('r-planwords', fixture('detail_undo_several'), { override: undefined, rollout_plan: { ...fixture('detail_undo_several').rollout_plan, ends: W('ends'),
+		boxes: [{ name: W('box'), own: true, runs: [W('unit')] }, { name: W('other'), runs: [W('unit')], trouble: 'no-token' }], by_hand: [{ commit: 'a'.repeat(40), author: W('author'), subject: W('subject') }], by_hand_units: [W('handunit')] } });
 	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });
 	{ // the gate then refuses the build of the screens, and nobody can approve that
 		const d = details['r-undotag'], gate = d.rounds.at(-1).gate, unit = gate[0].unit;
@@ -337,7 +344,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (res.destroyed) return;
 			res.writeHead(200, { 'content-type': 'application/json' }).end(body); return;
 		}
-		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|plan-steer|plan-step|plan|revert|events|lost|stop|pickup|drop))?$/.exec(path);
+		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|plan-steer|plan-step|plan|revert|events|lost|stop|rollout|pickup|drop))?$/.exec(path);
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
