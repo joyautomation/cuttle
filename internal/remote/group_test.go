@@ -152,6 +152,7 @@ func scripted(ctx context.Context, mark, script string) (bool, error, string) {
 func TestRunGroup(t *testing.T) {
 	t.Parallel()
 	const deaf = `sh -c 'trap "" TERM; while :; do sleep 0.1; done' & `
+	const closed = `sh -c 'exec 3>&- >/dev/null 2>&1; trap "" TERM; while :; do sleep 0.1; done' & `
 	for name, c := range map[string]struct {
 		script string
 		limit  time.Duration
@@ -160,16 +161,19 @@ func TestRunGroup(t *testing.T) {
 		out    string
 		most   time.Duration // 0: endGrace
 	}{
-		"nobody is left":                     {"echo a", time.Minute, false, 0, "a\n", 0},
-		"it fails":                           {"echo a; exit 3", time.Minute, false, 3, "a\n", 0},
-		"one is left that holds the output":  {"sleep 300 & echo a", time.Minute, false, 0, "a\n", 0},
-		"one is left that holds nothing":     {"sleep 300 >/dev/null 2>&1 & echo a; exit 3", time.Minute, false, 3, "a\n", 0},
-		"one is left that wants to clean up": {"sh -c 'trap \"echo clean; exit\" TERM; echo up; while :; do sleep 0.05; done' & sleep 0.5", time.Minute, false, 0, "up\nclean\n", 0},
-		"one is left that doesn't listen":    {deaf + "sleep 0.5; echo a", time.Minute, false, 0, "a\n", 2 * endGrace},
-		"its time is up":                     {"sleep 300 & sleep 300", time.Second, true, -1, "", 0},
-		"its time is up, and it cleans up":   {"trap 'echo clean; exit 1' TERM; echo up; while :; do sleep 0.05; done", time.Second, true, 1, "up\nclean\n", 0},
-		"its time is up, and all are told":   {"sh -c 'trap \"echo clean; exit\" TERM; echo up; while :; do sleep 0.05; done' & trap '' TERM; wait; echo done; exit 4", time.Second, true, 4, "up\nclean\ndone\n", 0},
-		"its time is up, and nobody listens": {deaf + "trap '' TERM; while :; do sleep 0.1; done", time.Second, true, -1, "", 3 * endGrace},
+		"nobody is left":                           {"echo a", time.Minute, false, 0, "a\n", 0},
+		"it fails":                                 {"echo a; exit 3", time.Minute, false, 3, "a\n", 0},
+		"one is left that holds the output":        {"sleep 300 & echo a", time.Minute, false, 0, "a\n", 0},
+		"one is left that holds nothing":           {"sleep 300 >/dev/null 2>&1 & echo a; exit 3", time.Minute, false, 3, "a\n", 0},
+		"one is left that wants to clean up":       {"sh -c 'trap \"echo clean; exit\" TERM; echo up; while :; do sleep 0.05; done' & sleep 0.5", time.Minute, false, 0, "up\nclean\n", 0},
+		"one is left that doesn't listen":          {deaf + "sleep 0.5; echo a", time.Minute, false, 0, "a\n", 2 * endGrace},
+		"one closed its files, and doesn't listen": {closed + "sleep 0.5; echo a", time.Minute, false, 0, "a\n", 0},
+		"one closed its files, and is stopped":     {"sh -c 'exec 3>&- >/dev/null 2>&1; kill -STOP $$; sleep 300' & sleep 0.5; echo a", time.Minute, false, 0, "a\n", 0},
+		"its time is up, and one closed its files": {closed + "sleep 300", time.Second, true, -1, "", 0},
+		"its time is up":                           {"sleep 300 & sleep 300", time.Second, true, -1, "", 0},
+		"its time is up, and it cleans up":         {"trap 'echo clean; exit 1' TERM; echo up; while :; do sleep 0.05; done", time.Second, true, 1, "up\nclean\n", 0},
+		"its time is up, and all are told":         {"sh -c 'trap \"echo clean; exit\" TERM; echo up; while :; do sleep 0.05; done' & trap '' TERM; wait; echo done; exit 4", time.Second, true, 4, "up\nclean\ndone\n", 0},
+		"its time is up, and nobody listens":       {deaf + "trap '' TERM; while :; do sleep 0.1; done", time.Second, true, -1, "", 3 * endGrace},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -198,12 +202,27 @@ func TestRunGroup(t *testing.T) {
 }
 
 // Cuttle's own group, and one that a command isn't the first of, get no signal: nor does a number that was given back.
+// The test sends none itself: were the code wrong, it would end whatever runs here.
 func TestAGroupIsSignalledOnlyWhileItIsGits(t *testing.T) {
-	other := exec.Command("sleep", "300") // in this test's own group
-	if err := other.Start(); err != nil {
-		t.Fatal(err)
+	type sent struct {
+		pid int
+		sig syscall.Signal
 	}
-	defer func() { other.Process.Kill(); other.Wait() }()
+	var all []sent
+	kill = func(pid int, sig syscall.Signal) error { all = append(all, sent{pid, sig}); return nil }
+	defer func() { kill = syscall.Kill }()
+	start := func(group *syscall.SysProcAttr) int {
+		cmd := exec.Command("sleep", "300")
+		cmd.SysProcAttr = group
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+		return cmd.Process.Pid
+	}
+	first := start(&syscall.SysProcAttr{Setpgid: true})
+	second := start(&syscall.SysProcAttr{Setpgid: true, Pgid: first})
+	ours := start(nil) // in this test's own group
 	gone := exec.Command("true")
 	gone.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := gone.Run(); err != nil {
@@ -215,20 +234,26 @@ func TestAGroupIsSignalledOnlyWhileItIsGits(t *testing.T) {
 			t.Errorf("%d can be another group: %v", pid, !want)
 		}
 	}
-	if leads(other.Process.Pid) || leads(gone.Process.Pid) {
-		t.Error("they lead no group")
-	}
-	for what, pid := range map[string]int{"none": 0, "all": 1, "a negative one": -5, "its own": syscall.Getpgrp(), "one in its own": other.Process.Pid, "one that ended": gone.Process.Pid} {
+	for what, pid := range map[string]int{"none": 0, "all": 1, "a negative one": -5, "its own": syscall.Getpgrp(), "one in its own": ours,
+		"the second of a group": second, "one that ended": gone.Process.Pid} {
 		g := group{pid: pid}
-		// 0 sends nothing, and says whether something would have been.
-		if err := g.signal(0); !errors.Is(err, os.ErrProcessDone) {
-			t.Errorf("%s: %v", what, err)
+		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+			if err := g.signal(sig); !errors.Is(err, os.ErrProcessDone) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		if err := g.cancel(); err == nil || g.told {
+			t.Errorf("%s was told to end", what)
+		}
+		if len(all) > 0 {
+			t.Errorf("%s: sent %v", what, all)
+			all = nil
 		}
 	}
-	// No real signal is tried on those: were the code wrong, it would end whatever runs here.
-	var g group
-	if err := g.cancel(); err == nil || g.told {
-		t.Error("nobody was told to end")
+	// The control: the group that is git's gets it, as a whole.
+	g := group{pid: first}
+	if err := g.cancel(); err != nil || !g.told || len(all) != 1 || all[0] != (sent{-first, syscall.SIGTERM}) {
+		t.Errorf("%v, told %v, sent %v", err, g.told, all)
 	}
 }
 
