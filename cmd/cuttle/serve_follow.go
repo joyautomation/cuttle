@@ -125,7 +125,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	fo.Server = reader
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	repo, err := gitws.Open(ctx, dir.Repo(), filepath.Join(state, "git"), logf)
+	repo, err := gitws.OpenFollowing(ctx, dir.Repo(), filepath.Join(state, "git"), logf)
 	if err != nil {
 		return fail(1, fmt.Errorf("this instance's own repo: %w. Move it away, and run cuttle instance join again", err))
 	}

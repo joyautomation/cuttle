@@ -271,6 +271,11 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   `main`. At its next look the replaced builder sees the new one and puts nothing there any more.
 - **The server names a newer go-ahead and gives the old one**, as a mirror that is behind can: the units run on, the page says
   so, and the instance asks again, at most 5 minutes apart, until it gets the one that was named.
+- **After a refusal the instance waits before it fetches again**, a little longer each time and at most 5 minutes, whatever the
+  server names by then. So a right go-ahead that comes after a refused one can take up to 5 minutes, and one more `--poll`,
+  until it is fetched. The same holds after a fetch that broke off. The wait ends for good with the next one that is obeyed.
+- **What isn't obeyed doesn't stay on the disk.** It is fetched apart from what the units run, and removed when it is refused. While
+  it is looked at it can take up to 2 GB, so leave that much free.
 - **A unit doesn't take a version:** it goes back to the one before, and the version isn't tried on it again until a newer
   go-ahead comes.
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units
@@ -279,6 +284,16 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. Give the unit a
   new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
   mistake. What the old one had saved doesn't come along.
+
+**A go-ahead that follows a refused one can be refused too, by every instance and also when it is right in itself:** what it
+builds on doesn't hold. That is so when a term has two builders' keys, or goes down. The page names the number and says why. The
+units run on, and nothing after it is obeyed until the instance joins with a file that names a newer go-ahead:
+
+1. On the builder, once its newest go-ahead is right and on the git server, make a new file with `cuttle instance add`, as in
+   [An instance that follows the builder](#an-instance-that-follows-the-builder).
+2. Carry it to the instance yourself. Stop `cuttle serve` there, run `cuttle instance join <file> --state ~/state`, and start it
+   again. It obeys that go-ahead and the ones after it.
+3. Do this for each instance, each with a file of its own.
 
 ### Let the builder show what it runs
 

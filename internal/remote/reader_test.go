@@ -59,7 +59,7 @@ func TestReader(t *testing.T) {
 	if err != nil || at != want || !strings.Contains(string(rec), g.main) || len(sig) == 0 {
 		t.Fatalf("look: %s %s %v", at, rec, err)
 	}
-	repo, err := gitws.Open(ctx, dir, t.TempDir(), nil)
+	repo, err := gitws.OpenFollowing(ctx, dir, t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,12 +72,32 @@ func TestReader(t *testing.T) {
 	if got, err := repo.Fetched(ctx); err != nil || got != want {
 		t.Fatalf("fetched %s %v", got, err)
 	}
-	if packs, _ := filepath.Glob(filepath.Join(dir, "objects", "pack", "*.pack")); len(packs) != 1 {
-		t.Errorf("no pack, so this isn't the case that it is for: %v", packs)
+	packs := func(want string) {
+		t.Helper()
+		own, _ := filepath.Glob(filepath.Join(dir, "objects", "pack", "*.pack"))
+		in, _ := filepath.Glob(filepath.Join(gitws.IncomingObjects(dir), "pack", "*.pack"))
+		if got := fmt.Sprintf("own %d, incoming %d", len(own), len(in)); got != want {
+			t.Errorf("packs: %s, want %s", got, want)
+		}
+	}
+	packs("own 0, incoming 1")
+	if _, err := repo.FilesSum(ctx, g.main); err != nil {
+		t.Errorf("what was fetched can't be read before it is kept: %v", err)
+	}
+	if err := repo.SweepFetch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	packs("own 0, incoming 0")
+	if _, err := repo.FilesSum(ctx, g.main); err == nil {
+		t.Error("what was swept can still be read")
+	}
+	if err := d.Fetch(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if err := repo.KeepFetched(ctx, want); err != nil {
 		t.Fatal(err)
 	}
+	packs("own 1, incoming 0")
 	if err := repo.SweepFetch(ctx); err != nil {
 		t.Fatal(err)
 	}

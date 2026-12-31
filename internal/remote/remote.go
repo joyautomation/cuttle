@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -61,6 +62,7 @@ type Remote struct {
 	sign     *signing  // nil: no go-aheads (Sign)
 	unsigned *unsigned // WithoutKey
 	before   []string  // runLimited: what comes before git's own arguments
+	objects  string    // Reader.Fetch: where git writes objects, "" for the repo's own folder
 
 	trace func(argv, env []string) // tests: every git call
 }
@@ -253,7 +255,7 @@ func (r *Remote) scrubbed(s string) string {
 // env is the whole environment of a push: nothing is inherited, and the
 // token is in none of it, only the path of the file askpass reads.
 func (r *Remote) env() []string {
-	return []string{
+	env := []string{
 		"PATH=/usr/bin:/bin",
 		"HOME=" + filepath.Join(r.cfg.Scratch, "home"),
 		"XDG_CONFIG_HOME=" + filepath.Join(r.cfg.Scratch, "home"),
@@ -266,6 +268,11 @@ func (r *Remote) env() []string {
 		"CUTTLE_ASKPASS_HOST=" + r.host,
 		"GIT_OPTIONAL_LOCKS=0",
 	}
+	if r.objects != "" {
+		env = append(env, "GIT_OBJECT_DIRECTORY="+r.objects,
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(filepath.Join(r.cfg.GitDir, "objects")))
+	}
+	return env
 }
 
 // args is a git command line: every transport off but the remote's own,

@@ -97,7 +97,8 @@ type Repo struct {
 
 	onSecondTry func() // tests only: called when a revert gets its second try
 
-	noWork bool // init only: git refuses a work tree with --bare
+	noWork   bool // init only: git refuses a work tree with --bare
+	incoming bool // git also reads what a fetch has put into IncomingObjects (OpenFollowing)
 	// emptyTree is the empty tree's id, the only source of attributes:
 	// git reads a bare repo's from HEAD otherwise, and main's
 	// .gitattributes could then mark a file -diff or merge=union.
@@ -345,6 +346,9 @@ func (r *Repo) env(extra []string) []string {
 	}
 	if r.emptyTree != "" {
 		env = append(env, "GIT_ATTR_SOURCE="+r.emptyTree)
+	}
+	if r.incoming {
+		env = append(env, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(IncomingObjects(r.dir)))
 	}
 	return append(env, extra...)
 }

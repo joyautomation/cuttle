@@ -36,11 +36,13 @@ func (d *Reader) Look(ctx context.Context) (commit string, record, signature []b
 	return d.r.fetchGoAhead(ctx)
 }
 
-// Fetch brings the go-ahead with all that it has below it to gitws.Incoming.
+// Fetch brings the go-ahead with all that it has below it to gitws.Incoming, and its objects to
+// gitws.IncomingObjects, as one pack: the limit on a file's size is then one on all of it.
 func (d *Reader) Fetch(ctx context.Context) error {
 	long := *d.r
 	long.cfg.GitTimeout = fetchTime
-	_, err := long.runLimited(ctx, fetchBlocks, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+	long.objects = gitws.IncomingObjects(d.r.cfg.GitDir)
+	_, err := long.runLimited(ctx, fetchBlocks, "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
 		"--no-auto-maintenance", d.r.cfg.URL, "+"+goRef+":"+gitws.Incoming)
 	if err != nil {
 		return refusal(err.(*gitErr))

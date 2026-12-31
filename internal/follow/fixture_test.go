@@ -45,13 +45,14 @@ type box struct {
 	down  bool // the git server doesn't answer
 	cut   int  // so many fetches break off
 	// behind is the go-ahead that the server gives, whatever it names; nil when it gives what it names.
-	behind *given
-	looks  int    // so many times it was asked for one
-	named  string // what the server names, whatever it has; "" for what it has
-	kill   string // the step at which the process dies, "" for never
-	log    []string
-	argv   [][]string
-	look   func(string) marker // a file system of the test's own
+	behind  *given
+	looks   int    // so many times it was asked for one
+	fetches int    // and for all that it has
+	named   string // what the server names, whatever it has; "" for what it has
+	kill    string // the step at which the process dies, "" for never
+	log     []string
+	argv    [][]string
+	look    func(string) marker // a file system of the test's own
 }
 
 func newBox(t *testing.T) *box {
@@ -226,7 +227,7 @@ func (b *box) open() *Follower {
 	if b.look != nil {
 		d.look = b.look
 	}
-	repo, err := gitws.Open(ctx, d.Repo(), filepath.Join(b.state, "git"), nil)
+	repo, err := gitws.OpenFollowing(ctx, d.Repo(), filepath.Join(b.state, "git"), nil)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -349,6 +350,7 @@ func (s *steps) Look(ctx context.Context) (string, []byte, []byte, error) {
 }
 
 func (s *steps) Fetch(ctx context.Context) error {
+	s.b.fetches++
 	if s.b.cut > 0 {
 		s.b.cut--
 		return errDown
