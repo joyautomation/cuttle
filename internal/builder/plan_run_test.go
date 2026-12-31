@@ -337,14 +337,14 @@ func TestStoppedPlanGoesOn(t *testing.T) {
 	if _, err := s.SteerPlan(e.ctx, bob, id, api.PlanSteerBody{Do: api.PlanStop}); err != nil { // anybody may stop it
 		t.Fatal(err)
 	}
-	if d, _ := s.Get(e.ctx, front, id); !strings.Contains(d.PlanView.Why, "comes first") {
+	if d, _ := s.Get(e.ctx, front, id); d.PlanView.Why != "Step 1 comes first: the next one can be filed when it is applied." || !d.PlanView.End {
 		t.Errorf("a stopped plan doesn't say what is open: %+v", d.PlanView)
 	}
 	d, _ := s.Get(e.ctx, front, id)
 	if d.Plan.Now != store.PlanStopped || d.Plan.Why != "Stopped by bob." || d.PlanView.Resume != 1 || d.PlanView.Next != 0 || e.get(one).State != store.Queued {
 		t.Fatalf("%+v %+v", d.Plan, d.PlanView)
 	}
-	if d, _ := s.Get(e.ctx, bob, id); d.PlanView.Resume != 0 || len(d.PlanView.Edit) != 0 {
+	if d, _ := s.Get(e.ctx, bob, id); d.PlanView.Resume != 0 || len(d.PlanView.Edit) != 0 || d.PlanView.End {
 		t.Errorf("bob is offered: %+v", d.PlanView)
 	}
 	// The second half of a double click on the first filing doesn't undo the stop; a click on this card does.
@@ -555,6 +555,53 @@ func TestAnOpenRequestInAStepsPlaceHoldsIt(t *testing.T) {
 	}
 }
 
+// How the card says to get on with a request that may be the step.
+func TestAnUnsureStep(t *testing.T) {
+	e, s, id, one := runEnv(t)
+	e.ends(one, store.Review, func(r *store.Request) { r.OfPlan, r.Text = nil, "other words" })
+	if !e.look() {
+		t.Fatal("the plan goes on")
+	}
+	is := func(name, why string, edit ...int) {
+		t.Helper()
+		d, err := s.Get(e.ctx, front, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := d.PlanView; v.Why != why || !slices.Equal(v.Edit, edit) || !v.End || !slices.Equal(v.Unsure, []int{1}) || v.States[0] != "" || !strings.HasPrefix(d.Plan.Why, "Cuttle can't tell whether request "+one+" is step 1") {
+			t.Errorf("%s: %+v %+v", name, d.Plan, v)
+		}
+	}
+	is("open", "Finish or reject that request first.", 2, 3)
+	for _, n := range []int{2, 3} {
+		if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanSkip, Step: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is("open, and nothing else is left", "Finish or reject that request first.")
+	e.ends(one, store.ApplyFailed, func(r *store.Request) { r.Merge = "m" })
+	is("not taken by the plant", "The plant didn't take that request's change. Try it again on its card, or revert it.")
+	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanReword, Step: 1, Last: one, Text: "x"}); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "revert it first") {
+		t.Errorf("reworded while it can be tried again: %v", err)
+	}
+	const settled = "Reword step 1 to have it filed, or leave it out."
+	e.ends(one, store.Applied, nil)
+	is("applied", settled, 1)
+	e.ends(one, store.ApplyFailed, nil)
+	e.put(store.Request{ID: "r-20200101-0001", State: store.Applied, Merge: "n", RevertOf: store.Reverts(one), By: "admin"})
+	is("reverted", settled, 1)
+	// Stopped by a person, the plan's own line doesn't name the request: this one does.
+	if _, err := e.st.Update(id, func(r *store.Request) error { r.Plan.Why = "Stopped by admin."; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.Get(e.ctx, front, id); d.PlanView.Why != "Cuttle can't tell whether request "+one+" is step 1, so it files nothing. "+settled {
+		t.Errorf("stopped by a person: %q", d.PlanView.Why)
+	}
+	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanEnd}); err != nil || e.get(id).Plan.Now != store.PlanEnded {
+		t.Errorf("ended: %v", err)
+	}
+}
+
 func TestADonePlanStaysTrue(t *testing.T) {
 	e, s, id, one := runEnv(t)
 	e.ends(one, store.Applied, func(r *store.Request) { r.Merge = "m" })
@@ -569,11 +616,19 @@ func TestADonePlanStaysTrue(t *testing.T) {
 	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanEnd}); code(err) != api.CodeWrongState || e.get(id).Plan.Now != store.PlanDone {
 		t.Fatalf("ended: %v %+v", err, e.get(id).Plan)
 	}
+	if d, _ := s.Get(e.ctx, front, id); d.PlanView.Why != "" || d.PlanView.End {
+		t.Errorf("a done plan: %+v", d.PlanView)
+	}
 	// A revert takes step 1 out, and before the loop looks the step is reworded: nothing is filed for it by itself.
 	e.put(store.Request{ID: "r-20200101-0001", State: store.Applied, Merge: "n", RevertOf: store.Reverts(one), By: "admin"})
-	if d, _ := s.Get(e.ctx, front, id); d.Plan.Now != store.PlanDone || d.PlanView.Next != 0 || len(d.PlanView.Edit) != 0 {
+	if d, _ := s.Get(e.ctx, front, id); d.Plan.Now != store.PlanDone || d.PlanView.Next != 0 || len(d.PlanView.Edit) != 0 || d.PlanView.Why != "" {
 		t.Errorf("a done plan offers %+v", d.PlanView)
 	}
+	s.troubles.Store(id, s.Now())
+	if d, _ := s.Get(e.ctx, front, id); !strings.HasPrefix(d.PlanView.Why, "Cuttle couldn't save how the plan stands") {
+		t.Errorf("its stop can't be saved: %q", d.PlanView.Why)
+	}
+	s.troubles.Delete(id)
 	n := len(e.all())
 	d, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanReword, Step: 1, Last: one, Text: "x"})
 	if err != nil || d.Plan.Now != store.PlanStopped || d.Plan.Why != "Step 1 isn't filed." || d.PlanView.Next != 1 || e.look() || len(e.all()) != n {

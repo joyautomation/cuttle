@@ -117,7 +117,8 @@
     "edit": [
       2,
       3
-    ]
+    ],
+    "end": true
   },
   "plan": {
     "now": "stopped",

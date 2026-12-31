@@ -570,6 +570,10 @@ type PlanView struct {
 	Resume int `json:"resume,omitempty"`
 	// Edit are the steps that the reader can skip or reword now, from 1.
 	Edit []int `json:"edit,omitempty"`
+	// End: the reader can end the plan now.
+	End bool `json:"end,omitempty"`
+	// Unsure are the steps, from 1, whose saved request may be another's: States has none for them.
+	Unsure []int `json:"unsure,omitempty"`
 	// Next is the step that can be filed now, from 1; 0 for none. Again: it was filed, and
 	// ended without the step on main.
 	Next  int  `json:"next,omitempty"`

@@ -118,7 +118,8 @@
     "resume": 2,
     "edit": [
       3
-    ]
+    ],
+    "end": true
   },
   "plan": {
     "now": "stopped",

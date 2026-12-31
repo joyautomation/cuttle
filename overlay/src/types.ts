@@ -187,6 +187,10 @@ export interface PlanView {
 	resume?: number;
 	/** the steps that can be skipped or reworded now, from 1 */
 	edit?: number[];
+	/** the reader can end the plan now */
+	end?: boolean;
+	/** the steps, from 1, whose saved request may be another's: states has '' for them */
+	unsure?: number[];
 	/** the step that can be filed now, from 1; again: once more, as it ended without it on main */
 	next?: number; again?: boolean; why?: string;
 }
