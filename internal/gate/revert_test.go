@@ -394,6 +394,34 @@ func TestAValueThatNothingKeeps(t *testing.T) {
 	}
 }
 
+// A setpoint that nothing keeps warns when the change brings it, and is a quiet line when it was so before.
+func TestASetpointThatNothingKeeps(t *testing.T) {
+	g, exp := setup(t, map[string]map[string]string{"a": unitFiles(map[string]string{"nautilus.yaml": "name: a\ntags: [{ name: SP, role: setpoint, init: 1 }]\n"})})
+	for _, c := range []struct {
+		what   string
+		was    map[string]system.Marks
+		revert bool
+		sev    store.DiagSeverity
+	}{
+		{"brought", map[string]system.Marks{}, false, store.SevWarning},
+		{"there before", map[string]system.Marks{"a": {Setpoints: []string{"SP"}}}, false, store.SevInfo},
+		{"a revert", map[string]system.Marks{}, true, store.SevInfo},
+	} {
+		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"a"}, Changed: []string{"units/a/nautilus.yaml"}, Unkept: c.was, Revert: c.revert})
+		var got []store.DiagSeverity
+		for _, s := range st {
+			for _, d := range s.Diagnostics {
+				if d.ID == system.IDSetpoints {
+					got = append(got, d.Severity)
+				}
+			}
+		}
+		if err != nil || !allOK(st) || len(got) != 1 || got[0] != c.sev {
+			t.Errorf("%s: %v %v %+v", c.what, err, got, st)
+		}
+	}
+}
+
 // A look at a tree that isn't the change's: all that warns of a drawing, and no tests.
 func TestALookRunsNoTests(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"u": {"check.json": rendered(`"done"`, ""), "u_test.yaml": "x", "test.json": failEv, "test.exit": "1", "hmi/x": "", "hmi.out": "built hmi/: 1 pages\n"}})

@@ -30,6 +30,8 @@ import (
 type Finding struct {
 	// Warning marks advice: it does not fail the check.
 	Warning bool
+	// Note marks a warning that asks for no look: it was so before the change.
+	Note    bool
 	Unit    string
 	File    string
 	ID      string
@@ -40,6 +42,9 @@ func (f Finding) String() string {
 	w := f.File
 	if w == "" {
 		w = f.Unit
+	}
+	if f.Note {
+		return fmt.Sprintf("note: %s: %s: %s", w, f.ID, f.Message)
 	}
 	if f.Warning {
 		return fmt.Sprintf("warning: %s: %s: %s", w, f.ID, f.Message)
@@ -67,7 +72,11 @@ const (
 	// IDUnassigned is a unit that the change adds and system.yaml gives to no instance.
 	IDUnassigned = "cuttle/unit-unassigned"
 	// IDRetain is a value that is marked to be kept in a unit that keeps nothing.
-	IDRetain      = "cuttle/retain-unkept"
+	IDRetain = "cuttle/retain-unkept"
+	// IDSetpoints is a warning: the change brings a setpoint that nothing keeps, so what somebody
+	// enters for it is gone at the next restart. No mark says that it was to be kept, so it can be
+	// meant. Those that were so before are counted in one note.
+	IDSetpoints   = "cuttle/setpoints-unkept"
 	IDSimPath     = "cuttle/sim-absolute-path"
 	IDSimDriver   = "cuttle/sim-driver"
 	IDRemote      = "cuttle/remote-unresolved"
@@ -288,6 +297,7 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 			c.screens(u, units[u].hmi)
 		}
 	}
+	c.oldSetpoints(names, units, ch.Unkept)
 	return c.findings, nil
 }
 
@@ -322,6 +332,9 @@ type unitInfo struct {
 	inputs    []inputTag // tags declared role: input, with where
 	marked    []string   // what is marked to be kept over a restart (retain.go), at most maxMarks
 	isMarked  map[string]bool
+	setpoints []string // those without a mark of their own, at most maxMarks
+	isSet     map[string]bool
+	manySet   bool     // there are more setpoints
 	tooMany   bool     // more is marked, or there is more source than is read
 	place     string   // why nothing of that is kept; "" when it is
 	unread    []string // the sources that couldn't be read, with why

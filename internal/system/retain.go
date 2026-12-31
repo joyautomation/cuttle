@@ -1,6 +1,7 @@
 package system
 
 import (
+	"fmt"
 	"io/fs"
 	"path"
 	"slices"
@@ -32,15 +33,19 @@ const (
 	maxNamedMarks = 8        // names in one finding
 )
 
-// Marks is what one unit marks to be kept and nothing keeps.
+// Marks is what of one unit nothing keeps: what it marks to be kept, and its setpoints.
 type Marks struct {
 	Names []string `json:"names,omitempty"`
 	// Unknown: there may be more than Names, since something of the unit couldn't be read or
 	// the marks are too many. Then no mark is known to be new.
 	Unknown bool `json:"unknown,omitempty"`
+	// Setpoints are those without a mark. naut keeps each of them too, once there is a place.
+	Setpoints []string `json:"setpoints,omitempty"`
+	// SetpointsUnknown is Unknown for Setpoints. Programs and libraries declare none.
+	SetpointsUnknown bool `json:"setpoints_unknown,omitempty"`
 }
 
-// Unkept says, by unit, what the units of the repo at dir mark to be kept and nothing keeps.
+// Unkept says, by unit, what of the units of the repo at dir nothing keeps, as in Marks.
 // A unit without any isn't in it.
 func Unkept(dir string) (map[string]Marks, error) {
 	c, err := open(dir)
@@ -54,8 +59,9 @@ func Unkept(dir string) (map[string]Marks, error) {
 			continue
 		}
 		info := c.loadUnit(u)
-		m := Marks{Names: info.marked, Unknown: !info.ok || info.place != "" && (info.tooMany || info.tagsUnread || len(info.unread) > 0)}
-		if m.Unknown || info.place != "" && len(m.Names) > 0 {
+		m := Marks{Names: info.marked, Setpoints: info.setpoints, Unknown: !info.ok || info.place != "" && (info.tooMany || info.tagsUnread || len(info.unread) > 0)}
+		m.SetpointsUnknown = !info.ok || info.place != "" && (info.manySet || info.tagsUnread)
+		if m.Unknown || m.SetpointsUnknown || info.place != "" && len(m.Names)+len(m.Setpoints) > 0 {
 			out[u] = m
 		}
 	}
@@ -82,11 +88,28 @@ func noPlace(m *yaml.Node) string {
 func (info *unitInfo) marks(t *yaml.Node) {
 	var on bool
 	if n := get(t, "retain"); n == nil || n.Decode(&on) != nil || !on {
+		if strings.EqualFold(scalar(get(t, "role")), "setpoint") {
+			info.setpoint(scalar(get(t, "name")))
+		}
 		return
 	}
 	if r := scalar(get(t, "role")); !strings.EqualFold(r, "input") && !strings.EqualFold(r, "output") {
 		info.mark(scalar(get(t, "name")))
 	}
+}
+
+func (info *unitInfo) setpoint(name string) {
+	switch {
+	case name == "" || info.isSet[name]:
+		return
+	case len(info.setpoints) == maxMarks:
+		info.manySet = true
+		return
+	case info.isSet == nil:
+		info.isSet = map[string]bool{}
+	}
+	info.isSet[name] = true
+	info.setpoints = append(info.setpoints, name)
 }
 
 func (info *unitInfo) mark(name string) {
@@ -312,6 +335,17 @@ func (c *checker) unkept(u string, info *unitInfo, before map[string]Marks, warn
 	if info.place == "" {
 		return
 	}
+	if brought := broughtSetpoints(u, info, before); warnings && len(brought) > 0 {
+		var names []string
+		for _, n := range brought {
+			names = append(names, clipText(n, 40))
+		}
+		names, more := named(names)
+		// It says that this can be meant, so that an agent doesn't add the line unasked: with it
+		// a unit can start with values that were saved long ago. Short, so that the names have room.
+		c.warn(u, mf, IDSetpoints, "with this change these setpoints go back to their initial values at every restart. That can be meant. To keep what is entered, nautilus.yaml has at its top level: %s (%s). They are: %s%s",
+			RetainLines, info.place, strings.Join(names, ", "), more)
+	}
 	say := c.add
 	if warnings {
 		say = c.warn
@@ -337,13 +371,63 @@ func (c *checker) unkept(u string, info *unitInfo, before map[string]Marks, warn
 	if len(names) == 0 {
 		return
 	}
-	more := ""
-	if len(names) > maxNamedMarks {
-		names, more = names[:maxNamedMarks], " and more"
-	}
+	names, more := named(names)
 	// The line to add comes first: a long message is cut at its end.
 	say(u, mf, IDRetain, "nautilus.yaml needs this line at its top level: %s (%s). These are marked to be kept over a restart, and now start from their first value each time: %s%s",
 		RetainLines, info.place, strings.Join(names, ", "), more)
+}
+
+// broughtSetpoints are the setpoints of unit u that nothing keeps and that were kept before the
+// change, or weren't there. None when what was before isn't known.
+func broughtSetpoints(u string, info *unitInfo, before map[string]Marks) (out []string) {
+	was := before[u]
+	if info.place == "" || before == nil || was.SetpointsUnknown {
+		return nil
+	}
+	had := map[string]bool{}
+	for _, n := range slices.Concat(was.Setpoints, was.Names) { // one that lost its mark wasn't kept either
+		had[n] = true
+	}
+	for _, n := range info.setpoints {
+		if !had[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// oldSetpoints notes in one line how many setpoints nothing keeps that aren't known to come with
+// the change. A warning that is always there is one that nobody reads.
+func (c *checker) oldSetpoints(names []string, units map[string]*unitInfo, before map[string]Marks) {
+	n, many := 0, ""
+	var in []string
+	for _, u := range names {
+		info := units[u]
+		if info == nil || info.place == "" {
+			continue
+		}
+		if k := len(info.setpoints) - len(broughtSetpoints(u, info, before)); k > 0 {
+			n += k
+			in = append(in, u)
+			if info.manySet {
+				many = "more than "
+			}
+		}
+	}
+	if n == 0 {
+		return
+	}
+	in, more := named(in)
+	c.put(Finding{Warning: true, Note: true, File: "units", ID: IDSetpoints, Message: clipText(fmt.Sprintf(
+		"setpoints that nothing keeps over a restart, and that aren't known to come with this change: %s%d, in %s%s", many, n, strings.Join(in, ", "), more), 400)})
+}
+
+// named cuts names to those that one finding lists.
+func named(names []string) ([]string, string) {
+	if len(names) > maxNamedMarks {
+		return names[:maxNamedMarks], " and more"
+	}
+	return names, ""
 }
 
 func sortedKeys(m map[string]bool) []string {
