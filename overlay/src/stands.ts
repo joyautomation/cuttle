@@ -1,4 +1,4 @@
-import type { StandsOn, StandsValue } from './types';
+import type { StandsOn, StandsSource, StandsValue } from './types';
 
 /** What a change stands on, in the card's words. A name or a value is the agent's text: cleaned where it is shown. */
 
@@ -26,6 +26,24 @@ export function setLines(v: StandsValue): { text: string; amber?: boolean }[] {
 	return out;
 }
 
+export interface SourceLine { before: string; plan?: string; /** whose words these are is said before them: they have an element of their own on the card */ said?: { before: string; words: string; after: string }; asked?: string; amber?: boolean }
+
+/** Where a value came from. The label is Cuttle's and has no character of the agent's, but for the names of keys. */
+export function sourceLine(s: StandsSource): SourceLine {
+	const keys = s.keys?.length ? `${s.keys.map((k) => KEY[k] ?? k).join(', ')}: ` : '';
+	const said = s.words ? { before: s.before ?? '', words: s.words, after: s.after ?? '' } : undefined;
+	if (s.from === 'person') return { before: `${keys}A person ${s.place === 'answer' ? 'answered' : s.place === 'comment' ? 'commented' : 'said'}`, plan: s.plan, said, asked: s.asked };
+	if (s.from !== 'assumed') return { before: `${keys}no source given`, amber: true };
+	const why = {
+		'not-found': said ? ". The agent quotes a person, and Cuttle didn't find it" : '. The agent says that a person said it, and gives no words',
+		short: '. The agent quotes one word of a person, which is too short to tell',
+		proposal: ": the agent's own proposal was taken",
+		'no-why': ". The agent didn't say why",
+	}[s.why as string];
+	return { before: `${keys}Assumed${why ?? ''}`, said: s.why === 'proposal' ? undefined : said, amber: s.why === 'not-found' || s.why === 'short' || s.why === 'no-why' };
+}
+const bare = (v: StandsValue) => !!v.sources?.some((s) => !s.from);
+
 /** A start value is for a unit that has none saved. */
 export const mayKeep = (all: StandsOn[]) => all.some((u) => !u.new && u.values?.some((v) => ['setpoint', 'state', 'tag'].includes(v.kind) && v.is === 'modified' && v.sets.some((s) => s.key === 'init')));
 
@@ -34,18 +52,28 @@ const things = (n: number) => (n === 1 ? '1 tag or alarm' : `${n} tags and alarm
 
 /** The line above a unit's list. */
 export function standsHead(u: StandsOn): string {
-	const n = count(u);
+	const n = count(u), none = u.values?.filter(bare).length ?? 0;
+	const quotes = (why: string, say: string) => { const q = u.values?.flatMap((v) => v.sources ?? []).filter((s) => s.why === why).length ?? 0; return q ? `, ${q === 1 ? '1 quote' : `${q} quotes`} ${say}` : ''; };
+	const no = (none ? `, ${none} with no source given` : '') + quotes('not-found', 'not found') + quotes('short', 'too short to tell');
 	if (!n) return u.new ? 'new, and no tag or alarm could be listed' : 'no tag or alarm that Cuttle can read has changed';
-	return u.new ? `new, with ${things(n)}` : `${things(n)} set, changed or gone`;
+	return u.new ? `new, with ${things(n)}${no}` : `${things(n)} set, changed or gone${no}`;
 }
 
-const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0);
+const long = (v: StandsValue) => (v.name ?? '').length + (v.desc ?? '').length + setLines(v).reduce((n, l) => n + l.text.length, 0) + (v.sources ?? []).reduce((n, s) => n + (s.before ?? '').length + (s.words ?? '').length + (s.after ?? '').length + (s.asked ?? '').length, 0);
+
+/** With many units each one's sentences are folded too, and the units after the first ones as a whole: those that the change adds come last. */
+export const few = 3, unitsOpen = 8;
+/** What a unit's fold holds. */
+export function foldText(values: number, unread: number): string {
+	const v = values ? `Show ${values}` : '', n = unread ? `${unread === 1 ? 'a note' : `${unread} notes`} on what the list lacks` : '';
+	return v && n ? `${v}, and ${n}` : v || `Show ${n}`;
+}
 
 /** How many values of each unit stand open: a long list, or one with long texts, must not push the change away. */
 export function openRows(all: StandsOn[]): number[] {
 	return all.map((u) => {
 		let left = 800, n = 0;
-		if (all.length <= 3) for (const v of (u.values ?? []).slice(0, 5)) if ((left -= long(v)) >= 0) n++; else break;
+		if (all.length <= few) for (const v of (u.values ?? []).slice(0, 5)) if ((left -= long(v)) >= 0) n++; else break;
 		return n;
 	});
 }

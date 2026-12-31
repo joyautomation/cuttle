@@ -52,11 +52,11 @@ func stands(t *testing.T, a, b map[string]string) []api.StandsOn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := (&Builder{WS: w}).standsOn(context.Background(), from, to, diff)
+	l, err := (&Builder{WS: w}).standsOn(context.Background(), from, to, diff)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return got
+	return l.units
 }
 
 func TestStandsOn(t *testing.T) {
@@ -92,7 +92,7 @@ func TestStandsOn(t *testing.T) {
 		"numbers as naut takes them": {nil, files{"nautilus.yaml": "tags: [{ name: A, role: state, init: [0x10, 010, 1_000, 1e-3, -4.50, 0.0, .5] }]"}, []string{"+state A init=[16, 8, 1000, 0.001, -4.50, 0.0, 0.5]"}, nil},
 		"alarms": {files{"nautilus.yaml": "alarms: { defs: [{ tag: High, priority: high, on-delay: 5s }] }"},
 			files{"nautilus.yaml": "alarm-files: [al.yaml]\nalarms: { defaults: { on-delay: 1s }, defs: [{ tag: High, name: Too high, priority: high, on-delay: 9s }] }", "al.yaml": "[{ match: { type: Pump, member: Fault }, priority: low }, { id: LOW, tag: Low }]"},
-			[]string{"+alarm LOW tag=Low", "~alarm High on-delay=9s<5s", "+rule  match={member: Fault, type: Pump} priority=low", "+defaults  on-delay=1s"}, []string{"The unit has alarm rules.", "The unit has alarm defaults: on-delay 1s."}},
+			[]string{"~alarm High on-delay=9s<5s", "+alarm LOW tag=Low", "+rule  match={member: Fault, type: Pump} priority=low", "+defaults  on-delay=1s"}, []string{"The unit has alarm rules.", "The unit has alarm defaults: on-delay 1s."}},
 		"parts that bring values": {files{"nautilus.yaml": "plant: a.yaml\nwirings: [1]"}, files{"nautilus.yaml": "plant: a.yaml\nwirings: [2]\nlater: 1\ntasks: [1]\nalarms: { tuning: t.yaml }"}, nil,
 			[]string{"New or changed in the manifest, and not read for this list: \"alarms.tuning\", \"later\", \"wirings\"."}},
 		"files that nobody reads": {files{"nautilus.yaml": "name: a", "gone.yaml": "1"},
@@ -100,7 +100,8 @@ func TestStandsOn(t *testing.T) {
 			[]string{byHand + `"field.yaml", "io.csv", "x/plant.YML".`}},
 		"a file that isn't there": {files{"nautilus.yaml": "tag-files: [a.yaml]", "a.yaml": "- { name: SP, role: setpoint, init: 1 }"}, files{"nautilus.yaml": "tag-files: [a.yaml, ../b.yaml, /c.yaml]\n" + level},
 			[]string{"+setpoint HighSP (m) init=4.5 min=0 max=5", "+state Level (m) init=2.0"}, // SP isn't called gone
-			[]string{`Not read: "a.yaml" isn't there.`, `Not read: "../b.yaml", under tag-files, is no file of the unit.`, `Not read: "/c.yaml", under`}},
+			[]string{`Not read: "a.yaml" isn't there.`, `Not read: 2 names under tag-files that are no file of the unit, the first is "../b.yaml".`}},
+		"one name that is no file":      {nil, files{"nautilus.yaml": "tag-files: [../b.yaml]"}, nil, []string{`Not read: "../b.yaml", under tag-files, is no file of the unit.`}},
 		"a manifest that doesn't parse": {files{"nautilus.yaml": level}, files{"nautilus.yaml": "tags: ["}, nil, []string{`Not read: "nautilus.yaml" couldn't be read as YAML`}},
 		"it didn't before":              {files{"nautilus.yaml": "tags: ["}, files{"nautilus.yaml": "tags: [{ name: SP, role: setpoint, init: 1 }]"}, []string{"+setpoint SP init=1"}, []string{"Not all that the unit had before could be read"}},
 		"parts of another form":         {nil, files{"nautilus.yaml": "tag-files: 1\ntags: 1\nalarms: { defs: 1, defaults: 1, rules: [1] }\nalarm-files: [a.yaml]", "a.yaml": "{ defs: [] }"}, nil, nil},
@@ -227,10 +228,11 @@ func TestStandsOnTheExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := (&Builder{WS: w}).standsOn(context.Background(), w.main, to, diff)
+	l, err := (&Builder{WS: w}).standsOn(context.Background(), w.main, to, diff)
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := l.units
 	if len(got) != 4 {
 		t.Fatalf("%d units", len(got))
 	}
@@ -322,7 +324,7 @@ func TestStandsOnFitsAPhone(t *testing.T) {
 	names := strings.Repeat("../x, ", 5000)
 	got := stands(t, map[string]string{"nautilus.yaml": "wirings: 1"}, map[string]string{
 		"nautilus.yaml": "tag-files: [" + names + "]\nalarms: { tuning: t.yaml, defaults: { priority: low }, defs: [{ tag: A" + keys + " }] }\ntags: [{ name: " + strings.Repeat("n", 200) + ", role: state, init: \"a " + strings.Repeat("b", 300) + "\" }]", "f.yaml": "1"})[0]
-	if len(got.Unread) != maxStandsNotes+1 || !strings.Contains(strings.Join(got.Unread, "\n"), "tuning file") || got.Unread[len(got.Unread)-1] != fmt.Sprintf("And %d more that couldn't be read.", 5000-(maxStandsNotes-5)) {
+	if len(got.Unread) != 6 || !strings.Contains(strings.Join(got.Unread, "\n"), "tuning file") || got.Unread[5] != `Not read: 5000 names under tag-files that are no file of the unit, the first is "../x".` {
 		t.Errorf("%d sentences: %q", len(got.Unread), got.Unread)
 	}
 	if v := got.Values[0]; len(v.Sets) != maxStandsSets || v.More != 41-maxStandsSets {
@@ -348,6 +350,116 @@ func (w *faultyWS) File(ctx context.Context, commit, p string, most int64) ([]by
 	return w.memWS.File(ctx, commit, p, most)
 }
 
+// A change that is large on purpose can't choose that what matters is cut: values of what is there come before new
+// ones, files that are there before those that aren't, and keys that naut has before others. What is cut is counted.
+func TestStandsOnCutsTheLeast(t *testing.T) {
+	missing, tags, odd := "", "", ""
+	for i := range 30 {
+		missing += fmt.Sprintf("n%02d.yaml, ", i)
+		odd += fmt.Sprintf(", a%02d: 1", i)
+	}
+	for i := range maxStandsRows {
+		tags += fmt.Sprintf("  - { name: A%d, role: setpoint, init: 1 }\n", i)
+	}
+	const was = "tags:\n  - { name: Zed, role: tag, init: 1 }\n"
+	got := stands(t, map[string]string{"nautilus.yaml": was}, map[string]string{"z.yaml": "[]\n---\n[]",
+		"nautilus.yaml": "tag-files: [" + missing + "z.yaml]\nalarms: { defaults: { priority: low" + odd + " }, defs: [{ tag: B" + odd + ", suppress-when: C, class: ops }] }\n" + strings.Replace(was, "init: 1", "init: 2", 1) + tags})[0]
+	if v := got.Values[0]; v.Name != "Zed" || len(got.Values) != maxStandsRows || got.More != 3 {
+		t.Errorf("%d more, first %+v", got.More, v)
+	}
+	all := strings.Join(got.Unread, "\n")
+	if !strings.Contains(all, `Only the first YAML document of "z.yaml" is read.`) || !strings.HasSuffix(all, fmt.Sprintf("\nAnd %d more that couldn't be read.", 30-(maxStandsNotes-2))) || !strings.Contains(all, ", and 19 more. An alarm or rule") {
+		t.Error(all)
+	}
+	got = stands(t, nil, map[string]string{"nautilus.yaml": "alarms: { defs: [{ tag: B" + odd + ", suppress-when: C, class: ops }] }"})[0]
+	if l := standsLines(got)[0]; !strings.HasPrefix(l, "+alarm B tag=B class=ops suppress-when=C a00=1") || got.Values[0].More != 33-maxStandsSets {
+		t.Errorf("%d more: %s", got.Values[0].More, l)
+	}
+}
+
+// With very many units a card stays quick and has an end, the units that are there first.
+func TestStandsOnOfManyUnits(t *testing.T) {
+	was, is := map[string]string{}, map[string]string{}
+	rows := "tags:\n" + strings.Repeat("  - { name: A, role: state, init: 1 }\n", maxStandsRows)
+	for i := range maxStandsUnits + 9 {
+		is[fmt.Sprintf("units/n%02d/nautilus.yaml", i)] = rows
+	}
+	was["units/z/nautilus.yaml"], is["units/z/nautilus.yaml"] = "tags: [{ name: A, role: state, init: 1 }]", "tags: [{ name: A, role: state, init: 2 }]"
+	w := &faultyWS{memWS: newMemWS(was)}
+	b, to := &Builder{WS: w}, w.put("", is, "", nil)
+	diff, err := w.Diff(context.Background(), w.main, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.standsOn(context.Background(), w.main, to, diff)
+	if err != nil || len(got.units) != maxStandsUnits || got.more != 10 || got.units[0].Unit != "z" || got.units[1].Unit != "n00" {
+		t.Fatalf("%d units, %d more, %v", len(got.units), got.more, err)
+	}
+	if most := maxStandsCard / maxStandsUnits; len(got.units[1].Values) != most || got.units[1].More != maxStandsRows-most {
+		t.Errorf("%d values, %d more", len(got.units[1].Values), got.units[1].More)
+	}
+	n := w.reads
+	if _, err := b.standsOn(context.Background(), w.main, to, diff); err != nil || w.reads != n {
+		t.Errorf("%d reads, then %d, %v", n, w.reads, err)
+	}
+	// Another set of units that aren't read is another list.
+	delete(is, "units/n58/nautilus.yaml")
+	to = w.put("", is, "", nil)
+	diff, _ = w.Diff(context.Background(), w.main, to) //nolint:errcheck // as above
+	if less, err := b.standsOn(context.Background(), w.main, to, diff); err != nil || less.sum == got.sum || less.more != 9 {
+		t.Errorf("%d more, the same %v, %v", less.more, less.sum == got.sum, err)
+	}
+}
+
+// Units with a value to list aren't kept off the card by any number of others, and the card has them in its order.
+func TestStandsOnPicksUnitsWithValues(t *testing.T) {
+	was := map[string]string{"units/zm/nautilus.yaml": "name: z", "units/zt/nautilus.yaml": "tag-files: [./t.yaml]", "units/zt/t.yaml": "[]",
+		"units/za/nautilus.yaml": "alarm-files: [a.yaml]", "units/za/a.yaml": "[]", "units/zu/nautilus.yaml": "alarms: { tuning: u.yaml }", "units/zb/nautilus.yaml": "tag-files: 5"}
+	is := map[string]string{"units/zm/nautilus.yaml": "tags: [{ name: A, role: state, init: 1 }]", "units/zt/t.yaml": "- { name: A, role: state, init: 1 }",
+		"units/za/a.yaml": "- { tag: A, priority: low }", "units/zu/u.yaml": "x", "units/zb/x": "", "units/zz/x": "no unit yet", "units/new/nautilus.yaml": "tags: [{ name: A, role: state, init: 1 }]"}
+	for i := range maxStandsUnits {
+		was[fmt.Sprintf("units/a%02d/nautilus.yaml", i)] = "tag-files: [t.yaml]"
+		is[fmt.Sprintf("units/a%02d/notes.yaml", i)] = "x"
+	}
+	for p, s := range was {
+		if _, ok := is[p]; !ok {
+			is[p] = s
+		}
+	}
+	w := newMemWS(was)
+	b, to := &Builder{WS: w}, w.put("", is, "", nil)
+	diff, err := w.Diff(t.Context(), w.main, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, units := map[string]map[string]api.Change{}, []string{}
+	for _, f := range diff {
+		u := UnitOf(f.Path)
+		if changed[u] == nil {
+			changed[u] = map[string]api.Change{}
+			units = append(units, u)
+		}
+		changed[u][strings.TrimPrefix(f.Path, "units/"+u+"/")] = f.Change
+	}
+	slices.Sort(units)
+	in, err := b.standsFirst(t.Context(), to, units, changed)
+	if err != nil || len(in) != maxStandsUnits {
+		t.Fatalf("%d, %v", len(in), err)
+	}
+	for _, u := range []string{"zm", "zt", "za", "zu", "zb", "new", "a00", "a43"} {
+		if !in[u] {
+			t.Errorf("%s isn't read", u)
+		}
+	}
+	if in["zz"] || in["a44"] {
+		t.Error("one without values is read before others")
+	}
+	l, err := b.standsOn(t.Context(), w.main, to, diff)
+	if err != nil || l.more != len(units)-maxStandsUnits || l.units[len(l.units)-1].Unit != "new" || !strings.Contains(l.sum, "a44 ") {
+		t.Errorf("%d more, %v, %q", l.more, err, l.sum)
+	}
+}
+
 // A list is made once, and one that a fault left short isn't kept.
 func TestStandsOnIsKept(t *testing.T) {
 	w := &faultyWS{memWS: newMemWS(map[string]string{"system.yaml": "x"}), name: "units/a/t.yaml"}
@@ -359,8 +471,8 @@ func TestStandsOnIsKept(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.standsOn(context.Background(), w.main, to, diff) //nolint:errcheck // the second says it too
-		got, _, err := b.standsOn(context.Background(), w.main, to, diff)
-		if len(got) != 1 {
+		got, err := b.standsOn(context.Background(), w.main, to, diff)
+		if len(got.units) != 1 {
 			t.Fatalf("%+v", got)
 		}
 		return err
@@ -374,6 +486,18 @@ func TestStandsOnIsKept(t *testing.T) {
 	}
 	for n := range keptStands + 5 {
 		look(2 + n) //nolint:errcheck // counted below
+	}
+	// The same commit is another change from another base.
+	at := w.put("", map[string]string{"units/a/nautilus.yaml": "tags: [{ name: A, role: state, init: 3 }]"}, "", nil)
+	for _, was := range []string{"1", "2"} {
+		from := w.put("", map[string]string{"units/a/nautilus.yaml": "tags: [{ name: A, role: state, init: " + was + " }]"}, "", nil)
+		diff, err := w.Diff(context.Background(), from, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, err := b.standsOn(context.Background(), from, at, diff); err != nil || len(l.units) != 1 || !slices.Equal(standsLines(l.units[0]), []string{"~state A init=3<" + was}) {
+			t.Errorf("from %s: %+v, %v", was, l.units, err)
+		}
 	}
 	if len(b.stands.is) != keptStands || len(b.stands.keys) != keptStands {
 		t.Errorf("%d kept, %d keys", len(b.stands.is), len(b.stands.keys))
@@ -433,5 +557,34 @@ func TestStandsFlagKeepsTheOtherReason(t *testing.T) {
 	fl := standsFlag([]store.Flag{{Kind: store.FlagRebaseMoved, Detail: "One."}}, "two")
 	if len(fl) != 1 || !strings.HasPrefix(fl[0].Detail, "One. And ") || !strings.Contains(fl[0].Detail, "two") {
 		t.Errorf("%+v", fl)
+	}
+	was := fl[0].Detail
+	if fl = standsFlag(fl, "two"); fl[0].Detail != was {
+		t.Errorf("said twice: %s", fl[0].Detail)
+	}
+	// A round that nobody has approved is rebased once more, after a kill: its reasons and its paths stay, once.
+	x := store.Request{Decision: &store.Decision{Round: 1}, Rounds: []store.Round{{N: 1}, {N: 2}, {N: 3}}, Flags: []store.Flag{{Kind: store.FlagRebaseMoved, Detail: was, Paths: []string{"a", "gone"}}}}
+	again := func(changed, seen []string) store.Flag {
+		fl := rebaseFlags(x, changed, nil, nil, nil, nil, "", nil, x.Rounds[2], seen)
+		i := slices.IndexFunc(fl, func(f store.Flag) bool { return f.Kind == store.FlagRebaseMoved })
+		if i < 0 {
+			t.Fatalf("%+v", fl)
+		}
+		return fl[i]
+	}
+	if f := again([]string{"a"}, []string{"a"}); f.Detail != was || !slices.Equal(f.Paths, []string{"a"}) {
+		t.Errorf("nothing new: %+v", f)
+	}
+	f := again([]string{"a", "b"}, []string{"a"})
+	if !strings.HasPrefix(f.Detail, "rebasing onto main changed what was reviewed: paths the review didn't show") || !strings.HasSuffix(f.Detail, was) || !slices.Equal(f.Paths, []string{"b", "a"}) {
+		t.Errorf("another reason: %+v", f)
+	}
+	x.Flags[0] = f
+	if g := again([]string{"a", "b"}, []string{"a"}); g.Detail != f.Detail {
+		t.Errorf("the same two: %+v", g)
+	}
+	x.Decision.Round = 2 // it was approved
+	if fl := rebaseFlags(x, nil, nil, nil, nil, nil, "", nil, x.Rounds[2], nil); flagged(fl, store.FlagRebaseMoved) {
+		t.Errorf("a reason that was met: %+v", fl)
 	}
 }

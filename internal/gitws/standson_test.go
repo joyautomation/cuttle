@@ -2,6 +2,7 @@ package gitws
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -33,17 +34,29 @@ func (goodApplier) Apply(_ context.Context, r contract.ApplyRequest) (contract.A
 }
 
 // An approved change of a tag file, over real git: main moves so that naut doesn't read that file any more, though
-// the change itself stays the same. It goes back to review. With another change of main it merges.
+// the change itself stays the same, or so that a value that the change sets has another limit or unit. It goes back
+// to review. With another change of main it merges.
 func TestAnApprovalIsOfTheListedValues(t *testing.T) {
 	const manifest, file = "units/a/nautilus.yaml", "units/a/tags/a.yaml"
+	const tag = "- name: SP\n  role: setpoint\n  init: 1\n  # one\n  # two\n  # three\n  # four\n  max: 5\n  unit: m\n"
+	const refused = "name: a\n# one\n# two\n# three\ntag-files: [tags/a.yaml, \"a:b.yaml\"]\n"
 	for name, c := range map[string]struct {
-		main  string
+		main  map[string]string
 		state store.State
+		card  string
 	}{
-		"another list":  {"name: a\ntag-files: [tags/b.yaml]\n", store.Review},
-		"the same list": {"name: a\ntag-files: [tags/a.yaml]\ntags: [{ name: B, role: state }]\n", store.Applied},
+		"another list":  {map[string]string{manifest: "name: a\ntag-files: [tags/b.yaml]\n"}, store.Review, `"tags/a.yaml"`},
+		"another limit": {map[string]string{file: strings.Replace(tag, "max: 5", "max: 1.5", 1)}, store.Review, "SP"},
+		"another unit":  {map[string]string{file: strings.Replace(tag, "unit: m", "unit: cm", 1)}, store.Review, "cm"},
+		"the same list": {map[string]string{manifest: "name: a\ntag-files: [tags/a.yaml]\ntags: [{ name: B, role: state }]\n"}, store.Applied, ""},
+		// A file name that git refuses isn't read now, and won't be the next time: no reason to look again.
+		"a name that git refuses": {map[string]string{manifest: strings.Replace(refused, "name: a", "name: b", 1)}, store.Applied, ""},
 	} {
-		r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n", manifest: "name: a\ntag-files: [tags/a.yaml]\n", file: "- { name: SP, role: setpoint, init: 1 }\n", "units/a/tags/b.yaml": "[]\n"})
+		before := "name: a\ntag-files: [tags/a.yaml]\n"
+		if name == "a name that git refuses" {
+			before = refused
+		}
+		r, main := newRepo(t, map[string]string{"system.yaml": "version: 1\n", manifest: before, file: tag, "units/a/tags/b.yaml": "[]\n"})
 		st, err := store.OpenState(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -51,7 +64,7 @@ func TestAnApprovalIsOfTheListedValues(t *testing.T) {
 		t.Cleanup(func() { st.Close() })
 		b := &builder.Builder{Store: st, WS: r, Gate: goodGate{}, Twins: noTwin{}, Applier: goodApplier{}, State: t.TempDir(), Logf: t.Logf, Now: time.Now}
 		dir := export(t, r, main)
-		write(t, dir, file, "- { name: SP, role: setpoint, init: 2 }\n")
+		write(t, dir, file, strings.Replace(tag, "init: 1", "init: 2", 1))
 		x := store.Request{Title: "x", Text: "x", By: "admin", State: store.Queued, Where: store.Where{Instance: "dev-1", Unit: "a", Page: "/"}}
 		x.Normalize()
 		if x, err = st.CreateNew(x); err != nil {
@@ -77,7 +90,7 @@ func TestAnApprovalIsOfTheListedValues(t *testing.T) {
 		to(store.Review, store.Gating, func(x *store.Request) {
 			x.Latest().Gate, _ = goodGate{}.Run(ctx, builder.GateSpec{})
 		})
-		landed(t, r, id2, map[string]string{manifest: c.main})
+		landed(t, r, id2, c.main)
 		if _, err := st.Transition(x.ID, store.Approved, store.Approval("admin", now, 1, in.Commit, in.Tree, "")); err != nil {
 			t.Fatal(err)
 		}
@@ -92,13 +105,16 @@ func TestAnApprovalIsOfTheListedValues(t *testing.T) {
 			t.Errorf("%s: %s, %+v", name, y.State, y.Flags)
 			continue
 		}
-		if c.state != store.Review {
-			continue
-		}
 		s := &builder.Service{Store: st, Builder: b, Logf: t.Logf}
 		d, err := s.Get(ctx, api.Caller{User: "admin", From: authz.Front}, x.ID)
-		if err != nil || len(d.StandsOn) != 1 || len(d.StandsOn[0].Values) != 0 || !strings.Contains(strings.Join(d.StandsOn[0].Unread, " "), `"tags/a.yaml"`) {
+		if err != nil || !strings.Contains(fmt.Sprintf("%+v", d.StandsOn), c.card) {
 			t.Errorf("%s: the card has %+v, %v", name, d.StandsOn, err)
+		}
+		if name == "a name that git refuses" && !strings.Contains(fmt.Sprintf("%+v", d.StandsOn), `"a:b.yaml" has a name that Cuttle takes for no file`) {
+			t.Errorf("%s: %+v", name, d.StandsOn)
+		}
+		if c.state != store.Review {
+			continue
 		}
 		if len(y.Flags) == 0 || !strings.Contains(y.Flags[len(y.Flags)-1].Detail, "what the change stands on") {
 			t.Errorf("%s: %+v", name, y.Flags)
