@@ -47,7 +47,7 @@ func TestARequestTakesAUnitAway(t *testing.T) {
 				id := ask("take it away")
 				d, said := l.c.detail(id), false
 				for _, f := range d.Flags {
-					said = said || f.Kind == store.FlagUnitRemoved && f.Severity == store.Red && strings.Contains(f.Detail, "takes the unit lift away. It runs on a, and stops there")
+					said = said || f.Kind == store.FlagUnitRemoved && f.Severity == store.Red && strings.Contains(f.Detail, "takes the unit \"lift\" away. system.yaml has it on a until now")
 				}
 				if !said {
 					t.Fatalf("the card: %+v", d.Flags)

@@ -499,7 +499,8 @@ func (b *Builder) lookAtSaved(ctx context.Context, r store.Request, head string)
 	for _, p := range changed {
 		u := UnitOf(p)
 		if _, seen := c.units[u]; seen || !contract.ValidUnit(u) || !restarts(u, changed) || slices.Contains(gone, u) {
-			// A unit that goes loads nothing, and what it has saved stays: its flag says that.
+			// A unit that goes loads nothing, and what it has saved stays: its flag says that. One that only
+			// lost its manifest is refused by the checks.
 			continue
 		}
 		run, commit, began := b.Saved.Run(u)

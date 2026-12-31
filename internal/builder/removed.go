@@ -30,11 +30,11 @@ func RemovedUnits(diffs []api.FileDiff) []string {
 }
 
 // removedFlags are a red flag for each unit that the change from base to commit takes away, for the
-// person who decides: where it stops, what becomes of its values, who reads its tags and which other
-// units the change touches.
+// person who decides: which instance system.yaml has it on, what becomes of its values, who reads its tags
+// and which other units the change touches. A unit whose manifest goes and that isn't gone has none:
+// the checks refuse the change, and say why.
 func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, diffs []api.FileDiff) ([]store.Flag, error) {
-	units := RemovedUnits(diffs)
-	if len(units) == 0 {
+	if len(RemovedUnits(diffs)) == 0 {
 		return nil, nil
 	}
 	var prev *system.System
@@ -47,17 +47,21 @@ func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, dif
 			prev = p
 		}
 	}
-	was := filepath.Join(b.State, "export", id, "removed")
-	defer os.RemoveAll(was)
-	if err := os.RemoveAll(was); err != nil {
+	dir := filepath.Join(b.State, "export", id, "removed")
+	defer os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(was, 0o700); err != nil {
-		return nil, err
+	was, is := filepath.Join(dir, "was"), filepath.Join(dir, "is")
+	for at, c := range map[string]string{was: base, is: commit} {
+		if err := os.MkdirAll(at, 0o700); err != nil {
+			return nil, err
+		}
+		if err := b.WS.Export(ctx, c, at); err != nil {
+			return nil, err
+		}
 	}
-	if err := b.WS.Export(ctx, base, was); err != nil {
-		return nil, err
-	}
+	units := goneFrom(is, RemovedUnits(diffs))
 	var others []string
 	for _, u := range Units(pathsOf(diffs)) {
 		if !slices.Contains(units, u) {
@@ -66,15 +70,17 @@ func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, dif
 	}
 	var out []store.Flag
 	for _, u := range units {
-		where := "Cuttle can't tell which instance runs it. "
+		// Only what system.yaml says: what an instance does is known once it has taken the change.
+		where := "Cuttle can't tell which instance system.yaml has it on. "
 		if prev != nil {
-			where = "No instance runs it. "
+			where = "system.yaml has it on no instance. "
 			if on := prev.On(u); on != "" {
-				where = "It runs on " + on + ", and stops there once this is approved. "
+				where = "system.yaml has it on " + on + " until now: the result says whether it stopped there. "
 			}
 		}
-		say := "This takes the unit " + u + " away. " + where +
-			"What it has saved is kept: a revert of this starts it with that again, unless another unit named " + u + " has run since. The card of the revert says which values it starts with. "
+		say := "This takes the unit " + inQuotes(u) + " away. " + where +
+			"Whether another instance, or one that is cut off, still runs it is something that Cuttle can't see from here. " +
+			"What it has saved is kept: a revert of this starts it with that again, if Cuttle can still read it and no other unit of that name has run since. "
 		readers, sure := readersOf(was, u)
 		if len(readers) > 0 {
 			say += "Its tags are read by " + few(readers) + ". "
@@ -91,6 +97,30 @@ func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, dif
 	return out, nil
 }
 
+// goneFrom are those of units that are gone from the files at dir, by the rule of the gate: nothing is left of
+// the unit, and system.yaml can be read and doesn't assign it.
+func goneFrom(dir string, units []string) (gone []string) {
+	defer func() { // the files are an agent's
+		if x := recover(); x != nil {
+			log.Printf("cuttle: looking for units that are gone: %v", x)
+			gone = nil // the gate meets the same, and fails
+		}
+	}()
+	assigned, err := system.AssignedUnits(dir)
+	if err != nil {
+		return nil
+	}
+	for _, u := range units {
+		if _, err := os.Lstat(filepath.Join(dir, "units", u)); err != nil && !assigned[u] {
+			gone = append(gone, u)
+		}
+	}
+	return gone
+}
+
+// inQuotes is a name that can be the agent's: in quotes and not long, so that nobody takes it for Cuttle's words.
+func inQuotes(name string) string { return fmt.Sprintf("%.100q", name) }
+
 // readersOf is system.Readers. sure is false when a unit couldn't be read.
 func readersOf(dir, unit string) (readers []string, sure bool) {
 	defer func() { // the files are an agent's, from earlier on
@@ -103,9 +133,13 @@ func readersOf(dir, unit string) (readers []string, sure bool) {
 	return readers, sure && err == nil
 }
 
-// few names at most 20 of names.
+// few names at most 20 of names, quoted.
 func few(names []string) string {
-	s := strings.Join(names[:min(len(names), 20)], ", ")
+	var some []string
+	for _, n := range names[:min(len(names), 20)] {
+		some = append(some, inQuotes(n))
+	}
+	s := strings.Join(some, ", ")
 	if len(names) > 20 {
 		s += fmt.Sprintf(" and %d more", len(names)-20)
 	}

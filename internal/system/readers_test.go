@@ -1,7 +1,9 @@
 package system
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +39,21 @@ func TestReaders(t *testing.T) {
 		"an import without a group": {with(func(m map[string]string) {
 			m["units/cons/field.yaml"] = "driver: {type: sparkplug-host, manifest: sparkplug_manifest.yaml}\n"
 		}), "prod", nil, false},
+		"it has no node, and an import names none": {with(func(m map[string]string) {
+			m["units/quiet/nautilus.yaml"] = "name: quiet\n"
+			m["units/cons/field.yaml"] = "driver: {type: sparkplug-host, group-ids: [Water, Air], manifest: sparkplug_manifest.yaml}\n"
+			m["units/cons/sparkplug_manifest.yaml"] = "tags: [{metric: Level}]\n"
+		}), "quiet", nil, true},
+		"more errors than are kept": {with(func(m map[string]string) {
+			m["units/noisy/nautilus.yaml"] = "name: noisy\ndrivers: [" + strings.Repeat("1, ", maxFindings+1) + "]\n"
+		}), "prod", []string{"cons"}, false},
+		"more warnings than are kept": {with(func(m map[string]string) {
+			var tags strings.Builder
+			for i := range maxFindings + 1 {
+				fmt.Fprintf(&tags, "  - {name: T%d, role: input}\n", i)
+			}
+			m["units/noisy/nautilus.yaml"] = "name: noisy\ndriver: {type: memory}\ntags:\n" + tags.String()
+		}), "prod", []string{"cons"}, true},
 		"an import by OPC UA": {with(func(m map[string]string) { m["units/cons/field.yaml"] = "driver: {type: opcua-client}\n" }), "prod", nil, false},
 	} {
 		got, sure, err := Readers(repo(t, c.files), c.unit)

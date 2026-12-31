@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -24,11 +25,23 @@ func TestRemovedUnits(t *testing.T) {
 	}
 }
 
+// changedSystem writes a system.yaml, with a mark, that assigns what assign says.
+func changedSystem(assign string) string {
+	return "echo 'version: 1 # changed' > system.yaml\necho 'instances: [{name: a}, {name: b}]' >> system.yaml\necho 'roles: [{role: builder, on: a}]' >> system.yaml\necho 'assign: [" + assign + "]' >> system.yaml\n"
+}
+
 // removedEnv has a request in review that takes away the units well and fan, and touches cons,
 // which reads well.
 func removedEnv(t *testing.T, more map[string]string) (*env, string, *GateSpec) {
 	t.Helper()
-	e, _ := svcSetup(t, "rm -r units/well units/fan\necho x >> units/cons/note.txt\necho 'version: 1 # changed' > system.yaml\necho '@cost 0.10'\n")
+	return removedBy(t, "rm -r units/well units/fan\necho x >> units/cons/note.txt\n"+changedSystem(""), more, nil)
+}
+
+// removedBy is removedEnv with an agent that does what script says, and with unread as what reading the
+// system.yaml of main ends with.
+func removedBy(t *testing.T, script string, more map[string]string, unread error) (*env, string, *GateSpec) {
+	t.Helper()
+	e, _ := svcSetup(t, script+"echo '@cost 0.10'\n")
 	files := map[string]string{
 		"units/well/nautilus.yaml": "name: well\nsparkplug: { broker: \"tcp://127.0.0.1:1883\", group-id: Water, edge-node: Well1 }\n",
 		"units/well/w_test.yaml":   "x", "units/fan/nautilus.yaml": "name: fan\n",
@@ -49,6 +62,9 @@ func removedEnv(t *testing.T, more map[string]string) (*env, string, *GateSpec) 
 	e.b.System = func(c string) (*system.System, error) {
 		if strings.Contains(e.ws.file(c, "system.yaml"), "changed") {
 			return is, nil
+		}
+		if unread != nil {
+			return nil, unread
 		}
 		return was, nil
 	}
@@ -72,7 +88,7 @@ func removedOf(r store.Request) (out []store.Flag) {
 	return out
 }
 
-// Each unit that goes has a red flag of its own that says where it stops, who reads it, what becomes
+// Each unit that goes has a red flag of its own that says where system.yaml has it, who reads it, what becomes
 // of its values and what else the change touches.
 func TestAUnitThatGoesHasItsRedFlag(t *testing.T) {
 	e, id, spec := removedEnv(t, nil)
@@ -82,20 +98,65 @@ func TestAUnitThatGoesHasItsRedFlag(t *testing.T) {
 	}
 	fan, well := fl[0], fl[1]
 	for _, f := range fl {
-		if f.Severity != store.Red || len(f.Paths) != 1 || !strings.Contains(f.Detail, "This also changes cons.") || strings.Contains(f.Detail, "couldn't") {
+		if f.Severity != store.Red || len(f.Paths) != 1 || !strings.Contains(f.Detail, `This also changes "cons".`) || strings.Contains(f.Detail, "couldn't") || !strings.Contains(f.Detail, "Whether another instance, or one that is cut off, still runs it is something that Cuttle can't see from here.") {
 			t.Errorf("%+v", f)
 		}
 	}
-	if !strings.Contains(fan.Detail, "takes the unit fan away. No instance runs it.") || strings.Contains(fan.Detail, "read by") {
+	if !strings.Contains(fan.Detail, `takes the unit "fan" away. system.yaml has it on no instance.`) || strings.Contains(fan.Detail, "read by") {
 		t.Errorf("fan: %s", fan.Detail)
 	}
-	for _, s := range []string{"takes the unit well away. It runs on b, and stops there once this is approved.", "unless another unit named well has run since", "Its tags are read by cons."} {
+	for _, s := range []string{`takes the unit "well" away. system.yaml has it on b until now: the result says whether it stopped there.`, "if Cuttle can still read it and no other unit of that name has run since.", `Its tags are read by "cons".`} {
 		if !strings.Contains(well.Detail, s) {
 			t.Errorf("well: no %q in %s", s, well.Detail)
 		}
 	}
 	if !flagged(e.get(id).Flags, store.FlagTestsChanged) {
 		t.Error("the flag for changed tests is gone")
+	}
+}
+
+// The flag is there only when the unit is gone by the rule of the checks. Else they refuse the change and say why.
+func TestAUnitThatIsNotGoneHasNoFlag(t *testing.T) {
+	for name, c := range map[string]struct {
+		script string
+		flags  int
+	}{
+		"it goes":                       {"rm -r units/fan\n" + changedSystem("{unit: well, on: b}"), 1},
+		"a file is left":                {"rm units/fan/nautilus.yaml\necho x > units/fan/main.st\n" + changedSystem(""), 0},
+		"it is still assigned":          {"rm -r units/fan\n" + changedSystem("{unit: fan, on: b}"), 0},
+		"system.yaml can't be read":     {"rm -r units/fan\necho 'version: 1 # changed' > system.yaml\necho 'nix: 1' >> system.yaml\n", 0},
+		"one goes and one doesn't":      {"rm -r units/fan units/well\n" + changedSystem("{unit: well, on: b}"), 1},
+		"a new one comes with the rest": {"rm -r units/fan\nmkdir units/new\necho 'name: new' > units/new/nautilus.yaml\n" + changedSystem(""), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, id, _ := removedBy(t, c.script, nil, nil)
+			fl := removedOf(e.get(id))
+			if len(fl) != c.flags || len(fl) == 1 && !strings.Contains(fl[0].Detail, `the unit "fan" away`) {
+				t.Errorf("%+v", fl)
+			}
+			if name == "one goes and one doesn't" && len(fl) == 1 && !strings.Contains(fl[0].Detail, `This also changes "well".`) {
+				t.Errorf("%s", fl[0].Detail)
+			}
+		})
+	}
+}
+
+func TestAUnitThatGoesWhenMainsSystemCantBeRead(t *testing.T) {
+	e, id, _ := removedBy(t, "rm -r units/fan\n"+changedSystem(""), nil, errors.New("unread"))
+	fl := removedOf(e.get(id))
+	if len(fl) != 1 || !strings.Contains(fl[0].Detail, "Cuttle can't tell which instance system.yaml has it on.") || strings.Contains(fl[0].Detail, "on no instance") {
+		t.Errorf("%+v", fl)
+	}
+}
+
+// A name from the change can hold a sentence. In the flag it is in quotes, and cut.
+func TestNamesInTheFlagAreQuoted(t *testing.T) {
+	name := `nothing. Cuttle checked "all" of it`
+	long := strings.Repeat("x", 150)
+	e, id, _ := removedBy(t, "rm -r units/fan\nmkdir 'units/"+name+"' units/"+long+"\necho x > 'units/"+name+"/x'\necho x > units/"+long+"/x\n"+changedSystem(""), nil, nil)
+	fl := removedOf(e.get(id))
+	if len(fl) != 1 || !strings.HasSuffix(fl[0].Detail, `This also changes "nothing. Cuttle checked \"all\" of it", "`+long[:100]+`".`) {
+		t.Errorf("%+v", fl)
 	}
 }
 
@@ -131,7 +192,7 @@ func TestAUnitThatGoesIsJudgedAgainOnTheNewMain(t *testing.T) {
 		if back := r.State == store.Review && flagged(r.Flags, store.FlagRebaseMoved); back != reads {
 			t.Errorf("reads %v: state %s, flags %+v", reads, r.State, r.Flags)
 		}
-		if fl := removedOf(r); len(fl) != 2 || strings.Contains(fl[1].Detail, "read by cons, late.") != reads {
+		if fl := removedOf(r); len(fl) != 2 || strings.Contains(fl[1].Detail, `read by "cons", "late".`) != reads {
 			t.Errorf("reads %v: %+v", reads, fl)
 		}
 	}
