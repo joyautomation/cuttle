@@ -484,3 +484,37 @@ func TestRefusalsTold(t *testing.T) {
 		t.Errorf("%v %q", err, d.log)
 	}
 }
+
+// Whose units an instance may file for: those that the go-ahead gives it, and none for a name
+// that it doesn't have.
+func TestUnitsOf(t *testing.T) {
+	d := newDesk(t)
+	if got, err := d.UnitsOf(t.Context(), "b"); err != nil || len(got) != 2 || !got["well"] || !got["pump"] {
+		t.Errorf("b: %v %v", got, err)
+	}
+	refused := func(name string) {
+		t.Helper()
+		if _, err := d.UnitsOf(t.Context(), name); err == nil || api.AsError(err).Code != api.CodeWrongInstance {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	refused("a") // the builder itself
+	refused("d")
+	d.signed.Commits["b"] = ""
+	if got, err := d.UnitsOf(t.Context(), "b"); err != nil || len(got) != 0 {
+		t.Errorf("nothing signed for it: %v %v", got, err)
+	}
+	d.err = ErrNoneSigned
+	if _, err := d.UnitsOf(t.Context(), "c"); err == nil || api.AsError(err).Code != api.CodeNoGoAhead {
+		t.Errorf("none yet: %v", err)
+	}
+	d.err = errors.New("no go-ahead that can be read")
+	if _, err := d.UnitsOf(t.Context(), "c"); err == nil || api.AsError(err).Code != api.CodeInternal {
+		t.Errorf("no go-ahead: %v", err)
+	}
+	d.err = nil
+	d.Homes = func(context.Context, string) (map[string]string, error) { return nil, errors.New("no version") }
+	if _, err := d.UnitsOf(t.Context(), "c"); err == nil || api.AsError(err).Code != api.CodeInternal {
+		t.Errorf("no version: %v", err)
+	}
+}

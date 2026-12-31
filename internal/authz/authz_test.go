@@ -391,9 +391,9 @@ func TestAgentNeedsItsTokenAndNoBrowser(t *testing.T) {
 // Every (token kind, listener, action): a token is a right on its own
 // listener only, whatever the origin, the method and the session.
 func TestEveryTokenOnEveryListener(t *testing.T) {
-	kinds := []Kind{Front, Unit, Twin, Runner, Service, Agent}
+	kinds := []Kind{Front, Unit, Twin, Runner, Service, Agent, Follower}
 	ok := 0
-	for _, bearer := range []Kind{Runner, Service, Agent, Front, Unit, Twin} {
+	for _, bearer := range []Kind{Runner, Service, Agent, Follower, Front, Unit, Twin} {
 		for _, l := range kinds {
 			for a := range methods {
 				for _, o := range []string{"", front, lift} {
@@ -405,7 +405,7 @@ func TestEveryTokenOnEveryListener(t *testing.T) {
 							continue
 						}
 						ok++
-						if bearer != l || l != Service && l != Agent || g.From != l || !rights[l][a] || o != "" {
+						if bearer != l || l != Service && l != Agent && l != Follower || g.From != l || !rights[l][a] || o != "" {
 							t.Errorf("a %s token on the %s listener, %s %s, origin %q: allowed as %+v", bearer, l, m, a, o, g)
 						}
 					}
@@ -413,8 +413,30 @@ func TestEveryTokenOnEveryListener(t *testing.T) {
 			}
 		}
 	}
-	// The controls: a service's actions and an agent's.
-	if want := len(rights[Service]) + len(rights[Agent]); ok != want {
+	// The controls: the actions of a service, an agent and an instance.
+	if want := len(rights[Service]) + len(rights[Agent]) + len(rights[Follower]); ok != want {
 		t.Errorf("%d calls allowed, want %d", ok, want)
+	}
+}
+
+// An instance that follows files requests and lists its own, with its token and no browser.
+func TestFollowerRights(t *testing.T) {
+	for a := range methods {
+		r := Req{Action: a, Method: methods[a], Listener: Listener{Kind: Follower}, Bearer: Follower}
+		g, err := Check(r)
+		if want := a == Create || a == List; want != (err == nil) || want && g != (Grant{From: Follower}) || !want && code(t, err) != CodeForbidden {
+			t.Errorf("%s: %+v %v", a, g, err)
+		}
+		for name, change := range map[string]func(*Req){
+			"no token": func(r *Req) { r.Bearer, r.Session = "", true }, "a runner's": func(r *Req) { r.Bearer = Runner },
+			"an Origin": func(r *Req) { r.Origin, r.Origins = front, origins }, "a page's fetch": func(r *Req) { r.FetchSite = "same-origin" },
+			"another method": func(r *Req) { r.Method = http.MethodPut },
+		} {
+			x := r
+			change(&x)
+			if _, err := Check(x); err == nil {
+				t.Errorf("%s with %s: allowed", a, name)
+			}
+		}
 	}
 }

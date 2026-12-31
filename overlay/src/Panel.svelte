@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { clean } from './safe';
 	import Icon from './Icon.svelte';
 	import { onMount } from 'svelte';
 	import { FRONT, isUnauth, loginUrl, type Client } from './api';
@@ -31,7 +32,7 @@
 		{#each rows as r (r.id)}
 			<li class:attn={needsYou(r.state)}>
 				<a href={href(r.id)} target="_blank" rel="noopener">{r.title}</a>
-				<span class="meta">{[stateLabel(r.state), ...rowNotes(r)].join(' · ')} · round {r.round} · {money(r.cost_usd)}{r.flags_count ? ` · ${r.flags_count} flags` : ''}{r.via ? ' · via agent' : ''}</span>
+				<span class="meta">{[stateLabel(r.state), ...rowNotes(r)].join(' · ')} · round {r.round} · {money(r.cost_usd)}{r.flags_count ? ` · ${r.flags_count} flags` : ''}{r.via ? ' · via agent' : ''}{r.from_instance ? ` · filed on ${clean(r.from_instance)}` : ''}</span>
 			</li>
 		{:else}
 			<li class="none">{no || 'No requests yet'}</li>

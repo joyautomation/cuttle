@@ -228,7 +228,7 @@ test('a done plan whose stop is not saved says so', async ({ page }) => {
 test('a step says which plan it is of', async ({ page }) => {
 	await page.goto(`${fake.front}/_cuttle/#/requests/r-step`);
 	const by = page.getByLabel('Filed by');
-	await expect(by).toHaveText('Filed by Cuttle for admin: step 3 of 3 of a plan');
+	await expect(by).toContainText('Filed by Cuttle for admin: step 3 of 3 of a plan. The plan came from a request that was filed on plc-2.');
 	await expect(by.getByRole('link')).toHaveAttribute('href', '#/requests/r-20261209-0010');
 });
 
@@ -326,4 +326,18 @@ test('no text of an agent makes a card that is too much for a phone', async ({ p
 		expect(px, what).toBeLessThan(8 * plain.px);
 		expect(Date.now() - t, what).toBeLessThan(8000);
 	}
+});
+
+test('a plan that an instance asked for says whose its steps are, before the approval and on a step', async ({ page }) => {
+	let plan = await open(page, 'r-plan');
+	await expect(plan.getByLabel('Whose the steps are')).toHaveCount(0);
+	Object.assign(fake.state.details['r-plan'], { from_instance: 'plc-2', by: 'admin on plc-2' });
+	await page.reload();
+	plan = await open(page, 'r-plan');
+	await expect(plan.getByLabel('Whose the steps are')).toContainText('This was filed on plc-2. If you approve the list, its steps are filed as your own requests');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	// A step of a plan that was asked for here says nothing of it.
+	delete fake.state.details['r-step'].plan_from;
+	await page.goto(`${fake.front}/_cuttle/#/requests/r-step`);
+	await expect(page.getByLabel('Filed by')).toHaveText('Filed by Cuttle for admin: step 3 of 3 of a plan');
 });

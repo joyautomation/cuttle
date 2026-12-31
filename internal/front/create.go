@@ -24,6 +24,7 @@ const (
 	maxText    = 64 << 10
 	maxWhere   = 16 << 10
 	maxBool    = 16
+	maxUnit    = 64
 	maxRefs    = 16 << 10
 	maxRequest = maxFiles*maxFile + maxFile + 1<<20
 )
@@ -37,18 +38,20 @@ var allowedExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".pd
 
 func verr(code, msg string) error { return &api.Error{Code: code, Message: msg} }
 
-// createFrom says who sends a create: a browser page or a service.
+// createFrom says who sends a create: a browser page, a service or an instance.
 type createFrom int
 
 const (
 	fromBrowser createFrom = iota
 	fromService
+	fromInstance
 )
 
 // parseCreate reads the multipart body of POST /requests: parts "text",
 // "where" (JSON), "attachments" (repeated) and "crop" (at most one). A
 // service sends "text", "refs" (JSON) and "attachments" only: it has no
-// page, and a browser sends no refs. Files are spooled to temp files in
+// page, and a browser sends no refs. An instance sends what a browser does but "personal", and
+// "unit", the unit whose page it was there. Files are spooled to temp files in
 // spoolDir so memory stays small; cleanup removes them.
 func parseCreate(w http.ResponseWriter, r *http.Request, spoolDir string, from createFrom) (api.CreateInput, func(), error) {
 	var in api.CreateInput
@@ -79,7 +82,8 @@ func parseCreate(w http.ResponseWriter, r *http.Request, spoolDir string, from c
 			return in, cleanup, verr(api.CodeValidation, "malformed multipart body")
 		}
 		name := p.FormName()
-		if from == fromService && (name == "where" || name == "crop" || name == "personal") || from == fromBrowser && name == "refs" {
+		if from == fromService && (name == "where" || name == "crop") || from != fromBrowser && name == "personal" ||
+			from != fromService && name == "refs" || from != fromInstance && name == "unit" {
 			return in, cleanup, verr(api.CodeValidation, "unknown part "+clean(name, false))
 		}
 		switch name {
@@ -100,6 +104,16 @@ func parseCreate(w http.ResponseWriter, r *http.Request, spoolDir string, from c
 			if err := store.ValidRefs(in.Refs); err != nil {
 				return in, cleanup, verr(api.CodeValidation, err.Error())
 			}
+		case "unit":
+			if seen[name] {
+				return in, cleanup, verr(api.CodeValidation, "unit sent twice")
+			}
+			seen[name] = true
+			b, err := readCapped(p, maxUnit)
+			if err != nil {
+				return in, cleanup, err
+			}
+			in.Unit = string(b) // compared with the names of its units, so not cleaned
 		case "text":
 			if seen[name] {
 				return in, cleanup, verr(api.CodeValidation, "text sent twice")

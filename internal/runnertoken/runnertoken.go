@@ -79,18 +79,24 @@ var (
 	runners  = kind{FileName, runnerapi.TokenPrefix, "rt-", "runner", runnerEntry}
 	services = kind{ServiceFileName, ServiceTokenPrefix, "st-", "service", serviceEntry}
 	pats     = kind{PATFileName, PATPrefix, "pt-", "personal access", patEntry}
-	insts    = kind{InstanceFileName, InstancePrefix, "it-", "instance", serviceEntry} // as bare as a service's
+	insts    = kind{InstanceFileName, InstancePrefix, "it-", "instance", instanceEntry}
 )
 
 // runnerEntry: a runner token has a login mode, an owner, and a scope its
 // mode allows: a pool token on a subscription fails the whole file, as any
 // bad entry does (a hand-edited file).
 func runnerEntry(t Token) bool {
-	return t.Auth.Valid() && runnerapi.ScopeOf(t.Scope, t.Auth) != "" && ValidName(t.Owner) && checkLabels(t.Labels) == nil && t.ExpiresAt == nil
+	return t.Auth.Valid() && runnerapi.ScopeOf(t.Scope, t.Auth) != "" && ValidName(t.Owner) && checkLabels(t.Labels) == nil && t.ExpiresAt == nil && !t.Requests
 }
 
 // serviceEntry: a service token has no login mode, scope, owner or labels.
 func serviceEntry(t Token) bool { return t.Owner == "" && bare(t) && t.ExpiresAt == nil }
+
+// instanceEntry: as bare as a service's, but for Requests.
+func instanceEntry(t Token) bool {
+	t.Requests = false
+	return serviceEntry(t)
+}
 
 // patEntry: a personal access token has an owner and an expiry, at most
 // MaxPATDays after it was made, and nothing of a runner's. An owner Cuttle
@@ -100,7 +106,7 @@ func patEntry(t Token) bool {
 		!t.ExpiresAt.After(t.CreatedAt.AddDate(0, 0, MaxPATDays))
 }
 
-func bare(t Token) bool { return t.Auth == "" && t.Scope == "" && len(t.Labels) == 0 }
+func bare(t Token) bool { return t.Auth == "" && t.Scope == "" && len(t.Labels) == 0 && !t.Requests }
 
 // Owner is the one login user (front.User), and a token's owner when
 // add names none.
@@ -137,6 +143,9 @@ type Token struct {
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 	// ExpiresAt is a personal access token's, and no other's.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// Requests is an instance token's right to file requests and list its own, and no other
+	// token's. Left out when it isn't given: a cuttle from before it refuses the whole file for it.
+	Requests bool `json:"requests,omitempty"`
 }
 
 // Revoked reports whether t was revoked.
@@ -371,9 +380,10 @@ func AddPAT(state, name, owner string, days int, out string, now time.Time) (Tok
 }
 
 // AddInstance issues the token that the instance name reports with, as Add does a runner's:
-// written to out (O_EXCL, 0600), printed nowhere, its hash in instances.json.
-func AddInstance(state, name, out string, now time.Time) (Token, error) {
-	return add(insts, state, Token{Name: name}, out, now)
+// written to out (O_EXCL, 0600), printed nowhere, its hash in instances.json. requests gives it
+// the right to file requests too. That is never changed on a token: another one takes its place.
+func AddInstance(state, name string, requests bool, out string, now time.Time) (Token, error) {
+	return add(insts, state, Token{Name: name, Requests: requests}, out, now)
 }
 
 // add issues a token of kind k as t says, which has no id, hash or time

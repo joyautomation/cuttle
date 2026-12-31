@@ -3,6 +3,7 @@ package builder
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
@@ -44,6 +45,7 @@ type staged struct {
 	dir    string
 	atts   []store.Attachment
 	tokens []string
+	sums   []string // the SHA-256 of each file
 }
 
 // stage checks the uploads and writes them to a new directory under dir.
@@ -71,10 +73,10 @@ func stage(dir string, ups []api.Upload) (*staged, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &staged{dir: tmp, atts: []store.Attachment{}}
+	st := &staged{dir: tmp, atts: []store.Attachment{}, sums: []string{}}
 	for i, u := range ups {
 		id := fmt.Sprintf("a%d", i+1)
-		a, err := stageOne(tmp, id, u)
+		a, sum, err := stageOne(tmp, id, u)
 		if err != nil {
 			os.RemoveAll(tmp)
 			return nil, err
@@ -84,51 +86,52 @@ func stage(dir string, ups []api.Upload) (*staged, error) {
 			os.RemoveAll(tmp)
 			return nil, err
 		}
-		st.atts = append(st.atts, a)
+		st.atts, st.sums = append(st.atts, a), append(st.sums, sum)
 		st.tokens = append(st.tokens, hex.EncodeToString(tok))
 	}
 	return st, nil
 }
 
-func stageOne(dir, id string, u api.Upload) (store.Attachment, error) {
+func stageOne(dir, id string, u api.Upload) (a store.Attachment, sum string, err error) {
 	mt, _, err := mime.ParseMediaType(u.Mime)
 	if err != nil || !attachMimes[strings.ToLower(mt)] {
-		return store.Attachment{}, &api.Error{Code: api.CodeBadType, Message: "attachments may be png, jpeg, pdf, svg, txt or csv"}
+		return store.Attachment{}, "", &api.Error{Code: api.CodeBadType, Message: "attachments may be png, jpeg, pdf, svg, txt or csv"}
 	}
 	mt = strings.ToLower(mt)
 	if u.Kind == store.Crop && mt != "image/png" && mt != "image/jpeg" {
-		return store.Attachment{}, &api.Error{Code: api.CodeBadType, Message: "the crop must be png or jpeg"}
+		return store.Attachment{}, "", &api.Error{Code: api.CodeBadType, Message: "the crop must be png or jpeg"}
 	}
 	if u.Body == nil {
-		return store.Attachment{}, verr("an attachment has no body")
+		return store.Attachment{}, "", verr("an attachment has no body")
 	}
 	f, err := os.OpenFile(filepath.Join(dir, id), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return store.Attachment{}, err
+		return store.Attachment{}, "", err
 	}
-	n, err := io.Copy(f, io.LimitReader(u.Body, MaxAttachmentSize+1))
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(u.Body, MaxAttachmentSize+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return store.Attachment{}, err
+		return store.Attachment{}, "", err
 	}
 	if n > MaxAttachmentSize {
-		return store.Attachment{}, &api.Error{Code: api.CodeTooLarge, Message: "attachments are 20 MB at most"}
+		return store.Attachment{}, "", &api.Error{Code: api.CodeTooLarge, Message: "attachments are 20 MB at most"}
 	}
 	if sniffed[mt] {
 		head := make([]byte, 512)
 		rf, err := os.Open(filepath.Join(dir, id))
 		if err != nil {
-			return store.Attachment{}, err
+			return store.Attachment{}, "", err
 		}
 		k, _ := io.ReadFull(rf, head)
 		rf.Close()
 		if got, _, _ := mime.ParseMediaType(http.DetectContentType(head[:k])); got != mt {
-			return store.Attachment{}, &api.Error{Code: api.CodeBadType, Message: "the file's content is not " + mt}
+			return store.Attachment{}, "", &api.Error{Code: api.CodeBadType, Message: "the file's content is not " + mt}
 		}
 	}
-	return store.Attachment{ID: id, Name: attachName(u.Name, id), Mime: mt, Size: n, Kind: u.Kind}, nil
+	return store.Attachment{ID: id, Name: attachName(u.Name, id), Mime: mt, Size: n, Kind: u.Kind}, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // recordAttachment is an attachment as the record file on main shows it:
