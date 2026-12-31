@@ -57,9 +57,9 @@ read -r id state <<<"$run"
 [ "$state" = completed ] || die "ci is still running on $sha ($state): rerun this job when it is done"
 jobs=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?filter=latest&per_page=100" \
   --jq '.jobs[] | "\(.conclusion) \(.name)"') || die "the jobs of ci's run $id can't be read"
-[ -n "$jobs" ] || die "ci's run $id has no jobs"
+[ -n "$jobs" ] || die "ci's run $id has no jobs: a newer push to main replaced it, perhaps. Rerun all of it, and this job once it passes"
 red=$(grep -v '^success ' <<<"$jobs" || true)
-[ -z "$red" ] || die "ci isn't green on $sha. Rerun its failed jobs, and this job once they pass. Not a success:"$'\n'"$red"
+[ -z "$red" ] || die "ci isn't green on $sha. Rerun its failed jobs, or all of them when a newer push cancelled it, and this job once they pass. Not a success:"$'\n'"$red"
 if [ "$mode" = --check ]; then
   echo "release-publish: $tag can be published"
   exit 0
