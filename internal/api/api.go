@@ -881,6 +881,8 @@ type InstanceStatus struct {
 	// Promoted is there on an instance that followed another one and was made the builder by a person, while its service
 	// still starts it as one that follows.
 	Promoted *Promoted `json:"promoted,omitempty"`
+	// TakenOver says that another instance was made the builder, on one that was started as the builder and no longer is.
+	TakenOver string `json:"taken_over,omitempty"`
 	// Instances are the ones that follow this builder, by name, as they report themselves.
 	// They are on GET /instance and its event only, which no unit's page can read.
 	Instances []ReportedInstance `json:"instances,omitempty"`

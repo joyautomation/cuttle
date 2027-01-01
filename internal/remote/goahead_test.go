@@ -618,6 +618,9 @@ func TestAnotherBuilderTookOver(t *testing.T) {
 				g.refused(g.r.CheckMain(ctx, g.main), says)
 			}
 			g.refused(g.r.PushMain(ctx, g.merge("f", "one")), says)
+			if s := g.r.TakenOver(); !strings.Contains(s, says) {
+				t.Errorf("the standing notice: %q", s)
+			}
 			if who, err := Leader(ctx, g.r.sign.store); who != "plc-2" || err != nil {
 				t.Errorf("the leader is %q, %v", who, err)
 			}

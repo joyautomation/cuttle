@@ -60,16 +60,17 @@ type Remote struct {
 	git    string
 	ask    string // the askpass script
 
-	sign     *signing      // nil: no go-aheads (Sign)
-	unsigned *unsigned     // WithoutKey
-	before   []string      // runLimited: what comes before git's own arguments
-	memory   int           // runLimited: the most memory of git, in KB
-	most     int           // the most bytes that are taken of what git prints
-	look     int           // the most memory of a git that asks for refs or reads a go-ahead, in KB
-	fetch    int           // and of one that fetches a whole version
-	objects  string        // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
-	pushLook time.Duration // how often a push's folder is looked at
-	looked   *atomic.Bool  // the server was seen to have no go-ahead of the old name (lsRemote)
+	sign     *signing                // nil: no go-aheads (Sign)
+	over     *atomic.Pointer[string] // TakenOver; the copies of a Remote share it
+	unsigned *unsigned               // WithoutKey
+	before   []string                // runLimited: what comes before git's own arguments
+	memory   int                     // runLimited: the most memory of git, in KB
+	most     int                     // the most bytes that are taken of what git prints
+	look     int                     // the most memory of a git that asks for refs or reads a go-ahead, in KB
+	fetch    int                     // and of one that fetches a whole version
+	objects  string                  // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
+	pushLook time.Duration           // how often a push's folder is looked at
+	looked   *atomic.Bool            // the server was seen to have no go-ahead of the old name (lsRemote)
 
 	trace func(argv, env []string) // tests: every git call
 }
@@ -120,7 +121,7 @@ func New(cfg Config) (*Remote, error) {
 	if _, err := readToken(cfg.TokenFile); err != nil {
 		return nil, err
 	}
-	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook, looked: new(atomic.Bool)}
+	r := &Remote{over: new(atomic.Pointer[string]), cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook, looked: new(atomic.Bool)}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
 			return nil, err
@@ -460,7 +461,7 @@ func (r *Remote) CheckMain(ctx context.Context, head string) error {
 	// First whether this Reef is still the builder: when it isn't, a main that has moved
 	// is the new builder's, and nobody must be told how to put Reef's own back.
 	if r.sign == nil {
-		if _, err := r.unsigned.mayPush(ctx, head); err != nil {
+		if _, err := r.mayUnsigned(ctx, head); err != nil {
 			return err
 		}
 	} else if saved, err := r.sign.store.GoRefs(ctx); err != nil {
@@ -581,7 +582,7 @@ func (r *Remote) PushMain(ctx context.Context, commit string) error {
 	if r.sign != nil {
 		return r.pushSigned(ctx, commit)
 	}
-	if before, err := r.unsigned.mayPush(ctx, commit); err != nil {
+	if before, err := r.mayUnsigned(ctx, commit); err != nil {
 		return err
 	} else if before {
 		return r.today(ctx, commit, "there is no --signing-key", r.unsigned.logf)

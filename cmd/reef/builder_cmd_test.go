@@ -403,6 +403,26 @@ func TestAPromoteInPlace(t *testing.T) {
 	}
 	first := gitOut(t, p.server, "rev-parse", "refs/reef/go")
 
+	// Its key is gone at a start: the unit runs, the page says that nobody builds, and the command puts it right.
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	moved := key + "-moved"
+	if err := os.Rename(key, moved); err != nil {
+		t.Fatal(err)
+	}
+	f, onB = p.follow()
+	waitFor(t, "b to say that it can't build", 60*time.Second, func() bool {
+		st := status(onB)
+		return st.Follows != nil && strings.Contains(st.Follows.CantBuild, "it can't build") && strings.Contains(st.Follows.CantBuild, key) && runsAll(onB)
+	})
+	key = moved
+	if code, out := command("", p.tokenFile); code != 0 {
+		t.Errorf("put right: %d %s\n%s", code, out, f.out)
+	}
+	if !builds(onB) {
+		t.Errorf("after it: %+v", status(onB))
+	}
+
 	// As the service starts it again. Nothing new is signed for that.
 	f.cmd.Process.Signal(syscall.SIGTERM)
 	<-f.done
@@ -649,6 +669,10 @@ func TestTheOldBuilderComesBack(t *testing.T) {
 	p.build = append(p.build, "--builder-key", key+".pub")
 	p.startBuilder()
 	waitFor(t, "a to see that it was replaced", 30*time.Second, func() bool { return strings.Contains(p.builder.out.String(), "b is the builder now (term 2)") })
+	code, page := p.login(p.origin, p.frontToken).do("GET", "/_reef/api/instance", "", nil)
+	if code != http.StatusOK || !strings.Contains(string(page), `"taken_over":"b is the builder now (term 2)`) {
+		t.Errorf("a's page: %d %s", code, page)
+	}
 	// What lift saves last, in the folder that it runs in.
 	lift := func() string {
 		pids := pidsIn(t, p.e2e.state)

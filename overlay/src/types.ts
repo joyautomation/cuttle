@@ -419,6 +419,8 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	follows?: Follows;
 	/** there on a builder that a person made the builder, until it is started as one */
 	promoted?: Promoted;
+	/** on one that was started as the builder: another instance is that now */
+	taken_over?: string;
 	/** the instances that follow this builder, as they report themselves; the front's own page only */
 	instances?: ReportedInstance[];
 }

@@ -41,7 +41,7 @@
 	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
 	let name = $state(''); // this instance's; '' until it is read
-	let promoted = $state<Promoted>(), runners = $state(0);
+	let promoted = $state<Promoted>(), takenOver = $state<string>(), runners = $state(0);
 	let follows = $state<Follows>(); // requests are worked and approved on the builder, not here
 	let builder = $state<BuilderPage>(); // the list is of requests that this instance passed on to it
 	let trouble = $state(''); // why the builder's list can't be had now
@@ -57,7 +57,7 @@
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
 		clearTimeout(instRetry);
-		client.instance().then((i) => { if (mine === asks) { instStale = false; name = i.instance; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; promoted = i.promoted; runners = i.runners?.length ?? 0; others = i.instances ?? []; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
+		client.instance().then((i) => { if (mine === asks) { instStale = false; name = i.instance; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; promoted = i.promoted; takenOver = i.taken_over; runners = i.runners?.length ?? 0; others = i.instances ?? []; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
@@ -67,7 +67,7 @@
 	const ofPlan = (of: string) => steps.includes(of) || (!!steps.length && !rows.some((r) => r.id === of));
 	let heard = $state(0); // instance events
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; promoted = i.promoted; runners = i.runners?.length ?? 0; others = i.instances ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list().then((r) => { builder = r.builder; trouble = ''; onlyReports = false; return r; }, (e) => { trouble = farTrouble(e); if (noRight(e)) { onlyReports = true; builder = undefined; rows = []; } throw e; }), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; promoted = i.promoted; takenOver = i.taken_over; runners = i.runners?.length ?? 0; others = i.instances ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list().then((r) => { builder = r.builder; trouble = ''; onlyReports = false; return r; }, (e) => { trouble = farTrouble(e); if (noRight(e)) { onlyReports = true; builder = undefined; rows = []; } throw e; }), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -107,6 +107,7 @@
 			<Hold {client} {follows} units={all} onDone={(i) => { follows = i.follows; all = i.units ?? []; units = linked(i.units); }} />
 			<p class="now" role="status">{f.now}</p>
 		{/if}
+		{#if takenOver}<p class="ahead" role="status">THIS MACHINE IS NO LONGER THE BUILDER. {clean(takenOver)}. Its units run on, and nothing approved here goes out. To have it follow the new builder, see "The old builder comes back" in docs/Git-server.md.</p>{/if}
 		{#if promoted}{@const p = promotedLines(promoted, runners)}
 			{#if p.todo}<p class="ahead" role="status">{p.todo}</p>{/if}
 			<p class="now" role="status">{p.now}</p>

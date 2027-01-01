@@ -25,6 +25,7 @@ import (
 	"github.com/joyautomation/reef/internal/front"
 	"github.com/joyautomation/reef/internal/gate"
 	"github.com/joyautomation/reef/internal/instance"
+	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/report"
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/sandbox"
@@ -280,10 +281,9 @@ func (b *building) role() front.Role {
 	return front.Role{
 		Service: b.svc,
 		Instance: func(ctx context.Context) api.InstanceStatus {
-			st := b.inst.Status(ctx)
+			st := b.status(ctx)
 			st.Stub = b.o.Fake // the fake agent is a stand-in
-			st.Instances, st.Promoted = b.others(ctx), b.promoted
-			return b.svc.WithRunners(st)
+			return st
 		},
 		Runner: onFront, Instances: instancesOnFront,
 		ServiceAPI: (&front.ServiceAPI{Intake: b.svc, Lookup: serviceLookup(b.svcTokens),
@@ -335,10 +335,19 @@ func (b *building) close() {
 // is left out of the comparison; the rest of runners[]
 // (polling, blocked, lease, budget) goes out when it moves.
 func (b *building) tell(ctx context.Context) {
-	st := b.svc.WithRunners(b.inst.Status(ctx))
-	st.Instances, st.Promoted = b.others(ctx), b.promoted
+	st := b.status(ctx)
 	if now, err := json.Marshal(unticked(st)); err == nil && !bytes.Equal(now, b.told) {
 		b.told = now
 		b.svc.PublishInstance(st)
 	}
+}
+
+// status is what the page says of this builder.
+func (b *building) status(ctx context.Context) api.InstanceStatus {
+	st := b.inst.Status(ctx)
+	st.Instances, st.Promoted = b.others(ctx), b.promoted
+	if r, ok := b.o.Remote.(*remote.Remote); ok {
+		st.TakenOver = r.TakenOver()
+	}
+	return b.svc.WithRunners(st)
 }
