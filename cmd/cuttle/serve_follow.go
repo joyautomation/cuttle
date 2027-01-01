@@ -155,9 +155,9 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	}
 	sup := serve.NewSupervisor(pool)
 	watch := newNautWatch(o.naut, naut, log.Printf)
-	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Export: fo.Export, Changes: repo.Changes, Gaps: repo.Gaps, Sup: sup, Ctx: ctx, Repeat: true, LinkBroker: linksAt, LinksOldNaut: oldNaut}
+	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Export: fo.Export, Changes: repo.Changes, Gaps: repo.Gaps, Sup: sup, Ctx: ctx, Repeat: true, LinkBroker: linksAt, LinksOldNaut: oldNaut, LinksFit: linksFit(naut)}
 	inst := &instance.Instance{Name: name, StateDir: state, Host: at.host, FrontOrigin: at.origin, Pool: pool, Sup: sup, Nauts: nauts,
-		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name, Changes: repo.Changes},
+		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name, Changes: repo.Changes, Cuts: repo.LinkCuts},
 		UnitTree: repo.UnitTree, Naut: watch}
 	var signIn atomic.Pointer[front.Front]
 	guardPorts(inst, at.signInAll, &signIn, logf)

@@ -44,6 +44,9 @@ type Role struct {
 // Roles are the phase 1 roles an instance can take.
 var knownRoles = map[string]bool{"builder": true}
 
+// UnitName is whether s can be the name of a unit.
+func UnitName(s string) bool { return nameRe.MatchString(s) }
+
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Parse decodes and validates system.yaml bytes.

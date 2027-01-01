@@ -1,6 +1,7 @@
 package links
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,6 +51,11 @@ func ParseBroker(s string) (string, error) {
 // links.yaml. broker is this box's, "" for none or for links that are cut off. The same input
 // always gives the same bytes, and a unit that neither reads nor publishes gets its own back.
 func Manifest(own []byte, unit string, reads bool, broker string) ([]byte, error) {
+	return manifest(own, unit, reads, broker, broker)
+}
+
+// manifest is Manifest with another broker to read from: "" cuts all that it reads off, and it publishes.
+func manifest(own []byte, unit string, reads bool, broker, from string) ([]byte, error) {
 	if !reads && broker == "" {
 		return own, nil
 	}
@@ -60,7 +66,8 @@ func Manifest(own []byte, unit string, reads bool, broker string) ([]byte, error
 	m := doc.Content[0]
 	// A unit that publishes by itself keeps that: naut has one sparkplug section. No unit can
 	// read it over a link, which the check says.
-	if broker != "" && value(m, "sparkplug") == nil {
+	if own := value(m, "sparkplug"); broker != "" && (own == nil || own.ShortTag() == "!!null") {
+		drop(m, "sparkplug")
 		set(m, "sparkplug", struct {
 			Broker   string `yaml:"broker"`
 			Group    string `yaml:"group-id"`
@@ -73,8 +80,8 @@ func Manifest(own []byte, unit string, reads bool, broker string) ([]byte, error
 		}{heartbeat}})
 	}
 	if reads {
-		if broker == "" {
-			broker = CutOff
+		if from == "" {
+			from = CutOff
 		}
 		drivers, err := others(m)
 		if err != nil {
@@ -93,7 +100,7 @@ func Manifest(own []byte, unit string, reads bool, broker string) ([]byte, error
 			Stale    string `yaml:"stale-after"`
 			Alive    string `yaml:"keepalive"`
 			Unknown  string `yaml:"on-unknown"` // an owner publishes all its tags, and few are read
-		}{"sparkplug-host", "links", broker, Group, "cuttle-" + unit, &no, ManifestFile, staleAfter, keepalive, "ignore"}); err != nil {
+		}{"sparkplug-host", "links", from, Group, "cuttle-" + unit, &no, ManifestFile, staleAfter, keepalive, "ignore"}); err != nil {
 			return nil, err
 		}
 		drop(m, "driver")
@@ -162,28 +169,99 @@ func set(m *yaml.Node, key string, v any) {
 // run's own, and that was checked already if anything checks it. The file keeps its name, so that
 // naut's command line stays the one that a controller left by an earlier Cuttle is known by.
 func Prepare(udir, unit, broker string) error {
+	s, err := Take(udir, unit)
+	if err != nil {
+		return err
+	}
+	return s.Put(broker, nil)
+}
+
+// Source is a unit's folder as its version has it, from which each start makes what it runs.
+type Source struct {
+	udir, unit string
+	reads      bool
+	own, bound []byte // nautilus.yaml and ManifestFile; nil for one that isn't there
+	// Bound is what the unit's driver reads, by its ManifestFile, which is what naut loads: links.yaml may
+	// say something else, after a revert that somebody took with that. Nil with BoundErr.
+	Bound    *File
+	BoundErr error
+}
+
+// Take reads the folder, which nothing has changed yet.
+func Take(udir, unit string) (*Source, error) {
 	root, err := os.OpenRoot(udir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	s := &Source{udir: udir, unit: unit}
+	_, err = root.Lstat(Name)
+	s.reads = err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if s.own, err = read(root, manifestName); err != nil {
+		if s.reads {
+			return nil, fmt.Errorf("%s: %w", manifestName, err)
+		}
+		s.own = nil // it can be the beginning of one that is too large
+	}
+	if s.reads {
+		if s.bound, s.BoundErr = read(root, ManifestFile); s.BoundErr == nil {
+			s.Bound, s.BoundErr = ReadBound(s.bound)
+		}
+		// It has to be made at each start, so one that can't be made is an error now.
+		if _, err := Manifest(s.own, unit, true, ""); err != nil {
+			return nil, fmt.Errorf("the manifest for its links: %w", err)
+		}
+	}
+	return s, nil
+}
+
+// Reads is whether the unit has a links.yaml.
+func (s *Source) Reads() bool { return s.reads }
+
+// Put writes what the unit runs with this broker, "" for none. cut are the owners whose link is cut: their
+// tags are there, as not connected, and __Online is FALSE. All are when BoundErr is set.
+func (s *Source) Put(broker string, cut []string) error {
+	root, err := os.OpenRoot(s.udir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	_, err = root.Lstat(Name)
-	reads := err == nil
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	put := func(name string, b []byte) error {
+		if is, err := read(root, name); err == nil && bytes.Equal(is, b) {
+			return nil // a file that needs no change isn't touched
+		}
+		return replace(root, name, b)
 	}
-	if !reads && broker == "" {
-		return nil // its own file isn't touched, nor read
+	if !s.reads && broker == "" {
+		if s.own == nil {
+			return nil
+		}
+		return put(manifestName, s.own) // a start before this one may have had a broker
 	}
-	own, err := read(root, manifestName)
-	if err != nil {
-		return fmt.Errorf("%s: %w", manifestName, err)
+	if s.own == nil {
+		return fmt.Errorf("%s can't be read", manifestName)
 	}
-	made, err := Manifest(own, unit, reads, broker)
+	from := broker
+	if s.BoundErr != nil {
+		from = ""
+	}
+	made, err := manifest(s.own, s.unit, s.reads, broker, from)
 	if err != nil {
 		return fmt.Errorf("the manifest for its links: %w", err)
 	}
-	return root.WriteFile(manifestName, made, 0o644)
+	if s.reads && s.BoundErr == nil {
+		b, err := cutNodes(s.bound, cut)
+		if err != nil {
+			return err
+		}
+		if err := put(ManifestFile, b); err != nil { // first: with the old nautilus.yaml nothing reads it
+			return err
+		}
+	}
+	return put(manifestName, made)
 }
 
 // Bare takes the server: section out of the manifest in udir, a copy.
@@ -206,7 +284,22 @@ func Bare(udir string) error {
 	if err != nil {
 		return err
 	}
-	return root.WriteFile(manifestName, b, 0o644)
+	return replace(root, manifestName, b)
+}
+
+// replace writes b beside name and puts it in its place, so that a full disk leaves name as it was.
+func replace(root *os.Root, name string, b []byte) error {
+	tmp := name + ".cuttle-new"
+	err := root.Remove(tmp) // and nothing is written through a link of that name
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		if err = root.WriteFile(tmp, b, 0o644); err == nil {
+			err = root.Rename(tmp, name)
+		}
+	}
+	if err != nil {
+		root.Remove(tmp)
+	}
+	return err
 }
 
 // mapping is the document in a manifest, which holds one mapping.

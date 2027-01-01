@@ -39,6 +39,14 @@ func withCuts(r store.Request, flags []store.Flag) []store.Flag {
 	if len(cut) == 0 {
 		return flags
 	}
+	restarts := ""
+	if pairs := r.LinkPairs(false); len(pairs) > 0 {
+		var who []string
+		for _, p := range pairs {
+			who = append(who, p.Reader+" with its link to "+p.Owner+" cut")
+		}
+		restarts = "Where links are on, readers start again first: " + strings.Join(who, ", ") + ". "
+	}
 	return append(flags, store.Flag{Kind: store.FlagLinksCut, Severity: store.Red,
-		Detail: "This revert breaks links between units. Don't go by their values until another change mends them. " + strings.Join(cut, "; ")})
+		Detail: "This revert breaks links between units. " + restarts + "What they read stays cut off until another change mends it. " + strings.Join(cut, "; ")})
 }

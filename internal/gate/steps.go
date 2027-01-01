@@ -350,7 +350,11 @@ func systemStep(export string, ch system.Change) (step store.GateStep, err error
 		if f.Note {
 			sev = store.SevInfo
 		}
-		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: sev, ID: f.ID, File: clip(f.File, 500), Message: clip(f.Message, maxMessage)})
+		d := store.Diagnostic{Severity: sev, ID: f.ID, File: clip(f.File, 500), Message: clip(f.Message, maxMessage)}
+		if f.Warning && f.Reader != "" {
+			d.Link = &store.LinkPair{Reader: f.Reader, Owner: f.Owner}
+		}
+		step.Diagnostics = append(step.Diagnostics, d)
 	}
 	step.OK = system.Errors(fs) == 0
 	step.Finished = !step.OK // more findings than it lists are an error of their own

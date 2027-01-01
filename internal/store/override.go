@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -150,6 +151,27 @@ func linksWith(gate []GateStep, id string) (out []string) {
 			}
 		}
 	}
+	return out
+}
+
+// LinkPairs are the links that don't fit any more once r is applied, by its latest checks: those that it
+// breaks, and with old also those that were broken before. What the card says of them and what the merge tells
+// every instance (Cuttle-Cuts-Link) both come from here. In order, each once.
+func (r *Request) LinkPairs(old bool) (out []LinkPair) {
+	l := r.Latest()
+	if l == nil {
+		return nil
+	}
+	for _, s := range l.Gate {
+		for _, d := range s.Diagnostics {
+			if d.Link != nil && (d.ID == LinksCut && r.RevertOf != "" || old && d.ID == LinksBroken) && !slices.Contains(out, *d.Link) {
+				out = append(out, *d.Link)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b LinkPair) int {
+		return cmp.Or(cmp.Compare(a.Reader, b.Reader), cmp.Compare(a.Owner, b.Owner))
+	})
 	return out
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/instance"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
 	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/cuttle/internal/serve"
 	"github.com/joyautomation/cuttle/internal/twin"
 )
 
@@ -112,7 +113,7 @@ func TestNewService(t *testing.T) {
 	if len(said) != 1 || !strings.Contains(said[0], "syncing the disk of "+repo) {
 		t.Errorf("opening the repo said %q", said)
 	}
-	inst := &instance.Instance{Twins: &twin.Manager{}, Naut: fixedNaut{}}
+	inst := &instance.Instance{Nauts: &serve.NautHost{}, Twins: &twin.Manager{}, Naut: fixedNaut{}}
 	tok := runnertoken.OpenRegistry(state)
 	times := builder.Times{TTL: 3 * time.Second}
 	// No agent runs in Cuttle: the gate and the context builder are

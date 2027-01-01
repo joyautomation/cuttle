@@ -1093,7 +1093,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		if err != nil {
 			return api.Detail{}, err
 		}
-		if o, _ := r.Override(); o != nil { // otherwise CheckApprove has the reason
+		if o, _ := r.Override(); o != nil || len(r.CutLinks()) > 0 { // otherwise CheckApprove has the reason
 			plain, err := s.Builder.plainUndo(ctx, r)
 			if err != nil {
 				return api.Detail{}, err

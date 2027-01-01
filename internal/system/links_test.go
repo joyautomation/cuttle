@@ -52,6 +52,9 @@ func TestLinks(t *testing.T) {
 		"neither runs":       {map[string]string{"system.yaml": "version: 1\ninstances: [{ name: a }]\nassign: []\n"}, nil},
 		"a node of its own":  {map[string]string{"units/well/nautilus.yaml": linkWell + "sparkplug: { broker: \"tcp://127.0.0.1:1883\", group-id: g }\n"}, []string{IDLinks + ": it reads well, whose nautilus.yaml has a sparkplug: section"}},
 		"that of the field":  {map[string]string{"units/well/field.yaml": linkWell + "sparkplug: { broker: \"tcp://10.0.0.1:1883\", group-id: g }\n"}, nil},
+		"as another unit":    {map[string]string{"units/tank/nautilus.yaml": "name: tank\nsparkplug: { broker: \"tcp://127.0.0.1:9\", group_id: cuttle, edge-node: well }\n"}, []string{IDLinks + ": its sparkplug: section has the group-id cuttle"}},
+		"and in the field":   {map[string]string{"units/tank/nautilus.yaml": "name: tank\n", "units/tank/field.yaml": "name: tank\nsparkplug: { broker: \"tcp://10.0.0.1:1883\", group-id: cuttle }\n"}, []string{IDLinks + ": its sparkplug: section has the group-id cuttle"}},
+		"in another group":   {map[string]string{"units/tank/nautilus.yaml": "name: tank\nsparkplug: { broker: \"tcp://127.0.0.1:9\", group-id: Cuttle }\n"}, nil},
 		"no such tag":        {map[string]string{"units/scada/links.yaml": strings.Replace(linkFile, "Level,", "level,", 1)}, []string{IDLinks + `: neither nautilus.yaml nor a tag file of well declares these tags: "level"`}},
 		"declared again":     {map[string]string{"units/scada/nautilus.yaml": strings.Replace(linkScada, "name: Shown", "name: w_level", 1)}, []string{IDLinks + `: these come over the link from well, so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: "W_Level"`}},
 		"kept":               {map[string]string{"units/scada/nautilus.yaml": linkScada + "retain: {}\n", "units/scada/tags/links.yaml": "- { name: W_Level, role: state, retain: true }\n- { name: W__Online, role: input }\n"}, []string{IDLinks + `: a value that comes over a link is never kept over a restart. Take the mark away from: "W_Level"`}},
@@ -296,6 +299,9 @@ func TestABrokenLinkHoldsUpNoRevert(t *testing.T) {
 			if (f.ID == IDLinksCut || f.ID == IDLinksBroken) != (f.Warning && !f.Note) {
 				t.Errorf("%+v", f)
 			}
+			if pair := f.Warning && strings.Contains(f.Message, none); pair != (f.Warning && f.Reader == "scada" && f.Owner == "well") || !pair && f.Warning && f.Reader+f.Owner != "" {
+				t.Errorf("its units: %q, %q of %+v", f.Reader, f.Owner, f)
+			}
 		}
 		holds(t, fs, want)
 	}
@@ -337,4 +343,64 @@ func TestABrokenLinkHoldsUpNoRevert(t *testing.T) {
 	}
 	const twice = "these come over the link from well, so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: "
 	look(repo(t, linked(again("W_Level"))), Change{Links: was, Revert: true}, IDLinksBroken+": units/scada: "+twice+`"W_Level"`)
+}
+
+// Of a links.yaml that can't be read nothing is known but its files: a change that touches one of
+// them doesn't pass as the fault that was there.
+func TestAnUnreadableLinksFileIsTheOldFaultOnlyUntouched(t *testing.T) {
+	bad := strings.Replace(linkFile, "    tags:", "    wrong: 1\n    tags:", 1)
+	before := map[string]string{"units/scada/links.yaml": bad}
+	was, err := LinksOf(repo(t, linked(before)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		file, text string
+		old        bool
+	}{
+		"nothing":       {"units/scada/links.yaml", bad, true},
+		"another unit":  {"units/well/nautilus.yaml", linkWell + "  - { name: More, role: state }\n", true},
+		"the links":     {"units/scada/links.yaml", strings.Replace(bad, "prefix: W", "prefix: V", 1), false},
+		"the manifest":  {"units/scada/links_manifest.yaml", "group: cuttle\nnodes: []\n", false},
+		"none any more": {"units/scada/links_manifest.yaml", "", false},
+		"the tags":      {"units/scada/tags/links.yaml", "- { name: W_Level, role: input }\n", false},
+		"new types":     {"units/scada/links_types.st", "TYPE\nEND_TYPE\n", false},
+	} {
+		for _, revert := range []bool{false, true} {
+			after := maps.Clone(before)
+			after[c.file] = c.text
+			fs, err := CheckChange(repo(t, linked(after)), Change{Unkept: map[string]Marks{}, Links: was, Revert: revert})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := IDLinks
+			if revert {
+				want = IDLinksCut
+			}
+			if c.old {
+				want = IDLinksBroken
+			}
+			if !slices.ContainsFunc(fs, func(f Finding) bool { return f.ID == want && strings.Contains(f.Message, "wrong") }) {
+				t.Errorf("%s, a revert %v: no %s in %v", name, revert, want, fs)
+			}
+			if n := len(slices.DeleteFunc(slices.Clone(fs), func(f Finding) bool { return !strings.Contains(f.Message, "wrong") })); n != 1 {
+				t.Errorf("%s: said %d times", name, n)
+			}
+		}
+	}
+}
+
+// The card of a revert says what a unit reads again with it.
+func TestARevertSaysWhatIsReadAgain(t *testing.T) {
+	was, err := LinksOf(repo(t, linked(map[string]string{"units/scada/links.yaml": ""})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := CheckChange(repo(t, linked(nil)), Change{Unkept: map[string]Marks{}, Links: was, Revert: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 1 || fs[0].ID != IDLinksRead || !fs[0].Note || !strings.Contains(fs[0].Message, "scada reads 1 tag of well") {
+		t.Errorf("%+v", fs)
+	}
 }
