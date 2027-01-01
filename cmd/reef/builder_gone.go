@@ -64,7 +64,7 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	if err := overtaken(ctx, repo, state, head); err != nil {
 		return err
 	}
-	on, units, err := startsWithout(ctx, repo, state, name, head, silent == remote.Empty)
+	on, units, err := startsWithout(ctx, repo, state, name, head, heldFloor(ctx, repo, mark, head), silent == remote.Empty)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 		return fmt.Errorf("the list of the instances that got a join file: %w", err)
 	}
 	o.step("list")
-	if err := mark.Renew(true); err != nil {
+	if err := mark.CaughtUp(true, on); err != nil {
 		return fmt.Errorf("your word can't be saved, so run the same command again: %w", err)
 	}
 	o.step("marker")
@@ -119,11 +119,20 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	return nil
 }
 
+// heldFloor is the floor of an earlier catch-up, where main here still has it, else "": the copy is from before that one, and the
+// word that is given now is for what the copy has.
+func heldFloor(ctx context.Context, repo *gitws.Repo, mark follow.RepoMark, head string) string {
+	if f, err := mark.Floor(); err == nil && f != "" && repo.Holds(ctx, head, f) {
+		return f
+	}
+	return ""
+}
+
 // startsWithout is the version that the next start of serve chooses without the git server, and the units it would start: also
 // those of main, for a start without --remote.
 //
 // empty: the git server answers and has nothing, which serve can see too.
-func startsWithout(ctx context.Context, repo *gitws.Repo, state, name, head string, empty bool) (on string, units []string, err error) {
+func startsWithout(ctx context.Context, repo *gitws.Repo, state, name, head, floor string, empty bool) (on string, units []string, err error) {
 	s, err := store.OpenState(state)
 	if err != nil {
 		return "", nil, err
@@ -140,7 +149,7 @@ func startsWithout(ctx context.Context, repo *gitws.Repo, state, name, head stri
 		}
 		return sys.UnitsOn(name), nil
 	}
-	p, err := builder.Start{Remote: noServer{empty: empty}, Head: head, List: s.List,
+	p, err := builder.Start{Remote: noServer{empty: empty}, Head: head, Floor: floor, List: s.List,
 		Merges: func() ([]builder.Merge, error) { return repo.Merges(ctx, "") },
 		Exists: func(c string) bool { return repo.HasCommit(ctx, c) },
 		Holds:  func(c, old string) bool { return repo.Holds(ctx, c, old) },

@@ -369,6 +369,19 @@ func stateFromACopy(t *testing.T, says string) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	p.ends(p.builder)
+	// From then on the requests here choose no version either.
+	moved(t, p.server, p.server+".away")
+	p.startBuilder()
+	waitFor(t, "the start without the git server to be through", 60*time.Second, func() bool {
+		return strings.Contains(p.builder.out.String(), "reef serve: instance a on ")
+	})
+	for range 15 {
+		if n := runningIn(t, p.e2e.state); n != 0 {
+			t.Fatalf("with a silent git server %d controllers run, and lift is b's: %s", n, p.builder.out)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 var mvLine = regexp.MustCompile(`with: mv (\S+) (\S+)\. `)
@@ -610,7 +623,7 @@ func TestARequestMadeOnACopyBeforeCatchUp(t *testing.T) {
 	}
 	moved(t, mv[1], mv[2])
 	p.catchesUp(true, "a\n")
-	if _, err := os.Lstat(filepath.Join(p.e2e.state, "builder-marker.json")); err == nil {
+	if mark := follow.OpenRepoMark(p.repo, p.e2e.state); mark.Kept() {
 		t.Error("catch-up left a marker where one instance is alone")
 	}
 	p.startBuilder()

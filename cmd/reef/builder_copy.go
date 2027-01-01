@@ -204,9 +204,9 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 	}
 	// As at a start: one instance alone gets no first marker, since its units are nobody else's.
 	if mark.Kept() || several(ctx, repo, now, len(o.others)) {
-		err = mark.Renew(o.key != "")
+		err = mark.CaughtUp(o.key != "", now)
 	} else {
-		err = mark.Drop()
+		err = mark.CaughtUpAlone(o.key != "", now)
 	}
 	if err != nil {
 		return fmt.Errorf("your word can't be saved, so run the same command again: %w", err)

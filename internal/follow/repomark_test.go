@@ -131,3 +131,42 @@ func TestRepoMarkOfTheStateFolder(t *testing.T) {
 	ok(os.WriteFile(filepath.Join(state, ownFile), []byte("{"), 0o600))
 	is("a damaged one", true, false, false, true)
 }
+
+// The floor stays through every write but that of a later catch-up, and where there is one instance it is there without a marker.
+func TestTheFloorInTheRecord(t *testing.T) {
+	t.Parallel()
+	o := OpenRepoMark(t.TempDir(), t.TempDir())
+	is := func(when, want string, kept bool) {
+		t.Helper()
+		if f, err := o.Floor(); err != nil || f != want || o.Kept() != kept {
+			t.Errorf("%s: the floor is %q (%v), kept %v", when, f, err, o.Kept())
+		}
+	}
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	is("nothing", "", false)
+	ok(o.CaughtUpAlone(false, "x"))
+	is("alone", "x", false)
+	if why := o.Copied(); why != "" {
+		t.Errorf("alone it shows %q", why)
+	}
+	ok(o.Renew(false))
+	is("more instances since", "x", true)
+	ok(o.Begin(false))
+	is("begun", "x", true)
+	ok(o.CaughtUp(true, "y"))
+	is("caught up again", "y", true)
+	ok(o.Renew(false))
+	is("a start", "y", true)
+	if signed, _ := o.Signed(); !signed {
+		t.Error("it forgot the key")
+	}
+	ok(os.WriteFile(o.state.file(ownFile), []byte("{"), 0o600))
+	if f, err := o.Floor(); err == nil {
+		t.Errorf("a damaged record: %q", f)
+	}
+}

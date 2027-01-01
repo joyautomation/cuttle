@@ -39,6 +39,9 @@ func Ending(ctx context.Context) bool {
 type Start struct {
 	Remote Remote // nil: none
 	Head   string // local main
+	// Floor is the version that the last catch-up ended on, "" for none. No unit starts below it: the requests here can be
+	// from a copy and older than it, and since their versions a unit can have gone to another instance.
+	Floor  string
 	List   func() ([]store.Request, error)
 	Merges func() ([]Merge, error) // main's, newest first (Workspace.Merges); asked only when needed
 	Exists func(commit string) bool
@@ -97,9 +100,15 @@ func (p StartPlan) Request() contract.ApplyRequest {
 //     if the remote is behind it, and otherwise the last commit that ran everywhere;
 //   - else the commit that the remote holds, or fallbackStart's when it can't be asked.
 //
+// Whatever that gives, it is never below the floor (notBelow), and nor is what a unit goes back to.
+//
 // With a remote, a store that can't be read is an error: the start doesn't guess.
 func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 	p := StartPlan{Commit: s.Head, since: "the restart"}
+	if s.Floor != "" && !s.Holds(s.Head, s.Floor) {
+		return p, fmt.Errorf("main here, %s, doesn't have %s, the version that the last reef builder catch-up ended on, and a unit could have gone to another instance since any older one. "+
+			"Run reef builder catch-up again (see \"Put a builder back from a copy\" in docs/Git-server.md)", s.Head, s.Floor)
+	}
 	all, err := s.List()
 	if err != nil {
 		if s.Remote != nil {
@@ -109,8 +118,15 @@ func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 		return p, nil
 	}
 	if s.Remote != nil {
-		if err := s.withRemote(ctx, all, &p); err != nil {
+		held, err := s.withRemote(ctx, all, &p)
+		if err != nil {
 			return p, err
+		}
+		s.notBelow(&p)
+		if p.Unpushed != nil {
+			if err := s.others(all, held, &p); err != nil {
+				return p, err
+			}
 		}
 	}
 	p.Below = s.Last != "" && !s.Holds(p.Commit, s.Last)
@@ -151,34 +167,43 @@ func (s Start) Follow(p StartPlan) {
 	}
 }
 
-func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan) error {
+// notBelow is the one place that each choice passes: one that doesn't have the floor is replaced by it.
+func (s Start) notBelow(p *StartPlan) {
+	if s.Floor != "" && !s.Holds(p.Commit, s.Floor) {
+		s.Logf("reef serve: %s is older than %s, the version that the last reef builder catch-up ended on: starting on that one", p.Commit, s.Floor)
+		p.Commit = s.Floor
+	}
+}
+
+// withRemote chooses by what the remote has. held is what it holds of local main.
+func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan) (held string, err error) {
 	ahead, err := StartOn(all, s.Merges)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if ahead != nil {
 		p.Commit = ahead.Merge
 		s.Logf("reef serve: starting on %s, the revert %s, which went onto the plant before the remote had it", p.Commit, ahead.ID)
-		return nil
+		return held, nil
 	}
 	rv, err := s.unpushed(all)
 	if err != nil {
-		return err
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, StartProbe)
 	defer cancel()
-	held, err := s.Remote.HeldHead(ctx, s.Head)
+	held, err = s.Remote.HeldHead(ctx, s.Head)
 	if rv == nil {
 		if err != nil {
 			var why string
 			p.Commit, why = s.fallbackStart(all)
 			s.Logf("reef serve: the remote can't be asked (%v): starting on %s, %s; local main is %s", err, p.Commit, why, s.Head)
-			return nil
+			return held, nil
 		}
 		if p.Commit = held; held != s.Head {
 			s.Logf("reef serve: local main %s is ahead of the remote's: starting on the remote's %s", s.Head, held)
 		}
-		return nil
+		return held, nil
 	}
 
 	var ref *RefusedError
@@ -213,7 +238,7 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 		// its push stays owed.
 		if told, err := s.Remote.Announced(ctx, rv.Merge); err != nil || !told {
 			s.Logf("reef serve: the remote has the revert %s, and no go-ahead for it that Reef knows of (%v): starting on %s; local main is %s", rv.ID, err, p.Commit, s.Head)
-			return nil
+			return held, nil
 		}
 		// What lies below it is there too: a record that says otherwise would take a later
 		// start, one that can't ask, back to before that.
@@ -223,7 +248,7 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 			}
 		}
 		s.Logf("reef serve: the remote has the revert %s: starting on %s; local main is %s", rv.ID, p.Commit, s.Head)
-		return nil
+		return held, nil
 	}
 	p.why = map[string]string{
 		api.UnpushedBehind: "its main is behind", api.UnpushedEmpty: "it is empty", api.UnpushedDiverged: "its main was changed by hand",
@@ -234,7 +259,7 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 	}
 	s.Logf("reef serve: the remote isn't known to have the revert %s, which is on the plant (%s): starting on %s; local main is %s", rv.ID, p.why, p.Commit, s.Head)
 	p.Unpushed = &api.UnpushedRevert{Request: rv.ID, Commit: rv.Merge, Why: why, Along: []string{}, WentBack: []string{}}
-	return s.others(all, rv, held, p)
+	return held, nil
 }
 
 // fallbackStart is the commit to start on when the remote can't be asked,
@@ -315,7 +340,7 @@ func (s Start) unpushed(all []store.Request) (*store.Request, error) {
 
 // others names, beside the revert, the merges that the next push carries, and those that
 // the plant ran and that this start takes off it.
-func (s Start) others(all []store.Request, rv *store.Request, held string, p *StartPlan) error {
+func (s Start) others(all []store.Request, held string, p *StartPlan) error {
 	ms, err := s.Merges()
 	if err != nil {
 		return err
@@ -326,7 +351,7 @@ func (s Start) others(all []store.Request, rv *store.Request, held string, p *St
 		if r != nil && pushed(*r) || p.Unpushed.Why == api.UnpushedBehind && s.Holds(held, m.Commit) {
 			there = true
 		}
-		if !there && m.ID != rv.ID {
+		if !there && m.ID != p.Unpushed.Request {
 			p.Unpushed.Along = append(p.Unpushed.Along, m.ID)
 		}
 		if r != nil && onPlant(*r) && !s.Holds(p.Commit, m.Commit) {
@@ -455,10 +480,10 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 	}
 }
 
-// goesBack notes that unit goes back to commit, if that is on main, below the start's commit,
-// and has the unit here.
+// goesBack notes that unit goes back to commit, if that is on main, below the start's commit and
+// not below the floor, and has the unit here.
 func (s Start) goesBack(p *StartPlan, unit, commit string, in []Merge, by map[string]*store.Request) bool {
-	if commit == p.Commit || !s.Holds(s.Head, commit) || !s.Holds(p.Commit, commit) || !s.Wants(commit, unit) {
+	if commit == p.Commit || !s.Holds(s.Head, commit) || !s.Holds(p.Commit, commit) || s.Floor != "" && !s.Holds(commit, s.Floor) || !s.Wants(commit, unit) {
 		return false
 	}
 	if p.Back == nil {

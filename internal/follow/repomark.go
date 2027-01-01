@@ -1,6 +1,7 @@
 package follow
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -28,6 +29,7 @@ type ownSaved struct {
 	Self   marker `json:"self"`            // of this file itself
 	Signs  bool   `json:"signs,omitempty"` // serve had a signing key here, at this start or an earlier one
 	Begun  bool   `json:"begun,omitempty"` // a catch-up moves refs, or was cut off while it did
+	Floor  string `json:"floor,omitempty"` // the version that the last catch-up ended on: no start goes below it
 }
 
 // OpenRepoMark is for a builder's --repo and --state. It makes nothing.
@@ -65,6 +67,8 @@ func (o RepoMark) Copied() string {
 		return "what it keeps to tell that (" + o.state.file(ownFile) + ") can't be read"
 	case s.Begun:
 		return "reef builder catch-up was cut off here, so the repo has a part of what it took"
+	case s.Marker.Name == "": // one instance alone, after a catch-up: it is there for the floor
+		return ""
 	}
 	if why := s.Self.copied(o.state.look(o.state.file(ownFile))); why != "" {
 		return "in the state folder, " + why
@@ -79,10 +83,28 @@ func (o RepoMark) Signed() (signed, known bool) {
 	return s.Signs, kept && err == nil && (s.Signs || s.Self.Name != "")
 }
 
-// Renew makes a new marker, after a start that found no sign, or after a person's word. Cut off anywhere, it leaves the old
-// one or the new one, and both are whole: in the order of Dir.save. signs: this builder has a signing key. Once it had one,
-// the record keeps that.
-func (o RepoMark) Renew(signs bool) error {
+// Floor is the version that the last catch-up ended on, "" for none. The requests in the state folder can be older than it, and
+// know nothing of what it has.
+func (o RepoMark) Floor() (string, error) {
+	s, _, err := o.read()
+	return s.Floor, err
+}
+
+// Renew makes a new marker, after a start that found no sign. Cut off anywhere, it leaves the old one or the new one, and both
+// are whole: in the order of Dir.save. signs: this builder has a signing key. Once it had one, the record keeps that, and it
+// keeps the floor.
+func (o RepoMark) Renew(signs bool) error { return o.renew(signs, "") }
+
+// CaughtUp is Renew after a person's word, with the version that the catch-up ended on.
+func (o RepoMark) CaughtUp(signs bool, floor string) error { return o.renew(signs, floor) }
+
+// CaughtUpAlone is CaughtUp for one instance alone, which gets no marker.
+func (o RepoMark) CaughtUpAlone(signs bool, floor string) error {
+	old, _, _ := o.read()
+	return o.write(ownSaved{Signs: signs || old.Signs, Floor: floor})
+}
+
+func (o RepoMark) renew(signs bool, floor string) error {
 	var r [8]byte
 	rand.Read(r[:])
 	name := markerPrefix + hex.EncodeToString(r[:])
@@ -94,7 +116,7 @@ func (o RepoMark) Renew(signs bool) error {
 	}
 	o.repo.step("marker synced")
 	old, _, _ := o.read()
-	if err := o.write(ownSaved{Marker: o.repo.look(o.repo.file(name)), Signs: signs || old.Signs}); err != nil {
+	if err := o.write(ownSaved{Marker: o.repo.look(o.repo.file(name)), Signs: signs || old.Signs, Floor: cmp.Or(floor, old.Floor)}); err != nil {
 		return err
 	}
 	o.repo.step("marker saved")

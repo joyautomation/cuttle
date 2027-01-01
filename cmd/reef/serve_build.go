@@ -236,9 +236,13 @@ func (b *building) start(ctx context.Context, plant contract.Applier) error {
 	if err != nil {
 		return fmt.Errorf("reading main: %w", err)
 	}
+	floor, err := follow.OpenRepoMark(b.o.Repo, b.o.State).Floor()
+	if err != nil {
+		return fmt.Errorf("the version below which no unit here may start can't be read, so none was started: %w. Run reef builder catch-up (see \"Put a builder back from a copy\" in docs/Git-server.md)", err)
+	}
 	// With a remote the plant doesn't start on a merge that the remote isn't known to have.
 	// Only a revert that is on the plant is an exception (builder.Start).
-	plan, res, err := startPlant(ctx, plant, builder.Start{Remote: b.o.Remote, Head: head, List: d.Store.List,
+	plan, res, err := startPlant(ctx, plant, builder.Start{Remote: b.o.Remote, Head: head, Floor: floor, List: d.Store.List,
 		Merges: func() ([]builder.Merge, error) { return d.Repo.Merges(ctx, "") },
 		Exists: func(c string) bool { return d.Repo.HasCommit(ctx, c) },
 		Holds:  func(c, old string) bool { return d.Repo.Holds(ctx, c, old) },
