@@ -1577,3 +1577,50 @@ func TestAnotherBuilderTookOverAnOldGoAhead(t *testing.T) {
 		})
 	}
 }
+
+// BeforeFirst is told once the git server was heard and neither it nor this repo has a go-ahead, before the first one
+// is signed; never while the server can't be heard, nor when it has one that this repo lacks.
+func TestBeforeTheFirstGoAhead(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	calls := 0
+	watch := func() {
+		g.r.BeforeFirst(func(context.Context) {
+			calls++
+			if g.at(goRef) != "" || len(g.goRefs()) > 0 {
+				t.Errorf("told with a go-ahead there: %q %v", g.at(goRef), g.goRefs())
+			}
+		})
+	}
+	away := g.remote + ".away"
+	if err := os.Rename(g.remote, away); err != nil {
+		t.Fatal(err)
+	}
+	watch()
+	if _, err := g.r.StartSigning(ctx, g.main); err != nil || calls != 0 {
+		t.Errorf("the server can't be heard: told %d times, %v", calls, err)
+	}
+	if err := os.Rename(away, g.remote); err != nil {
+		t.Fatal(err)
+	}
+	if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil || calls != 1 || g.at(goRef) == "" {
+		t.Errorf("a new system: told %d times, %q %v", calls, warn, err)
+	}
+	g.change("one")
+	g.open()
+	watch()
+	if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil || calls != 1 {
+		t.Errorf("one is saved here: told %d times, %q %v", calls, warn, err)
+	}
+	// The repo was lost: the server has one that this repo lacks.
+	g.ok(g.repo.DropGoRef(ctx, "go"))
+	g.open()
+	watch()
+	if warn, err := g.r.StartSigning(ctx, g.main); err != nil || !strings.Contains(warn, "didn't make it") || calls != 1 {
+		t.Errorf("the server has one that this repo lacks: told %d times, %q %v", calls, warn, err)
+	}
+	g.refused(g.r.PushMain(ctx, g.merge("f", "two")), "didn't make it")
+	if calls != 1 {
+		t.Errorf("told %d times", calls)
+	}
+}

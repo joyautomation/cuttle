@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -78,6 +79,36 @@ func TestAJoinUnderANameThatMayBeTaken(t *testing.T) {
 	}
 }
 
+// add can't write the list in the repo's folder: it makes no file, and says why.
+func TestAddCantWriteTheList(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("NOT TESTED: root writes anywhere")
+	}
+	dir := t.TempDir()
+	k, err := goahead.NewKey("a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Write(filepath.Join(dir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	repo := signedRepo(t, k, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: []\nroles: [{role: builder, on: a}]\n")
+	if err := os.Chmod(repo, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(repo, 0o700) })
+	var out bytes.Buffer
+	file := filepath.Join(dir, "b.join")
+	if code := instanceCmd([]string{"add", "b", "--repo", repo, "--signing-key", filepath.Join(dir, "a"), "--out", file}, strings.NewReader(""), &out, &out); code == 0 ||
+		!strings.Contains(out.String(), "as the user that runs the builder's reef serve") || strings.Contains(out.String(), "first") {
+		t.Errorf("%d %s", code, out.String())
+	}
+	if _, err := os.Lstat(file); err == nil {
+		t.Error("a file was made")
+	}
+}
+
 // What a builder's first start with a list takes from its repo.
 func TestTheListOfWhoGotAFile(t *testing.T) {
 	t.Parallel()
@@ -90,9 +121,12 @@ func TestTheListOfWhoGotAFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := func(name string, signed, later bool) {
+	want := func(name string, signed, later bool, named ...string) {
 		t.Helper()
-		if x, err := beforeList(t.Context(), r); err != nil || x.Signed != signed || x.Later != later || !slices.Equal(x.Named, []string{"a", "b"}) {
+		if named == nil {
+			named = []string{"a", "b"}
+		}
+		if x, err := beforeList(t.Context(), r); err != nil || x.Signed != signed || x.Later != later || x.Alone || !slices.Equal(x.Named, named) {
 			t.Errorf("%s: %+v %v", name, x, err)
 		}
 	}
@@ -125,6 +159,38 @@ func TestTheListOfWhoGotAFile(t *testing.T) {
 		}
 		want(x.name, true, true)
 	}
+
+	// The go-ahead was fetched from the git server, and main here is older: who its versions name counts too.
+	if err := r.SetGoRef(t.Context(), "go", refs["go"]); err != nil {
+		t.Fatal(err)
+	}
+	seedRepo(t, dir, map[string]string{"system.yaml": "version: 1\ninstances: [{name: a}, {name: b}, {name: c}]\nassign: []\nroles: [{role: builder, on: a}]\n"})
+	newer := gitOut(t, dir, "rev-parse", "main")
+	gitOut(t, dir, "update-ref", "refs/heads/main", main)
+	for _, x := range []struct {
+		name    string
+		record  []byte
+		parents []string
+		named   []string
+	}{
+		{"a version that main lacks", data, []string{newer}, []string{"a", "b", "c"}},
+		{"a name in the go-ahead alone", bytes.Replace(data, []byte(`"name":"b"`), []byte(`"name":"d"`), 1), nil, []string{"a", "b", "d"}},
+	} {
+		if bytes.Equal(x.record, data) != (x.parents != nil) {
+			t.Fatalf("no b in %s", data)
+		}
+		c, err := r.WriteGoAhead(t.Context(), x.record, sig, x.parents)
+		if err == nil {
+			err = r.SetGoRef(t.Context(), "replaced-by", c)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(x.name, true, false, x.named...)
+		if err := r.DropGoRef(t.Context(), "replaced-by"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := r.DropGoRef(t.Context(), "go"); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +221,7 @@ func TestASecondMachineUnderTheSameName(t *testing.T) {
 	}
 	p.asked(true, "b\n", "instance", "join", second, "--state", state)
 
-	// 3b: a join on a state that was put back from a copy.
+	// A join on a state that was put back from a copy.
 	f.stop(t, syscall.SIGTERM, false)
 	if out, err := exec.Command("cp", "-a", p.state, p.state+".copy").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -175,5 +241,50 @@ func TestASecondMachineUnderTheSameName(t *testing.T) {
 	}
 	if said := p.asked(true, "", join...); strings.Contains(said, asksCopy) {
 		t.Errorf("asked twice: %s", said)
+	}
+}
+
+// Real serves. The builder's repo is lost and made anew from the git server, which gives no go-ahead, and its key is put
+// back. No list is made before the go-ahead is back here: then it has every name, and a join on a second machine asks.
+func TestTheListOfARepoMadeAnew(t *testing.T) {
+	t.Parallel()
+	p := newPair(t)
+	list := filepath.Join(p.repo, "joined.json")
+	if _, err := os.Lstat(list); err != nil {
+		t.Fatalf("a new system has no list: %v", err)
+	}
+	p.builder.stop(t, syscall.SIGTERM, false)
+	if err := os.RemoveAll(p.repo); err != nil {
+		t.Fatal(err)
+	}
+	clone := exec.Command("git", "clone", "-q", "--bare", p.server, p.repo)
+	clone.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent"}
+	if out, err := clone.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if err := os.Chmod(p.repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p.startBuilder()
+	fetch := regexp.MustCompile(`git --git-dir (\S+) fetch (\S+) (\+refs/reef/go:refs/reef/go)`)
+	var line []string
+	waitFor(t, "the way to take the git server's go-ahead over", 30*time.Second, func() bool {
+		line = fetch.FindStringSubmatch(p.builder.out.String())
+		return line != nil
+	})
+	if _, err := os.Lstat(list); err == nil {
+		t.Fatal("a list was made before the go-ahead was here")
+	}
+	p.builder.stop(t, syscall.SIGTERM, false)
+	gitOut(t, line[1], "fetch", "-q", line[2], line[3])
+	p.startBuilder()
+	if b, err := os.ReadFile(list); err != nil || !strings.Contains(string(b), `"a"`) || !strings.Contains(string(b), `"b"`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	if said := p.add(true, "b", "b.join"); !strings.Contains(said, "may have joined as b") {
+		t.Errorf("b got its first file, says add: %s", said)
+	}
+	if said := p.asked(false, "", "instance", "join", filepath.Join(p.tmp, "b.join"), "--state", p.state); !strings.Contains(said, asksTaken+"b.") {
+		t.Errorf("%s", said)
 	}
 }

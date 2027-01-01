@@ -27,8 +27,16 @@ func TestGiven(t *testing.T) {
 	}
 	names := []string{"a", "b"}
 
-	g := OpenGiven(t.TempDir()) // a new system
+	g := OpenGiven(t.TempDir()) // the git server wasn't heard yet, or it has a go-ahead that this repo lacks
 	start(g, Before{Named: names})
+	give(g, "b", false)
+	give(g, "c", false)
+	if _, err := os.Lstat(filepath.Join(g.dir, givenFile)); err == nil {
+		t.Error("a list before anybody knows who got a file")
+	}
+
+	g = OpenGiven(t.TempDir()) // a new system: the git server has no go-ahead, nor has this repo
+	start(g, Before{Alone: true, Named: names})
 	give(g, "b", true)
 	give(g, "b", false)
 	start(g, Before{}) // a later start changes nothing, whatever it says
@@ -47,7 +55,8 @@ func TestGiven(t *testing.T) {
 	give(g, "b", false)
 	give(g, "new", false)
 
-	// The list is damaged: nobody is first, and the next start makes it with all names, also without a go-ahead.
+	// The list is damaged: nobody is first, and the next start that knows makes it with all names, also without a
+	// go-ahead.
 	for name, bad := range map[string]string{"cut short": `{"kind":`, "empty": "", "another kind": `{"kind":"x","v":1,"instances":[]}`,
 		"a later format": `{"kind":"` + kindGiven + `","v":2,"instances":[]}`} {
 		g = OpenGiven(t.TempDir())
@@ -56,15 +65,17 @@ func TestGiven(t *testing.T) {
 		}
 		give(g, "c", false)
 		start(g, Before{Named: names})
+		give(g, "d", false)
+		start(g, Before{Alone: true, Named: names})
 		if give(g, "b", false); t.Failed() {
 			t.Fatal(name)
 		}
-		give(g, "d", true)
+		give(g, "e", true)
 	}
 
 	// It can't be made: an error, and no list that says less than it should.
 	g = OpenGiven(t.TempDir())
-	if err := g.Start(func() (Before, error) { return Before{}, errors.New("git is broken") }); err == nil {
+	if err := g.Start(func() (Before, error) { return Before{Alone: true}, errors.New("git is broken") }); err == nil {
 		t.Error("no error")
 	}
 	give(g, "b", false)
@@ -75,7 +86,7 @@ func TestGivenIsKilled(t *testing.T) {
 	t.Parallel()
 	for _, at := range []string{givenFile + " written", givenFile + " renamed"} {
 		g := OpenGiven(t.TempDir())
-		if err := g.Start(func() (Before, error) { return Before{}, nil }); err != nil {
+		if err := g.Start(func() (Before, error) { return Before{Alone: true}, nil }); err != nil {
 			t.Fatal(err)
 		}
 		cut := g
@@ -106,7 +117,7 @@ func TestGivenIsKilled(t *testing.T) {
 func TestGivenAtTheSameTime(t *testing.T) {
 	t.Parallel()
 	g := OpenGiven(t.TempDir())
-	if err := g.Start(func() (Before, error) { return Before{}, nil }); err != nil {
+	if err := g.Start(func() (Before, error) { return Before{Alone: true}, nil }); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -145,6 +156,32 @@ func TestJoinDoubts(t *testing.T) {
 	taken := Doubt{Taken: true}
 	lose := func(b *box) { os.Remove(OpenDir(b.state).file(stateFile)) }
 	gone := func(b *box) { os.RemoveAll(b.state) }
+	// keep removes all in the follow folder but what keep says.
+	keep := func(keep func(name string) bool) func(b *box) {
+		return func(b *box) {
+			d := OpenDir(b.state)
+			ents, err := os.ReadDir(d.path)
+			if err != nil {
+				b.t.Fatal(err)
+			}
+			for _, e := range ents {
+				if !keep(e.Name()) {
+					os.RemoveAll(d.file(e.Name()))
+				}
+			}
+		}
+	}
+	markers := keep(func(n string) bool { return strings.HasPrefix(n, markerPrefix) })
+	repo := func(fetched bool) func(b *box) {
+		return func(b *box) {
+			if fetched {
+				if out, err := exec.Command("git", "--git-dir", OpenDir(b.state).Repo(), "fetch", "-q", b.src, "+refs/heads/main:refs/heads/main").CombinedOutput(); err != nil {
+					b.t.Fatalf("%v %s", err, out)
+				}
+			}
+			keep(func(n string) bool { return n == "system.git" })(b)
+		}
+	}
 	copied := func(b *box) { os.Remove(OpenDir(b.state).file(b.saved().Marker.Name)) }
 	for name, c := range map[string]struct {
 		do     func(b *box)
@@ -152,14 +189,20 @@ func TestJoinDoubts(t *testing.T) {
 		o      JoinOpts
 		want   Doubt // Copy: any sign
 		keys   bool  // other keys
+		old    bool  // the file is more than a day old, and --old-file is given
 	}{
-		"a new box":                  {do: gone},
-		"a second file":              {do: gone, second: true, want: taken},
-		"again, sound":               {second: true},
-		"other keys, sound":          {second: true, keys: true, o: JoinOpts{NewKeys: true}},
-		"other keys, a copy":         {second: true, keys: true, do: copied, o: JoinOpts{NewKeys: true}, want: Doubt{Copy: "x"}},
-		"the state is lost":          {do: lose, second: true, want: taken},
-		"lost, the first file again": {do: lose, want: taken},
+		"a new box":                            {do: gone},
+		"a new box, an old file":               {do: gone, old: true, want: taken},
+		"only the markers are left":            {do: markers, want: taken},
+		"only the repo is left":                {do: repo(true), want: taken},
+		"only a new repo is left":              {do: repo(false)}, // a join that was cut off before it saved
+		"the state is lost, an old first file": {do: lose, old: true, want: taken},
+		"a second file":                        {do: gone, second: true, want: taken},
+		"again, sound":                         {second: true},
+		"other keys, sound":                    {second: true, keys: true, o: JoinOpts{NewKeys: true}},
+		"other keys, a copy":                   {second: true, keys: true, do: copied, o: JoinOpts{NewKeys: true}, want: Doubt{Copy: "x"}},
+		"the state is lost":                    {do: lose, second: true, want: taken},
+		"lost, the first file again":           {do: lose, want: taken},
 		"the keys were moved away": {do: func(b *box) {
 			os.Remove(OpenDir(b.state).file(identityFile))
 			os.WriteFile(OpenDir(b.state).file(stateFile), []byte("{"), 0o600)
@@ -187,6 +230,9 @@ func TestJoinDoubts(t *testing.T) {
 				j.Builders = append(j.Builders, mustKey(t, "c", b.key.System).Public())
 			}
 			c.o.Now = time.Now()
+			if c.old {
+				j.Made, c.o.OldFile = c.o.Now.Add(-OldFile-time.Minute), true
+			}
 			d := OpenDir(b.state)
 			before := tree(t, b.state)
 			got, err := d.Doubts(j, c.o)

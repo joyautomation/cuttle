@@ -304,7 +304,11 @@ func TestAnOldFileNeedsAWord(t *testing.T) {
 	if _, err := d.Join(j, JoinOpts{Now: time.Now()}); !errors.Is(err, ErrOldFile) {
 		t.Fatalf("an old file: %v", err)
 	}
-	if _, err := d.Join(j, JoinOpts{Now: time.Now(), OldFile: true}); err != nil {
+	// Also the first file for its name: it may have been used elsewhere meanwhile.
+	if _, err := d.Join(j, JoinOpts{Now: time.Now(), OldFile: true}); !errors.Is(err, ErrDoubt) {
+		t.Fatalf("an old first file: %v", err)
+	}
+	if _, err := d.Join(j, JoinOpts{Now: time.Now(), OldFile: true, Answered: Doubt{Taken: true}}); err != nil {
 		t.Fatal(err)
 	}
 }

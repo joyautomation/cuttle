@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"github.com/joyautomation/reef/internal/front"
 	"github.com/joyautomation/reef/internal/gate"
 	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/instance"
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/report"
@@ -115,9 +117,20 @@ func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 // that becomes the builder does this only once its own go-ahead is the newest: before that, what the server has looks
 // like another's takeover, and that is saved for good.
 func (b *building) sign(ctx context.Context) error {
-	if err := follow.OpenGiven(b.o.Repo).Start(func() (follow.Before, error) { return beforeList(ctx, b.deps.Repo) }); err != nil && ctx.Err() == nil {
-		// Without the list a join asks once more than it must, and no unit here needs it.
-		fmt.Fprintln(os.Stderr, "reef serve: WARNING: the list of the instances that got a join file can't be made, so each join asks whether another machine runs as that instance:", err)
+	list := func(ctx context.Context, alone bool) {
+		err := follow.OpenGiven(b.o.Repo).Start(func() (follow.Before, error) {
+			x, err := beforeList(ctx, b.deps.Repo)
+			x.Alone = alone
+			return x, err
+		})
+		if err != nil && ctx.Err() == nil {
+			// Without the list a join asks once more than it must, and no unit here needs it.
+			fmt.Fprintln(os.Stderr, "reef serve: WARNING: the list of the instances that got a join file can't be made, so each join asks whether another machine runs as that instance:", err)
+		}
+	}
+	list(ctx, false) // with a go-ahead saved here; else once the git server says that it has none
+	if r, ok := b.o.Remote.(*remote.Remote); ok {
+		r.BeforeFirst(func(ctx context.Context) { list(ctx, true) })
 	}
 	warn, err := startSigning(ctx, b.o.Remote, b.o.Keys, b.deps.Repo, b.tokens.Logf)
 	if err != nil {
@@ -129,7 +142,8 @@ func (b *building) sign(ctx context.Context) error {
 	return nil
 }
 
-// beforeList is what the repo says of who may have joined before this builder kept a list of it.
+// beforeList is what the repo says of who may have joined before this builder kept a list of it. A go-ahead that was
+// fetched from the git server can be newer than main here: who it, and the versions below it, name counts too.
 func beforeList(ctx context.Context, repo *gitws.Repo) (x follow.Before, err error) {
 	refs, err := repo.GoRefs(ctx)
 	if err != nil {
@@ -141,8 +155,32 @@ func beforeList(ctx context.Context, repo *gitws.Repo) (x follow.Before, err err
 	if err != nil {
 		return x, err
 	}
-	x.Named, err = repo.EverNamed(ctx, head)
-	return x, err
+	names := map[string]bool{}
+	for _, c := range append([]string{head}, slices.Sorted(maps.Values(refs))...) {
+		named, err := repo.EverNamed(ctx, c)
+		if err != nil {
+			return x, err
+		}
+		for _, n := range named {
+			names[n] = true
+		}
+	}
+	for _, oid := range refs {
+		var rec goahead.Record
+		data, _, err := repo.ReadGoAhead(ctx, oid)
+		if err == nil {
+			err = json.Unmarshal(data, &rec)
+		}
+		if err != nil {
+			x.Later = true // nobody can say who signed it
+			continue
+		}
+		for _, i := range rec.Instances {
+			names[i.Name] = true
+		}
+	}
+	x.Named = slices.Sorted(maps.Keys(names))
+	return x, nil
 }
 
 // twinsOf are the twins of an instance that builds.

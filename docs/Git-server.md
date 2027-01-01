@@ -207,7 +207,12 @@ git ls-remote https://git.example.com/plant.git refs/heads/main
 git --git-dir ~/system.git push --force-with-lease=refs/heads/main:ID-THAT-IT-PRINTED https://git.example.com/plant.git refs/heads/main:refs/heads/main
 ```
 
-   Then remove the go-ahead:
+   Then remove the go-ahead. **First check that `~/system.git/joined.json` is there**: it is the list of the instances that
+   got a join file, and `reef serve` makes it at its start while a go-ahead is saved here. Without it, the builder takes
+   the system for a new one after this step, and each instance that joins again in step 5 with its new file is asked nothing.
+   If it isn't there, start `reef serve` once more, wait until it listens, and stop it.
+
+   Then remove it:
 
 ```sh
 git --git-dir ~/system.git for-each-ref --format='delete %(refname)' refs/reef/go refs/reef/pending refs/reef/given-up |
@@ -278,18 +283,24 @@ when another one may run as it, and keeps nothing before that:
 - **The builder made a file for that name before**, or can't know: its list is from before this version of Reef, or it was
   [made the builder](#make-it-the-builder-when-the-builder-is-lost) later. Each old name is asked for once more than needed after
   the update.
-- **The state in the folder is lost or damaged.** What ran there isn't known any more.
+- **The state in the folder is lost or damaged.** What ran there isn't known any more. Also when only a part of the folder
+  is left, or the file is the first one for its name but more than a day old (`--old-file`): it may have been used
+  elsewhere meanwhile.
 - **The state folder is from a copy.** See [Put an instance back from a copy](#put-an-instance-back-from-a-copy).
 
 Type the name only when the machine that was this instance is switched off, or its `reef serve` and its units are stopped for
 good. There is no flag for it. A script gives the name on stdin: `echo plc-2 | reef instance join plc-2.join --state ~/state`.
 
-It doesn't ask when the state in the folder is sound, also with `--new-keys`, nor with `--was-builder`.
+It doesn't ask when the state in the folder is sound, also with `--new-keys`, nor when `--was-builder` names the repo in
+which that instance signed its last go-ahead as the builder, and its state isn't from a copy.
 
 **What it can't see:** one file that is used on two machines. The builder's page says when two of them report to it.
 
 An older Reef refuses a file that is the first one for its name ("it is not a reef instance, join file"): update that machine
-first. The list is `joined.json` in the builder's system repo. Leave it there. **Don't make join files with an older Reef** once
+first. The list is `joined.json` in the builder's system repo, with `joined.lock` beside it. Leave them there.
+`reef instance add` writes to both, so run it as the user that runs the builder's `reef serve`. The list is made at
+serve's start once a go-ahead is saved, or once the git server was heard and has none. Until then, also while this repo has
+no go-ahead and the server has one, no file is the first one for its name, so a join on a new machine asks. **Don't make join files with an older Reef** once
 there is one: they aren't noted.
 
 ### What it obeys, and what not

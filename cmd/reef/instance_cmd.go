@@ -187,7 +187,7 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	}()
 	first, err := follow.OpenGiven(repo).Give(name) // before there is a file that can be used
 	if err != nil {
-		return err
+		return fmt.Errorf("no file was made: the list of the instances that got a join file, %s, can't be written (%w). Run reef instance add as the user that runs the builder's reef serve", filepath.Join(repo, "joined.json"), err)
 	}
 	j := follow.Join{First: first, System: rec.System, Instance: name, Builders: keys, Made: time.Now(),
 		Last: follow.Last{Term: rec.Term, Number: rec.Number, Hash: goahead.Hash(record), Key: rec.Key}}
@@ -204,7 +204,7 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	fmt.Fprintln(stdout, "Nothing in it is secret, but whoever can change it chooses whom the instance obeys. Carry it yourself,\nthen run on that machine: reef instance join", filepath.Base(out), "--state <dir>")
 	printJoin(stdout, j)
 	if !first {
-		fmt.Fprintf(stdout, "\nAnother machine may have joined as %s before, as far as is known here. So the join asks for a word that it is off.\n", name)
+		fmt.Fprintf(stdout, "\nAnother machine may have joined as %s before, as far as is known here. So the join asks for a word that it is off, unless it is run on the state folder that %s already has.\n", name, name)
 	}
 	fmt.Fprintf(stdout, "\nTo see on the builder's page what %s runs, make a token for it too:\n  reef instance-token add --state <the builder's state folder> --name %s --out %s.token\n", name, name, name)
 	return nil
@@ -239,6 +239,12 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdin io.Reader, s
 			return fmt.Errorf("%s isn't the system repo of the builder that %s was: the newest go-ahead saved there is of another system, or doesn't name %s", was, j.Instance, j.Instance)
 		case last.Builder == "" || last.Builder == j.Instance:
 			return fmt.Errorf("%s is still the builder, by what is saved in %s. If another one took over, start reef serve here once as before, with --builder-key <the new builder's .pub file>: it sees that on the git server", j.Instance, was)
+		}
+		// A copy of another builder's repo says all of the above too.
+		if own, err := ownIn(context.Background(), was); err != nil {
+			return err
+		} else if own.Builder != j.Instance || own.System != j.System {
+			return fmt.Errorf("%s isn't the system repo of the builder that %s was: the last go-ahead that its own builder signed there isn't one of %s", was, j.Instance, j.Instance)
 		}
 		if _, err := os.Stat(filepath.Join(state, "serve.lock")); err != nil {
 			return fmt.Errorf("--state %s isn't the state folder of a reef serve: %w", state, err)

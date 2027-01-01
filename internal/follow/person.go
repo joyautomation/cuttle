@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/joyautomation/reef/internal/goahead"
@@ -154,14 +156,46 @@ func (d *Dir) plan(j Join, o JoinOpts) (joinPlan, error) {
 	}
 	var doubt Doubt
 	if serr != nil {
-		// Who joined here and lost the state can have moved since. A file says first also when it is used again.
-		_, err := os.Lstat(d.file(stateFile))
-		ran := had || !errors.Is(err, fs.ErrNotExist)
-		doubt.Taken = (!j.First || ran) && !o.WasBuilder
+		// Who joined here and lost the state can have moved since. A file says first also when it is used again, and
+		// one that lay for more than a day may have been used elsewhere meanwhile.
+		old := o.Now.Sub(j.Made) > OldFile
+		doubt.Taken = (!j.First || old || had || d.ran()) && !o.WasBuilder
 	} else if !d.isConfirmed(saved) { // Join makes a new marker, and the sign of a copy would be gone
 		doubt.Copy = d.restored(saved)
 	}
 	return joinPlan{s, b, old.hash, out, doubt}, nil
+}
+
+// ran reports whether an instance may have run here, by what is left of it: its state, a marker of a save, or a repo
+// that got a version. A repo as the join makes it, before it saves, says nothing. What can't be read counts.
+func (d *Dir) ran() bool {
+	if _, err := os.Lstat(d.file(stateFile)); !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	ents, err := os.ReadDir(d.path)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), markerPrefix) {
+			return true
+		}
+	}
+	if info, err := os.Lstat(filepath.Join(d.Repo(), "packed-refs")); err == nil && info.Size() > 0 || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	got := false
+	err = filepath.WalkDir(filepath.Join(d.Repo(), "refs"), func(_ string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !e.IsDir() {
+			got = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return got || err != nil && !errors.Is(err, fs.ErrNotExist)
 }
 
 func sameKeys(a, b []goahead.PublicKey) bool {

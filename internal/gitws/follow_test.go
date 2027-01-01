@@ -117,6 +117,44 @@ func TestOthersMayRun(t *testing.T) {
 	want(one, "one box, the go-ahead gone", false, "a")
 }
 
+// Each of instances and assign counts when it can be read, whatever the other is. A version whose instances can't be
+// read may have named two.
+func TestOddInstances(t *testing.T) {
+	for name, odd := range map[string]string{
+		"a map":                "instances: {a: 1, b: 2}\n",
+		"a name is a map":      "instances: [{name: {x: 1}}, {name: b}]\n",
+		"a list of lists":      "instances: [[a], [b]]\n",
+		"a word":               "instances: many\n",
+		"a name that's a list": "instances: [{name: [a, b]}]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, c1 := newRepo(t, map[string]string{"system.yaml": "instances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"})
+			c2 := seed(t, r, c1, map[string]string{"system.yaml": odd + "assign: [{unit: lift, on: b}]\n"}, nil)
+			c3 := seed(t, r, c2, map[string]string{"system.yaml": "instances: [{name: a}]\nassign: [{unit: lift, on: a}]\n"}, nil)
+			if got, err := r.Homes(ctx, c3); err != nil || !reflect.DeepEqual(got["lift"], map[string]bool{"a": true, "b": true}) {
+				t.Errorf("homes %v %v", got, err)
+			}
+			if got, err := r.OthersMayRun(ctx, c3); err != nil || !got {
+				t.Errorf("others %v %v", got, err)
+			}
+			if got, err := r.EverNamed(ctx, c3); err != nil || !slices.Equal(got, []string{"a"}) {
+				t.Errorf("named %v %v", got, err)
+			}
+			// And the other way round: an assign that can't be read hides no name.
+			c4 := seed(t, r, c3, map[string]string{"system.yaml": "instances: [{name: a}, {name: c}]\nassign: {lift: c}\n"}, nil)
+			if got, err := r.EverNamed(ctx, c4); err != nil || !slices.Equal(got, []string{"a", "c"}) {
+				t.Errorf("named %v %v", got, err)
+			}
+		})
+	}
+	// Without instances at all, a version names none: that is no doubt.
+	r, c1 := newRepo(t, map[string]string{"system.yaml": "instances: [{name: a}]\n"})
+	c2 := seed(t, r, c1, map[string]string{"system.yaml": "assign: [{unit: lift, on: a}]\n"}, nil)
+	if got, err := r.OthersMayRun(ctx, c2); err != nil || got {
+		t.Errorf("no instances: %v %v", got, err)
+	}
+}
+
 // What a killed fetch leaves is gone at the next start, and what is obeyed stays.
 func TestSweepFetch(t *testing.T) {
 	r, c1 := newRepo(t, assign("a"))

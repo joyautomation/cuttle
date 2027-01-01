@@ -1038,6 +1038,18 @@ func TestTheOldBuilderComesBack(t *testing.T) {
 	token(true, "a.token")
 	repoB := filepath.Join(p.state, "follow", "system.git")
 	p.run(true, "instance", "add", "a", "--repo", repoB, "--signing-key", key+".pub", "--builder-key", p.key+".pub", "--out", filepath.Join(p.tmp, "a.join"))
+	// Nobody on b knows to whom a gave files: a name that is new to b isn't the first one either.
+	var list []byte
+	waitFor(t, "b's list", 30*time.Second, func() bool {
+		list, _ = os.ReadFile(filepath.Join(repoB, "joined.json"))
+		return list != nil
+	})
+	if !strings.Contains(string(list), `"any": true`) {
+		t.Errorf("b's list: %s", list)
+	}
+	if first, err := follow.OpenGiven(repoB).Give("new"); err != nil || first {
+		t.Errorf("a new name on b: first %v, %v", first, err)
+	}
 	if said := back(false); !strings.Contains(said, "a is still the builder, by what is saved") {
 		t.Errorf("a join before it knows: %s", said)
 	}
@@ -1074,6 +1086,10 @@ func TestTheOldBuilderComesBack(t *testing.T) {
 	// Another repo than that of this folder's builder, which also says that b builds.
 	if said := p.run(false, "instance", "join", filepath.Join(p.tmp, "a.join"), "--state", p.e2e.state, "--was-builder", p.otherRepo()); !strings.Contains(said, "isn't the system repo of the builder that a was") {
 		t.Errorf("a join with another repo: %s", said)
+	}
+	// The repo of the builder that took over, or any copy of it: its own last go-ahead isn't one that a signed.
+	if said := p.run(false, "instance", "join", filepath.Join(p.tmp, "a.join"), "--state", p.e2e.state, "--was-builder", repoB); !strings.Contains(said, "isn't the system repo of the builder that a was") {
+		t.Errorf("a join with the new builder's repo: %s", said)
 	}
 	p.run(true, "runner-token", "add", "--state", p.e2e.state, "--name", "r", "--out", filepath.Join(p.tmp, "old.token"))
 

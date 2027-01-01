@@ -258,6 +258,7 @@ func (r *Repo) OthersMayRun(ctx context.Context, commit string) (bool, error) {
 	}
 	two := false
 	err = r.everySystem(ctx, commit, func(v anySystem) {
+		two = two || v.oddInstances // it may have named two
 		for _, i := range v.Instances {
 			two = two || i.Name != v.Instances[0].Name
 		}
@@ -266,10 +267,30 @@ func (r *Repo) OthersMayRun(ctx context.Context, commit string) (bool, error) {
 }
 
 // anySystem is what is read of a version of system.yaml whatever rules it breaks: an older one can break a rule that
-// came later.
+// came later. Each key counts when it can be read, whatever the other is.
 type anySystem struct {
-	Instances []struct{ Name string }
-	Assign    []struct{ Unit, On string }
+	Instances    []struct{ Name string }
+	Assign       []struct{ Unit, On string }
+	oddInstances bool // there are instances, and they can't be read
+}
+
+// readSystem reads data. ok: it is YAML, with a mapping at the top.
+func readSystem(data []byte) (v anySystem, ok bool) {
+	var top map[string]any
+	if yamlfile.Unmarshal(data, &top) != nil {
+		return v, false
+	}
+	var i struct{ Instances []struct{ Name string } }
+	if yamlfile.Unmarshal(data, &i) != nil {
+		v.oddInstances = true
+	} else {
+		v.Instances = i.Instances
+	}
+	var a struct{ Assign []struct{ Unit, On string } }
+	if yamlfile.Unmarshal(data, &a) == nil {
+		v.Assign = a.Assign
+	}
+	return v, true
 }
 
 // everySystem calls look with each version of system.yaml up to commit, once. One that isn't YAML never ran, and is
@@ -298,8 +319,7 @@ func (r *Repo) everySystem(ctx context.Context, commit string, look func(anySyst
 		}
 	}
 	return r.catBlobs(ctx, keys, ents, func(_ string, _ entry, data []byte) error {
-		var v anySystem
-		if yamlfile.Unmarshal(data, &v) == nil {
+		if v, ok := readSystem(data); ok {
 			look(v)
 		}
 		return nil

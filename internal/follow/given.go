@@ -82,13 +82,16 @@ func (g Given) alone(do func() error) error {
 
 // Before is what a repo says of the time before there was a list.
 type Before struct {
-	Signed bool     // there is a go-ahead: without one nobody could join
-	Later  bool     // another builder signed before this one, or that can't be read
-	Named  []string // every instance that a version named
+	Signed bool // a go-ahead is saved here: without one nobody could join
+	// Alone: the git server was heard, and neither it nor this repo has a go-ahead. Nobody can have joined.
+	Alone bool
+	Later bool     // another builder signed before this one, or that can't be read
+	Named []string // every instance that a version, or a saved go-ahead, named
 }
 
-// Start makes the list, if there is none that can be read. It must come before the first go-ahead is signed: after that,
-// a new system looks like one from before the list.
+// Start makes the list, if there is none that can be read and the repo can tell who may have joined: a go-ahead is
+// saved, or Alone. Without a go-ahead, it must be made before the first one is signed: after that, a new system looks like
+// one from before the list. Until there is one, nobody is first.
 func (g Given) Start(before func() (Before, error)) error {
 	return g.alone(func() error {
 		_, was := g.read()
@@ -98,6 +101,9 @@ func (g Given) Start(before func() (Before, error)) error {
 		b, err := before()
 		if err != nil {
 			return err
+		}
+		if !b.Signed && !b.Alone {
+			return nil // the git server may have a go-ahead that this repo lacks: a copy of the repo has no refs/reef
 		}
 		s := givenSaved{Any: b.Later, Instances: []string{}}
 		if b.Signed || !errors.Is(was, fs.ErrNotExist) {
@@ -113,7 +119,7 @@ func (g Given) Give(name string) (first bool, err error) {
 	err = g.alone(func() error {
 		s, err := g.read()
 		if err != nil || slices.Contains(s.Instances, name) {
-			return nil // without a list anybody may have: the next start of serve makes one, with all names in it
+			return nil // without a list anybody may have: a later start of serve makes one, with all names in it
 		}
 		s.Instances = append(s.Instances, name)
 		if err := g.save(s); err != nil {

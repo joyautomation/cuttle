@@ -87,6 +87,7 @@ type signing struct {
 	// took the last one, or none was tried.
 	notTaken string
 	step     func(name string) // tests: called after each step
+	first    func(ctx context.Context)
 }
 
 // Sign makes the remote sign: from now on a push of main takes a go-ahead along. others
@@ -98,6 +99,15 @@ func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.P
 	}
 	r.sign = &signing{store: store, key: key, keys: keys, logf: logf, now: time.Now, others: len(others) > 0, step: func(string) {}}
 	return nil
+}
+
+// BeforeFirst has f called whenever the git server was heard, and neither it nor the system repo has a go-ahead: before
+// the first one is signed, with no other push or look at the server in between. Call it after Sign, before the first
+// look.
+func (r *Remote) BeforeFirst(f func(ctx context.Context)) {
+	if r.sign != nil {
+		r.sign.first = f
+	}
 }
 
 // several reports whether a system of these instances can have a reader of the go-aheads,
@@ -338,6 +348,9 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (_ known, e
 		}
 	}
 	if srv.goAhead == last.oid {
+		if last.oid == "" && s.first != nil {
+			s.first(ctx)
+		}
 		return last, nil
 	}
 	if srv.goAhead == "" {
