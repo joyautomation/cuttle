@@ -36,8 +36,8 @@ func newRoleVersions(v versions) *roleVersions {
 	return r
 }
 
-// turn has every call from here on answered by v.
-func (r *roleVersions) turn(v versions) { r.now.Store(&v) }
+// turn has every call from here on answered by v, and gives what answered before.
+func (r *roleVersions) turn(v versions) (was versions) { return *r.now.Swap(&v) }
 
 func (r *roleVersions) Export(ctx context.Context, commit, dst string) error {
 	return r.now.Load().Export(ctx, commit, dst)
@@ -59,8 +59,9 @@ func (r *roleVersions) UnitTree(ctx context.Context, commit, unit string) (strin
 	return r.now.Load().Repo.UnitTree(ctx, commit, unit)
 }
 
-// give has nauts and inst ask r. Before either is used.
-func (r *roleVersions) give(nauts *serve.NautHost, inst *instance.Instance) {
+// give has nauts and inst ask r, and gives it. Before either is used.
+func (r *roleVersions) give(nauts *serve.NautHost, inst *instance.Instance) *roleVersions {
 	nauts.Export, nauts.Changes, nauts.Gaps = r.Export, r.Changes, r.Gaps
 	inst.Rec.Changes, inst.Rec.Cuts, inst.UnitTree = r.Changes, r.Cuts, r.UnitTree
+	return r
 }

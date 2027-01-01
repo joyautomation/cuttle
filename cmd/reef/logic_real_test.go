@@ -76,7 +76,7 @@ func newRealEnv(t *testing.T) *realEnv {
 	}
 	git("init", "-q", "-b", "main")
 	e := &realEnv{t: t, ctx: ctx, nautPath: nautPath, work: work, repo: repo, git: git}
-	d, err := newDeps(ctx, repo, state, sb.Runner, t.Logf)
+	d, err := newDeps(ctx, repo, state, "git", sb.Runner, t.Logf)
 	if err != nil {
 		skipUnlessLocal(t, "newDeps: %v", err)
 	}

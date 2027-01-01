@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,7 @@ import (
 
 type buildOpts struct {
 	Name, Repo, State string
+	Scratch           string // of the repo, in State; "": git
 	Origin            string // the front's
 	Host              net.IP // where the front listens
 	Sandbox           *sandboxSet
@@ -68,6 +70,8 @@ type building struct {
 
 	runners net.Listener // listen; nil: none
 
+	promoted *api.Promoted // for the page; nil: it was started as the builder
+
 	told []byte // the status that the pages got last
 }
 
@@ -94,7 +98,7 @@ func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 		fmt.Fprintln(os.Stderr, "reef serve: WARNING: personal access tokens:", err)
 	}
 	var err error
-	if b.deps, err = newDeps(ctx, o.Repo, o.State, o.Sandbox.Runner, b.tokens.Logf); err != nil {
+	if b.deps, err = newDeps(ctx, o.Repo, o.State, cmp.Or(o.Scratch, "git"), o.Sandbox.Runner, b.tokens.Logf); err != nil {
 		return nil, err
 	}
 	if err := giveKeys(o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf); err != nil {
@@ -197,9 +201,14 @@ func (b *building) start(ctx context.Context, plant contract.Applier) error {
 	if err != nil {
 		return fmt.Errorf("starting the units: %w", err)
 	}
-	b.svc.Builder.Started(plan, res)
-	b.svc.Builder.LinksOff = b.o.LinksOff
+	b.began(plan, res)
 	return nil
+}
+
+// began tells the builder how its units started. Before run.
+func (b *building) began(p builder.StartPlan, res contract.ApplyResult) {
+	b.svc.Builder.Started(p, res)
+	b.svc.Builder.LinksOff = b.o.LinksOff
 }
 
 // run starts the builder's loop and what goes beside it, each in loop, all until ctx ends. After start, so a
@@ -273,7 +282,7 @@ func (b *building) role() front.Role {
 		Instance: func(ctx context.Context) api.InstanceStatus {
 			st := b.inst.Status(ctx)
 			st.Stub = b.o.Fake // the fake agent is a stand-in
-			st.Instances = b.others(ctx)
+			st.Instances, st.Promoted = b.others(ctx), b.promoted
 			return b.svc.WithRunners(st)
 		},
 		Runner: onFront, Instances: instancesOnFront,
@@ -327,7 +336,7 @@ func (b *building) close() {
 // (polling, blocked, lease, budget) goes out when it moves.
 func (b *building) tell(ctx context.Context) {
 	st := b.svc.WithRunners(b.inst.Status(ctx))
-	st.Instances = b.others(ctx)
+	st.Instances, st.Promoted = b.others(ctx), b.promoted
 	if now, err := json.Marshal(unticked(st)); err == nil && !bytes.Equal(now, b.told) {
 		b.told = now
 		b.svc.PublishInstance(st)

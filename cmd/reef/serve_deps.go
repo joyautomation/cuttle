@@ -105,9 +105,9 @@ func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (bu
 
 // newDeps opens the system repo (a bare repo made by gitws.Init, owned by us
 // with mode 0700) and the request store. The caller holds serve.LockState:
-// opening the repo changes files.
-func newDeps(ctx context.Context, repo, state string, runner sandbox.Runner, logf func(string, ...any)) (*deps, error) {
-	r, err := gitws.Open(ctx, repo, filepath.Join(state, "git"), logf)
+// opening the repo changes files. scratch is the repo's folder in state, "git" but where another one has that.
+func newDeps(ctx context.Context, repo, state, scratch string, runner sandbox.Runner, logf func(string, ...any)) (*deps, error) {
+	r, err := gitws.Open(ctx, repo, filepath.Join(state, scratch), logf)
 	if err != nil {
 		return nil, fmt.Errorf("system repo %s: %w", repo, err)
 	}

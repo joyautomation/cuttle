@@ -133,7 +133,7 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 		return k, err
 	}
 	if key.Builder != name {
-		return k, fmt.Errorf("--signing-key is the key of %s, and this instance is %s (REEF_INSTANCE)", key.Builder, name)
+		return k, fmt.Errorf("--signing-key is the key of %s, and this instance is %s", key.Builder, name)
 	}
 	k.key = key
 	for _, p := range *f.builderKeys {

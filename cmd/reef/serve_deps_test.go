@@ -105,7 +105,7 @@ func TestNewService(t *testing.T) {
 		t.Skipf("gitws.Init: %v", err)
 	}
 	var said []string
-	d, err := newDeps(ctx, repo, state, &sandbox.Bwrap{}, func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) })
+	d, err := newDeps(ctx, repo, state, "git", &sandbox.Bwrap{}, func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) })
 	if err != nil {
 		t.Skipf("newDeps: %v", err)
 	}

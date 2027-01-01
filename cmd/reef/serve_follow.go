@@ -114,6 +114,9 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		logf("reef serve: uploads that were left: %v", err)
 	}
 	dir := follow.OpenDir(state)
+	if err := dir.DropAsks(); err != nil { // before anything looks for one
+		return fail(1, fmt.Errorf("what an earlier reef builder promote left can't be removed: %w", err))
+	}
 	fo := &follow.Follower{Dir: dir, Poll: *f.poll, Logf: logf}
 	if err := fo.Open(); err != nil {
 		return fail(2, err)
@@ -146,6 +149,12 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		return fail(2, err)
 	}
 	keepPort(pool, o.addr, "--addr")
+	// Nobody listens there until this instance is made the builder, and then no unit may have it.
+	runnerAddr, err := runnerListenAddr(o.addr, "")
+	if err != nil {
+		return fail(2, err)
+	}
+	keepPort(pool, runnerAddr, "the runners' address")
 	linksAt, oldNaut, err := linkBroker(ctx, o.linkBroker, naut)
 	if err != nil {
 		return fail(2, err)
@@ -158,11 +167,15 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Sup: sup, Ctx: ctx, Repeat: true, LinkBroker: linksAt, LinksOldNaut: oldNaut, LinksFit: linksFit(naut)}
 	inst := &instance.Instance{Name: name, StateDir: state, Host: at.host, FrontOrigin: at.origin, Pool: pool, Sup: sup, Nauts: nauts,
 		Rec: &reconcile.Reconciler{Host: nauts, Instance: name}, Naut: watch}
-	newRoleVersions(versions{fo.Export, repo}).give(nauts, inst)
+	roles := newRoleVersions(versions{fo.Export, repo}).give(nauts, inst)
 	var signIn atomic.Pointer[front.Front]
 	guardPorts(inst, at.signInAll, &signIn, logf)
 	defer inst.Close()
 	fo.Plant = followedPlant{inst, nauts}
+
+	// What becomes the builder, when a person says so.
+	lead := &leading{builderParts: builderParts{name: name, state: state, naut: o.naut, origin: at.origin, host: net.ParseIP(at.host), addr: o.addr, runnerAddr: runnerAddr,
+		linksOff: whyLinksOff(linksAt, oldNaut), dir: dir}, fo: fo, repo: repo, inst: inst, nauts: nauts, roles: roles, logf: logf}
 
 	// The page comes before the units: it says why none starts.
 	status := func(ctx context.Context) api.InstanceStatus {
@@ -170,6 +183,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		if reports != nil {
 			n.Reports, n.Requests = reports.News(), true
 		}
+		n.CantBuild = lead.cantBuild()
 		st.Follows, st.Runners = &n, []api.RunnerStatus{}
 		return st
 	}
@@ -188,16 +202,28 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	srv := &http.Server{Handler: fr.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
 
+	following, left := context.WithCancel(ctx)
 	var all sync.WaitGroup
+	lead.front, lead.left, lead.loop = fr, left, &all
+	defer func() {
+		if b := lead.now.Load(); b != nil {
+			b.deps.Store.Close()
+		}
+	}()
 	defer all.Wait() // before inst.Close stops the units, so nothing starts one after it
 	defer stop()
 	all.Go(func() { <-ctx.Done(); srv.Close() })
 	all.Go(func() {
+		if lead.start(ctx) {
+			lead.watch(ctx)
+			return
+		}
 		fo.Start(ctx)
+		all.Go(func() { lead.watch(ctx) })
 		fo.Run(ctx)
 	})
 	if reports != nil {
-		all.Go(func() { reports.Run(ctx) })
+		all.Go(func() { reports.Run(following) })
 	}
 	all.Go(func() {
 		nautVer := ""
@@ -213,6 +239,10 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 				return
 			case <-t.C:
 				inst.Refresh()
+				if b := lead.now.Load(); b != nil {
+					b.tell(ctx)
+					continue
+				}
 				st := status(ctx)
 				if reports != nil && ctx.Err() == nil {
 					reports.Tell(reportOf(fo, st, nautVer))

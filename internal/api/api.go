@@ -878,9 +878,19 @@ type InstanceStatus struct {
 	// Follows is there on an instance that runs what another one, the builder, has signed.
 	// Requests are approved on the builder then, and not here.
 	Follows *Follows `json:"follows,omitempty"`
+	// Promoted is there on an instance that followed another one and was made the builder by a person, while its service
+	// still starts it as one that follows.
+	Promoted *Promoted `json:"promoted,omitempty"`
 	// Instances are the ones that follow this builder, by name, as they report themselves.
 	// They are on GET /instance and its event only, which no unit's page can read.
 	Instances []ReportedInstance `json:"instances,omitempty"`
+}
+
+// Promoted is who made this instance the builder, and how it builds.
+type Promoted struct {
+	By   string    `json:"by"` // the name that the person gave: nobody has checked it
+	At   time.Time `json:"at"`
+	NoCI bool      `json:"no_ci,omitempty"` // the person said that the git server has no CI to wait for
 }
 
 // The values of ReportedInstance.Heard.
@@ -999,6 +1009,9 @@ type Follows struct {
 	Waiting       string `json:"waiting,omitempty"` // why no unit is started, and what to do
 	Refused       string `json:"refused,omitempty"` // why the server's newest go-ahead is not obeyed
 	Trouble       string `json:"trouble,omitempty"` // why it can't be had now
+	// CantBuild is why nobody builds now: this instance signed the newest go-ahead, so it is the builder, and it can't
+	// work as one. Its units run.
+	CantBuild string `json:"cant_build,omitempty"`
 	// NextTry is before when nothing new is fetched, after a go-ahead that was refused or couldn't be had.
 	NextTry *time.Time `json:"next_try,omitempty"`
 	// Reports is there when this instance tells the builder what it runs.

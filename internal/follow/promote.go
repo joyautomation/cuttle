@@ -33,6 +33,7 @@ type Promoter interface {
 type Found struct {
 	Record goahead.Record
 	Hash   string
+	Commit string // that the server has it in
 	// Main is the version in Record that has all the others in it. The new builder goes on from it.
 	Main string
 }
@@ -69,7 +70,7 @@ func (f *Follower) Promote(ctx context.Context, key *goahead.PrivateKey, repo Pr
 	if err != nil {
 		return r, false, err
 	}
-	if err := word(Found{now, hash, main}); err != nil {
+	if err := word(Found{now, hash, tip, main}); err != nil {
 		return r, false, err
 	}
 	if at, err := f.Server.Tip(ctx); err != nil {

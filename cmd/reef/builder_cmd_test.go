@@ -7,6 +7,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/goahead"
 )
 
@@ -46,9 +49,13 @@ func TestBuilderPromoteCommand(t *testing.T) {
 			t.Fatalf("%v: %s", args, out.String())
 		}
 	}
+	naut := at("naut")
+	if err := os.WriteFile(naut, []byte(fakeNaut), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	run := func(in, state, key string) (int, string) {
 		var out bytes.Buffer
-		code := builderCmd(t.Context(), []string{"promote", "--state", state, "--signing-key", key, "--remote", "file://" + server, "--remote-token-file", at("token")},
+		code := builderCmd(t.Context(), []string{"promote", "--state", state, "--signing-key", key, "--remote", "file://" + server, "--remote-token-file", at("token"), "--by", "ann", "--remote-no-ci", "--naut", naut},
 			strings.NewReader(in), &out, &out)
 		return code, out.String()
 	}
@@ -57,7 +64,7 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	}
 	before := refs()
 
-	for _, args := range [][]string{nil, {"x"}, {"promote"}, {"promote", "--state", at("s"), "--signing-key", at("b"), "--remote", "file://" + server}} {
+	for _, args := range [][]string{nil, {"x"}, {"promote"}, {"promote", "--state", at("s"), "--signing-key", at("b"), "--remote", "file://" + server, "--remote-token-file", at("token"), "--remote-no-ci"}, {"promote", "--state", at("s"), "--signing-key", at("b"), "--remote", "file://" + server, "--remote-token-file", at("token"), "--by", "ann"}} {
 		var out bytes.Buffer
 		if code := builderCmd(t.Context(), args, strings.NewReader("b\n"), &out, &out); code != 2 || !strings.Contains(out.String(), "usage: reef builder promote") {
 			t.Errorf("%v: %d %s", args, code, out.String())
@@ -65,7 +72,7 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	}
 	for _, bad := range []struct{ state, key, say string }{
 		{at("none"), at("b"), "no such file"},
-		{at("s"), at("a"), "the key is that of a"},
+		{at("s"), at("a"), "is the key of a, and this instance is b"},
 		{at("s"), at("b.pub"), ""},
 	} {
 		if code, out := run("b\n", bad.state, bad.key); code != 1 || !strings.Contains(out, bad.say) || strings.Contains(out, "type its name") {
@@ -86,8 +93,10 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, out := run("b\n", at("s"), at("b")); code != 1 || strings.Contains(out, "type its name") {
-		t.Errorf("beside a running serve: %d %s", code, out)
+	var late bytes.Buffer
+	if err := promote(t.Context(), promoteOpts{state: at("s"), wait: 300 * time.Millisecond, builds: follow.Builds{By: "ann", SigningKey: at("b"), Remote: "file://" + server, TokenFile: at("token"), NoCI: true}},
+		strings.NewReader("b\n"), &late, &late); err == nil || !strings.Contains(err.Error(), "didn't take it up, and nothing was signed") || late.Len() > 0 {
+		t.Errorf("beside a serve that doesn't heed it: %v %s", err, late.String())
 	}
 	lock.Close()
 	for _, in := range []string{"", "\n", "a\n", "yes\n"} {
@@ -109,6 +118,7 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	}
 	refusedBy, said := run("b\n", at("s"), at("b"))
 	_, said, _ = strings.Cut(said, "type its name: ")
+	said = regexp.MustCompile(`(?m)^gitws: syncing the disk of .*\n`).ReplaceAllString(said, "") // on some file systems
 	if refusedBy != 1 || !strings.Contains(said, "b is not the builder") || !strings.Contains(said, "b is the builder now") || strings.ContainsAny(said, "\x1b\r") || strings.Count(said, "\n") != 1 {
 		t.Errorf("a server that refuses: %d %q", refusedBy, said)
 	}
@@ -220,7 +230,7 @@ func TestAPromoteMovesNoController(t *testing.T) {
 	}
 	main := gitOut(t, p.server, "rev-parse", "main")
 	var out bytes.Buffer
-	if code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server, "--remote-token-file", p.tokenFile},
+	if code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server, "--remote-token-file", p.tokenFile, "--by", "ann", "--remote-no-ci", "--naut", p.naut},
 		strings.NewReader("b\n"), &out, &out); code != 0 {
 		t.Fatalf("%d %s", code, out.String())
 	}
@@ -249,4 +259,96 @@ func TestAPromoteMovesNoController(t *testing.T) {
 		t.Errorf("the newest go-ahead: %s", rec)
 	}
 	same("after an approval on a")
+}
+
+// An instance becomes the builder while its serve and its controllers run: they are the same processes before and after
+// it, and so at the next start, which is as a service does it, with --follow.
+func TestAPromoteInPlace(t *testing.T) {
+	p := newPair(t)
+	key := filepath.Join(filepath.Dir(p.key), "b")
+	p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
+	p.run(true, "instance", "add", "b", "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, "b.join"))
+	p.join()
+	f, onB := p.follow()
+	waitFor(t, "b to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 })
+	runs := began(t, p.state)
+	if len(runs) == 0 {
+		t.Fatal("nothing runs on b")
+	}
+	same := func(when string) {
+		t.Helper()
+		if now := began(t, p.state); !slices.Equal(now, runs) {
+			t.Errorf("%s: b runs %v, ran %v", when, now, runs)
+		}
+	}
+	// The old builder is lost.
+	syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
+	<-p.builder.done
+
+	command := func(in, token string) (int, string) {
+		var out bytes.Buffer
+		code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server,
+			"--remote-token-file", token, "--by", "ann", "--remote-no-ci"}, strings.NewReader(in), &out, &out)
+		return code, out.String()
+	}
+	refs := gitOut(t, p.server, "for-each-ref")
+	if code, out := command("b\n", key); code != 1 || !strings.Contains(out, "token") {
+		t.Errorf("with a wrong token file: %d %s", code, out)
+	}
+	if code, out := command("no\n", p.tokenFile); code != 1 || !strings.Contains(out, "not confirmed: nothing was signed") {
+		t.Errorf("without a yes: %d %s", code, out)
+	}
+	if now := gitOut(t, p.server, "for-each-ref"); now != refs {
+		t.Errorf("signed without a yes: %s", now)
+	}
+	if st := p.status(onB); st.Follows == nil || st.Follows.CantBuild != "" || p.edits(onB) != 0 {
+		t.Errorf("it doesn't follow as before: %+v", st)
+	}
+	same("after two that were refused")
+
+	code, out := command("b\n", p.tokenFile)
+	if code != 0 || !strings.Contains(out, "b is the builder now") {
+		t.Fatalf("%d %s\n%s", code, out, f.out)
+	}
+	status := func(c *client) (st api.InstanceStatus) {
+		code, b := c.do("GET", "/_reef/api/instance", "", nil)
+		if err := json.Unmarshal(b, &st); err != nil || code != http.StatusOK {
+			t.Fatalf("instance: %d %s", code, b)
+		}
+		return st
+	}
+	runsAll := func(c *client) bool {
+		us := status(c).Units
+		return len(us) == 1 && us[0].Unit == "well" && us[0].Healthy && us[0].Commit == gitOut(t, p.server, "rev-parse", "main")
+	}
+	builds := func(c *client) bool {
+		st := status(c)
+		return st.Follows == nil && st.Promoted != nil && st.Promoted.By == "ann" && st.Promoted.NoCI
+	}
+	if !builds(onB) { // with the sign-in from before
+		t.Errorf("b's page: %+v\n%s", status(onB), f.out)
+	}
+	same("after the promote")
+	if code, out := command("", p.tokenFile); code != 0 || !strings.Contains(out, "b is the builder already") {
+		t.Errorf("once more: %d %s", code, out)
+	}
+	if rec := gitOut(t, p.server, "cat-file", "blob", "refs/reef/go:go.json"); !strings.Contains(rec, `"builder":"b"`) || !strings.Contains(rec, `"term":2`) {
+		t.Errorf("the newest go-ahead: %s", rec)
+	}
+	if got, want := gitOut(t, filepath.Join(p.state, "follow", "system.git"), "rev-parse", "main"), gitOut(t, p.server, "rev-parse", "main"); got != want {
+		t.Errorf("b goes on from %s, the server has %s", got, want)
+	}
+	first := gitOut(t, p.server, "rev-parse", "refs/reef/go")
+
+	// As the service starts it again. Nothing new is signed for that.
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	f, onB = p.follow()
+	waitFor(t, "b to build again", 60*time.Second, func() bool { return builds(onB) })
+	if !runsAll(onB) || len(began(t, p.state)) != len(runs) {
+		t.Errorf("its units don't run as before: %+v\n%s", status(onB), f.out)
+	}
+	if now := gitOut(t, p.server, "rev-parse", "refs/reef/go"); now != first {
+		t.Errorf("a start signed %s after %s", now, first)
+	}
 }

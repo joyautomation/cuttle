@@ -177,3 +177,12 @@ func (d *Dir) Builders() []goahead.PublicKey {
 	}
 	return slices.Clone(id.builders)
 }
+
+// Name is the name of the instance that joined here.
+func (d *Dir) Name() (string, error) {
+	id, err := d.identity()
+	if err != nil {
+		return "", fmt.Errorf("%s isn't the state folder of an instance that joined: %w", d.path, err)
+	}
+	return id.instance, nil
+}
