@@ -984,7 +984,9 @@ func TestTheWayOutOfASplit(t *testing.T) {
 	// c joins again with a file from b.
 	files := func(name, pub string) string {
 		at := filepath.Join(p.tmp, name+"-again.join")
-		p.run(true, "instance", "add", name, "--repo", filepath.Join(p.state, "follow", "system.git"), "--signing-key", key+".pub", "--builder-key", pub, "--out", at)
+		if said := p.run(true, "instance", "add", name, "--repo", filepath.Join(p.state, "follow", "system.git"), "--signing-key", key+".pub", "--builder-key", pub, "--out", at); !strings.Contains(said, "Another machine may have joined as "+name+" before") {
+			t.Errorf("a promoted builder can't know whom the old one gave files: %s", said)
+		}
 		return at
 	}
 	again := files("c", p.key+".pub")

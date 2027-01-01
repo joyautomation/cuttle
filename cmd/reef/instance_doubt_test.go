@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
 )
 
@@ -74,6 +76,59 @@ func TestAJoinUnderANameThatMayBeTaken(t *testing.T) {
 	if code, out := run("", "join", at("b.join"), "--state", at("s")); code != 1 || !strings.Contains(out, asksTaken) {
 		t.Errorf("the state is lost: %d %s", code, out)
 	}
+}
+
+// What a builder's first start with a list takes from its repo.
+func TestTheListOfWhoGotAFile(t *testing.T) {
+	t.Parallel()
+	k, err := goahead.NewKey("a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := signedRepo(t, k, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: []\nroles: [{role: builder, on: a}]\n")
+	r, err := gitws.Open(t.Context(), dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(name string, signed, later bool) {
+		t.Helper()
+		if x, err := beforeList(t.Context(), r); err != nil || x.Signed != signed || x.Later != later || !slices.Equal(x.Named, []string{"a", "b"}) {
+			t.Errorf("%s: %+v %v", name, x, err)
+		}
+	}
+	want("the system's first builder", true, false)
+	refs, err := r.GoRefs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := gitOut(t, dir, "rev-parse", "main")
+	data, sig, err := r.ReadGoAhead(t.Context(), refs["go"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		name   string
+		record []byte
+	}{
+		{"another one came before", bytes.Replace(data, []byte(`"term":1`), []byte(`"term":2`), 1)},
+		{"it can't be read", []byte("{")},
+	} {
+		if bytes.Equal(x.record, data) {
+			t.Fatalf("no term in %s", data)
+		}
+		c, err := r.WriteGoAhead(t.Context(), x.record, sig, []string{main})
+		if err == nil {
+			err = r.SetGoRef(t.Context(), "go", c)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(x.name, true, true)
+	}
+	if err := r.DropGoRef(t.Context(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	want("no go-ahead yet", false, false)
 }
 
 // Real serves. The first file for a name asks nothing. The second one does, while the machine that took the first runs
