@@ -83,6 +83,8 @@ type Follower struct {
 	moved  bool   // the units had their turn for the hold, since this start and since the click
 
 	clicks  chan click
+	over    chan struct{} // closed when the loop has done its last (Between)
+	ended   bool          // the same, for the loop itself
 	cmu     sync.Mutex
 	waiting int    // clicks that the loop hasn't done
 	cutAsk  func() // ends the question to the server that is under way
@@ -137,7 +139,7 @@ func (f *Follower) Open() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w. Run reef instance join again", f.Dir.file(identityFile), err)
 	}
-	f.id, f.clicks = id, make(chan click)
+	f.id, f.clicks, f.over = id, make(chan click), make(chan struct{})
 	return nil
 }
 
@@ -268,7 +270,7 @@ func (f *Follower) begin(ctx context.Context, word bool) {
 func (f *Follower) Run(ctx context.Context) {
 	t := time.NewTicker(f.Poll)
 	defer t.Stop()
-	for {
+	for !f.ended {
 		f.turn(ctx)
 		select {
 		case <-ctx.Done():

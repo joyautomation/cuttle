@@ -402,6 +402,8 @@ func (f *Follower) person(ctx context.Context, do func(ctx context.Context) erro
 	c := click{do, make(chan error, 1)}
 	select {
 	case f.clicks <- c:
+	case <-f.over:
+		return wrongState("this instance doesn't follow a builder any more: look at the page again")
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -436,7 +438,23 @@ func (f *Follower) askUnlessClicked(ctx context.Context) (heard bool) {
 
 func (f *Follower) clicked(ctx context.Context, c click) {
 	c.done <- c.do(ctx)
-	f.apply(ctx)
+	if !f.ended {
+		f.apply(ctx)
+	}
+}
+
+// Between has the loop run do between two rounds: no version is brought to a unit meanwhile. With end the loop
+// has done its last: Run returns, the units stay as they are, and a later click is refused. do gets the loop's
+// context, so it goes on when the one who asks is gone.
+func (f *Follower) Between(ctx context.Context, do func(ctx context.Context) (end bool, err error)) error {
+	return f.person(ctx, func(ctx context.Context) error {
+		end, err := do(ctx)
+		if end {
+			f.ended = true
+			close(f.over)
+		}
+		return err
+	})
 }
 
 func wrongState(format string, a ...any) error {
