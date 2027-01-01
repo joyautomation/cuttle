@@ -490,9 +490,9 @@ func TestWhereAPlanStands(t *testing.T) {
 func TestStepKilledHalfwayIsFiledOnce(t *testing.T) {
 	e, s, id := planEnv(t)
 	e.approved(s, id)
-	s.Now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+	s.Now = func() time.Time { return time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC) }
 	e.st.Now = s.Now
-	if _, err := e.st.Update(id, func(r *store.Request) error { r.Plan.Steps[0].Request = "r-20270101-0001"; return nil }); err != nil {
+	if _, err := e.st.Update(id, func(r *store.Request) error { r.Plan.Steps[0].Request = "r-20990101-0001"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	s, err := NewService(e.st, e.b, "dev-1", nil)
@@ -500,11 +500,11 @@ func TestStepKilledHalfwayIsFiledOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	other, err := s.Create(e.ctx, front, api.CreateInput{Text: "something else"})
-	if err != nil || other.ID != "r-20270101-0002" {
+	if err != nil || other.ID != "r-20990101-0002" {
 		t.Fatalf("the next request took %s: %v", other.ID, err)
 	}
 	got, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 1})
-	if err != nil || got.ID != "r-20270101-0001" || got.Already != "" {
+	if err != nil || got.ID != "r-20990101-0001" || got.Already != "" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if again, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 1}); err != nil || again.ID != got.ID || again.Already == "" {
