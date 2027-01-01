@@ -544,6 +544,84 @@ func TestServeKilledAtEachStepOfAPromote(t *testing.T) {
 	}
 }
 
+// The old builder comes back while system.yaml still names it. It sends out nothing and says who builds, and joins over
+// its own folder, where the values that its controllers saved are. Then it follows, and reports to the new builder.
+func TestTheOldBuilderComesBack(t *testing.T) {
+	p := newPairWith(t, followedSystem, []string{"well"}, map[string]string{"units/lift/nautilus.yaml": "name: lift\nretain:\n  file: retain.json\n"})
+	key := filepath.Join(filepath.Dir(p.key), "b")
+	p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
+	p.run(true, "instance", "add", "b", "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, "b.join"))
+	p.join()
+	f, onB := p.follow()
+	waitFor(t, "b to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 })
+	token := func(ok bool, out string) string {
+		return p.run(ok, "instance-token", "add", "--state", p.state, "--name", "a", "--out", filepath.Join(p.tmp, out))
+	}
+	if said := token(false, "early.token"); !strings.Contains(said, "run this on the builder") {
+		t.Errorf("a token on one that follows: %s", said)
+	}
+	back := func(ok bool) string {
+		return p.run(ok, "instance", "join", filepath.Join(p.tmp, "a.join"), "--state", p.e2e.state, "--was-builder", p.repo)
+	}
+	stop := func(x *proc) { x.cmd.Process.Signal(syscall.SIGTERM); <-x.done }
+	stop(p.builder)
+	var out bytes.Buffer
+	if code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server,
+		"--remote-token-file", p.tokenFile, "--by", "ann", "--remote-no-ci"}, strings.NewReader("b\n"), &out, &out); code != 0 {
+		t.Fatalf("%d %s\n%s", code, out.String(), f.out)
+	}
+	token(true, "a.token")
+	repoB := filepath.Join(p.state, "follow", "system.git")
+	p.run(true, "instance", "add", "a", "--repo", repoB, "--signing-key", key+".pub", "--builder-key", p.key+".pub", "--out", filepath.Join(p.tmp, "a.join"))
+	if said := back(false); !strings.Contains(said, "a is still the builder, by what is saved") {
+		t.Errorf("a join before it knows: %s", said)
+	}
+
+	p.build = append(p.build, "--builder-key", key+".pub")
+	p.startBuilder()
+	waitFor(t, "a to see that it was replaced", 30*time.Second, func() bool { return strings.Contains(p.builder.out.String(), "b is the builder now (term 2)") })
+	// What lift saves last, in the folder that it runs in.
+	lift := func() string {
+		pids := pidsIn(t, p.e2e.state)
+		if len(pids) != 1 {
+			t.Fatalf("on a run %v", pids)
+		}
+		dir, err := os.Readlink("/proc/" + pids[0] + "/cwd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, "retain.json")
+	}
+	const values = `{"main.Level": 42}`
+	if err := os.WriteFile(lift(), []byte(values), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stop(p.builder)
+	before := gitOut(t, p.server, "rev-parse", "refs/reef/go")
+	if said := p.run(false, "instance", "join", filepath.Join(p.tmp, "a.join"), "--state", p.e2e.state); !strings.Contains(said, "--was-builder") {
+		t.Errorf("a join over it: %s", said)
+	}
+
+	q := *p
+	q.name, q.unit, q.state = "a", "lift", p.e2e.state
+	q.token = regexp.MustCompile(`REEF_TOKEN=(\S+)`).FindStringSubmatch(back(true))[1]
+	q.tell = []string{"--report", p.bOrigin, "--report-token-file", filepath.Join(p.tmp, "a.token")}
+	q.jar, _ = cookiejar.New(nil)
+	_, onA := q.follow()
+	waitFor(t, "a to follow b", 60*time.Second, func() bool { st := q.status(onA); return st.Follows.Builder == "b" && q.edits(onA) == 0 })
+	if b, err := os.ReadFile(lift()); err != nil || string(b) != values {
+		t.Errorf("lift's saved values: %q %v", b, err)
+	}
+	waitFor(t, "b to hear a", 60*time.Second, func() bool {
+		var st api.InstanceStatus
+		_, b := onB.do("GET", "/_reef/api/instance", "", nil)
+		return json.Unmarshal(b, &st) == nil && len(st.Instances) == 1 && st.Instances[0].Name == "a" && st.Instances[0].Heard == "now"
+	})
+	if now := gitOut(t, p.server, "rev-parse", "refs/reef/go"); now != before {
+		t.Error("something was signed")
+	}
+}
+
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(b []byte) (int, error) { return f(b) }

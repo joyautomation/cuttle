@@ -50,13 +50,19 @@ func newPair(t *testing.T, more ...string) *pair {
 // newPairOf is newPair with that system, whose agent edits all of these units.
 func newPairOf(t *testing.T, system string, units []string, more ...string) *pair {
 	t.Helper()
+	return newPairWith(t, system, units, nil, more...)
+}
+
+// newPairWith is newPairOf with files of its own in the repo, before the builder's first start.
+func newPairWith(t *testing.T, system string, units []string, own map[string]string, more ...string) *pair {
+	t.Helper()
 	files, edit := map[string]string{}, "#!/bin/sh\ncat >/dev/null\n"
 	for _, u := range units {
 		files["units/"+u+"/nautilus.yaml"] = "name: " + u + "\n"
 		files["units/"+u+"/programs/main.st"] = "PROGRAM main\nEND_PROGRAM\n"
 		edit += "echo '(* edited *)' >> units/" + u + "/programs/main.st\n"
 	}
-	e := newE2ESystem(t, system, files)
+	e := newE2ESystem(t, system, files, own)
 	e.script("naut", servingNaut(t))
 	p := &pair{e2e: e, name: "b", unit: "well", server: filepath.Join(e.tmp, "remote.git"), state: filepath.Join(e.tmp, "b-state"),
 		tokenFile: filepath.Join(e.tmp, "remote.token"), gitLog: filepath.Join(e.tmp, "git.log")}

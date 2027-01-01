@@ -33,7 +33,7 @@ func init() {
 func instanceCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	usage := func() int {
 		fmt.Fprintln(stderr, "usage: reef instance add <name> --repo <system repo> --signing-key <file> [--builder-key <other builder's .pub file>] --out <file>   (on the builder)")
-		fmt.Fprintln(stderr, "       reef instance join <file> --state <dir> [--new-keys] [--old-file]   (on the instance, with reef serve stopped)")
+		fmt.Fprintln(stderr, "       reef instance join <file> --state <dir> [--new-keys] [--old-file] [--was-builder <system repo>]   (on the instance, with reef serve stopped)")
 		fmt.Fprintln(stderr, "       reef instance confirm --state <dir> [--yes]   (on the instance, after its state was put back from a copy)")
 		fmt.Fprintln(stderr, "       reef instance let-go --state <dir> --by <your name> [--yes]   (on the instance: ends a person's \"Go back\", when nobody can reach its page)")
 		return 2
@@ -69,11 +69,12 @@ func instanceCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		state := fs.String("state", "", "this instance's state folder")
 		newKeys := fs.Bool("new-keys", false, "the builder has other keys than before, and I have checked their ids")
 		oldFile := fs.Bool("old-file", false, "use a file that is more than a day old")
+		was := fs.String("was-builder", "", "--state is the folder of the builder that this instance was until another one took over: its --repo")
 		run = func() error {
 			if *state == "" {
 				return errUsage
 			}
-			return instanceJoin(what, *state, follow.JoinOpts{NewKeys: *newKeys, OldFile: *oldFile, Now: time.Now()}, stdout)
+			return instanceJoin(what, *state, *was, follow.JoinOpts{NewKeys: *newKeys, OldFile: *oldFile, Now: time.Now()}, stdout)
 		}
 	case "confirm":
 		state := fs.String("state", "", "this instance's state folder")
@@ -200,24 +201,37 @@ func printJoin(w io.Writer, j follow.Join) {
 	}
 }
 
-func instanceJoin(file, state string, o follow.JoinOpts, stdout io.Writer) error {
+// instanceJoin: was is the system repo of the builder that this instance was, "" for one that never was.
+func instanceJoin(file, state, was string, o follow.JoinOpts, stdout io.Writer) error {
 	j, err := follow.ReadJoin(file)
 	if err != nil {
 		return err
 	}
 	printJoin(stdout, j)
-	// Not on a builder's folder, nor any other that holds something.
-	if ents, err := os.ReadDir(state); err == nil {
+	// Not on a builder's folder, nor any other that holds something. That of a builder which was replaced is taken when a
+	// person says so: the saved values of its controllers are in it.
+	if err := olddata.Look(state); err != nil {
+		return err
+	}
+	if was != "" {
+		who, err := leaderOf(context.Background(), was)
+		switch {
+		case err != nil:
+			return err
+		case who == "" || who == j.Instance:
+			return fmt.Errorf("%s is still the builder, by what is saved in %s. If another one took over, start reef serve here once as before, with --builder-key <the new builder's .pub file>: it sees that on the git server", j.Instance, was)
+		}
+		if _, err := os.Stat(filepath.Join(state, "serve.lock")); err != nil {
+			return fmt.Errorf("--state %s isn't the state folder of a reef serve: %w", state, err)
+		}
+	} else if ents, err := os.ReadDir(state); err == nil {
 		joined, other := false, false
 		for _, e := range ents {
 			joined = joined || e.Name() == "follow"
 			other = other || e.Name() != olddata.Marker && e.Name() != "serve.lock" // those two are of a join that was cut off
 		}
-		if err := olddata.Look(state); err != nil {
-			return err
-		}
 		if other && !joined {
-			return fmt.Errorf("%s holds something else: give a new folder", state)
+			return fmt.Errorf("%s holds something else: give a new folder. If %s was the builder here until another one took over, add --was-builder <its --repo>", state, j.Instance)
 		}
 	}
 	dir, lock, err := openState(state)

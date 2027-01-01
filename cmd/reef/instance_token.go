@@ -6,6 +6,7 @@ package main
 // The right is never changed on a token: another token takes its place.
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -14,6 +15,9 @@ import (
 	"time"
 
 	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/follow"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/runnertoken"
 )
 
@@ -59,8 +63,13 @@ func instanceToken(args []string, stdout, stderr io.Writer) int {
 	}
 	// An instance that follows has no use for one: it is made where it is checked.
 	if _, err := os.Lstat(*state + "/follow"); err == nil {
-		fmt.Fprintf(stderr, "reef instance-token: %s is the state of an instance that follows: run this on the builder\n", *state)
-		return 2
+		if who, me, err := saidToBuild(context.Background(), *state); err != nil {
+			fmt.Fprintln(stderr, "reef instance-token:", err)
+			return 2
+		} else if who != me {
+			fmt.Fprintf(stderr, "reef instance-token: %s is the state of an instance that follows: run this on the builder\n", *state)
+			return 2
+		}
 	}
 	switch args[0] {
 	case "add":
@@ -106,4 +115,29 @@ func instanceToken(args []string, stdout, stderr io.Writer) int {
 		return usage()
 	}
 	return 0
+}
+
+// saidToBuild is the instance that builds by what the instance with this state folder, me, has saved. It joined: it may
+// have been made the builder since. serve may run meanwhile, the repo is only read.
+func saidToBuild(ctx context.Context, state string) (who, me string, err error) {
+	d := follow.OpenDir(state)
+	if me, err = d.Name(); err != nil {
+		return "", "", err
+	}
+	who, err = leaderOf(ctx, d.Repo())
+	return who, me, err
+}
+
+// leaderOf is remote.Leader for a repo that serve may have open.
+func leaderOf(ctx context.Context, repo string) (string, error) {
+	scratch, err := os.MkdirTemp("", "reef-who-builds-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(scratch)
+	r, err := gitws.OpenToRead(ctx, repo, scratch)
+	if err != nil {
+		return "", err
+	}
+	return remote.Leader(ctx, r)
 }
