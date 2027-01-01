@@ -140,7 +140,8 @@ func TestFreeze(t *testing.T) {
 			if c.with != nil {
 				c.with(e, f, m)
 			}
-			got, err := e.b.freeze(e.ctx, e.onMain(c.change))
+			got, err := e.b.freeze(e.ctx, e.onMain(c.change), taken{})
+			got = withoutRan(got)
 			if err != nil || !reflect.DeepEqual(got, c.want) {
 				t.Errorf("%v\n got %+v\nwant %+v", err, got, c.want)
 			}
@@ -158,7 +159,8 @@ func TestFreezeAfterARevertThatWasNotPushed(t *testing.T) {
 	f.landed.Commits["c"], f.seen["c"] = h, runsNow(map[string]string{"booster": h})
 	e.onMain(map[string]string{booster: "1"})
 	next := e.onMain(map[string]string{"units/lift/programs/main.st": "2"})
-	got, err := e.b.freeze(e.ctx, next)
+	got, err := e.b.freeze(e.ctx, next, taken{})
+	got = withoutRan(got)
 	want := []rollout.Box{{Name: "a", Runs: []string{"lift"}}, {Name: "b"}, {Name: "c", Runs: []string{"booster"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v %+v", err, got)
@@ -208,7 +210,7 @@ func TestNothingToFreeze(t *testing.T) {
 			fl, _ := fleetOf(t, e, fr)
 			f(e, fr)
 			head, _ := e.ws.Head(e.ctx)
-			if got, err := e.b.freeze(e.ctx, head); got != nil || err != nil || fl.asked != 0 {
+			if got, err := e.b.freeze(e.ctx, head, taken{}); got != nil || err != nil || fl.asked != 0 {
 				t.Errorf("%+v %v, asked %d times", got, err, fl.asked)
 			}
 			if o := e.b.newRollout("m", nil); o != nil {
@@ -234,7 +236,7 @@ func TestFreezeCannotTell(t *testing.T) {
 			e, fr, _ := remoteEnv(t)
 			fl, _ := fleetOf(t, e, fr)
 			f(e, fl)
-			if _, err := e.b.freeze(e.ctx, e.ws.main); err == nil {
+			if _, err := e.b.freeze(e.ctx, e.ws.main, taken{}); err == nil {
 				t.Error("no error")
 			}
 		})

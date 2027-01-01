@@ -632,6 +632,7 @@ func TestFreezeOfARevert(t *testing.T) {
 	r := w.get(h)
 	r.ID, r.RevertOf = "rv", store.Reverts(h)
 	got, err := w.b.freezeFor(w.ctx, r, back)
+	got = withoutRan(got)
 	want := []rollout.Box{{Name: "a", Runs: []string{"lift"}, Back: true}, {Name: "c", Runs: []string{"booster"}, Back: true}, {Name: "b", Runs: []string{"tank", "well"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v %+v", err, got)

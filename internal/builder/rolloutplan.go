@@ -44,14 +44,14 @@ func (b *Builder) RolloutPlan(ctx context.Context, r store.Request) (*api.Rollou
 	return p, err
 }
 
-func (b *Builder) planBoxes(ctx context.Context, r store.Request, commit, head string, bad []string) ([]api.RolloutPlanBox, error) {
+func (b *Builder) planBoxes(ctx context.Context, r store.Request, commit, head string, takes taken) ([]api.RolloutPlanBox, error) {
 	out := []api.RolloutPlanBox{}
 	commit, err := b.wouldGo(ctx, r, commit, head)
 	if err != nil || commit == "" {
 		return out, err
 	}
 	// Without landMu: a card doesn't wait for a push.
-	boxes, err := b.boxesOf(ctx, commit, bad, func() (rollout.Landed, error) { return b.Fleet.Landed(ctx) })
+	boxes, err := b.boxesOf(ctx, commit, takes, func() (rollout.Landed, error) { return b.Fleet.Landed(ctx) })
 	if err != nil { // also a git call that was cut off, which counts as a difference
 		return out, err
 	}

@@ -72,6 +72,13 @@ describe('before the approval', () => {
 		expect(v.hand!.commits[0]).toEqual({ sha: '9a8b7c6d', text: 'Raise the high level limit, by Ana' });
 		expect(v.hand!.end).toBe('They change lift-station, tank and files that every unit reads. After this revert, r-20261212-0003 can be filed again, and then goes out on top of them.');
 	});
+	it('says of a change that was everywhere that they get back what they ran well', () => {
+		const d = fx('detail_undo_several'), { ends: _, by_hand: __, ...p } = d.rollout_plan!;
+		const v = rolloutPlanOf({ ...d, rollout_plan: p })!;
+		expect(v.lines[1].text).toBe('changes booster. It gets files again that it ran well before.');
+		expect(v.notes[0]).toMatch(/^Those that get files again that they ran well before go first, each once/);
+		expect(v.notes).toHaveLength(2);
+	});
 	it('names the commits when the order is not known, and says nothing when nobody follows', () => {
 		const d = fx('detail_undo_several');
 		expect(rolloutPlanOf({ ...d, rollout_plan: { ...d.rollout_plan!, boxes: [] } })!.hand!.commits).toHaveLength(2);

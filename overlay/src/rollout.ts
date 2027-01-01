@@ -114,10 +114,10 @@ export function rolloutPlanOf(d: Detail): RolloutPlanView | undefined {
 	const work = (b: RolloutPlanBox) => !!(b.runs?.length || b.stops?.length), list = (ns?: string[]) => names((ns ?? []).map(clean));
 	const does = (b: RolloutPlanBox) => [b.runs?.length ? `changes ${list(b.runs)}` : '', b.stops?.length ? `stops ${list(b.stops)}` : ''].filter(Boolean).join(' and ');
 	const lines = p.boxes.map((b) => ({ name: clean(b.name), text: (b.own ? '(the builder) ' : '')
-		+ (!work(b) ? (b.own ? 'has nothing to change.' : 'has nothing to change, and is brought along with the last one.') : `${does(b)}.${b.back ? ' It has what this takes out.' : ''}`) }));
+		+ (!work(b) ? (b.own ? 'has nothing to change.' : 'has nothing to change, and is brought along with the last one.') : `${does(b)}.${b.back ? (p.ends ? ' It has what this takes out.' : ' It gets files again that it ran well before.') : ''}`) }));
 	const notes: string[] = [];
 	const others = p.boxes.filter((b) => !b.own && work(b)), back = others.filter((b) => b.back), later = others.filter((b) => !b.back);
-	if (back.length) notes.push(`Those that have what this takes out go back first, each once the one before has been well for ${span(p.back_s)}. One of them that isn't well doesn't hold up the rest of them.`);
+	if (back.length) notes.push(`Those that ${p.ends ? 'have what this takes out go back' : 'get files again that they ran well before go'} first, each once the one before has been well for ${span(p.back_s)}. One of them that isn't well doesn't hold up the rest of them.`);
 	if (later.length) notes.push(`${back.length ? 'Each of the others' : 'Each'} gets it once the one before has run it well for ${span(p.window_s)}. If one doesn't, it stops there, and nobody after it gets the change.`);
 	if (p.ends) {
 		const older = [...(d.undo?.with ?? []), ...(d.undo ? [d.undo.of] : [])].filter((r) => r.id !== p.ends);

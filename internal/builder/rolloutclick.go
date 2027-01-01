@@ -279,7 +279,7 @@ func stopBox(r store.Request) string {
 // can run those files by now: one that runs them and is ill would be waited for by nobody otherwise. Those that go back
 // come first again, also when the change that the revert took out has ended.
 func (b *Builder) freezeAgain(ctx context.Context, r store.Request, commit string) ([]rollout.Box, error) {
-	boxes, err := b.freeze(ctx, commit)
+	boxes, err := b.freeze(ctx, commit, taken{})
 	if err != nil {
 		return nil, err
 	}
@@ -308,6 +308,7 @@ func (b *Builder) freezeAgain(ctx context.Context, r store.Request, commit strin
 			slices.Sort(x.Runs)
 			slices.Sort(x.Stops)
 		}
+		x.Ran = p.Ran // by now it can run the change itself
 		x.Back = p.Back && len(x.Runs)+len(x.Stops) > 0
 	}
 	rank := func(x rollout.Box) int {

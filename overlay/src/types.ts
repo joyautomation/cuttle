@@ -319,7 +319,7 @@ export interface Waiting {
 }
 /** An instance that a change goes to: the units that it starts or alters there, and those that it takes away. new: it wasn't in the system before; back: it
  * has what this revert takes out; without: a person said not to wait for it. */
-export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; back?: boolean; without?: boolean }
+export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; ran?: Record<string, string>; back?: boolean; without?: boolean }
 export interface RolloutStop { box?: string; unit?: string; why: string; by?: string; at: string; next?: string; revert?: string; said?: string }
 /** How a merged change goes from one instance to the next. Only the last try counts; its first box is the builder. end is absent until it is over. */
 export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; by?: string; at: string }[]; stop?: RolloutStop; end?: 'done' | 'reverted' | 'never'; has?: string[]; unheard?: { name: string; since?: string }[];

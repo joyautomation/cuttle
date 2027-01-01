@@ -342,6 +342,11 @@ else lands until a person decides:**
 - **Revert it.** Those that have the change get the revert first, a minute apart when they are well, and then the others. The approval of the revert
   stops the change at once. If that approval is lost, as when `main` moved, the change stays stopped and its card says so.
 
+**A revert of a change that went everywhere** is as quick for each instance that gets exactly the files again that it ran before
+the change, and that reported then that it was healthy with them. Those come first, a minute apart. An instance that a newer change
+has altered since would get a mix that it never ran: it comes after them, and is waited for as with any other change. So is one that
+loses a unit by the revert, and every instance when the change itself went out with an older Cuttle, which didn't save what ran before.
+
 **Commits that you put on `main` by hand** belong to no request, so nobody approved them and nobody waits for them: Cuttle signs such a commit for
 all instances at once, as it always did. While a change is on its way or stopped, nothing by hand goes out. The
 card of a revert names the commits by hand that would go out with it, and its approval holds for exactly those. A commit by
