@@ -1,0 +1,248 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:8bde12e032e300b562905ee5ddcdbe5a3bc6421b7b246fca246f9411965e6cb9",
+  "summary": {
+    "total": 10,
+    "open": 3,
+    "status": {
+      "blocked": 0,
+      "differs": 2,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 7,
+      "unexpected": 0,
+      "unobserved": 1,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 9,
+      "none": 1,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/plan/tests",
+      "layer": "baseline",
+      "entity": "plan",
+      "check": "tests",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "incus/h1/instance/stray",
+      "layer": "incus",
+      "entity": "h1",
+      "check": "instance",
+      "key": "stray",
+      "status": "differs",
+      "freshness": "fresh",
+      "open": true,
+      "observed": "running",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.h1"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h1/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "incus/h1/present",
+      "layer": "incus",
+      "entity": "h1",
+      "check": "present",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "p",
+      "observed": "p",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.h1.incus.project"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h1/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "incus/h1/state/vmx",
+      "layer": "incus",
+      "entity": "h1",
+      "check": "state",
+      "key": "vmx",
+      "status": "differs",
+      "freshness": "fresh",
+      "open": true,
+      "expected": "running",
+      "observed": "stopped",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.vmx.expect"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h1/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "agent"
+    },
+    {
+      "id": "incus/h1/state/web",
+      "layer": "incus",
+      "entity": "h1",
+      "check": "state",
+      "key": "web",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "running",
+      "observed": "running",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.web.expect"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h1/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "agent"
+    },
+    {
+      "id": "incus/h1/type/vmx",
+      "layer": "incus",
+      "entity": "h1",
+      "check": "type",
+      "key": "vmx",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "virtual-machine",
+      "observed": "virtual-machine",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.vmx.kind"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h1/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "incus/h1/type/web",
+      "layer": "incus",
+      "entity": "h1",
+      "check": "type",
+      "key": "web",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "container",
+      "observed": "container",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.web.kind"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h1/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "incus/h2/present",
+      "layer": "incus",
+      "entity": "h2",
+      "check": "present",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "p",
+      "observed": "p",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.h2.incus.project"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h2/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "incus/h2/state/old",
+      "layer": "incus",
+      "entity": "h2",
+      "check": "state",
+      "key": "old",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "stopped",
+      "observed": "stopped",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.old.expect"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h2/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "agent"
+    },
+    {
+      "id": "incus/h2/type/old",
+      "layer": "incus",
+      "entity": "h2",
+      "check": "type",
+      "key": "old",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "container",
+      "observed": "container",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.old.kind"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h2/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:72fc787b7bbbc68b916cd0333edd3f113c2d85c35b98a45977c6d56eeb95b156
+findings: 18, open: 3
+status: ok=1 differs=1 unobserved=2 unexpected=14
+freshness: fresh=17 stale=0 none=1
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[link]
+  sw1/GigabitEthernet 1/24
+    link/sw1_2fgigabitethernet_201_2f24/cable/sw2  unobserved  expected="sw2/GigabitEthernet 1/20 to sw1/GigabitEthernet 1/24" observed="sw1/GigabitEthernet 1/24: not seen in this read: no hardware address is known for sw2; sw2/GigabitEthernet 1/20: not seen in this read: 1 address on this port, none declared for sw1"  fresh  closer=person
+
+[switch]
+  sw2
+    switch/sw2/present  differs  expected="192.0.2.3" observed="192.0.2.99"  fresh  closer=person

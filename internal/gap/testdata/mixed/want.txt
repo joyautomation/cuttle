@@ -1,0 +1,26 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:0ecf6c7e61e5f3863a1f338f046444990a08b0e04f6360260c240b21e636d7c8
+findings: 11, open: 9
+status: ok=2 failed=1 unobserved=3 unreadable=1 manual=2 blocked=1 unexpected=1
+freshness: fresh=5 stale=1 none=5
+
+[baseline]
+  results
+    baseline/results/run/2026-11-20t000000z  unreadable  expected="" observed="results.json cannot be read"  none  closer=person
+  T-BLOCK
+    baseline/t-block/result  blocked  expected="pass" observed="blocked"  fresh  closer=tool
+  T-FAIL
+    baseline/t-fail/result  failed  expected="pass" observed="fail"  fresh  closer=tool
+  T-FUTURE
+    baseline/t-future/result  unobserved  expected="pass" observed="no result"  none  closer=tool
+  T-MAN-UNSIGNED
+    baseline/t-man-unsigned/result  manual  expected="pass" observed="pass, unsigned"  fresh  closer=person
+  T-MAN
+    baseline/t-man/result  manual  expected="pass" observed="no result"  none  closer=person
+  T-NONE
+    baseline/t-none/result  unobserved  expected="pass" observed="no result"  none  closer=tool
+  T-SKIP
+    baseline/t-skip/result  unobserved  expected="pass" observed="skipped"  none  closer=tool
+  T-STALE
+    baseline/t-stale/result  ok  expected="pass" observed="pass"  stale  closer=tool

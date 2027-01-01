@@ -1,0 +1,18 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:9403fd3f891cff1708892617594eabb4760e7fbd7f2c507a55327df1a3def51d
+findings: 10, open: 3
+status: unobserved=3 unexpected=7
+freshness: fresh=8 stale=0 none=2
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[link]
+  sw1/GigabitEthernet 1/17
+    link/sw1_2fgigabitethernet_201_2f17/cable/radio3  unobserved  expected="radio3/eth0" observed="not seen in this read: no hardware address is known for radio3; LLDP names 02-00-5E-10-00-01/192.0.2.11, which the design does not know"  fresh  closer=person
+
+[switch]
+  sw1
+    switch/sw1/present  unobserved  expected="192.0.2.2" observed="no capture"  none  closer=person

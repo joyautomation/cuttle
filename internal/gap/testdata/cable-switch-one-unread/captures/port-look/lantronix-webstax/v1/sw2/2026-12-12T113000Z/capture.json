@@ -1,0 +1,1 @@
+{"kind": "port-look/lantronix-webstax/v1", "version": "1", "collector": "t", "target": "sw2", "source": "192.0.2.3", "taken_at": "2026-12-12T11:30:00Z", "outcome": "partial", "error": "", "files": ["interface-status.txt", "lldp-neighbors.txt", "mac-address-table-1.txt", "mac-address-table-2.txt", "mac-address-table-3.txt"]}

@@ -1,0 +1,45 @@
+argonaut: 1
+site: {id: wide-area, root: hub-sw, max-age: {incus-inventory: 24h}}
+places:
+  hub: {kind: site, name: Hub, geo: {lat: 10.0, lng: -140.0}}
+  hill: {kind: site, name: Hill, geo: {lat: 10.03, lng: -140.02}}
+  well1: {kind: site, name: Well 1, geo: {lat: 10.01, lng: -139.98}}
+  well2: {kind: site, name: Well 2, geo: {lat: 10.02, lng: -139.97}}
+devices:
+  hub-sw: {kind: switch, in: hub}
+  hub-bhm: {kind: radio, in: hub, radio: {role: ptp}}
+  hill-bhs: {kind: radio, in: hill, radio: {role: ptp}}
+  hill-sw: {kind: switch, in: hill}
+  hill-ap: {kind: radio, in: hill, radio: {role: ap}}
+  pump-host: {kind: host, in: hub, incus: {project: p}}
+  tank-host: {kind: host, in: hill, incus: {project: p}}
+  hub-host2: {kind: host, in: hub, incus: {project: p}}
+  hill-host: {kind: host, in: hill, incus: {project: p}}
+  well1-host: {kind: host, in: well1, incus: {project: p}}
+  well2-host: {kind: host, in: well2, incus: {project: p}}
+  well1-radio: {kind: radio, in: well1, radio: {role: remote, mac: "02:00:5E:00:00:01", ap: hill-ap}}
+  well1: {kind: plc, in: well1}
+  well2-radio: {kind: radio, in: well2, radio: {role: remote, mac: "02:00:5E:00:00:02", ap: hill-ap}}
+  well2: {kind: plc, in: well2}
+links:
+  - {a: hub-sw/gi1/7, b: hub-bhm, kind: wire}
+  - {id: backhaul, a: hub-bhm, b: hill-bhs, kind: ptp}
+  - {a: hill-sw/gi1/11, b: hill-bhs, kind: wire}
+  - {a: hill-sw/gi1/12, b: hill-ap, kind: wire}
+  - {a: hub-sw/gi1/2, b: pump-host, kind: wire}
+  - {a: hill-sw/gi1/5, b: tank-host, kind: wire}
+  - {a: hub-sw/gi1/3, b: hub-host2, kind: wire}
+  - {a: hill-sw/gi1/6, b: hill-host, kind: wire}
+  - {a: well1-radio, b: well1-host, kind: wire}
+  - {a: well2-radio, b: well2-host, kind: wire}
+  - {a: well1-radio, b: hill-ap, kind: rf}
+  - {a: well1-radio, b: well1, kind: wire}
+  - {a: well2-radio, b: hill-ap, kind: rf}
+  - {a: well2-radio, b: well2, kind: wire}
+guests:
+  historian: {kind: container, in: pump-host, match: {instance: historian}, sources: [], expect: running, incus: {autostart: true, memory: 1GiB}}
+  gateway: {kind: container, in: pump-host, match: {instance: gateway}, sources: [], expect: running, incus: {autostart: true, memory: 1GiB}}
+  hmi: {kind: vm, in: pump-host, match: {instance: hmi}, sources: [], expect: running, incus: {autostart: true, memory: 1GiB}}
+  backup: {kind: container, in: pump-host, match: {instance: backup}, sources: [], expect: running, incus: {autostart: true, memory: 1GiB}}
+  mqtt: {kind: container, in: tank-host, match: {instance: mqtt}, sources: [], expect: running, incus: {autostart: true, memory: 1GiB}}
+  scada: {kind: vm, in: tank-host, match: {instance: scada}, sources: [], expect: running, incus: {autostart: true, memory: 1GiB}}

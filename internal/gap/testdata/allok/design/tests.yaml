@@ -1,0 +1,3 @@
+tests:
+  - {id: HW-01, title: Rack powered, covers: [node1], mode: manual}
+  - {id: NET-01, title: Ping gateway, covers: [sw1], mode: auto}

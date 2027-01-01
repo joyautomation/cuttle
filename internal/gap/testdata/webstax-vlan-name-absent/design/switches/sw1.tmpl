@@ -1,0 +1,6 @@
+hostname {{.Hostname}}
+!
+{{range .VLANs}}vlan {{.ID}}
+ name {{.Name}}
+!
+{{end}}end

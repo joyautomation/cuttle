@@ -1,0 +1,3 @@
+{
+  "flowmeter": { "src": "flowmeter.png", "aspect": 1.0, "ports": { "in": [0, 0.5], "out": [1, 0.5] } }
+}

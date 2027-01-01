@@ -1,0 +1,34 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:6dd1763315ab3f5cb7b8c37a634b992c318f683f7964cccb797bb4f699376ab8
+findings: 34, open: 14
+status: ok=20 differs=2 missing=4 unobserved=5 manual=3
+freshness: fresh=26 stale=0 none=8
+
+[baseline]
+  hw-01
+    baseline/hw-01/result  manual  expected="pass" observed="no result"  none  closer=person
+  hw-02
+    baseline/hw-02/result  manual  expected="pass" observed="no result"  none  closer=person
+  hw-03
+    baseline/hw-03/result  manual  expected="pass" observed="no result"  none  closer=person
+  hw-04
+    baseline/hw-04/result  unobserved  expected="pass" observed="no result"  none  closer=tool
+
+[incus]
+  hill-host
+    incus/hill-host/present  unobserved  expected="p" observed="no capture"  none  closer=person
+  hub-host2
+    incus/hub-host2/present  unobserved  expected="p" observed="no capture"  none  closer=person
+  pump-host
+    incus/pump-host/memory/backup  differs  expected="1GiB" observed="536870912"  fresh  closer=agent
+    incus/pump-host/state/gateway  differs  expected="running" observed="stopped"  fresh  closer=agent
+  tank-host
+    incus/tank-host/autostart/scada  missing  expected="true" observed="absent"  fresh  closer=agent
+    incus/tank-host/memory/scada  missing  expected="1GiB" observed="absent"  fresh  closer=agent
+    incus/tank-host/state/scada  missing  expected="running" observed="absent"  fresh  closer=agent
+    incus/tank-host/type/scada  missing  expected="virtual-machine" observed="absent"  fresh  closer=person
+  well1-host
+    incus/well1-host/present  unobserved  expected="p" observed="no capture"  none  closer=person
+  well2-host
+    incus/well2-host/present  unobserved  expected="p" observed="no capture"  none  closer=person

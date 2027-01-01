@@ -1,0 +1,81 @@
+package gap
+
+import (
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+)
+
+// captureGate decides whether a capture can be compared at all. ok is true when it can (the
+// outcome is "ok" and the capture is readable); otherwise status, observed, fresh and evidence
+// are what every finding of that entity gets: no capture is unobserved; an unreadable capture
+// is unreadable, never the older ok; an unreachable, partial or error outcome is unreachable.
+// fr is the freshness the caller computed from the capture's time and its maximum age.
+func captureGate(cp Capture, have bool, fr string) (status, observed, fresh string, ev []Evidence, ok bool) {
+	capEv := []Evidence{{File: cp.Dir + "/capture.json", TakenAt: ts(cp.TakenAt)}}
+	switch {
+	case !have:
+		return StatusUnobserved, "no capture", None, nil, false
+	case cp.Err != nil:
+		return StatusUnreadable, cp.Err.Error(), fr, capEv, false
+	case cp.Outcome == "ok":
+		return "", "", fr, nil, true
+	case cp.Outcome == "unreachable" || cp.Outcome == "partial" || cp.Outcome == "error":
+		// The outcome only: the collector's error text can carry URLs or credentials.
+		return StatusUnreachable, cp.Outcome, fr, capEv, false
+	}
+	return StatusUnreadable, fmt.Sprintf("unknown outcome %q", cp.Outcome), fr, capEv, false
+}
+
+// lookupCapture finds the newest capture of a kind for a design entity. Folder names are
+// matched case-insensitively and every match competes, so newer bad evidence under node1/ or
+// NODE1/ wins over an older good capture under the other spelling.
+func lookupCapture(in *Input, kind, id string) (Capture, bool) {
+	var best Capture
+	have := false
+	for _, c := range in.Captures.All() {
+		if c.FolderKind != kind || !strings.EqualFold(c.FolderTarget, id) {
+			continue
+		}
+		if !have || newerCapture(c, best) {
+			best, have = c, true
+		}
+	}
+	return best, have
+}
+
+// unexpectedTargets lists, for captures whose kind matches, one capture per escaped target
+// segment (the newest) for targets the design does not declare.
+func unexpectedTargets(in *Input, match func(kind string) bool, declared func(kind, target string) bool) []Capture {
+	best := map[string]Capture{}
+	for _, c := range in.Captures.All() {
+		if !match(c.FolderKind) || declared(c.FolderKind, c.FolderTarget) {
+			continue
+		}
+		k := c.FolderKind + "\x00" + EscapeSegment(c.FolderTarget)
+		if prev, ok := best[k]; !ok || newerCapture(c, prev) {
+			best[k] = c
+		}
+	}
+	keys := make([]string, 0, len(best))
+	for k := range best {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]Capture, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, best[k])
+	}
+	return out
+}
+
+// sameAddr compares two addresses, as IPs when both parse, else as text.
+func sameAddr(a, b string) bool {
+	x, e1 := netip.ParseAddr(a)
+	y, e2 := netip.ParseAddr(b)
+	if e1 == nil && e2 == nil {
+		return x == y
+	}
+	return a == b
+}

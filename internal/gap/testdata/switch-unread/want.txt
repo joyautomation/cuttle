@@ -1,0 +1,8 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:88a8d4d5f0e085c97d2462f9323d9f772b2ac897b0289828c086acae5ff9abe8
+findings: 1, open: 0
+status: ok=1
+freshness: fresh=1 stale=0 none=0
+
+no open findings

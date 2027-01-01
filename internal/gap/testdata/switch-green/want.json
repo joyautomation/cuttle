@@ -1,0 +1,203 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:b870f1daec82379d36afe60ce829ab6a73de4229431d3dc305e6750084849414",
+  "summary": {
+    "total": 7,
+    "open": 0,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 5,
+      "unexpected": 2,
+      "unobserved": 0,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 7,
+      "none": 0,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/t-sw-link/result",
+      "layer": "baseline",
+      "entity": "T-SW-LINK",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-SW-LINK"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T100000Z/results.json",
+          "taken_at": "2026-12-12T10:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/hostname_20sw1",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "hostname sw1",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/ip_20dhcp_20pool_20lab",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "ip dhcp pool lab",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "ip dhcp pool lab: ",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/ntp_20server_201_20ip-address_2010.99.10.1",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "ntp server 1 ip-address 10.99.10.1",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/spanning-tree_20mode_20rstp",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "spanning-tree mode rstp",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "spanning-tree mode rstp: ",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/vlan_2010",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "vlan 10",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "name mgmt",
+      "observed": "name mgmt",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/present",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "present",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "10.99.10.2",
+      "observed": "10.99.10.2",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "person"
+    }
+  ]
+}

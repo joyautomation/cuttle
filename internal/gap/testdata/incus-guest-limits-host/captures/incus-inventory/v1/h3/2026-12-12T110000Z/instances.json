@@ -1,0 +1,1 @@
+[{"name":"moved","status":"Running","type":"container","location":"none","expanded_config":{"boot.autostart":"true","limits.memory":"1GiB"}},{"name":"plain","status":"Running","type":"container","location":"none","expanded_config":{}}]

@@ -1,0 +1,14 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:9becf8077e73cbf694bcebce020fb398a3a875571adf04dc97c6a7fd0f19b65c
+findings: 10, open: 2
+status: ok=7 differs=1 unobserved=1 unexpected=1
+freshness: fresh=9 stale=0 none=1
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[incus]
+  h1
+    incus/h1/state/vmx  differs  expected="running" observed="stopped"  fresh  closer=agent

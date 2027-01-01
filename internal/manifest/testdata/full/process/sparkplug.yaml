@@ -1,0 +1,99 @@
+# An invented Sparkplug host manifest for the process fixture: a transfer tank
+# PLC with two pumps, four analogs, a timetable, setpoints and totals. Shaped
+# like `naut sparkplug import` output.
+group: Demo
+types:
+    - name: TIMER
+      fields:
+        - {name: PRE, type: Int64, arraylen: 0}
+        - {name: ACC, type: Int64, arraylen: 0}
+        - {name: DN, type: Boolean, arraylen: 0}
+    - name: Drive
+      fields:
+        - {name: Run, type: Boolean, arraylen: 0}
+        - {name: RunProof, type: Boolean, arraylen: 0}
+        - {name: InAuto, type: Boolean, arraylen: 0}
+        - {name: InRemote, type: Boolean, arraylen: 0}
+        - {name: Ready, type: Boolean, arraylen: 0}
+        - {name: SelectHand, type: Boolean, arraylen: 0}
+        - {name: SelectAuto, type: Boolean, arraylen: 0}
+        - {name: Start, type: Boolean, arraylen: 0}
+        - {name: Stop, type: Boolean, arraylen: 0}
+        - {name: Reset, type: Boolean, arraylen: 0}
+        - {name: Tripped, type: Boolean, arraylen: 0}
+        - {name: NoStart, type: Boolean, arraylen: 0}
+        - {name: ShortCycle, type: Boolean, arraylen: 0}
+        - {name: Held, type: Boolean, arraylen: 0}
+        - {name: ProofTimer, type: TIMER, arraylen: 0}
+        - {name: ProofDelay, type: Int32, arraylen: 0}
+    - name: Sensor
+      fields:
+        - {name: PV, type: Double, arraylen: 0}
+        - {name: RangeLow, type: Double, arraylen: 0}
+        - {name: RangeHigh, type: Double, arraylen: 0}
+        - {name: VHigh, type: Boolean, arraylen: 0}
+        - {name: High, type: Boolean, arraylen: 0}
+        - {name: Low, type: Boolean, arraylen: 0}
+        - {name: VHighSP, type: Double, arraylen: 0}
+        - {name: HighSP, type: Double, arraylen: 0}
+        - {name: LowSP, type: Double, arraylen: 0}
+        - {name: VHighOn, type: Boolean, arraylen: 0}
+        - {name: HighOn, type: Boolean, arraylen: 0}
+        - {name: LowOn, type: Boolean, arraylen: 0}
+        - {name: BadSignal, type: Boolean, arraylen: 0}
+        - {name: Forced, type: Boolean, arraylen: 0}
+        - {name: ForcedValue, type: Double, arraylen: 0}
+    - name: Timetable
+      fields:
+        - {name: Active, type: Boolean, arraylen: 0}
+        - {name: From, type: Int32, arraylen: 0}
+        - {name: Until, type: Int32, arraylen: 0}
+        - {name: Open, type: Boolean, arraylen: 0}
+    - name: Setpoints
+      fields:
+        - {name: Stage1On, type: Boolean, arraylen: 0}
+        - {name: Stage1, type: Double, arraylen: 0}
+        - {name: Stage1Start, type: Double, arraylen: 0}
+        - {name: Stage1Stop, type: Double, arraylen: 0}
+        - {name: Stage2On, type: Boolean, arraylen: 0}
+        - {name: Stage2, type: Double, arraylen: 0}
+        - {name: Stage2Start, type: Double, arraylen: 0}
+        - {name: Stage2Stop, type: Double, arraylen: 0}
+    - name: Totals
+      fields:
+        - {name: HoursNow, type: Double, arraylen: 0}
+        - {name: HoursPrior, type: Double, arraylen: 0}
+        - {name: StartsNow, type: Int32, arraylen: 0}
+        - {name: StartsPrior, type: Int32, arraylen: 0}
+nodes:
+    - edgenode: gw1
+      prefix: gw1
+      onlinetag: gw1__Online
+      birthtag: gw1__LastBirthMs
+      rebirthtag: gw1__Rebirth
+      devices:
+        - device: PLC1
+          onlinetag: gw1_PLC1__Online
+tags:
+    - {name: gw1_PLC1_TK2_P_11, node: gw1, device: PLC1, metric: TK2_P_11, member: "", type: Drive, arraylen: 0, writable: false, desc: Transfer pump A}
+    - {name: gw1_PLC1_TK2_P_11_Start, node: gw1, device: PLC1, metric: TK2_P_11, member: Start, type: Drive, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_11_Stop, node: gw1, device: PLC1, metric: TK2_P_11, member: Stop, type: Drive, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_11_ProofDelay, node: gw1, device: PLC1, metric: TK2_P_11, member: ProofDelay, type: Drive, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_11_CLK, node: gw1, device: PLC1, metric: TK2_P_11_CLK, member: "", type: Timetable, arraylen: 0, writable: false}
+    - {name: gw1_PLC1_TK2_P_11_CLK_Active, node: gw1, device: PLC1, metric: TK2_P_11_CLK, member: Active, type: Timetable, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_11_SET, node: gw1, device: PLC1, metric: TK2_P_11_SET, member: "", type: Setpoints, arraylen: 0, writable: false}
+    - {name: gw1_PLC1_TK2_P_11_TOT, node: gw1, device: PLC1, metric: TK2_P_11_TOT, member: "", type: Totals, arraylen: 0, writable: false}
+    - {name: gw1_PLC1_TK2_P_12, node: gw1, device: PLC1, metric: TK2_P_12, member: "", type: Drive, arraylen: 0, writable: false, desc: Transfer pump B}
+    - {name: gw1_PLC1_TK2_P_12_Start, node: gw1, device: PLC1, metric: TK2_P_12, member: Start, type: Drive, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_12_Stop, node: gw1, device: PLC1, metric: TK2_P_12, member: Stop, type: Drive, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_12_ProofDelay, node: gw1, device: PLC1, metric: TK2_P_12, member: ProofDelay, type: Drive, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_12_CLK, node: gw1, device: PLC1, metric: TK2_P_12_CLK, member: "", type: Timetable, arraylen: 0, writable: false}
+    - {name: gw1_PLC1_TK2_P_12_CLK_Active, node: gw1, device: PLC1, metric: TK2_P_12_CLK, member: Active, type: Timetable, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_P_12_SET, node: gw1, device: PLC1, metric: TK2_P_12_SET, member: "", type: Setpoints, arraylen: 0, writable: false}
+    - {name: gw1_PLC1_TK2_P_12_TOT, node: gw1, device: PLC1, metric: TK2_P_12_TOT, member: "", type: Totals, arraylen: 0, writable: false}
+    - {name: gw1_PLC1_TK2_FT_21, node: gw1, device: PLC1, metric: TK2_FT_21, member: "", type: Sensor, arraylen: 0, writable: false, desc: Outlet flow, unit: L/s}
+    - {name: gw1_PLC1_TK2_FT_21_HighSP, node: gw1, device: PLC1, metric: TK2_FT_21, member: HighSP, type: Sensor, arraylen: 0, writable: true}
+    - {name: gw1_PLC1_TK2_LT_31, node: gw1, device: PLC1, metric: TK2_LT_31, member: "", type: Sensor, arraylen: 0, writable: false, desc: Tank level, unit: m}
+    - {name: gw1_PLC1_TK2_AT_41, node: gw1, device: PLC1, metric: TK2_AT_41, member: "", type: Sensor, arraylen: 0, writable: false, desc: Conductivity analyser, unit: uS/cm}
+    - {name: gw1_PLC1_TK2_AT_42, node: gw1, device: PLC1, metric: TK2_AT_42, member: "", type: Sensor, arraylen: 0, writable: false, desc: Temperature analyser, unit: degC}
+    - {name: gw1_PLC1_TK2_PWR_51_XA, node: gw1, device: PLC1, metric: TK2_PWR_51_XA, member: "", type: Boolean, arraylen: 0, writable: false, desc: Mains supply}

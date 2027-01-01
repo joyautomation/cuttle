@@ -1,0 +1,10 @@
+hostname sw1
+!
+vlan 10
+ name wrong-name
+!
+spanning-tree mode rstp
+!
+ip dhcp pool lab
+!
+end

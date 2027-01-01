@@ -1,0 +1,5 @@
+tests:
+  - {id: hw-01, title: Hub switch passes its port check, mode: manual, covers: [hub-sw]}
+  - {id: hw-02, title: Pump host boots both guests, mode: manual, covers: [pump-host]}
+  - {id: hw-03, title: Both sites' switches and the backhaul radio carry traffic, mode: manual, covers: [hub-sw, hill-sw, hub-bhm]}
+  - {id: hw-04, title: Well 1 PLC answers a poll, mode: auto, covers: [well1]}

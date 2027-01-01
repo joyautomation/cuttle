@@ -1,0 +1,12 @@
+argonaut: 1
+site: {id: t}
+devices:
+  plc1:
+    kind: plc
+    plc: {addr: 10.99.30.2, cuttle: {instance: lab-1, unit: unit-a}}
+  plc2:
+    kind: plc
+    plc: {addr: 10.99.30.3, cuttle: {instance: lab-1, unit: unit-b}}
+  plc3:
+    kind: plc
+    plc: {addr: 10.99.30.4, cuttle: {instance: lab-1, unit: unit-c}}

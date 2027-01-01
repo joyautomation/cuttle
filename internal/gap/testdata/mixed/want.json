@@ -1,0 +1,274 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:0ecf6c7e61e5f3863a1f338f046444990a08b0e04f6360260c240b21e636d7c8",
+  "summary": {
+    "total": 11,
+    "open": 9,
+    "status": {
+      "blocked": 1,
+      "differs": 0,
+      "failed": 1,
+      "manual": 2,
+      "missing": 0,
+      "ok": 2,
+      "unexpected": 1,
+      "unobserved": 3,
+      "unreachable": 0,
+      "unreadable": 1,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 5,
+      "none": 5,
+      "stale": 1
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/results/run/2026-11-20t000000z",
+      "layer": "baseline",
+      "entity": "results",
+      "check": "run",
+      "key": "2026-11-20T000000Z",
+      "status": "unreadable",
+      "freshness": "none",
+      "open": true,
+      "observed": "results.json cannot be read",
+      "evidence": [
+        {
+          "file": "2026-11-20T000000Z/results.json",
+          "taken_at": ""
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "baseline/t-block/result",
+      "layer": "baseline",
+      "entity": "T-BLOCK",
+      "check": "result",
+      "status": "blocked",
+      "freshness": "fresh",
+      "open": true,
+      "expected": "pass",
+      "observed": "blocked",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-BLOCK"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-10T000000Z/results.json",
+          "taken_at": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-BLOCK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-fail/result",
+      "layer": "baseline",
+      "entity": "T-FAIL",
+      "check": "result",
+      "status": "failed",
+      "freshness": "fresh",
+      "open": true,
+      "expected": "pass",
+      "observed": "fail",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-FAIL"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-10T000000Z/results.json",
+          "taken_at": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-FAIL"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-future/result",
+      "layer": "baseline",
+      "entity": "T-FUTURE",
+      "check": "result",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "no result",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-FUTURE"
+      },
+      "evidence": [],
+      "tests": [
+        "T-FUTURE"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-man-unsigned/result",
+      "layer": "baseline",
+      "entity": "T-MAN-UNSIGNED",
+      "check": "result",
+      "status": "manual",
+      "freshness": "fresh",
+      "open": true,
+      "expected": "pass",
+      "observed": "pass, unsigned",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-MAN-UNSIGNED"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-10T000000Z/results.json",
+          "taken_at": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-MAN-UNSIGNED"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "baseline/t-man/result",
+      "layer": "baseline",
+      "entity": "T-MAN",
+      "check": "result",
+      "status": "manual",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "no result",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-MAN"
+      },
+      "evidence": [],
+      "tests": [
+        "T-MAN"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "baseline/t-newest/result",
+      "layer": "baseline",
+      "entity": "T-NEWEST",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-NEWEST"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-10T000000Z/results.json",
+          "taken_at": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-NEWEST"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-none/result",
+      "layer": "baseline",
+      "entity": "T-NONE",
+      "check": "result",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "no result",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-NONE"
+      },
+      "evidence": [],
+      "tests": [
+        "T-NONE"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-skip/result",
+      "layer": "baseline",
+      "entity": "T-SKIP",
+      "check": "result",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "skipped",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-SKIP"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-10T000000Z/results.json",
+          "taken_at": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SKIP"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-stale/result",
+      "layer": "baseline",
+      "entity": "T-STALE",
+      "check": "result",
+      "status": "ok",
+      "freshness": "stale",
+      "open": true,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-STALE"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-01T000000Z/results.json",
+          "taken_at": "2026-12-01T00:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-STALE"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/x-9/result",
+      "layer": "baseline",
+      "entity": "X-9",
+      "check": "result",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "PASS",
+      "evidence": [
+        {
+          "file": "2026-12-10T000000Z/results.json",
+          "taken_at": "2026-12-10T00:00:00Z"
+        }
+      ],
+      "closer": "person"
+    }
+  ]
+}

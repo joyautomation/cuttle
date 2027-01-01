@@ -1,0 +1,65 @@
+{
+  "schema": "cuttle.instance/v1",
+  "instance": "lab-1",
+  "units": [
+    {
+      "unit": "unit-a",
+      "commit": "c",
+      "tree": "9999999999999999999999999999999999999999",
+      "applied_at": "2026-12-12T09:00:00Z",
+      "apply_result": "ok",
+      "health": "ok"
+    },
+    {
+      "unit": "unit-b",
+      "commit": "c",
+      "tree": "9999999999999999999999999999999999999999",
+      "applied_at": "2026-12-12T09:00:00Z",
+      "apply_result": "ok",
+      "health": "ok"
+    },
+    {
+      "unit": "unit-c",
+      "commit": "c",
+      "tree": "9999999999999999999999999999999999999999",
+      "applied_at": "2026-12-12T09:00:00Z",
+      "apply_result": "ok",
+      "health": "ok"
+    }
+  ],
+  "requests": [
+    {
+      "id": "r-3",
+      "state": "rejected",
+      "refs": [
+        {
+          "kind": "reef-gap",
+          "id": "plc/unit-a/applied"
+        }
+      ],
+      "merge_commit": ""
+    },
+    {
+      "id": "r-2",
+      "state": "applied",
+      "refs": [
+        {
+          "kind": "reef-gap",
+          "id": "plc/unit-b/applied"
+        }
+      ],
+      "merge_commit": ""
+    },
+    {
+      "id": "r-1",
+      "state": "queued",
+      "refs": [
+        {
+          "kind": "reef-gap",
+          "id": "plc/unit-c/applied"
+        }
+      ],
+      "merge_commit": ""
+    }
+  ]
+}

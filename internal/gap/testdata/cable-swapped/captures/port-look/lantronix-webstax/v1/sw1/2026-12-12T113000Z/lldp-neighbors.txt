@@ -1,0 +1,47 @@
+Local Interface     : GigabitEthernet 1/17
+Chassis ID          : 02-00-5E-10-00-01
+Port ID             : 192.0.2.11
+Port Description    : Example radio
+System Name         : Example radio
+System Description  : Example Networks radio version 1.0
+System Capabilities : 
+PoE Type            : 
+PoE Source          : 
+PoE Power           : 
+PoE Priority        : 
+
+Local Interface     : GigabitEthernet 1/11
+Chassis ID          : 02-00-5E-10-00-02
+Port ID             : 02-00-5E-10-00-02
+Port Description    : 
+System Name         : 
+System Description  : 
+System Capabilities : 
+PoE Type            : 
+PoE Source          : 
+PoE Power           : 
+PoE Priority        : 
+
+Local Interface     : GigabitEthernet 1/24
+Chassis ID          : 02-00-5E-10-00-F0
+Port ID             : GigabitEthernet 1/1
+Port Description    : Uplink
+System Name         : Example switch
+System Description  : Example Networks switch version 2.0
+System Capabilities : 
+PoE Type            : 
+PoE Source          : 
+PoE Power           : 
+PoE Priority        : 
+
+Local Interface     : GigabitEthernet 1/8
+Chassis ID          : 02-00-5E-10-00-07
+Port ID             : 192.0.2.17
+Port Description    : Example sensor A
+System Name         : Example sensor A
+System Description  : Example Networks sensor version 1.0
+System Capabilities : 
+PoE Type            : 
+PoE Source          : 
+PoE Power           : 
+PoE Priority        : 

@@ -1,0 +1,80 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:41025ca1ac72538dfded5401d1f381f40b4a16bfa9180600dbc188d15ee32e6c",
+  "summary": {
+    "total": 2,
+    "open": 0,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 2,
+      "unexpected": 0,
+      "unobserved": 0,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 2,
+      "none": 0,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/hw-01/result",
+      "layer": "baseline",
+      "entity": "HW-01",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.HW-01"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-11T100000Z/results.json",
+          "taken_at": "2026-12-11T10:00:00Z",
+          "by": "alex"
+        }
+      ],
+      "tests": [
+        "HW-01"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "baseline/net-01/result",
+      "layer": "baseline",
+      "entity": "NET-01",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.NET-01"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-11T100000Z/results.json",
+          "taken_at": "2026-12-11T10:01:00Z"
+        }
+      ],
+      "tests": [
+        "NET-01"
+      ],
+      "closer": "tool"
+    }
+  ]
+}

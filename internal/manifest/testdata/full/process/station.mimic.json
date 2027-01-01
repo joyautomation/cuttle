@@ -1,0 +1,24 @@
+{
+  "name": "Transfer tank",
+  "canvas": { "width": 1200, "height": 500 },
+  "equipment": [
+    { "id": "ground", "component": "Ground", "x": 0, "y": 420, "props": { "shaft": { "x": 60, "width": 70, "to": 480 }, "caption": "{pumps[0]} and {pumps[1]}" }, "bind": { "flowing": "pumps.running" } },
+    { "id": "level", "component": "Symbol", "x": 60, "y": 140, "width": 180, "props": { "role": "level", "symbol": "tank", "fallback": "tank" } },
+    { "id": "pumpA", "component": "Symbol", "x": 360, "y": 260, "width": 72, "props": { "role": "pumps[0]", "symbol": "pump", "captionAt": [396, 250], "readoutAt": [396, 350] } },
+    { "id": "pumpB", "component": "Symbol", "x": 360, "y": 100, "width": 72, "props": { "role": "pumps[1]", "symbol": "pump", "captionAt": [396, 90], "readoutAt": [396, 190] } },
+    { "id": "flow", "component": "Symbol", "x": 660, "y": 180, "width": 80, "props": { "role": "flow", "symbol": "flowmeter", "letters": "FT", "readout": "below" } },
+    { "id": "probe", "component": "Symbol", "x": 830, "y": 60, "width": 56, "props": { "role": "quality[0]", "symbol": "analyser", "fallback": "box" } },
+    { "id": "outlet", "component": "Boundary", "x": 1040, "y": 150, "width": 130, "props": { "symbol": "plant", "height": 140, "title": "{place} header", "subtitle": "outside this PLC" } }
+  ],
+  "pipes": [
+    { "id": "suctionA", "routing": "orthogonal", "points": [], "from": { "equip": "level", "port": "out" }, "to": { "equip": "pumpA", "port": "in" }, "props": { "line": "main" }, "bind": { "flowing": "pumps[0].running" } },
+    { "id": "suctionB", "routing": "orthogonal", "points": [], "from": { "equip": "level", "port": "top" }, "to": { "equip": "pumpB", "port": "in" }, "props": { "line": "main" }, "bind": { "flowing": "pumps[1].running" } },
+    { "id": "delivery", "routing": "orthogonal", "points": [[540, 220]], "from": { "equip": "pumpA", "port": "out" }, "to": { "equip": "flow", "port": "in" }, "props": { "line": "main" }, "bind": { "flowing": "flow.flowing" } },
+    { "id": "onward", "points": [], "from": { "equip": "flow", "port": "out" }, "to": { "equip": "outlet", "port": "in" }, "props": { "line": "main", "arrow": true }, "bind": { "flowing": "flow.flowing" } },
+    { "id": "tap", "routing": "orthogonal", "points": [[858, 220]], "from": { "equip": "probe", "port": "bottom" }, "props": { "line": "sample", "role": "quality[0]" } },
+    { "id": "overflow", "routing": "orthogonal", "points": [], "from": { "equip": "outlet", "port": "bottom" }, "to": { "equip": "level", "port": "bottom" }, "props": { "line": "waste", "arrow": true } }
+  ],
+  "labels": [
+    { "text": "Starts this day", "x": 30, "y": 40, "bind": "totals.StartsNow", "decimals": 0 }
+  ]
+}

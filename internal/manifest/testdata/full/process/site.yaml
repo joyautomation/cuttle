@@ -1,0 +1,114 @@
+# An invented transfer tank with two pumps: one PLC over Sparkplug, its process
+# types declared. The fixture for the process
+# section.
+argonaut: 1
+site:
+  id: demo-tank
+  root: plc1
+  prometheus: {url: 'http://prometheus:9090'}
+sources:
+  sparkplug: {type: sparkplug, key: device, broker: 'tcp://broker:1883', host-id: demo-host, manifest: sparkplug.yaml}
+places:
+  yard: {kind: site}
+devices:
+  plc1: {kind: plc, in: yard, match: {device: PLC1}, sources: [sparkplug], screen: transfer}
+process:
+  label: {strip: '^PLC\d+_TK\d+_', desc-strip: '\s*\(PLC\d+\)$'}
+  types:
+    Drive:
+      kind: motor
+      roles:
+        running: Run
+        feedback: RunProof
+        auto: InAuto
+        remote: InRemote
+        manual-cmd: SelectHand
+        auto-cmd: SelectAuto
+        start-cmd: Start
+        stop-cmd: Stop
+        reset-cmd: Reset
+      faults:
+        Tripped: overload tripped
+        NoStart: did not start
+        ShortCycle: {text: short cycling, severity: warn}
+        Held: {text: held off, severity: info}
+      sections:
+        - name: State
+          rows:
+            - {light: Ready, label: Ready}
+            - {light: InRemote, label: In remote}
+            - {light: Held, label: Held off, severity: bad}
+        - name: Delays
+          table:
+            columns: [now, setpoint]
+            rows:
+              - {label: Proof, now: ProofTimer.ACC, setpoint: {number: ProofDelay, whole: true, min: 0, unit: s}}
+      companions:
+        _CLK: Timetable
+        _SET: Setpoints
+        _TOT: Totals
+    Sensor:
+      kind: analog
+      roles: {value: PV, low-scale: RangeLow, high-scale: RangeHigh}
+      flowing-above: 2
+      limits:
+        - {name: Very high, alarm: VHigh, setpoint: VHighSP, enable: VHighOn, severity: bad}
+        - {name: High, alarm: High, setpoint: HighSP, enable: HighOn, severity: warn}
+        - {name: Low, alarm: Low, setpoint: LowSP, enable: LowOn, severity: warn}
+      faults:
+        BadSignal: bad signal
+      sections:
+        - name: Override
+          rows:
+            - {toggle: Forced, label: Forced}
+            - {number: ForcedValue, label: Forced value}
+        - name: Range
+          rows:
+            - {number: RangeHigh, label: 'Top ({unit})', above: RangeLow}
+            - {number: RangeLow, label: 'Bottom ({unit})', below: RangeHigh}
+    Timetable:
+      kind: block
+      sections:
+        - name: Hours of operation
+          rows:
+            - {toggle: Active, label: Active}
+            - {time: From, label: From, none: 2500}
+            - {time: Until, label: Until, none: 2500}
+            - {readout: Open, label: Now, states: {'true': inside hours, 'false': outside hours}}
+    Setpoints:
+      kind: block
+      sections:
+        - name: Stages
+          table:
+            columns: [on, value, start, stop]
+            rows:
+              - {label: 'Stage {n}', each: [1, 2], on: {toggle: 'Stage{n}On'}, value: 'Stage{n}', start: {number: 'Stage{n}Start'}, stop: {number: 'Stage{n}Stop'}}
+    Totals:
+      kind: block
+      sections:
+        - name: Totals
+          table:
+            columns: [hours, starts]
+            rows:
+              - {label: This day, hours: HoursNow, starts: StartsNow}
+              - {label: Last day, hours: HoursPrior, starts: StartsPrior}
+  symbols: symbols.json
+  screens:
+    transfer:
+      mimic: station.mimic.json
+      scene: station.scene.json
+      equipment:
+        pumps: {type: Drive, tag: '_P_\d+$', many: true}
+        flow: {type: Sensor, tag: '_FT_\d+$', flowing-above: 3}
+        level: {type: Sensor, tag: '_LT_\d+$'}
+        totals: {type: Totals, tag: '_P_\d+_TOT$', many: true}
+        quality: {type: Sensor, tag: '_AT_\d+', many: true}
+      status:
+        - {tag: '_PWR_\d+_XA$', label: Mains supply, trouble: false}
+      panels:
+        - role: pumps
+          rows:
+            - {role: totals, readout: HoursNow, label: hours this day, unit: h}
+            - {role: totals, readout: StartsNow, label: starts this day, decimals: 0}
+        - role: flow
+        - status

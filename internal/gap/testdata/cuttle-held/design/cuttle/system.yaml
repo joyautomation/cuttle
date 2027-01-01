@@ -1,0 +1,7 @@
+version: 1
+instances:
+  - name: lab-1
+assign:
+  - { unit: unit-a, on: lab-1 }
+  - { unit: unit-b, on: lab-1 }
+  - { unit: unit-c, on: lab-1 }

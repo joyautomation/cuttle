@@ -1,0 +1,8 @@
+hostname {{.Hostname}}
+!
+{{range .VLANs}}vlan {{.ID}}
+ name {{.Name}}
+!
+{{end}}ntp server 1 ip-address 10.99.10.1
+!
+end

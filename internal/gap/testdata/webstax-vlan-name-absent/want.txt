@@ -1,0 +1,15 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:261130bbcc223118280b0533b0d68c509837af74a51c41a6b13c401d9fafd330
+findings: 5, open: 3
+status: ok=2 differs=2 unobserved=1
+freshness: fresh=4 stale=0 none=1
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[switch]
+  sw1
+    switch/sw1/config/vlan_201  differs  expected="" observed="vlan 1: "  fresh  closer=tool
+    switch/sw1/config/vlan_2010  differs  expected="name mgmt" observed="absent (VLAN is present via \"vlan 1,10\")"  fresh  closer=tool

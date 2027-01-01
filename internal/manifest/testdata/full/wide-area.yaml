@@ -1,0 +1,37 @@
+argonaut: 1
+site:
+  id: wide
+  root: hub-sw
+  prometheus: {url: http://prom:9090}
+  heartbeat: wide-heartbeat
+sources:
+  snmp: {job: switch, key: switch}
+  ap-poll: {job: ap-poll, key: ap}
+  remote-poll: {job: ap-poll, key: remote_mac, within: [ap]}
+  ptp-poll: {job: ptp-poll, key: radio}
+  plc-bridge: {job: plc-bridge, key: device}
+places:
+  hub: {kind: site, geo: {lat: 10.0, lng: -140.0}}
+  hill: {kind: site, geo: {lat: 10.03, lng: -140.02}}
+  well1: {kind: site, geo: {lat: 10.01, lng: -139.98}}
+  well2: {kind: site, geo: {lat: 10.02, lng: -139.97}}
+devices:
+  hub-sw: {kind: switch, in: hub, match: {switch: hub}, sources: [snmp]}
+  hub-bhm: {kind: radio, in: hub, radio: {role: ptp}, match: {radio: hub-hill}, sources: [ptp-poll]}
+  hill-bhs: {kind: radio, in: hill, radio: {role: ptp}, match: {radio: hill-hub}, sources: [ptp-poll]}
+  hill-sw: {kind: switch, in: hill, match: {switch: hill}, sources: [snmp]}
+  hill-ap: {kind: radio, in: hill, radio: {role: ap}, match: {ap: hill}, sources: [ap-poll]}
+  well1-radio: {kind: radio, in: well1, radio: {role: remote, mac: "02:00:5E:00:00:01", ap: hill-ap}, match: {remote_mac: "02:00:5E:00:00:01"}, sources: [remote-poll]}
+  well1: {kind: plc, in: well1, match: {device: WELL1}, sources: [plc-bridge]}
+  well2-radio: {kind: radio, in: well2, radio: {role: remote, mac: "02:00:5E:00:00:02", ap: hill-ap}, match: {remote_mac: "02:00:5E:00:00:02"}, sources: [remote-poll]}
+  well2: {kind: plc, in: well2, match: {device: WELL2}, sources: [plc-bridge]}
+  spare: {kind: plc, in: well2, expect: any, telemetry: none}
+links:
+  - {a: hub-sw/gi1/7, b: hub-bhm, kind: wire}
+  - {id: backhaul, a: hub-bhm, b: hill-bhs, kind: ptp}
+  - {a: hill-sw/gi1/11, b: hill-bhs, kind: wire}
+  - {a: hill-sw/gi1/12, b: hill-ap, kind: wire}
+  - {a: well1-radio, b: hill-ap, kind: rf}
+  - {a: well1-radio, b: well1, kind: wire}
+  - {a: well2-radio, b: hill-ap, kind: rf}
+  - {a: well2-radio, b: well2, kind: wire}

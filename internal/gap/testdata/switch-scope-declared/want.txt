@@ -1,0 +1,15 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:dd8a449ea4ba06dbe42318ccd6d12898a0236d1565b8598ea02002ee97d2f6c2
+findings: 7, open: 3
+status: ok=2 differs=1 missing=1 unobserved=1 unexpected=2
+freshness: fresh=6 stale=0 none=1
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[switch]
+  sw1
+    switch/sw1/config/ntp_20server_201_20ip-address_2010.99.10.1  missing  expected="" observed="absent"  fresh  closer=tool
+    switch/sw1/config/vlan_2010  differs  expected="name mgmt" observed="name wrong-name"  fresh  closer=tool

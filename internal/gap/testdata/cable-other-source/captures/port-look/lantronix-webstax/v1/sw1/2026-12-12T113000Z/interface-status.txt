@@ -1,0 +1,34 @@
+Interface               Mode     Speed/Duplex  Media Type  Flow Control  Max Frame  Excessive  Link      
+----------------------  -------  ------------  ----------  ------------  ---------  ---------  --------  
+GigabitEthernet 1/1     disabled Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/2     enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/3     enabled  Auto          rj45        disabled      10240      Discard    1Gfdx      
+GigabitEthernet 1/4     enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/5     enabled  Auto          rj45        disabled      10240      Discard    100fdx     
+GigabitEthernet 1/6     enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/7     enabled  Auto          rj45        disabled      10240      Discard    1Gfdx      
+GigabitEthernet 1/8     enabled  Auto          rj45        disabled      10240      Discard    1Gfdx      
+GigabitEthernet 1/9     enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/10    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/11    enabled  Auto          rj45        disabled      10240      Discard    1Gfdx      
+GigabitEthernet 1/12    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/13    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/14    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/15    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/16    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/17    enabled  Auto          rj45        disabled      10240      Discard    100fdx     
+GigabitEthernet 1/18    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/19    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/20    enabled  Auto          rj45        disabled      10240      Discard    1Gfdx      
+GigabitEthernet 1/21    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/22    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/23    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/24    enabled  Auto          rj45        disabled      10240      Discard    1Gfdx      
+GigabitEthernet 1/25    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/26    enabled  Auto          rj45        disabled      10240      Discard    Down       
+GigabitEthernet 1/27    enabled  Auto          sfp         disabled      10240      Discard    Down       
+GigabitEthernet 1/28    enabled  Auto          sfp         disabled      10240      Discard    Down       
+10GigabitEthernet 1/1   enabled  10Gfdx        sfp         disabled      10240      Discard    Down       
+10GigabitEthernet 1/2   enabled  10Gfdx        sfp         disabled      10240      Discard    Down       
+10GigabitEthernet 1/3   enabled  10Gfdx        sfp         disabled      10240      Discard    Down       
+10GigabitEthernet 1/4   enabled  10Gfdx        sfp         disabled      10240      Discard    Down       
