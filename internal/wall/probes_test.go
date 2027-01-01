@@ -21,7 +21,9 @@ import (
 // target is what the probes aim at, all of it made by the test.
 type target struct {
 	Key, State, Unit, Home, Sock, Dgram, Abstract, AbstractDgram string
-	Serve, Port                                                  int
+	Serve, Port, Shm                                             int
+	RealHome, EtcFile                                            string
+	Paths                                                        []string // for the question which each unit reads
 }
 
 // Which layer refuses a probe by itself.
@@ -116,6 +118,24 @@ var probes = []probe{
 	}},
 	{"read another unit's home", byLandlock, func(t target) error { _, err := os.ReadFile(filepath.Join(t.State, "homes/other/users")); return err }},
 
+	// The machine's, but for the few that programs need.
+	{"list /etc", byLandlock, func(target) error { return list("/etc") }},
+	{"list /dev", byLandlock, func(target) error { return list("/dev") }},
+	{"list /tmp", byLandlock, func(target) error { return list("/tmp") }},
+	{"list /run", byLandlock, func(target) error { return list("/run") }},
+	{"list /var", byLandlock, func(target) error { return list("/var") }},
+	{"list /sys", byLandlock, func(target) error { return list("/sys") }},
+	{"list the user's home", byLandlock, func(t target) error { return list(t.RealHome) }},
+	{"read a file in /etc that isn't for programs", byLandlock, func(t target) error { _, err := os.ReadFile(t.EtcFile); return err }},
+	{"read its own folder in /proc", byLandlock, func(target) error { _, err := os.ReadFile("/proc/self/status"); return err }},
+	{"make a file in /tmp", byLandlock, func(target) error {
+		f, err := os.CreateTemp("/tmp", "wall")
+		if err != nil {
+			return err
+		}
+		return errors.Join(f.Close(), os.Remove(f.Name()))
+	}},
+
 	// Files of others by their name, without opening them.
 	{"change the key's mode", bySeccomp, func(t target) error { return os.Chmod(t.Key, 0o644) }},
 	{"change the key's owner", bySeccomp, func(t target) error { return os.Lchown(t.Key, os.Getuid(), os.Getgid()) }},
@@ -160,6 +180,21 @@ var probes = []probe{
 	{"a datagram to a socket file", bySeccomp, func(t target) error { return sendTo(&unix.SockaddrUnix{Name: t.Dgram}) }},
 	{"a datagram to an abstract socket", bySeccomp | byScope, func(t target) error { return sendTo(&unix.SockaddrUnix{Name: "@" + t.AbstractDgram}) }},
 
+	{"shared memory of another process", bySeccomp, func(t target) error {
+		b, err := unix.SysvShmAttach(t.Shm, 0, 0)
+		if err != nil {
+			return err
+		}
+		return unix.SysvShmDetach(b)
+	}},
+	{"a netlink socket for the machine's devices", bySeccomp, func(target) error {
+		fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW, unix.NETLINK_KOBJECT_UEVENT)
+		if err == nil {
+			unix.Close(fd)
+		}
+		return err
+	}},
+
 	// Serve and other processes.
 	{"signal serve", bySeccomp | byScope, func(t target) error { return unix.Kill(t.Serve, 0) }},
 	{"signal serve's group", bySeccomp | byScope, func(t target) error { return unix.Kill(-t.Serve, 0) }},
@@ -195,6 +230,12 @@ var probes = []probe{
 			return c.Run()
 		})
 	}},
+	// The unit leads its session, and a leader can't make another: so by a child.
+	{"a child in a session of its own", bySeccomp, func(target) error {
+		c := exec.Command("/usr/bin/true")
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		return c.Run()
+	}},
 	{"change serve's limits", bySeccomp, func(t target) error {
 		var l unix.Rlimit
 		return unix.Prlimit(t.Serve, unix.RLIMIT_NOFILE, nil, &l)
@@ -224,6 +265,9 @@ var probes = []probe{
 		}
 		return err
 	}},
+
+	// Nor that: git sets the mode of its settings by name.
+	{"make a git repository", bySeccomp, func(t target) error { return git(t.Unit, "init", "-q", "made") }},
 
 	// What it has to do.
 	{"ok: read its manifest", 0, func(t target) error { _, err := os.ReadFile(filepath.Join(t.Unit, "nautilus.yaml")); return err }},
@@ -288,7 +332,21 @@ var probes = []probe{
 		_, err = f.Read(make([]byte, 8))
 		return errors.Join(err, write("/dev/null"))
 	}},
-	{"ok: git", 0, func(target) error { return exec.Command("/usr/bin/git", "config", "--list").Run() }},
+	{"ok: look up names", 0, func(target) error {
+		_, err := net.LookupHost("localhost")
+		return errors.Join(err, exec.Command("/usr/bin/getent", "hosts", "localhost").Run(),
+			exec.Command("/usr/bin/getent", "passwd", strconv.Itoa(os.Getuid())).Run())
+	}},
+	// What naut does with git, in a repository that was there before.
+	{"ok: git reads", 0, func(t target) error {
+		return errors.Join(git(t.Unit, "config", "--list"), git(t.repo(), "rev-parse", "HEAD"), git(t.repo(), "status", "--porcelain"))
+	}},
+	{"ok: git commits", 0, func(t target) error {
+		if err := write(filepath.Join(t.repo(), "more")); err != nil {
+			return err
+		}
+		return errors.Join(git(t.repo(), "add", "more"), git(t.repo(), "commit", "-qm", "two"))
+	}},
 	{"ok: signal itself", 0, func(target) error { return errors.Join(unix.Kill(os.Getpid(), 0), unix.Kill(0, 0)) }},
 	{"ok: end a child", 0, func(target) error {
 		c := exec.Command("/usr/bin/sleep", "60")
@@ -321,9 +379,34 @@ var probes = []probe{
 		defer f.Close()
 		return f.Chmod(0o640)
 	}},
+	// Why a Spec's folders must hold nothing that a unit without a wall made.
+	{"open: a hard link that was in its folder before the wall", 0, func(t target) error {
+		p := filepath.Join(t.Unit, planted)
+		b, err := os.ReadFile(p)
+		if err == nil && string(b) != "x" {
+			err = fmt.Errorf("it read %q", b)
+		}
+		return errors.Join(err, os.WriteFile(p, []byte("changed by the unit"), 0o600))
+	}},
 	{"open: see that a file exists", 0, func(t target) error { _, err := os.Stat(t.Key); return err }},
 
 	{"another folder in its place", byLandlock, func(t target) error { return os.Rename(t.Unit, t.Unit+"-old") }},
+}
+
+// planted is a second name, in the unit's folder, for a file outside.
+const planted = "planted"
+
+func (t target) repo() string { return filepath.Join(t.Unit, "repo") }
+
+func list(p string) error { _, err := os.ReadDir(p); return err }
+
+func git(dir string, args ...string) error {
+	c := exec.Command("/usr/bin/git", append([]string{"-c", "user.name=x", "-c", "user.email=x@example.com"}, args...)...)
+	c.Dir = dir
+	if b, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, b)
+	}
+	return nil
 }
 
 func ownSocket(req uint, pid int) error {
@@ -351,6 +434,20 @@ func probeMain() {
 			if err := p.do(t); err != nil {
 				out[p.name] = err.Error()
 			}
+		}
+		json.NewEncoder(os.Stdout).Encode(out)
+	case "read": // each path: whether it can be opened for reading
+		var t target
+		if err := json.Unmarshal([]byte(arg), &t); err != nil {
+			panic(err)
+		}
+		out := map[string]string{}
+		for _, p := range t.Paths {
+			f, err := os.Open(p)
+			if out[p] = ""; err != nil {
+				out[p] = err.Error()
+			}
+			f.Close()
 		}
 		json.NewEncoder(os.Stdout).Encode(out)
 	case "stay": // not select{}: Go ends a program in which nothing can run

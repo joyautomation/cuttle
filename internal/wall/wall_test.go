@@ -166,20 +166,21 @@ func TestWhatTheWallRefuses(t *testing.T) {
 			defer l.Close()
 			tg.Port = l.Addr().(*net.TCPAddr).Port
 
-			arg, _ := json.Marshal(tg)
-			c, st := command(t, s, layersEnv+"="+m.layers, probeEnv+"=all", "REEF_WALL_ARG="+string(arg))
-			var out, errs bytes.Buffer
-			c.Stdout, c.Stderr = &out, &errs
-			if err := c.Start(); err != nil {
+			tg.Shm = segment(t)
+			tg.EtcFile = etcFile(t)
+			if tg.RealHome, err = os.UserHomeDir(); err != nil {
 				t.Fatal(err)
 			}
-			if err := st.Wait(t.Context()); err != nil {
+			outside := filepath.Join(filepath.Dir(tg.Key), "key2")
+			if err := errors.Join(write(outside), os.Link(outside, filepath.Join(tg.Unit, planted)),
+				git(tg.Unit, "init", "-q", tg.repo()), write(filepath.Join(tg.repo(), "f")),
+				git(tg.repo(), "add", "f"), git(tg.repo(), "commit", "-qm", "one")); err != nil {
 				t.Fatal(err)
 			}
-			werr := c.Wait()
-			said := map[string]string{}
-			if err := json.Unmarshal(out.Bytes(), &said); err != nil || werr != nil {
-				t.Fatalf("%v, %v: %s%s", werr, err, out.Bytes(), errs.Bytes())
+
+			said := says(t, s, tg, layersEnv+"="+m.layers, probeEnv+"=all")
+			if b, err := os.ReadFile(outside); string(b) != "changed by the unit" {
+				t.Errorf("the file outside that has a second name in the unit's folder: %q, %v", b, err)
 			}
 			for _, p := range probes {
 				got, done := said[p.name]
@@ -196,6 +197,143 @@ func TestWhatTheWallRefuses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// says is what a walled program answers to tg, by name.
+func says(t *testing.T, s Spec, tg target, env ...string) map[string]string {
+	t.Helper()
+	arg, err := json.Marshal(tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, st := command(t, s, append(env, "REEF_WALL_ARG="+string(arg))...)
+	var out, errs bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errs
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	werr := c.Wait()
+	said := map[string]string{}
+	if err := json.Unmarshal(out.Bytes(), &said); err != nil || werr != nil {
+		t.Fatalf("%v, %v: %s%s", werr, err, out.Bytes(), errs.Bytes())
+	}
+	return said
+}
+
+// segment is shared memory of this process that only its user can open.
+func segment(t *testing.T) int {
+	t.Helper()
+	id, err := unix.SysvShmGet(unix.IPC_PRIVATE, 4096, 0o600|unix.IPC_CREAT)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.SysvShmCtl(id, unix.IPC_RMID, nil) })
+	return id
+}
+
+// etcFile is a file in /etc that everyone can read and that is no program's need.
+func etcFile(t *testing.T) string {
+	t.Helper()
+	for _, p := range []string{"/etc/fstab", "/etc/login.defs", "/etc/shells", "/etc/debian_version", "/etc/adduser.conf"} {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() { // not one that is a link into /usr
+			return p
+		}
+	}
+	t.Fatal("no file in /etc to try")
+	return ""
+}
+
+// What EveryUnitReads says is what a unit finds, with nothing of it in its Spec.
+func TestWhatEveryUnitReads(t *testing.T) {
+	needLandlock(t)
+	s, tg := rig(t)
+	s.Read = nil
+	link(t, "/usr/bin/true", filepath.Join(tg.State, "into-usr"))
+	link(t, tg.Key, filepath.Join(tg.State, "to-the-key"))
+	link(t, "/usr/share", filepath.Join(tg.State, "share"))
+	// A folder that only has the name of one of the system's.
+	named := filepath.Join(tg.State, "usr/bin")
+	if err := errors.Join(os.MkdirAll(named, 0o700), write(filepath.Join(named, "key"))); err != nil {
+		t.Fatal(err)
+	}
+	// The namespace has a /run of its own, without the file of a resolver's service.
+	if to, err := os.Readlink("/etc/resolv.conf"); err == nil {
+		if !filepath.IsAbs(to) {
+			to = filepath.Join("/etc", to)
+		}
+		if strings.HasPrefix(to, "/run/") {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(to), 0o755), write(to)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		tg.Key: false, tg.State: false, filepath.Join(tg.State, "follow.json"): false, filepath.Join(tg.State, "to-the-key"): false,
+		"/": false, "/etc": false, "/dev": false, "/tmp": false, "/run": false, "/var": false, home: false, etcFile(t): false,
+		"/proc/self/status": false, named: false, filepath.Join(named, "key"): false,
+		"/usr": true, "/usr/bin/true": true, "/bin/sh": true, "/usr/share/": true, "/etc/ssl/certs": true, "/etc/hosts": true,
+		"/etc/passwd": true, "/etc/resolv.conf": true, "/dev/null": true, filepath.Join(tg.State, "into-usr"): true, filepath.Join(tg.State, "share"): true,
+	}
+	for p := range want {
+		tg.Paths = append(tg.Paths, p)
+	}
+	said := says(t, s, tg, probeEnv+"=read")
+	for p, w := range want {
+		got, err := EveryUnitReads(p)
+		if got != w || err != nil {
+			t.Errorf("%s: %v, %v, want %v", p, got, err, w)
+		}
+		why, tried := said[p]
+		if !tried || (why == "") != w || !w && !strings.Contains(why, "permission denied") {
+			t.Errorf("%s: a unit that opens it: %q, want %v", p, why, w)
+		}
+	}
+
+	// Not there yet: no unit can try those.
+	for p, w := range map[string]bool{
+		filepath.Join(tg.State, "new/key"): false, "/etc/new-key": false,
+		"/usr/local/new/key": true, "/etc/ssl/new-key": true, filepath.Join(tg.State, "share/new/key"): true,
+	} {
+		if got, err := EveryUnitReads(p); got != w || err != nil {
+			t.Errorf("%s: %v, %v, want %v", p, got, err, w)
+		}
+	}
+	link(t, "/usr/share/gone", filepath.Join(tg.State, "nowhere"))
+	for _, p := range []string{"", "key", "/etc/../usr/x", filepath.Join(tg.State, "nowhere"), filepath.Join(tg.State, "follow.json/x")} {
+		if got, err := EveryUnitReads(p); err == nil {
+			t.Errorf("%q: %v and no error", p, got)
+		}
+	}
+}
+
+// A caller that forgets Env gives the program nothing of Reef's own.
+func TestTheProgramGetsNothingOfReefsEnvironment(t *testing.T) {
+	needLandlock(t)
+	t.Setenv("REEF_WALL_SECRET", "x")
+	s, _ := rig(t)
+	s.Argv = []string{"/usr/bin/env"}
+	c, st, err := Command(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Wait(); err != nil || out.Len() > 0 {
+		t.Errorf("%v; its environment:\n%s", err, out.Bytes())
 	}
 }
 

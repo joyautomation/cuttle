@@ -3,7 +3,10 @@ package wall
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -65,6 +68,63 @@ func resolver(link string) string {
 		return d
 	}
 	return p
+}
+
+// EveryUnitReads says whether path lies where each unit can read behind its
+// wall, whatever its Spec: among the system's files. A key, a token or Reef's
+// state mustn't be there. The path has to be absolute; it may be one that isn't
+// there yet. On an error the answer isn't known, and the caller has to refuse.
+//
+// What a Spec adds is for its caller to know: its folders and its program. So is
+// a hard link to the file from one of these places.
+func EveryUnitReads(path string) (bool, error) {
+	if !filepath.IsAbs(path) || slices.Contains(strings.Split(path, "/"), "..") {
+		return false, fmt.Errorf("wall: %q isn't a plain absolute path", path)
+	}
+	p, err := leadsTo(filepath.Clean(path))
+	if err != nil {
+		return false, err
+	}
+	allowed := []string{resolver("/etc/resolv.conf")}
+	for _, f := range systemFiles {
+		allowed = append(allowed, f.path)
+	}
+	var at []os.FileInfo
+	for _, a := range allowed {
+		switch fi, err := os.Stat(a); {
+		case err == nil:
+			at = append(at, fi)
+		case !missing(err): // those have no rule
+			return false, err
+		}
+	}
+	// As Landlock does it: from the file up through its folders, by what they
+	// are and not by their names.
+	for ; ; p = filepath.Dir(p) {
+		fi, err := os.Lstat(p)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		if err == nil && slices.ContainsFunc(at, func(a os.FileInfo) bool { return os.SameFile(a, fi) }) {
+			return true, nil
+		}
+		if p == "/" {
+			return false, nil
+		}
+	}
+}
+
+// leadsTo is path with its links followed. What isn't there yet keeps its name.
+func leadsTo(path string) (string, error) {
+	p, err := filepath.EvalSymlinks(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return p, err
+	}
+	if _, lerr := os.Lstat(path); lerr == nil {
+		return "", fmt.Errorf("wall: %s is a link that leads to nothing: %w", path, err)
+	}
+	d, err := leadsTo(filepath.Dir(path))
+	return filepath.Join(d, filepath.Base(path)), err
 }
 
 // landlockABI is the version that the kernel has, 0 for none.

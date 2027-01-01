@@ -9,14 +9,26 @@
 //   - Landlock says which files the process can open. It is a list of what is
 //     allowed: a secret that is somewhere else is out of reach by itself.
 //   - A seccomp filter (sandbox.UnitFilter) refuses kernel calls: signals to
-//     others, Unix sockets, changes of a file by its name, new namespaces.
+//     others, Unix sockets, memory and queues that the user's programs share,
+//     changes of a file by its name, new namespaces and sessions.
 //
 // Neither can be taken off again, and all that the controller starts has both.
 //
-// What stays open: the network. Processor, memory and disk. Seeing that a file
-// exists. The priority of other processes of the user. The mode, times and
-// attributes of a file that the unit may read and its user owns, through an
-// open file.
+// What stays open:
+//
+//   - The network. Processor, memory and disk.
+//   - Names and what is kept beside a file's content: that a file exists, its
+//     size, times and attributes, where a link leads, and the names of files as
+//     they come and go in a folder (inotify).
+//   - How the user's other processes are scheduled: their priority, for the disk
+//     too, and the processors that they run on.
+//   - Of a file that the unit may read and its user owns: the mode, times,
+//     attributes and flags, and a lock on it that holds up who else locks it.
+//   - Taking the name of an abstract Unix socket, so that no other program can.
+//     Nothing can connect to it there.
+//
+// Programs that the controller starts lose more than it does: sandbox.UnitFilter
+// says what. And "git init" fails, as does a git that changes its settings.
 package wall
 
 import (
@@ -38,12 +50,19 @@ type Spec struct {
 	// Base is a folder that only Reef writes. Write and Read are folders below
 	// it, by their path from there. No part of that path may be a link: a unit
 	// that ran without a wall could have put one there.
+	//
+	// And every file in those folders must have been put there by Reef, or by a
+	// unit behind a wall. Landlock goes by the folder in which a file is reached.
+	// A unit without a wall can make a hard link there, a second name for a key
+	// of its user; behind the wall it could then read and change that key. Nothing
+	// here looks for one: naut makes hard links of its own.
 	Base string
 	// Write are the folders in which it can make, change and remove files and
-	// folders. Links, pipes, sockets and devices it can't make there, and it
-	// can't run a program from there.
+	// folders, hard links between them too. It can't make symbolic links, pipes,
+	// sockets or devices there, and it can't execute a file there directly. (By
+	// the system's loader it can, and then that program is behind the wall too.)
 	Write []string
-	// Read are the folders that it can read.
+	// Read are the folders that it can read, with all that is in them.
 	Read []string
 	// Argv is the command. Argv[0] is the program's absolute path; the program
 	// can read and run that file too.
@@ -86,9 +105,10 @@ const helperName = "reef-wall"
 // always starts.
 type Start struct{ r, w *os.File }
 
-// Command is the command that runs s behind the wall. The caller sets Dir, Env
-// and the outputs, starts it, and then asks Start.Wait whether the program
-// runs. Files for the program are appended to ExtraFiles: the first is taken.
+// Command is the command that runs s behind the wall. The caller sets Dir and
+// the outputs, adds to Env what the program needs, starts it, and then asks
+// Start.Wait whether the program runs. Env is empty and not nil: with nil the
+// program would get all of Reef's own, a token among it. Files for the program are appended to ExtraFiles: the first is taken.
 // SysProcAttr has to keep Setsid: in a session of its own the kernel
 // refuses the unit a place in serve's process group or another unit's.
 func Command(ctx context.Context, s Spec) (*exec.Cmd, *Start, error) {
@@ -106,6 +126,7 @@ func Command(ctx context.Context, s Spec) (*exec.Cmd, *Start, error) {
 	// Not by its path: an update puts another file there.
 	c := exec.CommandContext(ctx, "/proc/self/exe")
 	c.Args = []string{helperName, strconv.Itoa(reportFD), string(b)}
+	c.Env = []string{}
 	c.ExtraFiles = []*os.File{w}
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return c, &Start{r, w}, nil

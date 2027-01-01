@@ -21,11 +21,22 @@ var unitDenied = []string{
 	"tkill", "rt_sigqueueinfo", "rt_tgsigqueueinfo",
 	// Mode, owner, attributes and times by a file's name. By an open file they
 	// work: saving needs that. So a unit can change the mode of a file that it
-	// may only read, where its user owns it.
+	// may only read, where its user owns it. git sets the mode of its settings by
+	// name: behind the wall "git init" and "git config" with a value fail. Reading,
+	// "git add" and "git commit" work.
 	"chmod", "fchmodat", "fchmodat2", "chown", "lchown", "fchownat",
 	"setxattr", "lsetxattr", "setxattrat", "removexattr", "lremovexattr", "removexattrat",
 	"utime", "utimes", "futimesat",
 	"unshare",
+	// A session of its own. A unit's processes stay in the one that it started in:
+	// so a stop finds them all, and as long as one of them lives, the kernel gives
+	// the unit's number, which this filter allows, to no other process.
+	"setsid",
+	// Memory, queues and semaphores that the user's programs share by a number
+	// or a name. Landlock knows nothing of them.
+	"shmget", "shmat", "shmctl", "shmdt",
+	"msgget", "msgsnd", "msgrcv", "msgctl", "semget", "semop", "semtimedop", "semctl",
+	"mq_open", "mq_unlink", "mq_timedsend", "mq_timedreceive", "mq_notify", "mq_getsetattr",
 }
 
 // unitArgCalls are checked by their arguments; each has a label of its name in
@@ -36,8 +47,8 @@ var unitArgCalls = []string{
 
 const unitClone3 = "clone3"
 
-// Netlink is how a program lists the machine's addresses.
-var unitFamilies = []uint32{unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK}
+// Netlink besides, for the machine's addresses and routes only.
+var unitFamilies = []uint32{unix.AF_INET, unix.AF_INET6}
 
 // Each names a process that the kernel is to signal when something comes in on
 // a file. They are in no package of Go (asm-generic/sockios.h, fcntl.h).
@@ -63,9 +74,15 @@ var (
 // process group: kill(0) is allowed, and reaches its group.
 //
 // Programs that the controller starts get the filter too, with the same pid in
-// it. So they can't signal by number, not even themselves, and a Go program
-// among them can't end its own children. The controller can: Go gives it a handle
-// (pidfd) on each. And a stop reaches them all, as it comes from outside.
+// it. So they can't signal by number, not even themselves:
+//
+//   - A Go program among them can hang for good: Go stops its own threads by a
+//     signal, to collect garbage. And it can't end its own children.
+//   - In a shell, "kill $$" does nothing. raise and abort fail in a C program: one
+//     that cleans up on a signal and then sends it to itself again goes on.
+//
+// The controller isn't hit by this, and it can end its children: Go gives it a
+// handle (pidfd) on each. And a stop reaches them all, as it comes from outside.
 func UnitFilter(pid int) ([]unix.SockFilter, error) {
 	if pid <= 0 {
 		return nil, fmt.Errorf("sandbox: no unit's filter for process %d", pid)
@@ -122,7 +139,6 @@ func UnitFilter(pid int) ([]unix.SockFilter, error) {
 	self := uint32(pid)
 	among("ioctl", offArg1Low, "eperm", "allow", unitDeniedIoctls...)
 	among("fcntl", offArg1Low, "eperm", "allow", unitDeniedFcntls...)
-	among("socket", offArg0Low, "allow", "family", unitFamilies...)
 	among("kill", offArg0Low, "allow", "eperm", self, 0)
 	among("tgkill", offArg0Low, "allow", "eperm", self)
 	among("pidfd_open", offArg0Low, "allow", "eperm", self)
@@ -130,6 +146,16 @@ func UnitFilter(pid int) ([]unix.SockFilter, error) {
 	// setpgid(pid, group): only a group of its own. In serve's group, kill(0)
 	// would reach serve.
 	among("setpgid", offArg1Low, "allow", "eperm", 0)
+
+	// The other netlinks tell of the machine's sockets, devices and audit.
+	a.label("socket")
+	a.ld(offArg0Low)
+	for _, f := range unitFamilies {
+		a.jeq(f, "allow", "")
+	}
+	a.jeq(unix.AF_NETLINK, "", "family")
+	a.ld(offArg2Low)
+	a.jeq(unix.NETLINK_ROUTE, "allow", "eperm")
 
 	// A pair of datagram sockets can send to any socket by its address.
 	a.label("socketpair")
