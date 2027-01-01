@@ -132,6 +132,17 @@ func TestInstanceCommand(t *testing.T) {
 		t.Errorf("the builder of system.yaml: %d %s", code, out)
 	}
 
+	// c has become the builder by its go-ahead, and system.yaml still says a. In whichever order the keys come.
+	took := signedRepo(t, c, "version: 1\ninstances: [{name: a}, {name: c}]\nassign: []\nroles: [{role: builder, on: a}]\n")
+	for _, k := range [][2]string{{"a", "c.pub"}, {"c", "a.pub"}} {
+		if code, out := run("", "add", "c", "--repo", took, "--signing-key", at(k[0]), "--builder-key", at(k[1]), "--out", at("no.join")); code != 1 || !strings.Contains(out, "c is the builder: ") {
+			t.Errorf("the builder by its go-ahead, %v: %d %s", k, code, out)
+		}
+	}
+	if _, err := os.Lstat(at("no.join")); err == nil {
+		t.Error("a file for the builder itself")
+	}
+
 	token := regexp.MustCompile(`(?m)^CUTTLE_TOKEN=\S{20,}$`)
 	code, first := run("", "join", at("b.join"), "--state", at("b"))
 	if code != 0 || len(token.FindAllString(first, -1)) != 1 || !strings.Contains(first, a.ID()) || !strings.Contains(first, "no go-ahead older than number 7") || !strings.Contains(first, "One file is for one machine") {

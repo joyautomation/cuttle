@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/joyautomation/cuttle/internal/follow"
 	"github.com/joyautomation/cuttle/internal/gitws"
@@ -41,10 +42,15 @@ func builderCmd(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		return usage()
 	}
 	if err := promote(ctx, o, stdin, stdout, stderr); err != nil {
-		fmt.Fprintln(stderr, "cuttle builder promote:", err)
+		fmt.Fprintln(stderr, "cuttle builder promote:", printable(err.Error()))
 		return 1
 	}
 	return 0
+}
+
+// printable is s on one line and without control characters: a git server's words in it could repaint the lines above.
+func printable(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
 }
 
 func promote(ctx context.Context, o promoteOpts, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -57,7 +63,7 @@ func promote(ctx context.Context, o promoteOpts, stdin io.Reader, stdout, stderr
 	}
 	defer lock.Close()
 	logf := func(format string, a ...any) {
-		fmt.Fprintln(stderr, strings.TrimPrefix(fmt.Sprintf(format, a...), "cuttle serve: "))
+		fmt.Fprintln(stderr, printable(strings.TrimPrefix(fmt.Sprintf(format, a...), "cuttle serve: ")))
 	}
 	dir := follow.OpenDir(state)
 	f := &follow.Follower{Dir: dir, Logf: logf}
@@ -121,7 +127,8 @@ func sayPromote(w io.Writer, now goahead.Record, me string, held []goahead.Publi
   - which requests are open there. They don't come along, and neither do its runners, services and agents.
   - whether a change is on its way there, or approved and not sent yet.
   - what the other instances really run. They report to %[1]s. Below is only what they may run.
-Once %[2]s is the builder, %[1]s sends out nothing more.
+Once %[2]s is the builder, %[1]s signs nothing more, if its cuttle serve was started with the public key of %[2]s
+(--builder-key). If it wasn't, it calls this go-ahead somebody else's, and its log says how to put its own back: don't.
 
 `, now.Builder, me)
 	fmt.Fprintf(w, "The newest go-ahead on the git server: number %d (term %d) of %s, by %s\n", now.Number, now.Term, now.At, now.Builder)

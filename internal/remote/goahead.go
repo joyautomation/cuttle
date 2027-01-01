@@ -281,6 +281,8 @@ func (s *signing) mine(ctx context.Context, oid string) (known, error) {
 
 func givenUp(number uint64) string { return "given-up/" + strconv.FormatUint(number, 10) }
 
+const replacedOverOld = "%s was made the builder (term %d) over an old go-ahead: its number is %d, and this Cuttle's last one is number %d. This Cuttle puts nothing on the git server. Look at every instance's own page first: which builder each one obeys can differ"
+
 const replaced = "%s is the builder now (term %d): this Cuttle puts nothing on the git server any more"
 
 // settle gives the go-ahead that the server has, which the next one follows; the zero
@@ -345,6 +347,11 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 	}
 	if x.Term <= last.rec.Term {
 		return known{}, r.tell(stop(theirs+": it is of %s, term %d", x.Builder, x.Term), "%s", r.putBack(last))
+	}
+	if x.Number <= last.rec.Number {
+		// Not a step-down: whoever obeys this Cuttle's last one refuses that. No command is named here, since those
+		// that obeyed the new term would refuse the old one for good if it were put back.
+		return known{}, stop(replacedOverOld, x.Builder, x.Term, x.Number, last.rec.Number)
 	}
 	// A copy without its parents: they may hold commits that this repo lacks.
 	oid, err := s.store.WriteGoAhead(ctx, rec, sig, nil)
@@ -550,18 +557,19 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 
 // stillOurs is the look after a push that moved main alone, which landed: the server didn't check the go-ahead as it
 // moved main, so another builder can have taken over in between. Then the change must not start on the units here.
+//
+// A look that the server refuses says nothing of the push, so that is no refusal: the next try looks again.
 func (r *Remote) stillOurs(ctx context.Context, k known, several bool) error {
 	r.sign.step("main pushed")
 	srv, err := r.serverRefs(ctx)
+	if err == nil && srv.goAhead != k.oid {
+		k, err = r.settle(ctx, srv, several)
+	}
+	if ref := (*builder.RefusedError)(nil); errors.As(err, &ref) && !ref.Here { // the server's words, not settle's verdict
+		return fmt.Errorf("main is on the git server, and whether this Cuttle is still the builder isn't known: %s", ref.Why)
+	}
 	if err != nil {
 		return err
-	}
-	if srv.goAhead != k.oid {
-		now, err := r.settle(ctx, srv, several)
-		if err != nil {
-			return err
-		}
-		k = now
 	}
 	return r.sign.landed(ctx, k)
 }

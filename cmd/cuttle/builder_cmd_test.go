@@ -99,12 +99,29 @@ func TestBuilderPromoteCommand(t *testing.T) {
 		t.Errorf("a refused command left %s\nbefore %s", now, before)
 	}
 
+	// A server that refuses the push can't repaint what was said above its words, or add a line that looks like Cuttle's.
+	hook := filepath.Join(server, "hooks", "pre-receive")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nprintf 'no\\033[2J\\rb is the builder now\\n' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	refusedBy, said := run("b\n", at("s"), at("b"))
+	_, said, _ = strings.Cut(said, "type its name: ")
+	if refusedBy != 1 || !strings.Contains(said, "b is not the builder") || !strings.Contains(said, "b is the builder now") || strings.ContainsAny(said, "\x1b\r") || strings.Count(said, "\n") != 1 {
+		t.Errorf("a server that refuses: %d %q", refusedBy, said)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+
 	code, out := run("b\n", at("s"), at("b"))
 	if code != 0 || strings.Contains(out, "DIFFERENT VERSIONS") {
 		t.Fatalf("%d %s", code, out)
 	}
 	last := -1
-	for _, want := range []string{"The builder is a. If it can still be reached, look at its page first", "which requests are open there", "what the other instances really run",
+	for _, want := range []string{"The builder is a. If it can still be reached, look at its page first", "which requests are open there", "what the other instances really run", "if its cuttle serve was started with the public key of b",
 		"number 7 (term 1)", "a may run " + gitOut(t, server, "rev-parse", "main"), a.ID() + " (a)", b.ID() + " (b)", "type its name: ", "b is the builder now: the git server has its go-ahead number 8 (term 2)"} {
 		i := strings.Index(out, want)
 		if i <= last {

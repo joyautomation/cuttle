@@ -145,6 +145,9 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	if err != nil {
 		return err
 	}
+	if rec.Builder == name {
+		return fmt.Errorf("%s is the builder: it signed the newest go-ahead on the git server, number %d. Only another instance can follow it", name, rec.Number)
+	}
 	in, ok := rec.For(name)
 	if !ok {
 		return fmt.Errorf("the newest go-ahead on the git server, number %d, doesn't name %s: first get %s into system.yaml, with a request", rec.Number, name, name)

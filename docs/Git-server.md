@@ -172,8 +172,13 @@ git command to use. The units keep running.
 | the same | **somebody has a copy of the key** | See below |
 | the go-ahead saved in the system repo doesn't hold with the keys given | `serve` was given a new key | See below |
 | another instance is the builder now | it has taken over, with its own key | This Cuttle pushes nothing any more |
+| another instance was made the builder over an old go-ahead | the server had an old go-ahead when it took over | Put nothing back yet: an instance that obeys the new builder would refuse the old one for good. Look on every instance's own page first which builder it obeys |
 
 ### A key was stolen or lost
+
+These steps are for the key that signed the last go-ahead. For the key of an instance that only **may** become the builder:
+take its right to push away first. Then make new join files without that key (`cuttle instance add`), and join every instance
+with `--new-keys`, as in step 5. Start the builder's `cuttle serve` without that `--builder-key` too. The go-ahead stays.
 
 A thief needs the key **and** the right to push. Take the right away first, since that works at once:
 
@@ -181,16 +186,21 @@ A thief needs the key **and** the right to push. Take the right away first, sinc
    what the server's `main` has. It must be what you approved.
 2. Make a new key with `cuttle builder-key new`. If the other builder's key stays, name its public file with `--system-from`.
    Every instance has to join again with it (step 5).
-3. Stop `cuttle serve`. The last go-ahead is signed with the old key, and with the new one Cuttle would refuse every change
+3. **First look whether a change is halfway**, on some instances and not on others. The first go-ahead of the new key has every
+   instance run what is on `main`, also one where that change was stopped or hadn't come yet. If an instance must not get it,
+   revert the change now, while `serve` still runs.
+
+   Then stop `cuttle serve`. The last go-ahead is signed with the old key, and with the new one Cuttle would refuse every change
    because of it. Remove it here and on the server.
 
    **Only do this if no other builder has taken over since, and only after step 1.** Whoever may still push with the old key
    could put a go-ahead back.
 
-   With several instances, put the server's `main` right before that: the first go-ahead is refused while it isn't the same
-   commit as Cuttle's. The first line prints the commit that the server has. Look at it, in a clone of your own. The second
+   When the server's `main` isn't Cuttle's, put it right before that: until then the first go-ahead, or the next change, is
+   refused. The first line prints the commit that the server has. Look at it, in a clone of your own. The second
    line puts Cuttle's `main` there, **also over commits that Cuttle doesn't have**, so first keep what you still need of them.
-   Git refuses it when the server has another commit by then than the one that you looked at.
+   Git refuses it when the server has another commit by then than the one that you looked at. If the first line prints
+   nothing, the server has no `main`: put nothing in the place of `ID-THAT-IT-PRINTED`.
 
 ```sh
 git ls-remote https://git.example.com/plant.git refs/heads/main
@@ -280,9 +290,9 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
 - **"Not pushed" is what the server answered when it was asked.** A mirror that is behind can answer so for a change that is
   there, and a push that was cut off can still arrive after the look. The next push finds that.
 - **When only `main` is missing, `main` travels alone**, and the server doesn't check once more that the go-ahead there is
-  still this builder's. If another builder takes over in that moment, `main` can still move to the change and the replaced
-  builder puts it on its own units. It is a change that was approved and that its go-ahead named, and no instance obeys
-  `main`. At its next look the replaced builder sees the new one and puts nothing there any more.
+  still this builder's. If another builder takes over in that moment, `main` can still move to the change, which no
+  instance obeys. So the builder asks the server once more after that push. One that was replaced sees the new builder there,
+  doesn't put the change on its own units, and puts nothing on the server any more. Without an answer the change waits.
 - **The server names a newer go-ahead and gives the old one**, as a mirror that is behind can: the units run on, the page says
   so, and the instance asks again, at most 5 minutes apart, until it gets the one that was named.
 - **After a refusal the instance waits before it fetches again**, a little longer each time and at most 5 minutes, whatever the
