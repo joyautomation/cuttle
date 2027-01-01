@@ -126,6 +126,8 @@ func TestAServerThatIsGone(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv.URL + "/o/r"
 	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusProxyAuthRequired) }))
+	t.Cleanup(proxy.Close)
 	closed := httptest.NewTLSServer(http.NotFoundHandler())
 	closed.Close()
 	empty, full := filepath.Join(t.TempDir(), "r.git"), filepath.Join(t.TempDir(), "r.git")
@@ -137,15 +139,19 @@ func TestAServerThatIsGone(t *testing.T) {
 	tree := strings.TrimSpace(git(t, full, "hash-object", "-w", "-t", "tree", "/dev/null"))
 	git(t, full, "update-ref", "refs/heads/main", strings.TrimSpace(git(t, full, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-m", "x", tree)))
 	for name, c := range map[string]struct {
-		url, gone, err       string
-		trusts, noGit, doubt bool
+		url, gone, err, proxy      string
+		trusts, noGit, doubt, line bool
 	}{
 		"no such path":        {url: "file://" + empty + ".not", gone: "does not appear to be a git repository"},
 		"an empty repo":       {url: "file://" + empty, gone: "neither a main nor a go-ahead"},
 		"a main alone":        {url: "file://" + full, err: "without --server-gone"},
-		"nobody listens":      {url: closed.URL + "/o/r", gone: "127.0.0.1"},
+		"nobody listens":      {url: closed.URL + "/o/r", gone: "127.0.0.1", line: true},
 		"no such repo":        {url: answers(404), trusts: true, gone: "not found", doubt: true},
-		"a broken server":     {url: answers(500), trusts: true, gone: "500"},
+		"a broken server":     {url: answers(500), trusts: true, gone: "500", line: true},
+		"too many":            {url: answers(429), trusts: true, err: "and refuses"},
+		"a teapot":            {url: answers(418), trusts: true, err: "and refuses"},
+		"no such host":        {url: "https://plant.invalid/o/r", gone: "plant.invalid", line: true},
+		"a proxy refuses":     {url: "https://plant.invalid/o/r", proxy: proxy.URL, err: "and refuses"},
 		"the token is old":    {url: answers(401), trusts: true, err: "refuses what it was asked with"},
 		"no right":            {url: answers(403), trusts: true, err: "refuses what it was asked with"},
 		"another certificate": {url: answers(200), err: "its certificate isn't trusted here"},
@@ -158,14 +164,26 @@ func TestAServerThatIsGone(t *testing.T) {
 				writeScript(t, wrap, "exec "+f.r.git+" -c http.sslVerify=false \"$@\"\n")
 				f.r.git = wrap
 			}
+			if c.proxy != "" {
+				wrap := filepath.Join(t.TempDir(), "git")
+				writeScript(t, wrap, "exec "+f.r.git+" -c http.proxy="+c.proxy+" \"$@\"\n")
+				f.r.git = wrap
+			}
 			if c.noGit {
 				f.r.git = filepath.Join(t.TempDir(), "git")
 			}
 			why, doubt, err := (&Reader{f.r}).Gone(ctx)
-			if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || !strings.Contains(why, c.gone) || strings.Contains(doubt, "CHECK THE TOKEN") != c.doubt {
+			if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || !strings.Contains(why, c.gone) || strings.Contains(doubt, "CHECK THE TOKEN") != c.doubt ||
+				strings.Contains(doubt, "THIS machine's network") != c.line {
 				t.Errorf("%q, %q, %v", why, doubt, err)
 			}
 		})
+	}
+	for text, want := range map[string]bool{"The requested URL returned error: 404": false, "The requested URL returned error: 405": true, "returned error: 410": true,
+		"returned error: 500": false, "CONNECT tunnel failed, response 404": true, "Received HTTP code 407 from proxy after CONNECT": true, "port 4430: refused": false} {
+		if refusedWith.MatchString(text) != want {
+			t.Errorf("%q refuses: %v", text, !want)
+		}
 	}
 	f := newFixture(t, func(x *Config) { x.URL = "file://" + empty })
 	ended, cancel := context.WithCancel(ctx)

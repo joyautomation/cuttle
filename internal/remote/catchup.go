@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/joyautomation/reef/internal/builder"
@@ -108,7 +109,7 @@ func (d *Reader) Newer(ctx context.Context, store GoStore, own goahead.PublicKey
 		return n, err
 	}
 	if !anyAt(n.Record.Instances, srv.main) {
-		return n, fmt.Errorf("the git server's main is %s, and its go-ahead names no such version: somebody moved main by hand. Find out who, and put it right there first", srv.main)
+		return n, fmt.Errorf("the git server's main is %s, and its go-ahead names no such version: a push of Reef's stopped halfway, or somebody moved main by hand. Look at that version, and put the server right first: see \"Put a builder back from a copy\" in docs/Git-server.md", srv.main)
 	}
 	n.Main = srv.main
 	return n, nil
@@ -116,6 +117,13 @@ func (d *Reader) Newer(ctx context.Context, store GoStore, own goahead.PublicKey
 
 // ErrMoved: the git server changed between two looks.
 var ErrMoved = errors.New("the git server has another go-ahead by now. Run the same command again to see what it says")
+
+// Empty is what Gone gives for a server that answers and has nothing.
+const Empty = "it answers, and has neither a main nor a go-ahead"
+
+// refusedWith is an answer with an HTTP status of the 4xx kind, of the git server or of a proxy on the way to it, as git and curl
+// write it. The server's own 404 is looked at apart.
+var refusedWith = regexp.MustCompile(`(?i)(returned error: 4(0[0-35-9]|[1-9]\d)|(http code|response) 4\d\d)\b`)
 
 // Gone asks the git server, for a person who says that it is gone for good, and gives what says so: nobody answers, there is
 // no repo, or an empty one. Anything else is an error, also a server that only refuses the token: it may have a newer
@@ -128,7 +136,7 @@ func (d *Reader) Gone(ctx context.Context) (why, doubt string, err error) {
 	case ctx.Err() != nil:
 		return "", "", ctx.Err()
 	case err == nil && srv == (refs{}):
-		return "it answers, and has neither a main nor a go-ahead", "", nil
+		return Empty, "", nil
 	case err == nil:
 		return "", "", errors.New("the git server answers, so what it has decides: run the same command without --server-gone")
 	case errors.As(err, &refused):
@@ -139,14 +147,19 @@ func (d *Reader) Gone(ctx context.Context) (why, doubt string, err error) {
 		return "", "", fmt.Errorf("something answers at the git server's address, and its certificate isn't trusted here. Put that right first: %w", err)
 	}
 	if refused == nil {
-		why = oneLine(g.text)
+		if why = oneLine(g.text); refusedWith.MatchString(g.text) {
+			return "", "", fmt.Errorf("something answers at the git server's address, or on the way to it, and refuses. So nobody knows whether the server is gone: %w", err)
+		}
 	}
 	t := strings.ToLower(why)
 	switch none := strings.Contains(t, "not found") || strings.Contains(t, "returned error: 404"); {
 	case none && strings.HasPrefix(d.r.cfg.URL, "https:"):
 		return why, "CHECK THE TOKEN AND THE ADDRESS: GitHub and other git servers also say \"not found\" (404) of a repo that is there, to a\n" +
 			"token without rights to it. Look at the repo in a browser before you type anything.", nil
-	case none || refused == nil || strings.Contains(t, "does not appear to be a git repository"):
+	case refused == nil && !none:
+		return why, "NO GIT SERVER GAVE AN ANSWER THAT COUNTS. A fault in THIS machine's network, or in a proxy, looks the same: check that\n" +
+			"this machine reaches another address before you type anything.", nil
+	case none || strings.Contains(t, "does not appear to be a git repository"):
 		return why, "", nil
 	}
 	return "", "", fmt.Errorf("the git server answers, and refuses what it was asked with, so it isn't gone. Give a token that may read there: %w", err)
